@@ -10,9 +10,9 @@
 //!    active app, so the app the user works in stays in front.
 //! 3. [`order_out_app_windows`] orders out again every window the unhide
 //!    brought back: the windows of the app that are on screen, hide with the
-//!    app and are not in the Dock. In FerrisPass that is the main window. It
-//!    runs before the panel's own window exists, so the panel is never one
-//!    of them.
+//!    app and are not in the Dock. The menu bar item stays on screen, even
+//!    if its window also meets those conditions. This step runs before
+//!    the panel's own window exists.
 //! 4. When the panel has closed, [`order_front`] puts back the windows step
 //!    3 took away, and [`hide_app`] hides the app again right after. An
 //!    unhide brings back only the windows that were on screen when the app
@@ -62,7 +62,7 @@ pub fn unhide_without_activation() {
 }
 
 /// Orders out every window of the app that is on screen, hides with the app
-/// and is not minimized, and says which.
+/// and is not minimized, except for the menu bar item, and says which.
 pub fn order_out_app_windows() -> KeptOut {
     KeptOut(system::order_out_app_windows())
 }
@@ -77,9 +77,25 @@ pub fn hide_app(cx: &mut App) {
     system::hide_app(cx);
 }
 
+#[cfg(any(test, target_os = "macos"))]
+#[derive(Clone, Copy)]
+struct WindowFacts {
+    number: isize,
+    visible: bool,
+    can_hide: bool,
+    minimized: bool,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn goes_off_screen(window: WindowFacts, item: Option<isize>) -> bool {
+    Some(window.number) != item && window.visible && window.can_hide && !window.minimized
+}
+
 /// AppKit, on the main thread.
 #[cfg(all(target_os = "macos", not(test)))]
 mod system {
+    use super::{WindowFacts, goes_off_screen};
+    use crate::platform::status_item;
     use gpui::App;
     use objc2::MainThreadMarker;
     use objc2_app_kit::NSApplication;
@@ -103,9 +119,16 @@ mod system {
             return Vec::new();
         };
         let mut kept = Vec::new();
+        let item = status_item::window_number();
         for window in NSApplication::sharedApplication(mtm).windows().iter() {
-            if window.isVisible() && window.canHide() && !window.isMiniaturized() {
-                kept.push(window.windowNumber());
+            let facts = WindowFacts {
+                number: window.windowNumber(),
+                visible: window.isVisible(),
+                can_hide: window.canHide(),
+                minimized: window.isMiniaturized(),
+            };
+            if goes_off_screen(facts, item) {
+                kept.push(facts.number);
                 window.orderOut(None);
             }
         }
@@ -158,9 +181,11 @@ use fake as system;
 /// hidden app as far as the panel meets it: hiding takes the app's windows
 /// that are on the screen off it, and unhiding brings back exactly those,
 /// not a window that was already ordered out when the app was hidden. The
-/// app has one window, the main window, on the screen until a test hides it.
+/// main window hides with the app. A menu bar item stays on screen.
 #[cfg(test)]
 pub(crate) mod fake {
+    use super::{WindowFacts, goes_off_screen};
+    use crate::platform::status_item;
     use std::cell::{Cell, RefCell};
 
     use gpui::App;
@@ -214,7 +239,7 @@ pub(crate) mod fake {
         STEPS.with_borrow(Clone::clone)
     }
 
-    /// The app's windows on the screen; none while the app is hidden.
+    /// The app's windows on the screen; a menu bar item stays visible even when hidden.
     pub(crate) fn on_screen() -> Vec<isize> {
         ON_SCREEN.with_borrow(Clone::clone)
     }
@@ -227,7 +252,13 @@ pub(crate) mod fake {
     /// the next unhide brings back.
     fn hide() {
         if !HIDDEN.replace(true) {
-            BACK_ON_UNHIDE.set(ON_SCREEN.take());
+            let item = status_item::window_number();
+            let (remaining, hidden) = ON_SCREEN
+                .take()
+                .into_iter()
+                .partition(|&number| Some(number) == item);
+            ON_SCREEN.set(remaining);
+            BACK_ON_UNHIDE.set(hidden);
         }
     }
 
@@ -238,7 +269,7 @@ pub(crate) mod fake {
         }
     }
 
-    fn put_on_screen(windows: &[isize]) {
+    pub(crate) fn put_on_screen(windows: &[isize]) {
         ON_SCREEN.with_borrow_mut(|shown| {
             for window in windows {
                 if !shown.contains(window) {
@@ -259,7 +290,20 @@ pub(crate) mod fake {
 
     pub(super) fn order_out_app_windows() -> Vec<isize> {
         note(Step::OrderOut);
-        ON_SCREEN.take()
+        let item = status_item::window_number();
+        let (kept, remaining) = ON_SCREEN.take().into_iter().partition(|&number| {
+            goes_off_screen(
+                WindowFacts {
+                    number,
+                    visible: true,
+                    can_hide: true,
+                    minimized: false,
+                },
+                item,
+            )
+        });
+        ON_SCREEN.set(remaining);
+        kept
     }
 
     pub(super) fn order_front(kept: &[isize]) {
@@ -272,5 +316,77 @@ pub(crate) mod fake {
             windows: cx.windows().len(),
         });
         hide();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::status_item;
+
+    #[test]
+    fn the_shared_rule_never_takes_the_menu_bar_item_off_the_screen() {
+        let window = WindowFacts {
+            number: 42,
+            visible: true,
+            can_hide: true,
+            minimized: false,
+        };
+        assert!(goes_off_screen(window, None));
+        assert!(goes_off_screen(window, Some(41)));
+        assert!(!goes_off_screen(window, Some(42)));
+        for excluded in [
+            WindowFacts {
+                visible: false,
+                ..window
+            },
+            WindowFacts {
+                can_hide: false,
+                ..window
+            },
+            WindowFacts {
+                minimized: true,
+                ..window
+            },
+        ] {
+            assert!(!goes_off_screen(excluded, None));
+        }
+    }
+
+    #[test]
+    fn the_menu_bar_item_stays_when_the_app_windows_are_ordered_out() {
+        fake::reset();
+        status_item::fake::enable();
+        let _events = status_item::install().unwrap();
+        fake::hide_for_test();
+        assert!(status_item::fake::item_on_screen());
+        unhide_without_activation();
+        let kept = order_out_app_windows();
+        assert_eq!(kept, KeptOut(vec![fake::MAIN_WINDOW]));
+        assert!(status_item::fake::item_on_screen());
+        assert_eq!(fake::on_screen(), [status_item::window_number().unwrap()]);
+    }
+
+    #[test]
+    fn the_real_order_out_asks_the_shared_rule() {
+        let source = crate::ui::ds::components::probe::code_only(include_str!("activation.rs"));
+        let system = source
+            .split_once("#[cfg(all(target_os = \"macos\", not(test)))]")
+            .unwrap()
+            .1;
+        let body: String = system
+            .split_once("fn order_out_app_windows()")
+            .unwrap()
+            .1
+            .split_once("fn order_front(")
+            .unwrap()
+            .0
+            .split_whitespace()
+            .collect();
+        assert!(body.contains("letitem=status_item::window_number();"));
+        assert!(body.contains("letfacts=WindowFacts{number:window.windowNumber(),visible:window.isVisible(),can_hide:window.canHide(),minimized:window.isMiniaturized(),};ifgoes_off_screen(facts,item){kept.push(facts.number);window.orderOut(None);}"));
+        for call in ["canHide(", "orderOut(", "letitem=", "if"] {
+            assert_eq!(body.matches(call).count(), 1, "{call}");
+        }
     }
 }

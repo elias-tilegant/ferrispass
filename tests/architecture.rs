@@ -54,6 +54,7 @@ const LEGACY_EXCEPTIONS: &[(&str, &str)] = &[
 const PLATFORM_MODULES: &[&str] = &[
     "src/platform/secret_fd.rs",
     "src/platform/secure_input.rs",
+    "src/platform/status_item.rs",
     "src/platform/system_idle.rs",
 ];
 

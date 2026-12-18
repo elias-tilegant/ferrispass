@@ -1,0 +1,728 @@
+//! The menu bar item, its click target and its menu.
+//!
+//! There are exactly 6 unsafe sites. Three attributes declare an NSObject
+//! subclass and its two action methods. One block initializes the object.
+//! Two more blocks set the target and action on the button and on menu rows.
+//! AppKit cannot check that a target answers its selector. The main thread
+//! keeps the target with the item and both actions send plain data only.
+//! No window or pointer comes from GPUI.
+
+#![allow(unsafe_code)]
+
+use crate::app::services::menubar::compose::TemplateImage;
+use async_channel::Receiver;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    Click,
+    MenuOpened,
+    MenuChoice(u32),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuRow {
+    /// Stable across changes to the rows while the menu is open.
+    pub id: u32,
+    pub label: String,
+    pub key: Option<char>,
+}
+
+pub fn install() -> Option<Receiver<Event>> {
+    system::install()
+}
+
+pub fn set_image(image: &TemplateImage, label: &str) {
+    system::set_image(image, label);
+}
+
+pub fn set_menu(rows: Vec<MenuRow>) {
+    system::set_menu(rows);
+}
+
+pub fn window_number() -> Option<isize> {
+    system::window_number()
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+mod system {
+    use super::*;
+    use async_channel::Sender;
+    use objc2::{
+        AnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+        rc::Retained,
+        runtime::{AnyObject, NSObject},
+        sel,
+    };
+    use objc2_app_kit::{
+        NSApplication, NSBitmapImageRep, NSEventMask, NSEventModifierFlags, NSEventType, NSImage,
+        NSMenu, NSMenuItem, NSSquareStatusItemLength, NSStatusBar, NSStatusItem,
+    };
+    use objc2_foundation::{NSData, NSPoint, NSSize, NSString};
+    use std::cell::{OnceCell, RefCell};
+
+    struct Installed {
+        item: Retained<NSStatusItem>,
+        target: Retained<ClickTarget>,
+        events: Sender<Event>,
+        rows: RefCell<Vec<MenuRow>>,
+    }
+
+    thread_local! {
+        static INSTALLED: OnceCell<Installed> = const { OnceCell::new() };
+    }
+
+    define_class!(
+        // SAFETY: NSObject has no subclassing requirements. This main-thread
+        // class has no ivars or destructor.
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "FerrisPassStatusClickTarget"]
+        struct ClickTarget;
+
+        impl ClickTarget {
+            // SAFETY: NSControl actions take one object and return nothing.
+            #[unsafe(method(clicked:))]
+            fn clicked(&self, _sender: Option<&AnyObject>) {
+                let Some(mtm) = MainThreadMarker::new() else { return };
+                let menu = NSApplication::sharedApplication(mtm).currentEvent().is_some_and(|event| {
+                    event.r#type() == NSEventType::RightMouseUp
+                        || event.modifierFlags().contains(NSEventModifierFlags::Control)
+                });
+                INSTALLED.with(|slot| {
+                    let Some(installed) = slot.get() else { return };
+                    if menu {
+                        if installed.events.try_send(Event::MenuOpened).is_ok() {
+                            show_menu(installed);
+                        }
+                    } else {
+                        let _ = installed.events.try_send(Event::Click);
+                    }
+                });
+            }
+
+            // SAFETY: NSMenuItem sends itself as the sole object argument.
+            #[unsafe(method(chosen:))]
+            fn chosen(&self, sender: Option<&AnyObject>) {
+                let Some(row) = sender.and_then(|s| s.downcast_ref::<NSMenuItem>()) else { return };
+                let Ok(id) = u32::try_from(row.tag()) else { return };
+                INSTALLED.with(|slot| {
+                    if let Some(installed) = slot.get() {
+                        let _ = installed.events.try_send(Event::MenuChoice(id));
+                    }
+                });
+            }
+        }
+    );
+
+    impl ClickTarget {
+        #[expect(
+            clippy::question_mark,
+            reason = "keep the main-thread guard explicit for the source test"
+        )]
+        fn new() -> Option<Retained<Self>> {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return None;
+            };
+            let this = Self::alloc(mtm).set_ivars(());
+            // SAFETY: On the main thread, NSObject's init takes the freshly
+            // allocated subclass, no other arguments and returns the object.
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
+    #[expect(
+        clippy::question_mark,
+        reason = "keep the main-thread guard explicit for the source test"
+    )]
+    pub(super) fn install() -> Option<Receiver<Event>> {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return None;
+        };
+        INSTALLED.with(|slot| {
+            if slot.get().is_some() {
+                return None;
+            }
+            let target = ClickTarget::new()?;
+            let bar = NSStatusBar::systemStatusBar();
+            let item = bar.statusItemWithLength(NSSquareStatusItemLength);
+            let Some(button) = item.button(mtm) else {
+                bar.removeStatusItem(&item);
+                return None;
+            };
+            let (events, receiver) = async_channel::unbounded();
+            let value = Installed {
+                item,
+                target,
+                events,
+                rows: RefCell::default(),
+            };
+            if let Err(unused) = slot.set(value) {
+                bar.removeStatusItem(&unused.item);
+                return None;
+            }
+            let installed = slot.get()?;
+            installed
+                .item
+                .setAutosaveName(Some(&NSString::from_str("FerrisPass")));
+            button.setTitle(&NSString::from_str(""));
+            button.sendActionOn(NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp);
+            // SAFETY: On the main thread the stored target lives with the
+            // item and implements clicked: with the NSControl signature.
+            unsafe {
+                button.setTarget(Some(&installed.target));
+                button.setAction(Some(sel!(clicked:)));
+            }
+            Some(receiver)
+        })
+    }
+
+    fn show_menu(installed: &Installed) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let Some(button) = installed.item.button(mtm) else {
+            return;
+        };
+        let menu = NSMenu::new(mtm);
+        menu.setAutoenablesItems(false);
+        // AppKit runs a nested event loop. Finish borrowing the rows before
+        // entering it so a vault lock can configure the next menu.
+        let rows = installed.rows.borrow().clone();
+        for row in rows {
+            let entry = NSMenuItem::new(mtm);
+            entry.setTitle(&NSString::from_str(&row.label));
+            entry.setTag(row.id as isize);
+            if let Some(key) = row.key {
+                entry.setKeyEquivalent(&NSString::from_str(&key.to_string()));
+                entry.setKeyEquivalentModifierMask(NSEventModifierFlags::Command);
+            }
+            // SAFETY: On the main thread the stored target outlives this
+            // menu and implements chosen: with the menu action signature.
+            unsafe {
+                entry.setTarget(Some(&installed.target));
+                entry.setAction(Some(sel!(chosen:)));
+            }
+            menu.addItem(&entry);
+        }
+        let bottom = if button.isFlipped() {
+            button.bounds().size.height
+        } else {
+            0.0
+        };
+        menu.popUpMenuPositioningItem_atLocation_inView(
+            None,
+            NSPoint::new(0.0, bottom),
+            Some(&button),
+        );
+    }
+
+    pub(super) fn set_image(template: &TemplateImage, label: &str) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        INSTALLED.with(|slot| {
+            let Some(button) = slot.get().and_then(|i| i.item.button(mtm)) else {
+                return;
+            };
+            let size = NSSize::new(18.0, 18.0);
+            let image = NSImage::initWithSize(NSImage::alloc(), size);
+            for png in [&template.png_1x, &template.png_2x] {
+                let Some(rep) = NSBitmapImageRep::imageRepWithData(&NSData::with_bytes(png)) else {
+                    return;
+                };
+                rep.setSize(size);
+                image.addRepresentation(&rep);
+            }
+            image.setTemplate(true);
+            image.setAccessibilityDescription(Some(&NSString::from_str(label)));
+            button.setImage(Some(&image));
+        });
+    }
+
+    pub(super) fn set_menu(rows: Vec<MenuRow>) {
+        INSTALLED.with(|slot| {
+            if let Some(installed) = slot.get() {
+                *installed.rows.borrow_mut() = rows;
+            }
+        });
+    }
+
+    pub(super) fn window_number() -> Option<isize> {
+        let mtm = MainThreadMarker::new()?;
+        INSTALLED.with(|slot| Some(slot.get()?.item.button(mtm)?.window()?.windowNumber()))
+    }
+}
+
+#[cfg(all(not(target_os = "macos"), not(test)))]
+mod system {
+    use super::*;
+    pub(super) fn install() -> Option<Receiver<Event>> {
+        None
+    }
+    pub(super) fn set_image(_: &TemplateImage, _: &str) {}
+    pub(super) fn set_menu(_: Vec<MenuRow>) {}
+    pub(super) fn window_number() -> Option<isize> {
+        None
+    }
+}
+
+#[cfg(test)]
+use fake as system;
+
+#[cfg(test)]
+pub(crate) mod fake {
+    use super::*;
+    use crate::app::services::menubar::compose::{MenubarState, compose};
+    use crate::platform::activation::fake as windows;
+    use std::cell::RefCell;
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(crate) enum Step {
+        Install,
+        SetImage { locked: bool },
+        SetMenu { rows: Vec<MenuRow> },
+        ShowMenu,
+    }
+
+    #[derive(Default)]
+    struct State {
+        enabled: bool,
+        events: Option<async_channel::Sender<Event>>,
+        configured: Vec<MenuRow>,
+        shown: Option<Vec<MenuRow>>,
+        steps: Vec<Step>,
+        labels: Vec<String>,
+        misuse: bool,
+    }
+
+    thread_local! {
+        static STATE: RefCell<State> = RefCell::default();
+    }
+
+    const NUMBER: isize = 2;
+
+    pub(crate) fn enable() {
+        STATE.set(State {
+            enabled: true,
+            ..State::default()
+        });
+    }
+
+    pub(super) fn install() -> Option<Receiver<Event>> {
+        STATE.with_borrow_mut(|state| {
+            if !state.enabled || state.events.is_some() {
+                return None;
+            }
+            let (events, receiver) = async_channel::unbounded();
+            state.events = Some(events);
+            state.steps.push(Step::Install);
+            windows::put_on_screen(&[NUMBER]);
+            Some(receiver)
+        })
+    }
+
+    pub(super) fn window_number() -> Option<isize> {
+        STATE.with_borrow(|state| state.events.as_ref().map(|_| NUMBER))
+    }
+
+    pub(crate) fn item_on_screen() -> bool {
+        windows::on_screen().contains(&NUMBER)
+    }
+
+    pub(super) fn set_image(image: &TemplateImage, label: &str) {
+        STATE.with_borrow_mut(|state| {
+            if state.events.is_none() {
+                state.misuse = true;
+                return;
+            }
+            let locked = image.rgba_1x
+                == compose(MenubarState {
+                    locked: true,
+                    ..Default::default()
+                })
+                .rgba_1x;
+            state.steps.push(Step::SetImage { locked });
+            state.labels.push(label.into());
+        });
+    }
+
+    pub(super) fn set_menu(rows: Vec<MenuRow>) {
+        STATE.with_borrow_mut(|state| {
+            if state.events.is_none() {
+                state.misuse = true;
+                return;
+            }
+            state.configured.clone_from(&rows);
+            state.steps.push(Step::SetMenu { rows });
+        });
+    }
+
+    pub(crate) fn click() {
+        STATE.with_borrow(|state| {
+            if state.shown.is_none()
+                && let Some(sender) = &state.events
+            {
+                let _ = sender.try_send(Event::Click);
+            }
+        });
+    }
+
+    pub(crate) fn right_click() {
+        STATE.with_borrow_mut(|state| {
+            if state.shown.is_none()
+                && let Some(sender) = &state.events
+                && sender.try_send(Event::MenuOpened).is_ok()
+            {
+                state.shown = Some(state.configured.clone());
+                state.steps.push(Step::ShowMenu);
+            }
+        });
+    }
+
+    pub(crate) fn choose(index: usize) {
+        STATE.with_borrow_mut(|state| {
+            if let Some(rows) = state.shown.take()
+                && let Some(row) = rows.get(index)
+                && let Some(sender) = &state.events
+            {
+                let _ = sender.try_send(Event::MenuChoice(row.id));
+            }
+        });
+    }
+
+    pub(crate) fn dismiss_menu() {
+        STATE.with_borrow_mut(|state| state.shown = None);
+    }
+
+    pub(crate) fn steps() -> Vec<Step> {
+        STATE.with_borrow(|s| s.steps.clone())
+    }
+    pub(crate) fn labels() -> Vec<String> {
+        STATE.with_borrow(|s| s.labels.clone())
+    }
+    pub(crate) fn misuse() -> bool {
+        STATE.with_borrow(|s| s.misuse)
+    }
+    pub(crate) fn configured_menu() -> Vec<MenuRow> {
+        STATE.with_borrow(|s| s.configured.clone())
+    }
+    pub(crate) fn shown_menu() -> Option<Vec<MenuRow>> {
+        STATE.with_borrow(|s| s.shown.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::services::menubar::compose::{MenubarState, compose};
+    use crate::ui::ds::components::probe;
+    use std::path::Path;
+
+    const SOURCE: &str = include_str!("status_item.rs");
+
+    fn native() -> String {
+        let code = probe::code_only(SOURCE);
+        let mac = code
+            .split_once("#[cfg(all(target_os = \"macos\", not(test)))]")
+            .unwrap()
+            .1;
+        mac.split_once("#[cfg(all(not(target_os")
+            .unwrap()
+            .0
+            .split_whitespace()
+            .collect()
+    }
+
+    fn body<'a>(source: &'a str, name: &str) -> &'a str {
+        let start = source
+            .split_once(&format!("fn{name}("))
+            .unwrap()
+            .1
+            .split_once('{')
+            .unwrap()
+            .1;
+        let mut depth = 1;
+        for (i, c) in start.char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                _ => continue,
+            }
+            if depth == 0 {
+                return &start[..i];
+            }
+        }
+        panic!("no closing brace for {name}");
+    }
+
+    #[test]
+    fn status_item_has_exactly_the_declared_unsafe_sites() {
+        let declared: usize = SOURCE
+            .split_once("There are exactly ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let code = probe::code_only(SOURCE);
+        let sites = code
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .filter(|word| *word == "unsafe")
+            .count();
+        assert_eq!(sites, declared);
+        assert_eq!(native().matches("unsafe{").count(), 3);
+    }
+
+    #[test]
+    fn status_item_checks_the_main_thread_before_every_unsafe_block() {
+        let code = native();
+        assert!(code.contains("#[thread_kind=MainThreadOnly]"));
+        for name in ["new", "install", "show_menu"] {
+            let prefix = body(&code, name).split_once("unsafe{").unwrap().0;
+            assert!(
+                prefix.starts_with("letSome(mtm)=MainThreadMarker::new()else{return"),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_click_target_only_sends() {
+        let code = native();
+        let allowed = [
+            "Some",
+            "Ok",
+            "MainThreadMarker::new",
+            "NSApplication::sharedApplication",
+            "currentEvent",
+            "is_some_and",
+            "r#type",
+            "modifierFlags",
+            "contains",
+            "with",
+            "get",
+            "try_send",
+            "is_ok",
+            "show_menu",
+            "and_then",
+            "downcast_ref::<NSMenuItem>",
+            "u32::try_from",
+            "tag",
+            "Event::MenuChoice",
+        ];
+        for name in ["clicked", "chosen"] {
+            let callback = body(&code, name);
+            for forbidden in ["gpui", "crate::", "settings", "!"] {
+                assert!(!callback.contains(forbidden), "{callback}");
+            }
+            for (at, _) in callback.match_indices('(') {
+                let call = callback[..at]
+                    .rsplit(|c: char| !c.is_alphanumeric() && !"_:#<>".contains(c))
+                    .next()
+                    .unwrap();
+                let call = call
+                    .strip_prefix("let")
+                    .or_else(|| call.strip_prefix("iflet"))
+                    .unwrap_or(call);
+                assert!(allowed.contains(&call), "unexpected call {call} in {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_menu_is_shown_only_from_the_click_target() {
+        let code = native();
+        let popup = "popUpMenuPositioningItem_atLocation_inView(";
+        assert_eq!(code.matches(popup).count(), 1);
+        assert!(body(&code, "show_menu").contains(popup));
+        assert_eq!(code.matches("show_menu(").count(), 2);
+        let click = body(&code, "clicked");
+        assert!(click.contains("try_send(Event::MenuOpened).is_ok(){show_menu(installed)"));
+        let mut files = Vec::new();
+        probe::rust_files(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/services/menubar"),
+            &mut files,
+        );
+        assert!(!files.is_empty());
+        for path in files {
+            let source = probe::code_only(&std::fs::read_to_string(&path).unwrap());
+            for call in [
+                popup,
+                "show_menu(",
+                "popUpStatusItemMenu(",
+                "popUpContextMenu",
+            ] {
+                assert!(!source.contains(call), "{path:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_real_module_makes_the_calls_the_fake_stands_for() {
+        let code = native();
+        for call in [
+            "statusItemWithLength(NSSquareStatusItemLength)",
+            "setTemplate(true)",
+            "setAutosaveName(",
+            "sendActionOn(NSEventMask::LeftMouseUp|NSEventMask::RightMouseUp)",
+            "setAccessibilityDescription(",
+            "setImage(Some(&image))",
+            "image.addRepresentation(",
+            "popUpMenuPositioningItem_atLocation_inView(",
+            "entry.setTag(row.idasisize)",
+            "NSEventType::RightMouseUp",
+            "NSEventModifierFlags::Control",
+            "row.tag()",
+        ] {
+            assert!(code.contains(call), "missing {call}");
+        }
+        for receiver in ["button", "entry"] {
+            for call in ["setTarget", "setAction"] {
+                assert!(code.contains(&format!("{receiver}.{call}(")));
+            }
+        }
+    }
+
+    #[test]
+    fn the_item_and_its_click_target_are_kept_together() {
+        let code = native();
+        assert!(
+            code.contains(
+                "structInstalled{item:Retained<NSStatusItem>,target:Retained<ClickTarget>,"
+            )
+        );
+        assert_eq!(code.matches("thread_local!").count(), 1);
+        assert!(code.contains("staticINSTALLED:OnceCell<Installed>"));
+        assert_eq!(code.matches("Installed{").count(), 2);
+        let install = body(&code, "install");
+        assert_eq!(code.matches("ClickTarget::new(").count(), 1);
+        assert!(install.contains("lettarget=ClickTarget::new()?;"));
+        assert!(install.contains("letvalue=Installed{item,target,"));
+        assert!(install.contains("slot.set(value)"));
+        assert!(install.contains("letinstalled=slot.get()?;"));
+        assert!(body(&code, "clicked").contains("letSome(installed)=slot.get()"));
+        for change in ["take()", "replace(", "drop(", "=None"] {
+            assert!(!code.contains(change), "{change}");
+        }
+        assert_eq!(code.matches(".setTarget(").count(), 2);
+        assert_eq!(
+            code.matches(".setTarget(Some(&installed.target))").count(),
+            2
+        );
+    }
+
+    #[test]
+    fn every_selector_is_a_method_of_the_click_target() {
+        let code = native();
+        let class = code
+            .split_once("define_class!(")
+            .unwrap()
+            .1
+            .split_once(");implClickTarget")
+            .unwrap()
+            .0;
+        assert_eq!(code.matches("sel!(").count(), 2);
+        assert_eq!(code.matches("setAction(").count(), 2);
+        assert_eq!(code.matches("setAction(Some(sel!(").count(), 2);
+        for selector in code.split("sel!(").skip(1) {
+            let method = selector.split_once(')').unwrap().0;
+            assert!(class.contains(&format!("#[unsafe(method({method}))]")));
+        }
+        assert!(code.contains("button.setAction(Some(sel!(clicked:)))"));
+        assert!(code.contains("entry.setAction(Some(sel!(chosen:)))"));
+    }
+
+    fn installed() -> Receiver<Event> {
+        fake::enable();
+        install().unwrap()
+    }
+
+    fn row(id: u32) -> MenuRow {
+        MenuRow {
+            id,
+            label: format!("Row {id}"),
+            key: None,
+        }
+    }
+
+    #[test]
+    fn the_item_is_installed_once() {
+        assert!(install().is_none());
+        let events = installed();
+        assert!(install().is_none());
+        fake::click();
+        assert_eq!(events.try_recv(), Ok(Event::Click));
+        assert_eq!(fake::steps(), [fake::Step::Install]);
+        assert!(!fake::misuse());
+    }
+
+    #[test]
+    fn a_right_click_shows_the_rows_set_last_and_sends_no_click() {
+        let events = installed();
+        set_menu(vec![row(10)]);
+        set_menu(vec![row(21)]);
+        fake::right_click();
+        assert_eq!(events.try_recv(), Ok(Event::MenuOpened));
+        assert!(events.is_empty());
+        assert_eq!(fake::shown_menu(), Some(vec![row(21)]));
+        assert_eq!(fake::steps().last(), Some(&fake::Step::ShowMenu));
+    }
+
+    #[test]
+    fn no_click_arrives_while_the_menu_is_open() {
+        let events = installed();
+        set_menu(vec![row(10)]);
+        fake::right_click();
+        assert_eq!(events.try_recv(), Ok(Event::MenuOpened));
+        fake::click();
+        fake::right_click();
+        fake::choose(1);
+        assert!(events.is_empty());
+        fake::right_click();
+        fake::dismiss_menu();
+        fake::click();
+        assert_eq!(events.try_recv(), Ok(Event::MenuOpened));
+        assert_eq!(events.try_recv(), Ok(Event::Click));
+    }
+
+    #[test]
+    fn a_choice_carries_the_id_of_the_row_that_was_shown() {
+        let events = installed();
+        set_menu(vec![row(71), row(85)]);
+        fake::right_click();
+        set_menu(vec![row(85)]);
+        assert_eq!(fake::configured_menu(), [row(85)]);
+        assert_eq!(fake::shown_menu(), Some(vec![row(71), row(85)]));
+        fake::choose(0);
+        assert_eq!(events.try_recv(), Ok(Event::MenuOpened));
+        assert_eq!(events.try_recv(), Ok(Event::MenuChoice(71)));
+        assert!(fake::shown_menu().is_none());
+        fake::choose(0);
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn setting_the_image_before_install_is_noted_as_misuse() {
+        fake::enable();
+        let image = compose(MenubarState {
+            locked: true,
+            ..Default::default()
+        });
+        set_image(image, "locked");
+        assert!(fake::misuse());
+        assert!(fake::labels().is_empty());
+        fake::enable();
+        set_menu(vec![row(12)]);
+        assert!(fake::misuse());
+        assert!(fake::steps().is_empty());
+        let _events = installed();
+        set_image(image, "locked");
+        assert_eq!(fake::labels(), ["locked"]);
+        assert_eq!(
+            fake::steps().last(),
+            Some(&fake::Step::SetImage { locked: true })
+        );
+    }
+}
