@@ -1590,3 +1590,49 @@ fn only_the_dots_show_how_much_was_typed() {
         "build changes the button that `button` makes"
     );
 }
+
+#[gpui::test]
+fn a_click_on_a_locked_item_opens_the_panel_without_starting_touch_id(cx: &mut TestAppContext) {
+    use crate::app::services::menubar;
+    use crate::platform::status_item::fake as item;
+    let app = locked_app(cx, Setup::TouchId);
+    item::enable();
+    cx.update(|cx| menubar::install(app.state.clone(), cx));
+    item::click();
+    cx.run_until_parked();
+    let handle = cx
+        .update(|cx| panel::for_test(cx).0)
+        .expect("the locked panel");
+    activate(cx, handle);
+    assert_eq!(app.retrieves(), 0);
+    for _ in 0..10 {
+        tick(cx);
+    }
+    move_wall_clock(Duration::from_secs(31));
+    tick(cx);
+    reset_wall_clock();
+    assert_eq!(app.retrieves(), 0);
+
+    let rows = item::configured_menu();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows.last().unwrap().key, Some('q'));
+    for index in 0..rows.len() - 1 {
+        item::right_click();
+        tick(cx);
+        assert_eq!(app.retrieves(), 0);
+        item::choose(index);
+        tick(cx);
+        assert_eq!(app.retrieves(), 0);
+    }
+    app.state.update(cx, |state, cx| state.close_overlay(cx));
+    cx.executor().advance_clock(Duration::from_millis(400));
+    item::click();
+    cx.run_until_parked();
+    let handle = cx
+        .update(|cx| panel::for_test(cx).0)
+        .expect("the panel again");
+    activate(cx, handle);
+    app.store.fail_next_retrieve(BiometricError::Interrupted);
+    keys(cx, handle, "enter");
+    assert_eq!(app.retrieves(), 1);
+}

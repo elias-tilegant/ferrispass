@@ -5,9 +5,11 @@
 
 use gpui::{App, Entity, Global, Subscription, Task};
 
+use crate::app::AppState;
+use crate::app::registry::{self, CommandCtx, CommandId, Enablement, Surface};
 use crate::app::services::activity::{self, ActivitySource};
-use crate::app::{AppState, VaultStatus};
-use crate::platform::status_item::{self, Event};
+use crate::app::{actions, show_main_window};
+use crate::platform::status_item::{self, Event, MenuRow};
 use crate::tr;
 use crate::ui::windows::panel;
 
@@ -49,7 +51,8 @@ pub fn install(state: Entity<AppState>, cx: &mut App) {
 }
 
 fn is_locked(state: &AppState) -> bool {
-    !matches!(state.vault_status(), VaultStatus::Open { .. })
+    // A different vault may still be open behind an unlock prompt.
+    !state.has_any_unlocked()
 }
 
 fn refresh(locked: bool) {
@@ -65,6 +68,7 @@ fn refresh(locked: bool) {
         }),
         &label,
     );
+    status_item::set_menu(rows(locked).into_iter().map(|(_, row)| row).collect());
 }
 
 fn handle(event: Event, cx: &mut App) {
@@ -78,8 +82,100 @@ fn handle(event: Event, cx: &mut App) {
                 panel::toggle(cx);
             }
         }
-        Event::MenuOpened | Event::MenuChoice(_) => {}
+        Event::MenuOpened => {}
+        Event::MenuChoice(id) => {
+            if let Some(command) = command_for(id) {
+                run(command, cx);
+            }
+        }
     }
+}
+
+// AppKit keeps a tag on each row while its menu is open. The next menu can
+// already have different rows by the time the listener receives the tag.
+const COMMANDS: [(u32, CommandId); 5] = [
+    (1, CommandId::APP_QUICK_ACCESS),
+    (2, CommandId::APP_OPEN),
+    (3, CommandId::APP_LOCK_ALL),
+    (4, CommandId::APP_SETTINGS),
+    (5, CommandId::APP_QUIT),
+];
+
+fn row_id(command: CommandId) -> u32 {
+    COMMANDS
+        .iter()
+        .find(|(_, cmd)| *cmd == command)
+        .map_or(0, |&(id, _)| id)
+}
+
+fn command_for(id: u32) -> Option<CommandId> {
+    COMMANDS
+        .iter()
+        .find(|(tag, _)| *tag == id)
+        .map(|&(_, command)| command)
+}
+
+fn rows(locked: bool) -> Vec<(CommandId, MenuRow)> {
+    let context = CommandCtx {
+        locked,
+        selection: None,
+        query_empty: true,
+    };
+    registry::for_surface(Surface::StatusMenu, &context)
+        .filter_map(|(spec, enabled)| {
+            let id = row_id(spec.id);
+            if id == 0 || enabled != Enablement::Enabled {
+                return None;
+            }
+            let key = spec
+                .keys
+                .first()
+                .and_then(|key| key.strip_prefix("cmd-"))
+                .and_then(|key| key.parse::<char>().ok());
+            Some((
+                spec.id,
+                MenuRow {
+                    id,
+                    label: (spec.label)().to_string(),
+                    key,
+                },
+            ))
+        })
+        .collect()
+}
+
+fn run(command: CommandId, cx: &mut App) {
+    if command == CommandId::APP_QUICK_ACCESS {
+        panel::open(cx);
+        return;
+    }
+    if panel::is_open(cx) {
+        panel::close(cx);
+    }
+    match command {
+        CommandId::APP_OPEN => show_main(cx),
+        CommandId::APP_SETTINGS => {
+            show_main(cx);
+            dispatch(actions::OpenSettings, cx);
+        }
+        CommandId::APP_LOCK_ALL => dispatch(actions::LockVault, cx),
+        CommandId::APP_QUIT => actions::quit_from_anywhere(cx),
+        _ => {}
+    }
+}
+
+fn dispatch(action: impl gpui::Action, cx: &mut App) {
+    if let Some(main) = actions::main_window(cx) {
+        let _ = main.update(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(action), cx)
+        });
+    }
+}
+
+fn show_main(cx: &mut App) {
+    #[cfg(test)]
+    tests::SHOWS.set(tests::SHOWS.get() + 1);
+    show_main_window(cx);
 }
 
 #[cfg(test)]
