@@ -39,6 +39,19 @@ pub fn set_menu(rows: Vec<MenuRow>) {
     system::set_menu(rows);
 }
 
+/// Only the display holding our button matters. A missing window or
+/// screen gives us no reason to show a hint.
+pub fn item_screen_has_a_notch() -> bool {
+    system::item_screen_has_a_notch()
+}
+
+#[cfg(any(test, target_os = "macos"))]
+mod notch {
+    pub(super) fn has_cutout(safe_top: Option<f64>) -> bool {
+        safe_top.is_some_and(|top| top > 0.0)
+    }
+}
+
 pub fn window_number() -> Option<isize> {
     system::window_number()
 }
@@ -247,6 +260,15 @@ mod system {
         });
     }
 
+    pub(super) fn item_screen_has_a_notch() -> bool {
+        let inset = INSTALLED.with(|slot| {
+            let mtm = MainThreadMarker::new()?;
+            let screen = slot.get()?.item.button(mtm)?.window()?.screen()?;
+            Some(screen.safeAreaInsets().top)
+        });
+        notch::has_cutout(inset)
+    }
+
     pub(super) fn window_number() -> Option<isize> {
         let mtm = MainThreadMarker::new()?;
         INSTALLED.with(|slot| Some(slot.get()?.item.button(mtm)?.window()?.windowNumber()))
@@ -261,6 +283,9 @@ mod system {
     }
     pub(super) fn set_image(_: &TemplateImage, _: &str) {}
     pub(super) fn set_menu(_: Vec<MenuRow>) {}
+    pub(super) fn item_screen_has_a_notch() -> bool {
+        false
+    }
     pub(super) fn window_number() -> Option<isize> {
         None
     }
@@ -293,6 +318,8 @@ pub(crate) mod fake {
         steps: Vec<Step>,
         labels: Vec<String>,
         misuse: bool,
+        safe_top: Option<f64>,
+        visibility_reads: usize,
     }
 
     thread_local! {
@@ -300,6 +327,21 @@ pub(crate) mod fake {
     }
 
     const NUMBER: isize = 2;
+
+    pub(crate) fn set_item_screen_has_notch(has_notch: bool) {
+        STATE.with_borrow_mut(|state| state.safe_top = Some(if has_notch { 32. } else { 0. }));
+    }
+
+    pub(crate) fn visibility_reads() -> usize {
+        STATE.with_borrow(|state| state.visibility_reads)
+    }
+
+    pub(super) fn item_screen_has_a_notch() -> bool {
+        STATE.with_borrow_mut(|state| {
+            state.visibility_reads += 1;
+            state.events.is_some() && notch::has_cutout(state.safe_top)
+        })
+    }
 
     pub(crate) fn enable() {
         STATE.set(State {
@@ -453,6 +495,26 @@ mod tests {
             }
         }
         panic!("no closing brace for {name}");
+    }
+
+    #[test]
+    fn a_screen_without_a_notch_gives_no_hint() {
+        fake::enable();
+        fake::set_item_screen_has_notch(true);
+        assert!(!item_screen_has_a_notch(), "no item");
+        fake::enable();
+        let _events = install().unwrap();
+        assert!(!item_screen_has_a_notch(), "no screen");
+        fake::set_item_screen_has_notch(false);
+        assert!(!item_screen_has_a_notch());
+        fake::set_item_screen_has_notch(true);
+        assert!(item_screen_has_a_notch());
+        assert_eq!(fake::visibility_reads(), 3);
+        let code = native();
+        let query = body(&code, "item_screen_has_a_notch");
+        assert!(query.contains(".item.button(mtm)?.window()?.screen()?"));
+        assert!(query.contains("screen.safeAreaInsets().top"));
+        assert!(!query.contains("NSScreen::"));
     }
 
     #[test]

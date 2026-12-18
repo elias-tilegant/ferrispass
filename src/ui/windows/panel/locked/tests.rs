@@ -1636,3 +1636,68 @@ fn a_click_on_a_locked_item_opens_the_panel_without_starting_touch_id(cx: &mut T
     keys(cx, handle, "enter");
     assert_eq!(app.retrieves(), 1);
 }
+
+#[gpui::test]
+fn the_hint_leaves_secure_input_on_in_the_locked_panel(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_hint_leaves_secure_input_on_in_the_locked_panel") {
+        return;
+    }
+    let app = locked_app(cx, Setup::TouchId);
+    let handle = panel::tests::open_with_overflow_hint(cx, app.state.clone());
+    activate(cx, handle);
+    assert!(is_key(cx, handle));
+    assert_eq!((app.enables(), app.disables()), (1, 0));
+    panel::tests::quick_key(cx);
+    assert_eq!((app.enables(), app.disables()), (1, 1));
+    panel::tests::quick_key(cx);
+    let handle = cx.update(|cx| panel::for_test(cx).0).unwrap();
+    activate(cx, handle);
+    assert!(panel::tests::painted_hint().is_none());
+    assert_eq!((app.enables(), app.disables()), (2, 1));
+    panel::tests::quick_key(cx);
+    assert_eq!((app.enables(), app.disables()), (2, 2));
+}
+
+#[gpui::test]
+fn the_hint_leaves_the_typed_ahead_buffer_alone(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_hint_leaves_the_typed_ahead_buffer_alone") {
+        return;
+    }
+    let app = locked_app(cx, Setup::TouchId);
+    let handle = panel::tests::open_with_overflow_hint(cx, app.state.clone());
+    activate(cx, handle);
+    panel::tests::clear_painted_hint();
+    type_into(cx, handle, "nhq");
+    assert_eq!(dots(cx), 3);
+    assert!(has_buffer(cx));
+    let note = view(cx).read_with(cx, |v, cx| super::footer_model(&v.look(cx)).note);
+    assert_eq!(note, Some(tr!("quick.locked.search_pending")));
+    assert_eq!(
+        panel::tests::painted_hint(),
+        Some(tr!("menubar.notch.maybe_hidden", shortcut = "⌃⌥⌘P"))
+    );
+    assert_eq!(search(cx), "");
+    keys(cx, handle, "enter");
+    assert!(app.vault_is_open(cx));
+    assert_eq!(search(cx), "nhq");
+    assert_eq!(search_field(cx), "nhq");
+}
+
+#[gpui::test]
+fn the_hint_never_starts_touch_id(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_hint_never_starts_touch_id") {
+        return;
+    }
+    let app = locked_app(cx, Setup::TouchId);
+    let handle = panel::tests::open_with_overflow_hint(cx, app.state.clone());
+    assert_eq!(app.retrieves(), 0);
+    activate(cx, handle);
+    assert!(crate::app::settings::load().notch_hint_shown);
+    for _ in 0..10 {
+        tick(cx);
+        assert_eq!(app.retrieves(), 0);
+    }
+    app.store.fail_next_retrieve(BiometricError::Interrupted);
+    keys(cx, handle, "enter");
+    assert_eq!(app.retrieves(), 1);
+}

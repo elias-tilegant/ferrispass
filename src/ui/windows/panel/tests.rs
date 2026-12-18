@@ -2279,3 +2279,270 @@ fn the_panel_never_activates_the_app() {
         "the panel takes key status back once, after Touch ID"
     );
 }
+
+use crate::app::services::{hotkeys, menubar};
+use crate::platform::status_item::fake as item;
+
+#[derive(Clone)]
+struct PaintedHint {
+    text: gpui::SharedString,
+    role: Option<Role>,
+    live: bool,
+}
+
+thread_local! {
+    static PAINT: RefCell<Option<PaintedHint>> = const { RefCell::new(None) };
+}
+
+pub(super) fn record_hint(text: gpui::SharedString, role: Option<Role>, live: bool) {
+    PAINT.replace(Some(PaintedHint { text, role, live }));
+}
+
+pub(super) fn clear_painted_hint() {
+    PAINT.take();
+}
+
+pub(super) fn painted_hint() -> Option<gpui::SharedString> {
+    PAINT.with_borrow(|p| p.as_ref().map(|line| line.text.clone()))
+}
+
+pub(super) fn install_item(cx: &mut TestAppContext, state: Entity<AppState>) {
+    assert!(std::env::var_os("FERRISPASS_TEST_OWN_HOME").is_some());
+    PAINT.take();
+    item::enable();
+    item::set_item_screen_has_notch(true);
+    cx.update(|cx| menubar::install(state, cx));
+    cx.run_until_parked();
+}
+
+pub(super) fn quick_key(cx: &mut TestAppContext) {
+    use crate::autotype::hotkey::{fake, parse_combo};
+    PAINT.take();
+    fake::send(global_hotkey::GlobalHotKeyEvent {
+        id: parse_combo(hotkeys::QUICK_ACCESS_HOTKEY).unwrap().id(),
+        state: global_hotkey::HotKeyState::Pressed,
+    });
+    cx.executor().advance_clock(Duration::from_millis(40));
+    cx.run_until_parked();
+}
+
+pub(super) fn open_with_overflow_hint(
+    cx: &mut TestAppContext,
+    state: Entity<AppState>,
+) -> AnyWindowHandle {
+    install_item(cx, state);
+    quick_key(cx);
+    assert_eq!(
+        painted_hint(),
+        Some(tr!("menubar.notch.maybe_hidden", shortcut = "⌃⌥⌘P"))
+    );
+    panel_window(cx).expect("opened from the shortcut")
+}
+
+fn shown(cx: &mut TestAppContext) -> bool {
+    cx.update(|cx| {
+        crate::app::with_shared_shell(cx, |shell, _| shell.settings().notch_hint_shown).unwrap()
+    })
+}
+
+#[gpui::test]
+fn the_hint_shows_once_and_never_again(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_hint_shows_once_and_never_again") {
+        return;
+    }
+    let app = open_app(cx, &sample());
+    open_with_overflow_hint(cx, app.state);
+    assert!(shown(cx));
+    assert!(crate::app::settings::load().notch_hint_shown);
+    quick_key(cx);
+    assert!(!panel_is_open(cx));
+    assert!(cx.update(|cx| for_test(cx).1.unwrap().read(cx).hint.is_none()));
+    quick_key(cx);
+    assert!(panel_is_open(cx));
+    assert!(painted_hint().is_none());
+    assert_eq!(item::visibility_reads(), 1);
+}
+
+#[gpui::test]
+fn the_hint_is_marked_shown_only_after_it_was_drawn(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_hint_is_marked_shown_only_after_it_was_drawn") {
+        return;
+    }
+    let app = open_app(cx, &sample());
+    install_item(cx, app.state);
+    assert!(cx.update(|cx| menubar::notch_hint_due(cx)));
+    cx.run_until_parked();
+    assert!(!panel_is_open(cx));
+    assert!(!shown(cx));
+    assert!(!crate::app::settings::load().notch_hint_shown);
+    quick_key(cx);
+    assert!(painted_hint().is_some());
+    assert!(shown(cx));
+}
+
+#[gpui::test]
+fn a_click_on_the_item_never_shows_the_hint(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("a_click_on_the_item_never_shows_the_hint") {
+        return;
+    }
+    let app = open_app(cx, &sample());
+    install_item(cx, app.state);
+    item::click();
+    cx.run_until_parked();
+    assert!(panel_is_open(cx));
+    assert!(painted_hint().is_none());
+    assert!(!shown(cx));
+    assert_eq!(item::visibility_reads(), 0);
+    quick_key(cx);
+    assert!(!panel_is_open(cx));
+    assert_eq!(item::visibility_reads(), 0);
+    quick_key(cx);
+    assert!(painted_hint().is_some());
+}
+
+#[gpui::test]
+fn the_hint_waits_while_the_shortcut_is_off(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_hint_waits_while_the_shortcut_is_off") {
+        return;
+    }
+    let app = open_app(cx, &sample());
+    install_item(cx, app.state);
+    cx.update(|cx| {
+        crate::app::with_shared_shell(cx, |shell, cx| {
+            let mut s = shell.settings().clone();
+            s.quick_access_hotkey_enabled = false;
+            shell.update_settings(s, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| menubar::notch_hint_due(cx)));
+    assert!(!shown(cx));
+    assert_eq!(item::visibility_reads(), 0);
+    crate::autotype::hotkey::fake::refuse(hotkeys::QUICK_ACCESS_HOTKEY);
+    cx.update(|cx| {
+        crate::app::with_shared_shell(cx, |shell, cx| {
+            let mut s = shell.settings().clone();
+            s.quick_access_hotkey_enabled = true;
+            shell.update_settings(s, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| menubar::notch_hint_due(cx)));
+    assert!(!shown(cx));
+    assert_eq!(item::visibility_reads(), 0);
+}
+
+#[gpui::test]
+fn the_notch_is_read_only_when_the_shortcut_opens_the_panel(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_notch_is_read_only_when_the_shortcut_opens_the_panel") {
+        return;
+    }
+    let app = open_app(cx, &sample());
+    install_item(cx, app.state);
+    item::set_item_screen_has_notch(false);
+    for _ in 0..10 {
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+    }
+    assert_eq!(item::visibility_reads(), 0);
+    quick_key(cx);
+    assert!(panel_is_open(cx));
+    assert!(painted_hint().is_none());
+    assert_eq!(item::visibility_reads(), 1);
+    quick_key(cx);
+    assert_eq!(item::visibility_reads(), 1);
+    item::set_item_screen_has_notch(true);
+    quick_key(cx);
+    assert!(painted_hint().is_some());
+    assert_eq!(item::visibility_reads(), 2);
+    quick_key(cx);
+    quick_key(cx);
+    assert!(painted_hint().is_none());
+    assert_eq!(item::visibility_reads(), 2);
+}
+
+#[gpui::test]
+fn the_hint_is_plain_text_without_a_role(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_hint_is_plain_text_without_a_role") {
+        return;
+    }
+    let app = open_app(cx, &sample());
+    open_with_overflow_hint(cx, app.state);
+    let hint = PAINT.take().unwrap();
+    assert_eq!(hint.role, None);
+    assert!(!hint.live);
+}
+
+#[gpui::test]
+fn the_hint_carries_the_shortcut_and_nothing_from_the_vault(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_hint_carries_the_shortcut_and_nothing_from_the_vault") {
+        return;
+    }
+    let app = open_app_at(
+        cx,
+        "/nonexistent/ferrispass-panel-tests/SENTINEL-VAULT-7Qx.kdbx",
+        &[entry("SENTINEL-TITLE-7Qx")
+            .user("SENTINEL-USER-7Qx")
+            .url("https://sentinel-7qx.invalid")],
+    );
+    install_item(cx, app.state.clone());
+    let expected = tr!("menubar.notch.maybe_hidden", shortcut = "⌃⌥⌘P");
+    quick_key(cx);
+    assert_eq!(painted_hint(), Some(expected.clone()));
+    quick_key(cx);
+    app.state.update(cx, |state, cx| {
+        let _ = state.lock_vault(cx);
+    });
+    cx.run_until_parked();
+    assert!(!app.state.read_with(cx, |s, _| s.has_any_unlocked()));
+    // Simulate a first opening with the same vault locked.
+    cx.update(|cx| {
+        crate::app::with_shared_shell(cx, |shell, cx| {
+            let mut s = shell.settings().clone();
+            s.notch_hint_shown = false;
+            shell.update_settings(s, cx);
+        });
+    });
+    cx.run_until_parked();
+    quick_key(cx);
+    assert_eq!(painted_hint(), Some(expected));
+}
+
+#[gpui::test]
+fn the_hint_stays_dismissed_when_the_settings_write_fails(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_hint_stays_dismissed_when_the_settings_write_fails") {
+        return;
+    }
+    let app = open_app(cx, &sample());
+    let dir = crate::sync::config::app_support_dir().unwrap();
+    assert!(dir.starts_with(std::env::var_os("HOME").unwrap()));
+    std::fs::create_dir_all(dir.join("settings.json.tmp")).unwrap();
+    open_with_overflow_hint(cx, app.state);
+    assert!(shown(cx));
+    assert!(!crate::app::settings::load().notch_hint_shown);
+    quick_key(cx);
+    quick_key(cx);
+    assert!(panel_is_open(cx));
+    assert!(painted_hint().is_none());
+    assert_eq!(item::visibility_reads(), 1);
+}
+
+#[gpui::test]
+fn the_hint_is_not_replayed_after_restart(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_hint_is_not_replayed_after_restart") {
+        return;
+    }
+    use crate::app::settings::{self, AppSettings};
+    settings::save(&AppSettings {
+        notch_hint_shown: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let app = open_app(cx, &sample());
+    install_item(cx, app.state);
+    assert!(shown(cx));
+    quick_key(cx);
+    assert!(panel_is_open(cx));
+    assert!(painted_hint().is_none());
+    assert_eq!(item::visibility_reads(), 0);
+}

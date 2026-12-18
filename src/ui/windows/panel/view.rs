@@ -67,7 +67,7 @@ use crate::ui::ds::motion::{self, Input};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 use crate::ui::vm::panel::{
-    FooterModel, FooterNote, Hit, PanelError, PanelVm, PreviewModel, web_url,
+    FooterModel, FooterNote, Hint, Hit, PanelError, PanelVm, PreviewModel, web_url,
 };
 
 use super::locked::Locked;
@@ -101,6 +101,9 @@ pub struct PanelView {
     /// became key. The preview's secret field and ring get it, and nothing
     /// else sets it.
     assistive: bool,
+    /// The line remains on screen for this opening. Only its first paint
+    /// should schedule a settings update.
+    hint_painted: Rc<std::cell::Cell<bool>>,
     /// The entry and the value the last copy took, and what the copy button
     /// shows for it now.
     copied: Option<(String, Value, CopyState)>,
@@ -194,6 +197,7 @@ impl PanelView {
             focus,
             locked: Locked::default(),
             assistive: voiceover_running(),
+            hint_painted: Rc::default(),
             copied: None,
             _copy_flash: None,
             _otp_tick: None,
@@ -1132,6 +1136,54 @@ impl PanelView {
     }
 }
 
+/// Use the same keycap spelling as the footer. The global shortcut uses
+/// physical key names and '+' where GPUI expects a key and '-' separators.
+fn overflow_hint_text() -> SharedString {
+    let keys = crate::app::services::hotkeys::QUICK_ACCESS_HOTKEY
+        .split('+')
+        .map(|part| match part {
+            "super" => "cmd",
+            key => key.strip_prefix("Key").unwrap_or(key),
+        })
+        .collect::<Vec<_>>()
+        .join("-")
+        .to_ascii_lowercase();
+    let shortcut = Shortcut::from_keystroke(&keys, tr!("action.quick_access.label")).keys_text();
+    tr!("menubar.notch.maybe_hidden", shortcut = shortcut)
+}
+
+fn hint_line(hint: Hint, painted: Rc<std::cell::Cell<bool>>) -> Div {
+    let text = match hint {
+        Hint::MenuBarOverflow => overflow_hint_text(),
+    };
+    let line = div()
+        .relative()
+        .flex_none()
+        .text_style(TextStyle::Callout)
+        .child(text.clone());
+    #[cfg(test)]
+    let (role, node) = crate::ui::ds::components::probe::node_of(&line);
+    // Opening a window can fail. Building its element tree alone does not
+    // mean the person saw the hint. Wait for the line's own paint pass.
+    line.child(
+        gpui::canvas(
+            |_, _, _| {},
+            move |bounds, _, _, cx| {
+                if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
+                    return;
+                }
+                #[cfg(test)]
+                super::tests::record_hint(text, role, node.live().is_some());
+                if !painted.replace(true) {
+                    cx.defer(crate::app::services::menubar::note_notch_hint_shown);
+                }
+            },
+        )
+        .absolute()
+        .size_full(),
+    )
+}
+
 impl Render for PanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.ds().colors;
@@ -1189,6 +1241,9 @@ impl Render for PanelView {
             .rounded(px(dimension::RADIUS_LG))
             .bg(colors.bg_elevated.hsla)
             .child(input_activity())
+            .children(self.vm.read(cx).hint.map(|hint| {
+                hint_line(hint, self.hint_painted.clone()).text_color(colors.text_secondary.hsla)
+            }))
             .children(
                 error.map(|error| error_line(error).text_color(colors.status_danger_text.hsla)),
             )

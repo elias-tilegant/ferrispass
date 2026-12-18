@@ -50,6 +50,31 @@ pub fn install(state: Entity<AppState>, cx: &mut App) {
     });
 }
 
+/// Called only when the global shortcut opens Quick Access. Most opens
+/// never need to ask AppKit about the display.
+pub fn notch_hint_due(cx: &App) -> bool {
+    let Some(shell) = cx.try_global::<crate::app::SharedAppShell>() else {
+        return false;
+    };
+    let settings = shell.0.read(cx).settings();
+    !settings.notch_hint_shown
+        && settings.quick_access_hotkey_enabled
+        && super::hotkeys::registered(cx).quick_access.is_some()
+        && status_item::item_screen_has_a_notch()
+}
+
+/// Keep the flag on the same settings object that the main window saves.
+/// A failed write still leaves the in-memory flag set until the app quits.
+pub fn note_notch_hint_shown(cx: &mut App) {
+    crate::app::with_shared_shell(cx, |shell, cx| {
+        if !shell.settings().notch_hint_shown {
+            let mut settings = shell.settings().clone();
+            settings.notch_hint_shown = true;
+            shell.update_settings(settings, cx);
+        }
+    });
+}
+
 fn is_locked(state: &AppState) -> bool {
     // A different vault may still be open behind an unlock prompt.
     !state.has_any_unlocked()

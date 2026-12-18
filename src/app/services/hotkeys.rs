@@ -265,7 +265,14 @@ fn handle(events: Vec<GlobalHotKeyEvent>, cx: &mut App) {
         match shortcut {
             Shortcut::QuickAccess => {
                 activity::touch(ActivitySource::Hotkey);
-                crate::ui::windows::panel::toggle(cx);
+                use crate::ui::windows::panel;
+                if panel::is_open(cx) {
+                    panel::close(cx);
+                } else {
+                    let hint = super::menubar::notch_hint_due(cx)
+                        .then_some(crate::ui::vm::panel::Hint::MenuBarOverflow);
+                    panel::open_with_hint(hint, cx);
+                }
             }
             Shortcut::AutoType => {
                 // The typing would go to the panel, which has the keyboard.

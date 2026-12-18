@@ -470,11 +470,18 @@ pub struct FooterModel {
     pub note: Option<SharedString>,
 }
 
+/// Guidance for this opening only. The view supplies the localized text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hint {
+    MenuBarOverflow,
+}
+
 /// The panel's search, results and selection. Its `Debug` output gives the
 /// length of the query, never the query: what someone types is often a
 /// title.
 #[derive(Clone)]
 pub struct PanelVm {
+    pub(crate) hint: Option<Hint>,
     query: String,
     results: Vec<Hit>,
     selection: ListSelection,
@@ -521,6 +528,7 @@ impl std::fmt::Debug for PanelVm {
 impl Default for PanelVm {
     fn default() -> Self {
         Self {
+            hint: None,
             query: String::new(),
             results: Vec::new(),
             selection: ListSelection::first(0),
@@ -796,6 +804,7 @@ impl PanelVm {
 
     /// The panel closed at `now`.
     pub fn remember(&mut self, now: Instant) {
+        self.hint = None;
         self.remembered_at = Some(now);
         self.footer_note = None;
         self.error = None;

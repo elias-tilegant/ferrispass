@@ -61,7 +61,7 @@ use gpui_component::Root;
 use crate::app::{AppState, VaultStatus};
 use crate::launch::{LaunchContext, LaunchError, LaunchHandle, LaunchTarget};
 use crate::platform::activation::{self, KeptOut};
-use crate::ui::vm::panel::PanelVm;
+use crate::ui::vm::panel::{Hint, PanelVm};
 
 pub mod locked;
 pub mod view;
@@ -181,6 +181,10 @@ pub fn toggle(cx: &mut App) {
 /// a hidden FerrisPass the app is unhidden without activation first, and the
 /// windows that brings back are ordered out again.
 pub fn open(cx: &mut App) {
+    open_with_hint(None, cx);
+}
+
+pub(crate) fn open_with_hint(hint: Option<Hint>, cx: &mut App) {
     if is_open(cx) {
         return;
     }
@@ -195,6 +199,7 @@ pub fn open(cx: &mut App) {
     let now = cx.background_executor().now();
     vm.update(cx, |vm, cx| {
         vm.forget_if_stale(now);
+        vm.hint = hint;
         vm.refresh(state.read(cx));
     });
     let kept_out = activation::app_is_hidden().then(|| {
@@ -214,6 +219,8 @@ pub fn open(cx: &mut App) {
         }
         // No panel to show: the app goes back to how it was.
         Err(_) => {
+            let vm = cx.global::<PanelWindow>().vm.clone();
+            vm.update(cx, |vm, _| vm.hint = None);
             if let Some(kept_out) = kept_out {
                 hide_again(&kept_out, cx);
             }

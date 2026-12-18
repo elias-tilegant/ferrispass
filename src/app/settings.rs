@@ -76,6 +76,9 @@ pub struct AppSettings {
     /// before the switch existed reads it as on. Older builds ignore it.
     #[serde(default = "default_true")]
     pub quick_access_hotkey_enabled: bool,
+    /// The shortcut hint has been painted on a display with a camera cutout.
+    #[serde(default)]
+    pub notch_hint_shown: bool,
     /// Auto-type sequence template (KeePass placeholder grammar). The
     /// default mirrors `{USERNAME}{TAB}{PASSWORD}{ENTER}` - the
     /// canonical login-form sequence used by ~every browser-form on
@@ -339,6 +342,7 @@ impl Default for AppSettings {
             auto_type_enabled: false,
             auto_type_hotkey: default_auto_type_hotkey(),
             quick_access_hotkey_enabled: true,
+            notch_hint_shown: false,
             auto_type_sequence: default_auto_type_sequence(),
             biometric_allow_passcode_fallback: true,
             auto_sync_secs: default_auto_sync_secs(),
