@@ -1,0 +1,67 @@
+# The menu bar item
+
+FerrisPass shows a small shell in the Mac menu bar. A raised shell means at least one vault is unlocked. It stays raised when you switch to another vault's password prompt and can still get back to the first vault without a password. Lock everything remains available there. Once all vaults are locked the shell lies flat.
+
+Click the shell to open Quick Access over the app you are using. Click again to close it. Right-click or Control-click for the commands below.
+
+| Command | What it does |
+|---|---|
+| Quick Access | Opens the panel or keeps it open. |
+| Open FerrisPass | Brings the main window forward. |
+| Lock everything | Uses the main window's lock action. This row disappears when everything is locked. |
+| Settings | Opens settings in the main window. |
+| Quit | Takes the same path as Command-Q, including the prompt for an unsaved draft. |
+
+## How it works
+
+The desktop app installs the item once. Its button and menu rows share a click target that lives alongside the item on the main thread. The target sends events through a channel. AppKit opens the menu in the button callback, using a snapshot of the rows. The app can replace the rows for the next menu while this one is open. Each visible row carries a stable command ID. If the vault locks, choosing Settings still opens settings even though Quit has moved into that position in the next menu.
+
+The listener counts a left or right click as activity for auto-lock. Choosing a row adds no second tick. Installing the item and refreshing it leave the idle clock alone. The main window separately sets the clock when it starts auto-lock on unlock.
+
+The image combines a base, a flat or tilted shell and a keyhole that turns with the shell. FerrisPass draws both shapes at 18 and 36 pixels, then caches them. AppKit colors the 18-point template. The image description gives the app name and lock state. The command registry supplies the menu text. Neither the menu bar service nor the native item logs any text.
+
+## What the tests cover
+
+The image tests compare both shapes at both scales, inspect the pixels and clear margin, and decode the PNGs. A stand-in for AppKit delivers events through the same channel as the native item. The tests drive the panel, exercise each command and watch the lock state, the idle clock and the list of visible windows. They collect the image descriptions and menu titles through a lock cycle with distinctive test data. A fake biometric store records no retrieval on opening the locked panel, waiting or using the menu. Return in the panel then causes one retrieval.
+
+## Deviations
+
+The menu has five commands instead of nine. The icon has two states instead of 38. There is no fill level, eye, dot or preference to turn the item off. The hint for a crowded menu bar is still pending.
+
+## Limits
+
+When the panel loses focus, it may close before the click arrives. For 300 ms after the panel closes itself, the item ignores a click that would reopen it. This can also swallow a deliberate click just after Escape. The keyboard shortcut still works.
+
+Source tests inspect the native calls, main-thread guards, target ownership, selectors and window filter. They cannot establish what macOS draws, which events it delivers, or where the menu appears. The render text scan covers the window and design system code. A separate test compares the service's rows with the registry. The tests do not exercise a real keychain or establish how VoiceOver announces the image.
+
+## Mutation probes
+
+The following changes were tried in disposable copies. Each caused the indicated test to fail.
+
+| Deliberate change | What caught it |
+|---|---|
+| Use one shell twice or give a part color | Shape comparison and pixel tests |
+| Drop the template flag, add an unsafe site or remove a main-thread guard | Native calls, unsafe site count and guard tests |
+| Keep the click target only locally, take the stored value out or misspell a selector | Ownership and selector tests |
+| Show the menu from the service or read settings in the click target | Callback and call site tests |
+| Hide the item window, bypass the shared filter in the native build or pass no item number | Window tests and a separate test of the native source |
+| Ignore either click or count a vault update as activity | Idle clock tests |
+| Always toggle after focus loss | Click after the panel closes itself |
+| Skip the new menu on unlock or redraw on every notification | Menu and image histories |
+| Put a vault name in the description or hard-code a row | Test vault markers and registry comparison |
+| Run the panel's primary action as part of opening it | Biometric retrieval count |
+| Add logging in either module | Source scan for output calls |
+| Resolve a choice by its current position or send an index in place of a command ID | Settings across a lock and the visible row's ID |
+| Look only at the active vault or replace the lock action with opening the window | Locking a parked vault and the command tests |
+
+## How to check this on a Mac
+
+Use a test vault set up for Touch ID and an empty TextEdit document.
+
+1. With the cursor in TextEdit, click the item. Quick Access should appear with TextEdit still active. Click again. The panel should stay closed. Reopen it, type `nhq`, then press Escape twice. The cursor should return to TextEdit.
+2. Right-click the item and compare the rows under it with the table above. Look for any vault or entry text. Dismiss with Escape. Try Control-click and choose Quick Access, Open FerrisPass and Settings in turn.
+3. Choose Lock everything. Look for the flat shell and the shorter menu. Click the shell and wait. The panel should offer Touch ID without a system prompt. Press Return and use Touch ID. Look for the raised shell.
+4. Compare both shapes against a light and a dark menu bar. The item should pick up the system color and highlight when pressed. It should have no text beside it.
+5. With a vault open, hide FerrisPass with Command-H. In TextEdit, click the shell, type `nhq` and press Escape twice. Open the panel again with Control-Option-Command-P and dismiss it. The item should stay visible throughout, the main window should stay out of sight and FerrisPass should be hidden again after each dismissal.
+
+Implementation and local testing took about an hour of active work.
