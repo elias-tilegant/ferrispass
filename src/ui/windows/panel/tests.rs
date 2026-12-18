@@ -2294,6 +2294,13 @@ thread_local! {
     static PAINT: RefCell<Option<PaintedHint>> = const { RefCell::new(None) };
 }
 
+// Observe the flag in the paint callback itself. By the time the test
+// executor parks, opening, painting and the deferred write have all run.
+pub(super) fn check_before_first_paint(cx: &mut gpui::App) {
+    let shown = crate::app::with_shared_shell(cx, |shell, _| shell.settings().notch_hint_shown);
+    assert_eq!(shown, Some(false), "marked before the first paint");
+}
+
 pub(super) fn record_hint(text: gpui::SharedString, role: Option<Role>, live: bool) {
     PAINT.replace(Some(PaintedHint { text, role, live }));
 }

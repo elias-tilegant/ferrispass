@@ -1173,7 +1173,12 @@ fn hint_line(hint: Hint, painted: Rc<std::cell::Cell<bool>>) -> Div {
                     return;
                 }
                 #[cfg(test)]
-                super::tests::record_hint(text, role, node.live().is_some());
+                {
+                    if !painted.get() {
+                        super::tests::check_before_first_paint(cx);
+                    }
+                    super::tests::record_hint(text, role, node.live().is_some());
+                }
                 if !painted.replace(true) {
                     cx.defer(crate::app::services::menubar::note_notch_hint_shown);
                 }
