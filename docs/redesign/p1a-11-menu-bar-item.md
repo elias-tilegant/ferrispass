@@ -20,15 +20,25 @@ The listener counts a left or right click as activity for auto-lock. Choosing a 
 
 The image combines a base, a flat or tilted shell and a keyhole that turns with the shell. FerrisPass draws both shapes at 18 and 36 pixels, then caches them. AppKit colors the 18-point template. The image description gives the app name and lock state. The command registry supplies the menu text. Neither the menu bar service nor the native item logs any text.
 
+## The notch
+
+A full menu bar can hide the FerrisPass icon. On a MacBook, AppKit reported the same button position with the icon visible and hidden. FerrisPass therefore checks only whether the display that holds the button has a camera cutout. The tip can appear even when the icon is visible.
+
+Open Quick Access with Control-Option-Command-P on that display. A short reminder appears above the search field, even when the vault is locked. The first time the line is painted, FerrisPass records that it has been shown. It stays for that opening and goes away when you close the panel. If the setting cannot be saved, the reminder stays dismissed until you quit and may return on the next launch.
+
+The line uses the registered shortcut's key names. It has no button or live region. Tests check its exact text against a vault with distinctive names, then check secure input, masked typing and the first request to the biometric store separately.
+
 ## What the tests cover
 
 The image tests compare both shapes at both scales, inspect the pixels and clear margin, and decode the PNGs. A stand-in for AppKit delivers events through the same channel as the native item. The tests drive the panel, exercise each command and watch the lock state, the idle clock and the list of visible windows. They collect the image descriptions and menu titles through a lock cycle with distinctive test data. A fake biometric store records no retrieval on opening the locked panel, waiting or using the menu. Return in the panel then causes one retrieval.
 
 ## Deviations
 
-The menu has five commands instead of nine. The icon has two states instead of 38. There is no fill level, eye, dot or preference to turn the item off. The hint for a crowded menu bar is still pending.
+The menu has five commands instead of nine. The icon has two states instead of 38. There is no fill level, eye, dot or preference to turn the item off. The reminder is a line in Quick Access. There is no practice button.
 
 ## Limits
+
+Only opening the panel with the enabled, registered shortcut checks the display, and only until the reminder has been shown. A missing item, window or display leaves the reminder pending. FerrisPass does not watch for the menu bar filling up later. If the shortcut is off or you only use the Dock or the menu bar, you will not see the reminder.
 
 When the panel loses focus, it may close before the click arrives. For 300 ms after the panel closes itself, the item ignores a click that would reopen it. This can also swallow a deliberate click just after Escape. The keyboard shortcut still works.
 
@@ -53,6 +63,15 @@ The following changes were tried in disposable copies. Each caused the indicated
 | Add logging in either module | Source scan for output calls |
 | Resolve a choice by its current position or send an index in place of a command ID | Settings across a lock and the visible row's ID |
 | Look only at the active vault or replace the lock action with opening the window | Locking a parked vault and the command tests |
+| Never save the flag or save it when deciding to show the hint | Reopening and checking the flag before paint |
+| Request the hint on a click or read the display on every paint | Click and display read counts |
+| Ignore the cutout or query the main screen instead of the button's screen | Display cases and native source check |
+| Give the line an alert role or append the test vault name | Accessibility node and exact painted text |
+| Require the new settings field | Reading an older settings file |
+| Mark the hint while disabled or ignore a refused registration | Disabled and unavailable shortcut cases |
+| Skip secure input with the hint present | Secure input transitions on focus and close |
+| Clear the buffer on render or append typed characters to the reminder | Masked length and exact painted text after typing |
+| Trigger the Return action while drawing the hint | Biometric retrieval before confirmation |
 
 ## How to check this on a Mac
 
@@ -63,5 +82,6 @@ Use a test vault set up for Touch ID and an empty TextEdit document.
 3. Choose Lock everything. Look for the flat shell and the shorter menu. Click the shell and wait. The panel should offer Touch ID without a system prompt. Press Return and use Touch ID. Look for the raised shell.
 4. Compare both shapes against a light and a dark menu bar. The item should pick up the system color and highlight when pressed. It should have no text beside it.
 5. With a vault open, hide FerrisPass with Command-H. In TextEdit, click the shell, type `nhq` and press Escape twice. Open the panel again with Control-Option-Command-P and dismiss it. The item should stay visible throughout, the main window should stay out of sight and FerrisPass should be hidden again after each dismissal.
+6. Start with fresh test settings and the menu bar on a display without a notch. Open and close Quick Access with the shortcut. Expect no reminder. Move the menu bar to the MacBook display, click the icon and close the panel. Expect no reminder yet. Fill the menu bar, lock the test vault and use the shortcut. Check the reminder above the field and the absence of a Touch ID prompt. Type `nhq` and check for three dots. Press Return, unlock and check the search. Close and reopen with the shortcut, then quit, relaunch and try again. The reminder should be gone both times.
 
-Implementation and local testing took about an hour of active work.
+Implementation and local testing took about an hour and a half of active work.
