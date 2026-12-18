@@ -1486,6 +1486,8 @@ const ACTIVITY_CALL_SITES: &[(&str, &str)] = &[
     // A press of the quick access shortcut, when the one loop for the global
     // shortcuts hands it on.
     ("src/app/services/hotkeys.rs", "Hotkey"),
+    // The click that opens quick access or the status menu.
+    ("src/app/services/menubar/mod.rs", "StatusItem"),
     // Keys and clicks in the quick access panel.
     ("src/ui/windows/panel/view.rs", "Panel"),
     // The test of the clock as the app builds it. Its second thread stands in

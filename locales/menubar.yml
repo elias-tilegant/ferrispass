@@ -9,3 +9,10 @@ menubar:
     practice:
       en: Practice the shortcut
       de: Kürzel üben
+  state:
+    locked:
+      en: FerrisPass, locked
+      de: FerrisPass, gesperrt
+    unlocked:
+      en: FerrisPass, unlocked
+      de: FerrisPass, entsperrt

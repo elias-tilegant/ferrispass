@@ -87,6 +87,7 @@ struct PanelWindow {
     /// The app was hidden when the open window opened: the windows the
     /// unhide brought back and the panel ordered out again.
     kept_out: Option<KeptOut>,
+    closed_from_inside: Option<std::time::Instant>,
     _state_changes: Subscription,
 }
 
@@ -109,6 +110,7 @@ fn panel(cx: &mut App) -> Option<(Entity<PanelVm>, Entity<AppState>)> {
         state: state.clone(),
         launches: Vec::new(),
         kept_out: None,
+        closed_from_inside: None,
         _state_changes: subscription,
     });
     Some((vm, state))
@@ -151,6 +153,17 @@ fn toggle_menu(cx: &mut App) {
 pub fn is_open(cx: &App) -> bool {
     cx.try_global::<PanelWindow>()
         .is_some_and(|panel| panel.handle.is_some())
+}
+
+/// A click on the menu bar item can cost the panel the keyboard before
+/// the click reaches the app. Do not reopen it in that case.
+pub fn closed_itself_just_now(cx: &App) -> bool {
+    cx.try_global::<PanelWindow>()
+        .and_then(|panel| panel.closed_from_inside)
+        .is_some_and(|at| {
+            cx.background_executor().now().saturating_duration_since(at)
+                < std::time::Duration::from_millis(300)
+        })
 }
 
 /// Opens the panel when it is closed and closes it when it is open: what
@@ -250,6 +263,7 @@ pub fn close(cx: &mut App) {
 /// hidden again once GPUI has removed the panel's window, which happens
 /// when the window's update ends.
 fn close_from(window: &mut Window, cx: &mut App) {
+    cx.global_mut::<PanelWindow>().closed_from_inside = Some(cx.background_executor().now());
     let kept_out = forget_window(cx).and_then(|(_, kept_out)| kept_out);
     window.remove_window();
     if let Some(kept_out) = kept_out {

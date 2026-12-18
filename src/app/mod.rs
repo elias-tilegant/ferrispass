@@ -124,6 +124,7 @@ pub fn run() {
         // Held globally so a window closed with Cmd+W can be reopened from
         // the Dock against the same state, rather than restarting the app.
         cx.set_global(SharedAppState(app_state.clone()));
+        services::menubar::install(app_state.clone(), cx);
         open_main_window(cx, app_state, startup_settings.window);
     });
 }
