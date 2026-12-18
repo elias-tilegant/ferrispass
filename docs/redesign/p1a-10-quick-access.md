@@ -83,6 +83,23 @@ The characterization tests and `src/i18n/tests.rs` are unchanged and pass.
 
 The open and the locked panel were tried with a preview build before they were merged; the list is in PR #31. Without VoiceOver, Control-Option-Command-P opened the panel; with VoiceOver running it did not (Limits). The checks for the hidden app, the preview, a search without a match, the error line and the menu, and the 50 alternating presses of both shortcuts, are listed in PR #44 for a run by hand with the preview build.
 
+## The security contract
+
+The [contract](../../SECURITY.md#security-contract) was updated after the panel merged. The clipboard tests follow a copy from each part of the panel to the service. The privacy tests distinguish the words an assistive app reads on a row from the ID it uses to find that row.
+
+| Rule | Tests |
+|---|---|
+| Keyboard and search field | `copies_go_through_the_clipboard_service_and_keep_the_panel_open`, `return_runs_the_main_action_of_the_kind`, `the_search_field_never_writes_its_text_to_the_pasteboard`, `arrow_keys_and_cmd_c_reach_the_panel_while_the_search_field_is_focused` |
+| Preview and footer menu | `preview_copies_go_through_the_service_and_keep_the_panel_open`, `the_preview_reads_the_entry_of_the_hit_not_the_main_selection`, `a_click_on_the_value_or_the_copy_button_runs_the_handler`, `the_more_menu_lists_the_panel_commands_enabled_for_the_selection`, `panel_more_lists_every_panel_command`, `menu_open_is_set_while_the_popover_shows` |
+| Single clipboard path and timer | `the_panel_never_touches_the_pasteboard`, `the_secret_field_never_touches_the_clipboard`, `a_copy_is_cleared_after_the_time_the_settings_give` |
+| Logs and result row IDs | `nothing_in_the_panel_logs_a_title`, `the_locked_panel_never_logs`, `the_panel_model_debug_names_no_entry`, `panel_ids_carry_no_title_user_or_host`, `a_row_is_named_after_the_pattern_and_never_by_the_letters_prd`, `an_accessibility_id_takes_literal_names_only` |
+| Website and SAP errors | `a_failed_website_shows_a_carmine_line_without_the_title`, `a_refused_sign_in_shows_a_carmine_line_and_keeps_the_panel_open` |
+| Preview and locked input | `the_preview_shows_the_user_and_hides_the_secret_and_the_code`, `the_preview_passes_the_flags_the_field_and_the_ring_need`, `only_build_names_what_the_locked_panel_draws`, `typed_keys_show_as_dots_and_never_as_a_value`, `only_the_dots_show_how_much_was_typed` |
+
+The footer offers Copy password, Copy user name, Copy code and Copy address when the selected entry has those values. The menu test clicks Copy user name. The row and clipboard tests would miss a different row copying the wrong value through the same service.
+
+The log scans cover the panel and view model sources. They can miss direct writes to stderr and calls in helpers outside those folders. The website error test uses an entry without a user name. The preview scan follows the rendered fields from the call to `preview` and cannot catch a second use of the values before that call.
+
 ## Limits
 
 - The test platform knows no window kinds, never activates an app, cannot hide one and makes a window key only when a test asks it to. That the panel is a non-activating panel over another app, that the app behind keeps the front and gets the keyboard back, that macOS takes both shortcuts on one manager, and that the main window stays off the screen over a hidden app need a run on a Mac.
