@@ -312,6 +312,8 @@ pub(crate) mod fake {
     }
 
     pub(super) fn hide_app(cx: &mut App) {
+        // Model the adverse case: hiding can cancel a tracked menu.
+        status_item::fake::dismiss_menu();
         note(Step::Hide {
             windows: cx.windows().len(),
         });

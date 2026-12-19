@@ -588,6 +588,7 @@ fn menu_choice_after_panel_focus_loss_still_reaches_main(cx: &mut TestAppContext
     gpui::VisualTestContext::from_window(panel, cx).deactivate_window();
     cx.run_until_parked();
     assert!(!opened(cx));
+    assert_menu_held();
     fake::choose(3);
     cx.run_until_parked();
     assert!(is_active(cx, app.main));
@@ -595,4 +596,156 @@ fn menu_choice_after_panel_focus_loss_still_reaches_main(cx: &mut TestAppContext
         state.overlay(),
         crate::app::Overlay::Settings
     )));
+}
+
+fn assert_menu_held() {
+    assert!(fake::shown_menu().is_some());
+    assert!(!windows::on_screen().contains(&windows::MAIN_WINDOW));
+    assert!(
+        !windows::steps()
+            .iter()
+            .any(|s| matches!(s, windows::Step::Hide { .. } | windows::Step::OrderFront))
+    );
+}
+
+fn hidden_panel_loses_focus(app: &Harness, cx: &mut TestAppContext) {
+    windows::hide_for_test();
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    fake::right_click();
+    gpui::VisualTestContext::from_window(panel, cx).deactivate_window();
+    cx.run_until_parked();
+    assert!(!opened(cx));
+}
+
+#[gpui::test]
+fn cancel_menu_restores_hidden_app_after_tracking(cx: &mut TestAppContext) {
+    let app = setup(cx);
+    hidden_panel_loses_focus(&app, cx);
+    assert_menu_held();
+    fake::dismiss_menu();
+    cx.run_until_parked();
+    assert!(crate::platform::activation::app_is_hidden());
+    windows::unhide_for_test();
+    assert!(windows::on_screen().contains(&windows::MAIN_WINDOW));
+}
+
+#[gpui::test]
+fn menu_reopened_panel_inherits_hidden_app(cx: &mut TestAppContext) {
+    let app = setup(cx);
+    hidden_panel_loses_focus(&app, cx);
+    assert_menu_held();
+    fake::choose(0);
+    cx.run_until_parked();
+    assert!(opened(cx));
+    assert!(!windows::on_screen().contains(&windows::MAIN_WINDOW));
+    cx.update(panel::close);
+    assert!(crate::platform::activation::app_is_hidden());
+}
+
+fn overdue_choice(cx: &mut TestAppContext, command: CommandId) -> Harness {
+    let app = setup(cx);
+    fake::right_click();
+    cx.run_until_parked();
+    let index = fake::shown_menu()
+        .unwrap()
+        .iter()
+        .position(|row| row.id == row_id(command))
+        .unwrap();
+    // Simulate a menu that held up the timer. Do not advance the executor.
+    activity::reset(SystemTime::now() - IDLE);
+    assert!(!app.state.read_with(cx, |state, _| is_locked(state)));
+    fake::choose(index);
+    cx.run_until_parked();
+    assert!(app.state.read_with(cx, |state, _| is_locked(state)));
+    app
+}
+
+#[gpui::test]
+fn menu_locks_before_opening_main_when_the_tick_is_delayed(cx: &mut TestAppContext) {
+    let app = overdue_choice(cx, CommandId::APP_OPEN);
+    assert!(is_active(cx, app.main));
+}
+
+#[gpui::test]
+fn menu_locks_before_opening_quick_access_when_the_tick_is_delayed(cx: &mut TestAppContext) {
+    overdue_choice(cx, CommandId::APP_QUICK_ACCESS);
+    assert!(opened(cx));
+}
+
+#[gpui::test]
+fn menu_locks_before_settings_when_the_tick_is_delayed(cx: &mut TestAppContext) {
+    let app = overdue_choice(cx, CommandId::APP_SETTINGS);
+    assert!(app.state.read_with(cx, |state, _| matches!(
+        state.overlay(),
+        crate::app::Overlay::Settings
+    )));
+}
+
+#[gpui::test]
+fn menu_dismissal_also_observes_an_overdue_lock(cx: &mut TestAppContext) {
+    let app = setup(cx);
+    fake::right_click();
+    cx.run_until_parked();
+    activity::reset(SystemTime::now() - IDLE);
+    fake::dismiss_menu();
+    cx.run_until_parked();
+    assert!(app.state.read_with(cx, |state, _| is_locked(state)));
+}
+
+fn search_before_deadline(cx: &mut TestAppContext, lose_focus: bool) {
+    let app = setup(cx);
+    windows::hide_for_test();
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    cx.simulate_input(panel, "Work");
+    cx.run_until_parked();
+    let vm = cx.update(|cx| panel::for_test(cx).1.unwrap());
+    vm.read_with(cx, |vm, _| {
+        assert_eq!(vm.query(), "Work");
+        assert!(!vm.results().is_empty());
+    });
+    fake::right_click();
+    cx.run_until_parked();
+    if lose_focus {
+        gpui::VisualTestContext::from_window(panel, cx).deactivate_window();
+        cx.run_until_parked();
+    }
+    activity::reset(SystemTime::now() - IDLE);
+    fake::choose(0);
+    cx.run_until_parked();
+    assert!(app.state.read_with(cx, |state, _| is_locked(state)));
+    vm.read_with(cx, |vm, _| {
+        assert!(vm.results().is_empty());
+        assert!(vm.query().is_empty());
+    });
+    assert!(opened(cx));
+    assert!(!windows::on_screen().contains(&windows::MAIN_WINDOW));
+    cx.update(panel::close);
+    assert!(crate::platform::activation::app_is_hidden());
+}
+
+#[gpui::test]
+fn overdue_menu_choice_replaces_an_open_search_with_the_locked_panel(cx: &mut TestAppContext) {
+    search_before_deadline(cx, false);
+}
+
+#[gpui::test]
+fn overdue_menu_choice_forgets_a_search_that_already_lost_focus(cx: &mut TestAppContext) {
+    search_before_deadline(cx, true);
+}
+
+#[gpui::test]
+fn menu_cannot_show_an_open_vault_if_the_lock_check_is_unavailable(cx: &mut TestAppContext) {
+    let app = setup(cx);
+    fake::right_click();
+    cx.run_until_parked();
+    app.main
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    activity::reset(SystemTime::now() - IDLE);
+    fake::choose(0);
+    cx.run_until_parked();
+    assert!(!opened(cx));
 }

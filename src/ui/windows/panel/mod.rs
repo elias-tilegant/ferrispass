@@ -85,7 +85,9 @@ struct PanelWindow {
     /// from the settings, or when the vault is locked. Drop = remove.
     launches: Vec<Task<()>>,
     /// The app was hidden when the open window opened: the windows the
-    /// unhide brought back and the panel ordered out again.
+    /// unhide brought back and the panel ordered out again. If the panel
+    /// closed during menu tracking, keep them here until the choice or
+    /// dismissal decides whether to bring them back or hide the app.
     kept_out: Option<KeptOut>,
     closed_from_inside: Option<std::time::Instant>,
     _state_changes: Subscription,
@@ -123,11 +125,7 @@ fn state_changed(vm: &Entity<PanelVm>, state: &Entity<AppState>, cx: &mut App) {
     let was_open = vm.read(cx).vault_name().is_some();
     if was_open && !open {
         close(cx);
-        cx.global_mut::<PanelWindow>().launches.clear();
-        vm.update(cx, |vm, cx| {
-            vm.forget();
-            cx.notify();
-        });
+        forget_search_and_launches(vm, cx);
         return;
     }
     if is_open(cx) {
@@ -136,6 +134,27 @@ fn state_changed(vm: &Entity<PanelVm>, state: &Entity<AppState>, cx: &mut App) {
             cx.notify();
         });
     }
+}
+
+fn forget_search_and_launches(vm: &Entity<PanelVm>, cx: &mut App) {
+    cx.global_mut::<PanelWindow>().launches.clear();
+    vm.update(cx, |vm, cx| {
+        vm.forget();
+        cx.notify();
+    });
+}
+
+/// A command can reopen Quick Access before the state observer runs.
+/// Wipe the previous search first. Leave the hidden windows for the
+/// command or dismissal to restore, just as on focus loss during tracking.
+pub(crate) fn locked_during_menu(cx: &mut App) {
+    let Some(vm) = cx.try_global::<PanelWindow>().map(|p| p.vm.clone()) else {
+        return;
+    };
+    if let Some(kept_out) = remove_panel(cx) {
+        cx.global_mut::<PanelWindow>().kept_out = Some(kept_out);
+    }
+    forget_search_and_launches(&vm, cx);
 }
 
 /// The footer's menu button: opens the footer's menu, or closes it.
@@ -205,9 +224,11 @@ pub(crate) fn open_with_hint(hint: Option<Hint>, cx: &mut App) {
         vm.hint = hint;
         vm.refresh(state.read(cx));
     });
-    let kept_out = activation::app_is_hidden().then(|| {
-        activation::unhide_without_activation();
-        activation::order_out_app_windows()
+    let kept_out = cx.global_mut::<PanelWindow>().kept_out.take().or_else(|| {
+        activation::app_is_hidden().then(|| {
+            activation::unhide_without_activation();
+            activation::order_out_app_windows()
+        })
     });
     let opened = cx.open_window(window_options(cx), |window, cx| {
         let view = cx.new(|cx| PanelView::new(vm, state, window, cx));
@@ -226,7 +247,7 @@ pub(crate) fn open_with_hint(hint: Option<Hint>, cx: &mut App) {
             let vm = cx.global::<PanelWindow>().vm.clone();
             vm.update(cx, |vm, _| vm.hint = None);
             if let Some(kept_out) = kept_out {
-                hide_again(&kept_out, cx);
+                hide_again(kept_out, cx);
             }
         }
     }
@@ -263,6 +284,19 @@ pub fn close(cx: &mut App) {
 /// window. Restore windows only after the outcome is known, so a hidden
 /// app never hides again just before it has to show a warning.
 pub(crate) fn close_for_command(cx: &mut App, command: impl FnOnce(&mut App) -> bool) -> bool {
+    let kept_out = remove_panel(cx).or_else(|| take_parked_windows(cx));
+    let needs_main = command(cx);
+    if let Some(kept_out) = kept_out {
+        if needs_main {
+            activation::order_front(&kept_out);
+        } else {
+            hide_again(kept_out, cx);
+        }
+    }
+    needs_main
+}
+
+fn remove_panel(cx: &mut App) -> Option<KeptOut> {
     let view = cx
         .try_global::<PanelWindow>()
         .and_then(|panel| panel.view.as_ref())
@@ -270,19 +304,9 @@ pub(crate) fn close_for_command(cx: &mut App, command: impl FnOnce(&mut App) -> 
     if let Some(view) = view {
         view.update(cx, |view, _| view.locked.wipe());
     }
-    let kept_out = forget_window(cx).and_then(|(handle, kept_out)| {
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
-        kept_out
-    });
-    let needs_main = command(cx);
-    if let Some(kept_out) = kept_out {
-        if needs_main {
-            activation::order_front(&kept_out);
-        } else {
-            hide_again(&kept_out, cx);
-        }
-    }
-    needs_main
+    let (handle, kept_out) = forget_window(cx)?;
+    let _ = handle.update(cx, |_, window, _| window.remove_window());
+    kept_out
 }
 
 /// Closes the panel from inside its window, whose handle cannot be updated
@@ -296,7 +320,7 @@ fn close_from(window: &mut Window, cx: &mut App) {
     let kept_out = forget_window(cx).and_then(|(_, kept_out)| kept_out);
     window.remove_window();
     if let Some(kept_out) = kept_out {
-        cx.defer(move |cx| hide_again(&kept_out, cx));
+        cx.defer(move |cx| hide_again(kept_out, cx));
     }
 }
 
@@ -311,12 +335,32 @@ fn close_for_main_window(window: &mut Window, cx: &mut App) {
     }
 }
 
+fn take_parked_windows(cx: &mut App) -> Option<KeptOut> {
+    if !cx.has_global::<PanelWindow>() || is_open(cx) {
+        return None;
+    }
+    cx.global_mut::<PanelWindow>().kept_out.take()
+}
+
+/// A cancelled menu has no command to take over the hidden windows.
+pub(crate) fn menu_dismissed(cx: &mut App) {
+    if let Some(kept_out) = take_parked_windows(cx) {
+        hide_again(kept_out, cx);
+    }
+}
+
 /// Hides the app again after the panel showed over it while it was hidden.
 /// The windows the panel ordered out go back first, so that the hide takes
 /// them along: an unhide, a click in the Dock or Cmd+Tab, brings back only
 /// the windows that were on the screen when the app was hidden.
-fn hide_again(kept_out: &KeptOut, cx: &mut App) {
-    activation::order_front(kept_out);
+fn hide_again(kept_out: KeptOut, cx: &mut App) {
+    // Hiding during tracking can cancel the selection. The panel and its
+    // input are already gone. Keep only the windows to restore.
+    if crate::platform::status_item::menu_is_open() {
+        cx.global_mut::<PanelWindow>().kept_out = Some(kept_out);
+        return;
+    }
+    activation::order_front(&kept_out);
     activation::hide_app(cx);
 }
 

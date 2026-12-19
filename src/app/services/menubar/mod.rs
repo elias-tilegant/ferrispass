@@ -40,12 +40,13 @@ pub fn install(state: Entity<AppState>, cx: &mut App) {
         }
     });
     let listen = cx.spawn(async move |cx| {
+        let mut choice = None;
         while let Ok(event) = events.recv().await {
             cx.update(|cx| {
                 // App activation can reach the unlock screen before a menu
                 // command finishes dispatching, including Open Settings.
                 state.update(cx, |state, _| state.require_biometric_confirmation());
-                handle(event, cx);
+                handle(event, &mut choice, cx);
             });
         }
     });
@@ -97,9 +98,30 @@ fn refresh(locked: bool) {
     status_item::set_menu(rows(locked).into_iter().map(|(_, row)| row).collect());
 }
 
-fn handle(event: Event, cx: &mut App) {
+fn handle(event: Event, choice: &mut Option<CommandId>, cx: &mut App) {
     if let Event::Click(at) | Event::MenuOpened(at) = event {
         activity::touch_at(ActivitySource::StatusItem, at);
+    }
+    // Menu tracking can delay the timer. Check before any command can
+    // show vault contents or accept fresh input, including after Escape.
+    if matches!(event, Event::Click(_) | Event::MenuClosed) {
+        let was_open = panel::is_open(cx);
+        match enforce_auto_lock(cx) {
+            LockCheck::Unchanged => {}
+            LockCheck::Locked => {
+                panel::locked_during_menu(cx);
+                if matches!(event, Event::Click(_)) && was_open {
+                    panel::menu_dismissed(cx);
+                    return;
+                }
+            }
+            LockCheck::Unavailable => {
+                // Never raise an open vault without checking its deadline.
+                *choice = None;
+                panel::close(cx);
+                return;
+            }
+        }
     }
     match event {
         Event::Click(_) => {
@@ -108,13 +130,43 @@ fn handle(event: Event, cx: &mut App) {
                 panel::toggle(cx);
             }
         }
-        Event::MenuOpened(_) => {}
-        Event::MenuChoice(id) => {
-            if let Some(command) = command_for(id) {
+        Event::MenuOpened(_) => *choice = None,
+        Event::MenuChoice(id) => *choice = command_for(id),
+        Event::MenuClosed => {
+            if let Some(command) = choice.take() {
                 run(command, cx);
+            } else {
+                panel::menu_dismissed(cx);
             }
         }
     }
+}
+
+enum LockCheck {
+    Unchanged,
+    Locked,
+    Unavailable,
+}
+
+fn enforce_auto_lock(cx: &mut App) -> LockCheck {
+    if crate::app::with_shared_state(cx, |state, _| is_locked(state)) == Some(true) {
+        return LockCheck::Unchanged;
+    }
+    let Some(main) = actions::main_window(cx) else {
+        return LockCheck::Unavailable;
+    };
+    main.update(cx, |_, window, cx| {
+        crate::app::with_shared_shell(cx, |shell, cx| {
+            if shell.auto_lock_due(cx) != Some(true) {
+                return LockCheck::Unchanged;
+            }
+            shell.lock_vault_automatically(window, cx);
+            LockCheck::Locked
+        })
+    })
+    .ok()
+    .flatten()
+    .unwrap_or(LockCheck::Unavailable)
 }
 
 // AppKit keeps a tag on each row while its menu is open. The next menu can

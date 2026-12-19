@@ -18,6 +18,8 @@ pub enum Event {
     Click(SystemTime),
     MenuOpened(SystemTime),
     MenuChoice(u32),
+    /// Follows the optional choice once AppKit has finished tracking.
+    MenuClosed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,6 +53,10 @@ mod notch {
     pub(super) fn has_cutout(safe_top: Option<f64>) -> bool {
         safe_top.is_some_and(|top| top > 0.0)
     }
+}
+
+pub(crate) fn menu_is_open() -> bool {
+    system::menu_is_open()
 }
 
 pub fn window_number() -> Option<isize> {
@@ -117,6 +123,7 @@ mod system {
                     if menu {
                         if installed.events.try_send(Event::MenuOpened(at)).is_ok() {
                             show_menu(installed);
+                            let _ = installed.events.try_send(Event::MenuClosed);
                         }
                     } else {
                         let _ = installed.events.try_send(Event::Click(at));
@@ -284,6 +291,13 @@ mod system {
         notch::has_cutout(inset)
     }
 
+    pub(super) fn menu_is_open() -> bool {
+        INSTALLED.with(|slot| {
+            slot.get()
+                .is_some_and(|item| item.tracking.try_borrow().is_err())
+        })
+    }
+
     pub(super) fn window_number() -> Option<isize> {
         let mtm = MainThreadMarker::new()?;
         INSTALLED.with(|slot| Some(slot.get()?.item.button(mtm)?.window()?.windowNumber()))
@@ -299,6 +313,9 @@ mod system {
     pub(super) fn set_image(_: &TemplateImage, _: &str) {}
     pub(super) fn set_menu(_: Vec<MenuRow>) {}
     pub(super) fn item_screen_has_a_notch() -> bool {
+        false
+    }
+    pub(super) fn menu_is_open() -> bool {
         false
     }
     pub(super) fn window_number() -> Option<isize> {
@@ -440,19 +457,29 @@ pub(crate) mod fake {
         });
     }
 
+    pub(super) fn menu_is_open() -> bool {
+        STATE.with_borrow(|s| s.shown.is_some())
+    }
+
     pub(crate) fn choose(index: usize) {
-        STATE.with_borrow_mut(|state| {
-            if let Some(rows) = state.shown.take()
-                && let Some(row) = rows.get(index)
+        STATE.with_borrow(|state| {
+            if let Some(row) = state.shown.as_ref().and_then(|rows| rows.get(index))
                 && let Some(sender) = &state.events
             {
                 let _ = sender.try_send(Event::MenuChoice(row.id));
             }
         });
+        dismiss_menu();
     }
 
     pub(crate) fn dismiss_menu() {
-        STATE.with_borrow_mut(|state| state.shown = None);
+        STATE.with_borrow_mut(|state| {
+            if state.shown.take().is_some()
+                && let Some(sender) = &state.events
+            {
+                let _ = sender.try_send(Event::MenuClosed);
+            }
+        });
     }
 
     pub(crate) fn steps() -> Vec<Step> {
@@ -632,6 +659,11 @@ mod tests {
         assert!(guard < click.find("try_send(").unwrap());
         assert!(!body(&code, "chosen").contains("tracking"));
         assert!(click.contains("letat=SystemTime::now();ifmenu{ifinstalled.events.try_send(Event::MenuOpened(at)).is_ok(){show_menu(installed)"));
+        assert!(
+            click
+                .contains("show_menu(installed);let_=installed.events.try_send(Event::MenuClosed)")
+        );
+        assert!(body(&code, "menu_is_open").contains("tracking.try_borrow().is_err()"));
         assert!(click.contains("try_send(Event::Click(at))"));
         let mut files = Vec::new();
         probe::rust_files(
@@ -772,12 +804,16 @@ mod tests {
         assert!(matches!(events.try_recv(), Ok(Event::MenuOpened(_))));
         fake::click();
         fake::right_click();
+        assert!(menu_is_open());
         fake::choose(1);
+        assert!(!menu_is_open());
+        assert_eq!(events.try_recv(), Ok(Event::MenuClosed));
         assert!(events.is_empty());
         fake::right_click();
         fake::dismiss_menu();
         fake::click();
         assert!(matches!(events.try_recv(), Ok(Event::MenuOpened(_))));
+        assert_eq!(events.try_recv(), Ok(Event::MenuClosed));
         assert!(matches!(events.try_recv(), Ok(Event::Click(_))));
     }
 
@@ -792,6 +828,7 @@ mod tests {
         fake::choose(0);
         assert!(matches!(events.try_recv(), Ok(Event::MenuOpened(_))));
         assert_eq!(events.try_recv(), Ok(Event::MenuChoice(71)));
+        assert_eq!(events.try_recv(), Ok(Event::MenuClosed));
         assert!(fake::shown_menu().is_none());
         fake::choose(0);
         assert!(events.is_empty());
