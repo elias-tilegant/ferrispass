@@ -194,7 +194,10 @@ pub(crate) fn open_with_hint(hint: Option<Hint>, cx: &mut App) {
     // A run that counts down or types stops here, before the panel takes
     // the keyboard. `cancel` returns once no key of the run can still go
     // out; the typer looks at it before every character.
-    state.update(cx, |state, _| state.rotate_auto_type_context());
+    state.update(cx, |state, _| {
+        state.rotate_auto_type_context();
+        state.require_biometric_confirmation();
+    });
     put_recent_vault_on_the_unlock_screen(&state, cx);
     let now = cx.background_executor().now();
     vm.update(cx, |vm, cx| {
@@ -241,7 +244,11 @@ fn put_recent_vault_on_the_unlock_screen(state: &Entity<AppState>, cx: &mut App)
         state.recents().first().map(|recent| recent.path.clone())
     };
     if let Some(path) = recent {
-        state.update(cx, |state, cx| state.request_password(path, cx));
+        state.update(cx, |state, cx| {
+            state.request_password(path, cx);
+            // Set the policy before the main window reads the new request.
+            state.require_biometric_confirmation();
+        });
     }
 }
 

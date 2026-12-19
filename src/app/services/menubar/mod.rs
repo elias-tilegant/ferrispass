@@ -41,7 +41,12 @@ pub fn install(state: Entity<AppState>, cx: &mut App) {
     });
     let listen = cx.spawn(async move |cx| {
         while let Ok(event) = events.recv().await {
-            cx.update(|cx| handle(event, cx));
+            cx.update(|cx| {
+                // App activation can reach the unlock screen before a menu
+                // command finishes dispatching, including Open Settings.
+                state.update(cx, |state, _| state.require_biometric_confirmation());
+                handle(event, cx);
+            });
         }
     });
     cx.set_global(Listener {

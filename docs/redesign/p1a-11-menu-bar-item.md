@@ -20,6 +20,12 @@ The listener counts a left or right click as activity for auto-lock. Choosing a 
 
 The image combines a base, a flat or tilted shell and a keyhole that turns with the shell. FerrisPass draws both shapes at 18 and 36 pixels, then caches them. AppKit colors the 18-point template. The image description gives the app name and lock state. The command registry supplies the menu text. Neither the menu bar service nor the native item logs any text.
 
+## Touch ID and focus
+
+Opening Quick Access or using the menu bar while the vault is waiting for a password makes Touch ID wait for confirmation on this visit. This also applies when Quick Access puts the most recent vault on the unlock screen. Closing the panel or dismissing Settings can give the main window focus again. Neither action asks for a fingerprint.
+
+The main window checks eligibility both when it schedules an automatic prompt and when the deferred action runs. A request already with macOS can still finish. Return and the unlock button in the panel still work, as does the main window's Touch ID button. A fresh request from the main window or a normal launch can use automatic Touch ID again.
+
 ## The notch
 
 A full menu bar can hide the FerrisPass icon. On a MacBook, AppKit reported the same button position with the icon visible and hidden. FerrisPass therefore checks only whether the display that holds the button has a camera cutout. The tip can appear even when the icon is visible.
@@ -30,7 +36,7 @@ The line uses the registered shortcut's key names. It has no button or live regi
 
 ## What the tests cover
 
-The image tests compare both shapes at both scales, inspect the pixels and clear margin, and decode the PNGs. A stand-in for AppKit delivers events through the same channel as the native item. The tests drive the panel, exercise each command and watch the lock state, the idle clock and the list of visible windows. They collect the image descriptions and menu titles through a lock cycle with distinctive test data. A fake biometric store records no retrieval on opening the locked panel, waiting or using the menu. Return in the panel then causes one retrieval.
+The image tests compare both shapes at both scales, inspect the pixels and clear margin, and decode the PNGs. A stand-in for AppKit delivers events through the same channel as the native item. The tests drive the panel, exercise each command and watch the lock state, the idle clock and the list of visible windows. They collect the image descriptions and menu titles through a lock cycle with distinctive test data. A fake biometric store records no retrieval on opening the locked panel, waiting or using the menu. Return in the panel then causes one retrieval. Tests explicitly activate the main window after Open FerrisPass, after closing Settings and after dismissing Quick Access. A separate test inserts a confirmation requirement after scheduling and before the deferred call.
 
 ## Deviations
 
@@ -74,6 +80,10 @@ The following changes were tried in disposable copies. Each caused the indicated
 | Skip secure input with the hint present | Secure input transitions on focus and close |
 | Clear the buffer on render or append typed characters to the reminder | Masked length and exact painted text after typing |
 | Trigger the Return action while drawing the hint | Biometric retrieval before confirmation |
+| Omit confirmation on menu events | Main window activation after Open FerrisPass and after dismissing Settings |
+| Omit confirmation for a recent vault or an already pending vault | Opening after a lock or returning from the shortcut |
+| Skip the check in the deferred prompt | A request queued before Quick Access still reached the biometric store |
+| Keep requiring confirmation on a fresh main-window visit | The normal automatic prompt never started |
 
 ## How to check this on a Mac
 
@@ -85,5 +95,6 @@ Use a test vault set up for Touch ID and an empty TextEdit document.
 4. Compare both shapes against a light and a dark menu bar. The item should pick up the system color and highlight when pressed. It should have no text beside it.
 5. With a vault open, hide FerrisPass with Command-H. In TextEdit, click the shell, type `nhq` and press Escape twice. Open the panel again with Control-Option-Command-P and dismiss it. The item should stay visible throughout, the main window should stay out of sight and FerrisPass should be hidden again after each dismissal.
 6. Start with fresh test settings and the menu bar on a display without a notch. Open and close Quick Access with the shortcut. Expect no reminder. Move the menu bar to the MacBook display, click the icon and close the panel. Expect no reminder yet. Fill the menu bar, lock the test vault and use the shortcut. Check the reminder above the field and the absence of a Touch ID prompt. Type `nhq` and check for three dots. Press Return, unlock and check the search. Close and reopen with the shortcut, then quit, relaunch and try again. The reminder should be gone both times.
+7. With the main window in front, lock the test vault again. Click the shell and dismiss the panel. Choose Open FerrisPass, then Settings. Close Settings. Switch to TextEdit and back. Check for no automatic prompt throughout. Open Quick Access with the shortcut and dismiss it. Return to the main window and use its Touch ID button. Expect one prompt. On a fresh launch with the same enrolled vault, check that automatic Touch ID can still start.
 
-Implementation and local testing took about an hour and a half of active work.
+Implementation and local testing took about two hours of active work.
