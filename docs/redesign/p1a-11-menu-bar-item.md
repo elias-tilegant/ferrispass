@@ -24,7 +24,7 @@ The image combines a base, a flat or tilted shell and a keyhole that turns with 
 
 A full menu bar can hide the FerrisPass icon. On a MacBook, AppKit reported the same button position with the icon visible and hidden. FerrisPass therefore checks only whether the display that holds the button has a camera cutout. The tip can appear even when the icon is visible.
 
-Open Quick Access with Control-Option-Command-P on that display. A short reminder appears above the search field, even when the vault is locked. The first time the line is painted, FerrisPass records that it has been shown. It stays for that opening and goes away when you close the panel. If the setting cannot be saved, the reminder stays dismissed until you quit and may return on the next launch.
+Open Quick Access with Control-Option-Command-P on that display. A short reminder appears above the search field, even when the vault is locked. The first time the line is painted, FerrisPass records that it has been shown. It stays for that opening and goes away when you close the panel. If the setting cannot be saved, the reminder stays dismissed until you quit and may return on the next launch. The reminder updates only its own field in the settings file. A failed reminder write stays quiet. A failed change you make in Settings still reports an error.
 
 The line uses the registered shortcut's key names. It has no button or live region. Tests check its exact text against a vault with distinctive names, then check secure input, masked typing and the first request to the biometric store separately.
 
@@ -63,7 +63,9 @@ The following changes were tried in disposable copies. Each caused the indicated
 | Add logging in either module | Source scan for output calls |
 | Resolve a choice by its current position or send an index in place of a command ID | Settings across a lock and the visible row's ID |
 | Look only at the active vault or replace the lock action with opening the window | Locking a parked vault and the command tests |
-| Never save the flag or save it when deciding to show the hint | Reopening and checking the flag before paint |
+| Never save the flag, save it when deciding to show the hint or save it during opening | Reopening and checking the flag before and at first paint |
+| Write an older copy of all settings with the reminder | The test found its newer auto-lock timeout replaced |
+| Send the reminder through the regular settings save path | Unexpected main window notification on a failed write |
 | Request the hint on a click or read the display on every paint | Click and display read counts |
 | Ignore the cutout or query the main screen instead of the button's screen | Display cases and native source check |
 | Give the line an alert role or append the test vault name | Accessibility node and exact painted text |

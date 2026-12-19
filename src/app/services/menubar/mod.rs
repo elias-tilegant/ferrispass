@@ -67,11 +67,7 @@ pub fn notch_hint_due(cx: &App) -> bool {
 /// A failed write still leaves the in-memory flag set until the app quits.
 pub fn note_notch_hint_shown(cx: &mut App) {
     crate::app::with_shared_shell(cx, |shell, cx| {
-        if !shell.settings().notch_hint_shown {
-            let mut settings = shell.settings().clone();
-            settings.notch_hint_shown = true;
-            shell.update_settings(settings, cx);
-        }
+        shell.mark_notch_hint_shown(cx);
     });
 }
 

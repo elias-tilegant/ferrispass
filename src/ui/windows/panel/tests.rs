@@ -2524,7 +2524,20 @@ fn the_hint_stays_dismissed_when_the_settings_write_fails(cx: &mut TestAppContex
     let dir = crate::sync::config::app_support_dir().unwrap();
     assert!(dir.starts_with(std::env::var_os("HOME").unwrap()));
     std::fs::create_dir_all(dir.join("settings.json.tmp")).unwrap();
-    open_with_overflow_hint(cx, app.state);
+    let notices = |cx: &mut TestAppContext| {
+        app.main
+            .update(cx, |_, window, cx| window.notifications(cx).len())
+            .unwrap()
+    };
+    let before = notices(cx);
+    let handle = open_with_overflow_hint(cx, app.state);
+    assert_eq!(notices(cx), before, "the implicit save should stay quiet");
+    assert_eq!(
+        handle
+            .update(cx, |_, window, cx| window.notifications(cx).len())
+            .unwrap(),
+        0
+    );
     assert!(shown(cx));
     assert!(!crate::app::settings::load().notch_hint_shown);
     quick_key(cx);
@@ -2532,6 +2545,46 @@ fn the_hint_stays_dismissed_when_the_settings_write_fails(cx: &mut TestAppContex
     assert!(panel_is_open(cx));
     assert!(painted_hint().is_none());
     assert_eq!(item::visibility_reads(), 1);
+
+    // With the same broken path a deliberate change must still report
+    // the failure, even when the reminder was already dismissed.
+    quick_key(cx);
+    cx.update(|cx| {
+        crate::app::with_shared_shell(cx, |shell, cx| {
+            let mut settings = shell.settings().clone();
+            settings.quick_access_hotkey_enabled = false;
+            shell.update_settings(settings, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(notices(cx), before + 1);
+    assert!(shown(cx));
+}
+
+#[gpui::test]
+fn the_hint_only_changes_its_own_setting(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_hint_only_changes_its_own_setting") {
+        return;
+    }
+    use crate::app::settings::{self, AppSettings};
+    let app = open_app(cx, &sample());
+    let path = crate::sync::config::app_support_dir()
+        .unwrap()
+        .join("settings.json");
+    // A newer save reached disk before the reminder did.
+    let mut disk = serde_json::to_value(AppSettings {
+        auto_lock_secs: Some(73),
+        ..Default::default()
+    })
+    .unwrap();
+    disk["future_setting"] = true.into();
+    std::fs::write(&path, disk.to_string()).unwrap();
+    open_with_overflow_hint(cx, app.state);
+    disk["notch_hint_shown"] = true.into();
+    let actual: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(actual["auto_lock_secs"], disk["auto_lock_secs"]);
+    assert_eq!(actual, disk);
+    assert!(settings::load().notch_hint_shown);
 }
 
 #[gpui::test]
