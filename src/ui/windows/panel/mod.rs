@@ -218,6 +218,7 @@ pub(crate) fn open_with_hint(hint: Option<Hint>, cx: &mut App) {
         Ok(handle) => {
             let panel = cx.global_mut::<PanelWindow>();
             panel.handle = Some(handle.into());
+            panel.closed_from_inside = None;
             panel.kept_out = kept_out;
         }
         // No panel to show: the app goes back to how it was.
@@ -255,6 +256,13 @@ fn put_recent_vault_on_the_unlock_screen(state: &Entity<AppState>, cx: &mut App)
 /// Closes the panel from outside its window: the shortcut, a lock. What was
 /// typed while locked is wiped. Removes the window and activates nothing.
 pub fn close(cx: &mut App) {
+    close_for_command(cx, |_| false);
+}
+
+/// Close first, then let the command decide whether it needs the main
+/// window. Restore windows only after the outcome is known, so a hidden
+/// app never hides again just before it has to show a warning.
+pub(crate) fn close_for_command(cx: &mut App, command: impl FnOnce(&mut App) -> bool) -> bool {
     let view = cx
         .try_global::<PanelWindow>()
         .and_then(|panel| panel.view.as_ref())
@@ -262,12 +270,19 @@ pub fn close(cx: &mut App) {
     if let Some(view) = view {
         view.update(cx, |view, _| view.locked.wipe());
     }
-    if let Some((handle, kept_out)) = forget_window(cx) {
+    let kept_out = forget_window(cx).and_then(|(handle, kept_out)| {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
-        if let Some(kept_out) = kept_out {
+        kept_out
+    });
+    let needs_main = command(cx);
+    if let Some(kept_out) = kept_out {
+        if needs_main {
+            activation::order_front(&kept_out);
+        } else {
             hide_again(&kept_out, cx);
         }
     }
+    needs_main
 }
 
 /// Closes the panel from inside its window, whose handle cannot be updated

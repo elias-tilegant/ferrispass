@@ -3,7 +3,7 @@
 
 #![forbid(unsafe_code)]
 
-use gpui::{App, Entity, Global, Subscription, Task};
+use gpui::{App, Entity, Focusable, Global, Subscription, Task};
 
 use crate::app::AppState;
 use crate::app::registry::{self, CommandCtx, CommandId, Enablement, Surface};
@@ -175,25 +175,40 @@ fn run(command: CommandId, cx: &mut App) {
         panel::open(cx);
         return;
     }
-    if panel::is_open(cx) {
-        panel::close(cx);
-    }
-    match command {
-        CommandId::APP_OPEN => show_main(cx),
-        CommandId::APP_SETTINGS => {
-            show_main(cx);
+    // A veto must be visible even when the editor was hidden behind
+    // Quick Access. Successful locks need not bring the app forward.
+    let needs_main = panel::close_for_command(cx, |cx| match command {
+        CommandId::APP_OPEN | CommandId::APP_SETTINGS => true,
+        CommandId::APP_LOCK_ALL => {
+            dispatch(actions::LockVault, cx);
+            crate::app::with_shared_state(cx, |state, _| {
+                state.has_any_unlocked()
+                    || matches!(
+                        state.vault_status(),
+                        crate::app::VaultStatus::LockedPendingSave
+                    )
+            })
+            .unwrap_or(true)
+        }
+        CommandId::APP_QUIT => !actions::quit_from_anywhere(cx),
+        _ => false,
+    });
+    if needs_main {
+        show_main(cx);
+        if command == CommandId::APP_SETTINGS {
             dispatch(actions::OpenSettings, cx);
         }
-        CommandId::APP_LOCK_ALL => dispatch(actions::LockVault, cx),
-        CommandId::APP_QUIT => actions::quit_from_anywhere(cx),
-        _ => {}
     }
 }
 
 fn dispatch(action: impl gpui::Action, cx: &mut App) {
-    if let Some(main) = actions::main_window(cx) {
+    // The last focused input may have disappeared. Dispatch to the
+    // shell itself, synchronously, so we can also see a refused lock.
+    if let Some(main) = actions::main_window(cx)
+        && let Some(target) = crate::app::with_shared_shell(cx, |shell, cx| shell.focus_handle(cx))
+    {
         let _ = main.update(cx, |_, window, cx| {
-            window.dispatch_action(Box::new(action), cx)
+            target.dispatch_action(&action, window, cx);
         });
     }
 }

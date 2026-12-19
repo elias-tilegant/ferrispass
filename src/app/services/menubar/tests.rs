@@ -61,8 +61,8 @@ fn a_click_on_the_item_closes_an_open_panel_in_either_order(cx: &mut TestAppCont
     cx.executor().advance_clock(Duration::from_millis(50));
     click(cx);
     assert!(!opened(cx));
-    // The left action arrives on press. Holding the button beyond the
-    // focus-loss grace period must not cause another action on release.
+    // After the grace period the next event opens the panel again.
+    // The native source test checks which mouse event sends the action.
     cx.executor().advance_clock(Duration::from_millis(450));
     cx.run_until_parked();
     assert!(!opened(cx));
@@ -409,4 +409,114 @@ fn the_menu_bar_item_writes_no_log_line() {
             assert!(!code.contains(pattern), "{file:?} contains {pattern}");
         }
     }
+}
+
+fn remove_focus(cx: &mut TestAppContext, app: &Harness) {
+    app.main
+        .update(cx, |_, window, cx| window.blur(cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert!(
+        app.main
+            .update(cx, |_, window, cx| window.focused(cx).is_none())
+            .unwrap()
+    );
+}
+
+#[gpui::test]
+fn menu_lock_reaches_a_window_without_focus(cx: &mut TestAppContext) {
+    let app = setup(cx);
+    remove_focus(cx, &app);
+    SHOWS.set(0);
+    choose(cx, CommandId::APP_LOCK_ALL);
+    assert!(app.state.read_with(cx, |state, _| is_locked(state)));
+    assert_eq!(SHOWS.get(), 0, "a completed lock stays in the background");
+}
+
+#[gpui::test]
+fn menu_settings_reaches_a_window_without_focus(cx: &mut TestAppContext) {
+    let app = setup(cx);
+    remove_focus(cx, &app);
+    choose(cx, CommandId::APP_SETTINGS);
+    assert!(app.state.read_with(cx, |state, _| matches!(
+        state.overlay(),
+        crate::app::Overlay::Settings
+    )));
+}
+
+fn dirty_editor(cx: &mut TestAppContext) -> Harness {
+    let app = setup(cx);
+    cx.dispatch_action(app.main, actions::NewEntry);
+    cx.run_until_parked();
+    cx.simulate_input(app.main, "Bank");
+    cx.run_until_parked();
+    SHOWS.set(0);
+    windows::hide_for_test();
+    app.open_panel(cx);
+    app
+}
+
+#[gpui::test]
+fn menu_lock_shows_the_editor_if_a_draft_blocks_it(cx: &mut TestAppContext) {
+    let app = dirty_editor(cx);
+    choose(cx, CommandId::APP_LOCK_ALL);
+    assert!(!opened(cx));
+    assert!(!app.state.read_with(cx, |state, _| is_locked(state)));
+    assert_eq!(SHOWS.get(), 1);
+    assert!(
+        !windows::steps()
+            .iter()
+            .any(|s| matches!(s, windows::Step::Hide { .. }))
+    );
+    choose(cx, CommandId::APP_LOCK_ALL);
+    assert!(app.state.read_with(cx, |state, _| is_locked(state)));
+}
+
+#[gpui::test]
+fn menu_quit_shows_the_editor_if_a_draft_blocks_it(cx: &mut TestAppContext) {
+    let app = dirty_editor(cx);
+    choose(cx, CommandId::APP_QUIT);
+    assert!(!opened(cx));
+    assert!(!app.state.read_with(cx, |state, _| is_locked(state)));
+    assert_eq!(SHOWS.get(), 1);
+    assert!(
+        !windows::steps()
+            .iter()
+            .any(|s| matches!(s, windows::Step::Hide { .. }))
+    );
+}
+
+#[gpui::test]
+fn menu_handoff_restores_hidden_windows_without_hiding_again(cx: &mut TestAppContext) {
+    let app = setup(cx);
+    for command in [CommandId::APP_OPEN, CommandId::APP_SETTINGS] {
+        windows::hide_for_test();
+        app.open_panel(cx);
+        SHOWS.set(0);
+        choose(cx, command);
+        assert!(!opened(cx));
+        assert_eq!(SHOWS.get(), 1);
+        assert_eq!(windows::steps().last(), Some(&windows::Step::OrderFront));
+        assert!(
+            !windows::steps()
+                .iter()
+                .any(|s| matches!(s, windows::Step::Hide { .. }))
+        );
+    }
+}
+
+#[gpui::test]
+fn menu_new_panel_clears_the_previous_close_time(cx: &mut TestAppContext) {
+    let app = setup(cx);
+    let handle = app.open_panel(cx);
+    activate(cx, handle);
+    activate(cx, app.main);
+    assert!(!opened(cx));
+    assert!(cx.update(|cx| panel::closed_itself_just_now(cx)));
+    cx.update(panel::toggle);
+    assert!(opened(cx));
+    cx.update(panel::toggle);
+    assert!(!opened(cx));
+    click(cx);
+    assert!(opened(cx));
 }

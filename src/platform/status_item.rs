@@ -79,6 +79,9 @@ mod system {
         target: Retained<ClickTarget>,
         events: Sender<Event>,
         rows: RefCell<Vec<MenuRow>>,
+        // The popup runs a nested event loop. Keep actions on its rows
+        // available, but ignore reentrant presses on the button.
+        tracking: RefCell<()>,
     }
 
     thread_local! {
@@ -106,6 +109,7 @@ mod system {
                 });
                 INSTALLED.with(|slot| {
                     let Some(installed) = slot.get() else { return };
+                    let Ok(_tracking) = installed.tracking.try_borrow_mut() else { return };
                     if menu {
                         if installed.events.try_send(Event::MenuOpened).is_ok() {
                             show_menu(installed);
@@ -171,6 +175,7 @@ mod system {
                 target,
                 events,
                 rows: RefCell::default(),
+                tracking: RefCell::default(),
             };
             if let Err(unused) = slot.set(ManuallyDrop::new(value)) {
                 let unused = ManuallyDrop::into_inner(unused);
@@ -572,6 +577,7 @@ mod tests {
             "with",
             "get",
             "try_send",
+            "try_borrow_mut",
             "is_ok",
             "show_menu",
             "and_then",
@@ -607,6 +613,13 @@ mod tests {
         assert!(body(&code, "show_menu").contains(popup));
         assert_eq!(code.matches("show_menu(").count(), 2);
         let click = body(&code, "clicked");
+        // AppKit runs a nested event loop while tracking the menu. Both
+        // kinds of click must take the same guard before sending anything.
+        let guard = click
+            .find("letOk(_tracking)=installed.tracking.try_borrow_mut()else{return")
+            .expect("reject a second click while the menu tracks");
+        assert!(guard < click.find("try_send(").unwrap());
+        assert!(!body(&code, "chosen").contains("tracking"));
         assert!(click.contains("try_send(Event::MenuOpened).is_ok(){show_menu(installed)"));
         let mut files = Vec::new();
         probe::rust_files(

@@ -242,14 +242,14 @@ fn block_lifecycle_action_over_dirty_editor(window: Option<&mut Window>, cx: &mu
     true
 }
 
-fn request_quit(cx: &mut App) {
-    if block_lifecycle_action_while_saving(None, cx) {
-        return;
-    }
-    if block_lifecycle_action_over_dirty_editor(None, cx) {
-        return;
+fn request_quit(cx: &mut App) -> bool {
+    if block_lifecycle_action_while_saving(None, cx)
+        || block_lifecycle_action_over_dirty_editor(None, cx)
+    {
+        return false;
     }
     quit(cx);
+    true
 }
 
 /// Quit once nothing holds it back.
@@ -351,11 +351,12 @@ pub(crate) mod stored_geometry {
 /// Cmd+Q and the Quit menu item: remember where the main window is, then
 /// quit unless a save or an unsaved entry holds it back. The geometry is the
 /// main window's, whichever window is in front.
-pub(crate) fn quit_from_anywhere(cx: &mut App) {
+/// Returns false when the main window has a reason to stay open.
+pub(crate) fn quit_from_anywhere(cx: &mut App) -> bool {
     if let Some(main) = main_window(cx) {
         let _ = main.update(cx, |_root, window, _cx| remember_window_geometry(window));
     }
-    request_quit(cx);
+    request_quit(cx)
 }
 
 /// The Close Window menu item and Cmd+W outside the panel's search field:
@@ -402,7 +403,11 @@ pub fn init(cx: &mut App) {
     // window the action came from is busy dispatching it, and updating that
     // window from the handler finds no window. Deferred, they run once the
     // dispatch is over.
-    cx.on_action(|_: &Quit, cx: &mut App| cx.defer(quit_from_anywhere));
+    cx.on_action(|_: &Quit, cx: &mut App| {
+        cx.defer(|cx| {
+            quit_from_anywhere(cx);
+        })
+    });
     cx.on_action(|_: &CloseWindow, cx: &mut App| cx.defer(close_main_window));
     cx.on_action(|_: &MinimizeWindow, cx: &mut App| cx.defer(minimize_main_window));
 
