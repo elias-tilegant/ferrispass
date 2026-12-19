@@ -72,6 +72,7 @@ mod system {
     };
     use objc2_foundation::{NSData, NSPoint, NSSize, NSString};
     use std::cell::{OnceCell, RefCell};
+    use std::mem::ManuallyDrop;
 
     struct Installed {
         item: Retained<NSStatusItem>,
@@ -81,7 +82,9 @@ mod system {
     }
 
     thread_local! {
-        static INSTALLED: OnceCell<Installed> = const { OnceCell::new() };
+        // AppKit can retain the status item past Rust thread-local teardown.
+        // Keep this one item and its action target for the process lifetime.
+        static INSTALLED: OnceCell<ManuallyDrop<Installed>> = const { OnceCell::new() };
     }
 
     define_class!(
@@ -169,7 +172,8 @@ mod system {
                 events,
                 rows: RefCell::default(),
             };
-            if let Err(unused) = slot.set(value) {
+            if let Err(unused) = slot.set(ManuallyDrop::new(value)) {
+                let unused = ManuallyDrop::into_inner(unused);
                 bar.removeStatusItem(&unused.item);
                 return None;
             }
@@ -178,7 +182,9 @@ mod system {
                 .item
                 .setAutosaveName(Some(&NSString::from_str("FerrisPass")));
             button.setTitle(&NSString::from_str(""));
-            button.sendActionOn(NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp);
+            // The panel can resign key as soon as the press starts. Do not
+            // wait for release and count the hold as time since dismissal.
+            button.sendActionOn(NSEventMask::LeftMouseDown | NSEventMask::RightMouseUp);
             // SAFETY: On the main thread the stored target lives with the
             // item and implements clicked: with the NSControl signature.
             unsafe {
@@ -628,7 +634,7 @@ mod tests {
             "statusItemWithLength(NSSquareStatusItemLength)",
             "setTemplate(true)",
             "setAutosaveName(",
-            "sendActionOn(NSEventMask::LeftMouseUp|NSEventMask::RightMouseUp)",
+            "sendActionOn(NSEventMask::LeftMouseDown|NSEventMask::RightMouseUp)",
             "setAccessibilityDescription(",
             "setImage(Some(&image))",
             "image.addRepresentation(",
@@ -656,13 +662,14 @@ mod tests {
             )
         );
         assert_eq!(code.matches("thread_local!").count(), 1);
-        assert!(code.contains("staticINSTALLED:OnceCell<Installed>"));
+        assert!(code.contains("staticINSTALLED:OnceCell<ManuallyDrop<Installed>>"));
         assert_eq!(code.matches("Installed{").count(), 2);
         let install = body(&code, "install");
         assert_eq!(code.matches("ClickTarget::new(").count(), 1);
         assert!(install.contains("lettarget=ClickTarget::new()?;"));
         assert!(install.contains("letvalue=Installed{item,target,"));
-        assert!(install.contains("slot.set(value)"));
+        assert!(install.contains("slot.set(ManuallyDrop::new(value))"));
+        assert!(install.contains("letunused=ManuallyDrop::into_inner(unused);"));
         assert!(install.contains("letinstalled=slot.get()?;"));
         assert!(body(&code, "clicked").contains("letSome(installed)=slot.get()"));
         for change in ["take()", "replace(", "drop(", "=None"] {

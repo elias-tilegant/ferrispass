@@ -61,7 +61,11 @@ fn a_click_on_the_item_closes_an_open_panel_in_either_order(cx: &mut TestAppCont
     cx.executor().advance_clock(Duration::from_millis(50));
     click(cx);
     assert!(!opened(cx));
-    cx.executor().advance_clock(Duration::from_millis(350));
+    // The left action arrives on press. Holding the button beyond the
+    // focus-loss grace period must not cause another action on release.
+    cx.executor().advance_clock(Duration::from_millis(450));
+    cx.run_until_parked();
+    assert!(!opened(cx));
     click(cx);
     assert!(opened(cx));
 }

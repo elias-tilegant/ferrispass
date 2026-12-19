@@ -14,7 +14,7 @@ Click the shell to open Quick Access over the app you are using. Click again to 
 
 ## How it works
 
-The desktop app installs the item once. Its button and menu rows share a click target that lives alongside the item on the main thread. The target sends events through a channel. AppKit opens the menu in the button callback, using a snapshot of the rows. The app can replace the rows for the next menu while this one is open. Each visible row carries a stable command ID. If the vault locks, choosing Settings still opens settings even though Quit has moved into that position in the next menu.
+The desktop app installs the item once. Its button and menu rows share one click target on the main thread. The item and target are held until process exit so that thread-local cleanup cannot release the target first. The target sends events through a channel. AppKit opens the menu in the button callback, using a snapshot of the rows. The app can replace the rows for the next menu while this one is open. Each visible row carries a stable command ID. If the vault locks, choosing Settings still opens settings even though Quit has moved into that position in the next menu.
 
 The listener counts a left or right click as activity for auto-lock. Choosing a row adds no second tick. Installing the item and refreshing it leave the idle clock alone. The main window separately sets the clock when it starts auto-lock on unlock.
 
@@ -40,7 +40,7 @@ The menu has five commands instead of nine. The icon has two states instead of 3
 
 Only opening the panel with the enabled, registered shortcut checks the display, and only until the reminder has been shown. A missing item, window or display leaves the reminder pending. FerrisPass does not watch for the menu bar filling up later. If the shortcut is off or you only use the Dock or the menu bar, you will not see the reminder.
 
-When the panel loses focus, it may close before the click arrives. For 300 ms after the panel closes itself, the item ignores a click that would reopen it. This can also swallow a deliberate click just after Escape. The keyboard shortcut still works.
+The left button acts on press. When the panel loses focus, it may close before the click arrives. For 300 ms after the panel closes itself, the item ignores a click that would reopen it. This can also swallow a deliberate click just after Escape. The keyboard shortcut still works.
 
 Source tests inspect the native calls, main-thread guards, target ownership, selectors and window filter. They cannot establish what macOS draws, which events it delivers, or where the menu appears. The render text scan covers the window and design system code. A separate test compares the service's rows with the registry. The tests do not exercise a real keychain or establish how VoiceOver announces the image.
 
@@ -79,7 +79,7 @@ The following changes were tried in disposable copies. Each caused the indicated
 
 Use a test vault set up for Touch ID and an empty TextEdit document.
 
-1. With the cursor in TextEdit, click the item. Quick Access should appear with TextEdit still active. Click again. The panel should stay closed. Reopen it, type `nhq`, then press Escape twice. The cursor should return to TextEdit.
+1. With the cursor in TextEdit, click the item. Quick Access should appear with TextEdit still active. Press the shell again and hold for half a second. The panel should close on press and stay closed on release. Reopen it, type `nhq`, then press Escape twice. The cursor should return to TextEdit.
 2. Right-click the item and compare the rows under it with the table above. Look for any vault or entry text. Dismiss with Escape. Try Control-click and choose Quick Access, Open FerrisPass and Settings in turn.
 3. Choose Lock everything. Look for the flat shell and the shorter menu. Click the shell and wait. The panel should offer Touch ID without a system prompt. Press Return and use Touch ID. Look for the raised shell.
 4. Compare both shapes against a light and a dark menu bar. The item should pick up the system color and highlight when pressed. It should have no text beside it.
