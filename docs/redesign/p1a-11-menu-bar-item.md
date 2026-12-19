@@ -6,7 +6,7 @@ Click the shell to open Quick Access over the app you are using. Click again to 
 
 | Command | What it does |
 |---|---|
-| Quick Access | Opens the panel or keeps it open. |
+| Quick Access | Opens Quick Access. If the panel still has focus, it stays open. Losing focus closes the panel and wipes any masked input. |
 | Open FerrisPass | Brings the main window forward. |
 | Lock everything | Uses the main window's lock action. This row disappears when everything is locked. |
 | Settings | Opens settings in the main window. |
@@ -18,7 +18,7 @@ Lock everything and Settings reach the main window even when no field has focus.
 
 The desktop app installs the item once. Its button and menu rows share one click target on the main thread. The item and target are held until process exit so that thread-local cleanup cannot release the target first. The target sends events through a channel. AppKit opens the menu in the button callback, using a snapshot of the rows. While the menu is open, the target ignores nested button clicks but accepts a row selection. The app can replace the rows for the next menu while this one is open. Each visible row carries a stable command ID. If the vault locks, choosing Settings still opens settings even though Quit has moved into that position in the next menu.
 
-The listener counts a left or right click as activity for auto-lock. Choosing a row adds no second tick. Installing the item and refreshing it leave the idle clock alone. The main window separately sets the clock when it starts auto-lock on unlock.
+The button timestamps each left or right click before opening a menu or sending it to the app. A delayed click cannot restart the idle interval at delivery or replace newer input. Choosing a row adds no second tick. Installing the item and refreshing it leave the idle clock alone. The main window separately sets the clock when it starts auto-lock on unlock.
 
 The image combines a base, a flat or tilted shell and a keyhole that turns with the shell. FerrisPass draws both shapes at 18 and 36 pixels, then caches them. AppKit colors the 18-point template. The image description gives the app name and lock state. The command registry supplies the menu text. Neither the menu bar service nor the native item logs any text.
 
@@ -50,7 +50,11 @@ Only opening the panel with the enabled, registered shortcut checks the display,
 
 The left button acts on press. When the panel loses focus, it may close before the click arrives. For 300 ms after the panel closes itself, the item ignores a click that would reopen it. This can also swallow a deliberate click just after Escape. The keyboard shortcut still works. Each new panel starts with a clear timer. In the test, the panel ignores a click 50 ms after focus loss and reopens on a second click 450 ms later. A separate source check looks for LeftMouseDown. Only a Mac run can confirm what happens during a long press.
 
+The tests request the main window itself and check which window becomes active. They also deliver a choice after a simulated panel focus loss. The stand-in keeps the menu open for that test. Whether AppKit keeps it open and whether a minimized window returns from the Dock need a Mac check.
+
 Source tests inspect the native calls, main-thread guards, target ownership, selectors and window filter. They cannot establish what macOS draws, which events it delivers, or where the menu appears. The render text scan covers the window and design system code. A separate test compares the service's rows with the registry. The tests do not exercise a real keychain or establish how VoiceOver announces the image.
+
+A test delivers a click 65 seconds late with a 60-second app idle limit. The regular auto-lock task locks the test vault while the simulated menu is still open. The test executor continues to run. Check the same timeout with a native menu on a Mac to see whether the lock task can run during menu tracking.
 
 ## Mutation probes
 
@@ -104,5 +108,8 @@ Use a test vault set up for Touch ID and an empty TextEdit document.
 6. Start with fresh test settings and the menu bar on a display without a notch. Open and close Quick Access with the shortcut. Expect no reminder. Move the menu bar to the MacBook display, click the icon and close the panel. Expect no reminder yet. Fill the menu bar, lock the test vault and use the shortcut. Check the reminder above the field and the absence of a Touch ID prompt. Type `nhq` and check for three dots. Press Return, unlock and check the search. Close and reopen with the shortcut, then quit, relaunch and try again. The reminder should be gone both times.
 7. With the main window in front, lock the test vault again. Click the shell and dismiss the panel. Choose Open FerrisPass, then Settings. Close Settings. Switch to TextEdit and back. Check for no automatic prompt throughout. Open Quick Access with the shortcut and dismiss it. Return to the main window and use its Touch ID button. Expect one prompt. On a fresh launch with the same enrolled vault, check that automatic Touch ID can still start.
 8. Edit a disposable entry without saving. Hide FerrisPass, open Quick Access and choose Lock everything from the menu. Check that the editor appears with the draft and warning intact and the shell stays raised. Save the draft. Start a fresh edit and repeat with Quit once. Check that FerrisPass stays open and the draft is intact. **Do not choose Quit again.** A second request would discard the draft and quit. Save the draft, switch to TextEdit and choose Lock everything again. Expect a flat shell with TextEdit still in front.
+9. Set the test profile to lock after one minute of app inactivity. Turn off the separate Mac idle setting. Unlock and right-click the shell. Leave the menu open without input for 75 seconds. Record when the shell goes flat. Dismiss with Escape and check that the vault is locked. Record separately if it locks only after dismissal. Restore both settings.
+10. Hide the app, open Quick Access and use Control-click on the shell. Try Settings. Repeat with a right-click. Note whether the menu stays open until selection and the main window returns. With VoiceOver enabled, check that activating the button opens Quick Access.
+11. Minimize the main window with Command-M before each attempt. Try Open FerrisPass, Settings and one lock attempt with an unsaved test draft. Check that the window returns from the Dock each time. If the warning is hidden, restore the window from the Dock and save the draft before trying again.
 
-Implementation and local testing took about two hours of active work.
+Initial implementation and local testing took about two hours of active work before review.

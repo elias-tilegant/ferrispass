@@ -434,3 +434,19 @@ fn a_session_lock_event_still_locks_with_the_alternative(cx: &mut TestAppContext
         "a screen lock left the vault open while the Mac idle setting was on"
     );
 }
+
+#[gpui::test]
+fn overdue_vault_locks_while_the_simulated_menu_is_still_open(cx: &mut TestAppContext) {
+    use crate::platform::status_item::fake;
+    let harness = open_vault(cx, Some(60));
+    fake::enable();
+    cx.update(|cx| crate::app::services::menubar::install(harness.state.clone(), cx));
+    cx.run_until_parked();
+    activity::reset(SystemTime::now() - TEN_MINUTES);
+    fake::right_click_at(SystemTime::now() - Duration::from_secs(65));
+    cx.run_until_parked();
+    assert!(is_open(cx, &harness));
+    advance(cx, 6);
+    assert!(fake::shown_menu().is_some());
+    assert!(!is_open(cx, &harness));
+}

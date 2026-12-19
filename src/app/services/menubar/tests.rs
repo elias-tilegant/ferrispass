@@ -22,6 +22,12 @@ fn activate(cx: &mut TestAppContext, handle: AnyWindowHandle) {
     cx.run_until_parked();
 }
 
+fn is_active(cx: &mut TestAppContext, handle: AnyWindowHandle) -> bool {
+    handle
+        .update(cx, |_, window, _| window.is_window_active())
+        .unwrap()
+}
+
 fn opened(cx: &mut TestAppContext) -> bool {
     cx.update(|cx| panel::is_open(cx))
 }
@@ -452,7 +458,8 @@ fn dirty_editor(cx: &mut TestAppContext) -> Harness {
     cx.run_until_parked();
     SHOWS.set(0);
     windows::hide_for_test();
-    app.open_panel(cx);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
     app
 }
 
@@ -460,6 +467,7 @@ fn dirty_editor(cx: &mut TestAppContext) -> Harness {
 fn menu_lock_shows_the_editor_if_a_draft_blocks_it(cx: &mut TestAppContext) {
     let app = dirty_editor(cx);
     choose(cx, CommandId::APP_LOCK_ALL);
+    assert!(is_active(cx, app.main));
     assert!(!opened(cx));
     assert!(!app.state.read_with(cx, |state, _| is_locked(state)));
     assert_eq!(SHOWS.get(), 1);
@@ -476,6 +484,7 @@ fn menu_lock_shows_the_editor_if_a_draft_blocks_it(cx: &mut TestAppContext) {
 fn menu_quit_shows_the_editor_if_a_draft_blocks_it(cx: &mut TestAppContext) {
     let app = dirty_editor(cx);
     choose(cx, CommandId::APP_QUIT);
+    assert!(is_active(cx, app.main));
     assert!(!opened(cx));
     assert!(!app.state.read_with(cx, |state, _| is_locked(state)));
     assert_eq!(SHOWS.get(), 1);
@@ -491,11 +500,13 @@ fn menu_handoff_restores_hidden_windows_without_hiding_again(cx: &mut TestAppCon
     let app = setup(cx);
     for command in [CommandId::APP_OPEN, CommandId::APP_SETTINGS] {
         windows::hide_for_test();
-        app.open_panel(cx);
+        let panel = app.open_panel(cx);
+        activate(cx, panel);
         SHOWS.set(0);
         choose(cx, command);
         assert!(!opened(cx));
         assert_eq!(SHOWS.get(), 1);
+        assert!(is_active(cx, app.main));
         assert_eq!(windows::steps().last(), Some(&windows::Step::OrderFront));
         assert!(
             !windows::steps()
@@ -519,4 +530,69 @@ fn menu_new_panel_clears_the_previous_close_time(cx: &mut TestAppContext) {
     assert!(!opened(cx));
     click(cx);
     assert!(opened(cx));
+}
+
+#[gpui::test]
+fn a_late_menu_event_cannot_extend_the_lock_deadline(cx: &mut TestAppContext) {
+    let _app = setup(cx);
+    let at = SystemTime::now() - Duration::from_secs(65);
+    activity::reset(at - IDLE);
+    fake::right_click_at(at);
+    cx.run_until_parked();
+    assert_eq!(activity::idle_for(at), Duration::ZERO);
+    assert!(activity::lock_is_due(idle(), Some(Duration::from_secs(60))));
+    fake::choose(1);
+    cx.run_until_parked();
+    assert!(idle() >= Duration::from_secs(65));
+}
+
+#[gpui::test]
+fn a_late_menu_event_preserves_newer_input(cx: &mut TestAppContext) {
+    let _app = setup(cx);
+    let newer = SystemTime::now() - Duration::from_secs(3);
+    activity::reset(newer);
+    fake::right_click_at(newer - IDLE);
+    cx.run_until_parked();
+    assert_eq!(activity::idle_for(newer), Duration::ZERO);
+}
+
+#[gpui::test]
+fn menu_open_requests_the_main_window_itself(cx: &mut TestAppContext) {
+    let app = setup(cx);
+    activate(cx, app.main);
+    gpui::VisualTestContext::from_window(app.main, cx).deactivate_window();
+    cx.run_until_parked();
+    assert!(!is_active(cx, app.main));
+    choose(cx, CommandId::APP_OPEN);
+    assert!(is_active(cx, app.main));
+}
+
+#[gpui::test]
+fn menu_quick_access_keeps_a_focused_panel(cx: &mut TestAppContext) {
+    let app = setup(cx);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    choose(cx, CommandId::APP_QUICK_ACCESS);
+    assert!(opened(cx));
+    assert!(is_active(cx, panel));
+}
+
+#[gpui::test]
+fn menu_choice_after_panel_focus_loss_still_reaches_main(cx: &mut TestAppContext) {
+    let app = setup(cx);
+    windows::hide_for_test();
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    fake::right_click();
+    cx.run_until_parked();
+    gpui::VisualTestContext::from_window(panel, cx).deactivate_window();
+    cx.run_until_parked();
+    assert!(!opened(cx));
+    fake::choose(3);
+    cx.run_until_parked();
+    assert!(is_active(cx, app.main));
+    assert!(app.state.read_with(cx, |state, _| matches!(
+        state.overlay(),
+        crate::app::Overlay::Settings
+    )));
 }

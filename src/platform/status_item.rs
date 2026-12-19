@@ -11,11 +11,12 @@
 
 use crate::app::services::menubar::compose::TemplateImage;
 use async_channel::Receiver;
+use std::time::SystemTime;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
-    Click,
-    MenuOpened,
+    Click(SystemTime),
+    MenuOpened(SystemTime),
     MenuChoice(u32),
 }
 
@@ -104,18 +105,21 @@ mod system {
             fn clicked(&self, _sender: Option<&AnyObject>) {
                 let Some(mtm) = MainThreadMarker::new() else { return };
                 let menu = NSApplication::sharedApplication(mtm).currentEvent().is_some_and(|event| {
-                    event.r#type() == NSEventType::RightMouseUp
-                        || event.modifierFlags().contains(NSEventModifierFlags::Control)
+                    let control_click = event.r#type() == NSEventType::LeftMouseDown
+                        && event.modifierFlags().contains(NSEventModifierFlags::Control);
+                    event.r#type() == NSEventType::RightMouseUp || control_click
                 });
                 INSTALLED.with(|slot| {
                     let Some(installed) = slot.get() else { return };
                     let Ok(_tracking) = installed.tracking.try_borrow_mut() else { return };
+                    // Capture the input before AppKit enters its menu loop.
+                    let at = SystemTime::now();
                     if menu {
-                        if installed.events.try_send(Event::MenuOpened).is_ok() {
+                        if installed.events.try_send(Event::MenuOpened(at)).is_ok() {
                             show_menu(installed);
                         }
                     } else {
-                        let _ = installed.events.try_send(Event::Click);
+                        let _ = installed.events.try_send(Event::Click(at));
                     }
                 });
             }
@@ -415,16 +419,20 @@ pub(crate) mod fake {
             if state.shown.is_none()
                 && let Some(sender) = &state.events
             {
-                let _ = sender.try_send(Event::Click);
+                let _ = sender.try_send(Event::Click(SystemTime::now()));
             }
         });
     }
 
     pub(crate) fn right_click() {
+        right_click_at(SystemTime::now());
+    }
+
+    pub(crate) fn right_click_at(at: SystemTime) {
         STATE.with_borrow_mut(|state| {
             if state.shown.is_none()
                 && let Some(sender) = &state.events
-                && sender.try_send(Event::MenuOpened).is_ok()
+                && sender.try_send(Event::MenuOpened(at)).is_ok()
             {
                 state.shown = Some(state.configured.clone());
                 state.steps.push(Step::ShowMenu);
@@ -584,6 +592,9 @@ mod tests {
             "downcast_ref::<NSMenuItem>",
             "u32::try_from",
             "tag",
+            "SystemTime::now",
+            "Event::MenuOpened",
+            "Event::Click",
             "Event::MenuChoice",
         ];
         for name in ["clicked", "chosen"] {
@@ -620,7 +631,8 @@ mod tests {
             .expect("reject a second click while the menu tracks");
         assert!(guard < click.find("try_send(").unwrap());
         assert!(!body(&code, "chosen").contains("tracking"));
-        assert!(click.contains("try_send(Event::MenuOpened).is_ok(){show_menu(installed)"));
+        assert!(click.contains("letat=SystemTime::now();ifmenu{ifinstalled.events.try_send(Event::MenuOpened(at)).is_ok(){show_menu(installed)"));
+        assert!(click.contains("try_send(Event::Click(at))"));
         let mut files = Vec::new();
         probe::rust_files(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/services/menubar"),
@@ -653,8 +665,8 @@ mod tests {
             "image.addRepresentation(",
             "popUpMenuPositioningItem_atLocation_inView(",
             "entry.setTag(row.idasisize)",
-            "NSEventType::RightMouseUp",
-            "NSEventModifierFlags::Control",
+            "event.r#type()==NSEventType::RightMouseUp||control_click",
+            "event.r#type()==NSEventType::LeftMouseDown&&event.modifierFlags().contains(NSEventModifierFlags::Control)",
             "row.tag()",
         ] {
             assert!(code.contains(call), "missing {call}");
@@ -735,7 +747,7 @@ mod tests {
         let events = installed();
         assert!(install().is_none());
         fake::click();
-        assert_eq!(events.try_recv(), Ok(Event::Click));
+        assert!(matches!(events.try_recv(), Ok(Event::Click(_))));
         assert_eq!(fake::steps(), [fake::Step::Install]);
         assert!(!fake::misuse());
     }
@@ -746,7 +758,7 @@ mod tests {
         set_menu(vec![row(10)]);
         set_menu(vec![row(21)]);
         fake::right_click();
-        assert_eq!(events.try_recv(), Ok(Event::MenuOpened));
+        assert!(matches!(events.try_recv(), Ok(Event::MenuOpened(_))));
         assert!(events.is_empty());
         assert_eq!(fake::shown_menu(), Some(vec![row(21)]));
         assert_eq!(fake::steps().last(), Some(&fake::Step::ShowMenu));
@@ -757,7 +769,7 @@ mod tests {
         let events = installed();
         set_menu(vec![row(10)]);
         fake::right_click();
-        assert_eq!(events.try_recv(), Ok(Event::MenuOpened));
+        assert!(matches!(events.try_recv(), Ok(Event::MenuOpened(_))));
         fake::click();
         fake::right_click();
         fake::choose(1);
@@ -765,8 +777,8 @@ mod tests {
         fake::right_click();
         fake::dismiss_menu();
         fake::click();
-        assert_eq!(events.try_recv(), Ok(Event::MenuOpened));
-        assert_eq!(events.try_recv(), Ok(Event::Click));
+        assert!(matches!(events.try_recv(), Ok(Event::MenuOpened(_))));
+        assert!(matches!(events.try_recv(), Ok(Event::Click(_))));
     }
 
     #[test]
@@ -778,7 +790,7 @@ mod tests {
         assert_eq!(fake::configured_menu(), [row(85)]);
         assert_eq!(fake::shown_menu(), Some(vec![row(71), row(85)]));
         fake::choose(0);
-        assert_eq!(events.try_recv(), Ok(Event::MenuOpened));
+        assert!(matches!(events.try_recv(), Ok(Event::MenuOpened(_))));
         assert_eq!(events.try_recv(), Ok(Event::MenuChoice(71)));
         assert!(fake::shown_menu().is_none());
         fake::choose(0);

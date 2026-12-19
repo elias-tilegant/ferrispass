@@ -98,17 +98,17 @@ fn refresh(locked: bool) {
 }
 
 fn handle(event: Event, cx: &mut App) {
-    if matches!(event, Event::Click | Event::MenuOpened) {
-        activity::touch(ActivitySource::StatusItem);
+    if let Event::Click(at) | Event::MenuOpened(at) = event {
+        activity::touch_at(ActivitySource::StatusItem, at);
     }
     match event {
-        Event::Click => {
+        Event::Click(_) => {
             // AppKit may have sent the loss of focus before the click.
             if panel::is_open(cx) || !panel::closed_itself_just_now(cx) {
                 panel::toggle(cx);
             }
         }
-        Event::MenuOpened => {}
+        Event::MenuOpened(_) => {}
         Event::MenuChoice(id) => {
             if let Some(command) = command_for(id) {
                 run(command, cx);
@@ -217,6 +217,10 @@ fn show_main(cx: &mut App) {
     #[cfg(test)]
     tests::SHOWS.set(tests::SHOWS.get() + 1);
     show_main_window(cx);
+    // App activation alone does not target a particular window.
+    if let Some(main) = actions::main_window(cx) {
+        let _ = main.update(cx, |_, window, _| window.activate_window());
+    }
 }
 
 #[cfg(test)]

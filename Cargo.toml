@@ -26,6 +26,7 @@ incremental = false
 strip = "none"
 
 [dependencies]
+async-channel = "2"
 # Pinned to the elias-tilegant/keepass-rs fork. It carries three KDBX 4
 # write-path interop fixes (AES-KDF UUID, omit-None-Option XML fields, base64
 # timestamps) without which the upstream `save_kdbx4` path produces files
@@ -143,7 +144,6 @@ zeroize = { version = "1", features = ["derive"] }
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-async-channel = "2"
 flate2 = "1"
 tar = "0.4"
 tempfile = "3"
