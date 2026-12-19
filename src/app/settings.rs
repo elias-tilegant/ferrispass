@@ -76,6 +76,9 @@ pub struct AppSettings {
     /// before the switch existed reads it as on. Older builds ignore it.
     #[serde(default = "default_true")]
     pub quick_access_hotkey_enabled: bool,
+    /// The shortcut hint has been painted on a display with a camera cutout.
+    #[serde(default)]
+    pub notch_hint_shown: bool,
     /// Auto-type sequence template (KeePass placeholder grammar). The
     /// default mirrors `{USERNAME}{TAB}{PASSWORD}{ENTER}` - the
     /// canonical login-form sequence used by ~every browser-form on
@@ -339,6 +342,7 @@ impl Default for AppSettings {
             auto_type_enabled: false,
             auto_type_hotkey: default_auto_type_hotkey(),
             quick_access_hotkey_enabled: true,
+            notch_hint_shown: false,
             auto_type_sequence: default_auto_type_sequence(),
             biometric_allow_passcode_fallback: true,
             auto_sync_secs: default_auto_sync_secs(),
@@ -375,6 +379,37 @@ pub fn load() -> AppSettings {
     load_in(&dir).unwrap_or_default()
 }
 
+// Both writers use the same temporary file. Hold the lock from the
+// read through the rename, including when a user edit is already queued.
+static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Change just the reminder flag in the latest document. A passive hint
+/// must not replace unknown fields, a more recent edit or a broken file.
+pub(crate) fn remember_notch_hint() -> Result<(), SettingsError> {
+    let dir = crate::sync::config::app_support_dir()
+        .map_err(|e| SettingsError::NoSupportDir(e.to_string()))?;
+    remember_notch_hint_in(&dir)
+}
+
+fn remember_notch_hint_in(dir: &Path) -> Result<(), SettingsError> {
+    let _guard = WRITE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let path = dir.join(FILE_NAME);
+    let mut document = match fs::read(&path) {
+        Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
+            Ok(value) if value.is_object() => value,
+            _ => return Ok(()),
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            serde_json::to_value(AppSettings::default()).map_err(SettingsError::Serialize)?
+        }
+        Err(e) => return Err(SettingsError::Io(path, e)),
+    };
+    document["notch_hint_shown"] = true.into();
+    write_document(dir, &document)
+}
+
 pub fn save(settings: &AppSettings) -> Result<(), SettingsError> {
     let dir = match crate::sync::config::app_support_dir() {
         Ok(d) => d,
@@ -397,6 +432,19 @@ pub(crate) fn load_in(dir: &Path) -> Result<AppSettings, SettingsError> {
 }
 
 pub(crate) fn save_in(dir: &Path, settings: &AppSettings) -> Result<(), SettingsError> {
+    let _guard = WRITE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // A snapshot taken before the first paint can finish saving after it.
+    if !settings.notch_hint_shown && load_in(dir)?.notch_hint_shown {
+        let mut current = settings.clone();
+        current.notch_hint_shown = true;
+        return write_document(dir, &current);
+    }
+    write_document(dir, settings)
+}
+
+fn write_document(dir: &Path, settings: &impl Serialize) -> Result<(), SettingsError> {
     fs::create_dir_all(dir).map_err(|e| SettingsError::Io(dir.to_path_buf(), e))?;
     let target = dir.join(FILE_NAME);
     let tmp = {
@@ -423,6 +471,27 @@ pub(crate) fn save_in(dir: &Path, settings: &AppSettings) -> Result<(), Settings
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn the_hint_survives_an_earlier_snapshot_and_leaves_invalid_settings_intact() {
+        let dir = TempDir::new().unwrap();
+        let snapshot = AppSettings {
+            auto_lock_secs: Some(73),
+            ..Default::default()
+        };
+        remember_notch_hint_in(dir.path()).unwrap();
+        save_in(dir.path(), &snapshot).unwrap();
+        let saved = load_in(dir.path()).unwrap();
+        assert_eq!(saved.auto_lock_secs, Some(73));
+        assert!(saved.notch_hint_shown);
+
+        let file = dir.path().join(FILE_NAME);
+        for damaged in ["{ damaged", "[]"] {
+            fs::write(&file, damaged).unwrap();
+            remember_notch_hint_in(dir.path()).unwrap();
+            assert_eq!(fs::read_to_string(&file).unwrap(), damaged);
+        }
+    }
 
     #[test]
     fn save_then_load_roundtrips() {

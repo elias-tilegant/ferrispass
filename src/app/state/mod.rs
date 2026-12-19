@@ -332,6 +332,9 @@ pub struct AppState {
     /// re-renders driven by `cx.observe(&state, …)` show the spinner
     /// and the error consistently.
     biometric_attempt: BiometricAttempt,
+    /// Quick Access and the menu bar can bring the unlock screen forward.
+    /// That is not consent to start Touch ID, even after a focus change.
+    biometric_confirmation_required: bool,
     /// Monotonic id stamped onto every `begin_biometric_unlock`. The
     /// async retrieve carries its generation back; we only honour a
     /// resolution whose generation still matches the current attempt.
@@ -649,6 +652,7 @@ impl Default for AppState {
             remote_merges_in_flight: HashMap::new(),
             remote_merge_token: 0,
             biometric_attempt: BiometricAttempt::default(),
+            biometric_confirmation_required: false,
             biometric_generation: 0,
             auto_sync_in_flight: HashSet::new(),
             deferred_conflicts: HashMap::new(),

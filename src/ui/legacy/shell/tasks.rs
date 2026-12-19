@@ -48,6 +48,27 @@ impl AppShell {
         }
     }
 
+    /// Read the same settings and clocks on timer ticks and when a menu
+    /// releases the main thread. None means both settings are disabled.
+    pub(crate) fn auto_lock_due(&self, cx: &gpui::App) -> Option<bool> {
+        let app_threshold = self.settings.auto_lock_secs.map(Duration::from_secs);
+        let mac_threshold = self.settings.mac_idle_lock_secs.map(Duration::from_secs);
+        if app_threshold.is_none() && mac_threshold.is_none() {
+            return None;
+        }
+        let app_idle = activity::idle_for(SystemTime::now());
+        let mac_idle = match mac_threshold {
+            Some(_) => system_idle::idle_for(cx),
+            None => Err(system_idle::IdleError::Unsupported),
+        };
+        Some(activity::lock_is_due_with(
+            app_idle,
+            mac_idle,
+            app_threshold,
+            mac_threshold,
+        ))
+    }
+
     /// Mirror of `sync_totp_tick` for the idle-timeout auto-lock
     /// checker. Runs only while a vault is open AND an auto-lock is
     /// configured, `auto_lock_secs`, `mac_idle_lock_secs` or both;
@@ -82,33 +103,7 @@ impl AppShell {
                         cx.background_executor()
                             .timer(Duration::from_secs(AUTO_LOCK_TICK_SECS))
                             .await;
-                        let decision = this.update(cx, |shell, cx| {
-                            // Re-read on each tick so changing either
-                            // setting takes effect within ~5 s.
-                            let app_threshold =
-                                shell.settings.auto_lock_secs.map(Duration::from_secs);
-                            let mac_threshold =
-                                shell.settings.mac_idle_lock_secs.map(Duration::from_secs);
-                            if app_threshold.is_none() && mac_threshold.is_none() {
-                                return None; // settings disabled - exit.
-                            }
-                            // A backwards clock jump must not postpone a
-                            // lock; `idle_for` reads it as idle long enough.
-                            let app_idle = activity::idle_for(SystemTime::now());
-                            // The Mac's idle time is only asked for while
-                            // it counts; `lock_is_due_with` ignores it
-                            // without a Mac threshold.
-                            let mac_idle = match mac_threshold {
-                                Some(_) => system_idle::idle_for(cx),
-                                None => Err(system_idle::IdleError::Unsupported),
-                            };
-                            Some(activity::lock_is_due_with(
-                                app_idle,
-                                mac_idle,
-                                app_threshold,
-                                mac_threshold,
-                            ))
-                        });
+                        let decision = this.update(cx, |shell, cx| shell.auto_lock_due(cx));
                         match decision {
                             Ok(Some(false)) => continue,
                             Ok(Some(true)) => {

@@ -108,6 +108,7 @@ fn every_field_set(theme: ThemeChoice) -> AppSettings {
         auto_type_enabled: true,
         auto_type_hotkey: "ctrl+shift+KeyA".to_string(),
         quick_access_hotkey_enabled: false,
+        notch_hint_shown: true,
         auto_type_sequence: "{PASSWORD}{ENTER}".to_string(),
         biometric_allow_passcode_fallback: false,
         auto_sync_secs: Some(300),
@@ -244,5 +245,31 @@ fn a_settings_file_without_the_quick_access_field_reads_it_as_on() {
         let loaded: AppSettings = serde_json::from_str(&written).expect("settings load");
         assert_eq!(loaded.quick_access_hotkey_enabled, enabled);
         assert_loads_into_092(&settings, &format!("quick access shortcut {enabled}"));
+    }
+}
+
+#[test]
+fn settings_from_before_read_the_field_as_not_shown() {
+    let mut before = serde_json::to_value(AppSettings::default()).unwrap();
+    before
+        .as_object_mut()
+        .unwrap()
+        .remove("notch_hint_shown")
+        .unwrap();
+    let loaded: AppSettings = serde_json::from_value(before).unwrap();
+    assert!(!loaded.notch_hint_shown);
+    for shown in [false, true] {
+        let current = AppSettings {
+            notch_hint_shown: shown,
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&current).unwrap();
+        assert_eq!(
+            serde_json::from_str::<AppSettings>(&json)
+                .unwrap()
+                .notch_hint_shown,
+            shown
+        );
+        serde_json::from_str::<Settings092>(&json).unwrap();
     }
 }

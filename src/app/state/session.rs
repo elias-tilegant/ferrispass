@@ -248,8 +248,10 @@ impl AppState {
             error: None,
         };
         self.overlay = Overlay::None;
-        // Every transition into AwaitingPassword starts a fresh Touch ID
-        // story - drop stale UI state from a previous vault's attempt.
+        // A fresh visit through the main window can prompt again. Quick
+        // Access requires confirmation in this same update, before notify
+        // reaches the window.
+        self.biometric_confirmation_required = false;
         self.clear_biometric_attempt();
         self.pending_biometric_enrollment = false;
         cx.notify();

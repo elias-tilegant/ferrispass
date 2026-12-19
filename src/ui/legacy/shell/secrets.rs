@@ -205,6 +205,21 @@ impl AppShell {
         &self.settings
     }
 
+    /// The reminder is incidental. Keep it dismissed for this session
+    /// even if the write fails. User edits still go through update_settings.
+    pub(crate) fn mark_notch_hint_shown(&mut self, cx: &mut Context<Self>) {
+        if self.settings.notch_hint_shown {
+            return;
+        }
+        self.settings.notch_hint_shown = true;
+        cx.background_spawn(async {
+            let _ = crate::app::settings::remember_notch_hint();
+        })
+        .detach();
+        // Refresh the snapshots held by any open settings controls.
+        cx.notify();
+    }
+
     /// Persist a new `AppSettings`. Background-saves to disk
     /// (fire-and-forget - failures are non-fatal, the in-memory
     /// settings still apply for this session) and re-runs
