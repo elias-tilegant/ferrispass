@@ -447,11 +447,26 @@ fn the_unlock_form_stays_paused_until_the_panel_finishes_opening(cx: &mut TestAp
     assert!(!cx.read(|cx| password.read(cx).is_editable()));
     cx.run_until_parked();
     assert_eq!(*result.borrow(), Some(Answer::NotOpened));
+    assert_eq!(s.retrieves(), 1);
     assert!(cx.read(|cx| password.read(cx).is_editable()));
     handle
-        .update(cx, |_, window, _| window.activate_window())
+        .update(cx, |_, window, cx| {
+            assert!(!window.is_window_active());
+            assert!(!password.read(cx).focus_handle(cx).is_focused(window));
+            // Isolate focus restoration from the separate retry policy.
+            // Model a visit that already used its automatic prompt.
+            s.shell.update(cx, |shell, _| {
+                shell.automatic_biometric_attempted_for = Some(s.path.clone());
+            });
+            window.activate_window();
+        })
         .unwrap();
     cx.run_until_parked();
+    assert_eq!(
+        s.retrieves(),
+        1,
+        "an automatic retry masked the panel result"
+    );
     cx.simulate_input(handle, "x");
     assert!(cx.read(|cx| password.read(cx).value().is_empty()));
 }
