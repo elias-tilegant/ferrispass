@@ -21,6 +21,39 @@ use crate::ui::widgets::interaction::Interaction as _;
 use crate::ui::widgets::secret_input::SecretInput;
 
 pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
+    if shell.unlock_form_paused(cx) {
+        // Keep the entire form, including the reveal and forget buttons,
+        // out of the focus order and the accessibility tree.
+        return div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(cx.theme().background)
+            .child(
+                v_flex()
+                    .debug_selector(|| "unlock-pending".into())
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        gpui_component::Icon::from(AppIcon::Lock)
+                            .with_size(gpui_component::Size::Size(px(24.)))
+                            .text_color(palette::blue()),
+                    )
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child("Unlocking vault…"),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(palette::text_muted())
+                            .child("Manual entry is paused during unlock."),
+                    ),
+            )
+            .into_any_element();
+    }
     let state = shell.state().read(cx);
     let prompt = match state.unlock_prompt() {
         Some(p) => p,
@@ -53,7 +86,6 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
     let show_unlock_button = has_enrollment && (biometric_available || allow_passcode_fallback);
     let attempt = state.biometric_attempt().clone();
     let enrollment_pending = state.pending_biometric_enrollment();
-    let biometric_in_flight = matches!(attempt, BiometricAttempt::InFlight { .. });
     let biometric_error = match &attempt {
         BiometricAttempt::Error { message, .. } => Some(message.clone()),
         _ => None,
@@ -173,6 +205,7 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
                 .child(
                     div()
                         .id("unlock-submit")
+                        .debug_selector(|| "unlock-submit".into())
                         .pressable_dim()
                         .on_click(cx.listener(|_: &mut AppShell, _: &ClickEvent, window, cx| {
                             window.dispatch_action(Box::new(SubmitPassword), cx);
@@ -191,7 +224,6 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
                 )
                 .when(show_unlock_button, |this| {
                     this.child(touch_id_unlock_button(
-                        biometric_in_flight,
                         biometric_available,
                         prompt.kdf_confirmation.is_some(),
                         cx,
@@ -370,7 +402,6 @@ fn touch_id_enrollment_caveat() -> impl gpui::IntoElement {
 }
 
 fn touch_id_unlock_button(
-    in_flight: bool,
     sensor_available: bool,
     allows_cost: bool,
     cx: &mut Context<AppShell>,
@@ -383,12 +414,11 @@ fn touch_id_unlock_button(
     // say that instead of mislabeling a password unlock as biometric.
     // With a cost notice up, this click allows it just like the primary
     // button does, so it says so too.
-    let label_text = match (in_flight, sensor_available, allows_cost) {
-        (true, _, _) => "Waiting…",
-        (false, true, false) => "Unlock with Touch ID",
-        (false, true, true) => "Allow and unlock with Touch ID",
-        (false, false, false) => "Unlock with macOS password",
-        (false, false, true) => "Allow and unlock with macOS password",
+    let label_text = match (sensor_available, allows_cost) {
+        (true, false) => "Unlock with Touch ID",
+        (true, true) => "Allow and unlock with Touch ID",
+        (false, false) => "Unlock with macOS password",
+        (false, true) => "Allow and unlock with macOS password",
     };
     let icon = if sensor_available {
         AppIcon::Fingerprint
@@ -398,14 +428,11 @@ fn touch_id_unlock_button(
 
     div()
         .id("biometric-unlock")
-        .when(!in_flight, |this| {
-            this.pressable_dim().on_click(cx.listener(
-                |_: &mut AppShell, _: &ClickEvent, window, cx| {
-                    window.dispatch_action(Box::new(SubmitBiometricUnlock), cx);
-                },
-            ))
-        })
-        .child(secondary_button(label_text, icon, in_flight))
+        .pressable_dim()
+        .on_click(cx.listener(|_: &mut AppShell, _: &ClickEvent, window, cx| {
+            window.dispatch_action(Box::new(SubmitBiometricUnlock), cx);
+        }))
+        .child(secondary_button(label_text, icon))
 }
 
 /// Bottom-left status: hint text describing the current biometric
@@ -470,12 +497,7 @@ fn primary_button(label: &'static str, icon: AppIcon) -> impl gpui::IntoElement 
 /// Touch-ID action. Distinct visual weight signals that password
 /// remains the canonical path while Touch ID is the convenience
 /// shortcut.
-fn secondary_button(label: &'static str, icon: AppIcon, disabled: bool) -> impl gpui::IntoElement {
-    let (bg, fg, border) = if disabled {
-        (palette::panel(), palette::text_muted(), palette::border())
-    } else {
-        (palette::panel(), palette::blue(), palette::blue_border())
-    };
+fn secondary_button(label: &'static str, icon: AppIcon) -> impl gpui::IntoElement {
     h_flex()
         .h(px(36.))
         .w_full()
@@ -484,16 +506,16 @@ fn secondary_button(label: &'static str, icon: AppIcon, disabled: bool) -> impl 
         .gap_2()
         .items_center()
         .justify_center()
-        .bg(bg)
+        .bg(palette::panel())
         .border_1()
-        .border_color(border)
-        .text_color(fg)
+        .border_color(palette::blue_border())
+        .text_color(palette::blue())
         .text_sm()
         .font_weight(gpui::FontWeight::MEDIUM)
         .child(
             gpui_component::Icon::from(icon)
                 .with_size(gpui_component::Size::Size(px(14.)))
-                .text_color(fg),
+                .text_color(palette::blue()),
         )
         .child(label)
 }

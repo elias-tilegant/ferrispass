@@ -22,6 +22,9 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.unlock_form_paused(cx) {
+            return;
+        }
         if matches!(event, InputEvent::Change) {
             let raw = keyfile_input.read(cx).value().to_string();
             let trimmed = raw.trim();

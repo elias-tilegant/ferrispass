@@ -11,10 +11,51 @@ pub(super) const SECURE_INPUT_REFUSED: &str =
     "Secure typing is off for this password field. macOS refused secure event input.";
 
 impl AppShell {
+    pub(crate) fn unlock_form_paused(&self, cx: &App) -> bool {
+        // Switching to an already open vault can leave a request in flight.
+        // Escape must still clear that vault's search.
+        let state = self.state.read(cx);
+        matches!(
+            state.vault_status(),
+            crate::app::VaultStatus::AwaitingPassword { .. }
+        ) && matches!(
+            state.biometric_attempt(),
+            crate::app::BiometricAttempt::InFlight { .. }
+        )
+    }
+
+    /// The main window can keep keyboard focus behind the macOS password
+    /// dialog. Disable both input states before the next paint, including
+    /// when Quick Access started the request. Leave the values in place
+    /// for a retry, but never put the cursor back without a user action.
+    pub(super) fn sync_unlock_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paused = self.unlock_form_paused(cx);
+        for field in [&self.password_input, &self.keyfile_input] {
+            if paused && field.read(cx).focus_handle(cx).is_focused(window) {
+                window.focus(&self.focus_handle, cx);
+            }
+            let editable = !paused;
+            if field.read(cx).is_editable() != editable {
+                field.update(cx, |input, cx| {
+                    input.set_disabled(paused, cx);
+                    if paused && field == &self.password_input {
+                        input.set_masked(true, window, cx);
+                    }
+                });
+            }
+        }
+        if paused {
+            self.secure_input = None;
+        }
+    }
+
     /// Turns secure event input on for the master password field, which has
     /// focus. A refusal is shown, not swallowed: a field that only looks
     /// protected is worse than one that says it isn't.
     pub(super) fn hold_secure_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.unlock_form_paused(cx) {
+            return;
+        }
         match secure_input::hold(cx) {
             Ok(guard) => self.secure_input = Some(guard),
             // There is nothing to turn on on this platform. The log said so
@@ -29,6 +70,9 @@ impl AppShell {
     }
 
     pub fn submit_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.unlock_form_paused(cx) {
+            return;
+        }
         let Some(path) = self.state.read(cx).pending_unlock_path() else {
             return;
         };
@@ -140,6 +184,9 @@ impl AppShell {
     /// as a bare value, and the opened `VaultDocument` keeps only the derived
     /// key, so nothing retains the password for the life of the session.
     pub fn submit_biometric_unlock(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.unlock_form_paused(cx) {
+            return;
+        }
         // A click (or the shortcut) is the user's answer to a cost notice,
         // like "Allow and unlock" is.
         self.confirm_pending_kdf_cost(cx);
