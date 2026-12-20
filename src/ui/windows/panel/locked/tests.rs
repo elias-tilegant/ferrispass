@@ -120,6 +120,7 @@ fn locked_app_with(cx: &mut TestAppContext, setup: Setup, api: FakeApi, titles: 
     KEY_TAKEN.with(|taken| taken.set(0));
     crate::autotype::hotkey::fake::reset();
     crate::platform::activation::fake::reset();
+    crate::platform::status_item::fake::reset();
     crate::ui::windows::panel::tests::apps::reset();
     let secure = cx.update(|cx| {
         gpui_component::init(cx);

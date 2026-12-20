@@ -149,6 +149,7 @@ pub(crate) fn open_app(cx: &mut TestAppContext, entries: &[Fixture]) -> Harness 
 fn open_app_at(cx: &mut TestAppContext, path: &str, entries: &[Fixture]) -> Harness {
     crate::autotype::hotkey::fake::reset();
     crate::platform::activation::fake::reset();
+    crate::platform::status_item::fake::reset();
     apps::reset();
     LAUNCHES.with(|launches| launches.borrow_mut().clear());
     let pasteboard = FakePasteboard::new(AccessBehavior::Default);

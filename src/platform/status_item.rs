@@ -113,7 +113,7 @@ mod system {
                 let menu = NSApplication::sharedApplication(mtm).currentEvent().is_some_and(|event| {
                     let control_click = event.r#type() == NSEventType::LeftMouseDown
                         && event.modifierFlags().contains(NSEventModifierFlags::Control);
-                    event.r#type() == NSEventType::RightMouseUp || control_click
+                    event.r#type() == NSEventType::RightMouseDown || control_click
                 });
                 INSTALLED.with(|slot| {
                     let Some(installed) = slot.get() else { return };
@@ -198,9 +198,9 @@ mod system {
                 .item
                 .setAutosaveName(Some(&NSString::from_str("FerrisPass")));
             button.setTitle(&NSString::from_str(""));
-            // The panel can resign key as soon as the press starts. Do not
-            // wait for release and count the hold as time since dismissal.
-            button.sendActionOn(NSEventMask::LeftMouseDown | NSEventMask::RightMouseUp);
+            // The panel can resign key on press. Start tracking a menu
+            // then too, before a long hold can trigger a deferred hide.
+            button.sendActionOn(NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown);
             // SAFETY: On the main thread the stored target lives with the
             // item and implements clicked: with the NSControl signature.
             unsafe {
@@ -373,6 +373,10 @@ pub(crate) mod fake {
             state.visibility_reads += 1;
             state.events.is_some() && notch::has_cutout(state.safe_top)
         })
+    }
+
+    pub(crate) fn reset() {
+        STATE.set(State::default());
     }
 
     pub(crate) fn enable() {
@@ -687,17 +691,20 @@ mod tests {
     #[test]
     fn the_real_module_makes_the_calls_the_fake_stands_for() {
         let code = native();
+        let number = body(&code, "window_number");
+        assert!(number.contains("MainThreadMarker::new()?"));
+        assert!(number.contains(".item.button(mtm)?.window()?.windowNumber()"));
         for call in [
             "statusItemWithLength(NSSquareStatusItemLength)",
             "setTemplate(true)",
             "setAutosaveName(",
-            "sendActionOn(NSEventMask::LeftMouseDown|NSEventMask::RightMouseUp)",
+            "sendActionOn(NSEventMask::LeftMouseDown|NSEventMask::RightMouseDown)",
             "setAccessibilityDescription(",
             "setImage(Some(&image))",
             "image.addRepresentation(",
             "popUpMenuPositioningItem_atLocation_inView(",
             "entry.setTag(row.idasisize)",
-            "event.r#type()==NSEventType::RightMouseUp||control_click",
+            "event.r#type()==NSEventType::RightMouseDown||control_click",
             "event.r#type()==NSEventType::LeftMouseDown&&event.modifierFlags().contains(NSEventModifierFlags::Control)",
             "row.tag()",
         ] {
@@ -775,6 +782,7 @@ mod tests {
 
     #[test]
     fn the_item_is_installed_once() {
+        fake::reset();
         assert!(install().is_none());
         let events = installed();
         assert!(install().is_none());

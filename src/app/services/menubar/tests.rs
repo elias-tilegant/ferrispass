@@ -107,7 +107,13 @@ fn installing_twice_starts_one_listener(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_service_does_nothing_without_an_item(cx: &mut TestAppContext) {
+    // Simulate a previous fixture that left its menu open on this thread.
+    fake::enable();
+    let _previous = status_item::install().unwrap();
+    fake::right_click();
+    assert!(status_item::menu_is_open());
     let app = open_app(cx, &[]);
+    assert!(!status_item::menu_is_open());
     cx.update(|cx| {
         install(app.state.clone(), cx);
         assert!(!cx.has_global::<Listener>());
