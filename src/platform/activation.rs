@@ -1,18 +1,16 @@
 //! Showing the quick access panel while FerrisPass is hidden.
 //!
 //! macOS shows no window of a hidden app. Opening the panel over a hidden
-//! FerrisPass, after Cmd+H or after Cmd+W hid it, unhides the whole app, and
+//! FerrisPass, hidden from the Dock or with Cmd+W, unhides the whole app, and
 //! the main window comes back on screen with the panel. So when the app is
 //! hidden, the panel takes these steps, in this order:
 //!
 //! 1. [`app_is_hidden`] says whether it is; only then do the next steps run.
 //! 2. [`unhide_without_activation`] unhides the app without making it the
 //!    active app, so the app the user works in stays in front.
-//! 3. [`order_out_app_windows`] orders out again every window the unhide
-//!    brought back: the windows of the app that are on screen, hide with the
-//!    app and are not in the Dock. In FerrisPass that is the main window. It
-//!    runs before the panel's own window exists, so the panel is never one
-//!    of them.
+//! 3. [`order_out_app_windows`] orders out the main window before the panel
+//!    exists, even if AppKit has yet to report the main window as visible.
+//!    Minimized windows stay in the Dock.
 //! 4. When the panel has closed, [`order_front`] puts back the windows step
 //!    3 took away, and [`hide_app`] hides the app again right after. An
 //!    unhide brings back only the windows that were on screen when the app
@@ -50,7 +48,7 @@ use gpui::App;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KeptOut(Vec<isize>);
 
-/// Whether FerrisPass is hidden, as after Cmd+H. `false` off the main thread
+/// Whether FerrisPass is hidden, as after Hide in the Dock. `false` off the main thread
 /// and on other platforms.
 pub fn app_is_hidden() -> bool {
     system::app_is_hidden()
@@ -61,8 +59,8 @@ pub fn unhide_without_activation() {
     system::unhide_without_activation();
 }
 
-/// Orders out every window of the app that is on screen, hides with the app
-/// and is not minimized, and says which.
+/// Orders out the windows restored with the app, including a main window
+/// still on its way back, and remembers them for the next hide.
 pub fn order_out_app_windows() -> KeptOut {
     KeptOut(system::order_out_app_windows())
 }
@@ -72,14 +70,31 @@ pub fn order_front(kept: &KeptOut) {
     system::order_front(&kept.0);
 }
 
-/// Hides FerrisPass again, as Cmd+H does.
+/// Hides FerrisPass again.
 pub fn hide_app(cx: &mut App) {
     system::hide_app(cx);
+}
+
+#[cfg(any(test, target_os = "macos"))]
+#[derive(Clone, Copy)]
+struct WindowFacts {
+    visible: bool,
+    can_hide: bool,
+    minimized: bool,
+    can_become_main: bool,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn goes_off_screen(window: WindowFacts) -> bool {
+    // The panel does not exist yet. FerrisPass has one main window.
+    // Order it out even if isVisible has not caught up with the unhide.
+    window.can_hide && !window.minimized && (window.visible || window.can_become_main)
 }
 
 /// AppKit, on the main thread.
 #[cfg(all(target_os = "macos", not(test)))]
 mod system {
+    use super::{WindowFacts, goes_off_screen};
     use gpui::App;
     use objc2::MainThreadMarker;
     use objc2_app_kit::NSApplication;
@@ -104,7 +119,13 @@ mod system {
         };
         let mut kept = Vec::new();
         for window in NSApplication::sharedApplication(mtm).windows().iter() {
-            if window.isVisible() && window.canHide() && !window.isMiniaturized() {
+            let facts = WindowFacts {
+                visible: window.isVisible(),
+                can_hide: window.canHide(),
+                minimized: window.isMiniaturized(),
+                can_become_main: window.canBecomeMainWindow(),
+            };
+            if goes_off_screen(facts) {
                 kept.push(window.windowNumber());
                 window.orderOut(None);
             }
@@ -161,6 +182,7 @@ use fake as system;
 /// app has one window, the main window, on the screen until a test hides it.
 #[cfg(test)]
 pub(crate) mod fake {
+    use super::{WindowFacts, goes_off_screen};
     use std::cell::{Cell, RefCell};
 
     use gpui::App;
@@ -181,6 +203,7 @@ pub(crate) mod fake {
     pub(crate) const MAIN_WINDOW: isize = 1;
 
     thread_local! {
+        static RESTORING: Cell<bool> = const { Cell::new(false) };
         static HIDDEN: Cell<bool> = const { Cell::new(false) };
         /// The app's windows on the screen.
         static ON_SCREEN: RefCell<Vec<isize>> = RefCell::new(vec![MAIN_WINDOW]);
@@ -192,15 +215,22 @@ pub(crate) mod fake {
     /// A visible app with its main window on the screen, and no calls, as
     /// at the start of a test.
     pub(crate) fn reset() {
+        RESTORING.set(false);
         HIDDEN.set(false);
         ON_SCREEN.set(vec![MAIN_WINDOW]);
         BACK_ON_UNHIDE.set(Vec::new());
         STEPS.set(Vec::new());
     }
 
-    /// The user hides the app, as Cmd+H does.
+    /// The user hides the app from the Dock.
     pub(crate) fn hide_for_test() {
         hide();
+    }
+
+    /// The main window is on its way back but isVisible still says no
+    /// when the panel checks. It will appear unless ordered out.
+    pub(crate) fn delay_visibility_for_test() {
+        RESTORING.set(true);
     }
 
     /// The user brings the hidden app back, as a click in the Dock or
@@ -259,7 +289,17 @@ pub(crate) mod fake {
 
     pub(super) fn order_out_app_windows() -> Vec<isize> {
         note(Step::OrderOut);
-        ON_SCREEN.take()
+        let restoring = RESTORING.replace(false);
+        let (kept, remaining) = ON_SCREEN.take().into_iter().partition(|&number| {
+            goes_off_screen(WindowFacts {
+                visible: !restoring,
+                can_hide: true,
+                minimized: false,
+                can_become_main: number == MAIN_WINDOW,
+            })
+        });
+        ON_SCREEN.set(remaining);
+        kept
     }
 
     pub(super) fn order_front(kept: &[isize]) {
@@ -272,5 +312,65 @@ pub(crate) mod fake {
             windows: cx.windows().len(),
         });
         hide();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_main_window_can_bypass_the_visibility_check() {
+        let restoring = WindowFacts {
+            visible: false,
+            can_hide: true,
+            minimized: false,
+            can_become_main: true,
+        };
+        assert!(goes_off_screen(restoring));
+        let other = WindowFacts {
+            can_become_main: false,
+            ..restoring
+        };
+        assert!(!goes_off_screen(other));
+        assert!(goes_off_screen(WindowFacts {
+            visible: true,
+            ..other
+        }));
+        for visible in [false, true] {
+            assert!(!goes_off_screen(WindowFacts {
+                visible,
+                minimized: true,
+                ..restoring
+            }));
+            assert!(!goes_off_screen(WindowFacts {
+                visible,
+                can_hide: false,
+                ..restoring
+            }));
+        }
+    }
+
+    #[test]
+    fn macos_checks_the_same_window_facts_before_ordering_out() {
+        let code = crate::ui::ds::components::probe::code_only(include_str!("activation.rs"));
+        let body: String = code
+            .split_once("mod system {")
+            .unwrap()
+            .1
+            .split_once("fn order_out_app_windows()")
+            .unwrap()
+            .1
+            .split_once("fn order_front(")
+            .unwrap()
+            .0
+            .split_whitespace()
+            .collect();
+        assert!(body.contains(concat!(
+            "letfacts=WindowFacts{visible:window.isVisible(),can_hide:window.canHide(),",
+            "minimized:window.isMiniaturized(),can_become_main:window.canBecomeMainWindow(),};",
+            "ifgoes_off_screen(facts){kept.push(window.windowNumber());window.orderOut(None);}"
+        )));
+        assert_eq!(body.matches("isVisible(").count(), 1);
     }
 }

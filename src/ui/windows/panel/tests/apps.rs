@@ -309,6 +309,22 @@ fn the_panel_remembers_whether_the_app_was_hidden_and_hides_it_again(cx: &mut Te
     }
 }
 
+#[gpui::test]
+fn the_panel_keeps_a_restoring_main_window_off_screen(cx: &mut TestAppContext) {
+    let app = open_app(cx, &sample());
+    hidden::reset();
+    hidden::hide_for_test();
+    hidden::delay_visibility_for_test();
+    let panel = app.open_panel(cx);
+    assert!(
+        hidden::on_screen().is_empty(),
+        "the main window came back with the panel"
+    );
+    close_panel(&app, cx, panel, "escape");
+    hidden::unhide_for_test();
+    assert_eq!(hidden::on_screen(), [MAIN_WINDOW]);
+}
+
 /// After the panel closed over the hidden app, the app comes back with its
 /// main window: a click in the Dock or Cmd+Tab, which unhide the app, bring
 /// the main window along, whether Escape, Cmd+W, the shortcut or a click
