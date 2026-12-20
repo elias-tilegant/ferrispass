@@ -80,9 +80,14 @@ fn a_click_on_the_item_closes_an_open_panel_in_either_order(cx: &mut TestAppCont
 fn a_click_over_a_hidden_app_opens_the_panel_and_keeps_the_item(cx: &mut TestAppContext) {
     let _app = setup(cx);
     windows::hide_for_test();
+    windows::delay_visibility_for_test();
     click(cx);
     assert!(opened(cx));
     assert!(fake::item_on_screen());
+    assert_eq!(
+        windows::on_screen(),
+        [crate::platform::status_item::window_number().unwrap()]
+    );
     assert_eq!(
         windows::steps(),
         [windows::Step::Unhide, windows::Step::OrderOut]
@@ -610,6 +615,7 @@ fn assert_menu_held() {
 
 fn hidden_panel_loses_focus(app: &Harness, cx: &mut TestAppContext) {
     windows::hide_for_test();
+    windows::delay_visibility_for_test();
     let panel = app.open_panel(cx);
     activate(cx, panel);
     fake::right_click();

@@ -420,6 +420,7 @@ impl AppShell {
                 // Reacting to a state change, not to a paint: this writes
                 // `automatic_biometric_attempted_for`, and doing that from
                 // `render` mutated shell state during layout.
+                shell.sync_unlock_form(window, cx);
                 shell.sync_kdf_check(cx);
                 shell.schedule_automatic_biometric_unlock(window, cx);
                 // Failures raised where no window was in hand park a message
@@ -626,6 +627,7 @@ impl AppShell {
         // user enabled it. `sync_auto_type_listener` is the only entry
         // point, and with both off it registers nothing.
         shell.sync_auto_type_listener(cx);
+        shell.sync_unlock_form(window, cx);
         #[cfg(target_os = "macos")]
         shell.start_session_lock_task(cx);
         // A launch that resumes the last vault is already on the unlock

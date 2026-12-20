@@ -1814,3 +1814,38 @@ fn shortcut_dismissal_waits_for_confirmation_until_a_new_visit(cx: &mut TestAppC
     cx.run_until_parked();
     assert_eq!(app.retrieves(), 1);
 }
+
+/// An accepted system prompt can still lead to an open error. Returning to
+/// the main window must not prompt again until the user asks for it.
+#[gpui::test]
+fn menu_panel_open_failure_waits_for_a_new_confirmation(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("menu_panel_open_failure_waits_for_a_new_confirmation") {
+        return;
+    }
+    let app = locked_app(cx, Setup::TouchId);
+    let main = cx.update(|cx| actions::main_window(cx).unwrap());
+    activate(cx, app.other);
+    panel::tests::install_item(cx, app.state.clone());
+    app.enrolled_password(cx, "not the password");
+    crate::platform::status_item::fake::click();
+    cx.run_until_parked();
+    let panel = cx
+        .update(|cx| panel::for_test(cx).0)
+        .expect("menu bar opened the panel");
+    activate(cx, panel);
+    assert_eq!(app.retrieves(), 0);
+    keys(cx, panel, "enter");
+    assert_eq!(app.retrieves(), 1);
+    assert!(!app.vault_is_open(cx));
+    assert!(app.state.read_with(cx, |state, _| {
+        state.unlock_prompt().is_some_and(|p| p.error.is_some())
+    }));
+    cx.update(panel::close);
+    activate(cx, main);
+    tick(cx);
+    assert_eq!(app.retrieves(), 1, "returning focus started another prompt");
+    app.store.fail_next_retrieve(BiometricError::UserCancelled);
+    cx.dispatch_action(main, actions::SubmitBiometricUnlock);
+    cx.run_until_parked();
+    assert_eq!(app.retrieves(), 2, "manual retry must still work");
+}
