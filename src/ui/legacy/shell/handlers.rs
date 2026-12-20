@@ -95,6 +95,9 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.unlock_form_paused(cx) {
+            return;
+        }
         let next = !self.state.read(cx).pending_biometric_enrollment();
         self.state.update(cx, |state, cx| {
             state.set_pending_biometric_enrollment(next, cx)
@@ -107,6 +110,9 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.unlock_form_paused(cx) {
+            return;
+        }
         let Some(path) = self.state.read(cx).pending_unlock_path() else {
             return;
         };

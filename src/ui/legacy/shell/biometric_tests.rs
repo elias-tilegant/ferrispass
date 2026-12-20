@@ -142,6 +142,161 @@ impl Screen {
     }
 }
 
+#[gpui::test]
+fn the_unlock_form_pauses_both_fields_until_system_cancel(cx: &mut TestAppContext) {
+    app(cx);
+    for password in [true, false] {
+        let s = screen(cx);
+        let handle = AnyWindowHandle::from(s.window);
+        let field = cx.read(|cx| {
+            let shell = s.shell.read(cx);
+            if password {
+                shell.password_input.clone()
+            } else {
+                shell.keyfile_input.clone()
+            }
+        });
+        let focus = |cx: &mut TestAppContext| {
+            handle
+                .update(cx, |_, window, cx| {
+                    field.update(cx, |input, cx| input.focus(window, cx));
+                })
+                .unwrap();
+            cx.run_until_parked();
+        };
+        focus(cx);
+        cx.simulate_input(handle, "a");
+        assert_eq!(cx.read(|cx| field.read(cx).value().len()), 1);
+        let launch = s
+            .state
+            .update(cx, |state, cx| state.begin_biometric_unlock(cx))
+            .unwrap();
+        cx.run_until_parked();
+        cx.simulate_input(handle, "b");
+        assert_eq!(
+            cx.read(|cx| field.read(cx).value().len()),
+            1,
+            "the form accepted text during the system prompt"
+        );
+        handle
+            .update(cx, |_, window, cx| {
+                let shell = s.shell.read(cx);
+                for input in [&shell.password_input, &shell.keyfile_input] {
+                    assert!(!input.read(cx).is_editable());
+                    assert!(!input.read(cx).focus_handle(cx).is_focused(window));
+                }
+                assert!(shell.secure_input.is_none());
+            })
+            .unwrap();
+        s.state.update(cx, |state, cx| {
+            state.fail_biometric_unlock(
+                s.path.clone(),
+                launch.generation,
+                BiometricError::UserCancelled,
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert!(cx.read(|cx| field.read(cx).is_editable()));
+        cx.simulate_input(handle, "x");
+        assert_eq!(
+            cx.read(|cx| field.read(cx).value().len()),
+            1,
+            "an input regained focus without a click or Tab"
+        );
+        focus(cx);
+        cx.simulate_input(handle, "c");
+        assert_eq!(cx.read(|cx| field.read(cx).value().len()), 2);
+    }
+}
+
+#[gpui::test]
+fn the_unlock_form_rejects_actions_during_system_authentication(cx: &mut TestAppContext) {
+    app(cx);
+    let s = screen(cx);
+    let handle = AnyWindowHandle::from(s.window);
+    let launch = s
+        .state
+        .update(cx, |state, cx| state.begin_biometric_unlock(cx))
+        .unwrap();
+    cx.run_until_parked();
+    handle
+        .update(cx, |_, window, cx| {
+            s.shell.update(cx, |shell, cx| {
+                shell.on_action_toggle_biometric_enrollment(
+                    &crate::app::actions::ToggleBiometricEnrollment,
+                    window,
+                    cx,
+                );
+                assert!(!shell.state.read(cx).pending_biometric_enrollment());
+                shell.on_action_forget_biometric(&crate::app::actions::ForgetBiometric, window, cx);
+                assert!(s.store.forget_calls().is_empty());
+                shell.submit_password(window, cx);
+                assert!(
+                    shell
+                        .state
+                        .read(cx)
+                        .unlock_prompt()
+                        .unwrap()
+                        .error
+                        .is_none()
+                );
+                shell.submit_biometric_unlock(window, cx);
+                assert!(
+                    shell
+                        .state
+                        .read(cx)
+                        .biometric_unlock_is_current(launch.generation)
+                );
+                shell.cancel_unlock(window, cx);
+                assert!(
+                    shell
+                        .state
+                        .read(cx)
+                        .biometric_unlock_is_current(launch.generation)
+                );
+            });
+        })
+        .unwrap();
+    cx.simulate_keystrokes(handle, "enter escape");
+    assert!(cx.read(|cx| {
+        s.state
+            .read(cx)
+            .biometric_unlock_is_current(launch.generation)
+    }));
+    assert_eq!(s.retrieves(), 0);
+}
+
+#[gpui::test]
+fn the_unlock_form_returns_after_a_cancel_failure_or_interruption(cx: &mut TestAppContext) {
+    app(cx);
+    for error in [
+        BiometricError::UserCancelled,
+        BiometricError::AuthFailed,
+        BiometricError::Interrupted,
+    ] {
+        let s = screen(cx);
+        let handle = AnyWindowHandle::from(s.window);
+        let check_frame = |cx: &mut TestAppContext, pending| {
+            let mut view = gpui::VisualTestContext::from_window(handle, cx);
+            view.run_until_parked();
+            assert_eq!(view.debug_bounds("unlock-pending").is_some(), pending);
+            assert_eq!(view.debug_bounds("unlock-submit").is_none(), pending);
+        };
+        check_frame(cx, false);
+        let launch = s
+            .state
+            .update(cx, |state, cx| state.begin_biometric_unlock(cx))
+            .unwrap();
+        check_frame(cx, true);
+        s.state.update(cx, |state, cx| {
+            state.fail_biometric_unlock(s.path.clone(), launch.generation, error, cx);
+        });
+        check_frame(cx, false);
+        assert!(cx.read(|cx| s.shell.read(cx).password_input.read(cx).is_editable()));
+    }
+}
+
 /// The screen schedules its prompt, the panel starts an attempt before the
 /// prompt starts, and then the scheduled start runs: it starts nothing, so
 /// Touch ID asks once, and the panel's attempt is the one answered. Without

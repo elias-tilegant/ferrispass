@@ -5,6 +5,9 @@ use super::*;
 
 impl AppShell {
     pub fn cancel_unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.unlock_form_paused(cx) {
+            return;
+        }
         if self.state.read(cx).pending_unlock_path().is_none() {
             self.clear_search(window, cx);
             return;
