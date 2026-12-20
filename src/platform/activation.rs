@@ -8,9 +8,9 @@
 //! 1. [`app_is_hidden`] says whether it is; only then do the next steps run.
 //! 2. [`unhide_without_activation`] unhides the app without making it the
 //!    active app, so the app the user works in stays in front.
-//! 3. [`order_out_app_windows`] orders out the main window before the panel
-//!    exists, even if AppKit has yet to report the main window as visible.
-//!    Minimized windows stay in the Dock.
+//! 3. Before opening the panel, [`order_out_app_windows`] orders out
+//!    non-minimized windows that hide with the app and are either visible
+//!    or the app's single GPUIWindow.
 //! 4. When the panel has closed, [`order_front`] puts back the windows step
 //!    3 took away, and [`hide_app`] hides the app again right after. An
 //!    unhide brings back only the windows that were on screen when the app
@@ -59,8 +59,8 @@ pub fn unhide_without_activation() {
     system::unhide_without_activation();
 }
 
-/// Orders out the windows restored with the app, including a main window
-/// still on its way back, and remembers them for the next hide.
+/// Applies the window filter after unhide and keeps the selected window
+/// numbers for the next hide.
 pub fn order_out_app_windows() -> KeptOut {
     KeptOut(system::order_out_app_windows())
 }
@@ -81,14 +81,15 @@ struct WindowFacts {
     visible: bool,
     can_hide: bool,
     minimized: bool,
-    can_become_main: bool,
+    is_gpui_window: bool,
 }
 
 #[cfg(any(test, target_os = "macos"))]
 fn goes_off_screen(window: WindowFacts) -> bool {
-    // The panel does not exist yet. FerrisPass has one main window.
-    // Order it out even if isVisible has not caught up with the unhide.
-    window.can_hide && !window.minimized && (window.visible || window.can_become_main)
+    // The app creates one GPUIWindow. It stays open until quit and
+    // hides with the app. A panel or a native dialog can also become
+    // main, so that capability alone cannot identify the window.
+    window.can_hide && !window.minimized && (window.visible || window.is_gpui_window)
 }
 
 /// AppKit, on the main thread.
@@ -123,7 +124,9 @@ mod system {
                 visible: window.isVisible(),
                 can_hide: window.canHide(),
                 minimized: window.isMiniaturized(),
-                can_become_main: window.canBecomeMainWindow(),
+                // gpui-pre-macos 0.3.8 registers GPUIWindow and GPUIPanel
+                // separately. Recheck this when updating GPUI.
+                is_gpui_window: window.class().name() == c"GPUIWindow",
             };
             if goes_off_screen(facts) {
                 kept.push(window.windowNumber());
@@ -179,7 +182,8 @@ use fake as system;
 /// hidden app as far as the panel meets it: hiding takes the app's windows
 /// that are on the screen off it, and unhiding brings back exactly those,
 /// not a window that was already ordered out when the app was hidden. The
-/// app has one window, the main window, on the screen until a test hides it.
+/// main window starts on screen. Two auxiliary windows stay out of sight,
+/// one ordered out and one minimized.
 #[cfg(test)]
 pub(crate) mod fake {
     use super::{WindowFacts, goes_off_screen};
@@ -203,6 +207,7 @@ pub(crate) mod fake {
     pub(crate) const MAIN_WINDOW: isize = 1;
 
     thread_local! {
+        static DELAY_VISIBILITY: Cell<bool> = const { Cell::new(false) };
         static RESTORING: Cell<bool> = const { Cell::new(false) };
         static HIDDEN: Cell<bool> = const { Cell::new(false) };
         /// The app's windows on the screen.
@@ -215,6 +220,7 @@ pub(crate) mod fake {
     /// A visible app with its main window on the screen, and no calls, as
     /// at the start of a test.
     pub(crate) fn reset() {
+        DELAY_VISIBILITY.set(false);
         RESTORING.set(false);
         HIDDEN.set(false);
         ON_SCREEN.set(vec![MAIN_WINDOW]);
@@ -230,7 +236,7 @@ pub(crate) mod fake {
     /// The main window is on its way back but isVisible still says no
     /// when the panel checks. It will appear unless ordered out.
     pub(crate) fn delay_visibility_for_test() {
-        RESTORING.set(true);
+        DELAY_VISIBILITY.set(true);
     }
 
     /// The user brings the hidden app back, as a click in the Dock or
@@ -264,6 +270,7 @@ pub(crate) mod fake {
     fn unhide() {
         if HIDDEN.replace(false) {
             let back = BACK_ON_UNHIDE.take();
+            RESTORING.set(DELAY_VISIBILITY.replace(false) && back.contains(&MAIN_WINDOW));
             put_on_screen(&back);
         }
     }
@@ -290,15 +297,28 @@ pub(crate) mod fake {
     pub(super) fn order_out_app_windows() -> Vec<isize> {
         note(Step::OrderOut);
         let restoring = RESTORING.replace(false);
-        let (kept, remaining) = ON_SCREEN.take().into_iter().partition(|&number| {
-            goes_off_screen(WindowFacts {
-                visible: !restoring,
-                can_hide: true,
-                minimized: false,
-                can_become_main: number == MAIN_WINDOW,
-            })
-        });
+        let (mut kept, remaining): (Vec<_>, Vec<_>) =
+            ON_SCREEN.take().into_iter().partition(|&number| {
+                goes_off_screen(WindowFacts {
+                    visible: !restoring,
+                    can_hide: true,
+                    minimized: false,
+                    is_gpui_window: number == MAIN_WINDOW,
+                })
+            });
         ON_SCREEN.set(remaining);
+        // AppKit also lists windows that were off screen before Hide.
+        // Neither one should be brought forward when the panel closes.
+        for (number, minimized) in [(2, false), (3, true)] {
+            if goes_off_screen(WindowFacts {
+                visible: false,
+                can_hide: true,
+                minimized,
+                is_gpui_window: false,
+            }) {
+                kept.push(number);
+            }
+        }
         kept
     }
 
@@ -325,11 +345,11 @@ mod tests {
             visible: false,
             can_hide: true,
             minimized: false,
-            can_become_main: true,
+            is_gpui_window: true,
         };
         assert!(goes_off_screen(restoring));
         let other = WindowFacts {
-            can_become_main: false,
+            is_gpui_window: false,
             ..restoring
         };
         assert!(!goes_off_screen(other));
@@ -368,7 +388,7 @@ mod tests {
             .collect();
         assert!(body.contains(concat!(
             "letfacts=WindowFacts{visible:window.isVisible(),can_hide:window.canHide(),",
-            "minimized:window.isMiniaturized(),can_become_main:window.canBecomeMainWindow(),};",
+            "minimized:window.isMiniaturized(),is_gpui_window:window.class().name()==c\"GPUIWindow\",};",
             "ifgoes_off_screen(facts){kept.push(window.windowNumber());window.orderOut(None);}"
         )));
         assert_eq!(body.matches("isVisible(").count(), 1);

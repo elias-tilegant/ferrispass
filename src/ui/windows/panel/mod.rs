@@ -42,7 +42,7 @@
 //!     nothing from a vault is shown. When no vault waits on the unlock
 //!     screen, opening the panel puts the most recent one there, so that
 //!     its header is read and Touch ID can unlock it.
-//! 11. Over a hidden app, after Cmd+H or after Cmd+W hid it, the panel
+//! 11. Over an app hidden from the Dock or with Cmd+W, the panel
 //!     unhides the app without activating it and keeps the main window off
 //!     the screen (`platform::activation`). Once the panel's window is gone,
 //!     the main window goes back and the app is hidden again, so that the

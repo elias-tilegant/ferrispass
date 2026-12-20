@@ -20,9 +20,9 @@ It closes on Escape (the first Escape clears a search that holds text), on Comma
 
 ## Over every state of the app
 
-If FerrisPass is visible, minimized or has no main window, Quick Access opens and closes as above. If you hid FerrisPass from the Dock or closed its main window with Command-W, the panel calls `unhideWithoutActivation` before it opens. It orders out the main window even if AppKit has yet to report it as visible. Minimized windows stay in the Dock.
+If FerrisPass is visible, minimized or has no main window, Quick Access opens and closes as above. If you hid FerrisPass from the Dock or closed its main window with Command-W, the panel calls `unhideWithoutActivation` before it opens. The filter selects windows that hide with the app, are not minimized and are either visible or of class `GPUIWindow`. FerrisPass creates one regular window of this class. GPUI 0.3.8 registers the panel separately as `GPUIPanel`.
 
-When the panel closes, it puts the windows it took off screen back and immediately hides the app again. This lets a Dock click or Command-Tab bring the main window back. If you ask for the main window with Command-O, Unlock, New or Settings, the app stays visible. All AppKit calls in `src/platform/activation.rs` run on the main thread through safe objc2-app-kit methods. The file forbids `unsafe`.
+Once the panel's window is gone, FerrisPass puts the selected windows back and immediately hides the app again. This relies on a later unhide restoring the windows that were on screen at the time of the hide. This lets a Dock click or Command-Tab bring the main window back. If you ask for the main window with Command-O, Unlock, New or Settings, the app stays visible. All AppKit calls in `src/platform/activation.rs` run on the main thread through safe objc2-app-kit methods. The file forbids `unsafe`.
 
 ## Search and the rows
 
@@ -105,7 +105,8 @@ The log scans cover the panel and view model sources. They can miss direct write
 ## Limits
 
 - The test platform knows no window kinds, never activates an app, cannot hide one and makes a window key only when a test asks it to. That the panel is a non-activating panel over another app, that the app behind keeps the front and gets the keyboard back, that macOS takes both shortcuts on one manager, and that the main window stays off the screen over a hidden app need a run on a Mac.
-- A run on a Mac showed the main window returning and staying visible when the panel opened after Hide in the Dock. The test now covers a window that AppKit has started to restore but does not yet report as visible. The test and macOS use the same filter. The run did not establish the timing of the visibility change.
+- A run on a Mac showed the main window returning and staying visible when the panel opened after Hide in the Dock. No native window properties were measured, so the cause is still open. The fake assumes that the main window hides with the app and that its visibility flag can lag behind unhide. It models a hide taking only on-screen windows and an unhide restoring just those windows. The fake and the macOS code share the filter. The test does not run AppKit.
+- The exception assumes one regular GPUI window, never ordered out independently before Hide. Revisit the filter when adding another regular window or changing GPUI versions.
 - Repeat on a Mac to check that the main window stays out of sight throughout opening and closing, including the instant before the app hides again. Check that a Dock click, Command-Tab and Command-O each bring the window back when requested.
 - `activation.rs` uses objc2-app-kit's `NSApplication` and `NSWindow`, whose features GPUI and the GPUI Kit turn on for their own use of the crate; `Cargo.toml` lists only the features FerrisPass used before.
 - VoiceOver is not part of this step. The tests keep secrets and codes out of the accessibility tree, which apps with accessibility access read too (the preview's copy buttons as well, see below), but nothing here is tuned for VoiceOver. With VoiceOver running, Control-Option-Command-P and Control-Option-Command-V very likely never reach FerrisPass, since Control-Option is the VoiceOver modifier; whoever needs both can set the VoiceOver modifier to Caps Lock in the VoiceOver settings.

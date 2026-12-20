@@ -315,14 +315,33 @@ fn the_panel_keeps_a_restoring_main_window_off_screen(cx: &mut TestAppContext) {
     hidden::reset();
     hidden::hide_for_test();
     hidden::delay_visibility_for_test();
+    let windows = cx.update(|cx| cx.windows().len());
     let panel = app.open_panel(cx);
+    assert_eq!(hidden::steps(), [Step::Unhide, Step::OrderOut]);
+    assert!(!activation::app_is_hidden());
+    assert!(panel_is_open(cx));
     assert!(
         hidden::on_screen().is_empty(),
         "the main window came back with the panel"
     );
     close_panel(&app, cx, panel, "escape");
+    assert_eq!(
+        hidden::steps(),
+        [
+            Step::Unhide,
+            Step::OrderOut,
+            Step::OrderFront,
+            Step::Hide { windows }
+        ]
+    );
+    assert!(activation::app_is_hidden());
+    assert!(hidden::on_screen().is_empty());
     hidden::unhide_for_test();
-    assert_eq!(hidden::on_screen(), [MAIN_WINDOW]);
+    assert_eq!(
+        hidden::on_screen(),
+        [MAIN_WINDOW],
+        "a hidden auxiliary window came back"
+    );
 }
 
 /// After the panel closed over the hidden app, the app comes back with its
