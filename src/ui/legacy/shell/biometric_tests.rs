@@ -241,6 +241,15 @@ fn the_unlock_form_rejects_actions_during_system_authentication(cx: &mut TestApp
                         .error
                         .is_none()
                 );
+                shell
+                    .password_input
+                    .update(cx, |input, cx| input.set_value("draft", window, cx));
+                shell.submit_password(window, cx);
+                assert_eq!(shell.password_input.read(cx).value().len(), 5);
+                let keyfile = shell.keyfile_input.clone();
+                keyfile.update(cx, |input, cx| input.set_value("ignored", window, cx));
+                shell.on_keyfile_input_event(&keyfile, &InputEvent::Change, window, cx);
+                assert!(shell.state.read(cx).pending_unlock_keyfile().is_none());
                 shell.submit_biometric_unlock(window, cx);
                 assert!(
                     shell
@@ -294,7 +303,157 @@ fn the_unlock_form_returns_after_a_cancel_failure_or_interruption(cx: &mut TestA
         });
         check_frame(cx, false);
         assert!(cx.read(|cx| s.shell.read(cx).password_input.read(cx).is_editable()));
+        assert!(cx.read(|cx| s.shell.read(cx).keyfile_input.read(cx).is_editable()));
     }
+}
+
+#[gpui::test]
+fn the_unlock_form_does_not_block_escape_in_an_open_vault(cx: &mut TestAppContext) {
+    use crate::domain::{VaultGroup, VaultSnapshot};
+    use crate::keepass::VaultDocument;
+    app(cx);
+    let s = screen(cx);
+    // Model switching to a parked vault without pushing a real recent.
+    s.state.update(cx, |state, cx| {
+        state.begin_biometric_unlock(cx).unwrap();
+        state.open_for_test(
+            s.path.with_file_name("other.kdbx"),
+            VaultDocument::new(
+                Database::new(),
+                VaultSnapshot::new(VaultGroup::default()),
+                "pw".to_string(),
+                None,
+            ),
+        );
+        cx.notify();
+    });
+    cx.run_until_parked();
+    AnyWindowHandle::from(s.window)
+        .update(cx, |_, window, cx| {
+            s.shell.update(cx, |shell, cx| {
+                shell
+                    .search_input
+                    .update(cx, |input, cx| input.set_value("query", window, cx));
+                shell.cancel_unlock(window, cx);
+                assert!(
+                    shell.search_input.read(cx).value().is_empty(),
+                    "Escape left the vault search intact"
+                );
+            });
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn the_unlock_form_releases_focus_even_when_the_window_is_inactive(cx: &mut TestAppContext) {
+    app(cx);
+    let s = screen(cx);
+    let handle = AnyWindowHandle::from(s.window);
+    let field = cx.read(|cx| s.shell.read(cx).password_input.clone());
+    handle
+        .update(cx, |_, window, cx| {
+            field.update(cx, |input, cx| {
+                input.set_masked(false, window, cx);
+                input.focus(window, cx);
+            });
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(cx.read(|cx| s.shell.read(cx).secure_input.is_some()));
+    cx.simulate_input(handle, "a");
+    gpui::VisualTestContext::from_window(handle, cx).deactivate_window();
+    cx.run_until_parked();
+    assert!(!cx.read(|cx| field.read(cx).presentation().is_masked()));
+    let launch = s
+        .state
+        .update(cx, |state, cx| state.begin_biometric_unlock(cx))
+        .unwrap();
+    cx.run_until_parked();
+    handle
+        .update(cx, |_, window, cx| {
+            assert!(!window.is_window_active());
+            assert!(!field.read(cx).focus_handle(cx).is_focused(window));
+            window.activate_window();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(cx.read(|cx| s.shell.read(cx).secure_input.is_none()));
+    s.state.update(cx, |state, cx| {
+        state.fail_biometric_unlock(
+            s.path.clone(),
+            launch.generation,
+            BiometricError::UserCancelled,
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(cx.read(|cx| field.read(cx).presentation().is_masked()));
+    assert!(cx.read(|cx| s.shell.read(cx).secure_input.is_none()));
+    cx.simulate_input(handle, "x");
+    assert_eq!(cx.read(|cx| field.read(cx).value().len()), 1);
+    handle
+        .update(cx, |_, window, cx| {
+            field.update(cx, |input, cx| input.focus(window, cx));
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(cx.read(|cx| s.shell.read(cx).secure_input.is_some()));
+}
+
+#[gpui::test]
+fn the_unlock_form_stays_paused_until_the_panel_finishes_opening(cx: &mut TestAppContext) {
+    app(cx);
+    let s = screen(cx);
+    let handle = AnyWindowHandle::from(s.window);
+    let password = cx.read(|cx| s.shell.read(cx).password_input.clone());
+    handle
+        .update(cx, |_, window, cx| {
+            password.update(cx, |input, cx| input.focus(window, cx));
+        })
+        .unwrap();
+    cx.run_until_parked();
+    gpui::VisualTestContext::from_window(handle, cx).deactivate_window();
+    cx.run_until_parked();
+    let answered = Rc::new(std::cell::Cell::new(false));
+    let mark = answered.clone();
+    let result = Rc::new(RefCell::new(None));
+    let done = result.clone();
+    let path = s.path.clone();
+    cx.update(|cx| {
+        s.state.update(cx, |state, cx| {
+            let check = state.begin_kdf_check(cx);
+            state.finish_kdf_check(check, path.clone(), None, cx);
+        });
+        let token = touch_id::confirm(PanelTrigger::ReturnKey).unwrap();
+        touch_id::unlock_from_panel(
+            token,
+            s.state.clone(),
+            false,
+            Box::new(move |_| {
+                // Simulate a file change between reading the header and opening
+                // this test's temporary vault. The open must fail after approval.
+                std::fs::write(path, b"invalid").unwrap();
+                mark.set(true);
+            }),
+            Box::new(move |answer, _| *done.borrow_mut() = Some(answer)),
+            cx,
+        )
+        .unwrap();
+    });
+    while !answered.get() {
+        assert!(cx.executor().tick());
+    }
+    assert!(result.borrow().is_none());
+    assert!(!cx.read(|cx| password.read(cx).is_editable()));
+    cx.run_until_parked();
+    assert_eq!(*result.borrow(), Some(Answer::NotOpened));
+    assert!(cx.read(|cx| password.read(cx).is_editable()));
+    handle
+        .update(cx, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    cx.simulate_input(handle, "x");
+    assert!(cx.read(|cx| password.read(cx).value().is_empty()));
 }
 
 /// The screen schedules its prompt, the panel starts an attempt before the

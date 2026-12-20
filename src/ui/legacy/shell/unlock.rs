@@ -12,8 +12,14 @@ pub(super) const SECURE_INPUT_REFUSED: &str =
 
 impl AppShell {
     pub(crate) fn unlock_form_paused(&self, cx: &App) -> bool {
+        // Switching to an already open vault can leave a request in flight.
+        // Escape must still clear that vault's search.
+        let state = self.state.read(cx);
         matches!(
-            self.state.read(cx).biometric_attempt(),
+            state.vault_status(),
+            crate::app::VaultStatus::AwaitingPassword { .. }
+        ) && matches!(
+            state.biometric_attempt(),
             crate::app::BiometricAttempt::InFlight { .. }
         )
     }
