@@ -42,6 +42,8 @@ The line uses the registered shortcut's key names. It has no button or live regi
 
 The menu bar item has its own window. The filter excludes it by number even when the main window is still being restored. A test delays the main window's visibility flag, opens Quick Access through the item and checks that only the item remains on screen among the simulated app windows. A separate test checks the window properties and item number passed to that filter in the macOS code. The stand-in cannot detect a flash on screen.
 
+A delayed hide can leave the main window transparent after Quick Access has closed. Tests request Open FerrisPass immediately or reopen Quick Access and choose Settings before the first visibility check. Both commands restore the original opacity. A successful lock leaves the window transparent until it is off screen.
+
 The image tests compare both shapes at both scales, inspect the pixels and clear margin, and decode the PNGs. A stand-in for AppKit delivers events through the same channel as the native item. The tests drive the panel, exercise each command and watch the lock state, the idle clock and the list of visible windows. They collect the image descriptions and menu titles through a lock cycle with distinctive test data. A fake biometric store records no retrieval on opening the locked panel, waiting or using the menu. Return in the panel then causes one retrieval. Tests explicitly activate the main window after Open FerrisPass, after closing Settings and after dismissing Quick Access. A separate test inserts a confirmation requirement after scheduling and before the deferred call.
 
 ## Deviations

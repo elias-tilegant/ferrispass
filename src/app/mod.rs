@@ -72,6 +72,7 @@ pub fn show_main_window(cx: &mut App) {
     {
         open_main_window(cx, state, settings::load().window);
     }
+    crate::platform::activation::restore_main_window_opacity(cx);
     cx.activate(true);
 }
 

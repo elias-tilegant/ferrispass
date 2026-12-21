@@ -94,6 +94,51 @@ fn a_click_over_a_hidden_app_opens_the_panel_and_keeps_the_item(cx: &mut TestApp
     );
 }
 
+fn dismiss_while_hide_is_pending(cx: &mut TestAppContext) -> Harness {
+    let app = setup(cx);
+    windows::hide_for_test();
+    click(cx);
+    assert!(opened(cx));
+    windows::delay_hide_for_test(0.75);
+    cx.update(panel::close);
+    cx.run_until_parked();
+    assert!(!opened(cx));
+    assert_eq!(windows::alpha(), 0.);
+    app
+}
+
+#[gpui::test]
+fn open_restores_opacity_after_panel_dismissal(cx: &mut TestAppContext) {
+    let app = dismiss_while_hide_is_pending(cx);
+    choose(cx, CommandId::APP_OPEN);
+    assert_eq!(windows::alpha(), 0.75);
+    assert!(is_active(cx, app.main));
+}
+
+#[gpui::test]
+fn settings_restores_opacity_after_panel_dismissal(cx: &mut TestAppContext) {
+    let app = dismiss_while_hide_is_pending(cx);
+    choose(cx, CommandId::APP_QUICK_ACCESS);
+    assert!(opened(cx));
+    assert_eq!(windows::alpha(), 0.);
+    choose(cx, CommandId::APP_SETTINGS);
+    assert_eq!(windows::alpha(), 0.75);
+    assert!(is_active(cx, app.main));
+}
+
+#[gpui::test]
+fn a_successful_menu_lock_does_not_restore_opacity_during_hide(cx: &mut TestAppContext) {
+    let app = dismiss_while_hide_is_pending(cx);
+    choose(cx, CommandId::APP_LOCK_ALL);
+    assert!(app.state.read_with(cx, |state, _| is_locked(state)));
+    assert_eq!(windows::alpha(), 0.);
+    windows::finish_hide();
+    cx.executor().advance_clock(Duration::from_millis(32));
+    cx.run_until_parked();
+    assert_eq!(windows::alpha(), 0.75);
+    assert!(!windows::on_screen().contains(&windows::MAIN_WINDOW));
+}
+
 #[gpui::test]
 fn installing_twice_starts_one_listener(cx: &mut TestAppContext) {
     let app = setup(cx);

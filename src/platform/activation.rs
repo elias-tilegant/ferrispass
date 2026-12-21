@@ -73,6 +73,23 @@ pub fn order_front(kept: &KeptOut, cx: &mut App) {
     system::order_front(&kept.0);
 }
 
+/// An explicit request can follow panel dismissal before AppKit finishes
+/// hiding the app. The panel has already handed off its window numbers.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) fn restore_main_window_opacity(cx: &mut App) {
+    if let Some(number) = cx.try_global::<PendingHide>().and_then(|pending| {
+        pending
+            .windows
+            .iter()
+            .find_map(system::Concealed::main_window_number)
+    }) {
+        restore_pending(&[number], cx);
+    }
+}
+
+#[cfg(not(any(test, target_os = "macos")))]
+pub(crate) fn restore_main_window_opacity(_: &mut App) {}
+
 #[cfg(any(test, target_os = "macos"))]
 fn restore_pending(requested: &[isize], cx: &mut App) {
     if cx.has_global::<PendingHide>() {
@@ -275,6 +292,11 @@ mod system {
     }
 
     impl Concealed {
+        pub(super) fn main_window_number(&self) -> Option<isize> {
+            let window = self.window.load()?;
+            super::is_instance_of(&window, c"GPUIWindow").then(|| window.windowNumber())
+        }
+
         pub(super) fn has_key(&self) -> bool {
             self.window.load().is_some_and(|window| {
                 window.isKeyWindow()
@@ -541,6 +563,10 @@ pub(crate) mod fake {
     }
 
     impl Concealed {
+        pub(super) fn main_window_number(&self) -> Option<isize> {
+            Some(MAIN_WINDOW)
+        }
+
         pub(super) fn has_key(&self) -> bool {
             !DELAY_HIDE.get() && on_screen().contains(&MAIN_WINDOW)
         }
