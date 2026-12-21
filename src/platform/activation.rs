@@ -591,7 +591,13 @@ mod tests {
         assert_eq!(fake::alpha(), 0.);
         fake::finish_hide();
         fake::unhide_for_test();
+        // Keep the main window off screen so it cannot regain opacity
+        // through keyboard focus. Only a request for this window counts.
+        let kept = order_out_app_windows();
         cx.update(|cx| {
+            order_front(&KeptOut::default(), cx);
+            assert_eq!(fake::alpha(), 0.);
+            assert!(cx.global::<PendingHide>().check.is_some());
             order_front(&kept, cx);
             let pending = cx.global::<PendingHide>();
             assert!(pending.windows.is_empty());
