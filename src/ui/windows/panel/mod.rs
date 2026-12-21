@@ -226,7 +226,7 @@ pub(crate) fn open_with_hint(hint: Option<Hint>, cx: &mut App) {
     });
     let kept_out = cx.global_mut::<PanelWindow>().kept_out.take().or_else(|| {
         activation::app_is_hidden().then(|| {
-            activation::unhide_without_activation();
+            activation::unhide_without_activation(cx);
             activation::order_out_app_windows()
         })
     });
@@ -288,7 +288,7 @@ pub(crate) fn close_for_command(cx: &mut App, command: impl FnOnce(&mut App) -> 
     let needs_main = command(cx);
     if let Some(kept_out) = kept_out {
         if needs_main {
-            activation::order_front(&kept_out);
+            activation::order_front(&kept_out, cx);
         } else {
             hide_again(kept_out, cx);
         }
@@ -331,7 +331,7 @@ fn close_for_main_window(window: &mut Window, cx: &mut App) {
     let kept_out = forget_window(cx).and_then(|(_, kept_out)| kept_out);
     window.remove_window();
     if let Some(kept_out) = kept_out {
-        activation::order_front(&kept_out);
+        activation::order_front(&kept_out, cx);
     }
 }
 
@@ -360,8 +360,7 @@ fn hide_again(kept_out: KeptOut, cx: &mut App) {
         cx.global_mut::<PanelWindow>().kept_out = Some(kept_out);
         return;
     }
-    activation::order_front(&kept_out);
-    activation::hide_app(cx);
+    activation::restore_and_hide(&kept_out, cx);
 }
 
 /// Takes the open window's handle, and what the panel ordered out over a
