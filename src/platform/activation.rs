@@ -92,6 +92,15 @@ fn goes_off_screen(window: WindowFacts) -> bool {
     window.can_hide && !window.minimized && (window.visible || window.is_gpui_window)
 }
 
+// AppKit can observe a window through a runtime subclass. Match the
+// registered class and its subclasses without relying on the subclass name.
+#[cfg(target_os = "macos")]
+fn is_instance_of(object: &objc2::runtime::NSObject, name: &std::ffi::CStr) -> bool {
+    use objc2::runtime::{AnyClass, NSObjectProtocol};
+
+    AnyClass::get(name).is_some_and(|class| object.isKindOfClass(class))
+}
+
 /// AppKit, on the main thread.
 #[cfg(all(target_os = "macos", not(test)))]
 mod system {
@@ -126,7 +135,7 @@ mod system {
                 minimized: window.isMiniaturized(),
                 // gpui-pre-macos 0.3.8 registers GPUIWindow and GPUIPanel
                 // separately. Recheck this when updating GPUI.
-                is_gpui_window: window.class().name() == c"GPUIWindow",
+                is_gpui_window: super::is_instance_of(&window, c"GPUIWindow"),
             };
             if goes_off_screen(facts) {
                 kept.push(window.windowNumber());
@@ -371,6 +380,16 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_runtime_subclass_keeps_the_identity_of_its_base_class() {
+        // Use Foundation on the test thread. AppKit windows need the main thread.
+        let child = objc2_foundation::NSMutableString::new();
+        assert_ne!(child.class().name(), c"NSString");
+        assert!(super::is_instance_of(&child, c"NSString"));
+        assert!(!super::is_instance_of(&child, c"NSData"));
+    }
+
     #[test]
     fn macos_checks_the_same_window_facts_before_ordering_out() {
         let code = crate::ui::ds::components::probe::code_only(include_str!("activation.rs"));
@@ -388,7 +407,7 @@ mod tests {
             .collect();
         assert!(body.contains(concat!(
             "letfacts=WindowFacts{visible:window.isVisible(),can_hide:window.canHide(),",
-            "minimized:window.isMiniaturized(),is_gpui_window:window.class().name()==c\"GPUIWindow\",};",
+            "minimized:window.isMiniaturized(),is_gpui_window:super::is_instance_of(&window,c\"GPUIWindow\"),};",
             "ifgoes_off_screen(facts){kept.push(window.windowNumber());window.orderOut(None);}"
         )));
         assert_eq!(body.matches("isVisible(").count(), 1);
