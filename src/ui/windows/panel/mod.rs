@@ -185,7 +185,7 @@ pub fn open(cx: &mut App) {
         vm.refresh(state.read(cx));
     });
     let kept_out = activation::app_is_hidden().then(|| {
-        activation::unhide_without_activation();
+        activation::unhide_without_activation(cx);
         activation::order_out_app_windows()
     });
     let opened = cx.open_window(window_options(cx), |window, cx| {
@@ -264,7 +264,7 @@ fn close_for_main_window(window: &mut Window, cx: &mut App) {
     let kept_out = forget_window(cx).and_then(|(_, kept_out)| kept_out);
     window.remove_window();
     if let Some(kept_out) = kept_out {
-        activation::order_front(&kept_out);
+        activation::order_front(&kept_out, cx);
     }
 }
 
@@ -273,8 +273,7 @@ fn close_for_main_window(window: &mut Window, cx: &mut App) {
 /// them along: an unhide, a click in the Dock or Cmd+Tab, brings back only
 /// the windows that were on the screen when the app was hidden.
 fn hide_again(kept_out: &KeptOut, cx: &mut App) {
-    activation::order_front(kept_out);
-    activation::hide_app(cx);
+    activation::restore_and_hide(kept_out, cx);
 }
 
 /// Takes the open window's handle, and what the panel ordered out over a
