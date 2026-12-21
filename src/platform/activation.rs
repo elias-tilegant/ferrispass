@@ -73,22 +73,22 @@ pub fn order_front(kept: &KeptOut, cx: &mut App) {
     system::order_front(&kept.0);
 }
 
-/// An explicit request can follow panel dismissal before AppKit finishes
-/// hiding the app. The panel has already handed off its window numbers.
+/// An explicit return can arrive after the panel has handed off its
+/// windows but before AppKit finishes hiding them. Restore the whole
+/// group, since only one window or its sheet can have the keyboard.
 #[cfg(any(test, target_os = "macos"))]
-pub(crate) fn restore_main_window_opacity(cx: &mut App) {
-    if let Some(number) = cx.try_global::<PendingHide>().and_then(|pending| {
-        pending
-            .windows
-            .iter()
-            .find_map(system::Concealed::main_window_number)
-    }) {
-        restore_pending(&[number], cx);
+pub(crate) fn restore_window_opacities(cx: &mut App) {
+    if cx.has_global::<PendingHide>() {
+        let pending = cx.global_mut::<PendingHide>();
+        pending.check = None;
+        for window in pending.windows.drain(..) {
+            window.restore_original();
+        }
     }
 }
 
 #[cfg(not(any(test, target_os = "macos")))]
-pub(crate) fn restore_main_window_opacity(_: &mut App) {}
+pub(crate) fn restore_window_opacities(_: &mut App) {}
 
 #[cfg(any(test, target_os = "macos"))]
 fn restore_pending(requested: &[isize], cx: &mut App) {
@@ -292,9 +292,10 @@ mod system {
     }
 
     impl Concealed {
-        pub(super) fn main_window_number(&self) -> Option<isize> {
-            let window = self.window.load()?;
-            super::is_instance_of(&window, c"GPUIWindow").then(|| window.windowNumber())
+        pub(super) fn restore_original(self) {
+            if let Some(window) = self.window.load() {
+                window.setAlphaValue(self.alpha);
+            }
         }
 
         pub(super) fn has_key(&self) -> bool {
@@ -425,6 +426,7 @@ pub(crate) mod fake {
     pub(crate) fn reset() {
         DELAY_HIDE.set(false);
         ALPHA.set(1.);
+        DIALOG_ALPHA.set(1.);
         FLASH.set(false);
         DELAY_VISIBILITY.set(false);
         RESTORING.set(false);
@@ -552,40 +554,70 @@ pub(crate) mod fake {
         }
     }
 
-    pub(super) struct Concealed(f64);
+    const DIALOG: isize = 5;
+    thread_local! {
+        static DIALOG_ALPHA: Cell<f64> = const { Cell::new(1.) };
+    }
+
+    pub(super) struct Concealed {
+        number: isize,
+        current: &'static std::thread::LocalKey<Cell<f64>>,
+        original: f64,
+    }
 
     pub(super) fn conceal(kept: &[isize]) -> Vec<Concealed> {
-        if kept.contains(&MAIN_WINDOW) && ALPHA.get() > 0. {
-            vec![Concealed(ALPHA.replace(0.))]
-        } else {
-            Vec::new()
-        }
+        [(MAIN_WINDOW, &ALPHA), (DIALOG, &DIALOG_ALPHA)]
+            .into_iter()
+            .filter(|(number, current)| kept.contains(number) && current.get() > 0.)
+            .map(|(number, current)| Concealed {
+                number,
+                current,
+                original: current.replace(0.),
+            })
+            .collect()
     }
 
     impl Concealed {
-        pub(super) fn main_window_number(&self) -> Option<isize> {
-            Some(MAIN_WINDOW)
+        pub(super) fn restore_original(self) {
+            self.current.set(self.original);
         }
 
         pub(super) fn has_key(&self) -> bool {
-            !DELAY_HIDE.get() && on_screen().contains(&MAIN_WINDOW)
+            self.number == MAIN_WINDOW && !DELAY_HIDE.get() && on_screen().contains(&MAIN_WINDOW)
         }
 
         pub(super) fn try_restore(&self, requested: &[isize], group_has_key: bool) -> bool {
-            let visible = on_screen().contains(&MAIN_WINDOW);
             let state = super::RestoreState {
                 hidden: HIDDEN.get(),
-                visible,
+                visible: on_screen().contains(&self.number),
                 active: !HIDDEN.get(),
                 group_has_key,
                 minimized: false,
             };
-            if requested.contains(&MAIN_WINDOW) || state.can_restore() {
-                ALPHA.set(self.0);
+            if requested.contains(&self.number) || state.can_restore() {
+                self.current.set(self.original);
                 return true;
             }
             false
         }
+    }
+
+    #[gpui::test]
+    fn an_explicit_return_restores_the_dialog_with_the_main_window(cx: &mut gpui::TestAppContext) {
+        reset();
+        put_on_screen(&[DIALOG]);
+        DIALOG_ALPHA.set(0.625);
+        let kept = super::order_out_app_windows();
+        delay_hide_for_test(0.75);
+        cx.update(|cx| super::restore_and_hide(&kept, cx));
+        assert_eq!((alpha(), DIALOG_ALPHA.get()), (0., 0.));
+        cx.update(crate::app::show_main_window);
+        assert_eq!((alpha(), DIALOG_ALPHA.get()), (0.75, 0.625));
+        cx.update(|cx| {
+            let pending = cx.global::<super::PendingHide>();
+            assert!(pending.windows.is_empty());
+            assert!(pending.check.is_none());
+        });
     }
 
     pub(super) fn hide_app(cx: &mut App) {
