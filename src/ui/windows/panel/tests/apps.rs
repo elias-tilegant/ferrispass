@@ -310,6 +310,50 @@ fn the_panel_remembers_whether_the_app_was_hidden_and_hides_it_again(cx: &mut Te
 }
 
 #[gpui::test]
+fn closing_over_a_hidden_app_keeps_the_window_transparent_until_hide_finishes(
+    cx: &mut TestAppContext,
+) {
+    let app = open_app(cx, &sample());
+    for close in ["escape", "shortcut", "click elsewhere"] {
+        hidden::reset();
+        hidden::hide_for_test();
+        let panel = app.open_panel(cx);
+        hidden::delay_hide_for_test(0.75);
+        close_panel(&app, cx, panel, close);
+        assert!(
+            !hidden::flash(),
+            "{close}: window came forward with visible content"
+        );
+        assert_eq!(hidden::on_screen(), [MAIN_WINDOW]);
+        assert_eq!(hidden::alpha(), 0.);
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+        assert_eq!(hidden::alpha(), 0., "hide still pending");
+        hidden::finish_hide();
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+        assert_eq!(hidden::alpha(), 0.75);
+        hidden::unhide_for_test();
+        assert_eq!(hidden::on_screen(), [MAIN_WINDOW]);
+    }
+}
+
+#[gpui::test]
+fn closing_over_a_hidden_app_allows_a_fast_dock_return(cx: &mut TestAppContext) {
+    let app = open_app(cx, &sample());
+    hidden::hide_for_test();
+    let panel = app.open_panel(cx);
+    hidden::delay_hide_for_test(0.75);
+    close_panel(&app, cx, panel, "escape");
+    hidden::finish_hide();
+    hidden::unhide_for_test();
+    cx.executor().advance_clock(Duration::from_millis(32));
+    cx.run_until_parked();
+    assert_eq!(hidden::alpha(), 0.75);
+    assert_eq!(hidden::on_screen(), [MAIN_WINDOW]);
+}
+
+#[gpui::test]
 fn the_panel_keeps_a_restoring_main_window_off_screen(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
     hidden::reset();

@@ -11,8 +11,8 @@
 //! 3. Before opening the panel, [`order_out_app_windows`] orders out
 //!    non-minimized windows that hide with the app and are either visible
 //!    or the app's single GPUIWindow.
-//! 4. When the panel has closed, [`order_front`] puts back the windows step
-//!    3 took away, and [`hide_app`] hides the app again right after. An
+//! 4. On dismissal, [`restore_and_hide`] puts the windows back with their
+//!    contents transparent until AppKit finishes hiding the app. An
 //!    unhide brings back only the windows that were on screen when the app
 //!    was hidden, so a window still ordered out at the hide would stay off
 //!    the screen when the user brings the app back with a click in the Dock
@@ -29,7 +29,7 @@
 //! first makes sure it runs on the main thread (`MainThreadMarker::new()`);
 //! off the main thread it does nothing and [`app_is_hidden`] says no. No
 //! window handle or pointer comes from GPUI: the windows are the ones
-//! `NSApplication` lists, each held only for the call and released after it.
+//! `NSApplication` lists. Only weak references outlive the call.
 //! The AppKit types come with the objc2-app-kit features GPUI and the GPUI Kit
 //! turn on for their own use of the crate.
 //!
@@ -70,9 +70,54 @@ pub fn order_front(kept: &KeptOut) {
     system::order_front(&kept.0);
 }
 
-/// Hides FerrisPass again.
-pub fn hide_app(cx: &mut App) {
+#[cfg(any(test, target_os = "macos"))]
+struct RestoreState {
+    hidden: bool,
+    visible: bool,
+    active: bool,
+    key: bool,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+impl RestoreState {
+    fn can_restore(&self) -> bool {
+        if self.hidden {
+            !self.visible
+        } else {
+            // A Dock click or Cmd+Tab may already have brought this window
+            // back before the first check. A key panel alone is not enough.
+            self.active && self.key
+        }
+    }
+}
+
+/// Let AppKit include these windows in its next unhide without exposing
+/// their contents between ordering them in and completing the hide.
+pub fn restore_and_hide(kept: &KeptOut, cx: &mut App) {
+    #[cfg(any(test, target_os = "macos"))]
+    let mut pending = system::conceal(&kept.0);
+    order_front(kept);
     system::hide_app(cx);
+
+    #[cfg(any(test, target_os = "macos"))]
+    if !pending.is_empty() {
+        cx.spawn(async move |cx| {
+            // Hide can return while the window is still on screen. The
+            // timer only schedules checks, elapsed time never reveals it.
+            let mut interval = 16;
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(interval))
+                    .await;
+                pending.retain(|window| !window.try_restore());
+                if pending.is_empty() {
+                    break;
+                }
+                interval = (interval * 2).min(250);
+            }
+        })
+        .detach();
+    }
 }
 
 #[cfg(any(test, target_os = "macos"))]
@@ -156,6 +201,51 @@ mod system {
         }
     }
 
+    pub(super) struct Concealed {
+        window: objc2::rc::Weak<objc2_app_kit::NSWindow>,
+        alpha: f64,
+    }
+
+    pub(super) fn conceal(kept: &[isize]) -> Vec<Concealed> {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return Vec::new();
+        };
+        let mut pending = Vec::new();
+        for window in NSApplication::sharedApplication(mtm).windows().iter() {
+            if kept.contains(&window.windowNumber()) && window.alphaValue() > 0. {
+                pending.push(Concealed {
+                    window: objc2::rc::Weak::from_retained(&window),
+                    alpha: window.alphaValue(),
+                });
+                window.setAlphaValue(0.);
+            }
+        }
+        pending
+    }
+
+    impl Concealed {
+        pub(super) fn try_restore(&self) -> bool {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return false;
+            };
+            let Some(window) = self.window.load() else {
+                return true;
+            };
+            let app = NSApplication::sharedApplication(mtm);
+            let state = super::RestoreState {
+                hidden: app.isHidden(),
+                visible: window.isVisible(),
+                active: app.isActive(),
+                key: window.isKeyWindow(),
+            };
+            if state.can_restore() {
+                window.setAlphaValue(self.alpha);
+                return true;
+            }
+            false
+        }
+    }
+
     pub(super) fn hide_app(cx: &mut App) {
         cx.hide();
     }
@@ -216,6 +306,9 @@ pub(crate) mod fake {
     pub(crate) const MAIN_WINDOW: isize = 1;
 
     thread_local! {
+        static DELAY_HIDE: Cell<bool> = const { Cell::new(false) };
+        static ALPHA: Cell<f64> = const { Cell::new(1.) };
+        static FLASH: Cell<bool> = const { Cell::new(false) };
         static DELAY_VISIBILITY: Cell<bool> = const { Cell::new(false) };
         static RESTORING: Cell<bool> = const { Cell::new(false) };
         static HIDDEN: Cell<bool> = const { Cell::new(false) };
@@ -228,7 +321,28 @@ pub(crate) mod fake {
 
     /// A visible app with its main window on the screen, and no calls, as
     /// at the start of a test.
+    pub(crate) fn delay_hide_for_test(alpha: f64) {
+        DELAY_HIDE.set(true);
+        ALPHA.set(alpha);
+    }
+
+    pub(crate) fn finish_hide() {
+        DELAY_HIDE.set(false);
+        hide();
+    }
+
+    pub(crate) fn flash() -> bool {
+        FLASH.get()
+    }
+
+    pub(crate) fn alpha() -> f64 {
+        ALPHA.get()
+    }
+
     pub(crate) fn reset() {
+        DELAY_HIDE.set(false);
+        ALPHA.set(1.);
+        FLASH.set(false);
         DELAY_VISIBILITY.set(false);
         RESTORING.set(false);
         HIDDEN.set(false);
@@ -334,19 +448,70 @@ pub(crate) mod fake {
     pub(super) fn order_front(kept: &[isize]) {
         note(Step::OrderFront);
         put_on_screen(kept);
+        if DELAY_HIDE.get() && kept.contains(&MAIN_WINDOW) && ALPHA.get() != 0. {
+            FLASH.set(true);
+        }
+    }
+
+    pub(super) struct Concealed(f64);
+
+    pub(super) fn conceal(kept: &[isize]) -> Vec<Concealed> {
+        if kept.contains(&MAIN_WINDOW) && ALPHA.get() > 0. {
+            vec![Concealed(ALPHA.replace(0.))]
+        } else {
+            Vec::new()
+        }
+    }
+
+    impl Concealed {
+        pub(super) fn try_restore(&self) -> bool {
+            let visible = on_screen().contains(&MAIN_WINDOW);
+            let state = super::RestoreState {
+                hidden: HIDDEN.get(),
+                visible,
+                active: !HIDDEN.get(),
+                key: !DELAY_HIDE.get() && visible,
+            };
+            if state.can_restore() {
+                ALPHA.set(self.0);
+                return true;
+            }
+            false
+        }
     }
 
     pub(super) fn hide_app(cx: &mut App) {
         note(Step::Hide {
             windows: cx.windows().len(),
         });
-        hide();
+        if !DELAY_HIDE.get() {
+            hide();
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pending_hide_requires_both_visibility_signals_or_a_foreground_return() {
+        let mut state = super::RestoreState {
+            hidden: false,
+            visible: true,
+            active: false,
+            key: false,
+        };
+        assert!(!state.can_restore());
+        state.key = true;
+        assert!(!state.can_restore());
+        state.active = true;
+        assert!(state.can_restore());
+        state.hidden = true;
+        assert!(!state.can_restore());
+        state.visible = false;
+        assert!(state.can_restore());
+    }
 
     #[test]
     fn only_a_main_window_can_bypass_the_visibility_check() {

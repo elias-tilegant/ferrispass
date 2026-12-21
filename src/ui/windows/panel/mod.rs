@@ -273,8 +273,7 @@ fn close_for_main_window(window: &mut Window, cx: &mut App) {
 /// them along: an unhide, a click in the Dock or Cmd+Tab, brings back only
 /// the windows that were on the screen when the app was hidden.
 fn hide_again(kept_out: &KeptOut, cx: &mut App) {
-    activation::order_front(kept_out);
-    activation::hide_app(cx);
+    activation::restore_and_hide(kept_out, cx);
 }
 
 /// Takes the open window's handle, and what the panel ordered out over a
