@@ -54,6 +54,7 @@ const LEGACY_EXCEPTIONS: &[(&str, &str)] = &[
 const PLATFORM_MODULES: &[&str] = &[
     "src/platform/secret_fd.rs",
     "src/platform/secure_input.rs",
+    "src/platform/status_item.rs",
     "src/platform/system_idle.rs",
 ];
 
@@ -1476,7 +1477,7 @@ fn content_reads_are_found_outside_tests_only() {
 
 // ------------------------------------------------------------- idle clock --
 
-/// Files that may call `activity::touch`, with the source each call names.
+/// Files that may call `activity::touch` or `activity::touch_at`, with the source each call names.
 /// The idle clock behind the auto-lock counts only input the user gives
 /// FerrisPass (see `src/app/services/activity.rs`), so every new caller is a
 /// line here and stands out in review.
@@ -1485,6 +1486,8 @@ const ACTIVITY_CALL_SITES: &[(&str, &str)] = &[
     // A press of the quick access shortcut, when the one loop for the global
     // shortcuts hands it on.
     ("src/app/services/hotkeys.rs", "Hotkey"),
+    // The click that opens quick access or the status menu.
+    ("src/app/services/menubar/mod.rs", "StatusItem"),
     // Keys and clicks in the quick access panel.
     ("src/ui/windows/panel/view.rs", "Panel"),
     // The test of the clock as the app builds it. Its second thread stands in
@@ -2535,7 +2538,7 @@ fn test_only_files(sources: &[(String, String)]) -> Result<Vec<String>, String> 
 /// What a call into the activity module does to the idle clock.
 #[derive(Debug, PartialEq)]
 enum ClockCall {
-    /// `activity::touch`, with the source it names.
+    /// `activity::touch` or `activity::touch_at`, with the source it names.
     Touch(String),
     /// `activity::reset`, with the function it is in.
     Reset(String),
@@ -2544,10 +2547,10 @@ enum ClockCall {
 /// A line, and the call found there or what is wrong with it.
 type FoundCall = (usize, Result<ClockCall, String>);
 
-/// Each `activity::touch` and `activity::reset` in code, with its line,
+/// Each `activity::touch`, `activity::touch_at` and `activity::reset` in code, with its line,
 /// outside items switched off by `#[cfg(test)]`: `Ok` with the source a touch
 /// names or the function a reset is in, or a problem. Ways a call could go
-/// by another name are problems too: `touch` or `reset` imported or used as a
+/// by another name are problems too: a setter imported or used as a
 /// value, a glob import from the module, the module renamed with `as`.
 fn activity_calls(source: &str) -> Result<Vec<FoundCall>, String> {
     let p = parse(source)?;
@@ -2557,7 +2560,7 @@ fn activity_calls(source: &str) -> Result<Vec<FoundCall>, String> {
         t.get(i).is_some_and(|tok| tok.is_punct(':'))
             && t.get(i + 1).is_some_and(|tok| tok.is_punct(':'))
     };
-    let setter = |tok: &Token| matches!(tok.name(), Some("touch" | "reset"));
+    let setter = |tok: &Token| matches!(tok.name(), Some("touch" | "touch_at" | "reset"));
     let mut found = Vec::new();
     for i in 0..t.len() {
         if t[i].name() != Some("activity") || test_items.iter().any(|item| item.contains(&i)) {
@@ -2579,7 +2582,9 @@ fn activity_calls(source: &str) -> Result<Vec<FoundCall>, String> {
         };
         if let Some(name) = next.name().filter(|_| setter(next)) {
             if !t.get(i + 4).is_some_and(|tok| tok.is_punct('(')) {
-                let arguments = if name == "touch" {
+                let arguments = if name == "touch_at" {
+                    "ActivitySource::.., at"
+                } else if name == "touch" {
                     "ActivitySource::.."
                 } else {
                     ".."
@@ -2593,9 +2598,17 @@ fn activity_calls(source: &str) -> Result<Vec<FoundCall>, String> {
                 ));
                 continue;
             }
-            let call = if name == "touch" {
+            let call = if matches!(name, "touch" | "touch_at") {
                 let close = p.partner[i + 4].expect("balanced parenthesis");
-                named_source(&t[i + 5..close]).map(ClockCall::Touch)
+                let args = &t[i + 5..close];
+                let source = if name == "touch_at" {
+                    args.split(|tok| tok.is_punct(','))
+                        .next()
+                        .unwrap_or_default()
+                } else {
+                    args
+                };
+                named_source(source).map(ClockCall::Touch)
             } else {
                 enclosing_fn(&p, i)
                     .map(ClockCall::Reset)
@@ -2617,7 +2630,7 @@ fn activity_calls(source: &str) -> Result<Vec<FoundCall>, String> {
                 found.push((
                     line,
                     Err(
-                        "imports `touch` or `reset` from the activity module, or renames \
+                        "imports an idle clock setter from the activity module, or renames \
                          something from it"
                             .to_string(),
                     ),
@@ -2674,6 +2687,22 @@ fn named_source(argument: &[Token]) -> Result<String, String> {
         }
         _ => unnamed(),
     }
+}
+
+#[test]
+fn queued_activity_is_checked_like_immediate_input() {
+    let calls = activity_calls(
+        r#"
+        fn input() { activity::touch_at(ActivitySource::StatusItem, at); }
+        fn forwarded(source: ActivitySource) { activity::touch_at(source, at); }
+        use crate::app::services::activity::touch_at;
+        use crate::app::services::activity::{touch_at as poke};
+    "#,
+    )
+    .unwrap();
+    assert_eq!(calls[0].1, Ok(ClockCall::Touch("StatusItem".into())));
+    assert_eq!(calls.len(), 4);
+    assert!(calls[1..].iter().all(|(_, call)| call.is_err()));
 }
 
 #[test]
@@ -2752,7 +2781,7 @@ fn activity_resets_are_found_with_their_function() {
             (
                 12,
                 Err(
-                    "imports `touch` or `reset` from the activity module, or renames \
+                    "imports an idle clock setter from the activity module, or renames \
                      something from it"
                         .to_string()
                 )

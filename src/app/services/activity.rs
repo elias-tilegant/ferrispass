@@ -7,7 +7,7 @@
 //! rules:
 //!
 //! - Only those sources move the clock, and the auto-lock task when it
-//!   starts (the last rule). Every call of [`touch`] names its source, and
+//!   starts (the last rule). Calls to [`touch`] and [`touch_at`] name their source, and
 //!   `activity_is_touched_only_where_listed` in `tests/architecture.rs`
 //!   holds the files allowed to call it, with the source each one names, and
 //!   each call of [`reset`], with the function it is in. A new caller is a
@@ -54,6 +54,16 @@ pub enum ActivitySource {
 /// call sites in `tests/architecture.rs` is checked against.
 pub fn touch(_source: ActivitySource) {
     with_last_input(|last| last.set(SystemTime::now()));
+}
+
+/// Record a queued click at the time it occurred. A delayed event must
+/// neither give the vault a new interval nor replace a more recent input
+/// or unlock baseline. Preserve a future baseline for the clock rollback check.
+pub(super) fn touch_at(_source: ActivitySource, at: SystemTime) {
+    with_last_input(|last| {
+        let mut current = last.0.lock().unwrap_or_else(PoisonError::into_inner);
+        *current = (*current).max(at);
+    });
 }
 
 /// Start counting idle time from `now`, whatever came before. The auto-lock

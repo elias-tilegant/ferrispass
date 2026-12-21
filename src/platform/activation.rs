@@ -10,7 +10,7 @@
 //!    active app, so the app the user works in stays in front.
 //! 3. Before opening the panel, [`order_out_app_windows`] orders out
 //!    non-minimized windows that hide with the app and are either visible
-//!    or the app's single GPUIWindow.
+//!    or the app's single GPUIWindow. Skip the menu bar item in both cases.
 //! 4. On dismissal, [`restore_and_hide`] puts the windows back with their
 //!    contents transparent until AppKit finishes hiding the app. An
 //!    unhide brings back only the windows that were on screen when the app
@@ -72,6 +72,23 @@ pub fn order_front(kept: &KeptOut, cx: &mut App) {
     restore_pending(&kept.0, cx);
     system::order_front(&kept.0);
 }
+
+/// An explicit return can arrive after the panel has handed off its
+/// windows but before AppKit finishes hiding them. Restore the whole
+/// group, since only one window or its sheet can have the keyboard.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) fn restore_window_opacities(cx: &mut App) {
+    if cx.has_global::<PendingHide>() {
+        let pending = cx.global_mut::<PendingHide>();
+        pending.check = None;
+        for window in pending.windows.drain(..) {
+            window.restore_original();
+        }
+    }
+}
+
+#[cfg(not(any(test, target_os = "macos")))]
+pub(crate) fn restore_window_opacities(_: &mut App) {}
 
 #[cfg(any(test, target_os = "macos"))]
 fn restore_pending(requested: &[isize], cx: &mut App) {
@@ -167,6 +184,7 @@ pub fn restore_and_hide(kept: &KeptOut, cx: &mut App) {
 #[cfg(any(test, target_os = "macos"))]
 #[derive(Clone, Copy)]
 struct WindowFacts {
+    number: isize,
     visible: bool,
     can_hide: bool,
     minimized: bool,
@@ -174,11 +192,14 @@ struct WindowFacts {
 }
 
 #[cfg(any(test, target_os = "macos"))]
-fn goes_off_screen(window: WindowFacts) -> bool {
+fn goes_off_screen(window: WindowFacts, item: Option<isize>) -> bool {
     // The app creates one GPUIWindow. It stays open until quit and
     // hides with the app. A panel or a native dialog can also become
     // main, so that capability alone cannot identify the window.
-    window.can_hide && !window.minimized && (window.visible || window.is_gpui_window)
+    Some(window.number) != item
+        && window.can_hide
+        && !window.minimized
+        && (window.visible || window.is_gpui_window)
 }
 
 // AppKit can observe a window through a runtime subclass. Match the
@@ -194,6 +215,7 @@ fn is_instance_of(object: &objc2::runtime::NSObject, name: &std::ffi::CStr) -> b
 #[cfg(all(target_os = "macos", not(test)))]
 mod system {
     use super::{WindowFacts, goes_off_screen};
+    use crate::platform::status_item;
     use gpui::App;
     use objc2::MainThreadMarker;
     use objc2_app_kit::NSApplication;
@@ -217,8 +239,10 @@ mod system {
             return Vec::new();
         };
         let mut kept = Vec::new();
+        let item = status_item::window_number();
         for window in NSApplication::sharedApplication(mtm).windows().iter() {
             let facts = WindowFacts {
+                number: window.windowNumber(),
                 visible: window.isVisible(),
                 can_hide: window.canHide(),
                 minimized: window.isMiniaturized(),
@@ -226,8 +250,8 @@ mod system {
                 // separately. Recheck this when updating GPUI.
                 is_gpui_window: super::is_instance_of(&window, c"GPUIWindow"),
             };
-            if goes_off_screen(facts) {
-                kept.push(window.windowNumber());
+            if goes_off_screen(facts, item) {
+                kept.push(facts.number);
                 window.orderOut(None);
             }
         }
@@ -268,6 +292,12 @@ mod system {
     }
 
     impl Concealed {
+        pub(super) fn restore_original(self) {
+            if let Some(window) = self.window.load() {
+                window.setAlphaValue(self.alpha);
+            }
+        }
+
         pub(super) fn has_key(&self) -> bool {
             self.window.load().is_some_and(|window| {
                 window.isKeyWindow()
@@ -336,10 +366,11 @@ use fake as system;
 /// that are on the screen off it, and unhiding brings back exactly those,
 /// not a window that was already ordered out when the app was hidden. The
 /// main window starts on screen. Two auxiliary windows stay out of sight,
-/// one ordered out and one minimized.
+/// one ordered out and one minimized. The menu bar item stays on screen.
 #[cfg(test)]
 pub(crate) mod fake {
     use super::{WindowFacts, goes_off_screen};
+    use crate::platform::status_item;
     use std::cell::{Cell, RefCell};
 
     use gpui::App;
@@ -395,6 +426,7 @@ pub(crate) mod fake {
     pub(crate) fn reset() {
         DELAY_HIDE.set(false);
         ALPHA.set(1.);
+        DIALOG_ALPHA.set(1.);
         FLASH.set(false);
         DELAY_VISIBILITY.set(false);
         RESTORING.set(false);
@@ -426,7 +458,7 @@ pub(crate) mod fake {
         STEPS.with_borrow(Clone::clone)
     }
 
-    /// The app's windows on the screen; none while the app is hidden.
+    /// The menu bar item stays on screen even while the app is hidden.
     pub(crate) fn on_screen() -> Vec<isize> {
         ON_SCREEN.with_borrow(Clone::clone)
     }
@@ -439,7 +471,13 @@ pub(crate) mod fake {
     /// the next unhide brings back.
     fn hide() {
         if !HIDDEN.replace(true) {
-            BACK_ON_UNHIDE.set(ON_SCREEN.take());
+            let item = status_item::window_number();
+            let (remaining, hidden) = ON_SCREEN
+                .take()
+                .into_iter()
+                .partition(|&number| Some(number) == item);
+            ON_SCREEN.set(remaining);
+            BACK_ON_UNHIDE.set(hidden);
         }
     }
 
@@ -451,7 +489,7 @@ pub(crate) mod fake {
         }
     }
 
-    fn put_on_screen(windows: &[isize]) {
+    pub(crate) fn put_on_screen(windows: &[isize]) {
         ON_SCREEN.with_borrow_mut(|shown| {
             for window in windows {
                 if !shown.contains(window) {
@@ -472,26 +510,36 @@ pub(crate) mod fake {
 
     pub(super) fn order_out_app_windows() -> Vec<isize> {
         note(Step::OrderOut);
+        let item = status_item::window_number();
         let restoring = RESTORING.replace(false);
         let (mut kept, remaining): (Vec<_>, Vec<_>) =
             ON_SCREEN.take().into_iter().partition(|&number| {
-                goes_off_screen(WindowFacts {
-                    visible: !restoring,
-                    can_hide: true,
-                    minimized: false,
-                    is_gpui_window: number == MAIN_WINDOW,
-                })
+                goes_off_screen(
+                    WindowFacts {
+                        number,
+                        visible: !restoring || number != MAIN_WINDOW,
+                        can_hide: true,
+                        minimized: false,
+                        is_gpui_window: number == MAIN_WINDOW,
+                    },
+                    item,
+                )
             });
         ON_SCREEN.set(remaining);
         // AppKit also lists windows that were off screen before Hide.
         // Neither one should be brought forward when the panel closes.
-        for (number, minimized) in [(2, false), (3, true)] {
-            if goes_off_screen(WindowFacts {
-                visible: false,
-                can_hide: true,
-                minimized,
-                is_gpui_window: false,
-            }) {
+        for (number, minimized) in [(3, false), (4, true)] {
+            debug_assert_ne!(Some(number), item);
+            if goes_off_screen(
+                WindowFacts {
+                    number,
+                    visible: false,
+                    can_hide: true,
+                    minimized,
+                    is_gpui_window: false,
+                },
+                item,
+            ) {
                 kept.push(number);
             }
         }
@@ -506,39 +554,75 @@ pub(crate) mod fake {
         }
     }
 
-    pub(super) struct Concealed(f64);
+    const DIALOG: isize = 5;
+    thread_local! {
+        static DIALOG_ALPHA: Cell<f64> = const { Cell::new(1.) };
+    }
+
+    pub(super) struct Concealed {
+        number: isize,
+        current: &'static std::thread::LocalKey<Cell<f64>>,
+        original: f64,
+    }
 
     pub(super) fn conceal(kept: &[isize]) -> Vec<Concealed> {
-        if kept.contains(&MAIN_WINDOW) && ALPHA.get() > 0. {
-            vec![Concealed(ALPHA.replace(0.))]
-        } else {
-            Vec::new()
-        }
+        [(MAIN_WINDOW, &ALPHA), (DIALOG, &DIALOG_ALPHA)]
+            .into_iter()
+            .filter(|(number, current)| kept.contains(number) && current.get() > 0.)
+            .map(|(number, current)| Concealed {
+                number,
+                current,
+                original: current.replace(0.),
+            })
+            .collect()
     }
 
     impl Concealed {
+        pub(super) fn restore_original(self) {
+            self.current.set(self.original);
+        }
+
         pub(super) fn has_key(&self) -> bool {
-            !DELAY_HIDE.get() && on_screen().contains(&MAIN_WINDOW)
+            self.number == MAIN_WINDOW && !DELAY_HIDE.get() && on_screen().contains(&MAIN_WINDOW)
         }
 
         pub(super) fn try_restore(&self, requested: &[isize], group_has_key: bool) -> bool {
-            let visible = on_screen().contains(&MAIN_WINDOW);
             let state = super::RestoreState {
                 hidden: HIDDEN.get(),
-                visible,
+                visible: on_screen().contains(&self.number),
                 active: !HIDDEN.get(),
                 group_has_key,
                 minimized: false,
             };
-            if requested.contains(&MAIN_WINDOW) || state.can_restore() {
-                ALPHA.set(self.0);
+            if requested.contains(&self.number) || state.can_restore() {
+                self.current.set(self.original);
                 return true;
             }
             false
         }
     }
 
+    #[gpui::test]
+    fn an_explicit_return_restores_the_dialog_with_the_main_window(cx: &mut gpui::TestAppContext) {
+        reset();
+        put_on_screen(&[DIALOG]);
+        DIALOG_ALPHA.set(0.625);
+        let kept = super::order_out_app_windows();
+        delay_hide_for_test(0.75);
+        cx.update(|cx| super::restore_and_hide(&kept, cx));
+        assert_eq!((alpha(), DIALOG_ALPHA.get()), (0., 0.));
+        cx.update(crate::app::show_main_window);
+        assert_eq!((alpha(), DIALOG_ALPHA.get()), (0.75, 0.625));
+        cx.update(|cx| {
+            let pending = cx.global::<super::PendingHide>();
+            assert!(pending.windows.is_empty());
+            assert!(pending.check.is_none());
+        });
+    }
+
     pub(super) fn hide_app(cx: &mut App) {
+        // Hiding the app can cancel a tracked menu.
+        status_item::fake::dismiss_menu();
         note(Step::Hide {
             windows: cx.windows().len(),
         });
@@ -551,6 +635,7 @@ pub(crate) mod fake {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::status_item;
 
     #[test]
     fn a_pending_hide_requires_both_visibility_signals_or_a_foreground_return() {
@@ -609,33 +694,88 @@ mod tests {
     #[test]
     fn only_a_main_window_can_bypass_the_visibility_check() {
         let restoring = WindowFacts {
+            number: fake::MAIN_WINDOW,
             visible: false,
             can_hide: true,
             minimized: false,
             is_gpui_window: true,
         };
-        assert!(goes_off_screen(restoring));
+        assert!(goes_off_screen(restoring, None));
+        assert!(!goes_off_screen(restoring, Some(restoring.number)));
         let other = WindowFacts {
             is_gpui_window: false,
             ..restoring
         };
-        assert!(!goes_off_screen(other));
-        assert!(goes_off_screen(WindowFacts {
-            visible: true,
-            ..other
-        }));
+        assert!(!goes_off_screen(other, None));
+        assert!(goes_off_screen(
+            WindowFacts {
+                visible: true,
+                ..other
+            },
+            None
+        ));
         for visible in [false, true] {
-            assert!(!goes_off_screen(WindowFacts {
-                visible,
-                minimized: true,
-                ..restoring
-            }));
-            assert!(!goes_off_screen(WindowFacts {
-                visible,
-                can_hide: false,
-                ..restoring
-            }));
+            assert!(!goes_off_screen(
+                WindowFacts {
+                    visible,
+                    minimized: true,
+                    ..restoring
+                },
+                None
+            ));
+            assert!(!goes_off_screen(
+                WindowFacts {
+                    visible,
+                    can_hide: false,
+                    ..restoring
+                },
+                None
+            ));
         }
+    }
+
+    #[test]
+    fn the_shared_rule_never_takes_the_menu_bar_item_off_the_screen() {
+        let window = WindowFacts {
+            number: 42,
+            is_gpui_window: false,
+            visible: true,
+            can_hide: true,
+            minimized: false,
+        };
+        assert!(goes_off_screen(window, None));
+        assert!(goes_off_screen(window, Some(41)));
+        assert!(!goes_off_screen(window, Some(42)));
+        for excluded in [
+            WindowFacts {
+                visible: false,
+                ..window
+            },
+            WindowFacts {
+                can_hide: false,
+                ..window
+            },
+            WindowFacts {
+                minimized: true,
+                ..window
+            },
+        ] {
+            assert!(!goes_off_screen(excluded, None));
+        }
+    }
+
+    #[gpui::test]
+    fn the_menu_bar_item_stays_when_the_app_windows_are_ordered_out(cx: &mut gpui::TestAppContext) {
+        fake::reset();
+        status_item::fake::enable();
+        let _events = status_item::install().unwrap();
+        fake::hide_for_test();
+        assert!(status_item::fake::item_on_screen());
+        cx.update(unhide_without_activation);
+        let kept = order_out_app_windows();
+        assert_eq!(kept, KeptOut(vec![fake::MAIN_WINDOW]));
+        assert!(status_item::fake::item_on_screen());
+        assert_eq!(fake::on_screen(), [status_item::window_number().unwrap()]);
     }
 
     #[cfg(target_os = "macos")]
@@ -652,7 +792,7 @@ mod tests {
     fn macos_checks_the_same_window_facts_before_ordering_out() {
         let code = crate::ui::ds::components::probe::code_only(include_str!("activation.rs"));
         let body: String = code
-            .split_once("mod system {")
+            .split_once("#[cfg(all(target_os = \"macos\", not(test)))]")
             .unwrap()
             .1
             .split_once("fn order_out_app_windows()")
@@ -663,11 +803,14 @@ mod tests {
             .0
             .split_whitespace()
             .collect();
+        assert!(body.contains("letitem=status_item::window_number();"));
         assert!(body.contains(concat!(
-            "letfacts=WindowFacts{visible:window.isVisible(),can_hide:window.canHide(),",
+            "letfacts=WindowFacts{number:window.windowNumber(),visible:window.isVisible(),can_hide:window.canHide(),",
             "minimized:window.isMiniaturized(),is_gpui_window:super::is_instance_of(&window,c\"GPUIWindow\"),};",
-            "ifgoes_off_screen(facts){kept.push(window.windowNumber());window.orderOut(None);}"
+            "ifgoes_off_screen(facts,item){kept.push(facts.number);window.orderOut(None);}"
         )));
-        assert_eq!(body.matches("isVisible(").count(), 1);
+        for call in ["isVisible(", "canHide(", "orderOut(", "letitem=", "if"] {
+            assert_eq!(body.matches(call).count(), 1, "{call}");
+        }
     }
 }

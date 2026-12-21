@@ -61,7 +61,7 @@ use gpui_component::Root;
 use crate::app::{AppState, VaultStatus};
 use crate::launch::{LaunchContext, LaunchError, LaunchHandle, LaunchTarget};
 use crate::platform::activation::{self, KeptOut};
-use crate::ui::vm::panel::PanelVm;
+use crate::ui::vm::panel::{Hint, PanelVm};
 
 pub mod locked;
 pub mod view;
@@ -85,8 +85,11 @@ struct PanelWindow {
     /// from the settings, or when the vault is locked. Drop = remove.
     launches: Vec<Task<()>>,
     /// The app was hidden when the open window opened: the windows the
-    /// unhide brought back and the panel ordered out again.
+    /// unhide brought back and the panel ordered out again. If the panel
+    /// closed during menu tracking, keep them here until the choice or
+    /// dismissal decides whether to bring them back or hide the app.
     kept_out: Option<KeptOut>,
+    closed_from_inside: Option<std::time::Instant>,
     _state_changes: Subscription,
 }
 
@@ -109,6 +112,7 @@ fn panel(cx: &mut App) -> Option<(Entity<PanelVm>, Entity<AppState>)> {
         state: state.clone(),
         launches: Vec::new(),
         kept_out: None,
+        closed_from_inside: None,
         _state_changes: subscription,
     });
     Some((vm, state))
@@ -121,11 +125,7 @@ fn state_changed(vm: &Entity<PanelVm>, state: &Entity<AppState>, cx: &mut App) {
     let was_open = vm.read(cx).vault_name().is_some();
     if was_open && !open {
         close(cx);
-        cx.global_mut::<PanelWindow>().launches.clear();
-        vm.update(cx, |vm, cx| {
-            vm.forget();
-            cx.notify();
-        });
+        forget_search_and_launches(vm, cx);
         return;
     }
     if is_open(cx) {
@@ -134,6 +134,27 @@ fn state_changed(vm: &Entity<PanelVm>, state: &Entity<AppState>, cx: &mut App) {
             cx.notify();
         });
     }
+}
+
+fn forget_search_and_launches(vm: &Entity<PanelVm>, cx: &mut App) {
+    cx.global_mut::<PanelWindow>().launches.clear();
+    vm.update(cx, |vm, cx| {
+        vm.forget();
+        cx.notify();
+    });
+}
+
+/// A command can reopen Quick Access before the state observer runs.
+/// Wipe the previous search first. Leave the hidden windows for the
+/// command or dismissal to restore, just as on focus loss during tracking.
+pub(crate) fn locked_during_menu(cx: &mut App) {
+    let Some(vm) = cx.try_global::<PanelWindow>().map(|p| p.vm.clone()) else {
+        return;
+    };
+    if let Some(kept_out) = remove_panel(cx) {
+        cx.global_mut::<PanelWindow>().kept_out = Some(kept_out);
+    }
+    forget_search_and_launches(&vm, cx);
 }
 
 /// The footer's menu button: opens the footer's menu, or closes it.
@@ -153,6 +174,17 @@ pub fn is_open(cx: &App) -> bool {
         .is_some_and(|panel| panel.handle.is_some())
 }
 
+/// A click on the menu bar item can cost the panel the keyboard before
+/// the click reaches the app. Do not reopen it in that case.
+pub fn closed_itself_just_now(cx: &App) -> bool {
+    cx.try_global::<PanelWindow>()
+        .and_then(|panel| panel.closed_from_inside)
+        .is_some_and(|at| {
+            cx.background_executor().now().saturating_duration_since(at)
+                < std::time::Duration::from_millis(300)
+        })
+}
+
 /// Opens the panel when it is closed and closes it when it is open: what
 /// the global shortcut does.
 pub fn toggle(cx: &mut App) {
@@ -168,6 +200,10 @@ pub fn toggle(cx: &mut App) {
 /// a hidden FerrisPass the app is unhidden without activation first, and the
 /// windows that brings back are ordered out again.
 pub fn open(cx: &mut App) {
+    open_with_hint(None, cx);
+}
+
+pub(crate) fn open_with_hint(hint: Option<Hint>, cx: &mut App) {
     if is_open(cx) {
         return;
     }
@@ -177,16 +213,22 @@ pub fn open(cx: &mut App) {
     // A run that counts down or types stops here, before the panel takes
     // the keyboard. `cancel` returns once no key of the run can still go
     // out; the typer looks at it before every character.
-    state.update(cx, |state, _| state.rotate_auto_type_context());
+    state.update(cx, |state, _| {
+        state.rotate_auto_type_context();
+        state.require_biometric_confirmation();
+    });
     put_recent_vault_on_the_unlock_screen(&state, cx);
     let now = cx.background_executor().now();
     vm.update(cx, |vm, cx| {
         vm.forget_if_stale(now);
+        vm.hint = hint;
         vm.refresh(state.read(cx));
     });
-    let kept_out = activation::app_is_hidden().then(|| {
-        activation::unhide_without_activation(cx);
-        activation::order_out_app_windows()
+    let kept_out = cx.global_mut::<PanelWindow>().kept_out.take().or_else(|| {
+        activation::app_is_hidden().then(|| {
+            activation::unhide_without_activation(cx);
+            activation::order_out_app_windows()
+        })
     });
     let opened = cx.open_window(window_options(cx), |window, cx| {
         let view = cx.new(|cx| PanelView::new(vm, state, window, cx));
@@ -197,12 +239,15 @@ pub fn open(cx: &mut App) {
         Ok(handle) => {
             let panel = cx.global_mut::<PanelWindow>();
             panel.handle = Some(handle.into());
+            panel.closed_from_inside = None;
             panel.kept_out = kept_out;
         }
         // No panel to show: the app goes back to how it was.
         Err(_) => {
+            let vm = cx.global::<PanelWindow>().vm.clone();
+            vm.update(cx, |vm, _| vm.hint = None);
             if let Some(kept_out) = kept_out {
-                hide_again(&kept_out, cx);
+                hide_again(kept_out, cx);
             }
         }
     }
@@ -221,13 +266,37 @@ fn put_recent_vault_on_the_unlock_screen(state: &Entity<AppState>, cx: &mut App)
         state.recents().first().map(|recent| recent.path.clone())
     };
     if let Some(path) = recent {
-        state.update(cx, |state, cx| state.request_password(path, cx));
+        state.update(cx, |state, cx| {
+            state.request_password(path, cx);
+            // Set the policy before the main window reads the new request.
+            state.require_biometric_confirmation();
+        });
     }
 }
 
 /// Closes the panel from outside its window: the shortcut, a lock. What was
 /// typed while locked is wiped. Removes the window and activates nothing.
 pub fn close(cx: &mut App) {
+    close_for_command(cx, |_| false);
+}
+
+/// Close first, then let the command decide whether it needs the main
+/// window. Restore windows only after the outcome is known, so a hidden
+/// app never hides again just before it has to show a warning.
+pub(crate) fn close_for_command(cx: &mut App, command: impl FnOnce(&mut App) -> bool) -> bool {
+    let kept_out = remove_panel(cx).or_else(|| take_parked_windows(cx));
+    let needs_main = command(cx);
+    if let Some(kept_out) = kept_out {
+        if needs_main {
+            activation::order_front(&kept_out, cx);
+        } else {
+            hide_again(kept_out, cx);
+        }
+    }
+    needs_main
+}
+
+fn remove_panel(cx: &mut App) -> Option<KeptOut> {
     let view = cx
         .try_global::<PanelWindow>()
         .and_then(|panel| panel.view.as_ref())
@@ -235,12 +304,9 @@ pub fn close(cx: &mut App) {
     if let Some(view) = view {
         view.update(cx, |view, _| view.locked.wipe());
     }
-    if let Some((handle, kept_out)) = forget_window(cx) {
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
-        if let Some(kept_out) = kept_out {
-            hide_again(&kept_out, cx);
-        }
-    }
+    let (handle, kept_out) = forget_window(cx)?;
+    let _ = handle.update(cx, |_, window, _| window.remove_window());
+    kept_out
 }
 
 /// Closes the panel from inside its window, whose handle cannot be updated
@@ -250,10 +316,11 @@ pub fn close(cx: &mut App) {
 /// hidden again once GPUI has removed the panel's window, which happens
 /// when the window's update ends.
 fn close_from(window: &mut Window, cx: &mut App) {
+    cx.global_mut::<PanelWindow>().closed_from_inside = Some(cx.background_executor().now());
     let kept_out = forget_window(cx).and_then(|(_, kept_out)| kept_out);
     window.remove_window();
     if let Some(kept_out) = kept_out {
-        cx.defer(move |cx| hide_again(&kept_out, cx));
+        cx.defer(move |cx| hide_again(kept_out, cx));
     }
 }
 
@@ -268,12 +335,32 @@ fn close_for_main_window(window: &mut Window, cx: &mut App) {
     }
 }
 
+fn take_parked_windows(cx: &mut App) -> Option<KeptOut> {
+    if !cx.has_global::<PanelWindow>() || is_open(cx) {
+        return None;
+    }
+    cx.global_mut::<PanelWindow>().kept_out.take()
+}
+
+/// A cancelled menu has no command to take over the hidden windows.
+pub(crate) fn menu_dismissed(cx: &mut App) {
+    if let Some(kept_out) = take_parked_windows(cx) {
+        hide_again(kept_out, cx);
+    }
+}
+
 /// Hides the app again after the panel showed over it while it was hidden.
 /// The windows the panel ordered out go back first, so that the hide takes
 /// them along: an unhide, a click in the Dock or Cmd+Tab, brings back only
 /// the windows that were on the screen when the app was hidden.
-fn hide_again(kept_out: &KeptOut, cx: &mut App) {
-    activation::restore_and_hide(kept_out, cx);
+fn hide_again(kept_out: KeptOut, cx: &mut App) {
+    // Hiding during tracking can cancel the selection. The panel and its
+    // input are already gone. Keep only the windows to restore.
+    if crate::platform::status_item::menu_is_open() {
+        cx.global_mut::<PanelWindow>().kept_out = Some(kept_out);
+        return;
+    }
+    activation::restore_and_hide(&kept_out, cx);
 }
 
 /// Takes the open window's handle, and what the panel ordered out over a

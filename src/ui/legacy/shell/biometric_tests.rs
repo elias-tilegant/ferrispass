@@ -502,3 +502,36 @@ fn the_automatic_prompt_yields_to_a_panel_attempt(cx: &mut TestAppContext) {
     assert!(answers.is_empty());
     assert_eq!(screen.retrieves(), 1, "the automatic prompt did not run");
 }
+
+#[gpui::test]
+fn a_deferred_prompt_waits_for_confirmation_if_quick_access_intervenes(cx: &mut TestAppContext) {
+    app(cx);
+    let screen = screen(cx);
+    screen
+        .store
+        .fail_next_retrieve(BiometricError::UserCancelled);
+    AnyWindowHandle::from(screen.window)
+        .update(cx, |_, window, cx| {
+            screen.state.update(cx, |state, cx| {
+                let check = state.begin_kdf_check(cx);
+                state.finish_kdf_check(check, screen.path.clone(), None, cx);
+            });
+            screen.shell.update(cx, |shell, cx| {
+                shell.schedule_automatic_biometric_unlock(window, cx);
+                assert_eq!(
+                    shell.automatic_biometric_attempted_for.as_ref(),
+                    Some(&screen.path)
+                );
+            });
+            screen
+                .state
+                .update(cx, |state, _| state.require_biometric_confirmation());
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        screen.retrieves(),
+        0,
+        "the queued attempt ran without confirmation"
+    );
+}

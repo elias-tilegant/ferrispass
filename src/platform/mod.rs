@@ -8,4 +8,5 @@
 pub mod activation;
 pub mod secret_fd;
 pub mod secure_input;
+pub mod status_item;
 pub mod system_idle;

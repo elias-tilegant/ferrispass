@@ -120,6 +120,7 @@ fn locked_app_with(cx: &mut TestAppContext, setup: Setup, api: FakeApi, titles: 
     KEY_TAKEN.with(|taken| taken.set(0));
     crate::autotype::hotkey::fake::reset();
     crate::platform::activation::fake::reset();
+    crate::platform::status_item::fake::reset();
     crate::ui::windows::panel::tests::apps::reset();
     let secure = cx.update(|cx| {
         gpui_component::init(cx);
@@ -1589,4 +1590,263 @@ fn only_the_dots_show_how_much_was_typed() {
         code[build].contains("button: button(&look.kind),"),
         "build changes the button that `button` makes"
     );
+}
+
+#[gpui::test]
+fn a_click_on_a_locked_item_opens_the_panel_without_starting_touch_id(cx: &mut TestAppContext) {
+    use crate::app::services::menubar;
+    use crate::platform::status_item::fake as item;
+    let app = locked_app(cx, Setup::TouchId);
+    item::enable();
+    cx.update(|cx| menubar::install(app.state.clone(), cx));
+    item::click();
+    cx.run_until_parked();
+    let handle = cx
+        .update(|cx| panel::for_test(cx).0)
+        .expect("the locked panel");
+    activate(cx, handle);
+    assert_eq!(app.retrieves(), 0);
+    for _ in 0..10 {
+        tick(cx);
+    }
+    move_wall_clock(Duration::from_secs(31));
+    tick(cx);
+    reset_wall_clock();
+    assert_eq!(app.retrieves(), 0);
+
+    let rows = item::configured_menu();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows.last().unwrap().key, Some('q'));
+    for index in 0..rows.len() - 1 {
+        item::right_click();
+        tick(cx);
+        assert_eq!(app.retrieves(), 0);
+        item::choose(index);
+        tick(cx);
+        assert_eq!(app.retrieves(), 0);
+    }
+    app.state.update(cx, |state, cx| state.close_overlay(cx));
+    cx.executor().advance_clock(Duration::from_millis(400));
+    item::click();
+    cx.run_until_parked();
+    let handle = cx
+        .update(|cx| panel::for_test(cx).0)
+        .expect("the panel again");
+    activate(cx, handle);
+    app.store.fail_next_retrieve(BiometricError::Interrupted);
+    keys(cx, handle, "enter");
+    assert_eq!(app.retrieves(), 1);
+}
+
+#[gpui::test]
+fn the_hint_leaves_secure_input_on_in_the_locked_panel(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_hint_leaves_secure_input_on_in_the_locked_panel") {
+        return;
+    }
+    let app = locked_app(cx, Setup::TouchId);
+    let handle = panel::tests::open_with_overflow_hint(cx, app.state.clone());
+    activate(cx, handle);
+    assert!(is_key(cx, handle));
+    assert_eq!((app.enables(), app.disables()), (1, 0));
+    panel::tests::quick_key(cx);
+    assert_eq!((app.enables(), app.disables()), (1, 1));
+    panel::tests::quick_key(cx);
+    let handle = cx.update(|cx| panel::for_test(cx).0).unwrap();
+    activate(cx, handle);
+    assert!(panel::tests::painted_hint().is_none());
+    assert_eq!((app.enables(), app.disables()), (2, 1));
+    panel::tests::quick_key(cx);
+    assert_eq!((app.enables(), app.disables()), (2, 2));
+}
+
+#[gpui::test]
+fn the_hint_leaves_the_typed_ahead_buffer_alone(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_hint_leaves_the_typed_ahead_buffer_alone") {
+        return;
+    }
+    let app = locked_app(cx, Setup::TouchId);
+    let handle = panel::tests::open_with_overflow_hint(cx, app.state.clone());
+    activate(cx, handle);
+    panel::tests::clear_painted_hint();
+    type_into(cx, handle, "nhq");
+    assert_eq!(dots(cx), 3);
+    assert!(has_buffer(cx));
+    let note = view(cx).read_with(cx, |v, cx| super::footer_model(&v.look(cx)).note);
+    assert_eq!(note, Some(tr!("quick.locked.search_pending")));
+    assert_eq!(
+        panel::tests::painted_hint(),
+        Some(tr!("menubar.notch.maybe_hidden", shortcut = "⌃⌥⌘P"))
+    );
+    assert_eq!(search(cx), "");
+    keys(cx, handle, "enter");
+    assert!(app.vault_is_open(cx));
+    assert_eq!(search(cx), "nhq");
+    assert_eq!(search_field(cx), "nhq");
+}
+
+#[gpui::test]
+fn the_hint_never_starts_touch_id(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_hint_never_starts_touch_id") {
+        return;
+    }
+    let app = locked_app(cx, Setup::TouchId);
+    let handle = panel::tests::open_with_overflow_hint(cx, app.state.clone());
+    assert_eq!(app.retrieves(), 0);
+    activate(cx, handle);
+    assert!(crate::app::settings::load().notch_hint_shown);
+    for _ in 0..10 {
+        tick(cx);
+        assert_eq!(app.retrieves(), 0);
+    }
+    app.store.fail_next_retrieve(BiometricError::Interrupted);
+    keys(cx, handle, "enter");
+    assert_eq!(app.retrieves(), 1);
+}
+
+fn choose_locked_menu_row(cx: &mut TestAppContext, index: usize) {
+    use crate::platform::status_item::fake as item;
+    item::right_click();
+    tick(cx);
+    assert_eq!(item::configured_menu().len(), 4);
+    item::choose(index);
+    tick(cx);
+}
+
+fn check_main_window_from_menu(cx: &mut TestAppContext, index: usize) {
+    let app = locked_app(cx, Setup::TouchId);
+    let main = cx.update(|cx| actions::main_window(cx).unwrap());
+    activate(cx, app.other);
+    panel::tests::install_item(cx, app.state.clone());
+    app.store.fail_next_retrieve(BiometricError::UserCancelled);
+    choose_locked_menu_row(cx, index);
+    assert_eq!(app.retrieves(), 0);
+    // App activation alone does not give a GPUI test window key status.
+    activate(cx, main);
+    assert_eq!(app.retrieves(), 0, "activation asked for Touch ID");
+    if index == 2 {
+        app.state
+            .update(cx, |state, cx| assert!(state.close_overlay(cx)));
+        cx.run_until_parked();
+    }
+    activate(cx, app.other);
+    activate(cx, main);
+    assert_eq!(app.retrieves(), 0, "returning to the main window");
+    cx.dispatch_action(main, actions::SubmitBiometricUnlock);
+    cx.run_until_parked();
+    assert_eq!(app.retrieves(), 1, "the explicit button must still work");
+}
+
+#[gpui::test]
+fn menu_open_waits_for_confirmation_after_activation(cx: &mut TestAppContext) {
+    if in_a_home_of_its_own("menu_open_waits_for_confirmation_after_activation") {
+        check_main_window_from_menu(cx, 1);
+    }
+}
+
+#[gpui::test]
+fn menu_settings_waits_for_confirmation_even_after_dismissal(cx: &mut TestAppContext) {
+    if in_a_home_of_its_own("menu_settings_waits_for_confirmation_even_after_dismissal") {
+        check_main_window_from_menu(cx, 2);
+    }
+}
+
+#[gpui::test]
+fn menu_click_after_lock_waits_for_confirmation_with_main_in_front(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("menu_click_after_lock_waits_for_confirmation_with_main_in_front") {
+        return;
+    }
+    let app = locked_app(cx, Setup::TouchId);
+    let main = cx.update(|cx| actions::main_window(cx).unwrap());
+    let first = app.open_panel(cx);
+    activate(cx, first);
+    keys(cx, first, "enter");
+    assert!(app.vault_is_open(cx));
+    cx.update(panel::close);
+    app.state.update(cx, |state, cx| {
+        let _ = state.lock_vault(cx);
+    });
+    cx.run_until_parked();
+    assert!(app.state.read_with(cx, |s, _| !s.recents().is_empty()
+        && matches!(s.vault_status(), crate::app::VaultStatus::Empty)));
+    activate(cx, main);
+    panel::tests::install_item(cx, app.state.clone());
+    assert_eq!(app.retrieves(), 1);
+    app.store.fail_next_retrieve(BiometricError::Interrupted);
+    crate::platform::status_item::fake::click();
+    cx.run_until_parked();
+    assert_eq!(app.retrieves(), 1, "opening the recent vault");
+    let handle = cx.update(|cx| panel::for_test(cx).0).unwrap();
+    activate(cx, handle);
+    keys(cx, handle, "escape");
+    activate(cx, main);
+    tick(cx);
+    assert_eq!(app.retrieves(), 1, "returning focus after dismissal");
+    choose_locked_menu_row(cx, 0);
+    let handle = cx.update(|cx| panel::for_test(cx).0).unwrap();
+    activate(cx, handle);
+    assert_eq!(app.retrieves(), 1);
+    click_unlock(cx, handle);
+    assert_eq!(app.retrieves(), 2, "one request for one button press");
+}
+
+#[gpui::test]
+fn shortcut_dismissal_waits_for_confirmation_until_a_new_visit(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("shortcut_dismissal_waits_for_confirmation_until_a_new_visit") {
+        return;
+    }
+    let app = locked_app(cx, Setup::TouchId);
+    let main = cx.update(|cx| actions::main_window(cx).unwrap());
+    activate(cx, app.other);
+    app.store.fail_next_retrieve(BiometricError::UserCancelled);
+    panel::tests::install_item(cx, app.state.clone());
+    panel::tests::quick_key(cx);
+    let handle = cx.update(|cx| panel::for_test(cx).0).unwrap();
+    activate(cx, handle);
+    panel::tests::quick_key(cx);
+    activate(cx, main);
+    assert_eq!(app.retrieves(), 0);
+    // A fresh visit through the main window should retain normal startup behavior.
+    app.state.update(cx, |state, cx| {
+        let _ = state.lock_vault(cx);
+    });
+    cx.run_until_parked();
+    app.state
+        .update(cx, |state, cx| state.request_password(app.path.clone(), cx));
+    cx.run_until_parked();
+    assert_eq!(app.retrieves(), 1);
+}
+
+/// An accepted system prompt can still lead to an open error. Returning to
+/// the main window must not prompt again until the user asks for it.
+#[gpui::test]
+fn menu_panel_open_failure_waits_for_a_new_confirmation(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("menu_panel_open_failure_waits_for_a_new_confirmation") {
+        return;
+    }
+    let app = locked_app(cx, Setup::TouchId);
+    let main = cx.update(|cx| actions::main_window(cx).unwrap());
+    activate(cx, app.other);
+    panel::tests::install_item(cx, app.state.clone());
+    app.enrolled_password(cx, "not the password");
+    crate::platform::status_item::fake::click();
+    cx.run_until_parked();
+    let panel = cx
+        .update(|cx| panel::for_test(cx).0)
+        .expect("menu bar opened the panel");
+    activate(cx, panel);
+    assert_eq!(app.retrieves(), 0);
+    keys(cx, panel, "enter");
+    assert_eq!(app.retrieves(), 1);
+    assert!(!app.vault_is_open(cx));
+    assert!(app.state.read_with(cx, |state, _| {
+        state.unlock_prompt().is_some_and(|p| p.error.is_some())
+    }));
+    cx.update(panel::close);
+    activate(cx, main);
+    tick(cx);
+    assert_eq!(app.retrieves(), 1, "returning focus started another prompt");
+    app.store.fail_next_retrieve(BiometricError::UserCancelled);
+    cx.dispatch_action(main, actions::SubmitBiometricUnlock);
+    cx.run_until_parked();
+    assert_eq!(app.retrieves(), 2, "manual retry must still work");
 }

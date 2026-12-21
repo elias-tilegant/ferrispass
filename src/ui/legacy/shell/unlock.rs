@@ -199,9 +199,16 @@ impl AppShell {
     /// Nor does it start while an unlock is under way, such as one the quick
     /// access panel started after this prompt was scheduled: a second
     /// attempt would make that one stale. It is not scheduled again.
-    fn start_automatic_biometric_unlock(&mut self, cx: &mut Context<Self>) {
+    fn start_automatic_biometric_unlock(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
-        if !state.kdf_check_settled_for_pending()
+        // A menu choice or panel opening can intervene between scheduling
+        // and this deferred turn. Check the current visit again.
+        if state.overlay().is_active()
+            || state
+                .automatic_biometric_unlock_path(self.settings.biometric_allow_passcode_fallback)
+                .as_deref()
+                != Some(path)
+            || !state.kdf_check_settled_for_pending()
             || state.kdf_confirmation_for_pending().is_some()
             || touch_id::unlock_under_way(state)
         {
@@ -287,7 +294,7 @@ impl AppShell {
                     && window.is_window_active()
                     && self.automatic_biometric_attempted_for.as_ref() != Some(&path) =>
             {
-                self.automatic_biometric_attempted_for = Some(path);
+                self.automatic_biometric_attempted_for = Some(path.clone());
                 // Never mutate AppState while rendering. Defer the launch to
                 // the next foreground turn, where begin_biometric_unlock
                 // revalidates every eligibility condition before prompting.
@@ -295,7 +302,9 @@ impl AppShell {
                 // user's click and counts as allowing a cost notice.
                 let shell = cx.entity();
                 window.defer(cx, move |_window, cx| {
-                    shell.update(cx, |shell, cx| shell.start_automatic_biometric_unlock(cx));
+                    shell.update(cx, |shell, cx| {
+                        shell.start_automatic_biometric_unlock(&path, cx)
+                    });
                 });
             }
             None if !awaiting_password => {

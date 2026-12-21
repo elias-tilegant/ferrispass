@@ -344,13 +344,26 @@ impl AppState {
         }
     }
 
-    /// Vault eligible for an automatic biometric attempt right now. Mirrors
-    /// the Unlock screen's manual-button policy: an enrolled vault may prompt
+    /// Suppress automatic prompts for the current visit only. Do not cancel
+    /// an attempt already in progress or disable the explicit unlock button.
+    pub(crate) fn require_biometric_confirmation(&mut self) {
+        if matches!(
+            self.vault,
+            VaultStatus::AwaitingPassword { .. } | VaultStatus::Opening { .. }
+        ) {
+            self.biometric_confirmation_required = true;
+        }
+    }
+
+    /// Eligible for an automatic attempt on a normal visit. A vault may prompt
     /// when Touch ID is directly reachable, or when the user enabled device
     /// authentication fallback. The latter keeps automatic unlock useful in
     /// clamshell mode, where macOS reports the built-in sensor unavailable but
     /// can still present its Touch ID / account-password authentication sheet.
     pub fn automatic_biometric_unlock_path(&self, allow_device_passcode: bool) -> Option<PathBuf> {
+        if self.biometric_confirmation_required {
+            return None;
+        }
         let path = match &self.vault {
             VaultStatus::AwaitingPassword { path, .. } => path,
             _ => return None,

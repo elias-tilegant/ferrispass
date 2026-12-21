@@ -1,11 +1,20 @@
 _version: 2
-# The menu bar item: the one-time hint when the notch hides it. The items of
-# its right-click menu are commands and take their words from action.yml.
+# The shortcut hint appears once. Menu commands use action.yml.
 menubar:
   notch:
     hidden:
       en: The notch hides the FerrisPass icon in the menu bar. You can open Quick Access with %{shortcut} at any time.
       de: Die Notch verdeckt das FerrisPass-Symbol in der Menüleiste. Den Schnellzugriff öffnest du jederzeit mit %{shortcut}.
+    maybe_hidden:
+      en: Menu bar full? Press %{shortcut} to open Quick Access without the icon.
+      de: Menüleiste voll? Mit %{shortcut} öffnest du den Schnellzugriff auch ohne Symbol.
     practice:
       en: Practice the shortcut
       de: Kürzel üben
+  state:
+    locked:
+      en: FerrisPass, locked
+      de: FerrisPass, gesperrt
+    unlocked:
+      en: FerrisPass, unlocked
+      de: FerrisPass, entsperrt
