@@ -185,7 +185,7 @@ pub fn open(cx: &mut App) {
         vm.refresh(state.read(cx));
     });
     let kept_out = activation::app_is_hidden().then(|| {
-        activation::unhide_without_activation();
+        activation::unhide_without_activation(cx);
         activation::order_out_app_windows()
     });
     let opened = cx.open_window(window_options(cx), |window, cx| {
@@ -264,7 +264,7 @@ fn close_for_main_window(window: &mut Window, cx: &mut App) {
     let kept_out = forget_window(cx).and_then(|(_, kept_out)| kept_out);
     window.remove_window();
     if let Some(kept_out) = kept_out {
-        activation::order_front(&kept_out);
+        activation::order_front(&kept_out, cx);
     }
 }
 

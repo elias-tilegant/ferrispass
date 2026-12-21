@@ -55,7 +55,9 @@ pub fn app_is_hidden() -> bool {
 }
 
 /// Unhides FerrisPass without making it the active app.
-pub fn unhide_without_activation() {
+pub fn unhide_without_activation(cx: &mut App) {
+    // A rapid reopen can arrive before the first scheduled check.
+    restore_pending(&[], cx);
     system::unhide_without_activation();
 }
 
@@ -66,8 +68,44 @@ pub fn order_out_app_windows() -> KeptOut {
 }
 
 /// Puts the windows of `kept` back on screen, in front.
-pub fn order_front(kept: &KeptOut) {
+pub fn order_front(kept: &KeptOut, cx: &mut App) {
+    restore_pending(&kept.0, cx);
     system::order_front(&kept.0);
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn restore_pending(requested: &[isize], cx: &mut App) {
+    if cx.has_global::<PendingHide>() {
+        let pending = cx.global_mut::<PendingHide>();
+        pending.restore(requested);
+        if pending.windows.is_empty() {
+            pending.check = None;
+        }
+    }
+}
+
+#[cfg(not(any(test, target_os = "macos")))]
+fn restore_pending(_: &[isize], _: &mut App) {}
+
+/// One check per app. A second dismissal takes over the original opacities
+/// and cancels the previous check, even if its first timer has not fired.
+#[cfg(any(test, target_os = "macos"))]
+#[derive(Default)]
+struct PendingHide {
+    windows: Vec<system::Concealed>,
+    check: Option<gpui::Task<()>>,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+impl gpui::Global for PendingHide {}
+
+#[cfg(any(test, target_os = "macos"))]
+impl PendingHide {
+    fn restore(&mut self, requested: &[isize]) {
+        let group_has_key = self.windows.iter().any(system::Concealed::has_key);
+        self.windows
+            .retain(|window| !window.try_restore(requested, group_has_key));
+    }
 }
 
 #[cfg(any(test, target_os = "macos"))]
@@ -75,19 +113,17 @@ struct RestoreState {
     hidden: bool,
     visible: bool,
     active: bool,
-    key: bool,
+    group_has_key: bool,
+    minimized: bool,
 }
 
 #[cfg(any(test, target_os = "macos"))]
 impl RestoreState {
     fn can_restore(&self) -> bool {
-        if self.hidden {
-            !self.visible
-        } else {
-            // A Dock click or Cmd+Tab may already have brought this window
-            // back before the first check. A key panel alone is not enough.
-            self.active && self.key
-        }
+        // Only one window can be key. A Dock or Cmd+Tab return can bring
+        // the whole group back. A key Quick Access panel does not count.
+        ((self.hidden || self.minimized) && !self.visible)
+            || (!self.hidden && self.active && self.group_has_key)
     }
 }
 
@@ -95,13 +131,17 @@ impl RestoreState {
 /// their contents between ordering them in and completing the hide.
 pub fn restore_and_hide(kept: &KeptOut, cx: &mut App) {
     #[cfg(any(test, target_os = "macos"))]
-    let mut pending = system::conceal(&kept.0);
-    order_front(kept);
+    {
+        let pending = cx.default_global::<PendingHide>();
+        pending.check = None;
+        pending.windows.extend(system::conceal(&kept.0));
+    }
+    system::order_front(&kept.0);
     system::hide_app(cx);
 
     #[cfg(any(test, target_os = "macos"))]
-    if !pending.is_empty() {
-        cx.spawn(async move |cx| {
+    if !cx.global::<PendingHide>().windows.is_empty() {
+        let check = cx.spawn(async move |cx| {
             // Hide can return while the window is still on screen. The
             // timer only schedules checks, elapsed time never reveals it.
             let mut interval = 16;
@@ -109,14 +149,18 @@ pub fn restore_and_hide(kept: &KeptOut, cx: &mut App) {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(interval))
                     .await;
-                pending.retain(|window| !window.try_restore());
-                if pending.is_empty() {
+                let done = cx.update(|cx| {
+                    let pending = cx.global_mut::<PendingHide>();
+                    pending.restore(&[]);
+                    pending.windows.is_empty()
+                });
+                if done {
                     break;
                 }
                 interval = (interval * 2).min(250);
             }
-        })
-        .detach();
+        });
+        cx.global_mut::<PendingHide>().check = Some(check);
     }
 }
 
@@ -224,7 +268,16 @@ mod system {
     }
 
     impl Concealed {
-        pub(super) fn try_restore(&self) -> bool {
+        pub(super) fn has_key(&self) -> bool {
+            self.window.load().is_some_and(|window| {
+                window.isKeyWindow()
+                    || window
+                        .attachedSheet()
+                        .is_some_and(|sheet| sheet.isKeyWindow())
+            })
+        }
+
+        pub(super) fn try_restore(&self, requested: &[isize], group_has_key: bool) -> bool {
             let Some(mtm) = MainThreadMarker::new() else {
                 return false;
             };
@@ -236,9 +289,10 @@ mod system {
                 hidden: app.isHidden(),
                 visible: window.isVisible(),
                 active: app.isActive(),
-                key: window.isKeyWindow(),
+                group_has_key,
+                minimized: window.isMiniaturized(),
             };
-            if state.can_restore() {
+            if requested.contains(&window.windowNumber()) || state.can_restore() {
                 window.setAlphaValue(self.alpha);
                 return true;
             }
@@ -319,8 +373,6 @@ pub(crate) mod fake {
         static STEPS: RefCell<Vec<Step>> = const { RefCell::new(Vec::new()) };
     }
 
-    /// A visible app with its main window on the screen, and no calls, as
-    /// at the start of a test.
     pub(crate) fn delay_hide_for_test(alpha: f64) {
         DELAY_HIDE.set(true);
         ALPHA.set(alpha);
@@ -339,6 +391,7 @@ pub(crate) mod fake {
         ALPHA.get()
     }
 
+    /// A visible app with its main window on the screen, and no calls.
     pub(crate) fn reset() {
         DELAY_HIDE.set(false);
         ALPHA.set(1.);
@@ -464,15 +517,20 @@ pub(crate) mod fake {
     }
 
     impl Concealed {
-        pub(super) fn try_restore(&self) -> bool {
+        pub(super) fn has_key(&self) -> bool {
+            !DELAY_HIDE.get() && on_screen().contains(&MAIN_WINDOW)
+        }
+
+        pub(super) fn try_restore(&self, requested: &[isize], group_has_key: bool) -> bool {
             let visible = on_screen().contains(&MAIN_WINDOW);
             let state = super::RestoreState {
                 hidden: HIDDEN.get(),
                 visible,
                 active: !HIDDEN.get(),
-                key: !DELAY_HIDE.get() && visible,
+                group_has_key,
+                minimized: false,
             };
-            if state.can_restore() {
+            if requested.contains(&MAIN_WINDOW) || state.can_restore() {
                 ALPHA.set(self.0);
                 return true;
             }
@@ -500,10 +558,14 @@ mod tests {
             hidden: false,
             visible: true,
             active: false,
-            key: false,
+            group_has_key: false,
+            minimized: false,
         };
         assert!(!state.can_restore());
-        state.key = true;
+        state.active = true;
+        assert!(!state.can_restore());
+        state.active = false;
+        state.group_has_key = true;
         assert!(!state.can_restore());
         state.active = true;
         assert!(state.can_restore());
@@ -511,6 +573,31 @@ mod tests {
         assert!(!state.can_restore());
         state.visible = false;
         assert!(state.can_restore());
+        state.hidden = false;
+        state.group_has_key = false;
+        assert!(!state.can_restore());
+        state.minimized = true;
+        assert!(state.can_restore());
+    }
+
+    #[gpui::test]
+    fn an_explicit_return_cancels_the_check_and_restores_the_original_opacity(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        fake::reset();
+        let kept = order_out_app_windows();
+        fake::delay_hide_for_test(0.75);
+        cx.update(|cx| restore_and_hide(&kept, cx));
+        assert_eq!(fake::alpha(), 0.);
+        fake::finish_hide();
+        fake::unhide_for_test();
+        cx.update(|cx| {
+            order_front(&kept, cx);
+            let pending = cx.global::<PendingHide>();
+            assert!(pending.windows.is_empty());
+            assert!(pending.check.is_none());
+        });
+        assert_eq!(fake::alpha(), 0.75);
     }
 
     #[test]

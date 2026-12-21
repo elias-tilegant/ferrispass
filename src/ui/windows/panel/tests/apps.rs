@@ -314,7 +314,7 @@ fn closing_over_a_hidden_app_keeps_the_window_transparent_until_hide_finishes(
     cx: &mut TestAppContext,
 ) {
     let app = open_app(cx, &sample());
-    for close in ["escape", "shortcut", "click elsewhere"] {
+    for close in ["escape", "cmd-w", "shortcut", "click elsewhere", "lock"] {
         hidden::reset();
         hidden::hide_for_test();
         let panel = app.open_panel(cx);
@@ -420,10 +420,16 @@ fn the_main_window_comes_back_with_the_app_after_the_panel_hid_it_again(cx: &mut
         Vec::<isize>::new(),
         "the second panel keeps the main window off the screen as well"
     );
+    assert_eq!(
+        hidden::alpha(),
+        1.,
+        "the completed hide was observed before reopening"
+    );
     type_into(cx, panel, "webmail");
     keys(cx, panel, "cmd-o");
     assert!(!panel_is_open(cx));
     assert!(!activation::app_is_hidden());
+    assert_eq!(hidden::alpha(), 1., "Cmd+O restores opacity immediately");
     assert_eq!(
         hidden::on_screen(),
         [MAIN_WINDOW],
