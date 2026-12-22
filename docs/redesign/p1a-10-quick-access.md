@@ -22,23 +22,23 @@ It closes on Escape (the first Escape clears a search that holds text), on Comma
 
 A hidden FerrisPass, hidden from the Dock or with Command-W, stays hidden while the panel is open and after it closes. By default macOS unhides an app when one of its windows is shown, and the main window would come back behind the panel. A window whose `canHide` is off is exempt. So GPUI makes the panel off the screen with `show: false`, and `show_panel` in `src/platform/activation.rs` turns `canHide` off on it before GPUI shows it. FerrisPass orders no window in or out for this and never unhides itself.
 
-A click in the Dock or Command-Tab brings FerrisPass back with its main window, as for any hidden app. So do Command-O, Unlock, New and Settings in the panel, which activate the app. All AppKit calls in `activation.rs` run on the main thread through safe objc2-app-kit methods. The file forbids `unsafe`. If macOS has not made a new panel the key window after a second, the panel closes: it could not hear Escape or lose the keyboard, and hiding the app would not take it away. The wait pauses while the Touch ID dialog is up and starts again with its answer.
+A click in the Dock or Command-Tab brings FerrisPass back with its main window, as for any hidden app. So do Command-O, "Switch in main window", New and Settings in the panel, which activate the app. All AppKit calls in `activation.rs` run on the main thread through safe objc2-app-kit methods. The file forbids `unsafe`. If macOS has not made a new panel the key window after a second, the panel closes: it could not hear Escape or lose the keyboard, and hiding the app would not take it away. The wait pauses while the Touch ID dialog is up and starts again with its answer.
 
 ## Search and the rows
 
-Typing ranks the open vault the way the main window's search does, at most nine rows, one for each of Command-1 to Command-9. An empty search lists favorites, then recently used entries, then the rest by title. A new query selects the first row; Up, Down and Command-1 to Command-9 pick one. Each row is named after its entry: the kind and the title, the role in words ("Production system", never the letters on the chip), the client, the user and the vault. A row that stands for the same system as others (the same SID and client) has the count in the footer. The vault's name comes from its file and is cleaned of control characters and direction marks. The panel shows an entry without its notes and its protected custom fields.
+Typing ranks the open vault the way the main window's search does, at most nine rows, one for each of Command-1 to Command-9. An empty search lists favorites, then recently used entries, then the rest by title. A new query selects the first row; Up, Down and Command-1 to Command-9 pick one. While Return waits for a production system to be picked, the first Down picks that very row and the next one moves on. The search field is labelled "Search in" and the vault's name. Each row is named after its entry: the kind and the title, the role in words ("Production system", never the letters on the chip), the client, the user and the vault. A row that stands for the same system as others (the same SID and client) has the count in the footer. When their titles differ, as for two customers, the footer names the selected title as well: "Sign in to P01 100 Lindenau as N.WEISS". It compares only what the rows show. The vault's name comes from its file and is cleaned of control characters and direction marks. The panel shows an entry without its notes and its protected custom fields.
 
 An SAP client in `SAP_CLIENT` shorter than three digits reads as the launch writes it: 1 is 001, in the row, in the exact identifier "NHP 001", for the twins count and in the footer.
 
 ## What Return does
 
-Return runs the selected entry's main action: an SAP system signs in through SAP GUI, a web login opens its website (http and https only), a remote access entry copies its password. Signing in and opening a website close the panel; a copy keeps it open. From an empty search Return never acts on a production system the user has not picked with Down or Command-1 to Command-9; the footer says so in ochre instead. Return counts only for results that have been on screen for 300 ms and while no vault is still being unlocked, except for one exact match in a vault that was open before the search, which takes Return at once unless it is a production system. Command-O closes the panel and shows the entry in the main window.
+Return runs the selected entry's main action, which follows from what the entry has. An SAP system with a host, an instance and a password signs in through SAP GUI, and a web login with an http or https address opens its website. Any other entry copies its password, and one without a password is shown in FerrisPass. `registry::primary_command` decides this for Return, the footer and the menu. Signing in, opening a website and showing the entry close the panel; a copy keeps it open. From an empty search Return never acts on a production system the user has not picked with Down or Command-1 to Command-9; the footer says so in ochre instead. The rule comes before the main action, so an SAP system that would only copy its password waits too. Return counts only for results that have been on screen for 300 ms and while no vault is still being unlocked, except for one exact match in a vault that was open before the search, which takes Return at once unless it is a production system. Command-O closes the panel and shows the entry in the main window.
 
-When SAP GUI cannot be started for the entry, the panel stays open and says so in the error line; a password SAP GUI's launch file cannot carry, with `&`, `=` or a line break, gets a sentence of its own that does not name the character. The entry then does not count as used.
+When SAP GUI cannot be started for the entry, the panel stays open and says so in the error line; a password SAP GUI's launch file cannot carry, with `&`, `=` or a line break, gets a sentence of its own that says to copy it instead and does not name the character. The entry then does not count as used.
 
 ## Copies
 
-Command-C copies the password, Shift-Command-C the user name, Option-Command-C the one-time code, also from the search field with text marked in it. Every copy, from a key, the preview or the menu, goes through `ClipboardService::write_secret` with the clear time from the settings; the panel has no other way to the pasteboard, and the search field's own Copy and Cut write nothing. A copy keeps the panel open, the footer says what was copied, and a copied password or user name counts as using the entry. Every action acts on the entry the panel selected, by its id, never on the main window's selection.
+Command-C copies the password, Shift-Command-C the user name, Option-Command-C the one-time code and Shift-Command-L the address, also from the search field with text marked in it. Every copy, from a key, the preview or the menu, goes through `ClipboardService::write_secret` with the clear time from the settings; the panel has no other way to the pasteboard, and the search field's own Copy and Cut write nothing. A copy keeps the panel open, the footer says what was copied, and a copied password or user name counts as using the entry. Every action acts on the entry the panel selected, by its id, never on the main window's selection.
 
 ## The preview
 
@@ -48,11 +48,11 @@ Whether VoiceOver runs is read from macOS when the panel opens and each time it 
 
 ## No match, the error line and the menu
 
-A search without a match says "No match in" and the vault's name, with a New button and Command-N, which close the panel and start a new entry in the main window. Unlock, which opens the main window, shows while another vault is unlocked besides the open one.
+A search without a match says "No match in" and the vault's name, with a New button and Command-N, which close the panel and start a new entry in the main window. "Switch in main window", which opens the main window, shows while another vault is unlocked besides the open one.
 
-What failed, a website that did not open, a password that could not be copied or SAP GUI that did not start, stands in one carmine line above the search, an alert, until the next key. Its text is a fixed sentence and names no entry, user or host. The footer keeps the confirmations of copies.
+What failed, a website that did not open, a value that could not be copied or SAP GUI that did not start, stands in one carmine line above the search, an alert, until the next key. Its text is a fixed sentence and names no entry, user or host. For a copy it says which value it was about, the password, the user name, the one-time code or the address, and whether the entry has none or it could not be copied. The footer keeps the confirmations of copies. A failure takes an earlier confirmation away, and a confirmation an earlier failure.
 
-The menu button at the end of the footer opens a popover with the commands the command table offers in the panel and that apply now, each with its keys and its word from the table: the entry's main action, its copies, the address, Show in FerrisPass, Lock everything, Settings and Close. While Return waits for a production system, the main action is not in it; locked, only Settings and Close are. A click runs the command; the main action's row, like Return, does nothing until the results have settled and no unlock is under way. Escape closes the menu first, and the search field keeps the keyboard.
+The menu button at the end of the footer opens a popover with the commands the command table offers in the panel and that apply now, each with its keys and its word from the table: the entry's main action, its copies, the address, Show in FerrisPass, Lock everything, Settings and Close. Signing in and opening the website have no keys of their own and show Return's. Open address is left out where Open website already stands. The keys work without the menu too: Shift-Command-L, Option-Return, Command-L and Command-comma, the last one in the locked panel as well. Locking closes the panel, and when an unsaved entry holds the lock back, the main window comes forward with it. While Return waits for a production system, the main action is not in it; locked, only Settings and Close are. A click runs the command; the main action's row, like Return, does nothing until the results have settled and no unlock is under way. Escape closes the menu first, and the search field keeps the keyboard.
 
 ## Locked
 
@@ -67,7 +67,7 @@ While no vault is open, the panel is the locked panel. With Touch ID set up, wha
 - The preview sets no `sharingType`; whether that keeps a window out of screen recordings is still to be tried.
 - The panel's window is found among the windows `NSApplication` lists, by its class `GPUIPanel`, not through GPUI's window handle, which needs `unsafe` to read. The panel is the only `PopUp` window of the app. Check both when adding another one or changing GPUI versions.
 - What failed moved from the footer's second line to the error line above the search.
-- Unlock, in a search without a match, opens the main window, where other vaults are switched to; it unlocks nothing itself.
+- "Switch in main window", in a search without a match, opens the main window, where other vaults are switched to; it unlocks nothing itself.
 
 ## What the tests show
 
@@ -79,7 +79,7 @@ For the locked panel, a fake of secure input and an in-memory Touch ID store sho
 
 Source scans hold what a runtime test cannot reach: no `cx.activate`, and `show_main_window` only in `show_in_app`, which Command-O and the commands that need the main window use, no pasteboard call but `write_secret`, no log line, one alert and no other live region, no handler reading the key window, no `unhideWithoutActivation`, `orderOut` or `orderFront` anywhere and `setCanHide` only in `activation.rs`, no `.revealed(` and no `.masked(false)` in `view.rs`, the copy buttons' source as just described, besides their read at run time, and every menu row the command table's pair. `tests/architecture.rs` lists every call of `activity::touch`, `confirm` and `unlock_from_panel` with its function.
 
-The characterization tests and `src/i18n/tests.rs` are unchanged and pass.
+The characterization tests are unchanged and pass.
 
 ## What was checked on a Mac
 
@@ -91,7 +91,7 @@ The [contract](../../SECURITY.md#security-contract) was updated after the panel 
 
 | Rule | Tests |
 |---|---|
-| Keyboard and search field | `copies_go_through_the_clipboard_service_and_keep_the_panel_open`, `return_runs_the_main_action_of_the_kind`, `the_search_field_never_writes_its_text_to_the_pasteboard`, `arrow_keys_and_cmd_c_reach_the_panel_while_the_search_field_is_focused` |
+| Keyboard and search field | `the_keys_in_the_menu_work_in_the_panel`, `copies_go_through_the_clipboard_service_and_keep_the_panel_open`, `return_runs_the_main_action_of_the_kind`, `the_search_field_never_writes_its_text_to_the_pasteboard`, `arrow_keys_and_cmd_c_reach_the_panel_while_the_search_field_is_focused` |
 | Preview and footer menu | `preview_copies_go_through_the_service_and_keep_the_panel_open`, `the_preview_reads_the_entry_of_the_hit_not_the_main_selection`, `a_click_on_the_value_or_the_copy_button_runs_the_handler`, `the_more_menu_lists_the_panel_commands_enabled_for_the_selection`, `panel_more_lists_every_panel_command`, `menu_open_is_set_while_the_popover_shows` |
 | Single clipboard path and timer | `the_panel_never_touches_the_pasteboard`, `the_secret_field_never_touches_the_clipboard`, `a_copy_is_cleared_after_the_time_the_settings_give` |
 | Logs and result row IDs | `nothing_in_the_panel_logs_a_title`, `the_locked_panel_never_logs`, `the_panel_model_debug_names_no_entry`, `panel_ids_carry_no_title_user_or_host`, `a_row_is_named_after_the_pattern_and_never_by_the_letters_prd`, `an_accessibility_id_takes_literal_names_only` |
@@ -115,11 +115,12 @@ The log scans cover the panel and view model sources. They can miss direct write
 - VoiceOver is not part of this step. The tests keep secrets and codes out of the accessibility tree, which apps with accessibility access read too (the preview's copy buttons as well, see below), but nothing here is tuned for VoiceOver. With VoiceOver running, Control-Option-Command-P and Control-Option-Command-V very likely never reach FerrisPass, since Control-Option is the VoiceOver modifier; whoever needs both can set the VoiceOver modifier to Caps Lock in the VoiceOver settings.
 - `global-hotkey` keeps its event sender private, so the tests put events on a per-thread stand-in; the drain of the real channel is not exercised by a test.
 - The panel opens on the main display, not on the display with the pointer, and is 460 points high whatever it shows.
-- Vaults carry no kind yet, so every row shows the badge of the user's own vault; rows name no customer yet. A click on a row does not select it.
+- Vaults carry no kind yet, so every row shows the badge of the user's own vault. Rows name no customer other than in the title. A click on a row does not select it.
 - While the panel is open, the Auto-Type shortcut does nothing, and nothing says why.
-- A failed copy of the user name or the one-time code says nothing; a failed password copy does.
+- The footer names the title of one of two like systems only when it can name the user, that is when signing in uses the client and the user the row shows. Otherwise it says "Sign in" and the count.
 - A website fails in the panel only when its address is refused: GPUI's `open_url` reports nothing back. Every launch error but a refused password gives the same sentence.
-- The menu shows each command's keys from the command table. In the panel, Shift-Command-L, Option-Return, Command-L and Command-comma do nothing yet; a click runs those four.
+- The menu's row for a main action with keys of its own, such as Copy password, shows those keys and not Return's.
+- The rule for production systems holds for Return only. Command-C copies the password of a production system nobody picked, as before.
 - The ring gets the time left in whole seconds, so it moves once a second. The one-time code comes from the state as a plain `String`, which is not overwritten when dropped; the panel moves it into a `Zeroizing` string at once. The user name is shortened by characters, not by width.
 - The flags test sees what the panel hands the secret field and the ring, not what they keep; a fixed value at the call is caught by the same test's source part.
 - The preview's two copy buttons are read at run time as `preview` builds them, through a test-only way the design system opens to its buttons (`IconButton::into_base`). What happens to them after `preview`, on their way to the window, only the source scan holds: in `src/ui/windows` and `src/ui/vm`, where they are built, every function and `impl` block whose signature names the button, a name it is brought in under or a type there that holds it, and `render_open`, which hands the parts on unchanged. A macro, or a function, trait implementation or alias outside those two folders, that changes the buttons after `preview` gets past both.
