@@ -66,8 +66,8 @@ mod system {
         sel,
     };
     use objc2_app_kit::{
-        NSApplication, NSBitmapImageRep, NSEventMask, NSEventModifierFlags, NSEventType, NSImage,
-        NSMenu, NSMenuItem, NSSquareStatusItemLength, NSStatusBar, NSStatusItem,
+        NSApplication, NSBitmapImageRep, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType,
+        NSImage, NSMenu, NSMenuItem, NSSquareStatusItemLength, NSStatusBar, NSStatusItem,
     };
     use objc2_foundation::{NSData, NSPoint, NSSize, NSString};
     use std::cell::{OnceCell, RefCell};
@@ -102,7 +102,8 @@ mod system {
             #[unsafe(method(clicked:))]
             fn clicked(&self, _sender: Option<&AnyObject>) {
                 let Some(mtm) = MainThreadMarker::new() else { return };
-                let menu = NSApplication::sharedApplication(mtm).currentEvent().is_some_and(|event| {
+                let pressed = NSApplication::sharedApplication(mtm).currentEvent();
+                let menu = pressed.as_ref().is_some_and(|event| {
                     let control_click = event.r#type() == NSEventType::LeftMouseDown
                         && event.modifierFlags().contains(NSEventModifierFlags::Control);
                     event.r#type() == NSEventType::RightMouseDown || control_click
@@ -115,6 +116,7 @@ mod system {
                     if menu {
                         if installed.events.try_send(Event::MenuOpened(at)).is_ok() {
                             show_menu(installed);
+                            release_button(pressed.as_deref());
                             let _ = installed.events.try_send(Event::MenuClosed);
                         }
                     } else {
@@ -201,6 +203,41 @@ mod system {
             }
             Some(receiver)
         })
+    }
+
+    /// The button tracks the mouse until its release, and the menu has taken
+    /// that release. Without another one the button goes on waiting after
+    /// the menu has closed, and AppKit handles no activation or unhide until
+    /// the next click: the main window shows while macOS lists the app as
+    /// hidden. So the release is queued again, for this process only, and
+    /// first, so the button takes no other one from the queue. With
+    /// no tracking left it does nothing: the button acts on press.
+    fn release_button(pressed: Option<&NSEvent>) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let Some(pressed) = pressed else {
+            return;
+        };
+        let release = if pressed.r#type() == NSEventType::RightMouseDown {
+            NSEventType::RightMouseUp
+        } else {
+            NSEventType::LeftMouseUp
+        };
+        let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            release,
+            pressed.locationInWindow(),
+            pressed.modifierFlags(),
+            pressed.timestamp(),
+            pressed.windowNumber(),
+            None,
+            pressed.eventNumber(),
+            1,
+            0.0,
+        );
+        if let Some(event) = event {
+            NSApplication::sharedApplication(mtm).postEvent_atStart(&event, true);
+        }
     }
 
     fn show_menu(installed: &Installed) {
@@ -577,6 +614,9 @@ mod tests {
             "try_borrow_mut",
             "is_ok",
             "show_menu",
+            "release_button",
+            "as_ref",
+            "as_deref",
             "and_then",
             "downcast_ref::<NSMenuItem>",
             "u32::try_from",
@@ -605,6 +645,21 @@ mod tests {
         }
     }
 
+    /// Only a Mac shows that the button stops waiting. This keeps the
+    /// release matched to the press and in this process's own queue.
+    #[test]
+    fn the_button_gets_the_release_the_menu_took() {
+        let code = native();
+        let release = body(&code, "release_button");
+        assert!(release.contains(
+            "ifpressed.r#type()==NSEventType::RightMouseDown{NSEventType::RightMouseUp}else{NSEventType::LeftMouseUp}"
+        ));
+        assert!(release.contains("pressed.windowNumber()"));
+        assert!(release.contains(".postEvent_atStart(&event,true)"));
+        assert_eq!(code.matches("postEvent").count(), 1);
+        assert!(!code.contains("CGEvent"));
+    }
+
     #[test]
     fn the_menu_is_shown_only_from_the_click_target() {
         let code = native();
@@ -623,7 +678,7 @@ mod tests {
         assert!(click.contains("letat=SystemTime::now();ifmenu{ifinstalled.events.try_send(Event::MenuOpened(at)).is_ok(){show_menu(installed)"));
         assert!(
             click
-                .contains("show_menu(installed);let_=installed.events.try_send(Event::MenuClosed)")
+                .contains("show_menu(installed);release_button(pressed.as_deref());let_=installed.events.try_send(Event::MenuClosed)")
         );
         assert!(click.contains("try_send(Event::Click(at))"));
         let mut files = Vec::new();
