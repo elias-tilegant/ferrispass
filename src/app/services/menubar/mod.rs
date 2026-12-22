@@ -267,10 +267,6 @@ fn show_main(cx: &mut App) {
     #[cfg(test)]
     tests::SHOWS.set(tests::SHOWS.get() + 1);
     show_main_window(cx);
-    // App activation alone does not target a particular window.
-    if let Some(main) = actions::main_window(cx) {
-        let _ = main.update(cx, |_, window, _| window.activate_window());
-    }
 }
 
 #[cfg(test)]

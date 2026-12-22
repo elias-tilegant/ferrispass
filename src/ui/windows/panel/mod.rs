@@ -268,15 +268,25 @@ pub fn close(cx: &mut App) {
 /// the panel losing the keyboard. `PanelView::close` wipes what was typed
 /// while locked first.
 fn close_from(window: &mut Window, cx: &mut App) {
-    cx.global_mut::<PanelWindow>().closed_from_inside = Some(cx.background_executor().now());
-    close_for_main_window(window, cx);
+    if is_current(window, cx) {
+        let now = cx.background_executor().now();
+        cx.global_mut::<PanelWindow>().closed_from_inside = Some(now);
+    }
+    remove_from_inside(window, cx);
 }
 
-/// Closes the panel from inside its window for the main window, which the
-/// caller shows next.
-fn close_for_main_window(window: &mut Window, cx: &mut App) {
-    forget_window(cx);
+/// Removes the panel's window from inside its update. A window that a newer
+/// panel has replaced meanwhile leaves the newer one alone.
+fn remove_from_inside(window: &mut Window, cx: &mut App) {
+    if is_current(window, cx) {
+        forget_window(cx);
+    }
     window.remove_window();
+}
+
+fn is_current(window: &Window, cx: &App) -> bool {
+    cx.try_global::<PanelWindow>()
+        .is_some_and(|panel| panel.handle == Some(window.window_handle()))
 }
 
 /// Takes the open window's handle and notes when the panel closed, so its

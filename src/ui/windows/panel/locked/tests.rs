@@ -1781,9 +1781,13 @@ fn menu_click_after_lock_waits_for_confirmation_with_main_in_front(cx: &mut Test
     activate(cx, main);
     tick(cx);
     assert_eq!(app.retrieves(), 1, "returning focus after dismissal");
-    choose_locked_menu_row(cx, 0);
+    crate::platform::status_item::fake::right_click();
+    tick(cx);
+    crate::platform::status_item::fake::choose(0);
+    cx.run_until_parked();
     let handle = cx.update(|cx| panel::for_test(cx).0).unwrap();
     activate(cx, handle);
+    tick(cx);
     assert_eq!(app.retrieves(), 1);
     click_unlock(cx, handle);
     assert_eq!(app.retrieves(), 2, "one request for one button press");

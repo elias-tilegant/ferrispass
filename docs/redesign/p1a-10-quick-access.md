@@ -22,7 +22,7 @@ It closes on Escape (the first Escape clears a search that holds text), on Comma
 
 A hidden FerrisPass, hidden from the Dock or with Command-W, stays hidden while the panel is open and after it closes. By default macOS unhides an app when one of its windows is shown, and the main window would come back behind the panel. A window whose `canHide` is off is exempt. So GPUI makes the panel off the screen with `show: false`, and `show_panel` in `src/platform/activation.rs` turns `canHide` off on it before GPUI shows it. FerrisPass orders no window in or out for this and never unhides itself.
 
-A click in the Dock or Command-Tab brings FerrisPass back with its main window, as for any hidden app. So do Command-O, Unlock, New and Settings in the panel, which activate the app. All AppKit calls in `activation.rs` run on the main thread through safe objc2-app-kit methods. The file forbids `unsafe`.
+A click in the Dock or Command-Tab brings FerrisPass back with its main window, as for any hidden app. So do Command-O, Unlock, New and Settings in the panel, which activate the app. All AppKit calls in `activation.rs` run on the main thread through safe objc2-app-kit methods. The file forbids `unsafe`. If macOS has not made a new panel the key window after a second, the panel closes: it could not hear Escape or lose the keyboard, and hiding the app would not take it away.
 
 ## Search and the rows
 
@@ -106,7 +106,7 @@ The log scans cover the panel and view model sources. They can miss direct write
 
 - The test platform knows no window kinds, never activates an app, cannot hide one and makes a window key only when a test asks it to. That the panel is a non-activating panel over another app, that the app behind keeps the front and gets the keyboard back, that macOS takes both shortcuts on one manager, and that the main window stays off the screen over a hidden app need a run on a Mac.
 - Earlier versions unhid the app, ordered the main window out and hid the app again after the panel closed. On a Mac the window came back behind the panel or flashed when the panel closed, and each fix left another order of events open. That code is gone.
-- An isolated run on macOS 27.2 with empty GPUI windows and `show_panel` itself passed all 18 checks: over the hidden app the panel was visible and key while the app stayed hidden and the main window off the screen, three times in a row and when closed and reopened at once; the main window came back on request; and a visible or minimized main window was left alone. It did not cover the menu bar item, full-screen Spaces, Stage Manager or VoiceOver.
+- An isolated run on macOS 27.2 with empty GPUI windows and `show_panel` itself passed all 18 checks: over the hidden app the panel was visible and key while the app stayed hidden and the main window off the screen, three times in a row and when closed and reopened at once; the main window came back on request; and a visible or minimized main window was left alone. Hiding the app while the panel was open left the panel on the screen but took the keyboard from it, which closes it in the app; the run with empty windows could not show that. It did not cover the menu bar item, full-screen Spaces, Stage Manager or VoiceOver.
 - Repeat on a Mac with the app: the main window stays out of sight while the panel opens and closes, and a Dock click, Command-Tab and Command-O each bring it back. Try it over a full-screen app too.
 - `activation.rs` uses objc2-app-kit's `NSApplication` and `NSWindow`, whose features GPUI and the GPUI Kit turn on for their own use of the crate; `Cargo.toml` lists only the features FerrisPass used before.
 - VoiceOver is not part of this step. The tests keep secrets and codes out of the accessibility tree, which apps with accessibility access read too (the preview's copy buttons as well, see below), but nothing here is tuned for VoiceOver. With VoiceOver running, Control-Option-Command-P and Control-Option-Command-V very likely never reach FerrisPass, since Control-Option is the VoiceOver modifier; whoever needs both can set the VoiceOver modifier to Caps Lock in the VoiceOver settings.
@@ -241,5 +241,8 @@ Each rule was checked by taking it out on a clean tree and running the tests nam
 | 112 | `the_panel_opens_as_a_popup_that_takes_focus`, `every_panel_is_shown_once_and_closing_it_leaves_the_main_window_alone` | GPUI shows the window as it makes it |
 | 113 | `every_panel_is_shown_once_and_closing_it_leaves_the_main_window_alone` | `open` never calls `show_panel` |
 | 114 | `macos_exempts_the_panel_from_hiding_before_it_shows_it` | the native code shows the window first and turns `canHide` off after |
+| 115 | `a_panel_that_never_gets_the_keyboard_closes` | the panel waits for the keyboard without an end |
+| 116 | `a_late_close_of_an_old_panel_leaves_the_new_one_open` | closing from inside forgets whichever panel is open |
+| 117 | `the_main_window_comes_forward_when_the_panel_closes_for_it` | `show_main_window` activates only the app |
 
 The agents spent about 18 hours on this, including review and fixes.

@@ -84,6 +84,10 @@ const PREVIEW_LABEL_WIDTH: f32 = 64.0;
 /// How often the one-time code ring is drawn again while it shows.
 const OTP_TICK: Duration = Duration::from_millis(1000 / motion::TIMER_OTP_HZ as u64);
 
+/// How long macOS may take to make a new panel the key window. It took at
+/// most 50 ms when measured.
+pub(super) const KEY_WAIT: Duration = Duration::from_secs(1);
+
 /// The keys of the New button, bound to `PanelNewEntry` in the panel.
 const NEW_ENTRY_KEYS: &str = "cmd-n";
 
@@ -112,6 +116,8 @@ pub struct PanelView {
     /// Draws the one-time code ring again, while one shows.
     _otp_tick: Option<Task<()>>,
     /// The locked panel's clock, while it is locked.
+    /// Waits for the panel to become key the first time.
+    _key_check: Option<Task<()>>,
     _tick: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -172,6 +178,7 @@ impl PanelView {
             cx.observe_window_activation(window, |view, window, cx| {
                 let active = window.is_window_active();
                 if active {
+                    view._key_check = None;
                     view.assistive = voiceover_running();
                 }
                 view.on_activation(active, window, cx);
@@ -202,6 +209,7 @@ impl PanelView {
             _copy_flash: None,
             _otp_tick: None,
             _tick: None,
+            _key_check: Some(Self::close_unless_key(window, cx)),
             _subscriptions: subscriptions,
         };
         if view.is_locked(cx) {
@@ -211,6 +219,21 @@ impl PanelView {
         view.keep_focus(window, cx);
         view.sync_otp_tick(cx);
         view
+    }
+
+    /// Losing the keyboard closes the panel, but a panel that never got it
+    /// has nothing to lose: it would stay in front with the vault's entries,
+    /// deaf to Escape, and no longer goes away when the app is hidden. So it
+    /// closes when macOS has not made it key by then.
+    fn close_unless_key(window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn_in(window, async move |view, cx| {
+            cx.background_executor().timer(KEY_WAIT).await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                if !window.is_window_active() {
+                    view.close(window, cx);
+                }
+            });
+        })
     }
 
     /// Draws the panel again ten times a second while the preview shows a
@@ -564,7 +587,7 @@ impl PanelView {
             .then(|| self.vm.read(cx).selected().map(|hit| hit.entry_id.clone()))
             .flatten();
         self.locked.wipe();
-        super::close_for_main_window(window, cx);
+        super::remove_from_inside(window, cx);
         if let Some(entry_id) = entry_id {
             self.state.update(cx, |state, cx| {
                 let listed = state

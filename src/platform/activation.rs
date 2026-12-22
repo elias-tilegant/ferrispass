@@ -70,30 +70,30 @@ mod system {
 #[cfg(test)]
 use fake as system;
 
-/// The stand-in for AppKit in the test build. It counts, per thread, and
-/// does not make the window key: a test does that itself, so it can look at
+/// The stand-in for AppKit in the test build. It notes the windows it was
+/// to show, per thread, and does not make the window key: a test does that itself, so it can look at
 /// the panel before macOS has given it the keyboard.
 #[cfg(test)]
 pub(crate) mod fake {
-    use std::cell::Cell;
+    use std::cell::RefCell;
 
-    use gpui::Window;
+    use gpui::{AnyWindowHandle, Window};
 
     thread_local! {
-        static SHOWN: Cell<usize> = const { Cell::new(0) };
+        static SHOWN: RefCell<Vec<AnyWindowHandle>> = const { RefCell::new(Vec::new()) };
     }
 
     pub(crate) fn reset() {
-        SHOWN.set(0);
+        SHOWN.take();
     }
 
-    /// How often a panel was shown.
-    pub(crate) fn shown() -> usize {
-        SHOWN.get()
+    /// The windows shown so far, in order.
+    pub(crate) fn shown() -> Vec<AnyWindowHandle> {
+        SHOWN.with_borrow(Clone::clone)
     }
 
-    pub(super) fn show_panel(_: &mut Window) {
-        SHOWN.set(SHOWN.get() + 1);
+    pub(super) fn show_panel(window: &mut Window) {
+        SHOWN.with_borrow_mut(|shown| shown.push(window.window_handle()));
     }
 }
 

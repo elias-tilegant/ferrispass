@@ -260,9 +260,9 @@ fn every_panel_is_shown_once_and_closing_it_leaves_the_main_window_alone(cx: &mu
     for close in ["escape", "cmd-w", "shortcut", "click elsewhere", "lock"] {
         shown::reset();
         let panel = app.open_panel(cx);
-        assert_eq!(shown::shown(), 1, "{close}: shown on opening");
+        assert_eq!(shown::shown(), [panel], "{close}: shown on opening");
         close_panel(&app, cx, panel, close);
-        assert_eq!(shown::shown(), 1, "{close}: not shown again");
+        assert_eq!(shown::shown(), [panel], "{close}: nothing shown again");
         assert_eq!(
             cx.update(|cx| cx.windows()),
             [app.main],
@@ -277,13 +277,65 @@ fn the_main_window_comes_forward_when_the_panel_closes_for_it(cx: &mut TestAppCo
     let app = open_app(cx, &sample());
     let panel = app.open_panel(cx);
     type_into(cx, panel, "webmail");
+    let active = |cx: &mut TestAppContext| {
+        app.main
+            .update(cx, |_, window, _| window.is_window_active())
+            .unwrap()
+    };
+    assert!(!active(cx));
     keys(cx, panel, "cmd-o");
+    cx.run_until_parked();
     assert!(!panel_is_open(cx));
     assert_eq!(cx.update(|cx| cx.windows()), [app.main]);
+    assert!(active(cx), "the main window itself, not only the app");
+}
+
+/// A panel macOS never made key gets no Escape and no loss of the keyboard,
+/// so it closes by itself. One that became key stays.
+#[gpui::test]
+fn a_panel_that_never_gets_the_keyboard_closes(cx: &mut TestAppContext) {
+    let app = open_app(cx, &sample());
+    app.open_panel(cx);
+    cx.executor().advance_clock(view::KEY_WAIT / 2);
+    cx.run_until_parked();
+    assert!(panel_is_open(cx));
+    cx.executor().advance_clock(view::KEY_WAIT);
+    cx.run_until_parked();
+    assert!(!panel_is_open(cx));
+
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    cx.executor().advance_clock(view::KEY_WAIT * 2);
+    cx.run_until_parked();
+    assert!(panel_is_open(cx));
+}
+
+/// Word that an old panel lost the keyboard can come after the next panel
+/// opened. It must not make the app forget the new one, which a lock then
+/// could not close.
+#[gpui::test]
+fn a_late_close_of_an_old_panel_leaves_the_new_one_open(cx: &mut TestAppContext) {
+    let app = open_app(cx, &sample());
+    let old = app.open_panel(cx);
+    let new = old
+        .update(cx, |_, window, cx| {
+            forget_window(cx);
+            open(cx);
+            close_from(window, cx);
+            cx.global::<PanelWindow>().handle
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(new.is_some() && new != Some(old));
+    assert_eq!(cx.update(|cx| cx.global::<PanelWindow>().handle), new);
+    assert!(!cx.update(|cx| closed_itself_just_now(cx)));
+    cx.update(close);
+    assert!(!panel_is_open(cx));
 }
 
 /// Nothing in the app unhides itself, orders a window in or out, or makes
-/// one transparent, and `canHide` changes only in `platform::activation`.
+/// one transparent. `canHide` changes only in `platform::activation`, which
+/// relies on the panel being the one `PopUp` window.
 /// Before the panel was exempt from hiding, it took all of these to keep
 /// the main window off the screen. Only Cmd+W hides the app.
 #[test]
@@ -297,8 +349,12 @@ fn no_code_orders_windows_or_unhides_the_app() {
         let code = probe::code_only(&std::fs::read_to_string(file).expect("read source"));
         for call in [
             "unhideWithoutActivation",
+            ".unhide(",
             "orderOut",
             "orderFront",
+            "OrderFront",
+            "orderBack",
+            "orderWindow",
             "isHidden",
             "setAlphaValue",
         ] {
@@ -309,12 +365,19 @@ fn no_code_orders_windows_or_unhides_the_app() {
         if code.contains("setCanHide(") && !file.ends_with("src/platform/activation.rs") {
             found.push(format!("{}: setCanHide", file.display()));
         }
+        let panels = code.matches("WindowKind::PopUp").count();
+        let expected = usize::from(file.ends_with("src/ui/windows/panel/mod.rs"));
+        if panels != expected {
+            found.push(format!("{}: {panels} PopUp windows", file.display()));
+        }
         if code.contains("cx.hide(") {
             hides.push(file.strip_prefix(root).expect("in the repo").to_path_buf());
         }
     }
     assert!(found.is_empty(), "{found:#?}");
     assert_eq!(hides, [Path::new("src/app/actions.rs")]);
+    let activation = std::fs::read_to_string(root.join("src/platform/activation.rs")).unwrap();
+    assert!(probe::code_only(&activation).contains("#![forbid(unsafe_code)]"));
 }
 
 // --------------------------------------------------------- the preview --
@@ -647,6 +710,7 @@ fn the_preview_reads_the_entry_of_the_hit_not_the_main_selection(cx: &mut TestAp
 fn preview_copies_go_through_the_service_and_keep_the_panel_open(cx: &mut TestAppContext) {
     let app = open_app(cx, &[sales()]);
     let panel = app.open_panel(cx);
+    activate(cx, panel);
     type_into(cx, panel, "sales");
     let vm = app.vm(cx);
     let note = |cx: &mut TestAppContext| vm.read_with(cx, |vm, _| vm.footer().note);
@@ -704,6 +768,7 @@ fn the_ring_ticks_only_while_a_code_is_shown(cx: &mut TestAppContext) {
         OTP_TICKS.get()
     };
     let panel = app.open_panel(cx);
+    activate(cx, panel);
     assert_eq!(ticks_in_a_second(cx), 0, "no preview from an empty search");
     type_into(cx, panel, "sales");
     let ticks = ticks_in_a_second(cx);
