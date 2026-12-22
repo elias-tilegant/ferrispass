@@ -25,11 +25,15 @@
 //!   client, the user and the vault. The letters of a role, such as PRD,
 //!   stand on the row's chip and never in its name.
 //! - The panel shows an entry without its notes and its protected custom
-//!   fields ([`shown_fields`]): neither reaches a row or the footer. Two
+//!   fields ([`shown_fields`]): neither reaches a row or the footer. Three
 //!   answers also read the whole entry, each a yes or no: whether it is a
 //!   production system, which it is when the fields the row shows say so
-//!   or the whole entry does, and whether signing in uses the client and
-//!   the user the row shows. The footer names them only then.
+//!   or the whole entry does, whether SAP GUI has a host and an instance to
+//!   sign in to, and whether signing in uses the client and the user the
+//!   row shows. The footer names them only then.
+//! - What Return does follows from what the entry has, in one place
+//!   (`registry::primary_command`): the footer, the menu and Return never
+//!   disagree, and none promises an action that has to fail.
 //! - The vault's name comes from its file and is shown through
 //!   [`display_untrusted`], as the locked panel shows a file name.
 //! - Return counts only once the results have been drawn for 300 ms and no
@@ -60,7 +64,10 @@ use crate::app::registry::{
 use crate::app::unlock::locked_panel::{ReturnGate, exact_hit_takes_return_at_once};
 use crate::app::{AppState, VaultStatus};
 use crate::domain::VaultEntry;
-use crate::launch::sap::{KEY_CLIENT, KEY_USER, normalize_client};
+use crate::launch::{
+    self,
+    sap::{KEY_CLIENT, KEY_USER, normalize_client},
+};
 use crate::ui::ds::components::{
     ChipTone, FooterTone, ListSelection, ResultsDrawn, RowParts, VaultBadge, move_selection,
     select_by_number,
@@ -96,6 +103,8 @@ pub struct Hit {
     pub has_username: bool,
     pub has_password: bool,
     pub has_otp: bool,
+    /// SAP GUI has the host and the instance it needs to sign in.
+    sap_connection: bool,
     /// How many listed rows stand for the same system as this one, this one
     /// included: 1 for a row without a twin.
     pub twins: usize,
@@ -108,7 +117,7 @@ pub struct Hit {
 
 impl Hit {
     /// The row for `entry`, read from [`shown_fields`]: its notes and its
-    /// protected custom fields reach neither the row nor the footer. Two
+    /// protected custom fields reach neither the row nor the footer. Three
     /// answers also read the whole entry, protected fields included, each a
     /// yes or no that keeps no value of such a field:
     ///
@@ -122,6 +131,9 @@ impl Hit {
     ///   protected `SAP_ROLE` of QAS leaves NHP 100, whose SID says
     ///   production, a production system, so an empty search does not sign
     ///   in to it.
+    /// - Whether the entry has the host and the instance SAP GUI needs. The
+    ///   launch reads protected fields too, so an entry that protects them
+    ///   still signs in.
     /// - Whether signing in puts exactly the client and the user the row
     ///   shows into SAP GUI's launch file, which reads protected fields too
     ///   ([`signs_in_as`]). The footer names them only then, so it never
@@ -164,6 +176,7 @@ impl Hit {
             has_username: !shown.username.trim().is_empty(),
             has_password: shown.has_password,
             has_otp: shown.has_otp,
+            sap_connection: launch::primary_launcher_for(entry).is_some(),
             twins,
             exact,
             login_as_shown,
@@ -180,6 +193,26 @@ impl Hit {
             EntryKind::Remote(_) => SelectedKind::Remote,
             EntryKind::Web(_) => SelectedKind::Web,
         }
+    }
+
+    /// The entry as the command table's rules read it, `explicit` when the
+    /// user picked its row.
+    fn selection(&self, explicit: bool) -> Selection {
+        Selection {
+            kind: self.selected_kind(),
+            explicit,
+            url: self.url,
+            has_password: self.has_password,
+            sap_connection: self.sap_connection,
+            has_otp: self.has_otp,
+            has_username: self.has_username,
+        }
+    }
+
+    /// What Return does for the entry, once it may. The footer, the menu and
+    /// Return all ask here.
+    fn main_action(&self) -> CommandId {
+        registry::primary_command(&self.selection(true))
     }
 
     /// The kind the registry's rule for production systems is asked about.
@@ -317,7 +350,7 @@ pub fn row_parts(entry: &VaultEntry, kind: &EntryKind, vault: &SharedString) -> 
 /// What the panel shows of an entry: everything but its notes and its
 /// protected custom fields. A protected `SAP_USER` or `SAP_SID` therefore
 /// counts as not set, as it does for the search, and never reaches a row's
-/// name or the footer. `Hit::new` reads the whole entry for two answers
+/// name or the footer. `Hit::new` reads the whole entry for three answers
 /// only, each a yes or no.
 ///
 /// Built field by field, so neither is copied, and so a field added to
@@ -397,7 +430,7 @@ impl FooterNote {
 pub enum PanelError {
     /// The password could not be copied, or the entry has none.
     CopyFailed,
-    /// The website did not open: its address is not http or https.
+    /// The website did not open: the entry has no http or https address.
     WebsiteFailed,
     /// SAP GUI did not start for the entry.
     SignInFailed,
@@ -768,8 +801,8 @@ impl PanelVm {
     /// the panel offers and that are available for the selected row, in the
     /// table's order. Return's row names the entry's main action, as the
     /// footer does; while Return waits for a production system to be picked,
-    /// that row is left out. A remote access entry's main action, copying
-    /// its password, is listed once.
+    /// that row is left out. A main action with a row of its own, copying
+    /// the password or showing the entry, is listed once.
     pub fn menu(&self) -> Vec<CommandId> {
         let ctx = self.command_ctx();
         let mut rows = Vec::new();
@@ -779,7 +812,7 @@ impl PanelVm {
             }
             let id = if spec.id == CommandId::ENTRY_PRIMARY {
                 match self.selected() {
-                    Some(hit) => registry::primary_command(&hit.selected_kind()),
+                    Some(hit) => hit.main_action(),
                     None => continue,
                 }
             } else {
@@ -809,10 +842,7 @@ impl PanelVm {
             query_empty: self.query.trim().is_empty(),
             selection: self.selected().map(|hit| Selection {
                 kind: hit.kind_for_the_production_rule(),
-                explicit: self.explicit,
-                url: hit.url,
-                has_otp: hit.has_otp,
-                has_username: hit.has_username,
+                ..hit.selection(self.explicit)
             }),
         }
     }
@@ -866,8 +896,7 @@ impl PanelVm {
                 note,
             };
         };
-        let kind = hit.selected_kind();
-        let main_action = registry::primary_command(&kind);
+        let main_action = hit.main_action();
         let (primary, main, tone) = match self.returns() {
             Enablement::Enabled => (
                 Some(main_action),
@@ -889,14 +918,14 @@ impl PanelVm {
             tone
         };
         let mut more = Vec::new();
-        if main_action == CommandId::ENTRY_COPY_PASSWORD {
-            if hit.has_username {
-                more.push(CommandId::ENTRY_COPY_USERNAME);
-            }
-        } else {
+        if hit.has_password && main_action != CommandId::ENTRY_COPY_PASSWORD {
             more.push(CommandId::ENTRY_COPY_PASSWORD);
+        } else if hit.has_username {
+            more.push(CommandId::ENTRY_COPY_USERNAME);
         }
-        more.push(CommandId::ENTRY_SHOW_IN_APP);
+        if main_action != CommandId::ENTRY_SHOW_IN_APP {
+            more.push(CommandId::ENTRY_SHOW_IN_APP);
+        }
         FooterModel {
             primary,
             main,
@@ -911,8 +940,8 @@ impl PanelVm {
 /// client and the user, when the entry has all three and signing in uses
 /// exactly that client and user.
 fn main_words(hit: &Hit) -> SharedString {
-    match &hit.kind {
-        EntryKind::Sap(sap) => {
+    match (hit.main_action(), &hit.kind) {
+        (CommandId::ENTRY_SAP_LOGIN, EntryKind::Sap(sap)) => {
             let sid = sap.sid.as_ref().map(|sid| sid.as_str().to_string());
             let login = shown_login(sap).filter(|_| hit.login_as_shown);
             match (sid, login) {
@@ -924,11 +953,12 @@ fn main_words(hit: &Hit) -> SharedString {
                         user = user
                     )
                 }
-                _ => registry::primary_label(&hit.selected_kind()),
+                _ => registry::primary_label(&hit.selection(true)),
             }
         }
-        EntryKind::Web(_) => tr!("quick.footer.open_website"),
-        EntryKind::Remote(_) => tr!("quick.footer.copy_password"),
+        (CommandId::ENTRY_OPEN_WEBSITE, _) => tr!("quick.footer.open_website"),
+        (CommandId::ENTRY_COPY_PASSWORD, _) => tr!("quick.footer.copy_password"),
+        _ => registry::primary_label(&hit.selection(true)),
     }
 }
 

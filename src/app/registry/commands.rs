@@ -2,8 +2,8 @@
 //! label in `locales/action.yml`; the tests check that the three agree.
 
 use super::{
-    CommandCtx, CommandId, CommandSpec, Enablement, SelectedKind, Selection, Surface, TargetKind,
-    UrlKind,
+    CommandCtx, CommandId, CommandSpec, Enablement, Selection, Surface, TargetKind, UrlKind,
+    primary_command,
 };
 use crate::tr;
 
@@ -27,7 +27,7 @@ impl CommandId {
 
 pub(super) static COMMANDS: &[CommandSpec] = &[
     // Return runs the main action of the selected entry, which depends on
-    // its kind. Its own word is for lists of shortcuts; with an entry in
+    // what the entry is and has. Its own word is for lists of shortcuts; with an entry in
     // view, primary_label gives the main action's word instead.
     CommandSpec {
         id: CommandId::ENTRY_PRIMARY,
@@ -41,7 +41,8 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
     },
     // The main actions of SAP systems and web logins. They have no keys and
     // no surface of their own: Return reaches them through entry.primary.
-    // A remote access entry's main action is copying its password.
+    // Every other entry's main action is Copy password or Show in
+    // FerrisPass, which have rows of their own.
     CommandSpec {
         id: CommandId::ENTRY_SAP_LOGIN,
         label_key: "action.sap_login.label",
@@ -69,7 +70,7 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         keys: &["cmd-c"],
         surfaces: &[Surface::Panel],
         target: TargetKind::Entry,
-        enabled: any_entry,
+        enabled: with_password,
         touches_secret: true,
     },
     CommandSpec {
@@ -226,15 +227,25 @@ fn shown_if(applies: bool) -> Enablement {
 }
 
 fn sap_system(ctx: &CommandCtx) -> Enablement {
-    shown_if(entry(ctx).is_some_and(|selection| matches!(selection.kind, SelectedKind::Sap { .. })))
+    main_action_is(CommandId::ENTRY_SAP_LOGIN, ctx)
 }
 
 fn web_login(ctx: &CommandCtx) -> Enablement {
-    shown_if(entry(ctx).is_some_and(|selection| selection.kind == SelectedKind::Web))
+    main_action_is(CommandId::ENTRY_OPEN_WEBSITE, ctx)
+}
+
+/// Signing in and opening the website are there only as an entry's main
+/// action, so one rule says when they can work.
+fn main_action_is(command: CommandId, ctx: &CommandCtx) -> Enablement {
+    shown_if(entry(ctx).is_some_and(|selection| primary_command(selection) == command))
 }
 
 fn any_entry(ctx: &CommandCtx) -> Enablement {
     shown_if(entry(ctx).is_some())
+}
+
+fn with_password(ctx: &CommandCtx) -> Enablement {
+    shown_if(entry(ctx).is_some_and(|selection| selection.has_password))
 }
 
 fn with_username(ctx: &CommandCtx) -> Enablement {

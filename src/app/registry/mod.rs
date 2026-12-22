@@ -7,8 +7,8 @@
 //! command, `action.<verb>.label` in `locales/action.yml`, so a command
 //! never goes by two names.
 //!
-//! Return runs the main action of the selected entry, which depends on its
-//! kind ([`primary_command`]), and takes that action's word
+//! Return runs the main action of the selected entry, which depends on what
+//! the entry is and has ([`primary_command`]), and takes that action's word
 //! ([`primary_label`]). From an empty search it never acts on a
 //! production system the user has not picked; that rule is the availability
 //! of `entry.primary` and is written down nowhere else.
@@ -117,6 +117,9 @@ pub struct Selection {
     /// is the only match, is not picked.
     pub explicit: bool,
     pub url: UrlKind,
+    pub has_password: bool,
+    /// The entry has the host and the instance SAP GUI needs to connect.
+    pub sap_connection: bool,
     pub has_otp: bool,
     pub has_username: bool,
 }
@@ -185,25 +188,30 @@ pub fn command(id: CommandId) -> Option<&'static CommandSpec> {
     commands().iter().find(|spec| spec.id == id)
 }
 
-/// The command Return runs on an entry of this kind: signing in to an SAP
-/// system, opening a web login's website, copying a remote access entry's
-/// password. Whether Return may run it right now is `entry.primary`'s
-/// availability, which holds the rule for production systems.
-pub fn primary_command(kind: &SelectedKind) -> CommandId {
-    match kind {
-        SelectedKind::Sap { .. } => CommandId::ENTRY_SAP_LOGIN,
-        SelectedKind::Remote => CommandId::ENTRY_COPY_PASSWORD,
-        SelectedKind::Web => CommandId::ENTRY_OPEN_WEBSITE,
+/// The command Return runs on this entry: signing in to an SAP system, or
+/// opening a web login's website. An entry that lacks what that takes, and
+/// any other entry, copies its password; one without a password is shown in
+/// FerrisPass. So Return never promises what cannot work. Whether Return may
+/// run it right now is `entry.primary`'s availability, which holds the rule
+/// for production systems, whichever command this is.
+pub fn primary_command(selection: &Selection) -> CommandId {
+    match selection.kind {
+        SelectedKind::Sap { .. } if selection.sap_connection && selection.has_password => {
+            CommandId::ENTRY_SAP_LOGIN
+        }
+        SelectedKind::Web if selection.url == UrlKind::Web => CommandId::ENTRY_OPEN_WEBSITE,
+        _ if selection.has_password => CommandId::ENTRY_COPY_PASSWORD,
+        _ => CommandId::ENTRY_SHOW_IN_APP,
     }
 }
 
-/// Return's word for an entry of this kind: the word of its main action,
-/// Sign in, Open website or Copy password. Wherever an entry is in view,
+/// Return's word for this entry: the word of its main action, Sign in, Open
+/// website, Copy password or Show in FerrisPass. Wherever an entry is in view,
 /// Return goes by this word. `entry.primary`'s own word is for lists of
 /// shortcuts, where there is no entry to name an action for.
-pub fn primary_label(kind: &SelectedKind) -> SharedString {
+pub fn primary_label(selection: &Selection) -> SharedString {
     // Every main action is a row in the table; the tests make sure of it.
-    command(primary_command(kind))
+    command(primary_command(selection))
         .map_or_else(|| tr!("action.primary.label"), |spec| (spec.label)())
 }
 

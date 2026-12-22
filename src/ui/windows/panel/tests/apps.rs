@@ -826,7 +826,7 @@ fn a_failed_website_shows_a_carmine_line_without_the_title(cx: &mut TestAppConte
     );
     let panel = app.open_panel(cx);
     type_into(cx, panel, "nordhafen portal");
-    keys(cx, panel, "enter");
+    open_address(cx, panel);
     assert_eq!(cx.opened_url(), None);
     assert!(panel_is_open(cx));
     let error = error_of(&app, cx).expect("the line says what failed");
@@ -859,7 +859,7 @@ fn the_carmine_line_clears_on_the_next_key(cx: &mut TestAppContext) {
             keys(cx, panel, "escape");
         }
         type_into(cx, panel, "script portal");
-        keys(cx, panel, "enter");
+        open_address(cx, panel);
         assert!(error_of(&app, cx).is_some(), "the line shows");
         assert!(drawn(cx, panel, "fp-panel-error"));
         keys(cx, panel, next);
@@ -870,9 +870,9 @@ fn the_carmine_line_clears_on_the_next_key(cx: &mut TestAppContext) {
 
 /// SAP GUI cannot take a password with `&`: Return does not start it, the
 /// line above the search says so without the character, the title or the
-/// password, the panel stays open and the entry does not count as used. An
-/// entry without a password does not start either, and the line says SAP
-/// GUI did not start.
+/// password, the panel stays open and the entry does not count as used. A
+/// user name with `&` keeps SAP GUI from starting as well, and the line says
+/// just that.
 #[gpui::test]
 fn a_refused_sign_in_shows_a_carmine_line_and_keeps_the_panel_open(cx: &mut TestAppContext) {
     const REFUSED: &str = "sp&pw-7Qx";
@@ -886,7 +886,8 @@ fn a_refused_sign_in_shows_a_carmine_line_and_keeps_the_panel_open(cx: &mut Test
                 .field("SAP_INSTANCE", "00")
                 .field("SAP_CLIENT", "100"),
             entry("NHS 200")
-                .user("N.WEISS")
+                .user("N&WEISS")
+                .password("sp-nhs")
                 .field("SAP_HOST", "nhs.example")
                 .field("SAP_INSTANCE", "00")
                 .field("SAP_CLIENT", "200"),
@@ -920,7 +921,7 @@ fn a_refused_sign_in_shows_a_carmine_line_and_keeps_the_panel_open(cx: &mut Test
             .into_iter()
             .flatten()
         {
-            for word in [REFUSED, "&", "NHQ", "NHS", "N.WEISS", "nhq.example"] {
+            for word in [REFUSED, "&", "NHQ", "NHS", "WEISS", "nhq.example"] {
                 assert!(!text.contains(word), "{query}: {word} in {text}");
             }
         }

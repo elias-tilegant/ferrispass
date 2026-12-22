@@ -10,7 +10,7 @@ quick:
       en: Search...
       de: Suchen ...
   footer:
-    # The main action for the selected entry, always with the user name.
+    # The main action for the selected entry. Signing in names the user.
     sap_login:
       en: Sign in to %{sid}, client %{client} as %{user}
       de: In %{sid}, Mandant %{client} als %{user} anmelden
@@ -102,8 +102,8 @@ quick:
   # Errors from the background stand as one carmine line at the top.
   error:
     website_failed:
-      en: The website didn't open.
-      de: Die Website ließ sich nicht öffnen.
+      en: This entry has no web address that can be opened.
+      de: Dieser Eintrag hat keine Webadresse, die sich öffnen lässt.
     copy_failed:
       en: The password couldn't be copied.
       de: Das Passwort ließ sich nicht kopieren.

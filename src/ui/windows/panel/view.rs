@@ -405,7 +405,7 @@ impl PanelView {
     /// Return: the main action of the selected entry, when Return may run
     /// one, and in the locked panel Touch ID. A copy keeps the panel open;
     /// signing in and opening a website hand over to another app and close
-    /// it.
+    /// it, and showing the entry hands over to the main window.
     fn on_primary(&mut self, _: &PanelPrimary, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_locked(cx) {
             self.on_return(window, cx);
@@ -431,6 +431,8 @@ impl PanelView {
             self.sign_in(&entry_id, window, cx);
         } else if command == CommandId::ENTRY_OPEN_WEBSITE {
             self.open_website(&entry_id, window, cx);
+        } else if command == CommandId::ENTRY_SHOW_IN_APP {
+            self.show_in_app(None, window, cx);
         }
     }
 
@@ -620,7 +622,7 @@ impl PanelView {
     }
 
     /// A row of the footer's menu: runs its command, as its keys would.
-    fn run_menu_command(
+    pub(super) fn run_menu_command(
         &mut self,
         command: CommandId,
         window: &mut Window,
