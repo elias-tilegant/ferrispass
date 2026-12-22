@@ -55,14 +55,6 @@ mod notch {
     }
 }
 
-pub(crate) fn menu_is_open() -> bool {
-    system::menu_is_open()
-}
-
-pub fn window_number() -> Option<isize> {
-    system::window_number()
-}
-
 #[cfg(all(target_os = "macos", not(test)))]
 mod system {
     use super::*;
@@ -290,18 +282,6 @@ mod system {
         });
         notch::has_cutout(inset)
     }
-
-    pub(super) fn menu_is_open() -> bool {
-        INSTALLED.with(|slot| {
-            slot.get()
-                .is_some_and(|item| item.tracking.try_borrow().is_err())
-        })
-    }
-
-    pub(super) fn window_number() -> Option<isize> {
-        let mtm = MainThreadMarker::new()?;
-        INSTALLED.with(|slot| Some(slot.get()?.item.button(mtm)?.window()?.windowNumber()))
-    }
 }
 
 #[cfg(all(not(target_os = "macos"), not(test)))]
@@ -315,12 +295,6 @@ mod system {
     pub(super) fn item_screen_has_a_notch() -> bool {
         false
     }
-    pub(super) fn menu_is_open() -> bool {
-        false
-    }
-    pub(super) fn window_number() -> Option<isize> {
-        None
-    }
 }
 
 #[cfg(test)]
@@ -330,7 +304,6 @@ use fake as system;
 pub(crate) mod fake {
     use super::*;
     use crate::app::services::menubar::compose::{MenubarState, compose};
-    use crate::platform::activation::fake as windows;
     use std::cell::RefCell;
 
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -357,8 +330,6 @@ pub(crate) mod fake {
     thread_local! {
         static STATE: RefCell<State> = RefCell::default();
     }
-
-    const NUMBER: isize = 2;
 
     pub(crate) fn set_item_screen_has_notch(has_notch: bool) {
         STATE.with_borrow_mut(|state| state.safe_top = Some(if has_notch { 32. } else { 0. }));
@@ -394,17 +365,8 @@ pub(crate) mod fake {
             let (events, receiver) = async_channel::unbounded();
             state.events = Some(events);
             state.steps.push(Step::Install);
-            windows::put_on_screen(&[NUMBER]);
             Some(receiver)
         })
-    }
-
-    pub(super) fn window_number() -> Option<isize> {
-        STATE.with_borrow(|state| state.events.as_ref().map(|_| NUMBER))
-    }
-
-    pub(crate) fn item_on_screen() -> bool {
-        windows::on_screen().contains(&NUMBER)
     }
 
     pub(super) fn set_image(image: &TemplateImage, label: &str) {
@@ -459,10 +421,6 @@ pub(crate) mod fake {
                 state.steps.push(Step::ShowMenu);
             }
         });
-    }
-
-    pub(super) fn menu_is_open() -> bool {
-        STATE.with_borrow(|s| s.shown.is_some())
     }
 
     pub(crate) fn choose(index: usize) {
@@ -667,7 +625,6 @@ mod tests {
             click
                 .contains("show_menu(installed);let_=installed.events.try_send(Event::MenuClosed)")
         );
-        assert!(body(&code, "menu_is_open").contains("tracking.try_borrow().is_err()"));
         assert!(click.contains("try_send(Event::Click(at))"));
         let mut files = Vec::new();
         probe::rust_files(
@@ -691,9 +648,6 @@ mod tests {
     #[test]
     fn the_real_module_makes_the_calls_the_fake_stands_for() {
         let code = native();
-        let number = body(&code, "window_number");
-        assert!(number.contains("MainThreadMarker::new()?"));
-        assert!(number.contains(".item.button(mtm)?.window()?.windowNumber()"));
         for call in [
             "statusItemWithLength(NSSquareStatusItemLength)",
             "setTemplate(true)",
@@ -812,9 +766,9 @@ mod tests {
         assert!(matches!(events.try_recv(), Ok(Event::MenuOpened(_))));
         fake::click();
         fake::right_click();
-        assert!(menu_is_open());
+        assert!(fake::shown_menu().is_some());
         fake::choose(1);
-        assert!(!menu_is_open());
+        assert!(fake::shown_menu().is_none());
         assert_eq!(events.try_recv(), Ok(Event::MenuClosed));
         assert!(events.is_empty());
         fake::right_click();

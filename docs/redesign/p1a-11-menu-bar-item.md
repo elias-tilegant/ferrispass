@@ -40,10 +40,6 @@ The line uses the registered shortcut's key names. It has no button or live regi
 
 ## What the tests cover
 
-The menu bar item has its own window. The filter excludes it by number even when the main window is still being restored. A test delays the main window's visibility flag, opens Quick Access through the item and checks that only the item remains on screen among the simulated app windows. A separate test checks the window properties and item number passed to that filter in the macOS code. The stand-in cannot detect a flash on screen.
-
-A delayed hide can leave the main window transparent after Quick Access has closed. Tests request Open FerrisPass immediately or reopen Quick Access and choose Settings before the first visibility check. Both commands restore the original opacity. A separate test checks that an explicit return also restores a second window with its own opacity. A successful lock leaves the window transparent until it is off screen.
-
 The image tests compare both shapes at both scales, inspect the pixels and clear margin, and decode the PNGs. A stand-in for AppKit delivers events through the same channel as the native item. The tests drive the panel, exercise each command and watch the lock state, the idle clock and the list of visible windows. They collect the image descriptions and menu titles through a lock cycle with distinctive test data. A fake biometric store records no retrieval on opening the locked panel, waiting or using the menu. Return in the panel then causes one retrieval. Tests explicitly activate the main window after Open FerrisPass, after closing Settings and after dismissing Quick Access. A separate test inserts a confirmation requirement after scheduling and before the deferred call.
 
 ## Deviations
@@ -56,9 +52,9 @@ Only opening the panel with the enabled, registered shortcut checks the display,
 
 The left button acts on press. When the panel loses focus, it may close before the click arrives. For 300 ms after the panel closes itself, the item ignores a click that would reopen it. This can also swallow a deliberate click just after Escape. The keyboard shortcut still works. Each new panel starts with a clear timer. In the test, the panel ignores a click 50 ms after focus loss and reopens on a second click 450 ms later. A separate source check looks for LeftMouseDown. Only a Mac run can confirm what happens during a long press.
 
-The tests request the main window itself and check which window becomes active. They also deliver a choice after a simulated panel focus loss. The stand-in cancels the menu if the app hides. Tests check that a panel losing focus during menu tracking leaves the main window off screen until the choice or dismissal. Menu behavior and restoring a minimized window from the Dock still need a Mac check.
+The tests request the main window itself and check which window becomes active. They also deliver a choice after a simulated panel focus loss. When the panel closes under an open menu, dismissing the menu shows nothing, and Quick Access opens the panel again. Menu behavior and restoring a minimized window from the Dock still need a Mac check.
 
-Source tests inspect the native calls, main-thread guards, target ownership, selectors and window filter. They cannot establish what macOS draws, which events it delivers, or where the menu appears. The render text scan covers the window and design system code. A separate test compares the service's rows with the registry. The tests do not exercise a real keychain or establish how VoiceOver announces the image.
+Source tests inspect the native calls, main-thread guards, target ownership and selectors. They cannot establish what macOS draws, which events it delivers, or where the menu appears. The render text scan covers the window and design system code. A separate test compares the service's rows with the registry. The tests do not exercise a real keychain or establish how VoiceOver announces the image.
 
 A test delivers a click 65 seconds late with a 60-second app idle limit. The regular auto-lock task locks the test vault while the simulated menu is still open. The test executor continues to run. Separate tests delay the timer. At selection or dismissal, the app checks the same deadline before acting. A lock clears the previous search and results before Quick Access can reopen. If the main window is unavailable for this check, the menu cannot bring an open vault forward. Check the same timeout with a native menu on a Mac to see whether the lock task can run during menu tracking.
 
@@ -72,11 +68,9 @@ The following changes were tried in disposable copies. Each caused the indicated
 | Drop the template flag, add an unsafe site or remove a main-thread guard | Native calls, unsafe site count and guard tests |
 | Keep the click target only locally, take the stored value out or misspell a selector | Ownership and selector tests |
 | Show the menu from the service or read settings in the click target | Callback and call site tests |
-| Hide the item window, bypass the shared filter in the native build or pass no item number | Window tests and a separate test of the native source |
 | Ignore either click or count a vault update as activity | Idle clock tests |
 | Dispatch to the current focus when nothing has focus | Lock everything and Settings failed to reach the main window |
 | Leave the editor hidden on a refused lock or quit | The tests saw no request to show the warning |
-| Hide again while handing off to the main window | The simulated window operations included an extra hide |
 | Keep the previous panel's dismissal time | The next click failed to open Quick Access |
 | Omit the guard against nested button clicks | The native source check failed |
 | Always toggle after focus loss | Click after the panel closes itself |

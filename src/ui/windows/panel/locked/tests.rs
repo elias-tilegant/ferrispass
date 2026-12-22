@@ -1331,7 +1331,19 @@ fn the_panel_key_again_during_the_prompt_takes_secure_input_back(cx: &mut TestAp
     assert!(app.secure.held(), "the key panel holds no secure input");
     assert_eq!(app.enables(), 2);
     cx.dispatch_keystroke(panel, Keystroke::parse("x").expect("a key"));
-    assert_eq!(dots(cx), 4, "a key did not go in under secure input");
+    assert_eq!(
+        dots(cx),
+        3,
+        "a key meant for the dialog went into the search"
+    );
+    for _ in 0..2 {
+        cx.dispatch_keystroke(panel, Keystroke::parse("escape").expect("a key"));
+    }
+    assert!(
+        panel_is_open(cx),
+        "Escape closed the panel under the dialog"
+    );
+    assert_eq!(dots(cx), 3, "Escape under the dialog wiped the search");
     cx.run_until_parked();
     assert_eq!(
         app.enables(),
@@ -1339,7 +1351,36 @@ fn the_panel_key_again_during_the_prompt_takes_secure_input_back(cx: &mut TestAp
         "the answer took secure input a second time"
     );
     assert!(app.secure.held());
-    assert_eq!(dots(cx), 4);
+    assert_eq!(dots(cx), 3);
+    type_into(cx, panel, "x");
+    assert_eq!(dots(cx), 4, "keys count again after the answer");
+}
+
+/// The Touch ID dialog keeps the keyboard for as long as you take, so a
+/// panel without it stays while the dialog is up. The answer starts the wait
+/// again: macOS may give the keyboard to another app instead.
+#[gpui::test]
+fn the_panel_waits_for_the_keyboard_again_after_the_dialog(cx: &mut TestAppContext) {
+    let app = locked_app(cx, Setup::TouchId);
+    app.open_panel(cx);
+    let view = view(cx);
+    assert!(view.read_with(cx, |view, _| view.waits_for_key()));
+    view.update(cx, |view, _| view.locked.prompt_up = true);
+    cx.executor().advance_clock(panel::view::KEY_WAIT * 2);
+    cx.run_until_parked();
+    assert!(panel_is_open(cx), "closed under the dialog");
+
+    let panel = cx.update(|cx| panel::for_test(cx).0).expect("the panel");
+    activate(cx, panel);
+    assert!(!view.read_with(cx, |view, _| view.waits_for_key()));
+    panel
+        .update(cx, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.on_answered(window, cx);
+                assert!(view.waits_for_key(), "no wait after the answer");
+            });
+        })
+        .expect("the panel");
 }
 
 /// Once macOS has answered, the dialog is gone. Losing key status while
@@ -1781,9 +1822,13 @@ fn menu_click_after_lock_waits_for_confirmation_with_main_in_front(cx: &mut Test
     activate(cx, main);
     tick(cx);
     assert_eq!(app.retrieves(), 1, "returning focus after dismissal");
-    choose_locked_menu_row(cx, 0);
+    crate::platform::status_item::fake::right_click();
+    tick(cx);
+    crate::platform::status_item::fake::choose(0);
+    cx.run_until_parked();
     let handle = cx.update(|cx| panel::for_test(cx).0).unwrap();
     activate(cx, handle);
+    tick(cx);
     assert_eq!(app.retrieves(), 1);
     click_unlock(cx, handle);
     assert_eq!(app.retrieves(), 2, "one request for one button press");

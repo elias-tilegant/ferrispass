@@ -535,7 +535,11 @@ mod tests {
         shell.update(cx, |shell, cx| {
             shell.auto_type_after_countdown("not-in-the-vault".to_string(), cx);
         });
-        app.open_panel(cx);
+        // On a Mac the panel is key by then; one that is not closes itself.
+        app.open_panel(cx)
+            .update(cx, |_, window, _| window.activate_window())
+            .expect("the panel");
+        cx.run_until_parked();
         cx.executor()
             .advance_clock(Duration::from_secs(AUTO_TYPE_COUNTDOWN_SECS));
         cx.run_until_parked();

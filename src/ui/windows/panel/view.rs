@@ -84,6 +84,10 @@ const PREVIEW_LABEL_WIDTH: f32 = 64.0;
 /// How often the one-time code ring is drawn again while it shows.
 const OTP_TICK: Duration = Duration::from_millis(1000 / motion::TIMER_OTP_HZ as u64);
 
+/// How long macOS may take to make a new panel the key window. It took at
+/// most 50 ms when measured.
+pub(super) const KEY_WAIT: Duration = Duration::from_secs(1);
+
 /// The keys of the New button, bound to `PanelNewEntry` in the panel.
 const NEW_ENTRY_KEYS: &str = "cmd-n";
 
@@ -111,6 +115,8 @@ pub struct PanelView {
     _copy_flash: Option<Task<()>>,
     /// Draws the one-time code ring again, while one shows.
     _otp_tick: Option<Task<()>>,
+    /// Waits for the panel to become key.
+    _key_check: Option<Task<()>>,
     /// The locked panel's clock, while it is locked.
     _tick: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -172,6 +178,7 @@ impl PanelView {
             cx.observe_window_activation(window, |view, window, cx| {
                 let active = window.is_window_active();
                 if active {
+                    view._key_check = None;
                     view.assistive = voiceover_running();
                 }
                 view.on_activation(active, window, cx);
@@ -202,6 +209,7 @@ impl PanelView {
             _copy_flash: None,
             _otp_tick: None,
             _tick: None,
+            _key_check: None,
             _subscriptions: subscriptions,
         };
         if view.is_locked(cx) {
@@ -210,7 +218,31 @@ impl PanelView {
         }
         view.keep_focus(window, cx);
         view.sync_otp_tick(cx);
+        view.close_unless_key(window, cx);
         view
+    }
+
+    /// Losing the keyboard closes the panel, but a panel that never got it
+    /// has nothing to lose: it would stay in front with the vault's entries,
+    /// deaf to Escape, and no longer goes away when the app is hidden. So it
+    /// closes when macOS has not made it key by then. The Touch ID dialog
+    /// holds the keyboard as long as it is up; `on_answered` starts the wait
+    /// again.
+    pub(super) fn close_unless_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self._key_check = Some(cx.spawn_in(window, async move |view, cx| {
+            cx.background_executor().timer(KEY_WAIT).await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                if !window.is_window_active() && !view.locked.prompt_is_up() {
+                    view.locked.wipe();
+                    super::remove_from_inside(window, cx);
+                }
+            });
+        }));
+    }
+
+    #[cfg(test)]
+    pub(super) fn waits_for_key(&self) -> bool {
+        self._key_check.is_some()
     }
 
     /// Draws the panel again ten times a second while the preview shows a
@@ -293,7 +325,10 @@ impl PanelView {
             return;
         }
         if self.is_locked(cx) {
-            if action.clear_search_first && self.escape_locked(window, cx) {
+            // Under the panel's own prompt, Escape is meant for the dialog.
+            if action.clear_search_first
+                && (self.locked.prompt_is_up() || self.escape_locked(window, cx))
+            {
                 return;
             }
             self.close(window, cx);
@@ -552,8 +587,7 @@ impl PanelView {
     /// or just the main window when no vault is open. With `then`, the main
     /// window gets that action instead of the entry: a new entry, the
     /// settings. The one way of the panel that brings FerrisPass to the
-    /// front, because the user asked. Over an app that was hidden, the app
-    /// is not hidden again, and its windows come back.
+    /// front, because the user asked, and that brings back a hidden app.
     pub(super) fn show_in_app(
         &mut self,
         then: Option<Box<dyn Action>>,
@@ -565,7 +599,7 @@ impl PanelView {
             .then(|| self.vm.read(cx).selected().map(|hit| hit.entry_id.clone()))
             .flatten();
         self.locked.wipe();
-        super::close_for_main_window(window, cx);
+        super::remove_from_inside(window, cx);
         if let Some(entry_id) = entry_id {
             self.state.update(cx, |state, cx| {
                 let listed = state

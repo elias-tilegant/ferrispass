@@ -11,8 +11,7 @@ use gpui::{Focusable as _, RenderOnce, Role, TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::app::Overlay;
-use crate::platform::activation::fake::{MAIN_WINDOW, Step};
-use crate::platform::activation::{self, fake as hidden};
+use crate::platform::activation::fake as shown;
 use crate::ui::ds::components::CopyState;
 use crate::ui::ds::components::Shortcut;
 use crate::ui::vm::panel::PanelError;
@@ -229,8 +228,8 @@ fn on_the_buttons_way<'a>(
 
 // ------------------------------------------------------ the hidden app --
 
-/// Closes the open panel `panel` one of the ways the panel closes over a
-/// hidden app without asking for the main window.
+/// Closes the open panel `panel` one of the ways the panel closes without
+/// asking for the main window.
 fn close_panel(app: &Harness, cx: &mut TestAppContext, panel: AnyWindowHandle, close: &str) {
     match close {
         "shortcut" => cx.update(toggle),
@@ -250,242 +249,135 @@ fn close_panel(app: &Harness, cx: &mut TestAppContext, panel: AnyWindowHandle, c
     assert!(!panel_is_open(cx), "{close}: the panel closed");
 }
 
-/// Over a hidden app the panel first unhides it without activating it and
-/// then orders out the main window the unhide brought back, once each and
-/// in that order. When it closes, however it closes, it puts the main
-/// window back and then hides the app again, once each and only once GPUI
-/// lists the panel's window no more; while the app is hidden, none of its
-/// windows is on the screen. Over a visible app it does none of it.
+/// The panel is made off the screen and shown once through
+/// `platform::activation`, which exempts it from hiding first. That is what
+/// keeps a hidden app hidden, so no other way may show it. Closing it, in
+/// every way, leaves the main window alone.
 #[gpui::test]
-fn the_panel_remembers_whether_the_app_was_hidden_and_hides_it_again(cx: &mut TestAppContext) {
+fn every_panel_is_shown_once_and_closing_it_leaves_the_main_window_alone(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
-    let windows = cx.update(|cx| cx.windows().len());
+    assert!(!cx.update(|cx| window_options(cx)).show);
+    for close in ["escape", "cmd-w", "shortcut", "click elsewhere", "lock"] {
+        shown::reset();
+        let panel = app.open_panel(cx);
+        assert_eq!(shown::shown(), [panel], "{close}: shown on opening");
+        close_panel(&app, cx, panel, close);
+        assert_eq!(shown::shown(), [panel], "{close}: nothing shown again");
+        assert_eq!(
+            cx.update(|cx| cx.windows()),
+            [app.main],
+            "{close}: only the main window is left"
+        );
+    }
+}
+
+/// Cmd+O: the user asked for the main window, and the panel makes way.
+#[gpui::test]
+fn the_main_window_comes_forward_when_the_panel_closes_for_it(cx: &mut TestAppContext) {
+    let app = open_app(cx, &sample());
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "webmail");
+    let active = |cx: &mut TestAppContext| {
+        app.main
+            .update(cx, |_, window, _| window.is_window_active())
+            .unwrap()
+    };
+    assert!(!active(cx));
+    keys(cx, panel, "cmd-o");
+    cx.run_until_parked();
+    assert!(!panel_is_open(cx));
+    assert_eq!(cx.update(|cx| cx.windows()), [app.main]);
+    assert!(active(cx), "the main window itself, not only the app");
+}
+
+/// A panel macOS never made key gets no Escape and no loss of the keyboard,
+/// so it closes by itself. One that became key stays.
+#[gpui::test]
+fn a_panel_that_never_gets_the_keyboard_closes(cx: &mut TestAppContext) {
+    let app = open_app(cx, &sample());
+    app.open_panel(cx);
+    cx.executor().advance_clock(view::KEY_WAIT / 2);
+    cx.run_until_parked();
+    assert!(panel_is_open(cx));
+    cx.executor().advance_clock(view::KEY_WAIT);
+    cx.run_until_parked();
+    assert!(!panel_is_open(cx));
 
     let panel = app.open_panel(cx);
     activate(cx, panel);
-    keys(cx, panel, "escape");
-    assert!(!panel_is_open(cx));
-    assert_eq!(
-        hidden::steps(),
-        Vec::<Step>::new(),
-        "a visible app: nothing extra"
-    );
-
-    for close in ["escape", "cmd-w", "shortcut", "click elsewhere", "lock"] {
-        hidden::reset();
-        hidden::hide_for_test();
-        let panel = app.open_panel(cx);
-        assert_eq!(
-            hidden::steps(),
-            [Step::Unhide, Step::OrderOut],
-            "{close}: opening over the hidden app unhides it, then orders the main window out"
-        );
-        assert!(!activation::app_is_hidden(), "{close}: unhidden to show");
-        assert_eq!(
-            hidden::on_screen(),
-            Vec::<isize>::new(),
-            "{close}: the main window stays off the screen"
-        );
-        close_panel(&app, cx, panel, close);
-        assert_eq!(
-            hidden::steps(),
-            [
-                Step::Unhide,
-                Step::OrderOut,
-                Step::OrderFront,
-                Step::Hide { windows },
-            ],
-            "{close}: closing puts the main window back, then hides the app once the panel's window is gone"
-        );
-        assert!(activation::app_is_hidden(), "{close}: hidden again");
-        assert_eq!(
-            hidden::on_screen(),
-            Vec::<isize>::new(),
-            "{close}: no window on the screen while hidden"
-        );
-        if close == "lock" {
-            break;
-        }
-    }
-}
-
-#[gpui::test]
-fn closing_over_a_hidden_app_keeps_the_window_transparent_until_hide_finishes(
-    cx: &mut TestAppContext,
-) {
-    let app = open_app(cx, &sample());
-    for close in ["escape", "cmd-w", "shortcut", "click elsewhere", "lock"] {
-        hidden::reset();
-        hidden::hide_for_test();
-        let panel = app.open_panel(cx);
-        hidden::delay_hide_for_test(0.75);
-        close_panel(&app, cx, panel, close);
-        assert!(
-            !hidden::flash(),
-            "{close}: window came forward with visible content"
-        );
-        assert_eq!(hidden::on_screen(), [MAIN_WINDOW]);
-        assert_eq!(hidden::alpha(), 0.);
-        cx.executor().advance_clock(Duration::from_millis(100));
-        cx.run_until_parked();
-        assert_eq!(hidden::alpha(), 0., "hide still pending");
-        hidden::finish_hide();
-        cx.executor().advance_clock(Duration::from_millis(300));
-        cx.run_until_parked();
-        assert_eq!(hidden::alpha(), 0.75);
-        hidden::unhide_for_test();
-        assert_eq!(hidden::on_screen(), [MAIN_WINDOW]);
-    }
-}
-
-#[gpui::test]
-fn closing_over_a_hidden_app_allows_a_fast_dock_return(cx: &mut TestAppContext) {
-    let app = open_app(cx, &sample());
-    hidden::hide_for_test();
-    let panel = app.open_panel(cx);
-    hidden::delay_hide_for_test(0.75);
-    close_panel(&app, cx, panel, "escape");
-    hidden::finish_hide();
-    hidden::unhide_for_test();
-    cx.executor().advance_clock(Duration::from_millis(32));
+    cx.executor().advance_clock(view::KEY_WAIT * 2);
     cx.run_until_parked();
-    assert_eq!(hidden::alpha(), 0.75);
-    assert_eq!(hidden::on_screen(), [MAIN_WINDOW]);
-}
-
-#[gpui::test]
-fn the_panel_keeps_a_restoring_main_window_off_screen(cx: &mut TestAppContext) {
-    let app = open_app(cx, &sample());
-    hidden::reset();
-    hidden::hide_for_test();
-    hidden::delay_visibility_for_test();
-    let windows = cx.update(|cx| cx.windows().len());
-    let panel = app.open_panel(cx);
-    assert_eq!(hidden::steps(), [Step::Unhide, Step::OrderOut]);
-    assert!(!activation::app_is_hidden());
     assert!(panel_is_open(cx));
-    assert!(
-        hidden::on_screen().is_empty(),
-        "the main window came back with the panel"
-    );
-    close_panel(&app, cx, panel, "escape");
-    assert_eq!(
-        hidden::steps(),
-        [
-            Step::Unhide,
-            Step::OrderOut,
-            Step::OrderFront,
-            Step::Hide { windows }
-        ]
-    );
-    assert!(activation::app_is_hidden());
-    assert!(hidden::on_screen().is_empty());
-    hidden::unhide_for_test();
-    assert_eq!(
-        hidden::on_screen(),
-        [MAIN_WINDOW],
-        "a hidden auxiliary window came back"
-    );
 }
 
-/// After the panel closed over the hidden app, the app comes back with its
-/// main window: a click in the Dock or Cmd+Tab, which unhide the app, bring
-/// the main window along, whether Escape, Cmd+W, the shortcut or a click
-/// elsewhere closed the panel (for Lock everything, the test above holds the
-/// same order of calls). And the next panel
-/// over the hidden app finds the main window too, so Cmd+O there shows it.
+/// Word that an old panel lost the keyboard can come after the next panel
+/// opened. It must not make the app forget the new one, which a lock then
+/// could not close.
 #[gpui::test]
-fn the_main_window_comes_back_with_the_app_after_the_panel_hid_it_again(cx: &mut TestAppContext) {
+fn a_late_close_of_an_old_panel_leaves_the_new_one_open(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
-    for close in ["escape", "cmd-w", "shortcut", "click elsewhere"] {
-        hidden::reset();
-        hidden::hide_for_test();
-        let panel = app.open_panel(cx);
-        close_panel(&app, cx, panel, close);
-        hidden::unhide_for_test();
-        assert_eq!(
-            hidden::on_screen(),
-            [MAIN_WINDOW],
-            "{close}: the app comes back with its main window"
-        );
-    }
-
-    hidden::reset();
-    hidden::hide_for_test();
-    let panel = app.open_panel(cx);
-    close_panel(&app, cx, panel, "escape");
-    let panel = app.open_panel(cx);
-    assert_eq!(
-        hidden::on_screen(),
-        Vec::<isize>::new(),
-        "the second panel keeps the main window off the screen as well"
-    );
-    assert_eq!(
-        hidden::alpha(),
-        1.,
-        "the completed hide was observed before reopening"
-    );
-    type_into(cx, panel, "webmail");
-    keys(cx, panel, "cmd-o");
+    let old = app.open_panel(cx);
+    let new = old
+        .update(cx, |_, window, cx| {
+            forget_window(cx);
+            open(cx);
+            close_from(window, cx);
+            cx.global::<PanelWindow>().handle
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(new.is_some() && new != Some(old));
+    assert_eq!(cx.update(|cx| cx.global::<PanelWindow>().handle), new);
+    assert!(!cx.update(|cx| closed_itself_just_now(cx)));
+    cx.update(close);
     assert!(!panel_is_open(cx));
-    assert!(!activation::app_is_hidden());
-    assert_eq!(hidden::alpha(), 1., "Cmd+O restores opacity immediately");
-    assert_eq!(
-        hidden::on_screen(),
-        [MAIN_WINDOW],
-        "Cmd+O in the second panel shows the main window"
-    );
 }
 
-/// Cmd+O over a hidden app: the user asked for the main window, so the app
-/// is not hidden again, and the windows the panel ordered out come back.
-#[gpui::test]
-fn the_main_window_comes_back_when_the_panel_closes_for_it(cx: &mut TestAppContext) {
-    let app = open_app(cx, &sample());
-    hidden::hide_for_test();
-    let panel = app.open_panel(cx);
-    type_into(cx, panel, "webmail");
-    keys(cx, panel, "cmd-o");
-    assert!(!panel_is_open(cx));
-    assert_eq!(
-        hidden::steps(),
-        [Step::Unhide, Step::OrderOut, Step::OrderFront]
-    );
-    assert!(!activation::app_is_hidden());
-    assert_eq!(hidden::on_screen(), [MAIN_WINDOW]);
-}
-
-/// The panel unhides, orders windows out and hides the app only through
-/// `platform::activation`: AppKit's calls for it appear nowhere else in the
-/// source, and the panel's own files never hide the app themselves.
+/// Nothing in the app unhides itself, orders a window in or out, or makes
+/// one transparent. `canHide` changes only in `platform::activation`, which
+/// relies on the panel being the one `PopUp` window.
+/// Before the panel was exempt from hiding, it took all of these to keep
+/// the main window off the screen. Only Cmd+W hides the app.
 #[test]
-fn activation_is_the_only_place_that_unhides_or_orders_windows() {
+fn no_code_orders_windows_or_unhides_the_app() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     probe::rust_files(&root.join("src"), &mut files);
     let mut found = Vec::new();
+    let mut hides = Vec::new();
     for file in files.iter().filter(|file| !is_test_source(file)) {
         let code = probe::code_only(&std::fs::read_to_string(file).expect("read source"));
-        let in_activation = file.ends_with("src/platform/activation.rs");
         for call in [
             "unhideWithoutActivation",
+            ".unhide(",
             "orderOut",
             "orderFront",
+            "OrderFront",
+            "orderBack",
+            "orderWindow",
             "isHidden",
+            "setAlphaValue",
         ] {
-            if code.contains(call) && !in_activation {
+            if code.contains(call) {
                 found.push(format!("{}: {call}", file.display()));
             }
         }
+        if code.contains("setCanHide(") && !file.ends_with("src/platform/activation.rs") {
+            found.push(format!("{}: setCanHide", file.display()));
+        }
+        let panels = code.matches("WindowKind::PopUp").count();
+        let expected = usize::from(file.ends_with("src/ui/windows/panel/mod.rs"));
+        if panels != expected {
+            found.push(format!("{}: {panels} PopUp windows", file.display()));
+        }
+        if code.contains("cx.hide(") {
+            hides.push(file.strip_prefix(root).expect("in the repo").to_path_buf());
+        }
     }
     assert!(found.is_empty(), "{found:#?}");
-    let activation = probe::code_only(
-        &std::fs::read_to_string(root.join("src/platform/activation.rs")).expect("activation"),
-    );
-    assert!(activation.contains("#![forbid(unsafe_code)]"));
-    for (file, code) in panel_sources() {
-        assert!(!code.contains("cx.hide("), "{file} hides the app itself");
-    }
+    assert_eq!(hides, [Path::new("src/app/actions.rs")]);
+    let activation = std::fs::read_to_string(root.join("src/platform/activation.rs")).unwrap();
+    assert!(probe::code_only(&activation).contains("#![forbid(unsafe_code)]"));
 }
 
 // --------------------------------------------------------- the preview --
@@ -818,6 +710,7 @@ fn the_preview_reads_the_entry_of_the_hit_not_the_main_selection(cx: &mut TestAp
 fn preview_copies_go_through_the_service_and_keep_the_panel_open(cx: &mut TestAppContext) {
     let app = open_app(cx, &[sales()]);
     let panel = app.open_panel(cx);
+    activate(cx, panel);
     type_into(cx, panel, "sales");
     let vm = app.vm(cx);
     let note = |cx: &mut TestAppContext| vm.read_with(cx, |vm, _| vm.footer().note);
@@ -875,6 +768,7 @@ fn the_ring_ticks_only_while_a_code_is_shown(cx: &mut TestAppContext) {
         OTP_TICKS.get()
     };
     let panel = app.open_panel(cx);
+    activate(cx, panel);
     assert_eq!(ticks_in_a_second(cx), 0, "no preview from an empty search");
     type_into(cx, panel, "sales");
     let ticks = ticks_in_a_second(cx);

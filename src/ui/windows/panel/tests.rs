@@ -335,7 +335,7 @@ fn the_panel_opens_as_a_popup_that_takes_focus(cx: &mut TestAppContext) {
     let options = cx.update(|cx| window_options(cx));
     assert_eq!(options.kind, WindowKind::PopUp, "a non-activating panel");
     assert!(options.focus, "it takes the keyboard");
-    assert!(options.show);
+    assert!(!options.show, "`activation::show_panel` shows it");
     assert!(!options.is_movable);
     assert!(!options.is_resizable);
     assert!(options.titlebar.is_none());

@@ -112,6 +112,10 @@ impl Locked {
         self.kind.clone().unwrap_or(Kind::NeedsMainWindow)
     }
 
+    pub(super) fn prompt_is_up(&self) -> bool {
+        self.prompt_up
+    }
+
     /// Overwrites what was typed and lets go of secure input.
     pub(super) fn wipe(&mut self) {
         if let Some(mut buffer) = self.buffer.take() {
@@ -415,7 +419,11 @@ impl PanelView {
 
     /// A key in the locked field: a character goes into the buffer, Backspace
     /// takes the last one. Return and Escape reach the panel as actions. Keys
-    /// with Command, Control or Fn are left to the bindings.
+    /// with Command, Control or Fn are left to the bindings. While the
+    /// panel's own prompt is up, a key is meant for the dialog, which asks
+    /// for the Mac password when no Touch ID sensor is in reach. macOS can
+    /// show it and leave the keyboard here. Such a key goes nowhere: in the
+    /// buffer it would become the search, in clear.
     fn on_locked_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -428,6 +436,10 @@ impl PanelView {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         if modifiers.platform || modifiers.control || modifiers.function {
+            return;
+        }
+        if self.locked.prompt_up {
+            cx.stop_propagation();
             return;
         }
         if let Some(buffer) = &mut self.locked.buffer {
@@ -507,6 +519,7 @@ impl PanelView {
     fn on_answered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.locked.prompt_up = false;
         take_key(window);
+        self.close_unless_key(window, cx);
         window.focus(&self.focus, cx);
         self.locked.rearm(cx);
         self.ensure_buffer(window, cx);

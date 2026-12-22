@@ -72,8 +72,11 @@ pub fn show_main_window(cx: &mut App) {
     {
         open_main_window(cx, state, settings::load().window);
     }
-    crate::platform::activation::restore_window_opacities(cx);
     cx.activate(true);
+    // Activating the app neither picks a window nor restores a minimized one.
+    if let Some(main) = actions::main_window(cx) {
+        let _ = main.update(cx, |_, window, _| window.activate_window());
+    }
 }
 
 const APP_NAME: &str = "FerrisPass";
