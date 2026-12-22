@@ -493,7 +493,13 @@ mod tests {
         type Place = fn(gpui::AnyElement) -> Div;
         let places: [(&str, Place); 4] = [
             ("block", |field| div().w(px(WIDTH)).child(field)),
-            ("row", |field| div().flex().w(px(WIDTH)).child(field)),
+            ("row", |field| {
+                div()
+                    .flex()
+                    .w(px(WIDTH + 100.))
+                    .child(field)
+                    .child(div().flex_none().w(px(100.)))
+            }),
             ("column at the start", |field| {
                 div()
                     .flex()
@@ -558,7 +564,9 @@ mod tests {
                     ),
                     (
                         "the glyph keeps its size",
-                        (glyph.size.width - px(ERROR_GLYPH * scale)).abs() <= near,
+                        [glyph.size.width, glyph.size.height]
+                            .iter()
+                            .all(|side| (*side - px(ERROR_GLYPH * scale)).abs() <= near),
                     ),
                     (
                         "the error is as high as its lines",
