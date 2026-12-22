@@ -1179,7 +1179,7 @@ fn the_footer_names_client_and_user_only_as_signing_in_uses_them(cx: &mut TestAp
     );
 }
 
-/// The search field's label is the header, "Searching team-beratung". The
+/// The search field's label is the header, "Search in team-beratung". The
 /// model has the vault's name, and in the source `render` hands that name
 /// to `search_group`, which labels the field with it: the test platform
 /// builds no accessibility tree, and the field's node is the Kit input's,

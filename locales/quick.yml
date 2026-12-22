@@ -46,7 +46,7 @@ quick:
     # When other vaults are parked, the panel only searches the open one.
     other_vaults:
       en: You switch to other vaults in the main window.
-      de: Andere Tresore wechselst du im Hauptfenster.
+      de: Zu anderen Tresoren wechselst du im Hauptfenster.
   results:
     same_matches:
       one:
@@ -68,9 +68,10 @@ quick:
     text:
       en: No match in %{vault}.
       de: Kein Treffer in %{vault}.
+    # The panel cannot unlock another vault; the main window switches to it.
     unlock:
-      en: Unlock
-      de: Entsperren
+      en: Switch in main window
+      de: Im Hauptfenster wechseln
     new_entry:
       en: New
       de: Neu
@@ -147,5 +148,5 @@ quick:
   # Above the search field: the vault the panel searches.
   header:
     searching_vault:
-      en: Searching %{vault}
-      de: "%{vault} wird durchsucht"
+      en: Search in %{vault}
+      de: Suche in %{vault}
