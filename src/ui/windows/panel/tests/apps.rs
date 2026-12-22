@@ -1160,7 +1160,8 @@ fn one_and_001_are_twins(cx: &mut TestAppContext) {
 /// FerrisPass and the app's commands, in the order of the command table;
 /// with nothing selected only the app's commands, and while locked only the
 /// settings and closing. While Return waits for a production system to be
-/// picked, the main action is left out.
+/// picked, the main action is left out. Open address is not listed next to
+/// Open website, which does the same.
 #[gpui::test]
 fn the_more_menu_lists_the_panel_commands_enabled_for_the_selection(cx: &mut TestAppContext) {
     let mut entries = sample();
@@ -1190,7 +1191,6 @@ fn the_more_menu_lists_the_panel_commands_enabled_for_the_selection(cx: &mut Tes
         CommandId::ENTRY_COPY_PASSWORD,
         CommandId::ENTRY_COPY_USERNAME,
         CommandId::ENTRY_COPY_URL,
-        CommandId::ENTRY_OPEN_URL,
         CommandId::ENTRY_SHOW_IN_APP,
     ];
     expected.extend(app_commands);
@@ -1208,9 +1208,131 @@ fn the_more_menu_lists_the_panel_commands_enabled_for_the_selection(cx: &mut Tes
     );
 }
 
-/// Every row of the menu is the pair `Shortcut::for_command` makes from the
-/// command table: the command's first keys and its word. No row is written
-/// by hand.
+/// Where Return does something else, opening the address keeps its row.
+#[gpui::test]
+fn a_system_with_a_website_lists_open_address(cx: &mut TestAppContext) {
+    let app = open_app(
+        cx,
+        &[entry("NHQ 100")
+            .password("sp-nhq")
+            .url("https://nhq.example")],
+    );
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "nhq");
+    let listed = app.vm(cx).read_with(cx, |vm, _| vm.menu());
+    assert!(listed.contains(&CommandId::ENTRY_OPEN_URL), "{listed:?}");
+    assert!(
+        !listed.contains(&CommandId::ENTRY_OPEN_WEBSITE),
+        "{listed:?}"
+    );
+}
+
+/// The keys the menu shows next to its rows work in the panel: Shift+Cmd+L
+/// copies the address, Option+Return opens it, Cmd+, shows the settings and
+/// Cmd+L locks.
+#[gpui::test]
+fn the_keys_in_the_menu_work_in_the_panel(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales(), entry("Files").url("ftp://files.example")]);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+
+    // With nothing selected, a key for an entry has nothing to act on.
+    type_into(cx, panel, "zzz");
+    keys(cx, panel, "cmd-shift-l alt-enter");
+    assert_eq!(app.copied().0, 0);
+    assert_eq!(error_of(&app, cx), None);
+
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "files");
+    keys(cx, panel, "cmd-shift-l");
+    assert_eq!(
+        app.copied(),
+        (1, Some("ftp://files.example".to_string())),
+        "Shift+Cmd+L"
+    );
+    keys(cx, panel, "alt-enter");
+    assert_eq!(cx.opened_url(), None, "only http and https open");
+    assert_eq!(error_of(&app, cx), Some(PanelError::WebsiteFailed));
+    assert!(panel_is_open(cx));
+
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "sales");
+    keys(cx, panel, "alt-enter");
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://login.salesforce.com"),
+        "Option+Return"
+    );
+    assert!(!panel_is_open(cx), "the website takes over");
+
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    keys(cx, panel, "cmd-,");
+    assert!(!panel_is_open(cx), "Cmd+, hands over");
+    assert_eq!(
+        app.state.read_with(cx, |state, _| state.overlay().clone()),
+        Overlay::Settings
+    );
+
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    keys(cx, panel, "cmd-l");
+    assert!(!app.vault_is_open(cx), "Cmd+L locks");
+    assert!(!panel_is_open(cx), "and the panel is gone");
+    assert_eq!(app.copied().0, 1);
+}
+
+/// A lock that an unsaved entry holds back is seen: Cmd+L brings the main
+/// window with the entry forward, as Lock all in the menu bar does.
+#[gpui::test]
+fn a_lock_held_back_by_a_draft_is_seen(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales()]);
+    cx.dispatch_action(app.main, actions::NewEntry);
+    cx.run_until_parked();
+    cx.simulate_input(app.main, "Bank");
+    cx.run_until_parked();
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    keys(cx, panel, "cmd-l");
+    assert!(app.vault_is_open(cx), "the draft was dropped");
+    assert!(!panel_is_open(cx));
+    let main_is_key = app
+        .main
+        .update(cx, |_, window, _| window.is_window_active())
+        .expect("the main window");
+    assert!(main_is_key, "nothing shows why it is still open");
+}
+
+/// In the locked panel the keys for an entry and for locking do nothing,
+/// and the settings open.
+#[gpui::test]
+fn the_locked_panel_answers_only_the_keys_it_has(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales()]);
+    app.state.update(cx, |state, cx| {
+        let _ = state.lock_vault(cx);
+    });
+    cx.run_until_parked();
+    let writes = app.copied().0;
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    for key in ["cmd-shift-l", "alt-enter", "cmd-l"] {
+        keys(cx, panel, key);
+        assert!(panel_is_open(cx), "{key} closed the locked panel");
+        assert_eq!(app.copied().0, writes, "{key}");
+        assert_eq!(cx.opened_url(), None, "{key}");
+        assert_eq!(error_of(&app, cx), None, "{key}");
+    }
+    keys(cx, panel, "cmd-,");
+    assert!(!panel_is_open(cx), "Cmd+, hands over");
+    assert_eq!(
+        app.state.read_with(cx, |state, _| state.overlay().clone()),
+        Overlay::Settings
+    );
+}
+
+/// Every row of the menu takes its keys and its word from the command table.
+/// Signing in and opening the website have no keys of their own: Return runs
+/// them, so their row shows Return's. No row is written by hand.
 #[gpui::test]
 fn every_menu_row_is_a_shortcut_pair_from_the_command_table(cx: &mut TestAppContext) {
     let app = open_app(cx, &[sales()]);
@@ -1221,13 +1343,19 @@ fn every_menu_row_is_a_shortcut_pair_from_the_command_table(cx: &mut TestAppCont
     for command in commands {
         let spec = crate::app::registry::command(command).expect("a row in the table");
         let row = crate::ui::windows::panel::view::menu_row(command);
-        let table = Shortcut::for_command(command);
+        let table = if spec.keys.is_empty() {
+            Shortcut::for_command(CommandId::ENTRY_PRIMARY)
+        } else {
+            Shortcut::for_command(command)
+        };
+        assert!(!row.keys_text().is_empty(), "{}", command.as_str());
         assert_eq!(row.label(), &(spec.label)(), "{}", command.as_str());
         assert_eq!(row.keys_text(), table.keys_text(), "{}", command.as_str());
     }
     let view = squeezed(&source_of("src/ui/windows/panel/view.rs"));
     let row = function(&view, "fnmenu_row(");
-    assert_eq!(row, "{Shortcut::for_command(command)}");
+    assert!(row.contains("Shortcut::for_command(command)"), "{row}");
+    assert!(!row.contains('"'), "a key or a word by hand: {row}");
     let menu = function(&view, "fnfooter_menu(");
     assert!(menu.contains("letpair=menu_row(command);"), "{menu}");
     assert!(menu.contains(".child(pair)"), "{menu}");

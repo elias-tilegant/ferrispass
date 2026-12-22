@@ -834,7 +834,8 @@ impl PanelVm {
     /// table's order. Return's row names the entry's main action, as the
     /// footer does; while Return waits for a production system to be picked,
     /// that row is left out. A main action with a row of its own, copying
-    /// the password or showing the entry, is listed once.
+    /// the password or showing the entry, is listed once, and so is opening
+    /// the website, which Open address would do again.
     pub fn menu(&self) -> Vec<CommandId> {
         let ctx = self.command_ctx();
         let mut rows = Vec::new();
@@ -853,6 +854,9 @@ impl PanelVm {
             if !rows.contains(&id) {
                 rows.push(id);
             }
+        }
+        if rows.contains(&CommandId::ENTRY_OPEN_WEBSITE) {
+            rows.retain(|id| *id != CommandId::ENTRY_OPEN_URL);
         }
         rows
     }

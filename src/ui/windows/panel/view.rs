@@ -44,14 +44,15 @@ use gpui_component::popover::Popover;
 use zeroize::Zeroizing;
 
 use crate::app::actions::{
-    ClosePanel, LockVault, NewEntry, OpenSettings, PANEL_CONTEXT, PanelCopyCode, PanelCopyPassword,
-    PanelCopyUsername, PanelMoveDown, PanelMoveUp, PanelNewEntry, PanelPrimary, PanelSelect,
-    PanelShowInApp,
+    ClosePanel, NewEntry, OpenSettings, PANEL_CONTEXT, PanelCopyAddress, PanelCopyCode,
+    PanelCopyPassword, PanelCopyUsername, PanelLockAll, PanelMoveDown, PanelMoveUp, PanelNewEntry,
+    PanelOpenAddress, PanelPrimary, PanelSelect, PanelSettings, PanelShowInApp,
 };
 use crate::app::kinds::EntryKind;
-use crate::app::registry::CommandId;
+use crate::app::registry::{self, CommandId};
 use crate::app::services::activity::{self, ActivitySource};
 use crate::app::services::clipboard::ClipboardService;
+use crate::app::services::menubar;
 use crate::app::unlock::{locked_panel, touch_id};
 use crate::app::{AppState, LibrarySelection};
 use crate::keepass::OtpDisplay;
@@ -377,6 +378,31 @@ impl PanelView {
         self.show_in_app(None, window, cx);
     }
 
+    fn on_copy_address(&mut self, _: &PanelCopyAddress, _: &mut Window, cx: &mut Context<Self>) {
+        self.copy(Value::Address, Input::Keyboard, cx);
+    }
+
+    fn on_open_address(
+        &mut self,
+        _: &PanelOpenAddress,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_address(window, cx);
+    }
+
+    /// Cmd+L while a vault is open. The locked panel has nothing to lock.
+    fn on_lock_all(&mut self, _: &PanelLockAll, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_locked(cx) {
+            Self::lock_all(cx);
+        }
+    }
+
+    /// Cmd+, in the open and in the locked panel.
+    fn on_settings(&mut self, _: &PanelSettings, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_in_app(Some(Box::new(OpenSettings)), window, cx);
+    }
+
     /// Cmd+N and the New button: the main window, with a new entry.
     fn on_new_entry(&mut self, _: &PanelNewEntry, window: &mut Window, cx: &mut Context<Self>) {
         self.show_in_app(Some(Box::new(NewEntry)), window, cx);
@@ -567,6 +593,20 @@ impl PanelView {
         }
     }
 
+    /// Opens the address of the selected entry: Option+Return, and the menu.
+    fn open_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(entry_id) = self.vm.read(cx).selected().map(|hit| hit.entry_id.clone()) {
+            self.open_website(&entry_id, window, cx);
+        }
+    }
+
+    /// Locks as Lock all in the menu bar does, once this window's update is
+    /// over: the panel closes, and a lock that has to wait shows why in the
+    /// main window.
+    fn lock_all(cx: &mut Context<Self>) {
+        cx.defer(menubar::lock_all);
+    }
+
     /// Opens the selected web login's website, if its address is http or
     /// https, then closes the panel. Any other address is refused, and the
     /// line above the search says that the website did not open.
@@ -626,7 +666,6 @@ impl PanelView {
         cx: &mut Context<Self>,
     ) {
         self.update_vm(cx, |vm| vm.set_menu_open(false));
-        let entry_id = self.vm.read(cx).selected().map(|hit| hit.entry_id.clone());
         match command {
             CommandId::ENTRY_SAP_LOGIN | CommandId::ENTRY_OPEN_WEBSITE => {
                 self.on_primary(&PanelPrimary, window, cx);
@@ -635,20 +674,10 @@ impl PanelView {
             CommandId::ENTRY_COPY_USERNAME => self.copy(Value::User, Input::Pointer, cx),
             CommandId::ENTRY_COPY_CODE => self.copy(Value::Code, Input::Pointer, cx),
             CommandId::ENTRY_COPY_URL => self.copy(Value::Address, Input::Pointer, cx),
-            CommandId::ENTRY_OPEN_URL => {
-                if let Some(entry_id) = entry_id {
-                    self.open_website(&entry_id, window, cx);
-                }
-            }
+            CommandId::ENTRY_OPEN_URL => self.open_address(window, cx),
             CommandId::ENTRY_SHOW_IN_APP => self.show_in_app(None, window, cx),
             CommandId::APP_SETTINGS => self.show_in_app(Some(Box::new(OpenSettings)), window, cx),
-            CommandId::APP_LOCK_ALL => {
-                if let Some(main) = crate::app::actions::main_window(cx) {
-                    let _ = main.update(cx, |_, window, cx| {
-                        window.dispatch_action(Box::new(LockVault), cx);
-                    });
-                }
-            }
+            CommandId::APP_LOCK_ALL => Self::lock_all(cx),
             CommandId::PANEL_CLOSE => self.close(window, cx),
             _ => {}
         }
@@ -1022,9 +1051,17 @@ pub(super) fn error_line(error: PanelError) -> Stateful<Div> {
 }
 
 /// A row of the footer's menu: the command's keys and its word, both from
-/// the command table.
+/// the command table. Signing in and opening the website have no keys there,
+/// because Return runs them as the main action: their row shows Return's.
 pub(super) fn menu_row(command: CommandId) -> Shortcut {
-    Shortcut::for_command(command)
+    let pair = Shortcut::for_command(command);
+    if !pair.keys_text().is_empty() {
+        return pair;
+    }
+    let keys = registry::command(CommandId::ENTRY_PRIMARY)
+        .and_then(|spec| spec.keys.first().copied())
+        .unwrap_or_default();
+    Shortcut::from_keystroke(keys, pair.label().clone())
 }
 
 /// The footer's menu: a GPUI Kit popover over the end of the footer, with
@@ -1278,7 +1315,11 @@ impl Render for PanelView {
             .on_action(cx.listener(Self::on_copy_password))
             .on_action(cx.listener(Self::on_copy_username))
             .on_action(cx.listener(Self::on_copy_code))
+            .on_action(cx.listener(Self::on_copy_address))
+            .on_action(cx.listener(Self::on_open_address))
             .on_action(cx.listener(Self::on_show_in_app))
+            .on_action(cx.listener(Self::on_lock_all))
+            .on_action(cx.listener(Self::on_settings))
             .on_action(cx.listener(Self::on_new_entry))
             .relative()
             .size_full()

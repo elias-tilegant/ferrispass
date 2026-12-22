@@ -110,9 +110,18 @@ actions!(
         PanelCopyUsername,
         /// Copy the one-time code of the entry selected in the panel.
         PanelCopyCode,
+        /// Copy the address of the entry selected in the panel.
+        PanelCopyAddress,
+        /// Open the address of the entry selected in the panel, when it is
+        /// http or https.
+        PanelOpenAddress,
         /// Close the panel and show the entry selected in it in the main
         /// window.
         PanelShowInApp,
+        /// Lock every vault from the panel, as the menu bar item does.
+        PanelLockAll,
+        /// Close the panel and show the settings in the main window.
+        PanelSettings,
         /// Close the panel and start a new entry in the main window.
         PanelNewEntry,
     ]
@@ -505,7 +514,11 @@ fn bind_panel_keys(cx: &mut App) {
         KeyBinding::new("enter", PanelPrimary, Some(PANEL_CONTEXT)),
         KeyBinding::new("cmd-shift-c", PanelCopyUsername, Some(PANEL_CONTEXT)),
         KeyBinding::new("alt-cmd-c", PanelCopyCode, Some(PANEL_CONTEXT)),
+        KeyBinding::new("cmd-shift-l", PanelCopyAddress, Some(PANEL_CONTEXT)),
+        KeyBinding::new("alt-enter", PanelOpenAddress, Some(PANEL_CONTEXT)),
         KeyBinding::new("cmd-o", PanelShowInApp, Some(PANEL_CONTEXT)),
+        KeyBinding::new("cmd-l", PanelLockAll, Some(PANEL_CONTEXT)),
+        KeyBinding::new("cmd-,", PanelSettings, Some(PANEL_CONTEXT)),
         KeyBinding::new("up", PanelMoveUp, Some(PANEL_FIELD_CONTEXT)),
         KeyBinding::new("down", PanelMoveDown, Some(PANEL_FIELD_CONTEXT)),
         // Cmd+C copies the password even with text marked in the field:
