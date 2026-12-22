@@ -1331,7 +1331,11 @@ fn the_panel_key_again_during_the_prompt_takes_secure_input_back(cx: &mut TestAp
     assert!(app.secure.held(), "the key panel holds no secure input");
     assert_eq!(app.enables(), 2);
     cx.dispatch_keystroke(panel, Keystroke::parse("x").expect("a key"));
-    assert_eq!(dots(cx), 4, "a key did not go in under secure input");
+    assert_eq!(
+        dots(cx),
+        3,
+        "a key meant for the dialog went into the search"
+    );
     cx.run_until_parked();
     assert_eq!(
         app.enables(),
@@ -1339,7 +1343,9 @@ fn the_panel_key_again_during_the_prompt_takes_secure_input_back(cx: &mut TestAp
         "the answer took secure input a second time"
     );
     assert!(app.secure.held());
-    assert_eq!(dots(cx), 4);
+    assert_eq!(dots(cx), 3);
+    type_into(cx, panel, "x");
+    assert_eq!(dots(cx), 4, "keys count again after the answer");
 }
 
 /// The Touch ID dialog keeps the keyboard for as long as you take, so a
