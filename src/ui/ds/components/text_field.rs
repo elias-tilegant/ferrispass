@@ -65,6 +65,10 @@ impl TextField {
     }
 
     /// A sentence under the field that says what is wrong and what to do.
+    ///
+    /// It wraps at the field's width. GPUI measures text as one long line, so
+    /// a `flex_1` wrapper around the field needs `min_w_0` as well, or the
+    /// sentence widens the wrapper.
     pub fn error(mut self, sentence: impl Into<SharedString>) -> Self {
         self.error = Some(sentence.into());
         self
@@ -121,6 +125,8 @@ impl RenderOnce for TextField {
         div()
             .flex()
             .flex_col()
+            .w_full()
+            .min_w_0()
             .gap(u(dimension::SPACE_4))
             .child(
                 div()
@@ -164,9 +170,13 @@ fn error_line(field: ElementId, sentence: SharedString, cx: &App) -> Stateful<Di
                 .items_center()
                 .h(u(TextStyle::Callout.line_height()))
                 .child(
-                    Icon::new(IconName::CircleX)
-                        .size(u(ERROR_GLYPH))
-                        .text_color(color),
+                    div()
+                        .debug_selector(|| "fp-text-field-error-glyph".into())
+                        .child(
+                            Icon::new(IconName::CircleX)
+                                .size(u(ERROR_GLYPH))
+                                .text_color(color),
+                        ),
                 ),
         )
         // Without a minimum of zero, a flex item is as wide as its longest
@@ -473,41 +483,102 @@ mod tests {
     }
 
     /// A long sentence wraps beside its glyph instead of running out of the
-    /// field, and the field grows by the lines it takes.
+    /// field, wherever a screen puts the field, and what follows the field
+    /// moves down by the lines it takes.
     #[gpui::test]
     fn a_long_error_wraps_within_the_field(cx: &mut TestAppContext) {
         const SENTENCE: &str = "That was not the right master password. Check Caps Lock and \
                                 the keyboard layout, then try again.";
         const WIDTH: f32 = 240.0;
-        let _lock = ds::tests::lock_mode();
-        for text_size in [TEXT_SIZE_STANDARD, TEXT_SIZE_LARGE] {
-            apply_text_size(cx, text_size);
-            let cx = probe::window(cx, |window, cx| {
-                let state = cx.new(|cx| InputState::new(window, cx));
+        type Place = fn(gpui::AnyElement) -> Div;
+        let places: [(&str, Place); 4] = [
+            ("block", |field| div().w(px(WIDTH)).child(field)),
+            ("row", |field| div().flex().w(px(WIDTH)).child(field)),
+            ("column at the start", |field| {
                 div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
                     .w(px(WIDTH))
-                    .underline()
-                    .child(TextField::new("server", &state, text("Server")).error(text(SENTENCE)))
-                    .into_any_element()
-            });
-            let input = cx.debug_bounds("fp-text-field-input").expect("the input");
-            let error = cx.debug_bounds("fp-text-field-error").expect("the error");
-            let below: Vec<_> = painted_lines(cx)
-                .into_iter()
-                .map(|(line, _)| line)
-                .filter(|line| line.top() >= input.bottom())
-                .collect();
-            assert!(below.len() > 1, "at {text_size}: one line only: {below:?}");
-            for line in &below {
-                assert!(
-                    line.right() <= input.right() + px(0.5),
-                    "at {text_size}: a line ends outside the field: {line:?}, input {input:?}"
-                );
-                assert!(
-                    line.bottom() <= error.bottom() + px(0.5),
-                    "at {text_size}: a line hangs below the field: {line:?}, error {error:?}"
-                );
+                    .child(field)
+            }),
+            ("beside another item", |field| {
+                div()
+                    .flex()
+                    .w(px(WIDTH + 100.))
+                    .child(div().flex_1().min_w_0().child(field))
+                    .child(div().flex_none().w(px(100.)))
+            }),
+        ];
+        let _lock = ds::tests::lock_mode();
+        let mut wrong = Vec::new();
+        for text_size in [TEXT_SIZE_STANDARD, TEXT_SIZE_LARGE] {
+            for (name, place) in places {
+                apply_text_size(cx, text_size);
+                let cx = probe::window(cx, move |window, cx| {
+                    let state = cx.new(|cx| InputState::new(window, cx));
+                    let field = TextField::new("server", &state, text("Server"))
+                        .error(text(SENTENCE))
+                        .into_any_element();
+                    div()
+                        .underline()
+                        .child(place(field))
+                        .child(div().debug_selector(|| "after".into()).h(px(1.)))
+                        .into_any_element()
+                });
+                let input = cx.debug_bounds("fp-text-field-input").expect("the input");
+                let error = cx.debug_bounds("fp-text-field-error").expect("the error");
+                let glyph = cx
+                    .debug_bounds("fp-text-field-error-glyph")
+                    .expect("the glyph");
+                let after = cx.debug_bounds("after").expect("what follows");
+                let below: Vec<_> = painted_lines(cx)
+                    .into_iter()
+                    .map(|(line, _)| line)
+                    .filter(|line| line.top() >= input.bottom())
+                    .collect();
+                let scale = text_size / TEXT_SIZE_STANDARD;
+                let line_height = px(TextStyle::Callout.line_height() * scale);
+                let near = px(0.5);
+                let right = input.left() + px(WIDTH) + near;
+                let checks = [
+                    ("the sentence wraps", below.len() > 1),
+                    ("the input keeps to its place", input.right() <= right),
+                    (
+                        "every line ends inside",
+                        below.iter().all(|line| line.right() <= right),
+                    ),
+                    (
+                        "every line starts after the glyph",
+                        below.iter().all(|line| line.left() >= glyph.right()),
+                    ),
+                    (
+                        "the glyph is on the first line",
+                        (glyph.center().y - error.top() - line_height / 2.).abs() <= px(1.),
+                    ),
+                    (
+                        "the glyph keeps its size",
+                        (glyph.size.width - px(ERROR_GLYPH * scale)).abs() <= near,
+                    ),
+                    (
+                        "the error is as high as its lines",
+                        error.size.height >= line_height * below.len() as f32 - px(1.),
+                    ),
+                    (
+                        "what follows moves down",
+                        after.top() >= error.bottom() - near,
+                    ),
+                ];
+                for (what, holds) in checks {
+                    if !holds {
+                        wrong.push(format!(
+                            "{name} at {text_size}: not so: {what}; input {input:?}, \
+                             error {error:?}, glyph {glyph:?}, lines {below:?}"
+                        ));
+                    }
+                }
             }
         }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }
