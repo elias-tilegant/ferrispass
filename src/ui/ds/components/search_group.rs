@@ -78,14 +78,24 @@ impl SearchGroup {
     /// field and the list go on as the caller made them.
     fn build(self, cx: &App) -> Built {
         let focus = self.field.focus_handle(cx);
+        // Without a row the group is as high as its field, so that what the
+        // panel says instead follows right below it.
+        let empty = self.list.is_empty();
+        let group = group(self.id, self.name, self.description, &focus)
+            .flex()
+            .flex_col();
         Built {
-            group: group(self.id, self.name, self.description, &focus)
-                .flex()
-                .flex_col()
-                .gap(u(dimension::SPACE_8))
-                .size_full(),
+            group: if empty {
+                group.w_full().flex_none()
+            } else {
+                group.gap(u(dimension::SPACE_8)).size_full()
+            },
             field: self.field,
-            frame: div().flex_1().min_h(px(0.)),
+            frame: if empty {
+                div().h_0()
+            } else {
+                div().flex_1().min_h(px(0.))
+            },
             list: self.list,
         }
     }

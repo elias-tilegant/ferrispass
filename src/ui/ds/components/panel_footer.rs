@@ -29,8 +29,9 @@ use super::button::ClickHandler;
 use super::{IconButton, Shortcut, counted};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::{ColorSet, dimension};
-use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
+use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, u};
 
 /// The footer shows at most this many shortcut pairs after the first line.
 pub const MAX_MORE: usize = 3;
@@ -45,6 +46,9 @@ const MAIN_GLYPH: f32 = 16.0;
 
 /// Size of the glyph before the line about what to connect to first.
 const VIA_GLYPH: f32 = 12.0;
+
+/// Size of the tick before what was just done, in points.
+const CONFIRMED_GLYPH: f32 = 14.0;
 
 /// Between the pairs of the second line in the description.
 const LIST_SEPARATOR: &str = ", ";
@@ -117,6 +121,7 @@ pub struct PanelFooter {
     primary: Option<Shortcut>,
     more: Vec<Shortcut>,
     connect_first: Option<SharedString>,
+    confirmed: Option<SharedString>,
     tone: FooterTone,
     on_more: ClickHandler,
     menu_open: bool,
@@ -133,6 +138,7 @@ impl PanelFooter {
             primary: None,
             more: Vec::new(),
             connect_first: None,
+            confirmed: None,
             tone: FooterTone::Normal,
             on_more: Rc::new(on_more),
             menu_open: false,
@@ -165,6 +171,14 @@ impl PanelFooter {
         self
     }
 
+    /// What was just done, such as "Password copied": a tick and the words
+    /// at the end of the first line, where they move no shortcut and wrap
+    /// nothing, also with larger text.
+    pub fn confirmed(mut self, text: impl Into<SharedString>) -> Self {
+        self.confirmed = Some(text.into());
+        self
+    }
+
     pub fn tone(mut self, tone: FooterTone) -> Self {
         self.tone = tone;
         self
@@ -187,6 +201,7 @@ impl PanelFooter {
         let pairs: Vec<String> = self.more.iter().map(spoken).collect();
         sentences.push(pairs.join(LIST_SEPARATOR));
         sentences.extend(self.tone.note().map(ToString::to_string));
+        sentences.extend(self.confirmed.as_ref().map(ToString::to_string));
         sentences.extend(self.connect_first.as_ref().map(ToString::to_string));
         let mut text = String::new();
         for sentence in sentences.iter().map(|sentence| sentence.trim()) {
@@ -259,6 +274,7 @@ struct Built {
     second: Div,
     more: Vec<(Div, Shortcut)>,
     note: Option<(Div, SharedString)>,
+    confirmed: Option<(Div, Icon, SharedString)>,
     via: Option<(Div, Icon, SharedString)>,
     menu: IconButton,
 }
@@ -273,19 +289,22 @@ impl PanelFooter {
             .items_start()
             .gap(u(dimension::SPACE_8))
             .w_full()
-            .pt(u(dimension::SPACE_8))
+            .pt(u(dimension::SPACE_4))
             .border_t_1()
             .border_color(colors.border_separator.hsla);
         let lines = counted(div(), "fp-footer-lines")
             .flex()
             .flex_col()
-            .gap(u(dimension::SPACE_6))
+            .gap(u(dimension::SPACE_2))
             .flex_1()
             .min_w(px(0.));
         let main = counted(div(), "fp-footer-main")
             .debug_selector(|| "fp-footer-main".into())
             .flex()
             .items_center()
+            // As high as the menu button, which stands centered on it. An
+            // empty line keeps its height, so the rule above never moves.
+            .min_h(u(dimension::HEIGHT_CONTROL))
             .gap(u(dimension::SPACE_8));
         let glyph = self
             .tone
@@ -293,6 +312,9 @@ impl PanelFooter {
             .map(|glyph| Icon::new(glyph).size(u(MAIN_GLYPH)).text_color(main_color));
         let primary = self.primary.map(|primary| {
             primary
+                .min_w(px(0.))
+                .overflow_hidden()
+                .whitespace_nowrap()
                 .text_style(TextStyle::Headline)
                 .text_color(main_color)
         });
@@ -301,6 +323,7 @@ impl PanelFooter {
             .flex()
             .flex_wrap()
             .items_center()
+            .min_h(u(dimension::HEIGHT_KEYCAP))
             .gap(u(dimension::SPACE_16));
         let more = self
             .more
@@ -319,6 +342,23 @@ impl PanelFooter {
                 .text_style(TextStyle::Callout)
                 .text_color(self.tone.note_color(colors));
             (place, note.clone())
+        });
+        let confirmed = self.confirmed.map(|text| {
+            let color = colors.status_ok_text.hsla;
+            let place = counted(div(), "fp-footer-confirmed")
+                .debug_selector(|| "fp-footer-confirmed".into())
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(u(dimension::SPACE_4))
+                .ml_auto()
+                .text_style(TextStyle::Callout)
+                .font_weight(MEDIUM)
+                .text_color(color);
+            let glyph = Icon::new(FpIcon::Check)
+                .size(u(CONFIRMED_GLYPH))
+                .text_color(color);
+            (place, glyph, text)
         });
         let via = self.connect_first.map(|text| {
             let place = counted(div(), "fp-footer-via")
@@ -350,6 +390,7 @@ impl PanelFooter {
             second,
             more,
             note,
+            confirmed,
             via,
             menu,
         }
@@ -378,6 +419,7 @@ impl PanelFooter {
             second,
             more,
             note,
+            confirmed,
             via,
             menu,
         } = make().build(cx);
@@ -397,6 +439,14 @@ impl PanelFooter {
             parts.push(part("note place", place));
             parts.push(part("note", note));
         }
+        if let Some((place, glyph, text)) = confirmed {
+            parts.push(part("confirmed", place));
+            parts.push(part(
+                "confirmed glyph",
+                RenderOnce::render(glyph, window, cx),
+            ));
+            parts.push(part("confirmed text", text));
+        }
         if let Some((place, glyph, text)) = via {
             parts.push(part("via", place));
             parts.push(part("via glyph", RenderOnce::render(glyph, window, cx)));
@@ -413,6 +463,11 @@ impl PanelFooter {
 /// at the end.
 fn assemble(built: Built) -> Div {
     let main = built.main.children(built.glyph).children(built.primary);
+    let main = main.children(
+        built
+            .confirmed
+            .map(|(place, glyph, text)| place.child(glyph).child(text)),
+    );
     let second = built
         .second
         .children(
@@ -640,6 +695,23 @@ mod tests {
             tie.description_text(),
             "⏎ Open website. 2 identical matches"
         );
+    }
+
+    /// What was just done stands at the end of the first line, in the
+    /// green of a success, and is in the description.
+    #[gpui::test]
+    fn a_confirmation_stands_at_the_end_of_the_first_line(cx: &mut TestAppContext) {
+        let build = || sap_footer().confirmed(text("Password copied"));
+        assert!(build().description_text().contains("Password copied"));
+        let color = probe::in_frame(cx, move |_, cx| {
+            let (mut place, _, _) = build().build(cx).confirmed.expect("the confirmation");
+            Styled::text_style(&mut place).color
+        });
+        assert_eq!(color, Some(LIGHT.status_ok_text.hsla));
+        let cx = probe::window(cx, move |_, _| build().into_any_element());
+        let line = cx.debug_bounds("fp-footer-main").expect("the line");
+        let said = cx.debug_bounds("fp-footer-confirmed").expect("the tick");
+        assert_eq!(said.right(), line.right());
     }
 
     /// The footer shows at most three more pairs. A fourth fails in a debug

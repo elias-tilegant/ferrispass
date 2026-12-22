@@ -28,7 +28,7 @@
 use gpui::{
     App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px,
+    div, prelude::FluentBuilder as _, px, relative,
 };
 
 use super::focus_ring::{Outline, keyboard_focus_ring};
@@ -36,7 +36,7 @@ use super::keycap::{keys_text, parse_keys};
 use super::{AccessibilityId, Button, Chip, Tile, VaultBadge};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::{ColorSet, dimension};
-use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
+use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
 
 /// Between the parts of a row's name. A comma reads the same in every
 /// language the app speaks.
@@ -44,6 +44,10 @@ const NAME_SEPARATOR: &str = ", ";
 
 /// Between the parts of the second line.
 const LINE_SEPARATOR: &str = " · ";
+
+/// How much of a one-line row the title may take while a second line stands
+/// next to it.
+const TITLE_SHARE: f32 = 0.75;
 
 /// What a row says about its entry, each part in the words VoiceOver reads:
 /// from a text key through `tr!`, or from the entry itself.
@@ -195,7 +199,7 @@ pub struct Row {
     parts: RowParts,
     tile: Tile,
     chip: Option<Chip>,
-    badge: VaultBadge,
+    badge: Option<VaultBadge>,
     selected: bool,
     focused: bool,
     shortcut_index: Option<u8>,
@@ -217,7 +221,7 @@ impl Row {
         count: usize,
         parts: RowParts,
         tile: Tile,
-        badge: VaultBadge,
+        badge: impl Into<Option<VaultBadge>>,
     ) -> Self {
         debug_assert!(index < count, "row {index} in a list of {count}");
         Self {
@@ -227,7 +231,7 @@ impl Row {
             parts,
             tile,
             chip: None,
-            badge,
+            badge: badge.into(),
             selected: false,
             focused: true,
             shortcut_index: None,
@@ -374,6 +378,7 @@ fn keys_hint(keys: SharedString, colors: &ColorSet) -> Div {
         .debug_selector(|| "fp-row-keys".into())
         .flex_none()
         .text_style(TextStyle::Caption)
+        .font_features(tabular_figures())
         .text_color(colors.text_tertiary.hsla)
         .child(keys)
 }
@@ -393,7 +398,7 @@ struct Inside {
     title: Div,
     chip: Option<Chip>,
     second_line: Option<Div>,
-    badge: VaultBadge,
+    badge: Option<VaultBadge>,
     keys: Option<Div>,
     verb: Option<Button>,
 }
@@ -453,13 +458,17 @@ fn lay_out(row: Stateful<Div>, inside: Inside, density: RowDensity) -> Stateful<
             .gap(u(dimension::SPACE_8))
             .flex_1()
             .min_w(px(0.))
-            .child(title_line)
+            // The second line gives way first: in a title such as "NHP 100"
+            // the client number stands at the end.
+            .child(title_line.when(inside.second_line.is_some(), |line| {
+                line.flex_shrink_0().max_w(relative(TITLE_SHARE))
+            }))
             .children(inside.second_line)
-            .children(inside.chip)
+            .children(inside.chip.map(|chip| div().flex_none().child(chip)))
     };
     row.child(inside.tile)
         .child(text)
-        .child(inside.badge)
+        .children(inside.badge)
         .children(inside.keys)
         .children(inside.verb.map(|verb| {
             div()
@@ -523,7 +532,20 @@ impl RenderOnce for Row {
             None => row,
         };
         let density = self.density;
-        lay_out(row, self.inside(pointer_over, colors), density).children(ring)
+        // With increased contrast the selected row has an edge; in the other
+        // looks its color is transparent. The ring stands in its place.
+        let edge = (selected && ring.is_none()).then(|| {
+            div()
+                .debug_selector(|| "fp-row-edge".into())
+                .absolute()
+                .inset_0()
+                .border_1()
+                .border_color(colors.row_selected_border.hsla)
+                .rounded(px(dimension::RADIUS_MD))
+        });
+        lay_out(row, self.inside(pointer_over, colors), density)
+            .children(edge)
+            .children(ring)
     }
 }
 
@@ -711,7 +733,9 @@ mod tests {
         if let Some(line) = inside.second_line {
             nodes.push(read("second line", line));
         }
-        nodes.push(read("badge", RenderOnce::render(inside.badge, window, cx)));
+        if let Some(badge) = inside.badge {
+            nodes.push(read("badge", RenderOnce::render(badge, window, cx)));
+        }
         if let Some(keys) = inside.keys {
             nodes.push(read("keys", keys));
         }

@@ -70,7 +70,7 @@ pub use search_group::SearchGroup;
 pub use secret_field::{CopyState, SecretField};
 pub use shortcut::Shortcut;
 pub use switch::Switch;
-pub use text_field::TextField;
+pub use text_field::{TextField, field_box};
 pub use tile::Tile;
 pub use vault_badge::{VaultBadge, initial_for};
 
@@ -1506,6 +1506,7 @@ mod tests {
             footer = footer.connect_first(SharedString::new_static(
                 "Connect first: Nordhafen GP (VPN)",
             ));
+            footer = footer.confirmed(SharedString::new_static("Password copied"));
         }
         footer
     }
