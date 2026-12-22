@@ -20,9 +20,8 @@
 //!    (`activity::touch(Panel)`); the shortcut that opens it counts in
 //!    `services::hotkeys`.
 //! 5. Cmd+W and Escape close the panel and nothing else: no vault is locked,
-//!    a visible app is not hidden, and the main window stays as it was; over
-//!    a hidden app, rule 11 applies. Cmd+M
-//!    minimizes nothing while the panel is in front.
+//!    the app is neither hidden nor unhidden, and the main window stays as
+//!    it was. Cmd+M minimizes nothing while the panel is in front.
 //! 6. It closes when it loses the keyboard, as after a click elsewhere, and
 //!    when the vault is locked. Locking also forgets the search.
 //! 7. The window is built anew every time it opens; the search and the
@@ -42,15 +41,10 @@
 //!     nothing from a vault is shown. When no vault waits on the unlock
 //!     screen, opening the panel puts the most recent one there, so that
 //!     its header is read and Touch ID can unlock it.
-//! 11. Over an app hidden from the Dock or with Cmd+W, the panel
-//!     unhides the app without activating it and keeps the main window off
-//!     the screen (`platform::activation`). Once the panel's window is gone,
-//!     the main window goes back and the app is hidden again, so that the
-//!     app comes back with its main window the next time it is unhidden.
-//!     Only when the app was hidden as the panel opened: a visible,
-//!     minimized or windowless app opens and closes the panel without any
-//!     of it. When the panel closes for the main window, the app is not
-//!     hidden again; the main window comes back instead.
+//! 11. Over an app hidden from the Dock or with Cmd+W, the app stays hidden
+//!     and the main window stays off the screen, while the panel is open and
+//!     after it closes (`platform::activation`). Only a command that needs
+//!     the main window brings the app back.
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Entity, Global, Pixels, Subscription, Task,
@@ -60,7 +54,7 @@ use gpui_component::Root;
 
 use crate::app::{AppState, VaultStatus};
 use crate::launch::{LaunchContext, LaunchError, LaunchHandle, LaunchTarget};
-use crate::platform::activation::{self, KeptOut};
+use crate::platform::activation;
 use crate::ui::vm::panel::{Hint, PanelVm};
 
 pub mod locked;
@@ -84,11 +78,6 @@ struct PanelWindow {
     /// Launch files handed to SAP GUI, each removed after the cleanup time
     /// from the settings, or when the vault is locked. Drop = remove.
     launches: Vec<Task<()>>,
-    /// The app was hidden when the open window opened: the windows the
-    /// unhide brought back and the panel ordered out again. If the panel
-    /// closed during menu tracking, keep them here until the choice or
-    /// dismissal decides whether to bring them back or hide the app.
-    kept_out: Option<KeptOut>,
     closed_from_inside: Option<std::time::Instant>,
     _state_changes: Subscription,
 }
@@ -111,7 +100,6 @@ fn panel(cx: &mut App) -> Option<(Entity<PanelVm>, Entity<AppState>)> {
         vm: vm.clone(),
         state: state.clone(),
         launches: Vec::new(),
-        kept_out: None,
         closed_from_inside: None,
         _state_changes: subscription,
     });
@@ -145,15 +133,12 @@ fn forget_search_and_launches(vm: &Entity<PanelVm>, cx: &mut App) {
 }
 
 /// A command can reopen Quick Access before the state observer runs.
-/// Wipe the previous search first. Leave the hidden windows for the
-/// command or dismissal to restore, just as on focus loss during tracking.
+/// Wipe the previous search first.
 pub(crate) fn locked_during_menu(cx: &mut App) {
     let Some(vm) = cx.try_global::<PanelWindow>().map(|p| p.vm.clone()) else {
         return;
     };
-    if let Some(kept_out) = remove_panel(cx) {
-        cx.global_mut::<PanelWindow>().kept_out = Some(kept_out);
-    }
+    close(cx);
     forget_search_and_launches(&vm, cx);
 }
 
@@ -196,9 +181,8 @@ pub fn toggle(cx: &mut App) {
 }
 
 /// Opens the panel over whatever app is in front, without activating
-/// FerrisPass. A search from less than two minutes ago is still there. Over
-/// a hidden FerrisPass the app is unhidden without activation first, and the
-/// windows that brings back are ordered out again.
+/// FerrisPass. A search from less than two minutes ago is still there. A
+/// hidden FerrisPass stays hidden.
 pub fn open(cx: &mut App) {
     open_with_hint(None, cx);
 }
@@ -224,12 +208,6 @@ pub(crate) fn open_with_hint(hint: Option<Hint>, cx: &mut App) {
         vm.hint = hint;
         vm.refresh(state.read(cx));
     });
-    let kept_out = cx.global_mut::<PanelWindow>().kept_out.take().or_else(|| {
-        activation::app_is_hidden().then(|| {
-            activation::unhide_without_activation(cx);
-            activation::order_out_app_windows()
-        })
-    });
     let opened = cx.open_window(window_options(cx), |window, cx| {
         let view = cx.new(|cx| PanelView::new(vm, state, window, cx));
         cx.global_mut::<PanelWindow>().view = Some(view.downgrade());
@@ -240,15 +218,11 @@ pub(crate) fn open_with_hint(hint: Option<Hint>, cx: &mut App) {
             let panel = cx.global_mut::<PanelWindow>();
             panel.handle = Some(handle.into());
             panel.closed_from_inside = None;
-            panel.kept_out = kept_out;
+            let _ = handle.update(cx, |_, window, _| activation::show_panel(window));
         }
-        // No panel to show: the app goes back to how it was.
         Err(_) => {
             let vm = cx.global::<PanelWindow>().vm.clone();
             vm.update(cx, |vm, _| vm.hint = None);
-            if let Some(kept_out) = kept_out {
-                hide_again(kept_out, cx);
-            }
         }
     }
 }
@@ -277,26 +251,6 @@ fn put_recent_vault_on_the_unlock_screen(state: &Entity<AppState>, cx: &mut App)
 /// Closes the panel from outside its window: the shortcut, a lock. What was
 /// typed while locked is wiped. Removes the window and activates nothing.
 pub fn close(cx: &mut App) {
-    close_for_command(cx, |_| false);
-}
-
-/// Close first, then let the command decide whether it needs the main
-/// window. Restore windows only after the outcome is known, so a hidden
-/// app never hides again just before it has to show a warning.
-pub(crate) fn close_for_command(cx: &mut App, command: impl FnOnce(&mut App) -> bool) -> bool {
-    let kept_out = remove_panel(cx).or_else(|| take_parked_windows(cx));
-    let needs_main = command(cx);
-    if let Some(kept_out) = kept_out {
-        if needs_main {
-            activation::order_front(&kept_out, cx);
-        } else {
-            hide_again(kept_out, cx);
-        }
-    }
-    needs_main
-}
-
-fn remove_panel(cx: &mut App) -> Option<KeptOut> {
     let view = cx
         .try_global::<PanelWindow>()
         .and_then(|panel| panel.view.as_ref())
@@ -304,84 +258,45 @@ fn remove_panel(cx: &mut App) -> Option<KeptOut> {
     if let Some(view) = view {
         view.update(cx, |view, _| view.locked.wipe());
     }
-    let (handle, kept_out) = forget_window(cx)?;
-    let _ = handle.update(cx, |_, window, _| window.remove_window());
-    kept_out
+    if let Some(handle) = forget_window(cx) {
+        let _ = handle.update(cx, |_, window, _| window.remove_window());
+    }
 }
 
 /// Closes the panel from inside its window, whose handle cannot be updated
 /// from there: Escape, Cmd+W, an action that hands over to another app, and
 /// the panel losing the keyboard. `PanelView::close` wipes what was typed
-/// while locked first. An app that was hidden when the panel opened is
-/// hidden again once GPUI has removed the panel's window, which happens
-/// when the window's update ends.
+/// while locked first.
 fn close_from(window: &mut Window, cx: &mut App) {
     cx.global_mut::<PanelWindow>().closed_from_inside = Some(cx.background_executor().now());
-    let kept_out = forget_window(cx).and_then(|(_, kept_out)| kept_out);
-    window.remove_window();
-    if let Some(kept_out) = kept_out {
-        cx.defer(move |cx| hide_again(kept_out, cx));
-    }
+    close_for_main_window(window, cx);
 }
 
 /// Closes the panel from inside its window for the main window, which the
-/// caller shows next. An app that was hidden when the panel opened stays
-/// unhidden, and the windows the panel ordered out come back.
+/// caller shows next.
 fn close_for_main_window(window: &mut Window, cx: &mut App) {
-    let kept_out = forget_window(cx).and_then(|(_, kept_out)| kept_out);
+    forget_window(cx);
     window.remove_window();
-    if let Some(kept_out) = kept_out {
-        activation::order_front(&kept_out, cx);
-    }
 }
 
-fn take_parked_windows(cx: &mut App) -> Option<KeptOut> {
-    if !cx.has_global::<PanelWindow>() || is_open(cx) {
-        return None;
-    }
-    cx.global_mut::<PanelWindow>().kept_out.take()
-}
-
-/// A cancelled menu has no command to take over the hidden windows.
-pub(crate) fn menu_dismissed(cx: &mut App) {
-    if let Some(kept_out) = take_parked_windows(cx) {
-        hide_again(kept_out, cx);
-    }
-}
-
-/// Hides the app again after the panel showed over it while it was hidden.
-/// The windows the panel ordered out go back first, so that the hide takes
-/// them along: an unhide, a click in the Dock or Cmd+Tab, brings back only
-/// the windows that were on the screen when the app was hidden.
-fn hide_again(kept_out: KeptOut, cx: &mut App) {
-    // Hiding during tracking can cancel the selection. The panel and its
-    // input are already gone. Keep only the windows to restore.
-    if crate::platform::status_item::menu_is_open() {
-        cx.global_mut::<PanelWindow>().kept_out = Some(kept_out);
-        return;
-    }
-    activation::restore_and_hide(&kept_out, cx);
-}
-
-/// Takes the open window's handle, and what the panel ordered out over a
-/// hidden app, and notes when the panel closed, so its search is kept for
-/// two minutes.
-fn forget_window(cx: &mut App) -> Option<(AnyWindowHandle, Option<KeptOut>)> {
+/// Takes the open window's handle and notes when the panel closed, so its
+/// search is kept for two minutes.
+fn forget_window(cx: &mut App) -> Option<AnyWindowHandle> {
     if !cx.has_global::<PanelWindow>() {
         return None;
     }
     let panel = cx.global_mut::<PanelWindow>();
     panel.view = None;
     let handle = panel.handle.take()?;
-    let kept_out = panel.kept_out.take();
     let vm = panel.vm.clone();
     let now = cx.background_executor().now();
     vm.update(cx, |vm, _| vm.remember(now));
-    Some((handle, kept_out))
+    Some(handle)
 }
 
 /// A non-activating panel that takes the keyboard, 680 by 460 points, in the
-/// upper part of the main display, not movable and not resizable.
+/// upper part of the main display, not movable and not resizable. It is made
+/// off the screen; [`activation::show_panel`] shows it.
 pub fn window_options(cx: &App) -> WindowOptions {
     let display = cx.primary_display();
     let bounds = display
@@ -392,7 +307,7 @@ pub fn window_options(cx: &App) -> WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
         focus: true,
-        show: true,
+        show: false,
         kind: WindowKind::PopUp,
         is_movable: false,
         is_resizable: false,

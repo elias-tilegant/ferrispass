@@ -111,7 +111,6 @@ fn handle(event: Event, choice: &mut Option<CommandId>, cx: &mut App) {
             LockCheck::Locked => {
                 panel::locked_during_menu(cx);
                 if matches!(event, Event::Click(_)) && was_open {
-                    panel::menu_dismissed(cx);
                     return;
                 }
             }
@@ -135,8 +134,6 @@ fn handle(event: Event, choice: &mut Option<CommandId>, cx: &mut App) {
         Event::MenuClosed => {
             if let Some(command) = choice.take() {
                 run(command, cx);
-            } else {
-                panel::menu_dismissed(cx);
             }
         }
     }
@@ -229,7 +226,8 @@ fn run(command: CommandId, cx: &mut App) {
     }
     // A veto must be visible even when the editor was hidden behind
     // Quick Access. Successful locks need not bring the app forward.
-    let needs_main = panel::close_for_command(cx, |cx| match command {
+    panel::close(cx);
+    let needs_main = match command {
         CommandId::APP_OPEN | CommandId::APP_SETTINGS => true,
         CommandId::APP_LOCK_ALL => {
             dispatch(actions::LockVault, cx);
@@ -244,7 +242,7 @@ fn run(command: CommandId, cx: &mut App) {
         }
         CommandId::APP_QUIT => !actions::quit_from_anywhere(cx),
         _ => false,
-    });
+    };
     if needs_main {
         show_main(cx);
         if command == CommandId::APP_SETTINGS {

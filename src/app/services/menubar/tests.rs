@@ -1,8 +1,5 @@
 use super::*;
-use crate::platform::{
-    activation::fake as windows,
-    status_item::fake::{self, Step},
-};
+use crate::platform::status_item::fake::{self, Step};
 use crate::ui::windows::panel::tests::{Harness, entry, open_app};
 use gpui::{AnyWindowHandle, AppContext, TestAppContext};
 use std::time::{Duration, SystemTime};
@@ -77,69 +74,6 @@ fn a_click_on_the_item_closes_an_open_panel_in_either_order(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn a_click_over_a_hidden_app_opens_the_panel_and_keeps_the_item(cx: &mut TestAppContext) {
-    let _app = setup(cx);
-    windows::hide_for_test();
-    windows::delay_visibility_for_test();
-    click(cx);
-    assert!(opened(cx));
-    assert!(fake::item_on_screen());
-    assert_eq!(
-        windows::on_screen(),
-        [crate::platform::status_item::window_number().unwrap()]
-    );
-    assert_eq!(
-        windows::steps(),
-        [windows::Step::Unhide, windows::Step::OrderOut]
-    );
-}
-
-fn dismiss_while_hide_is_pending(cx: &mut TestAppContext) -> Harness {
-    let app = setup(cx);
-    windows::hide_for_test();
-    click(cx);
-    assert!(opened(cx));
-    windows::delay_hide_for_test(0.75);
-    cx.update(panel::close);
-    cx.run_until_parked();
-    assert!(!opened(cx));
-    assert_eq!(windows::alpha(), 0.);
-    app
-}
-
-#[gpui::test]
-fn open_restores_opacity_after_panel_dismissal(cx: &mut TestAppContext) {
-    let app = dismiss_while_hide_is_pending(cx);
-    choose(cx, CommandId::APP_OPEN);
-    assert_eq!(windows::alpha(), 0.75);
-    assert!(is_active(cx, app.main));
-}
-
-#[gpui::test]
-fn settings_restores_opacity_after_panel_dismissal(cx: &mut TestAppContext) {
-    let app = dismiss_while_hide_is_pending(cx);
-    choose(cx, CommandId::APP_QUICK_ACCESS);
-    assert!(opened(cx));
-    assert_eq!(windows::alpha(), 0.);
-    choose(cx, CommandId::APP_SETTINGS);
-    assert_eq!(windows::alpha(), 0.75);
-    assert!(is_active(cx, app.main));
-}
-
-#[gpui::test]
-fn a_successful_menu_lock_does_not_restore_opacity_during_hide(cx: &mut TestAppContext) {
-    let app = dismiss_while_hide_is_pending(cx);
-    choose(cx, CommandId::APP_LOCK_ALL);
-    assert!(app.state.read_with(cx, |state, _| is_locked(state)));
-    assert_eq!(windows::alpha(), 0.);
-    windows::finish_hide();
-    cx.executor().advance_clock(Duration::from_millis(32));
-    cx.run_until_parked();
-    assert_eq!(windows::alpha(), 0.75);
-    assert!(!windows::on_screen().contains(&windows::MAIN_WINDOW));
-}
-
-#[gpui::test]
 fn installing_twice_starts_one_listener(cx: &mut TestAppContext) {
     let app = setup(cx);
     let before = fake::steps();
@@ -156,9 +90,9 @@ fn the_service_does_nothing_without_an_item(cx: &mut TestAppContext) {
     fake::enable();
     let _previous = status_item::install().unwrap();
     fake::right_click();
-    assert!(status_item::menu_is_open());
+    assert!(fake::shown_menu().is_some());
     let app = open_app(cx, &[]);
-    assert!(!status_item::menu_is_open());
+    assert!(fake::shown_menu().is_none());
     cx.update(|cx| {
         install(app.state.clone(), cx);
         assert!(!cx.has_global::<Listener>());
@@ -513,7 +447,6 @@ fn dirty_editor(cx: &mut TestAppContext) -> Harness {
     cx.simulate_input(app.main, "Bank");
     cx.run_until_parked();
     SHOWS.set(0);
-    windows::hide_for_test();
     let panel = app.open_panel(cx);
     activate(cx, panel);
     app
@@ -527,11 +460,6 @@ fn menu_lock_shows_the_editor_if_a_draft_blocks_it(cx: &mut TestAppContext) {
     assert!(!opened(cx));
     assert!(!app.state.read_with(cx, |state, _| is_locked(state)));
     assert_eq!(SHOWS.get(), 1);
-    assert!(
-        !windows::steps()
-            .iter()
-            .any(|s| matches!(s, windows::Step::Hide { .. }))
-    );
     choose(cx, CommandId::APP_LOCK_ALL);
     assert!(app.state.read_with(cx, |state, _| is_locked(state)));
 }
@@ -544,18 +472,12 @@ fn menu_quit_shows_the_editor_if_a_draft_blocks_it(cx: &mut TestAppContext) {
     assert!(!opened(cx));
     assert!(!app.state.read_with(cx, |state, _| is_locked(state)));
     assert_eq!(SHOWS.get(), 1);
-    assert!(
-        !windows::steps()
-            .iter()
-            .any(|s| matches!(s, windows::Step::Hide { .. }))
-    );
 }
 
 #[gpui::test]
-fn menu_handoff_restores_hidden_windows_without_hiding_again(cx: &mut TestAppContext) {
+fn menu_handoff_closes_the_panel_and_shows_the_main_window(cx: &mut TestAppContext) {
     let app = setup(cx);
     for command in [CommandId::APP_OPEN, CommandId::APP_SETTINGS] {
-        windows::hide_for_test();
         let panel = app.open_panel(cx);
         activate(cx, panel);
         SHOWS.set(0);
@@ -563,12 +485,6 @@ fn menu_handoff_restores_hidden_windows_without_hiding_again(cx: &mut TestAppCon
         assert!(!opened(cx));
         assert_eq!(SHOWS.get(), 1);
         assert!(is_active(cx, app.main));
-        assert_eq!(windows::steps().last(), Some(&windows::Step::OrderFront));
-        assert!(
-            !windows::steps()
-                .iter()
-                .any(|s| matches!(s, windows::Step::Hide { .. }))
-        );
     }
 }
 
@@ -636,7 +552,6 @@ fn menu_quick_access_keeps_a_focused_panel(cx: &mut TestAppContext) {
 #[gpui::test]
 fn menu_choice_after_panel_focus_loss_still_reaches_main(cx: &mut TestAppContext) {
     let app = setup(cx);
-    windows::hide_for_test();
     let panel = app.open_panel(cx);
     activate(cx, panel);
     fake::right_click();
@@ -644,7 +559,7 @@ fn menu_choice_after_panel_focus_loss_still_reaches_main(cx: &mut TestAppContext
     gpui::VisualTestContext::from_window(panel, cx).deactivate_window();
     cx.run_until_parked();
     assert!(!opened(cx));
-    assert_menu_held();
+    assert!(fake::shown_menu().is_some());
     fake::choose(3);
     cx.run_until_parked();
     assert!(is_active(cx, app.main));
@@ -654,50 +569,35 @@ fn menu_choice_after_panel_focus_loss_still_reaches_main(cx: &mut TestAppContext
     )));
 }
 
-fn assert_menu_held() {
-    assert!(fake::shown_menu().is_some());
-    assert!(!windows::on_screen().contains(&windows::MAIN_WINDOW));
-    assert!(
-        !windows::steps()
-            .iter()
-            .any(|s| matches!(s, windows::Step::Hide { .. } | windows::Step::OrderFront))
-    );
-}
-
-fn hidden_panel_loses_focus(app: &Harness, cx: &mut TestAppContext) {
-    windows::hide_for_test();
-    windows::delay_visibility_for_test();
+fn panel_loses_focus_to_the_menu(app: &Harness, cx: &mut TestAppContext) {
     let panel = app.open_panel(cx);
     activate(cx, panel);
     fake::right_click();
     gpui::VisualTestContext::from_window(panel, cx).deactivate_window();
     cx.run_until_parked();
     assert!(!opened(cx));
+    assert!(fake::shown_menu().is_some());
+    SHOWS.set(0);
 }
 
 #[gpui::test]
-fn cancel_menu_restores_hidden_app_after_tracking(cx: &mut TestAppContext) {
+fn cancelling_the_menu_after_the_panel_closed_shows_nothing(cx: &mut TestAppContext) {
     let app = setup(cx);
-    hidden_panel_loses_focus(&app, cx);
-    assert_menu_held();
+    panel_loses_focus_to_the_menu(&app, cx);
     fake::dismiss_menu();
     cx.run_until_parked();
-    assert!(crate::platform::activation::app_is_hidden());
-    windows::unhide_for_test();
-    assert!(windows::on_screen().contains(&windows::MAIN_WINDOW));
+    assert!(!opened(cx));
+    assert_eq!(SHOWS.get(), 0);
 }
 
 #[gpui::test]
-fn menu_reopened_panel_inherits_hidden_app(cx: &mut TestAppContext) {
+fn the_menu_reopens_a_panel_that_closed_under_it(cx: &mut TestAppContext) {
     let app = setup(cx);
-    hidden_panel_loses_focus(&app, cx);
-    assert_menu_held();
+    panel_loses_focus_to_the_menu(&app, cx);
     fake::choose(0);
     cx.run_until_parked();
     assert!(opened(cx));
-    assert!(!windows::on_screen().contains(&windows::MAIN_WINDOW));
-    cx.update(panel::close);
-    assert!(crate::platform::activation::app_is_hidden());
+    assert_eq!(SHOWS.get(), 0);
 }
 
 fn overdue_choice(cx: &mut TestAppContext, command: CommandId) -> Harness {
@@ -752,7 +652,6 @@ fn menu_dismissal_also_observes_an_overdue_lock(cx: &mut TestAppContext) {
 
 fn search_before_deadline(cx: &mut TestAppContext, lose_focus: bool) {
     let app = setup(cx);
-    windows::hide_for_test();
     let panel = app.open_panel(cx);
     activate(cx, panel);
     cx.simulate_input(panel, "Work");
@@ -777,9 +676,6 @@ fn search_before_deadline(cx: &mut TestAppContext, lose_focus: bool) {
         assert!(vm.query().is_empty());
     });
     assert!(opened(cx));
-    assert!(!windows::on_screen().contains(&windows::MAIN_WINDOW));
-    cx.update(panel::close);
-    assert!(crate::platform::activation::app_is_hidden());
 }
 
 #[gpui::test]

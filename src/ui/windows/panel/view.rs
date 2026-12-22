@@ -552,8 +552,7 @@ impl PanelView {
     /// or just the main window when no vault is open. With `then`, the main
     /// window gets that action instead of the entry: a new entry, the
     /// settings. The one way of the panel that brings FerrisPass to the
-    /// front, because the user asked. Over an app that was hidden, the app
-    /// is not hidden again, and its windows come back.
+    /// front, because the user asked, and that brings back a hidden app.
     pub(super) fn show_in_app(
         &mut self,
         then: Option<Box<dyn Action>>,
