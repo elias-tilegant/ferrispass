@@ -19,7 +19,8 @@
 //!   The first ↓ picks the highlighted production system and stays on it.
 //! - When the selected row stands for the same system as other rows, the
 //!   same SID and client at two customers, say, the footer counts them
-//!   ("2 identical matches"). While Return waits for a production system to
+//!   ("2 identical matches"), and its sentence names the row's title where
+//!   the titles differ. While Return waits for a production system to
 //!   be picked, the footer says that instead.
 //! - A row is named after its entry: kind and title, the role in words, the
 //!   client, the user and the vault. The letters of a role, such as PRD,
@@ -468,6 +469,10 @@ pub struct PreviewModel {
 /// The most characters of a user name the preview shows.
 pub const USER_SHOWN: usize = 28;
 
+/// The most characters of a title the footer's sentence shows, so that the
+/// user after it stays in view.
+const TITLE_SHOWN: usize = 40;
+
 /// `text` with its middle taken out once it is longer than `max`
 /// characters, so that its start and its end both show: a long e-mail
 /// address keeps its name and its domain.
@@ -872,6 +877,20 @@ impl PanelVm {
         *self = Self::default();
     }
 
+    /// The other listed rows that show the same SID and client as `hit`.
+    /// Read from what the rows show, so a protected SID or client pairs with
+    /// nothing.
+    fn rows_of_the_same_system(&self, hit: &Hit) -> Vec<&Hit> {
+        let Some(system) = sid_and_client(&hit.kind) else {
+            return Vec::new();
+        };
+        self.results
+            .iter()
+            .filter(|other| other.entry_id != hit.entry_id)
+            .filter(|other| sid_and_client(&other.kind).as_ref() == Some(&system))
+            .collect()
+    }
+
     /// What the footer shows for the selected row.
     pub fn footer(&self) -> FooterModel {
         let note = self
@@ -897,10 +916,14 @@ impl PanelVm {
             };
         };
         let main_action = hit.main_action();
+        let same_system = self.rows_of_the_same_system(hit);
+        let titled = same_system
+            .iter()
+            .any(|other| other.title.trim() != hit.title.trim());
         let (primary, main, tone) = match self.returns() {
             Enablement::Enabled => (
                 Some(main_action),
-                Some(("enter", main_words(hit))),
+                Some(("enter", main_words(hit, titled))),
                 FooterTone::Normal,
             ),
             Enablement::Disabled(_) => (
@@ -911,9 +934,12 @@ impl PanelVm {
             Enablement::Hidden => (None, None, FooterTone::Normal),
         };
         // A twin of the selected row is counted, unless the footer says
-        // that Return waits for a production system to be picked.
-        let tone = if tone == FooterTone::Normal && hit.twins > 1 {
-            FooterTone::Tie(tp!("quick.results.same_matches", hit.twins))
+        // that Return waits for a production system to be picked. The search
+        // counts no row whose title goes on after the client; next to
+        // another row that shows the same system it counts here.
+        let twins = hit.twins.max(same_system.len() + 1);
+        let tone = if tone == FooterTone::Normal && twins > 1 {
+            FooterTone::Tie(tp!("quick.results.same_matches", twins))
         } else {
             tone
         };
@@ -938,20 +964,22 @@ impl PanelVm {
 
 /// What Return does for `hit`, in words: signing in names the system, the
 /// client and the user, when the entry has all three and signing in uses
-/// exactly that client and user.
-fn main_words(hit: &Hit) -> SharedString {
+/// exactly that client and user. `titled` says that another row shows the
+/// same system under another title; the entry's title stands for the system
+/// and the client then.
+fn main_words(hit: &Hit, titled: bool) -> SharedString {
     match (hit.main_action(), &hit.kind) {
         (CommandId::ENTRY_SAP_LOGIN, EntryKind::Sap(sap)) => {
             let sid = sap.sid.as_ref().map(|sid| sid.as_str().to_string());
             let login = shown_login(sap).filter(|_| hit.login_as_shown);
             match (sid, login) {
                 (Some(sid), Some((client, user))) => {
-                    tr!(
-                        "quick.footer.sap_login",
-                        sid = sid,
-                        client = client,
-                        user = user
-                    )
+                    let target = if titled {
+                        shortened_in_the_middle(hit.title.trim(), TITLE_SHOWN)
+                    } else {
+                        tr!("quick.footer.sap_system", sid = sid, client = client)
+                    };
+                    tr!("quick.footer.sap_login", target = target, user = user)
                 }
                 _ => registry::primary_label(&hit.selection(true)),
             }

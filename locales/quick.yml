@@ -11,9 +11,14 @@ quick:
       de: Suchen ...
   footer:
     # The main action for the selected entry. Signing in names the user.
+    # The target is sap_system, or the entry's title when two listed systems
+    # share SID and client and only the titles tell the customers apart.
     sap_login:
-      en: Sign in to %{sid}, client %{client} as %{user}
-      de: In %{sid}, Mandant %{client} als %{user} anmelden
+      en: Sign in to %{target} as %{user}
+      de: In %{target} als %{user} anmelden
+    sap_system:
+      en: "%{sid}, client %{client}"
+      de: "%{sid}, Mandant %{client}"
     open_website:
       en: Open website
       de: Website öffnen

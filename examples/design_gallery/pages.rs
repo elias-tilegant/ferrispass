@@ -1107,8 +1107,7 @@ fn sign_in() -> Shortcut {
         "enter",
         tr!(
             "quick.footer.sap_login",
-            sid = "NHP",
-            client = "100",
+            target = tr!("quick.footer.sap_system", sid = "NHP", client = "100"),
             user = "N.WEISS"
         ),
     )

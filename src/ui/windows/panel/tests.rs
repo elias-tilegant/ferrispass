@@ -894,8 +894,7 @@ fn typing_lifts_the_production_rule(cx: &mut TestAppContext) {
         words,
         tr!(
             "quick.footer.sap_login",
-            sid = "NHP",
-            client = "100",
+            target = tr!("quick.footer.sap_system", sid = "NHP", client = "100"),
             user = "N.WEISS"
         ),
         "the footer names the system, the client and the user"
@@ -1164,8 +1163,7 @@ fn the_footer_names_client_and_user_only_as_signing_in_uses_them(cx: &mut TestAp
         words(cx),
         tr!(
             "quick.footer.sap_login",
-            sid = "NHQ",
-            client = "100",
+            target = tr!("quick.footer.sap_system", sid = "NHQ", client = "100"),
             user = "N.WEISS"
         ),
         "signing in uses what the row shows, and the footer names it"
@@ -2388,6 +2386,103 @@ fn rows_for_the_same_system_are_counted_in_the_footer(cx: &mut TestAppContext) {
     keys(cx, panel, "cmd-3");
     assert_eq!(app.selected_title(cx).as_deref(), Some("NHQ 100"));
     assert_eq!(tone(cx), FooterTone::Normal);
+}
+
+/// Two customers' systems with the same SID and client, told apart only by
+/// their titles: the footer names the title of the selected one with its
+/// user, and counts the rows. A title too long for the line is shortened in
+/// the middle, so its end and the user stay. A row with the same title as
+/// the only other one gains nothing from naming it and keeps the sentence
+/// with the system. A protected SID or client pairs with nothing.
+#[gpui::test]
+fn the_footer_names_the_title_when_two_customers_share_a_system(cx: &mut TestAppContext) {
+    const LONG: &str = "P02 100 Lindenau Beteiligungsgesellschaft für Hafenlogistik mbH, Werk Nord";
+    let system = |title: &'static str| {
+        entry(title)
+            .user("N.WEISS")
+            .password("sp-p01")
+            .field("SAP_HOST", "p01.example")
+            .field("SAP_INSTANCE", "00")
+            .field("SAP_CLIENT", "100")
+    };
+    let app = open_app(
+        cx,
+        &[
+            system("P01 100 Falkenried"),
+            system("P01 100 Lindenau"),
+            system("P02 100 Falkenried"),
+            system(LONG),
+            system("P03 100"),
+            system("P03 100"),
+            system("P04 100"),
+            entry("Hidden twin")
+                .user("N.WEISS")
+                .password("sp-hidden")
+                .protected("SAP_SID", "P04")
+                .protected("SAP_CLIENT", "100")
+                .notes("P04 100"),
+        ],
+    );
+    let panel = app.open_panel(cx);
+    let vm = app.vm(cx);
+    let said = |cx: &mut TestAppContext| {
+        let model = vm.read_with(cx, |vm, _| vm.footer());
+        (
+            model.main.map(|(_, words)| words).unwrap_or_default(),
+            model.tone,
+        )
+    };
+    let two = FooterTone::Tie(crate::tp!("quick.results.same_matches", 2));
+
+    type_into(cx, panel, "p01");
+    for title in ["P01 100 Falkenried", "P01 100 Lindenau"] {
+        assert_eq!(app.selected_title(cx).as_deref(), Some(title));
+        assert_eq!(
+            said(cx),
+            (
+                tr!("quick.footer.sap_login", target = title, user = "N.WEISS"),
+                two.clone()
+            )
+        );
+        keys(cx, panel, "down");
+    }
+
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "p02 lindenau");
+    // Only listed rows count: alone in the list, it needs no title.
+    assert_eq!(said(cx).1, FooterTone::Normal);
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "p02");
+    keys(cx, panel, "down");
+    assert_eq!(app.selected_title(cx).as_deref(), Some(LONG));
+    let (words, tone) = said(cx);
+    assert_eq!(tone, two);
+    assert!(!words.contains(LONG), "{words}");
+    for kept in ["P02 100 Lindenau", "Werk Nord", "N.WEISS"] {
+        assert!(words.contains(kept), "{kept} is cut from {words}");
+    }
+
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "p03");
+    let by_system = |sid: &'static str| {
+        tr!(
+            "quick.footer.sap_login",
+            target = tr!("quick.footer.sap_system", sid = sid, client = "100"),
+            user = "N.WEISS"
+        )
+    };
+    assert_eq!(said(cx), (by_system("P03"), two));
+
+    // An empty search lists the hidden one next to P04 100 too.
+    keys(cx, panel, "escape");
+    let at = app
+        .titles(cx)
+        .iter()
+        .position(|title| title == "P04 100")
+        .expect("listed");
+    assert!(app.titles(cx).contains(&"Hidden twin".to_string()));
+    keys(cx, panel, &format!("cmd-{}", at + 1));
+    assert_eq!(said(cx), (by_system("P04"), FooterTone::Normal));
 }
 
 /// The search field's own Copy and Cut, from a key, the Edit menu or the

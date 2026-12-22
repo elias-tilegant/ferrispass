@@ -989,8 +989,7 @@ fn the_footer_names_the_client_the_launch_writes(cx: &mut TestAppContext) {
         words,
         Some(tr!(
             "quick.footer.sap_login",
-            sid = "NHP",
-            client = "001",
+            target = tr!("quick.footer.sap_system", sid = "NHP", client = "001"),
             user = "N.WEISS"
         ))
     );

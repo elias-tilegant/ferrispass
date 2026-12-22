@@ -1790,19 +1790,18 @@ fn tp_picks_the_form_and_writes_the_count_for_the_language() {
 
 #[test]
 fn placeholders_fill_in_both_languages() {
-    let args = [
-        ("sid", "NHP".to_string()),
-        ("client", "100".to_string()),
-        ("user", "N.WEISS".to_string()),
-    ];
-    assert_eq!(
-        text_in(Language::English, "quick.footer.sap_login", &args),
-        "Sign in to NHP, client 100 as N.WEISS"
-    );
-    assert_eq!(
-        text_in(Language::German, "quick.footer.sap_login", &args),
-        "In NHP, Mandant 100 als N.WEISS anmelden"
-    );
+    let system = [("sid", "NHP".to_string()), ("client", "100".to_string())];
+    for (language, sentence) in [
+        (Language::English, "Sign in to NHP, client 100 as N.WEISS"),
+        (Language::German, "In NHP, Mandant 100 als N.WEISS anmelden"),
+    ] {
+        let target = text_in(language, "quick.footer.sap_system", &system);
+        let args = [
+            ("target", target.to_string()),
+            ("user", "N.WEISS".to_string()),
+        ];
+        assert_eq!(text_in(language, "quick.footer.sap_login", &args), sentence);
+    }
 }
 
 // ----------------------------------------------------------- render code --
