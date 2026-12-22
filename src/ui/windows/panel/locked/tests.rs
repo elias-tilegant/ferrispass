@@ -1336,6 +1336,14 @@ fn the_panel_key_again_during_the_prompt_takes_secure_input_back(cx: &mut TestAp
         3,
         "a key meant for the dialog went into the search"
     );
+    for _ in 0..2 {
+        cx.dispatch_keystroke(panel, Keystroke::parse("escape").expect("a key"));
+    }
+    assert!(
+        panel_is_open(cx),
+        "Escape closed the panel under the dialog"
+    );
+    assert_eq!(dots(cx), 3, "Escape under the dialog wiped the search");
     cx.run_until_parked();
     assert_eq!(
         app.enables(),

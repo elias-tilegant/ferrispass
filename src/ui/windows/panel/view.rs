@@ -325,7 +325,10 @@ impl PanelView {
             return;
         }
         if self.is_locked(cx) {
-            if action.clear_search_first && self.escape_locked(window, cx) {
+            // Under the panel's own prompt, Escape is meant for the dialog.
+            if action.clear_search_first
+                && (self.locked.prompt_is_up() || self.escape_locked(window, cx))
+            {
                 return;
             }
             self.close(window, cx);
