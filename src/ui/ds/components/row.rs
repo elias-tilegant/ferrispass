@@ -50,7 +50,10 @@ const LINE_SEPARATOR: &str = " · ";
 const TITLE_SHARE: f32 = 0.75;
 
 /// How much sooner than the title the second line of a one-line row shrinks.
-const GIVES_WAY: f32 = 1000.;
+/// So large that the title loses less than a thousandth of a pixel while the
+/// second line has room to give: a title short of its width by any more could
+/// lose its last character.
+const GIVES_WAY: f32 = 1_000_000.;
 
 /// What a row says about its entry, each part in the words VoiceOver reads:
 /// from a text key through `tr!`, or from the entry itself.
