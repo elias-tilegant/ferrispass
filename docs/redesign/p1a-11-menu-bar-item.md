@@ -20,6 +20,8 @@ The desktop app installs the item once. Its button and menu rows share one click
 
 The button requests both left and right clicks on press and timestamps each click before opening a menu or sending it to the app. A delayed click cannot restart the idle interval at delivery or replace newer input. Choosing a row adds no second tick. Installing the item and refreshing it leave the idle clock alone. The main window separately sets the clock when it starts auto-lock on unlock.
 
+The menu opens on press and takes the release of the mouse button with it, while the button in the menu bar still waits for that release. Until the next click AppKit then handled no activation and no unhide: after Settings over a hidden app the main window showed, but macOS went on listing FerrisPass as hidden. So the click target queues the release again once the menu has closed, in FerrisPass's own event queue only. On macOS 27.2, with a press sent to the real button over a hidden app, the app came back shown and active six times out of six with it and never in three without.
+
 The image combines a base, a flat or tilted shell and a keyhole that turns with the shell. FerrisPass draws both shapes at 18 and 36 pixels, then caches them. AppKit colors the 18-point template. The image description gives the app name and lock state. The command registry supplies the menu text. Neither the menu bar service nor the native item logs any text.
 
 ## Touch ID and focus
@@ -95,6 +97,7 @@ The following changes were tried in disposable copies. Each caused the indicated
 | Omit confirmation for a recent vault or an already pending vault | Opening after a lock or returning from the shortcut |
 | Skip the check in the deferred prompt | A request queued before Quick Access still reached the biometric store |
 | Keep requiring confirmation on a fresh main-window visit | The normal automatic prompt never started |
+| Leave out the release after the menu | `the_menu_is_shown_only_from_the_click_target` |
 
 ## How to check this on a Mac
 
@@ -109,7 +112,7 @@ Use a test vault set up for Touch ID and an empty TextEdit document.
 7. With the main window in front, lock the test vault again. Click the shell and dismiss the panel. Choose Open FerrisPass, then Settings. Close Settings. Switch to TextEdit and back. Check for no automatic prompt throughout. Open Quick Access with the shortcut and dismiss it. Return to the main window and use its Touch ID button. Expect one prompt. On a fresh launch with the same enrolled vault, check that automatic Touch ID can still start.
 8. Edit a disposable entry without saving. Hide FerrisPass, open Quick Access and choose Lock everything from the menu. Check that the editor appears with the draft and warning intact and the shell stays raised. Save the draft. Start a fresh edit and repeat with Quit once. Check that FerrisPass stays open and the draft is intact. **Do not choose Quit again.** A second request would discard the draft and quit. Save the draft, switch to TextEdit and choose Lock everything again. Expect a flat shell with TextEdit still in front.
 9. Set the test profile to lock after one minute of app inactivity. Turn off the separate Mac idle setting. Unlock and right-click the shell. Leave the menu open without input for 75 seconds. Record when the shell goes flat. Dismiss with Escape and check that the vault is locked. Record separately if it locks only after dismissal. Repeat with a search open in Quick Access. After the same wait, choose Quick Access from the menu. Expect the locked panel with no previous search, results or automatic Touch ID prompt. Restore both settings.
-10. Hide the app, open Quick Access and use Control-click on the shell. Try Settings. Repeat with a right-click held for half a second. Check that the menu appears on press and the main window stays hidden until you choose Settings. Repeat and dismiss with Escape. The main window should stay hidden. With VoiceOver enabled, check that activating the button opens Quick Access.
+10. Hide the app, open Quick Access and use Control-click on the shell. Try Settings. Repeat with a right-click held for half a second. Check that the menu appears on press and the main window stays hidden until you choose Settings. Repeat and dismiss with Escape. The main window should stay hidden. With VoiceOver enabled, check that activating the button opens Quick Access. After Settings, open the Dock menu without clicking anywhere first. It should offer Hide.
 11. Minimize the main window with Command-M before each attempt. Try Open FerrisPass, Settings and one lock attempt with an unsaved test draft. Check that the window returns from the Dock each time. If the warning is hidden, restore the window from the Dock and save the draft before trying again.
 
 Initial implementation and local testing took about two hours of active work before review.
