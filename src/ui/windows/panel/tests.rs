@@ -728,6 +728,58 @@ fn an_empty_search_never_lets_return_act_on_a_production_system(cx: &mut TestApp
     assert_eq!(launches(), [(nhp, true)]);
 }
 
+/// The footer says "select it first (↓ or ⌘1)": from an empty search, the
+/// first ↓ picks the production system that is highlighted and stays on it,
+/// and Return then signs in to that one. The next ↓ moves on. With a query
+/// nothing waits, and ↓ moves at once.
+#[gpui::test]
+fn the_first_down_picks_the_waiting_production_system(cx: &mut TestAppContext) {
+    let mut entries = sample();
+    entries[1].starred = true;
+    entries[2].starred = false;
+    let app = open_app(cx, &entries);
+    let panel = app.open_panel(cx);
+    let vm = app.vm(cx);
+    let second = app.titles(cx)[1].clone();
+    assert_eq!(app.selected_title(cx).as_deref(), Some("NHP 100"));
+    keys(cx, panel, "down");
+    assert_eq!(
+        app.selected_title(cx).as_deref(),
+        Some("NHP 100"),
+        "the first down left the row the footer talks about"
+    );
+    assert!(vm.read_with(cx, |vm, _| vm.is_explicit()), "it is picked");
+    assert_eq!(
+        vm.read_with(cx, |vm, _| vm.footer().primary),
+        Some(CommandId::ENTRY_SAP_LOGIN)
+    );
+    keys(cx, panel, "down");
+    assert_eq!(app.selected_title(cx), Some(second), "then it moves");
+
+    vm.update(cx, |vm, _| vm.forget());
+    cx.update(close);
+    let panel = app.open_panel(cx);
+    keys(cx, panel, "down enter");
+    assert_eq!(launches(), [(app.id(cx, "NHP 100"), true)]);
+
+    // With a query nothing waits, so down moves at once.
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "nh");
+    let titles = app.titles(cx);
+    keys(cx, panel, "down");
+    assert_eq!(app.selected_title(cx), Some(titles[1].clone()));
+}
+
+#[gpui::test]
+fn down_from_an_unpicked_ordinary_row_moves_at_once(cx: &mut TestAppContext) {
+    let app = open_app(cx, &sample());
+    let panel = app.open_panel(cx);
+    let titles = app.titles(cx);
+    assert_eq!(titles[0], "Salesforce");
+    keys(cx, panel, "down");
+    assert_eq!(app.selected_title(cx), Some(titles[1].clone()));
+}
+
 /// Return in the open panel counts only for results that were on screen:
 /// none before they are drawn, none within 300 ms of that, and none while a
 /// vault is still being unlocked. One exact match in a vault that was open

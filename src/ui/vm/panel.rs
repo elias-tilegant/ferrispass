@@ -16,6 +16,7 @@
 //!   has not picked with ↓ or ⌘1 to ⌘9. The footer says so instead of naming
 //!   an action, and [`FooterModel::primary`] is `None`. The rule itself is
 //!   the registry's, the availability of `entry.primary`; this model asks it.
+//!   The first ↓ picks the highlighted production system and stays on it.
 //! - When the selected row stands for the same system as other rows, the
 //!   same SID and client at two customers, say, the footer counts them
 //!   ("2 identical matches"). While Return waits for a production system to
@@ -672,12 +673,17 @@ impl PanelVm {
     }
 
     /// ↑ (`-1`) or ↓ (`1`). The selection stops at the first and the last
-    /// row, and the row it lands on counts as picked.
+    /// row, and the row it lands on counts as picked. While Return waits for
+    /// the highlighted production system to be picked, ↓ picks that one and
+    /// stays, as the footer says it does; the next ↓ moves on.
     pub fn move_selection(&mut self, delta: isize) {
         if self.results.is_empty() {
             return;
         }
-        self.selection = move_selection(self.selection, delta);
+        let picks_in_place = delta > 0 && matches!(self.returns(), Enablement::Disabled(_));
+        if !picks_in_place {
+            self.selection = move_selection(self.selection, delta);
+        }
         self.explicit = true;
         self.footer_note = None;
         self.menu_open = false;
@@ -786,6 +792,15 @@ impl PanelVm {
         rows
     }
 
+    /// Whether Return may run the selected row's main action now, as the
+    /// command table says: `Disabled` while a production system waits to be
+    /// picked.
+    fn returns(&self) -> Enablement {
+        registry::command(CommandId::ENTRY_PRIMARY).map_or(Enablement::Hidden, |spec| {
+            (spec.enabled)(&self.command_ctx())
+        })
+    }
+
     /// What the command table's availability rules need to know about the
     /// panel now.
     fn command_ctx(&self) -> CommandCtx {
@@ -852,11 +867,8 @@ impl PanelVm {
             };
         };
         let kind = hit.selected_kind();
-        let ctx = self.command_ctx();
         let main_action = registry::primary_command(&kind);
-        let returns = registry::command(CommandId::ENTRY_PRIMARY)
-            .map_or(Enablement::Hidden, |spec| (spec.enabled)(&ctx));
-        let (primary, main, tone) = match returns {
+        let (primary, main, tone) = match self.returns() {
             Enablement::Enabled => (
                 Some(main_action),
                 Some(("enter", main_words(hit))),
