@@ -209,7 +209,8 @@ mod system {
     /// that release. Without another one the button goes on waiting after
     /// the menu has closed, and AppKit handles no activation or unhide until
     /// the next click: the main window shows while macOS lists the app as
-    /// hidden. So the release is queued again, for this process only. With
+    /// hidden. So the release is queued again, for this process only, and
+    /// first, so the button takes no other one from the queue. With
     /// no tracking left it does nothing: the button acts on press.
     fn release_button(pressed: Option<&NSEvent>) {
         let Some(mtm) = MainThreadMarker::new() else {
@@ -235,7 +236,7 @@ mod system {
             0.0,
         );
         if let Some(event) = event {
-            NSApplication::sharedApplication(mtm).postEvent_atStart(&event, false);
+            NSApplication::sharedApplication(mtm).postEvent_atStart(&event, true);
         }
     }
 
@@ -654,7 +655,7 @@ mod tests {
             "ifpressed.r#type()==NSEventType::RightMouseDown{NSEventType::RightMouseUp}else{NSEventType::LeftMouseUp}"
         ));
         assert!(release.contains("pressed.windowNumber()"));
-        assert!(release.contains(".postEvent_atStart(&event,false)"));
+        assert!(release.contains(".postEvent_atStart(&event,true)"));
         assert_eq!(code.matches("postEvent").count(), 1);
         assert!(!code.contains("CGEvent"));
     }
