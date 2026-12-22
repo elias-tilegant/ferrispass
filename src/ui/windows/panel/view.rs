@@ -756,7 +756,7 @@ pub(super) fn footer(model: &FooterModel) -> PanelFooter {
         footer = footer.more(Shortcut::for_command(*command));
     }
     if let Some(note) = &model.note {
-        footer = footer.more(Shortcut::from_keystroke("", note.clone()));
+        footer = footer.sentence(note.clone());
     }
     if let Some(confirmed) = &model.confirmed {
         footer = footer.confirmed(confirmed.clone());
@@ -970,6 +970,9 @@ fn assemble_preview(parts: PreviewParts, primary: Hsla, secondary: Hsla, rule: H
             .min_h(u(dimension::HEIGHT_CONTROL))
     };
     let heading = div()
+        .debug_selector(|| "fp-preview-title".into())
+        .overflow_hidden()
+        .whitespace_nowrap()
         .text_style(TextStyle::Headline)
         .text_color(primary)
         .text_ellipsis()

@@ -163,10 +163,9 @@ impl RenderOnce for TextField {
     }
 }
 
-/// `content` in the box of a text field, with the ring of a field that has
-/// focus: for the locked panel, which has no Kit input and draws its own
-/// dots.
-pub fn field_box(content: impl IntoElement, cx: &App) -> Div {
+/// `content` in the box of a text field, with its ring while `ringed`: for
+/// the locked panel, which has no Kit input and draws its own dots.
+pub fn field_box(content: impl IntoElement, ringed: bool, cx: &App) -> Div {
     let colors = cx.ds().colors;
     div()
         .debug_selector(|| "fp-field-box".into())
@@ -185,7 +184,7 @@ pub fn field_box(content: impl IntoElement, cx: &App) -> Div {
                 .bg(colors.field_bg.hsla)
                 .child(content),
         )
-        .child(focus_ring(Outline::Rounded, cx))
+        .children(ringed.then(|| focus_ring(Outline::Rounded, cx)))
 }
 
 /// The sentence under a field with an error. The Kit input takes no

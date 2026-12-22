@@ -122,6 +122,7 @@ pub struct PanelFooter {
     more: Vec<Shortcut>,
     connect_first: Option<SharedString>,
     confirmed: Option<SharedString>,
+    sentence: Option<SharedString>,
     tone: FooterTone,
     on_more: ClickHandler,
     menu_open: bool,
@@ -139,6 +140,7 @@ impl PanelFooter {
             more: Vec::new(),
             connect_first: None,
             confirmed: None,
+            sentence: None,
             tone: FooterTone::Normal,
             on_more: Rc::new(on_more),
             menu_open: false,
@@ -179,6 +181,19 @@ impl PanelFooter {
         self
     }
 
+    /// A sentence at the end of the second line, cut off when the shortcuts
+    /// leave it too little room. A tone that has a note of its own shows
+    /// that instead.
+    pub fn sentence(mut self, text: impl Into<SharedString>) -> Self {
+        self.sentence = Some(text.into());
+        self
+    }
+
+    /// The note of the tone, or else the sentence.
+    fn second_note(&self) -> Option<&SharedString> {
+        self.tone.note().or(self.sentence.as_ref())
+    }
+
     pub fn tone(mut self, tone: FooterTone) -> Self {
         self.tone = tone;
         self
@@ -200,7 +215,7 @@ impl PanelFooter {
         sentences.extend(self.primary.as_ref().map(spoken));
         let pairs: Vec<String> = self.more.iter().map(spoken).collect();
         sentences.push(pairs.join(LIST_SEPARATOR));
-        sentences.extend(self.tone.note().map(ToString::to_string));
+        sentences.extend(self.second_note().map(ToString::to_string));
         sentences.extend(self.confirmed.as_ref().map(ToString::to_string));
         sentences.extend(self.connect_first.as_ref().map(ToString::to_string));
         let mut text = String::new();
@@ -283,6 +298,7 @@ impl PanelFooter {
     fn build(self, cx: &mut App) -> Built {
         let colors = cx.ds().colors;
         let main_color = self.tone.main_color(colors);
+        let note = self.second_note().cloned();
         let footer = counted(div(), "fp-footer")
             .debug_selector(|| "fp-footer".into())
             .flex()
@@ -321,7 +337,8 @@ impl PanelFooter {
         let second = counted(div(), "fp-footer-more")
             .debug_selector(|| "fp-footer-more".into())
             .flex()
-            .flex_wrap()
+            // Never a third line: the rule above would move.
+            .overflow_hidden()
             .items_center()
             .min_h(u(dimension::HEIGHT_KEYCAP))
             .gap(u(dimension::SPACE_16));
@@ -336,12 +353,14 @@ impl PanelFooter {
                 (place, pair)
             })
             .collect();
-        let note = self.tone.note().map(|note| {
+        let note = note.map(|note| {
             let place = counted(div(), "fp-footer-note")
                 .debug_selector(|| "fp-footer-note".into())
+                .min_w(px(0.))
+                .truncate()
                 .text_style(TextStyle::Callout)
                 .text_color(self.tone.note_color(colors));
-            (place, note.clone())
+            (place, note)
         });
         let confirmed = self.confirmed.map(|text| {
             let color = colors.status_ok_text.hsla;

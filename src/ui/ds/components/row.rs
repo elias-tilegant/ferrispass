@@ -49,6 +49,9 @@ const LINE_SEPARATOR: &str = " · ";
 /// next to it.
 const TITLE_SHARE: f32 = 0.75;
 
+/// How much sooner than the title the second line of a one-line row shrinks.
+const GIVES_WAY: f32 = 1000.;
+
 /// What a row says about its entry, each part in the words VoiceOver reads:
 /// from a text key through `tr!`, or from the entry itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -459,11 +462,15 @@ fn lay_out(row: Stateful<Div>, inside: Inside, density: RowDensity) -> Stateful<
             .flex_1()
             .min_w(px(0.))
             // The second line gives way first: in a title such as "NHP 100"
-            // the client number stands at the end.
+            // the client number stands at the end. Only when it has nothing
+            // left to give does the title get shorter, never the chip.
             .child(title_line.when(inside.second_line.is_some(), |line| {
-                line.flex_shrink_0().max_w(relative(TITLE_SHARE))
+                line.max_w(relative(TITLE_SHARE))
             }))
-            .children(inside.second_line)
+            .children(inside.second_line.map(|mut line| {
+                line.style().flex_shrink = Some(GIVES_WAY);
+                line
+            }))
             .children(inside.chip.map(|chip| div().flex_none().child(chip)))
     };
     row.child(inside.tile)

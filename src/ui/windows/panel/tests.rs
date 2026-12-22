@@ -1976,6 +1976,14 @@ fn no_fallback_gets_past_the_production_rule(cx: &mut TestAppContext) {
             entry("NHP 300").user("N.WEISS"),
             CommandId::ENTRY_SHOW_IN_APP,
         ),
+        (
+            "Nordhafen portal",
+            entry("Nordhafen portal")
+                .password("sp-prd")
+                .url("https://portal.example")
+                .protected("SAP_SID", "NHP"),
+            CommandId::ENTRY_OPEN_WEBSITE,
+        ),
     ] {
         app.state.update(cx, |state, cx| {
             state.open_for_test(PathBuf::from(VAULT), document(&[fixture.starred()]));

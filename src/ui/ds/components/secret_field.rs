@@ -280,6 +280,8 @@ impl SecretField {
             .relative()
             .flex()
             .flex_none()
+            // The buttons stay together at the end.
+            .when(self.fills, |this| this.mr_auto())
             .items_center()
             .h(u(dimension::HEIGHT_CONTROL))
             .px(u(dimension::SPACE_6))
@@ -339,7 +341,7 @@ impl SecretField {
             .gap(u(dimension::SPACE_4))
             .map(|group| {
                 if self.fills {
-                    group.flex_1().min_w(px(0.)).justify_between()
+                    group.flex_1().min_w(px(0.))
                 } else {
                     group.flex_none()
                 }

@@ -487,6 +487,14 @@ fn primary_label_names_the_main_action() {
             "{kind:?}"
         );
     }
+    let bare = Selection {
+        has_password: false,
+        ..full(SelectedKind::Remote)
+    };
+    assert_eq!(
+        Some(primary_label(&bare).to_string()),
+        catalogue_text(Language::English, "action.show_in_app.label"),
+    );
 }
 
 #[test]

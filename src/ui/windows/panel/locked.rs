@@ -35,8 +35,9 @@
 //!    and in the source, where `build` hands it on as `button` makes it.
 //! 5. While locked, the panel shows nothing from a vault: no favorite, no
 //!    recently used entry, no row and no title. A missing vault file is
-//!    named by its file name, cleaned up for display. Every text comes from
-//!    `quick.locked.*`.
+//!    named by its file name, cleaned up for display. The vault's name stands over
+//!    the field in the words of the open panel, and the empty field has the
+//!    open one's placeholder; every other text comes from `quick.locked.*`.
 //! 6. Touch ID starts from the panel only in [`PanelView::on_return`] and
 //!    in the unlock button's handler, each through `touch_id::confirm` and
 //!    `touch_id::unlock_from_panel`. Opening, typing, becoming key again, a
@@ -63,7 +64,8 @@ use std::time::{Duration, SystemTime};
 use gpui::{
     AnyElement, App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Task, Text, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Task, Text, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::view::PanelView;
@@ -338,8 +340,17 @@ pub(super) fn build(look: &Look, focus: &FocusHandle) -> Built {
     let field = div()
         .id("panel-locked-field")
         .track_focus(focus)
-        .role(Role::TextInput)
-        .aria_label(tr!("a11y.search"));
+        // Without a field on the screen it only keeps the panel's keyboard.
+        .role(if look.collects() {
+            Role::TextInput
+        } else {
+            Role::Group
+        })
+        .aria_label(if look.collects() {
+            tr!("a11y.search")
+        } else {
+            tr!("a11y.quick_access")
+        });
     Built {
         header: header(look),
         field,
@@ -359,7 +370,7 @@ pub(super) fn build(look: &Look, focus: &FocusHandle) -> Built {
 /// the button under it, the footer apart. A panel that takes no keys shows
 /// no box; its field still holds the keyboard. It adds nothing to them that
 /// assistive technology reads.
-fn assemble(built: Built, takes_keys: bool, cx: &App) -> (AnyElement, PanelFooter) {
+fn assemble(built: Built, takes_keys: bool, ringed: bool, cx: &App) -> (AnyElement, PanelFooter) {
     let colors = cx.ds().colors;
     let (secondary, tertiary) = (colors.text_secondary.hsla, colors.text_tertiary.hsla);
     let Built {
@@ -377,6 +388,7 @@ fn assemble(built: Built, takes_keys: bool, cx: &App) -> (AnyElement, PanelFoote
     let search = div()
         .flex()
         .flex_col()
+        .when(!takes_keys, |search| search.absolute())
         .gap(u(dimension::SPACE_4))
         .children(header.map(|text| {
             div()
@@ -385,7 +397,7 @@ fn assemble(built: Built, takes_keys: bool, cx: &App) -> (AnyElement, PanelFoote
                 .child(text)
         }))
         .child(if takes_keys {
-            field_box(field, cx)
+            field_box(field, ringed, cx)
         } else {
             div().h_0().overflow_hidden().child(field)
         });
@@ -477,7 +489,16 @@ impl PanelView {
             self.locked.kind,
             Some(Kind::TouchId { .. } | Kind::Unlocking)
         );
-        if self.locked.buffer.is_some() || !collects {
+        if !collects {
+            // No field on the screen, so nothing may go on taking keys. While
+            // a header is read, the field is back in a moment.
+            if !self.header_is_being_read(cx) {
+                self.locked.wipe();
+                self.locked.notice = None;
+            }
+            return;
+        }
+        if self.locked.buffer.is_some() {
             return;
         }
         match TypedAhead::begin(cx) {
@@ -515,6 +536,7 @@ impl PanelView {
             cx.stop_propagation();
             return;
         }
+        let before = self.locked.dots;
         if let Some(buffer) = &mut self.locked.buffer {
             if keystroke.key == "backspace" {
                 buffer.backspace();
@@ -524,7 +546,10 @@ impl PanelView {
                 }
             }
             self.locked.dots = buffer.len();
-            self.locked.notice = None;
+            // A key that changes nothing leaves the sentence to be read.
+            if self.locked.dots != before {
+                self.locked.notice = None;
+            }
         }
         cx.stop_propagation();
         cx.notify();
@@ -537,16 +562,23 @@ impl PanelView {
         matches!(self.locked.kind, Some(Kind::TouchId { .. }))
     }
 
+    /// Whether the header of an enrolled vault is still being read, after
+    /// which the panel may offer Touch ID.
+    fn header_is_being_read(&self, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        !state.kdf_check_settled_for_pending()
+            && state
+                .pending_unlock_path()
+                .is_some_and(|path| state.biometric_registry().get(&path).is_some())
+    }
+
     /// Return in the locked panel: one of the two ways to Touch ID, or the
-    /// way to the main window where only that helps. While the header of the
-    /// vault on the unlock screen is being read, Touch ID may still follow,
-    /// so Return waits.
+    /// way to the main window where only that helps. While the header of an
+    /// enrolled vault is being read, Touch ID may still follow, so Return
+    /// waits.
     pub(super) fn on_return(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.offers_touch_id(cx) {
-            let state = self.state.read(cx);
-            let reading = !self.locked.refused
-                && state.pending_unlock_path().is_some()
-                && !state.kdf_check_settled_for_pending();
+            let reading = !self.locked.refused && self.header_is_being_read(cx);
             let opens_app = match self.locked.kind() {
                 Kind::NeedsMainWindow => !reading,
                 Kind::NotSetUp | Kind::FileMissing(_) => true,
@@ -632,7 +664,11 @@ impl PanelView {
                     answer,
                     Answer::Interrupted | Answer::Failed(BiometricError::UserCancelled)
                 );
-                self.locked.notice = (!cancelled).then_some(Notice::Failed);
+                // After a cancelled prompt, text that ran out meanwhile is
+                // still worth a word.
+                if !cancelled {
+                    self.locked.notice = Some(Notice::Failed);
+                }
                 self.read_kind(cx);
                 self.ensure_buffer(window, cx);
             }
@@ -645,12 +681,17 @@ impl PanelView {
     /// input. Several words without a single match are dropped there and
     /// then; anything else becomes the panel's search.
     fn hand_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The tick may have dropped the text while the dialog was up.
+        let expired = self.locked.notice.take() == Some(Notice::Expired);
         let Some(buffer) = self.locked.buffer.take() else {
+            if expired {
+                self.note_typed_dropped(cx);
+            }
             return;
         };
         let typed = std::mem::take(&mut self.locked.dots) > 0;
         let query = buffer.take_query(now());
-        if typed && query.is_empty() {
+        if (typed || expired) && query.is_empty() {
             self.note_typed_dropped(cx);
             return;
         }
@@ -693,6 +734,10 @@ impl PanelView {
     pub(super) fn locked_state_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.is_locked(cx) {
             self.locked.wipe();
+            // The panel's own attempt still needs it for the footer.
+            if self.locked.attempt.is_none() {
+                self.locked.notice = None;
+            }
             return;
         }
         self.read_kind(cx);
@@ -779,7 +824,9 @@ impl PanelView {
     /// the button, and the footer.
     pub(super) fn render_locked(&mut self, cx: &mut Context<Self>) -> (AnyElement, PanelFooter) {
         let takes_keys = self.look(cx).collects();
-        assemble(self.locked_parts(cx), takes_keys, cx)
+        // The Touch ID dialog has the keyboard while it is up.
+        let ringed = !self.locked.prompt_up;
+        assemble(self.locked_parts(cx), takes_keys, ringed, cx)
     }
 }
 

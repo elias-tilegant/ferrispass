@@ -27,8 +27,9 @@ impl CommandId {
 
 pub(super) static COMMANDS: &[CommandSpec] = &[
     // Return runs the main action of the selected entry, which depends on
-    // what the entry is and has. Its own word is for lists of shortcuts; with an entry in
-    // view, primary_label gives the main action's word instead.
+    // what the entry is and has. Its own word is for lists of shortcuts;
+    // with an entry in view, primary_label gives the main action's word
+    // instead.
     CommandSpec {
         id: CommandId::ENTRY_PRIMARY,
         label_key: "action.primary.label",

@@ -111,7 +111,7 @@ Quick Access and the menu bar item will build on these types. Three things the t
 
 ## Checks
 
-All five gates pass on every commit: `cargo fmt --all --check`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, `cargo test --locked`, `cargo audit`, and the dash scans over tracked files and commit messages. `src/app/actions.rs`, `tests/keymap.rs` and `tests/snapshots/keymap.txt` are unchanged, and the keymap snapshot test passes. The tests from the translation step pass with the new catalogue.
+All five gates pass on every commit: `cargo fmt --all --check`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, `cargo test --locked`, `cargo audit`, and the dash scans over tracked files and commit messages. This step left `src/app/actions.rs`, `tests/keymap.rs` and `tests/snapshots/keymap.txt` unchanged, and the keymap snapshot test passes. The tests from the translation step pass with the new catalogue.
 
 | Test | Fails when |
 |---|---|

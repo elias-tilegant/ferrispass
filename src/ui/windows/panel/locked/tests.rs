@@ -957,12 +957,77 @@ fn return_opens_the_main_window_where_only_that_helps(
         })
         .expect("the panel");
     assert!(panel_is_open(cx), "Return left before the header was read");
+    assert_eq!(app.retrieves(), 0);
 }
 
-/// A failed unlock says so until the next key; a cancelled or withdrawn one
+/// When the vault's file goes away under typed text, the field goes, and so
+/// do the text and secure input: nothing takes keys that nobody sees.
+/// Return then opens the main window.
+#[gpui::test]
+fn typed_text_goes_when_the_field_goes(cx: &mut TestAppContext) {
+    let app = locked_app(cx, Setup::TouchId);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    type_into(cx, panel, "nhq");
+    assert!(app.secure.held());
+    std::fs::remove_file(&app.path).expect("remove the vault file");
+    app.state.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(matches!(kind(cx), Kind::FileMissing(_)));
+    assert_eq!(dots(cx), 0);
+    assert!(!has_buffer(cx));
+    assert!(!app.secure.held(), "secure input without a field");
+    keys(cx, panel, "enter");
+    assert!(!panel_is_open(cx), "Return opens the main window");
+}
+
+/// Text that runs out while the Touch ID dialog is up is named, whether the
+/// vault opens or the prompt is cancelled.
+#[gpui::test]
+fn text_that_runs_out_under_the_dialog_is_said(
+    cx: &mut TestAppContext,
+    cancelled: &mut TestAppContext,
+) {
+    if !in_a_home_of_its_own("text_that_runs_out_under_the_dialog_is_said") {
+        return;
+    }
+    for (cx, cancel) in [(cx, false), (cancelled, true)] {
+        let app = locked_app(cx, Setup::TouchId);
+        let panel = app.open_panel(cx);
+        activate(cx, panel);
+        type_into(cx, panel, "nhq");
+        if cancel {
+            app.store.fail_next_retrieve(BiometricError::UserCancelled);
+        }
+        return_with_the_dialog(cx, &app, panel);
+        move_wall_clock(Duration::from_secs(31));
+        // The tick itself, before macOS answers.
+        panel
+            .update(cx, |_, window, cx| {
+                let view = panel::view_for_test(cx).expect("the panel's view");
+                view.update(cx, |view, cx| view.tick(window, cx));
+            })
+            .expect("the panel");
+        assert_eq!(dots(cx), 0, "the tick dropped the text");
+        cx.run_until_parked();
+        assert_eq!(app.vault_is_open(cx), !cancel);
+        if cancel {
+            assert_eq!(said(cx), tr!("quick.locked.expired"));
+        } else {
+            assert_eq!(open_note(cx), Some(tr!("quick.footer.typed_dropped")));
+        }
+        reset_wall_clock();
+    }
+}
+
+/// A failed unlock says so until the text changes; a cancelled or withdrawn one
 /// says nothing. Text dropped after its 30 seconds is named as well.
 #[gpui::test]
-fn a_failed_unlock_and_expired_text_are_said(cx: &mut TestAppContext, other: &mut TestAppContext) {
+fn a_failed_unlock_and_expired_text_are_said(
+    cx: &mut TestAppContext,
+    failed: &mut TestAppContext,
+    other: &mut TestAppContext,
+) {
     let app = locked_app(cx, Setup::TouchId);
     let panel = app.open_panel(cx);
     activate(cx, panel);
@@ -981,13 +1046,23 @@ fn a_failed_unlock_and_expired_text_are_said(cx: &mut TestAppContext, other: &mu
     app.enrolled_password(cx, "not the password");
     press_return(cx, panel);
     cx.run_until_parked();
-    if matches!(kind(cx), Kind::TouchId { .. }) {
-        assert_eq!(said(cx), tr!("quick.locked.failed"));
-        type_into(cx, panel, "n");
-        assert_eq!(said(cx), tr!("quick.locked.search_waits"));
-    } else {
+    if !matches!(kind(cx), Kind::TouchId { .. }) {
         assert_eq!(said(cx), tr!("quick.locked.needs_main_window"));
     }
+
+    let cx = failed;
+    let app = locked_app(cx, Setup::TouchId);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    app.store.fail_next_retrieve(BiometricError::AuthFailed);
+    keys(cx, panel, "enter");
+    assert!(matches!(kind(cx), Kind::TouchId { .. }));
+    assert_eq!(said(cx), tr!("quick.locked.failed"));
+    keys(cx, panel, "backspace");
+    let unchanged = said(cx);
+    assert_eq!(unchanged, tr!("quick.locked.failed"), "nothing changed");
+    type_into(cx, panel, "n");
+    assert_eq!(said(cx), tr!("quick.locked.search_waits"));
 
     let cx = other;
     let app = locked_app(cx, Setup::TouchId);
@@ -1262,8 +1337,8 @@ fn an_interrupted_prompt_is_not_asked_again_from_the_panel(cx: &mut TestAppConte
 
 /// What was typed becomes the search only once the panel's own unlock
 /// opened the vault. A cancelled prompt, a withdrawn one, a password that
-/// does not open the vault and an answer that came after the user moved on
-/// leave the buffer and give no search. Opened, the buffer is used up and
+/// does not open the vault leave the buffer and give no search. An answer
+/// that came after the user moved on gives none either. Opened, the buffer is used up and
 /// its text is the search, in the model and in the field.
 #[gpui::test]
 fn the_typed_text_becomes_the_search_only_after_opened(cx: &mut TestAppContext) {
@@ -1293,11 +1368,14 @@ fn the_typed_text_becomes_the_search_only_after_opened(cx: &mut TestAppContext) 
         assert!(app.retrieves() > 0, "{answer}: no prompt");
         assert!(!app.vault_is_open(cx), "{answer}: the vault opened");
         assert_eq!(search(cx), "", "{answer}: the typed text became the search");
-        assert_eq!(dots(cx), 3, "{answer}: the buffer went");
+        // The other vault has no file, so there is no field to keep text in.
+        let left = if answer == "stale" { 0 } else { 3 };
+        assert_eq!(dots(cx), left, "{answer}: the buffer");
         if answer == "stale" {
             app.state
                 .update(cx, |state, cx| state.request_password(app.path.clone(), cx));
             cx.run_until_parked();
+            type_into(cx, panel, "nhq");
         }
     }
 

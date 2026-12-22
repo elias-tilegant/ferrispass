@@ -436,6 +436,36 @@ fn the_footer_keeps_its_height(cx: &mut TestAppContext) {
     assert_eq!(bounds(cx, panel, "fp-footer"), row, "without a match");
 }
 
+/// Other unlocked vaults put their sentence on the footer's second line. A
+/// copy leaves that line as it is, and the footer keeps its height.
+#[gpui::test]
+fn a_copy_leaves_the_second_line_of_the_footer(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales()]);
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "sales");
+    let row = bounds(cx, panel, "fp-footer");
+    let vm = cx
+        .update(|cx| super::super::for_test(cx).1)
+        .expect("the model");
+    vm.update(cx, |vm, cx| {
+        vm.assume_parked_vaults(2);
+        cx.notify();
+    });
+    let second = |cx: &mut TestAppContext| {
+        vm.read_with(cx, |vm, _| {
+            let footer = vm.footer();
+            (footer.more, footer.note)
+        })
+    };
+    let before = second(cx);
+    assert_eq!(before.1, Some(tr!("quick.footer.other_vaults")));
+    assert_eq!(bounds(cx, panel, "fp-footer"), row, "with other vaults");
+    keys(cx, panel, "cmd-c");
+    assert!(drawn(cx, panel, "fp-footer-confirmed"));
+    assert!(second(cx) == before, "the copy changed the second line");
+    assert_eq!(bounds(cx, panel, "fp-footer"), row, "both at once");
+}
+
 /// Without a match the button for a new entry stands right under the
 /// search, and an empty vault says that it is empty instead of nothing.
 #[gpui::test]
@@ -1028,6 +1058,7 @@ fn a_failed_copy_names_its_value(cx: &mut TestAppContext) {
         ("cmd-c", Value::Password),
         ("cmd-shift-c", Value::User),
         ("alt-cmd-c", Value::Code),
+        ("cmd-shift-l", Value::Address),
     ] {
         keys(cx, panel, key);
         assert_eq!(

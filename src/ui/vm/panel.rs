@@ -131,8 +131,8 @@ impl Hit {
     ///   production, a production system, so an empty search does not sign
     ///   in to it.
     /// - Whether the entry has the host and the instance SAP GUI needs. The
-    ///   launch reads protected fields too, so an entry that protects them
-    ///   still signs in.
+    ///   launch reads protected fields too, so an entry the row shows as an
+    ///   SAP system still signs in when it protects these two.
     /// - Whether signing in puts exactly the client and the user the row
     ///   shows into SAP GUI's launch file, which reads protected fields too
     ///   ([`signs_in_as`]). The footer names them only then, so it never
@@ -931,10 +931,11 @@ impl PanelVm {
             .footer_note
             .filter(|note| note.confirms())
             .map(FooterNote::text);
-        let note = match self.footer_note {
-            Some(note) => (!note.confirms()).then(|| note.text()),
-            None => (self.parked_vaults > 0).then(|| tr!("quick.footer.other_vaults")),
-        };
+        let note = self
+            .footer_note
+            .filter(|note| !note.confirms())
+            .map(FooterNote::text)
+            .or_else(|| (self.parked_vaults > 0).then(|| tr!("quick.footer.other_vaults")));
         if self.vault_name.is_none() {
             return FooterModel {
                 primary: None,
@@ -978,22 +979,24 @@ impl PanelVm {
         // counts no row whose title goes on after the client; next to
         // another row that shows the same system it counts here.
         let twins = hit.twins.max(same_system.len() + 1);
-        let tone = if tone == FooterTone::Normal && twins > 1 {
+        // News about what was just typed comes before the count.
+        let news = self.footer_note.is_some_and(|note| !note.confirms());
+        let tone = if tone == FooterTone::Normal && twins > 1 && !news {
             FooterTone::Tie(tp!("quick.results.same_matches", twins))
         } else {
             tone
         };
         let mut more = Vec::new();
-        if hit.has_password && main_action != CommandId::ENTRY_COPY_PASSWORD {
+        if hit.has_password && primary != Some(CommandId::ENTRY_COPY_PASSWORD) {
             more.push(CommandId::ENTRY_COPY_PASSWORD);
         } else if hit.has_username {
             more.push(CommandId::ENTRY_COPY_USERNAME);
         }
-        // The footer has room for three; a sentence takes the place of one.
-        if hit.has_otp && note.is_none() {
+        // The footer has room for three, or for two and a sentence.
+        if hit.has_otp && note.is_none() && !matches!(tone, FooterTone::Tie(_)) {
             more.push(CommandId::ENTRY_COPY_CODE);
         }
-        if main_action != CommandId::ENTRY_SHOW_IN_APP {
+        if primary != Some(CommandId::ENTRY_SHOW_IN_APP) {
             more.push(CommandId::ENTRY_SHOW_IN_APP);
         }
         FooterModel {
