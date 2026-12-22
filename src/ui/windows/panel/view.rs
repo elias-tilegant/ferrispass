@@ -67,7 +67,7 @@ use crate::ui::ds::motion::{self, Input};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 use crate::ui::vm::panel::{
-    FooterModel, FooterNote, Hint, Hit, PanelError, PanelVm, PreviewModel, web_url,
+    FooterModel, FooterNote, Hint, Hit, PanelError, PanelVm, PreviewModel, Value, web_url,
 };
 
 use super::locked::Locked;
@@ -120,15 +120,6 @@ pub struct PanelView {
     /// The locked panel's clock, while it is locked.
     _tick: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
-}
-
-/// What the panel copies.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Value {
-    Password,
-    User,
-    Code,
-    Url,
 }
 
 /// Whether VoiceOver runs, as macOS says. The one source of the preview's
@@ -312,7 +303,10 @@ impl PanelView {
     }
 
     /// Says in the line above the search what failed, until the next key.
-    fn fail(&self, error: PanelError, cx: &mut Context<Self>) {
+    /// The tick of an earlier copy goes with its confirmation.
+    fn fail(&mut self, error: PanelError, cx: &mut Context<Self>) {
+        self.copied = None;
+        self._copy_flash = None;
         self.update_vm(cx, |vm| vm.fail(error));
     }
 
@@ -446,10 +440,11 @@ impl PanelView {
 
     /// Copies a value of the entry with `entry_id` through the clipboard
     /// service, which clears it after the time the settings give, and says
-    /// so in the footer; a password that cannot be copied is said in the
-    /// line above the search. The panel stays open. A password or a user
-    /// name copied counts as using the entry. The preview's buttons copy
-    /// through here with the id of the entry they show.
+    /// so in the footer. The line above the search says when the entry has
+    /// no such value or the copy failed, and names which value it was. The
+    /// panel stays open. A password or a user name copied counts as using
+    /// the entry. The preview's buttons copy through here with the id of the
+    /// entry they show.
     fn copy_entry(&mut self, entry_id: &str, what: Value, input: Input, cx: &mut Context<Self>) {
         let value = {
             let state = self.state.read(cx);
@@ -460,16 +455,18 @@ impl PanelView {
                     .filter(|user| !user.trim().is_empty())
                     .map(Zeroizing::new),
                 Value::Code => state.totp_for_entry(entry_id).map(|otp| digits_of(&otp)),
-                Value::Url => entry_of(state, entry_id)
+                Value::Address => entry_of(state, entry_id)
                     .map(|entry| entry.url)
                     .filter(|url| !url.trim().is_empty())
                     .map(Zeroizing::new),
             }
         };
         let Some(value) = value else {
-            if matches!(what, Value::Password) {
-                self.fail(PanelError::CopyFailed, cx);
-            }
+            let error = match entry_of(self.state.read(cx), entry_id) {
+                Some(entry) if !has_value(&entry, what) => PanelError::NothingToCopy(what),
+                _ => PanelError::CopyFailed(what),
+            };
+            self.fail(error, cx);
             return;
         };
         let clear_after =
@@ -480,14 +477,14 @@ impl PanelView {
             service.write_secret(value, clear_after, cx)
         });
         if written.is_err() {
-            self.fail(PanelError::CopyFailed, cx);
+            self.fail(PanelError::CopyFailed(what), cx);
             return;
         }
         let note = match what {
             Value::Password => FooterNote::CopiedPassword,
             Value::User => FooterNote::CopiedUser,
             Value::Code => FooterNote::CopiedCode,
-            Value::Url => FooterNote::CopiedAddress,
+            Value::Address => FooterNote::CopiedAddress,
         };
         if matches!(what, Value::Password | Value::User) {
             self.state
@@ -637,7 +634,7 @@ impl PanelView {
             CommandId::ENTRY_COPY_PASSWORD => self.copy(Value::Password, Input::Pointer, cx),
             CommandId::ENTRY_COPY_USERNAME => self.copy(Value::User, Input::Pointer, cx),
             CommandId::ENTRY_COPY_CODE => self.copy(Value::Code, Input::Pointer, cx),
-            CommandId::ENTRY_COPY_URL => self.copy(Value::Url, Input::Pointer, cx),
+            CommandId::ENTRY_COPY_URL => self.copy(Value::Address, Input::Pointer, cx),
             CommandId::ENTRY_OPEN_URL => {
                 if let Some(entry_id) = entry_id {
                     self.open_website(&entry_id, window, cx);
@@ -661,6 +658,16 @@ impl PanelView {
 /// The digits of a one-time code, without the space the display puts in.
 fn digits_of(otp: &OtpDisplay) -> Zeroizing<String> {
     Zeroizing::new(otp.code.chars().filter(|c| !c.is_whitespace()).collect())
+}
+
+/// Whether the entry has this value at all.
+fn has_value(entry: &crate::domain::VaultEntry, what: Value) -> bool {
+    match what {
+        Value::Password => entry.has_password,
+        Value::User => !entry.username.trim().is_empty(),
+        Value::Code => entry.has_otp,
+        Value::Address => !entry.url.trim().is_empty(),
+    }
 }
 
 /// The entry with this id in the open vault, as the snapshot holds it.

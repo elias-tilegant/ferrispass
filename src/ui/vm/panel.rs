@@ -425,12 +425,24 @@ impl FooterNote {
     }
 }
 
-/// What failed, as the line above the search says it. None of the texts
-/// names an entry, a host or a value.
+/// What the panel copies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Value {
+    Password,
+    User,
+    Code,
+    Address,
+}
+
+/// What failed, as the line above the search says it. A failed copy says
+/// which value it was about; none of the texts names an entry, a host or
+/// what a value holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelError {
-    /// The password could not be copied, or the entry has none.
-    CopyFailed,
+    /// The entry has the value, but it could not be copied.
+    CopyFailed(Value),
+    /// The entry does not have the value.
+    NothingToCopy(Value),
     /// The website did not open: the entry has no http or https address.
     WebsiteFailed,
     /// SAP GUI did not start for the entry.
@@ -443,7 +455,18 @@ pub enum PanelError {
 impl PanelError {
     pub fn text(self) -> SharedString {
         match self {
-            Self::CopyFailed => tr!("quick.error.copy_failed"),
+            Self::CopyFailed(value) => match value {
+                Value::Password => tr!("quick.error.copy_failed.password"),
+                Value::User => tr!("quick.error.copy_failed.user"),
+                Value::Code => tr!("quick.error.copy_failed.one_time_code"),
+                Value::Address => tr!("quick.error.copy_failed.address"),
+            },
+            Self::NothingToCopy(value) => match value {
+                Value::Password => tr!("quick.error.nothing_to_copy.password"),
+                Value::User => tr!("quick.error.nothing_to_copy.user"),
+                Value::Code => tr!("quick.error.nothing_to_copy.one_time_code"),
+                Value::Address => tr!("quick.error.nothing_to_copy.address"),
+            },
             Self::WebsiteFailed => tr!("quick.error.website_failed"),
             Self::SignInFailed => tr!("quick.error.sign_in_failed"),
             Self::PasswordRefused => tr!("quick.error.password_refused"),
@@ -748,13 +771,17 @@ impl PanelVm {
     }
 
     /// Shows `note` in the footer until the selection or the query changes.
+    /// An earlier failure is over then.
     pub fn note(&mut self, note: FooterNote) {
         self.footer_note = Some(note);
+        self.error = None;
     }
 
-    /// Shows `error` in the line above the search until the next key.
+    /// Shows `error` in the line above the search until the next key. What
+    /// the footer confirmed before is no longer the latest news and goes.
     pub fn fail(&mut self, error: PanelError) {
         self.error = Some(error);
+        self.footer_note = None;
     }
 
     /// What the line above the search says, if anything failed.

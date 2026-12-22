@@ -110,16 +110,40 @@ quick:
       en: This entry has no web address that can be opened.
       de: Dieser Eintrag hat keine Webadresse, die sich öffnen lässt.
     copy_failed:
-      en: The password couldn't be copied.
-      de: Das Passwort ließ sich nicht kopieren.
+      password:
+        en: The password couldn't be copied.
+        de: Das Passwort ließ sich nicht kopieren.
+      user:
+        en: The user name couldn't be copied.
+        de: Der Benutzer ließ sich nicht kopieren.
+      one_time_code:
+        en: The one-time code couldn't be copied.
+        de: Der Einmalcode ließ sich nicht kopieren.
+      address:
+        en: The address couldn't be copied.
+        de: Die Adresse ließ sich nicht kopieren.
+    # The key for a copy was pressed, and the entry has no such value.
+    nothing_to_copy:
+      password:
+        en: No password is saved in this entry.
+        de: Dieser Eintrag hat kein Passwort.
+      user:
+        en: No user name is saved in this entry.
+        de: In diesem Eintrag steht kein Benutzer.
+      one_time_code:
+        en: No one-time code is set up in this entry.
+        de: Für diesen Eintrag ist kein Einmalcode eingerichtet.
+      address:
+        en: No address is saved in this entry.
+        de: In diesem Eintrag ist keine Adresse gespeichert.
     sign_in_failed:
       en: SAP GUI didn't start.
       de: SAP GUI ließ sich nicht starten.
     # A character of the password can't go into SAP GUI's launch file.
     # The sentence never says which one.
     password_refused:
-      en: SAP GUI doesn't take this password.
-      de: SAP GUI nimmt dieses Passwort nicht an.
+      en: This password can't be passed to SAP GUI. Copy it instead.
+      de: Dieses Passwort lässt sich nicht an SAP GUI übergeben. Kopiere es stattdessen.
   # Above the search field: the vault the panel searches.
   header:
     searching_vault:

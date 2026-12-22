@@ -2200,7 +2200,9 @@ fn what_the_panel_says_stays_in_its_footer(cx: &mut TestAppContext) {
             "locker",
             "cmd-c",
             None,
-            Some(crate::ui::vm::panel::PanelError::CopyFailed),
+            Some(crate::ui::vm::panel::PanelError::NothingToCopy(
+                crate::ui::vm::panel::Value::Password,
+            )),
         ),
         (
             "script portal",

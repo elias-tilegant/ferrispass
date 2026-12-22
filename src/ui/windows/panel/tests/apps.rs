@@ -14,7 +14,7 @@ use crate::app::Overlay;
 use crate::platform::activation::fake as shown;
 use crate::ui::ds::components::CopyState;
 use crate::ui::ds::components::Shortcut;
-use crate::ui::vm::panel::PanelError;
+use crate::ui::vm::panel::{PanelError, Value};
 use crate::ui::windows::panel::view::{
     PreviewFlags, PreviewParts, PreviewValues, error_line, no_match, preview, preview_flags,
 };
@@ -847,6 +847,134 @@ fn a_failed_website_shows_a_carmine_line_without_the_title(cx: &mut TestAppConte
         drawn(cx, panel, "fp-panel-error"),
         "the panel draws the line"
     );
+}
+
+/// Runs `command` as a click on its row of the footer's menu does.
+fn run_command(cx: &mut TestAppContext, panel: AnyWindowHandle, command: CommandId) {
+    let view = cx.update(|cx| view_for_test(cx)).expect("the view");
+    panel
+        .update(cx, |_, window, cx| {
+            view.update(cx, |view, cx| view.run_menu_command(command, window, cx));
+        })
+        .expect("the panel");
+    cx.run_until_parked();
+}
+
+/// A copy that does not work says which value it was about: one the entry
+/// does not have, and one the pasteboard refused. No value fails in
+/// silence, and no sentence names the entry or the value itself.
+#[gpui::test]
+fn a_failed_copy_names_its_value(cx: &mut TestAppContext) {
+    let app = open_app(
+        cx,
+        &[
+            sales(),
+            entry("Bare entry"),
+            entry("Broken code").field("otp", "otpauth://totp/X?secret=!"),
+        ],
+    );
+    let values = [
+        (CommandId::ENTRY_COPY_PASSWORD, Value::Password),
+        (CommandId::ENTRY_COPY_USERNAME, Value::User),
+        (CommandId::ENTRY_COPY_CODE, Value::Code),
+        (CommandId::ENTRY_COPY_URL, Value::Address),
+    ];
+    let panel = app.open_panel(cx);
+    let vm = app.vm(cx);
+    app.pasteboard.fail_writes(true);
+    let mut said = Vec::new();
+    for (title, failed) in [
+        (
+            "bare entry",
+            PanelError::NothingToCopy as fn(Value) -> PanelError,
+        ),
+        ("salesforce", PanelError::CopyFailed),
+    ] {
+        if !app.query(cx).is_empty() {
+            keys(cx, panel, "escape");
+        }
+        type_into(cx, panel, title);
+        for (command, value) in values {
+            vm.update(cx, |vm, _| vm.clear_error());
+            run_command(cx, panel, command);
+            let error = error_of(&app, cx);
+            assert_eq!(error, Some(failed(value)), "{title}, {value:?}");
+            said.push(error.expect("an error").text().to_string());
+        }
+    }
+    assert_eq!(app.copied().0, 0);
+    let mut different = said.clone();
+    different.sort();
+    different.dedup();
+    assert_eq!(different.len(), 8, "a sentence for each: {said:#?}");
+    for text in &said {
+        for word in ["Salesforce", "Bare", "petra", SENTINEL, "login."] {
+            assert!(!text.contains(word), "{word} in {text}");
+        }
+    }
+
+    // A code is set up, but no digits come of it: it is there and cannot be
+    // copied.
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "broken code");
+    run_command(cx, panel, CommandId::ENTRY_COPY_CODE);
+    assert_eq!(
+        error_of(&app, cx),
+        Some(PanelError::CopyFailed(Value::Code))
+    );
+
+    // The keys say it too.
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "bare entry");
+    for (key, value) in [
+        ("cmd-c", Value::Password),
+        ("cmd-shift-c", Value::User),
+        ("alt-cmd-c", Value::Code),
+    ] {
+        keys(cx, panel, key);
+        assert_eq!(
+            error_of(&app, cx),
+            Some(PanelError::NothingToCopy(value)),
+            "{key}"
+        );
+    }
+}
+
+/// What failed and what was copied never stand next to each other: the
+/// later one takes the earlier one away, also after a click, which unlike a
+/// key does not clear the line above the search.
+#[gpui::test]
+fn a_failure_and_a_confirmation_replace_each_other(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales()]);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    type_into(cx, panel, "sales");
+    let vm = app.vm(cx);
+    let note = |cx: &mut TestAppContext| vm.read_with(cx, |vm, _| vm.footer().note);
+
+    app.pasteboard.fail_writes(true);
+    keys(cx, panel, "cmd-c");
+    assert_eq!(
+        error_of(&app, cx),
+        Some(PanelError::CopyFailed(Value::Password))
+    );
+    app.pasteboard.fail_writes(false);
+    click(cx, panel, "fp-preview-copy-user");
+    assert_eq!(note(cx), Some(tr!("quick.footer.copied.user")));
+    assert_eq!(error_of(&app, cx), None, "the old failure stayed");
+
+    app.pasteboard.fail_writes(true);
+    click(cx, panel, "fp-preview-copy-code");
+    assert_eq!(
+        error_of(&app, cx),
+        Some(PanelError::CopyFailed(Value::Code))
+    );
+    assert_eq!(note(cx), None, "the old confirmation stayed");
+    let copied = cx
+        .update(|cx| view_for_test(cx))
+        .expect("the view")
+        .read_with(cx, |view, _| view.copied_for_test());
+    assert_eq!(copied, None, "a copy button still shows its tick");
 }
 
 /// The line goes with the next key, whatever it is.
