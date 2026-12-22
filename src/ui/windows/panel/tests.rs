@@ -1760,7 +1760,7 @@ fn copies_go_through_the_clipboard_service_and_keep_the_panel_open(cx: &mut Test
     );
     let app = open_app(cx, &entries);
     let panel = app.open_panel(cx);
-    let note = |cx: &mut TestAppContext| app.vm(cx).read_with(cx, |vm, _| vm.footer().note);
+    let note = |cx: &mut TestAppContext| app.vm(cx).read_with(cx, |vm, _| vm.footer().confirmed);
 
     type_into(cx, panel, "salesforce");
     keys(cx, panel, "cmd-c");
@@ -1939,7 +1939,7 @@ fn what_the_panel_says_stays_in_its_footer(cx: &mut TestAppContext) {
         keys(cx, panel, keystrokes);
         let step = format!("{query}, {keystrokes}");
         assert_eq!(
-            vm.read_with(cx, |vm, _| vm.footer().note),
+            vm.read_with(cx, |vm, _| vm.footer().confirmed),
             said,
             "{step}: the footer says it"
         );

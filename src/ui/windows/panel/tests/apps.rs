@@ -380,6 +380,105 @@ fn no_code_orders_windows_or_unhides_the_app() {
     assert!(probe::code_only(&activation).contains("#![forbid(unsafe_code)]"));
 }
 
+// --------------------------------------------------------- the layout --
+
+/// Where the panel's last frame drew the element marked `selector`.
+fn bounds(
+    cx: &mut TestAppContext,
+    panel: AnyWindowHandle,
+    selector: &'static str,
+) -> gpui::Bounds<gpui::Pixels> {
+    let mut window = VisualTestContext::from_window(panel, cx);
+    window.run_until_parked();
+    window
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"))
+}
+
+/// The copy buttons of the preview stand under one another, and a long user
+/// name takes one line and leaves them there. The model keeps the name
+/// whole; only the drawing shortens it.
+#[gpui::test]
+fn the_copy_buttons_of_the_preview_stand_in_one_column(
+    short: &mut TestAppContext,
+    long: &mut TestAppContext,
+) {
+    const LONG: &str = "petra.engel-from-the-finance-department@subsidiary.example.com";
+    let mut heights = Vec::new();
+    for (cx, user) in [(short, "petra"), (long, LONG)] {
+        let app = open_app(cx, &[sales().user(user)]);
+        let panel = app.open_panel(cx);
+        type_into(cx, panel, "sales");
+        let model = app.vm(cx).read_with(cx, |vm, _| vm.preview());
+        assert_eq!(model.expect("a preview").user.as_deref(), Some(user));
+        let name = bounds(cx, panel, "fp-preview-copy-user");
+        let password = bounds(cx, panel, "fp-preview-password");
+        let code = bounds(cx, panel, "fp-preview-copy-code");
+        assert_eq!(name.right(), password.right(), "{user}");
+        assert_eq!(name.right(), code.right(), "{user}");
+        heights.push(bounds(cx, panel, "fp-preview-user").size.height);
+    }
+    assert_eq!(heights[0], heights[1], "a long name takes one line");
+}
+
+/// The rule over the footer stays in place, whatever the footer says: with
+/// a row, after a copy, and without a match.
+#[gpui::test]
+fn the_footer_keeps_its_height(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales()]);
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "sales");
+    let row = bounds(cx, panel, "fp-footer");
+    keys(cx, panel, "cmd-c");
+    assert!(drawn(cx, panel, "fp-footer-confirmed"));
+    assert_eq!(bounds(cx, panel, "fp-footer"), row, "after a copy");
+    type_into(cx, panel, "zzz");
+    assert_eq!(bounds(cx, panel, "fp-footer"), row, "without a match");
+}
+
+/// Without a match the button for a new entry stands right under the
+/// search, and an empty vault says that it is empty instead of nothing.
+#[gpui::test]
+fn no_match_and_an_empty_vault_speak_right_under_the_search(
+    cx: &mut TestAppContext,
+    empty: &mut TestAppContext,
+) {
+    let app = open_app(cx, &[sales()]);
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "zzz");
+    let field = bounds(cx, panel, "fp-text-field-input");
+    let said = bounds(cx, panel, "fp-panel-missing");
+    assert!(
+        said.top() - field.bottom() <= gpui::px(16.),
+        "{said:?} under {field:?}"
+    );
+
+    let cx = empty;
+    let app = open_app(cx, &[]);
+    let panel = app.open_panel(cx);
+    let vm = app.vm(cx);
+    assert!(vm.read_with(cx, |vm, _| vm.nothing_saved() && !vm.no_match()));
+    assert!(drawn(cx, panel, "fp-panel-missing"));
+}
+
+/// The footer names the shortcut for the one-time code of an entry that has
+/// one.
+#[gpui::test]
+fn the_footer_offers_the_code_of_an_entry_that_has_one(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales(), entry("Nordhafen VPN").password("sp-vpn")]);
+    let panel = app.open_panel(cx);
+    for (query, offered) in [("sales", true), ("vpn", false)] {
+        type_into(cx, panel, query);
+        let more = app.vm(cx).read_with(cx, |vm, _| vm.footer().more);
+        assert_eq!(
+            more.contains(&CommandId::ENTRY_COPY_CODE),
+            offered,
+            "{query}"
+        );
+        keys(cx, panel, "escape");
+    }
+}
+
 // --------------------------------------------------------- the preview --
 
 /// The preview names the user and shows the password as twelve dots and the
@@ -434,7 +533,6 @@ fn the_preview_shows_the_user_and_hides_the_secret_and_the_code(cx: &mut TestApp
             };
             let PreviewParts {
                 title,
-                badge: _,
                 user,
                 password,
                 code: ring,
@@ -713,7 +811,7 @@ fn preview_copies_go_through_the_service_and_keep_the_panel_open(cx: &mut TestAp
     activate(cx, panel);
     type_into(cx, panel, "sales");
     let vm = app.vm(cx);
-    let note = |cx: &mut TestAppContext| vm.read_with(cx, |vm, _| vm.footer().note);
+    let note = |cx: &mut TestAppContext| vm.read_with(cx, |vm, _| vm.footer().confirmed);
 
     click(cx, panel, "fp-secret-value");
     assert_eq!(app.copied(), (1, Some(SENTINEL.to_string())));

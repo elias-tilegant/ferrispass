@@ -61,8 +61,7 @@ use crate::app::{AppState, VaultStatus};
 use crate::domain::VaultEntry;
 use crate::launch::sap::{KEY_CLIENT, KEY_USER, normalize_client};
 use crate::ui::ds::components::{
-    ChipTone, FooterTone, ListSelection, ResultsDrawn, RowParts, VaultBadge, move_selection,
-    select_by_number,
+    ChipTone, FooterTone, ListSelection, ResultsDrawn, RowParts, move_selection, select_by_number,
 };
 use crate::{tp, tr};
 
@@ -87,7 +86,6 @@ pub struct Hit {
     pub kind: EntryKind,
     /// The chip after the title: the letters of an SAP system's role.
     pub chip: Option<(ChipTone, SharedString)>,
-    pub badge: VaultBadge,
     /// The entry is a production system: the fields the row shows say so,
     /// or the whole entry does (see `Hit::new`).
     pub production: bool,
@@ -156,9 +154,6 @@ impl Hit {
             parts: row_parts(&shown, &kind, vault),
             production,
             chip,
-            // Vaults carry no kind yet, so every row shows the badge of the
-            // user's own vault; the row's name says which vault it is.
-            badge: VaultBadge::Personal,
             url: UrlKind::of(&shown.url),
             has_username: !shown.username.trim().is_empty(),
             has_password: shown.has_password,
@@ -377,15 +372,23 @@ pub enum FooterNote {
     CopiedUser,
     CopiedCode,
     CopiedAddress,
+    /// What was typed while locked did not become the search.
+    TypedDropped,
 }
 
 impl FooterNote {
+    /// Whether this says that something worked, which stands with a tick.
+    fn confirms(self) -> bool {
+        !matches!(self, Self::TypedDropped)
+    }
+
     fn text(self) -> SharedString {
         match self {
             Self::CopiedPassword => tr!("quick.footer.copied.password"),
             Self::CopiedUser => tr!("quick.footer.copied.user"),
             Self::CopiedCode => tr!("quick.footer.copied.one_time_code"),
             Self::CopiedAddress => tr!("quick.footer.copied.address"),
+            Self::TypedDropped => tr!("quick.footer.typed_dropped"),
         }
     }
 }
@@ -424,31 +427,10 @@ impl PanelError {
 pub struct PreviewModel {
     pub entry_id: String,
     pub title: SharedString,
-    pub badge: VaultBadge,
-    /// The user name, shortened in the middle to [`USER_SHOWN`] characters.
+    /// The user name in full; the view shortens it to the room it has.
     pub user: Option<SharedString>,
     pub has_password: bool,
     pub has_code: bool,
-}
-
-/// The most characters of a user name the preview shows.
-pub const USER_SHOWN: usize = 28;
-
-/// `text` with its middle taken out once it is longer than `max`
-/// characters, so that its start and its end both show: a long e-mail
-/// address keeps its name and its domain.
-pub fn shortened_in_the_middle(text: &str, max: usize) -> SharedString {
-    let count = text.chars().count();
-    if count <= max || max < 3 {
-        return text.to_string().into();
-    }
-    let kept = max - 1;
-    let head = kept.div_ceil(2);
-    let tail = kept - head;
-    let mut shown: String = text.chars().take(head).collect();
-    shown.push('\u{2026}');
-    shown.extend(text.chars().skip(count - tail));
-    shown.into()
 }
 
 /// What the footer shows, decided here and drawn by `PanelFooter`. No
@@ -465,9 +447,11 @@ pub struct FooterModel {
     pub tone: FooterTone,
     /// The shortcuts on the second line.
     pub more: Vec<CommandId>,
-    /// A sentence at the end of the second line: what an action did, or
-    /// that other vaults are switched to in the main window.
+    /// A sentence at the end of the second line, such as that other vaults
+    /// are switched to in the main window.
     pub note: Option<SharedString>,
+    /// What was just copied, at the end of the first line with a tick.
+    pub confirmed: Option<SharedString>,
 }
 
 /// Guidance for this opening only. The view supplies the localized text.
@@ -739,6 +723,11 @@ impl PanelVm {
         self.vault_name.is_some() && !self.query.trim().is_empty() && self.results.is_empty()
     }
 
+    /// The open vault has no entry to list, and nothing is typed.
+    pub fn nothing_saved(&self) -> bool {
+        self.vault_name.is_some() && self.query.trim().is_empty() && self.results.is_empty()
+    }
+
     /// The preview of the selected entry, once something is typed or the
     /// row was picked; `None` from an empty search with a row that only
     /// came first.
@@ -750,9 +739,7 @@ impl PanelVm {
         Some(PreviewModel {
             entry_id: hit.entry_id.clone(),
             title: hit.title.clone(),
-            badge: hit.badge.clone(),
-            user: (!hit.user.trim().is_empty())
-                .then(|| shortened_in_the_middle(hit.user.trim(), USER_SHOWN)),
+            user: (!hit.user.trim().is_empty()).then(|| hit.user.trim().to_string().into()),
             has_password: hit.has_password,
             has_code: hit.has_otp,
         })
@@ -829,10 +816,14 @@ impl PanelVm {
 
     /// What the footer shows for the selected row.
     pub fn footer(&self) -> FooterModel {
-        let note = self
+        let confirmed = self
             .footer_note
-            .map(FooterNote::text)
-            .or_else(|| (self.parked_vaults > 0).then(|| tr!("quick.footer.other_vaults")));
+            .filter(|note| note.confirms())
+            .map(FooterNote::text);
+        let note = match self.footer_note {
+            Some(note) => (!note.confirms()).then(|| note.text()),
+            None => (self.parked_vaults > 0).then(|| tr!("quick.footer.other_vaults")),
+        };
         if self.vault_name.is_none() {
             return FooterModel {
                 primary: None,
@@ -840,6 +831,7 @@ impl PanelVm {
                 tone: FooterTone::Normal,
                 more: Vec::new(),
                 note: None,
+                confirmed: None,
             };
         }
         let Some(hit) = self.selected() else {
@@ -849,6 +841,7 @@ impl PanelVm {
                 tone: FooterTone::Normal,
                 more: Vec::new(),
                 note,
+                confirmed,
             };
         };
         let kind = hit.selected_kind();
@@ -884,6 +877,10 @@ impl PanelVm {
         } else {
             more.push(CommandId::ENTRY_COPY_PASSWORD);
         }
+        // The footer has room for three; a sentence takes the place of one.
+        if hit.has_otp && note.is_none() {
+            more.push(CommandId::ENTRY_COPY_CODE);
+        }
         more.push(CommandId::ENTRY_SHOW_IN_APP);
         FooterModel {
             primary,
@@ -891,6 +888,7 @@ impl PanelVm {
             tone,
             more,
             note,
+            confirmed,
         }
     }
 }

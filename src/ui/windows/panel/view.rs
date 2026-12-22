@@ -60,7 +60,7 @@ use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::{
     AccessibilityId, Button, Chip, CopyState, IconButton, OtpRing, OtpSize, PanelFooter,
-    ResultList, Row, RowDensity, SearchGroup, SecretField, Shortcut, TextField, Tile, VaultBadge,
+    ResultList, Row, RowDensity, SearchGroup, SecretField, Shortcut, TextField, Tile,
 };
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::motion::{self, Input};
@@ -495,6 +495,11 @@ impl PanelView {
         self.flash_copy(entry_id, what, input, cx);
     }
 
+    /// Says in the footer that what was typed while locked is gone.
+    pub(super) fn note_typed_dropped(&mut self, cx: &mut Context<Self>) {
+        self.update_vm(cx, |vm| vm.note(FooterNote::TypedDropped));
+    }
+
     /// The copy shows on its button: the value flashes, then the button
     /// shows a tick for a moment. After a key there is no flash.
     fn flash_copy(&mut self, entry_id: &str, what: Value, input: Input, cx: &mut Context<Self>) {
@@ -715,6 +720,9 @@ pub(super) fn footer(model: &FooterModel) -> PanelFooter {
     if let Some(note) = &model.note {
         footer = footer.more(Shortcut::from_keystroke("", note.clone()));
     }
+    if let Some(confirmed) = &model.confirmed {
+        footer = footer.confirmed(confirmed.clone());
+    }
     footer
 }
 
@@ -739,7 +747,8 @@ pub(super) fn row(
         count,
         hit.parts.clone(),
         Tile::new(tile_icon(&hit.kind)),
-        hit.badge.clone(),
+        // Vaults carry no kind yet: the same mark on every row says nothing.
+        None,
     )
     .density(density)
     .selected(selected)
@@ -791,6 +800,7 @@ pub(super) fn search_group(
         search,
         tr!("quick.header.searching_vault", vault = vault),
     )
+    .ring_while_focused()
     .accessibility_id(AccessibilityId::new("panel", "search", 0));
     let group = SearchGroup::new("panel-search-group", tr!("a11y.search"), field, list);
     if count == 0 && !description.is_empty() {
@@ -809,13 +819,12 @@ pub(super) struct PreviewValues {
     pub(super) otp: Option<OtpDisplay>,
 }
 
-/// Every element of the preview, before they are put in place: the title
-/// with the vault's badge, the user name with its copy button, the password
+/// Every element of the preview, before they are put in place: the title,
+/// the user name with its copy button, the password
 /// as a secret field with its own copy button, and the one-time code as a
 /// ring with a copy button.
 pub(super) struct PreviewParts {
     pub(super) title: SharedString,
-    pub(super) badge: VaultBadge,
     pub(super) user: Option<(SharedString, IconButton)>,
     pub(super) password: Option<SecretField>,
     pub(super) code: Option<(OtpRing, IconButton)>,
@@ -864,6 +873,7 @@ pub(super) fn preview(
     let password = model.has_password.then(|| {
         let field = SecretField::new("panel-preview-password", tr!("quick.preview.password"))
             .assistive(assistive)
+            .fill()
             .copied(copied(Value::Password))
             .on_copy(copy(Value::Password));
         match values.password {
@@ -891,7 +901,6 @@ pub(super) fn preview(
     });
     PreviewParts {
         title: model.title.clone(),
-        badge: model.badge.clone(),
         user,
         password,
         code,
@@ -902,7 +911,6 @@ pub(super) fn preview(
 fn assemble_preview(parts: PreviewParts, primary: Hsla, secondary: Hsla, rule: Hsla) -> Div {
     let PreviewParts {
         title,
-        badge,
         user,
         password,
         code,
@@ -911,6 +919,7 @@ fn assemble_preview(parts: PreviewParts, primary: Hsla, secondary: Hsla, rule: H
         div()
             .w(u(PREVIEW_LABEL_WIDTH))
             .flex_none()
+            .whitespace_nowrap()
             .text_style(TextStyle::Callout)
             .text_color(secondary)
             .child(text)
@@ -923,18 +932,10 @@ fn assemble_preview(parts: PreviewParts, primary: Hsla, secondary: Hsla, rule: H
             .min_h(u(dimension::HEIGHT_CONTROL))
     };
     let heading = div()
-        .flex()
-        .items_center()
-        .gap(u(dimension::SPACE_6))
-        .child(
-            div()
-                .min_w(px(0.))
-                .text_style(TextStyle::Headline)
-                .text_color(primary)
-                .text_ellipsis()
-                .child(title),
-        )
-        .child(badge);
+        .text_style(TextStyle::Headline)
+        .text_color(primary)
+        .text_ellipsis()
+        .child(title);
     div()
         .w(u(PREVIEW_WIDTH))
         .flex_none()
@@ -950,8 +951,12 @@ fn assemble_preview(parts: PreviewParts, primary: Hsla, secondary: Hsla, rule: H
                 .child(label(tr!("quick.preview.user")))
                 .child(
                     div()
+                        .debug_selector(|| "fp-preview-user".into())
                         .flex_1()
                         .min_w(px(0.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis_middle()
                         .text_style(TextStyle::Body)
                         .text_color(primary)
                         .child(user),
@@ -965,12 +970,22 @@ fn assemble_preview(parts: PreviewParts, primary: Hsla, secondary: Hsla, rule: H
         .children(password.map(|field| {
             line()
                 .child(label(tr!("quick.preview.password")))
-                .child(field)
+                // The value is a button with room around its dots; without
+                // that room they line up with the user name above.
+                .child(
+                    div()
+                        .debug_selector(|| "fp-preview-password".into())
+                        .flex()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .ml(-u(dimension::SPACE_6))
+                        .child(field),
+                )
         }))
         .children(code.map(|(ring, button)| {
             line()
-                .child(label(tr!("glossary.one_time_code")))
-                .child(ring)
+                .child(label(tr!("quick.preview.code")))
+                .child(div().flex().flex_1().min_w(px(0.)).child(ring))
                 .child(
                     div()
                         .debug_selector(|| "fp-preview-copy-code".into())
@@ -995,6 +1010,17 @@ pub(super) fn no_match(vm: &PanelVm, vault: &SharedString) -> NoMatchParts {
         unlock: (vm.parked_vaults() > 0)
             .then(|| Button::secondary("panel-no-match-unlock", tr!("quick.no_match.unlock"))),
         new_entry: Button::secondary("panel-no-match-new", tr!("quick.no_match.new_entry"))
+            .shortcut(NEW_ENTRY_KEYS),
+    }
+}
+
+/// What the panel shows for a vault without an entry: the sentence that
+/// names the vault, and the button for a new entry.
+pub(super) fn nothing_saved(vault: &SharedString) -> NoMatchParts {
+    NoMatchParts {
+        text: tr!("quick.empty.text", vault = vault),
+        unlock: None,
+        new_entry: Button::secondary("panel-empty-new", tr!("quick.no_match.new_entry"))
             .shortcut(NEW_ENTRY_KEYS),
     }
 }
@@ -1083,7 +1109,12 @@ impl PanelView {
         let colors = cx.ds().colors;
         let (missing, shown) = {
             let vm = self.vm.read(cx);
-            (vm.no_match().then(|| no_match(vm, vault)), vm.preview())
+            let missing = if vm.no_match() {
+                Some(no_match(vm, vault))
+            } else {
+                vm.nothing_saved().then(|| nothing_saved(vault))
+            };
+            (missing, vm.preview())
         };
         let missing = missing.map(|parts| {
             let NoMatchParts {
@@ -1100,6 +1131,7 @@ impl PanelView {
                 view.show_in_app(Some(Box::new(NewEntry)), window, cx);
             }));
             div()
+                .debug_selector(|| "fp-panel-missing".into())
                 .flex()
                 .flex_col()
                 .gap(u(dimension::SPACE_8))
@@ -1252,7 +1284,7 @@ impl Render for PanelView {
             &keyboard,
             cx.entity().downgrade(),
             self.vm.clone(),
-            colors.bg_hover.hsla,
+            colors.bg_selected_unfocused.hsla,
         );
         div()
             .id("panel")
@@ -1278,7 +1310,7 @@ impl Render for PanelView {
             .gap(u(dimension::SPACE_8))
             .p(u(dimension::SPACE_12))
             .rounded(px(dimension::RADIUS_LG))
-            .bg(colors.bg_elevated.hsla)
+            .bg(colors.bg_surface.hsla)
             .child(input_activity())
             .children(self.vm.read(cx).hint.map(|hint| {
                 hint_line(hint, self.hint_painted.clone()).text_color(colors.text_secondary.hsla)
