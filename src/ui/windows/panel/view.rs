@@ -115,9 +115,9 @@ pub struct PanelView {
     _copy_flash: Option<Task<()>>,
     /// Draws the one-time code ring again, while one shows.
     _otp_tick: Option<Task<()>>,
-    /// The locked panel's clock, while it is locked.
-    /// Waits for the panel to become key the first time.
+    /// Waits for the panel to become key.
     _key_check: Option<Task<()>>,
+    /// The locked panel's clock, while it is locked.
     _tick: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -209,7 +209,7 @@ impl PanelView {
             _copy_flash: None,
             _otp_tick: None,
             _tick: None,
-            _key_check: Some(Self::close_unless_key(window, cx)),
+            _key_check: None,
             _subscriptions: subscriptions,
         };
         if view.is_locked(cx) {
@@ -218,22 +218,31 @@ impl PanelView {
         }
         view.keep_focus(window, cx);
         view.sync_otp_tick(cx);
+        view.close_unless_key(window, cx);
         view
     }
 
     /// Losing the keyboard closes the panel, but a panel that never got it
     /// has nothing to lose: it would stay in front with the vault's entries,
     /// deaf to Escape, and no longer goes away when the app is hidden. So it
-    /// closes when macOS has not made it key by then.
-    fn close_unless_key(window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
-        cx.spawn_in(window, async move |view, cx| {
+    /// closes when macOS has not made it key by then. The Touch ID dialog
+    /// holds the keyboard as long as it is up; `on_answered` starts the wait
+    /// again.
+    pub(super) fn close_unless_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self._key_check = Some(cx.spawn_in(window, async move |view, cx| {
             cx.background_executor().timer(KEY_WAIT).await;
             let _ = view.update_in(cx, |view, window, cx| {
-                if !window.is_window_active() {
-                    view.close(window, cx);
+                if !window.is_window_active() && !view.locked.prompt_is_up() {
+                    view.locked.wipe();
+                    super::remove_from_inside(window, cx);
                 }
             });
-        })
+        }));
+    }
+
+    #[cfg(test)]
+    pub(super) fn waits_for_key(&self) -> bool {
+        self._key_check.is_some()
     }
 
     /// Draws the panel again ten times a second while the preview shows a

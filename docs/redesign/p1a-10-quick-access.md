@@ -22,7 +22,7 @@ It closes on Escape (the first Escape clears a search that holds text), on Comma
 
 A hidden FerrisPass, hidden from the Dock or with Command-W, stays hidden while the panel is open and after it closes. By default macOS unhides an app when one of its windows is shown, and the main window would come back behind the panel. A window whose `canHide` is off is exempt. So GPUI makes the panel off the screen with `show: false`, and `show_panel` in `src/platform/activation.rs` turns `canHide` off on it before GPUI shows it. FerrisPass orders no window in or out for this and never unhides itself.
 
-A click in the Dock or Command-Tab brings FerrisPass back with its main window, as for any hidden app. So do Command-O, Unlock, New and Settings in the panel, which activate the app. All AppKit calls in `activation.rs` run on the main thread through safe objc2-app-kit methods. The file forbids `unsafe`. If macOS has not made a new panel the key window after a second, the panel closes: it could not hear Escape or lose the keyboard, and hiding the app would not take it away.
+A click in the Dock or Command-Tab brings FerrisPass back with its main window, as for any hidden app. So do Command-O, Unlock, New and Settings in the panel, which activate the app. All AppKit calls in `activation.rs` run on the main thread through safe objc2-app-kit methods. The file forbids `unsafe`. If macOS has not made a new panel the key window after a second, the panel closes: it could not hear Escape or lose the keyboard, and hiding the app would not take it away. The wait pauses while the Touch ID dialog is up and starts again with its answer.
 
 ## Search and the rows
 
@@ -244,5 +244,6 @@ Each rule was checked by taking it out on a clean tree and running the tests nam
 | 115 | `a_panel_that_never_gets_the_keyboard_closes` | the panel waits for the keyboard without an end |
 | 116 | `a_late_close_of_an_old_panel_leaves_the_new_one_open` | closing from inside forgets whichever panel is open |
 | 117 | `the_main_window_comes_forward_when_the_panel_closes_for_it` | `show_main_window` activates only the app |
+| 118 | `the_panel_waits_for_the_keyboard_again_after_the_dialog` | the wait ignores the Touch ID dialog, or its answer does not start it again |
 
 The agents spent about 18 hours on this, including review and fixes.

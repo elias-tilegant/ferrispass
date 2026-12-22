@@ -1342,6 +1342,33 @@ fn the_panel_key_again_during_the_prompt_takes_secure_input_back(cx: &mut TestAp
     assert_eq!(dots(cx), 4);
 }
 
+/// The Touch ID dialog keeps the keyboard for as long as you take, so a
+/// panel without it stays while the dialog is up. The answer starts the wait
+/// again: macOS may give the keyboard to another app instead.
+#[gpui::test]
+fn the_panel_waits_for_the_keyboard_again_after_the_dialog(cx: &mut TestAppContext) {
+    let app = locked_app(cx, Setup::TouchId);
+    app.open_panel(cx);
+    let view = view(cx);
+    assert!(view.read_with(cx, |view, _| view.waits_for_key()));
+    view.update(cx, |view, _| view.locked.prompt_up = true);
+    cx.executor().advance_clock(panel::view::KEY_WAIT * 2);
+    cx.run_until_parked();
+    assert!(panel_is_open(cx), "closed under the dialog");
+
+    let panel = cx.update(|cx| panel::for_test(cx).0).expect("the panel");
+    activate(cx, panel);
+    assert!(!view.read_with(cx, |view, _| view.waits_for_key()));
+    panel
+        .update(cx, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.on_answered(window, cx);
+                assert!(view.waits_for_key(), "no wait after the answer");
+            });
+        })
+        .expect("the panel");
+}
+
 /// Once macOS has answered, the dialog is gone. Losing key status while
 /// the vault still opens is a click into another app: the panel closes and
 /// wipes what was typed, and the vault opens with nothing of it.

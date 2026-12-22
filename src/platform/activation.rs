@@ -71,8 +71,8 @@ mod system {
 use fake as system;
 
 /// The stand-in for AppKit in the test build. It notes the windows it was
-/// to show, per thread, and does not make the window key: a test does that itself, so it can look at
-/// the panel before macOS has given it the keyboard.
+/// to show, per thread, and does not make them key: a test does that itself,
+/// so it can look at the panel before macOS has given it the keyboard.
 #[cfg(test)]
 pub(crate) mod fake {
     use std::cell::RefCell;

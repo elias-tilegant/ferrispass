@@ -112,6 +112,10 @@ impl Locked {
         self.kind.clone().unwrap_or(Kind::NeedsMainWindow)
     }
 
+    pub(super) fn prompt_is_up(&self) -> bool {
+        self.prompt_up
+    }
+
     /// Overwrites what was typed and lets go of secure input.
     pub(super) fn wipe(&mut self) {
         if let Some(mut buffer) = self.buffer.take() {
@@ -507,6 +511,7 @@ impl PanelView {
     fn on_answered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.locked.prompt_up = false;
         take_key(window);
+        self.close_unless_key(window, cx);
         window.focus(&self.focus, cx);
         self.locked.rearm(cx);
         self.ensure_buffer(window, cx);
