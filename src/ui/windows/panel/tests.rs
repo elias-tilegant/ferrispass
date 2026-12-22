@@ -297,6 +297,21 @@ fn keys(cx: &mut TestAppContext, panel: AnyWindowHandle, keystrokes: &str) {
     cx.run_until_parked();
 }
 
+/// Open address for the selected entry, as the footer's menu runs it. Return
+/// opens a website only where there is one, so the tests of a refused
+/// address come this way.
+fn open_address(cx: &mut TestAppContext, panel: AnyWindowHandle) {
+    let view = cx.update(|cx| view_for_test(cx)).expect("the view");
+    panel
+        .update(cx, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.run_menu_command(CommandId::ENTRY_OPEN_URL, window, cx);
+            });
+        })
+        .expect("the panel");
+    cx.run_until_parked();
+}
+
 /// A vault with two SAP systems, NHQ 100 and NHP 100, both signing in to
 /// client 100 as N.WEISS through SAP GUI, a favorite web login, a remote
 /// access entry and a web login of their own.
@@ -728,6 +743,58 @@ fn an_empty_search_never_lets_return_act_on_a_production_system(cx: &mut TestApp
     assert_eq!(launches(), [(nhp, true)]);
 }
 
+/// The footer says "select it first (↓ or ⌘1)": from an empty search, the
+/// first ↓ picks the production system that is highlighted and stays on it,
+/// and Return then signs in to that one. The next ↓ moves on. With a query
+/// nothing waits, and ↓ moves at once.
+#[gpui::test]
+fn the_first_down_picks_the_waiting_production_system(cx: &mut TestAppContext) {
+    let mut entries = sample();
+    entries[1].starred = true;
+    entries[2].starred = false;
+    let app = open_app(cx, &entries);
+    let panel = app.open_panel(cx);
+    let vm = app.vm(cx);
+    let second = app.titles(cx)[1].clone();
+    assert_eq!(app.selected_title(cx).as_deref(), Some("NHP 100"));
+    keys(cx, panel, "down");
+    assert_eq!(
+        app.selected_title(cx).as_deref(),
+        Some("NHP 100"),
+        "the first down left the row the footer talks about"
+    );
+    assert!(vm.read_with(cx, |vm, _| vm.is_explicit()), "it is picked");
+    assert_eq!(
+        vm.read_with(cx, |vm, _| vm.footer().primary),
+        Some(CommandId::ENTRY_SAP_LOGIN)
+    );
+    keys(cx, panel, "down");
+    assert_eq!(app.selected_title(cx), Some(second), "then it moves");
+
+    vm.update(cx, |vm, _| vm.forget());
+    cx.update(close);
+    let panel = app.open_panel(cx);
+    keys(cx, panel, "down enter");
+    assert_eq!(launches(), [(app.id(cx, "NHP 100"), true)]);
+
+    // With a query nothing waits, so down moves at once.
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "nh");
+    let titles = app.titles(cx);
+    keys(cx, panel, "down");
+    assert_eq!(app.selected_title(cx), Some(titles[1].clone()));
+}
+
+#[gpui::test]
+fn down_from_an_unpicked_ordinary_row_moves_at_once(cx: &mut TestAppContext) {
+    let app = open_app(cx, &sample());
+    let panel = app.open_panel(cx);
+    let titles = app.titles(cx);
+    assert_eq!(titles[0], "Salesforce");
+    keys(cx, panel, "down");
+    assert_eq!(app.selected_title(cx), Some(titles[1].clone()));
+}
+
 /// Return in the open panel counts only for results that were on screen:
 /// none before they are drawn, none within 300 ms of that, and none while a
 /// vault is still being unlocked. One exact match in a vault that was open
@@ -827,8 +894,7 @@ fn typing_lifts_the_production_rule(cx: &mut TestAppContext) {
         words,
         tr!(
             "quick.footer.sap_login",
-            sid = "NHP",
-            client = "100",
+            target = tr!("quick.footer.sap_system", sid = "NHP", client = "100"),
             user = "N.WEISS"
         ),
         "the footer names the system, the client and the user"
@@ -1097,8 +1163,7 @@ fn the_footer_names_client_and_user_only_as_signing_in_uses_them(cx: &mut TestAp
         words(cx),
         tr!(
             "quick.footer.sap_login",
-            sid = "NHQ",
-            client = "100",
+            target = tr!("quick.footer.sap_system", sid = "NHQ", client = "100"),
             user = "N.WEISS"
         ),
         "signing in uses what the row shows, and the footer names it"
@@ -1114,7 +1179,7 @@ fn the_footer_names_client_and_user_only_as_signing_in_uses_them(cx: &mut TestAp
     );
 }
 
-/// The search field's label is the header, "Searching team-beratung". The
+/// The search field's label is the header, "Search in team-beratung". The
 /// model has the vault's name, and in the source `render` hands that name
 /// to `search_group`, which labels the field with it: the test platform
 /// builds no accessibility tree, and the field's node is the Kit input's,
@@ -1750,6 +1815,218 @@ fn return_runs_the_main_action_of_the_kind(cx: &mut TestAppContext) {
     assert_eq!(launches().len(), 1, "nothing else was started");
 }
 
+/// The footer, the menu and Return agree on the main action, and it is one
+/// the entry can do. Without an http or https address a web login opens
+/// nothing, and without a host, an instance or a password an SAP system
+/// signs in to nothing: Return copies the password then, or shows the entry
+/// in FerrisPass when there is none. Copy password is offered only with a
+/// password.
+#[gpui::test]
+fn return_promises_only_what_the_entry_has(cx: &mut TestAppContext) {
+    let app = open_app(
+        cx,
+        &[
+            entry("Jumphost").url("rdp://jump.example").password("sp-1"),
+            entry("Safe code").password("sp-2"),
+            entry("Meeting room").user("nora"),
+            entry("Old portal").url("ftp://files.example"),
+            entry("Portal").url("https://portal.example"),
+            entry("NHQ 100").user("N.WEISS").password("sp-3"),
+            entry("NHR 100")
+                .password("sp-4")
+                .field("SAP_HOST", "nhr.example"),
+            entry("NHS 100")
+                .password("sp-5")
+                .field("SAP_INSTANCE", "00"),
+            entry("NHT 100")
+                .field("SAP_HOST", "nht.example")
+                .field("SAP_INSTANCE", "00"),
+            entry("Nordhafen VPN").user("nweiss"),
+        ],
+    );
+    // The test vault opens without a list in the main window; this fills it.
+    app.state.update(cx, |state, cx| {
+        state.select_library(LibrarySelection::Favorites, cx);
+        state.select_library(LibrarySelection::AllItems, cx);
+    });
+    let copy = (
+        CommandId::ENTRY_COPY_PASSWORD,
+        tr!("quick.footer.copy_password"),
+    );
+    let show = (
+        CommandId::ENTRY_SHOW_IN_APP,
+        tr!("action.show_in_app.label"),
+    );
+    let open = (
+        CommandId::ENTRY_OPEN_WEBSITE,
+        tr!("quick.footer.open_website"),
+    );
+    for (title, (command, words), password) in [
+        ("Jumphost", copy.clone(), Some("sp-1")),
+        ("Safe code", copy.clone(), Some("sp-2")),
+        ("Meeting room", show.clone(), None),
+        ("Old portal", show.clone(), None),
+        ("Portal", open, None),
+        ("NHQ 100", copy.clone(), Some("sp-3")),
+        ("NHR 100", copy.clone(), Some("sp-4")),
+        ("NHS 100", copy, Some("sp-5")),
+        ("NHT 100", show.clone(), None),
+        ("Nordhafen VPN", show, None),
+    ] {
+        let panel = app.open_panel(cx);
+        let vm = app.vm(cx);
+        type_into(cx, panel, title);
+        assert_eq!(app.selected_title(cx).as_deref(), Some(title));
+        let (model, menu) = vm.read_with(cx, |vm, _| (vm.footer(), vm.menu()));
+        assert_eq!(model.primary, Some(command), "{title}: Return");
+        assert_eq!(model.main, Some(("enter", words)), "{title}: the sentence");
+        assert_eq!(menu.first(), Some(&command), "{title}: the menu");
+        let mut said = model.more.clone();
+        said.extend(model.primary);
+        for list in [&said, &menu] {
+            assert_eq!(
+                list.contains(&CommandId::ENTRY_COPY_PASSWORD),
+                password.is_some(),
+                "{title}: copy password in {list:?}"
+            );
+            let shows = list
+                .iter()
+                .filter(|command| **command == CommandId::ENTRY_SHOW_IN_APP);
+            assert_eq!(shows.count(), 1, "{title}: {list:?}");
+        }
+
+        let before = app.copied().0;
+        keys(cx, panel, "enter");
+        assert!(launches().is_empty(), "{title}: SAP GUI started");
+        match password {
+            Some(password) => {
+                assert_eq!(app.copied(), (before + 1, Some(password.to_string())));
+                assert!(panel_is_open(cx), "{title}: a copy keeps the panel open");
+                assert_eq!(vm.read_with(cx, |vm, _| vm.error()), None, "{title}");
+                cx.update(close);
+            }
+            None => {
+                assert_eq!(app.copied().0, before, "{title}: something was copied");
+                assert!(!panel_is_open(cx), "{title}: the panel hands over");
+            }
+        }
+        if command == CommandId::ENTRY_SHOW_IN_APP {
+            let shown = app.state.read_with(cx, |state, _| {
+                state
+                    .vault_browser()
+                    .and_then(|browser| browser.selected_entry_id)
+            });
+            assert_eq!(shown, Some(app.id(cx, title)), "{title} in the main window");
+        }
+        vm.update(cx, |vm, _| vm.forget());
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://portal.example"),
+        "the one website"
+    );
+}
+
+/// From an empty search Return touches no secret of a production system
+/// nobody picked, whatever its main action is: not a sign-in, and not the
+/// password it copies when a sign-in or a website would fail either. More
+/// presses, a long wait and the open menu change nothing about that.
+/// Picking the row does.
+#[gpui::test]
+fn no_fallback_gets_past_the_production_rule(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[]);
+    for (title, fixture, picked) in [
+        (
+            "NHP 100",
+            entry("NHP 100").user("N.WEISS").password("sp-prd"),
+            CommandId::ENTRY_COPY_PASSWORD,
+        ),
+        (
+            "Nordhafen ERP",
+            entry("Nordhafen ERP")
+                .password("sp-prd")
+                .protected("SAP_SID", "NHP"),
+            CommandId::ENTRY_COPY_PASSWORD,
+        ),
+        (
+            "Nordhafen VPN",
+            entry("Nordhafen VPN")
+                .password("sp-prd")
+                .protected("SAP_SID", "NHP"),
+            CommandId::ENTRY_COPY_PASSWORD,
+        ),
+        (
+            "NHX 100",
+            entry("NHX 100")
+                .password("sp-prd")
+                .protected("SAP_ROLE", "PRD"),
+            CommandId::ENTRY_COPY_PASSWORD,
+        ),
+        (
+            "NHP 200",
+            entry("NHP 200")
+                .password("sp-prd")
+                .field("SAP_HOST", "nhp.example")
+                .field("SAP_INSTANCE", "00"),
+            CommandId::ENTRY_SAP_LOGIN,
+        ),
+        (
+            "NHP 300",
+            entry("NHP 300").user("N.WEISS"),
+            CommandId::ENTRY_SHOW_IN_APP,
+        ),
+    ] {
+        app.state.update(cx, |state, cx| {
+            state.open_for_test(PathBuf::from(VAULT), document(&[fixture.starred()]));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let panel = app.open_panel(cx);
+        activate(cx, panel);
+        let vm = app.vm(cx);
+        assert_eq!(app.selected_title(cx).as_deref(), Some(title));
+        let writes = app.copied().0;
+        let untouched = |cx: &mut TestAppContext, step: &str| {
+            let model = vm.read_with(cx, |vm, _| vm.footer());
+            assert_eq!(model.primary, None, "{title}, {step}");
+            assert_eq!(
+                model.tone,
+                FooterTone::ProductionSelectFirst,
+                "{title}, {step}"
+            );
+            assert_eq!(app.copied().0, writes, "{title}, {step}: Return copied");
+            assert!(launches().is_empty(), "{title}, {step}: Return signed in");
+            assert!(panel_is_open(cx), "{title}, {step}: Return handed over");
+        };
+        keys(cx, panel, "enter");
+        untouched(cx, "Return");
+        keys(cx, panel, "enter enter enter");
+        cx.executor().advance_clock(Duration::from_secs(5));
+        keys(cx, panel, "enter");
+        untouched(cx, "again and again");
+        cx.update(toggle_menu);
+        cx.run_until_parked();
+        keys(cx, panel, "enter");
+        untouched(cx, "with the menu open");
+        keys(cx, panel, "escape");
+
+        keys(cx, panel, "down");
+        assert_eq!(
+            vm.read_with(cx, |vm, _| vm.footer().primary),
+            Some(picked),
+            "{title}, picked"
+        );
+        if picked == CommandId::ENTRY_COPY_PASSWORD {
+            keys(cx, panel, "enter");
+            assert_eq!(app.copied(), (writes + 1, Some("sp-prd".to_string())));
+        }
+        cx.update(close);
+        vm.update(cx, |vm, _| vm.forget());
+        cx.run_until_parked();
+    }
+}
+
 #[gpui::test]
 fn copies_go_through_the_clipboard_service_and_keep_the_panel_open(cx: &mut TestAppContext) {
     let mut entries = sample();
@@ -1923,11 +2200,13 @@ fn what_the_panel_says_stays_in_its_footer(cx: &mut TestAppContext) {
             "locker",
             "cmd-c",
             None,
-            Some(crate::ui::vm::panel::PanelError::CopyFailed),
+            Some(crate::ui::vm::panel::PanelError::NothingToCopy(
+                crate::ui::vm::panel::Value::Password,
+            )),
         ),
         (
             "script portal",
-            "enter",
+            "",
             None,
             Some(crate::ui::vm::panel::PanelError::WebsiteFailed),
         ),
@@ -1936,7 +2215,11 @@ fn what_the_panel_says_stays_in_its_footer(cx: &mut TestAppContext) {
             keys(cx, panel, "escape");
         }
         type_into(cx, panel, query);
-        keys(cx, panel, keystrokes);
+        if keystrokes.is_empty() {
+            open_address(cx, panel);
+        } else {
+            keys(cx, panel, keystrokes);
+        }
         let step = format!("{query}, {keystrokes}");
         assert_eq!(
             vm.read_with(cx, |vm, _| vm.footer().confirmed),
@@ -2107,6 +2390,103 @@ fn rows_for_the_same_system_are_counted_in_the_footer(cx: &mut TestAppContext) {
     assert_eq!(tone(cx), FooterTone::Normal);
 }
 
+/// Two customers' systems with the same SID and client, told apart only by
+/// their titles: the footer names the title of the selected one with its
+/// user, and counts the rows. A title too long for the line is shortened in
+/// the middle, so its end and the user stay. A row with the same title as
+/// the only other one gains nothing from naming it and keeps the sentence
+/// with the system. A protected SID or client pairs with nothing.
+#[gpui::test]
+fn the_footer_names_the_title_when_two_customers_share_a_system(cx: &mut TestAppContext) {
+    const LONG: &str = "P02 100 Lindenau Beteiligungsgesellschaft für Hafenlogistik mbH, Werk Nord";
+    let system = |title: &'static str| {
+        entry(title)
+            .user("N.WEISS")
+            .password("sp-p01")
+            .field("SAP_HOST", "p01.example")
+            .field("SAP_INSTANCE", "00")
+            .field("SAP_CLIENT", "100")
+    };
+    let app = open_app(
+        cx,
+        &[
+            system("P01 100 Falkenried"),
+            system("P01 100 Lindenau"),
+            system("P02 100 Falkenried"),
+            system(LONG),
+            system("P03 100"),
+            system("P03 100"),
+            system("P04 100"),
+            entry("Hidden twin")
+                .user("N.WEISS")
+                .password("sp-hidden")
+                .protected("SAP_SID", "P04")
+                .protected("SAP_CLIENT", "100")
+                .notes("P04 100"),
+        ],
+    );
+    let panel = app.open_panel(cx);
+    let vm = app.vm(cx);
+    let said = |cx: &mut TestAppContext| {
+        let model = vm.read_with(cx, |vm, _| vm.footer());
+        (
+            model.main.map(|(_, words)| words).unwrap_or_default(),
+            model.tone,
+        )
+    };
+    let two = FooterTone::Tie(crate::tp!("quick.results.same_matches", 2));
+
+    type_into(cx, panel, "p01");
+    for title in ["P01 100 Falkenried", "P01 100 Lindenau"] {
+        assert_eq!(app.selected_title(cx).as_deref(), Some(title));
+        assert_eq!(
+            said(cx),
+            (
+                tr!("quick.footer.sap_login", target = title, user = "N.WEISS"),
+                two.clone()
+            )
+        );
+        keys(cx, panel, "down");
+    }
+
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "p02 lindenau");
+    // Only listed rows count: alone in the list, it needs no title.
+    assert_eq!(said(cx).1, FooterTone::Normal);
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "p02");
+    keys(cx, panel, "down");
+    assert_eq!(app.selected_title(cx).as_deref(), Some(LONG));
+    let (words, tone) = said(cx);
+    assert_eq!(tone, two);
+    assert!(!words.contains(LONG), "{words}");
+    for kept in ["P02 100 Lindenau", "Werk Nord", "N.WEISS"] {
+        assert!(words.contains(kept), "{kept} is cut from {words}");
+    }
+
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "p03");
+    let by_system = |sid: &'static str| {
+        tr!(
+            "quick.footer.sap_login",
+            target = tr!("quick.footer.sap_system", sid = sid, client = "100"),
+            user = "N.WEISS"
+        )
+    };
+    assert_eq!(said(cx), (by_system("P03"), two));
+
+    // An empty search lists the hidden one next to P04 100 too.
+    keys(cx, panel, "escape");
+    let at = app
+        .titles(cx)
+        .iter()
+        .position(|title| title == "P04 100")
+        .expect("listed");
+    assert!(app.titles(cx).contains(&"Hidden twin".to_string()));
+    keys(cx, panel, &format!("cmd-{}", at + 1));
+    assert_eq!(said(cx), (by_system("P04"), FooterTone::Normal));
+}
+
 /// The search field's own Copy and Cut, from a key, the Edit menu or the
 /// field's edit menu, would write the search to the pasteboard past the
 /// clipboard service. In the panel, Copy copies the password as Cmd+C does,
@@ -2201,7 +2581,12 @@ fn only_http_and_https_open(cx: &mut TestAppContext) {
         }
         type_into(cx, panel, title);
         assert_eq!(app.selected_title(cx).as_deref(), Some(title));
-        keys(cx, panel, "enter");
+        assert_eq!(
+            app.vm(cx).read_with(cx, |vm, _| vm.footer().primary),
+            Some(CommandId::ENTRY_SHOW_IN_APP),
+            "{title}: Return offers no website"
+        );
+        open_address(cx, panel);
         assert_eq!(cx.opened_url(), None, "{title} opened");
         assert!(panel_is_open(cx), "{title}: the panel stays open");
         let error = app.vm(cx).read_with(cx, |vm, _| vm.error());

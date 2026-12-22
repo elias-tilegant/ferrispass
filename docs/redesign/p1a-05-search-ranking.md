@@ -51,7 +51,7 @@ Deleted entries never show up, not even by their identifier.
 
 Two results can stand for the same thing, typically the same SID and client at two customers, or two logins with the same title. `tie_count` takes a ranked list and says how many results stand for the same thing as the first row, the first row included: the same SID and client, read the way the exact identifier tier reads them (never from a protected field, and not from a title that goes on after the client), or the same title compared the way identifiers are. It is 1 when the first row is unique and 0 for no results.
 
-Ties are ordered like everything else in a tier: favorite, then recently used, then title. A starred "NHP 100 Nordhafen alt" is listed after both NHP 100 systems for "nhp 100" and is not counted as their twin. Nothing shows the count yet. It is meant for a footer in the quick access panel, so the user knows the row Return would act on has a twin.
+Ties are ordered like everything else in a tier: favorite, then recently used, then title. A starred "NHP 100 Nordhafen alt" is listed after both NHP 100 systems for "nhp 100" and is not counted as their twin. The quick access panel shows the count in its footer, so the user knows the row Return would act on has a twin. It counts a little wider there: listed rows that show the same SID and client also count when their titles go on after the client, as for two customers.
 
 ## The selection
 

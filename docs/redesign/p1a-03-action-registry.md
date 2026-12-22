@@ -64,11 +64,11 @@ The English words follow the other catalogues, which write user name as two word
 
 Each row reads its word with `tr!("action.<verb>.label")` in a small function, so the key scans in `src/i18n/tests.rs` treat it like any other text: `used_keys_exist` checks the key exists, and `no_unused_keys` counts it as read. The row also holds the key as text, `label_key`, and `label_key_matches_label` checks that the two name the same key. To read the catalogues from that test, `src/i18n/mod.rs` has a test-only `catalogue_text(language, key)`.
 
-`entry.primary` has a word of its own, Main action, for lists of shortcuts, where no entry is in view. Wherever an entry is in view, Return goes by what it does there: `primary_label(kind)` gives the word of the entry's main action, Sign in, Open website or Copy password. Once Quick Access is built, its footer and its list of all commands show that word.
+`entry.primary` has a word of its own, Main action, for lists of shortcuts, where no entry is in view. Wherever an entry is in view, Return goes by what it does there: `primary_label(selection)` gives the word of the entry's main action, Sign in, Open website, Copy password or Show in FerrisPass. Once Quick Access is built, its footer and its list of all commands show that word.
 
 ## When a command is available
 
-`enabled` gets a `CommandCtx`: whether the app is locked, whether the search is empty, and the selected entry if there is one (its kind, whether the user picked it, what its address field holds, whether it has a one-time code and a user name). It answers `Enabled`, `Disabled` with the text key of the reason a surface shows, or `Hidden`.
+`enabled` gets a `CommandCtx`: whether the app is locked, whether the search is empty, and the selected entry if there is one (its kind, whether the user picked it, what its address field holds, whether it has a password, an SAP host and instance, a one-time code and a user name). It answers `Enabled`, `Disabled` with the text key of the reason a surface shows, or `Hidden`.
 
 - Commands on an entry are hidden while the app is locked and while nothing is selected.
 - Copy code needs a one-time code, Copy user name a user name, Copy address any address.
@@ -80,7 +80,7 @@ Each row reads its word with `tr!("action.<verb>.label")` in a small function, s
 
 ## Return and production systems
 
-Return runs the main action of the selected entry, which depends on its kind: `primary_command` gives `entry.sap_login` for an SAP system, `entry.open_website` for a web login and `entry.copy_password` for remote access. Sign in and Open website have no keys and no surface of their own, so Return reaches them only through `entry.primary`. `only_entry_primary_takes_return` makes sure no other command sits on Return.
+Return runs the main action of the selected entry, which depends on what the entry has: `primary_command` gives `entry.sap_login` for an SAP system with a host, an instance and a password, and `entry.open_website` for a web login with an http or https address. Any other entry gets `entry.copy_password`, or `entry.show_in_app` when it has no password. `the_main_action_follows_from_what_the_entry_has` checks every combination. Copy password is offered only for an entry with a password. Sign in and Open website have no keys and no surface of their own, so Return reaches them only through `entry.primary`. `only_entry_primary_takes_return` makes sure no other command sits on Return.
 
 Mixing up a test system and a production system is the most expensive mistake a user can make here. So from an empty search, Return never acts on a production system the user has not picked: `entry.primary` is disabled, with the reason `quick.footer.prd_select_first` ("Production system: select it first (↓ or ⌘1), then ⏎"). Typing in the search lifts the rule, and so does picking the row with the arrow keys or Cmd+1 to Cmd+9. A production system that is selected because it came first, or because it is the only match, has not been picked.
 
@@ -107,7 +107,7 @@ Quick Access and the menu bar item will build on these types. Three things the t
 - Lock everything is hidden rather than disabled while everything is locked. A disabled command shows a reason, and there is nothing to explain.
 - URL rules read a host and port without a scheme, such as `localhost:8080`, as the scheme `localhost`. Such an address can be copied but not opened.
 - The English words are in sentence case ("Copy password"). Menus on macOS use title case; the menus decide that when they are built.
-- Sign in on its own, `entry.sap_login`, is enabled for every SAP system, including a production system nobody picked from an empty search. The rule against signing in to production by accident holds only because Return reaches Sign in through `entry.primary`, which carries the rule, and Sign in has no keys and no surface of its own. A later surface that lists Sign in directly has to apply the same rule.
+- Sign in on its own, `entry.sap_login`, is enabled for every SAP system that can sign in, including a production system nobody picked from an empty search. The rule against signing in to production by accident holds only because Return reaches Sign in through `entry.primary`, which carries the rule, and Sign in has no keys and no surface of its own. A later surface that lists Sign in directly has to apply the same rule.
 
 ## Checks
 

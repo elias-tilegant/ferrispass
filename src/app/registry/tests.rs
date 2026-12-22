@@ -265,7 +265,7 @@ fn exactly_these_commands_touch_a_secret() {
     // touches a secret as soon as one of them does.
     let primary = command(CommandId::ENTRY_PRIMARY).expect("entry.primary is in the table");
     for kind in KINDS {
-        let main = primary_command(&kind);
+        let main = primary_command(&full(kind));
         if command(main).is_some_and(|spec| spec.touches_secret) {
             assert!(
                 primary.touches_secret,
@@ -296,6 +296,8 @@ fn full(kind: SelectedKind) -> Selection {
         kind,
         explicit: false,
         url: UrlKind::Web,
+        has_password: true,
+        sap_connection: true,
         has_otp: true,
         has_username: true,
     }
@@ -315,15 +317,21 @@ fn every_selection() -> Vec<Option<Selection>> {
     for kind in KINDS {
         for explicit in BOTH {
             for url in URLS {
-                for has_otp in BOTH {
-                    for has_username in BOTH {
-                        all.push(Some(Selection {
-                            kind,
-                            explicit,
-                            url,
-                            has_otp,
-                            has_username,
-                        }));
+                for has_password in BOTH {
+                    for sap_connection in BOTH {
+                        for has_otp in BOTH {
+                            for has_username in BOTH {
+                                all.push(Some(Selection {
+                                    kind,
+                                    explicit,
+                                    url,
+                                    has_password,
+                                    sap_connection,
+                                    has_otp,
+                                    has_username,
+                                }));
+                            }
+                        }
                     }
                 }
             }
@@ -378,7 +386,7 @@ fn primary_action_by_kind() {
         (SelectedKind::Web, CommandId::ENTRY_OPEN_WEBSITE),
         (SelectedKind::Remote, CommandId::ENTRY_COPY_PASSWORD),
     ] {
-        assert_eq!(primary_command(&kind), main, "{kind:?}");
+        assert_eq!(primary_command(&full(kind)), main, "{kind:?}");
         assert_eq!(
             command(main).map(|spec| spec.target),
             Some(TargetKind::Entry)
@@ -402,6 +410,62 @@ fn primary_action_by_kind() {
     }
 }
 
+/// The main action promises only what the entry can do: signing in needs an
+/// SAP system with a connection and a password, opening the website a web
+/// login with an http or https address. Everything else copies the password,
+/// or shows the entry in FerrisPass when it has none.
+#[test]
+fn the_main_action_follows_from_what_the_entry_has() {
+    for selection in every_selection().into_iter().flatten() {
+        let Selection {
+            kind,
+            url,
+            has_password,
+            sap_connection,
+            ..
+        } = selection;
+        let expected = match kind {
+            SelectedKind::Sap { .. } if sap_connection && has_password => {
+                CommandId::ENTRY_SAP_LOGIN
+            }
+            SelectedKind::Web if url == UrlKind::Web => CommandId::ENTRY_OPEN_WEBSITE,
+            _ if has_password => CommandId::ENTRY_COPY_PASSWORD,
+            _ => CommandId::ENTRY_SHOW_IN_APP,
+        };
+        let main = primary_command(&selection);
+        assert_eq!(main, expected, "{selection:?}");
+        // The command it names is available, and of the two that only
+        // Return reaches no other one is.
+        let picked = ctx(false, false, Some(selection));
+        assert_eq!(enablement(main, &picked), Enabled, "{selection:?}");
+        for reached in [CommandId::ENTRY_SAP_LOGIN, CommandId::ENTRY_OPEN_WEBSITE] {
+            assert_eq!(
+                enablement(reached, &picked),
+                if reached == main { Enabled } else { Hidden },
+                "{}, {selection:?}",
+                reached.as_str()
+            );
+        }
+    }
+}
+
+#[test]
+fn copy_password_needs_a_password() {
+    // In every situation, Copy password is there exactly when the app is
+    // unlocked and the selected entry has a password.
+    for ctx in every_ctx() {
+        let offered = !ctx.locked
+            && ctx
+                .selection
+                .is_some_and(|selection| selection.has_password);
+        assert_eq!(
+            enablement(CommandId::ENTRY_COPY_PASSWORD, &ctx),
+            if offered { Enabled } else { Hidden },
+            "copy password, {ctx:?}"
+        );
+    }
+}
+
 #[test]
 fn primary_label_names_the_main_action() {
     // With an entry in view, Return goes by the word of what it does there.
@@ -418,7 +482,7 @@ fn primary_label_names_the_main_action() {
         (SelectedKind::Remote, "action.copy_password.label"),
     ] {
         assert_eq!(
-            Some(primary_label(&kind).to_string()),
+            Some(primary_label(&full(kind)).to_string()),
             catalogue_text(Language::English, word),
             "{kind:?}"
         );
@@ -454,8 +518,8 @@ fn prd_rule_holds_for_every_input() {
             }
         }
     }
-    // Nothing else changes the outcome: not the kind, the address, the code
-    // or the user name. Without a selection there is nothing to act on.
+    // Nothing else changes the outcome: not the address, the password, the
+    // connection, the code or the user name, so not the main action either. Without a selection there is nothing to act on.
     for ctx in every_ctx() {
         let expected = match ctx.selection {
             _ if ctx.locked => Hidden,

@@ -1790,19 +1790,46 @@ fn tp_picks_the_form_and_writes_the_count_for_the_language() {
 
 #[test]
 fn placeholders_fill_in_both_languages() {
-    let args = [
-        ("sid", "NHP".to_string()),
-        ("client", "100".to_string()),
-        ("user", "N.WEISS".to_string()),
-    ];
-    assert_eq!(
-        text_in(Language::English, "quick.footer.sap_login", &args),
-        "Sign in to NHP, client 100 as N.WEISS"
-    );
-    assert_eq!(
-        text_in(Language::German, "quick.footer.sap_login", &args),
-        "In NHP, Mandant 100 als N.WEISS anmelden"
-    );
+    let system = [("sid", "NHP".to_string()), ("client", "100".to_string())];
+    for (language, sentence) in [
+        (Language::English, "Sign in to NHP, client 100 as N.WEISS"),
+        (Language::German, "In NHP, Mandant 100 als N.WEISS anmelden"),
+    ] {
+        let target = text_in(language, "quick.footer.sap_system", &system);
+        let args = [
+            ("target", target.to_string()),
+            ("user", "N.WEISS".to_string()),
+        ];
+        assert_eq!(text_in(language, "quick.footer.sap_login", &args), sentence);
+    }
+}
+
+/// The quick access panel searches one vault and unlocks none: its field
+/// says so without claiming a search is running, and the button and the
+/// sentence about other vaults send you to the main window.
+#[test]
+fn the_panel_names_what_it_searches_and_where_vaults_are_switched() {
+    let vault = [("vault", "team-beratung".to_string())];
+    for (key, en, de) in [
+        (
+            "quick.header.searching_vault",
+            "Search in team-beratung",
+            "Suche in team-beratung",
+        ),
+        (
+            "quick.no_match.unlock",
+            "Switch in main window",
+            "Im Hauptfenster wechseln",
+        ),
+        (
+            "quick.footer.other_vaults",
+            "You switch to other vaults in the main window.",
+            "Zu anderen Tresoren wechselst du im Hauptfenster.",
+        ),
+    ] {
+        assert_eq!(text_in(Language::English, key, &vault), en, "{key}");
+        assert_eq!(text_in(Language::German, key, &vault), de, "{key}");
+    }
 }
 
 // ----------------------------------------------------------- render code --

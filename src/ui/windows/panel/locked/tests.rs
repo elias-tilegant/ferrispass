@@ -1452,17 +1452,15 @@ fn return_waits_while_an_unlock_is_under_way(cx: &mut TestAppContext) {
     assert_eq!(search(cx), "sales");
 
     // Open, Return runs the main action of the entry it found: Salesforce
-    // has no address, so the line above the search says the website did
-    // not open.
+    // has no address and no password, so the main window shows it.
     cx.executor().advance_clock(locked_panel::RETURN_SETTLE);
     cx.run_until_parked();
     keys(cx, panel, "enter");
-    let vm = cx.update(|cx| panel::for_test(cx).1).expect("the model");
-    let error = vm.read_with(cx, |vm, _| vm.error());
-    assert_eq!(
-        error.map(crate::ui::vm::panel::PanelError::text),
-        Some(tr!("quick.error.website_failed"))
-    );
+    assert!(!panel_is_open(cx), "Return did not act on the entry");
+    let main_is_key = cx
+        .update(|cx| crate::app::actions::main_window(cx))
+        .is_some_and(|main| is_key(cx, main));
+    assert!(main_is_key, "the main window did not come forward");
 }
 
 /// Should the panel be key again while the prompt is still up, it takes
