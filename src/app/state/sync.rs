@@ -315,7 +315,10 @@ impl AppState {
         // the pull check below would call that Synced. It happens whenever a
         // push was dropped: a lock during a save, a quit, a crash, a binding
         // that had not been restored yet. Push instead of checking.
-        if Self::local_is_ahead_of_the_cloud(target, &config) {
+        // Not while a question stands: until then nothing is sent, and only
+        // another copy than the one it is about is worth a look.
+        let questioned = self.questioned_revision(target).map(ToOwned::to_owned);
+        if questioned.is_none() && Self::local_is_ahead_of_the_cloud(target, &config) {
             self.sync_now_for_path_inner(target, session, false, None, cx);
             return;
         }
@@ -326,7 +329,7 @@ impl AppState {
         // about. The check below already names the remote's, so recognising
         // the same one costs nothing and saves fetching the whole file again
         // on every interval for as long as the user puts off answering.
-        let deferred = self.deferred_conflicts.get(target).cloned();
+        let deferred = questioned.or_else(|| self.deferred_conflicts.get(target).cloned());
         let task = cx.background_spawn(async move {
             let token = crate::sync::service::ensure_provider_ready(&task_config, token)?;
             let pulled = match crate::sync::service::refresh_check(&task_config, &token)? {
@@ -379,8 +382,9 @@ impl AppState {
                         // moved was fetched and thrown away on every tick,
                         // and the user was never told there was more to it.
                         let waiting_for_the_user =
-                            state.deferred_conflicts.get(&callback_path).cloned();
-                        if waiting_for_the_user.is_none()
+                            state.deferred_conflicts.contains_key(&callback_path)
+                                || state.questioned_revision(&callback_path).is_some();
+                        if !waiting_for_the_user
                             && state.sync_activity_for(&callback_path)
                                 != Some(SyncActivity::Resting)
                         {
@@ -389,7 +393,7 @@ impl AppState {
                         match pulled {
                             // Nothing new, and a conflict is still waiting: it
                             // is not synced, whatever the keep-alive says.
-                            None if waiting_for_the_user.is_some() => {}
+                            None if waiting_for_the_user => {}
                             None => {
                                 // Up to date - stamp "synced just now" so the
                                 // UI shows the keep-alive ran.
@@ -552,7 +556,6 @@ impl AppState {
                 // It opened with a key this vault has given up. It has to get
                 // the new one, also if nothing else in it is missing.
                 let has_an_old_key = key > 0;
-                self.remote_kdf_confirmations.remove(target);
                 let report = crate::keepass::merge::diff(&local_db, &remote_db);
 
                 let editing = matches!(
@@ -661,6 +664,13 @@ impl AppState {
                 }
                 cx.notify();
             }
+            Err(error) if let Some(about) = SyncQuestion::raised_by(&error, &local_db) => {
+                let question = SyncStatus::Question {
+                    about,
+                    revision: remote_etag,
+                };
+                self.apply_sync_status_for_session(target, session, question, cx);
+            }
             Err(error) => {
                 // Only credential/crypto failures mean "wrong password".
                 // The resource limits in `keepass::limits` surface as
@@ -669,13 +679,6 @@ impl AppState {
                 // blaming the master password for those sends the user
                 // chasing a credential problem that does not exist.
                 let message = match &error {
-                    _ if let Some(cost) = crate::keepass::limits::confirmation_required(&error) => {
-                        self.remote_kdf_confirmations
-                            .insert(target.to_path_buf(), cost);
-                        "The synced vault now takes longer to unlock. \
-                         Review it in Settings → Sync."
-                            .to_string()
-                    }
                     keepass::db::DatabaseOpenError::Io(io_error)
                         if io_error.kind() == std::io::ErrorKind::InvalidData =>
                     {

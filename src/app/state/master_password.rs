@@ -200,6 +200,7 @@ impl AppState {
                 written = Some(document.generation());
             }
         }
+        self.new_password_answers(&target);
         let touch_id = self.renew_touch_id(&target, password);
         self.password_changes
             .insert(target, PasswordChange::Done { touch_id });

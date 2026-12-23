@@ -279,25 +279,6 @@ impl AppState {
         self.kdf_check = None;
     }
 
-    /// The remote cost waiting for confirmation on the active vault's sync.
-    pub fn remote_kdf_confirmation_for_active(&self) -> Option<KdfCost> {
-        let active = self.current_vault_path()?;
-        self.remote_kdf_confirmations.get(&active).copied()
-    }
-
-    /// Hand the pending remote cost to the caller and forget it, for either
-    /// answer: confirmed, it is persisted and the sync re-runs; declined, the
-    /// sync stays failed until the next attempt asks again.
-    pub fn take_remote_kdf_confirmation(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Option<(PathBuf, KdfCost)> {
-        let active = self.current_vault_path()?;
-        let cost = self.remote_kdf_confirmations.remove(&active)?;
-        cx.notify();
-        Some((active, cost))
-    }
-
     /// Start a header pre-check. The returned generation goes back into
     /// `finish_kdf_check`; any later start or direct write supersedes it.
     pub fn begin_kdf_check(&mut self, cx: &mut Context<Self>) -> u64 {

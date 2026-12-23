@@ -37,6 +37,7 @@ use keepass::db::{
 use zeroize::Zeroizing;
 
 use crate::domain::CustomField;
+use crate::keepass::limits::KdfCost;
 use crate::keepass::repository::{
     STANDARD_FIELDS, collect_custom_fields, find_entry_id, find_group_id,
 };
@@ -1545,6 +1546,16 @@ pub fn apply_picks(
     // Keeping ours means a cipher, KDF or compression change made elsewhere
     // is reverted by our next upload, which is visible in that client and
     // costs nobody an entry.
+    //
+    // One change has an answer: key settings that take longer than FerrisPass
+    // accepts on its own. This file only opened because somebody has allowed
+    // them, and who accepts a stronger protection must not undo it for
+    // everybody with the next upload.
+    let theirs = KdfCost::of(&remote.config.kdf_config);
+    let ours = KdfCost::of(&local.config.kdf_config);
+    if theirs.is_some_and(|theirs| theirs.has_to_be_allowed() && theirs.is_above(ours.as_ref())) {
+        merged.config.kdf_config = remote.config.kdf_config.clone();
+    }
 
     // Only genuinely ambiguous entries appear here. Timestamp-resolved rows
     // and one-sided additions are handled natively by Database::merge.
@@ -3496,6 +3507,7 @@ fn redact(pw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use keepass::config::KdfConfig;
 
     fn add(db: &mut Database, title: &str, password: &str) -> EntryId {
         let mut root = db.root_mut();
@@ -3524,6 +3536,51 @@ mod tests {
         version.history = None;
         let mut entry = db.entry_mut(id).expect("entry exists");
         entry.history.get_or_insert_default().add_entry(version);
+    }
+
+    /// Whoever accepts the stronger protection of the other copy must not
+    /// undo it with the next upload. Everything else stays what it is here.
+    #[test]
+    fn a_stronger_protection_comes_in_only_if_it_had_to_be_allowed() {
+        const MIB: u64 = 1024 * 1024;
+        let with = |iterations: u64, memory: u64| {
+            let mut settings = Database::new().config.kdf_config;
+            match &mut settings {
+                KdfConfig::Argon2 {
+                    iterations: at,
+                    memory: of,
+                    ..
+                }
+                | KdfConfig::Argon2id {
+                    iterations: at,
+                    memory: of,
+                    ..
+                } => (*at, *of) = (iterations, memory),
+                KdfConfig::Aes { .. } => unreachable!("the default is Argon2"),
+            }
+            settings
+        };
+        let aes = KdfConfig::Aes { rounds: 60_000 };
+        let (quick, slower) = (with(10, 64 * MIB), with(100, 64 * MIB));
+        let (asked, more) = (with(160, 256 * MIB), with(200, 256 * MIB));
+        for (ours, theirs, merged) in [
+            (&quick, &asked, &asked),
+            (&aes, &asked, &asked),
+            (&asked, &more, &more),
+            (&more, &asked, &more),
+            (&quick, &slower, &quick),
+            (&asked, &quick, &asked),
+            (&asked, &aes, &asked),
+        ] {
+            let mut local = Database::new();
+            local.config.kdf_config = ours.clone();
+            let mut remote = fork(&local);
+            remote.config.kdf_config = theirs.clone();
+            let report = diff(&local, &remote);
+            assert!(report.is_clean(), "nobody is asked about it here");
+            let result = apply_picks(&local, &remote, &Resolutions::default(), &report);
+            assert_eq!(&result.expect("they merge").config.kdf_config, merged);
+        }
     }
 
     #[test]

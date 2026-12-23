@@ -34,7 +34,6 @@ impl AppState {
     /// The part of it that is kept by path, for a vault that is not in front.
     pub(super) fn forget_sync_relationship(&mut self, target: &Path) {
         self.deferred_conflicts.remove(target);
-        self.remote_kdf_confirmations.remove(target);
         self.remote_merges_in_flight.remove(target);
         self.last_synced.remove(target);
         let generation = self
@@ -362,22 +361,8 @@ impl AppState {
             }
             _ => {}
         }
-        // A cost question belongs to the remote it was asked about. Once the
-        // sync is healthy again or the vault is no longer synced, it is
-        // stale, and allowing a stale cost must not be on offer.
-        // A new attempt (`Syncing`) fetches the remote again, so the notice
-        // would otherwise offer a cost from a revision that is being replaced.
-        if matches!(
-            status,
-            SyncStatus::Synced { .. }
-                | SyncStatus::Idle
-                | SyncStatus::Disconnected
-                | SyncStatus::Syncing
-        ) {
-            self.remote_kdf_confirmations.remove(target);
-        }
-        // Same for a merge still decrypting: a new attempt supersedes it, and
-        // its old remote must not land in the middle of the new one.
+        // A new attempt supersedes a merge that is still decrypting, and its
+        // old remote must not land in the middle of the new one.
         // `handle_remote_conflict_for` sets its token after the `Syncing`
         // that precedes it, so its own merge is unaffected.
         if matches!(

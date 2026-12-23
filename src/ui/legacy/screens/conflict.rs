@@ -64,6 +64,12 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
             let msg = message.clone();
             transitional_screen("Could not apply resolution", &msg, Some("Close"), cx)
         }
+        SyncStatus::Question { about, .. } => transitional_screen(
+            "Could not apply resolution",
+            super::sync_settings::question(about),
+            Some("Close"),
+            cx,
+        ),
         // Resolution succeeded but the overlay hasn't been swapped to
         // None yet (single-frame race): show the same chrome as the
         // failed branch but with success copy and a Close affordance,

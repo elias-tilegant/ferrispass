@@ -200,10 +200,10 @@ fn the_old_password_ends_when_the_cloud_has_the_new_one(cx: &mut TestAppContext)
     let before = fs::read(&file.path).expect("the file");
     merge(&app, &file, with_theirs(&copy, OLD), cx);
     assert_eq!(fs::read(&file.path).expect("the file"), before);
-    app.state.read_with(cx, |state, _| {
-        assert!(matches!(state.sync_status(), SyncStatus::Failed(error)
-            if error.contains("different master password")));
-    });
+    let question = app
+        .state
+        .read_with(cx, |state, _| state.sync_question(&file.path));
+    assert_eq!(question, Some(SyncQuestion::OtherPassword));
 }
 
 /// The save before the change left its push to the change. When that fails,
@@ -234,4 +234,60 @@ fn an_edit_goes_out_although_the_change_behind_it_failed(cx: &mut TestAppContext
         );
     });
     assert!(app.is_settled(cx));
+}
+
+/// The other device: the copy has a new password already, and the vault here
+/// still the old one. The same change here lets the two find each other.
+#[gpui::test]
+fn the_same_change_on_the_other_device_lets_it_sync_again(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("personal.kdbx", cx);
+    bind(&app, &file, cx);
+    let key = |password: &str| DatabaseKey::new().with_password(password);
+    let ours = fs::read(&file.path).expect("the file");
+    let ours = Database::parse(&ours, key(OLD)).expect("it opens");
+    let mut copy = Vec::new();
+    ours.save(&mut copy, key(NEW)).expect("its bytes");
+    let copy = with_theirs(&copy, NEW);
+
+    merge(&app, &file, copy.clone(), cx);
+    let question = |cx: &TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| state.sync_question(&file.path))
+    };
+    assert_eq!(question(cx), Some(SyncQuestion::OtherPassword));
+    // A change to yet another one does not help, and one that fails neither.
+    file.break_it();
+    app.change(&file, cx);
+    file.mend();
+    assert_eq!(question(cx), Some(SyncQuestion::OtherPassword));
+    assert_eq!(entries(&file, OLD), 1);
+
+    app.change(&file, cx);
+    assert!(wanted_to_send(&app, cx), "the copy may open now");
+    merge(&app, &file, copy, cx);
+    assert!(!wanted_to_send(&app, cx), "both have everything");
+    assert_eq!(entries(&file, NEW), 2);
+    assert!(app.is_settled(cx));
+}
+
+/// Without a copy there is nothing the old password would still be good for.
+#[gpui::test]
+fn the_old_password_ends_with_the_sync(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("personal.kdbx", cx);
+    bind(&app, &file, cx);
+    app.change(&file, cx);
+    let kept = |cx: &TestAppContext| {
+        app.state.read_with(cx, |state, _| {
+            let session = state.vault_session_id_for(&file.path).expect("unlocked");
+            let document = state.document_for_session(&file.path, session);
+            document.expect("unlocked").former_key_count()
+        })
+    };
+    assert_eq!(kept(cx), 1);
+    app.state
+        .update(cx, |state, cx| state.disconnect_sync_for(&file.path, cx));
+    cx.run_until_parked();
+    assert_eq!(kept(cx), 0);
 }

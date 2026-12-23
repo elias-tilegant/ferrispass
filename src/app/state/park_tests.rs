@@ -770,43 +770,41 @@ fn heavy_cost() -> KdfCost {
     }
 }
 
-/// A new attempt refetches the remote, so neither the cost notice nor a
+/// A new attempt refetches the remote, so neither the cost question nor a
 /// merge still decrypting from the last one may stay live: both belong
 /// to a remote revision that is being replaced.
 #[test]
-fn a_new_sync_attempt_withdraws_the_remote_cost_notice() {
+fn a_new_sync_attempt_withdraws_the_remote_cost_question() {
     let dir = tempfile::tempdir().expect("tempdir");
     let vault = dir.path().join("heavy.kdbx");
     let mut state = AppState::default();
     fresh_open(&mut state, vault.clone(), "pw");
-
-    state
-        .remote_kdf_confirmations
-        .insert(vault.clone(), heavy_cost());
-    state.remote_merges_in_flight.insert(vault.clone(), 7);
-    state.route_sync_status(&vault, SyncStatus::Syncing);
-    assert!(state.remote_kdf_confirmation_for_active().is_none());
-    assert!(
-        state.remote_merges_in_flight.is_empty(),
-        "an older merge must not land in the middle of a new attempt"
-    );
-
-    state
-        .remote_kdf_confirmations
-        .insert(vault.clone(), heavy_cost());
-    state.remote_merges_in_flight.insert(vault.clone(), 8);
-    state.route_sync_status(
-        &vault,
-        SyncStatus::Synced {
-            at: chrono::Local::now(),
-            auto_merged: 0,
+    let question = || SyncStatus::Question {
+        about: SyncQuestion::Cost {
+            here: None,
+            there: heavy_cost(),
+            put_off: false,
         },
-    );
-    assert!(state.remote_kdf_confirmations.is_empty());
-    assert!(
-        state.remote_merges_in_flight.is_empty(),
-        "an older merge must not land on top of a healthy sync"
-    );
+        revision: "etag".into(),
+    };
+    let healthy = SyncStatus::Synced {
+        at: chrono::Local::now(),
+        auto_merged: 0,
+    };
+
+    for next in [SyncStatus::Syncing, healthy] {
+        state.route_sync_status(&vault, question());
+        assert!(state.remote_kdf_confirmation_for_active().is_some());
+        state.remote_merges_in_flight.insert(vault.clone(), 7);
+        state.route_sync_status(&vault, next);
+        assert!(state.sync_question(&vault).is_none());
+        assert!(state.remote_kdf_confirmation_for_active().is_none());
+        assert!(
+            state.remote_merges_in_flight.is_empty(),
+            "an older merge must not land in the middle of a new attempt \
+             or on top of a healthy sync"
+        );
+    }
 }
 
 /// A failed open for vault A that comes back after the user moved on to

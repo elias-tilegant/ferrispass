@@ -22,7 +22,7 @@ pub use entry_edit::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryField, FieldQuestion, FieldValue, FieldWrite,
     OpenedEntry, merge_edit,
 };
-pub(crate) use master_key::{NewKey, open_with_one_of};
+pub(crate) use master_key::{NewKey, is_wrong_key, open_with_one_of};
 
 /// Tag we use to mark favourites. Compared case-insensitively on read so
 /// vaults that already use "favorite" / "FAVORITE" / etc. just work.

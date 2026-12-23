@@ -274,11 +274,12 @@ impl AppState {
     /// are both excluded: there is nothing to push to, and holding the vault
     /// bytes for a push that cannot happen only keeps ciphertext alive.
     pub(super) fn save_should_reach_the_cloud(&self, target: &Path) -> bool {
-        self.has_sync_binding_for(target)
-            || matches!(
-                self.sync_activity_for(target),
-                Some(SyncActivity::Busy | SyncActivity::Failed)
-            )
+        match self.sync_activity_for(target) {
+            // It would meet the same question again.
+            Some(SyncActivity::Waiting) => false,
+            Some(SyncActivity::Busy | SyncActivity::Failed) => true,
+            _ => self.has_sync_binding_for(target),
+        }
     }
 
     /// Adopt the merged file as this vault's new baseline after a pure

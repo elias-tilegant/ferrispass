@@ -19,8 +19,8 @@ pub use state::{
     AppState, BiometricAttempt, BiometricLaunch, ConflictState, ConnectFlow, CopyValueKind,
     FaviconDownloadStatus, LibrarySelection, Overlay, PasswordChange, PasswordRefused,
     RemovalRefused, SaveStatus, SignInAfterwards, StoredForVault, SyncActivity, SyncBinding,
-    SyncNeeds, SyncOverview, SyncStatus, SyncTone, SyncTrouble, TouchIdAfterwards, TouchIdRefused,
-    UnlockPrompt, VaultBrowserModel, VaultStatus, VaultSummary,
+    SyncNeeds, SyncOverview, SyncQuestion, SyncStatus, SyncTone, SyncTrouble, TouchIdAfterwards,
+    TouchIdRefused, UnlockPrompt, VaultBrowserModel, VaultStatus, VaultSummary,
 };
 pub use sync_history::{SyncChangeKind, SyncHistoryEntry};
 

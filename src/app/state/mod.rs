@@ -51,6 +51,7 @@ mod select;
 mod session;
 mod sync;
 mod sync_all;
+mod sync_question;
 mod touch_id;
 mod updates;
 
@@ -58,6 +59,7 @@ pub(crate) use failed_saves::UnsavedVault;
 pub use master_password::{PasswordChange, PasswordRefused, TouchIdAfterwards};
 pub use removal::{RemovalRefused, SignInAfterwards, StoredForVault};
 pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
+pub use sync_question::SyncQuestion;
 pub use touch_id::TouchIdRefused;
 
 /// Process-wide ids prevent an async callback from ever confusing a newly
@@ -404,12 +406,6 @@ pub struct AppState {
     /// comes back after the user left and re-entered the same vault is
     /// recognised as stale rather than taken for the current attempt.
     open_attempt: u64,
-    /// A synced remote whose Argon2 cost is above the default budget and not
-    /// yet confirmed, keyed by the local vault it belongs to. The merge stops
-    /// there; Settings → Sync offers the confirmation. Never decided by a
-    /// background sync: raising that cost is exactly what a tampered remote
-    /// would do.
-    remote_kdf_confirmations: HashMap<PathBuf, KdfCost>,
     /// Remote merges whose decrypt is running in the background, by vault,
     /// with the token of the newest one. The continuation only runs while its
     /// token is still here: a newer merge replaces it, and a healthy sync or
@@ -750,7 +746,6 @@ impl Default for AppState {
             kdf_check: None,
             kdf_check_generation: 0,
             open_attempt: 0,
-            remote_kdf_confirmations: HashMap::new(),
             remote_merges_in_flight: HashMap::new(),
             remote_merge_token: 0,
             biometric_attempt: BiometricAttempt::default(),
@@ -839,6 +834,8 @@ pub enum SyncActivity {
     Busy,
     /// The last operation failed and the tick owns the retry.
     Failed,
+    /// Only the user can say how it goes on, see [`SyncQuestion`].
+    Waiting,
     /// Connected and settled.
     Resting,
     /// Local-only, or the sign-in expired.
@@ -853,6 +850,7 @@ impl SyncActivity {
             | SyncStatus::Restoring
             | SyncStatus::Conflict(_) => SyncActivity::Busy,
             SyncStatus::Failed(_) => SyncActivity::Failed,
+            SyncStatus::Question { .. } => SyncActivity::Waiting,
             SyncStatus::Synced { .. } | SyncStatus::Idle => SyncActivity::Resting,
             SyncStatus::Disconnected | SyncStatus::Reconnect { .. } => SyncActivity::Inactive,
         }
@@ -903,6 +901,13 @@ pub enum SyncStatus {
     /// Server returned 412 - local + remote diverged. UI opens the Conflict
     /// overlay; resolution clears this back to Synced.
     Conflict(Box<ConflictState>),
+    /// The sync rests until somebody has answered. `revision` is the copy in
+    /// the cloud that the question is about. Never answered by a background
+    /// sync: a raised cost is what a tampered copy would look like.
+    Question {
+        about: SyncQuestion,
+        revision: String,
+    },
     /// Last operation failed. Caller (UI) decides whether to retry.
     Failed(String),
     /// Refresh token is gone or revoked - user must re-run Connect. The
@@ -1342,7 +1347,7 @@ fn sync_status_label(status: &SyncStatus) -> Option<String> {
             Local::now(),
         )),
         SyncStatus::Conflict(_) => Some("Conflict".into()),
-        SyncStatus::Failed(_) => Some("Sync failed".into()),
+        SyncStatus::Failed(_) | SyncStatus::Question { .. } => Some("Sync failed".into()),
         SyncStatus::Reconnect { .. } => Some("Sign-in expired".into()),
     }
 }
@@ -1371,9 +1376,10 @@ fn sync_status_tone(status: &SyncStatus) -> SyncTone {
         SyncStatus::Connecting | SyncStatus::Restoring | SyncStatus::Syncing => {
             SyncTone::Connecting
         }
-        SyncStatus::Reconnect { .. } | SyncStatus::Failed(_) | SyncStatus::Conflict(_) => {
-            SyncTone::Attention
-        }
+        SyncStatus::Reconnect { .. }
+        | SyncStatus::Failed(_)
+        | SyncStatus::Question { .. }
+        | SyncStatus::Conflict(_) => SyncTone::Attention,
         SyncStatus::Disconnected => SyncTone::Neutral,
     }
 }
