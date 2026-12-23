@@ -202,6 +202,8 @@ fn every_command_has_its_keys() {
         ("entry.copy_url", &["cmd-shift-l"]),
         ("entry.open_url", &["alt-enter"]),
         ("entry.show_in_app", &["cmd-o"]),
+        ("app.new_entry", &["cmd-n"]),
+        ("app.generate_password", &["alt-cmd-g"]),
         ("app.quick_access", &[]),
         ("app.open", &[]),
         ("app.sync_now", &[]),
@@ -282,8 +284,6 @@ fn exactly_these_commands_touch_a_secret() {
 
 // ---------------------------------------------------------- availability --
 
-const PRD_SELECT_FIRST: Enablement = Enablement::Disabled("quick.footer.prd_select_first");
-
 const KINDS: [SelectedKind; 4] = [
     SelectedKind::Sap { production: false },
     SelectedKind::Sap { production: true },
@@ -324,16 +324,9 @@ fn nobody_picked_it(ctx: &CommandCtx) -> bool {
         })
 }
 
-/// What a command the production rule covers answers in `ctx`, `applies`
-/// being whether the selected entry has what it needs.
-fn covered(ctx: &CommandCtx, applies: bool) -> Enablement {
-    if !applies {
-        Hidden
-    } else if nobody_picked_it(ctx) {
-        PRD_SELECT_FIRST
-    } else {
-        Enabled
-    }
+/// `Enabled` where the selected entry has what a command needs.
+fn shown_if(applies: bool) -> Enablement {
+    if applies { Enabled } else { Hidden }
 }
 
 /// Every selection the context can describe, and none.
@@ -477,8 +470,7 @@ fn the_main_action_follows_from_what_the_entry_has() {
 #[test]
 fn copy_password_needs_a_password() {
     // In every situation, Copy password is there exactly when the app is
-    // unlocked and the selected entry has a password. It waits only for a
-    // production system to be picked.
+    // unlocked and the selected entry has a password.
     for ctx in every_ctx() {
         let offered = !ctx.locked
             && ctx
@@ -486,7 +478,7 @@ fn copy_password_needs_a_password() {
                 .is_some_and(|selection| selection.has_password);
         assert_eq!(
             enablement(CommandId::ENTRY_COPY_PASSWORD, &ctx),
-            covered(&ctx, offered),
+            shown_if(offered),
             "copy password, {ctx:?}"
         );
     }
@@ -523,71 +515,40 @@ fn primary_label_names_the_main_action() {
     );
 }
 
+/// Signing in to a production system asks, with and without a search and
+/// whether or not the row was picked, as Return and under its own name.
 #[test]
-fn prd_rule_holds_for_every_input() {
-    // The rule over the four inputs it reads, for an SAP system.
-    for locked in BOTH {
-        for query_empty in BOTH {
-            for production in BOTH {
-                for explicit in BOTH {
-                    let expected = match (locked, query_empty, production, explicit) {
-                        (true, _, _, _) => Hidden,
-                        (false, true, true, false) => PRD_SELECT_FIRST,
-                        _ => Enabled,
-                    };
-                    let selection = Selection {
-                        explicit,
-                        ..full(SelectedKind::Sap { production })
-                    };
-                    assert_eq!(
-                        enablement(
-                            CommandId::ENTRY_PRIMARY,
-                            &ctx(locked, query_empty, Some(selection))
-                        ),
-                        expected,
-                        "locked {locked}, empty search {query_empty}, \
-                         production {production}, picked {explicit}"
-                    );
-                }
-            }
-        }
-    }
-    // Nothing else changes the outcome: not the address, the password, the
-    // connection, the code or the user name, so not the main action either.
-    // Without a selection there is nothing to act on.
+fn signing_in_to_a_production_system_always_asks() {
     for ctx in every_ctx() {
-        let expected = match ctx.selection {
-            _ if ctx.locked => Hidden,
-            None => Hidden,
-            Some(selection)
-                if ctx.query_empty
-                    && matches!(selection.kind, SelectedKind::Sap { production: true })
-                    && !selection.explicit =>
-            {
-                PRD_SELECT_FIRST
-            }
-            Some(_) => Enabled,
-        };
-        assert_eq!(
-            enablement(CommandId::ENTRY_PRIMARY, &ctx),
-            expected,
-            "{ctx:?}"
-        );
+        let production = ctx
+            .selection
+            .filter(|selection| selection.kind == SelectedKind::Sap { production: true })
+            .filter(|_| !ctx.locked);
+        let by_return = production
+            .is_some_and(|selection| primary_command(&selection) == CommandId::ENTRY_SAP_LOGIN);
+        for (command, signs_in) in [
+            (CommandId::ENTRY_PRIMARY, by_return),
+            (CommandId::ENTRY_SAP_LOGIN, production.is_some()),
+        ] {
+            let asks = asks_first(command, &ctx) == Some(AsksFirst::SignIn);
+            assert_eq!(asks, signs_in, "{}: {ctx:?}", command.as_str());
+        }
     }
 }
 
-/// The rule for production systems, asked of every command in the table that
-/// touches a secret, and of Copy user name. A new command that touches a
-/// secret is in this loop without anyone adding it.
+/// From an empty search every command in the table that touches a secret,
+/// Copy user name and Return, whatever it does, ask before they act on a
+/// production system nobody picked. A new command that touches a secret is in
+/// this loop without anyone adding it. The others never ask.
 #[test]
-fn no_secret_command_acts_on_a_production_system_nobody_picked() {
-    let covered: Vec<&CommandSpec> = commands()
+fn every_secret_command_asks_on_a_production_system_nobody_picked() {
+    let covered: Vec<&str> = commands()
         .iter()
         .filter(|spec| spec.touches_secret || spec.id == CommandId::ENTRY_COPY_USERNAME)
+        .map(id)
         .collect();
-    let names: Vec<&str> = covered.iter().map(|spec| id(spec)).collect();
     assert_eq!(
-        names,
+        covered,
         [
             "entry.primary",
             "entry.sap_login",
@@ -596,23 +557,36 @@ fn no_secret_command_acts_on_a_production_system_nobody_picked() {
             "entry.copy_code",
         ]
     );
-    let mut waited = BTreeSet::new();
     for ctx in every_ctx() {
-        for spec in &covered {
-            let answer = (spec.enabled)(&ctx);
-            if nobody_picked_it(&ctx) {
-                assert_ne!(answer, Enabled, "{}, {ctx:?}", id(spec));
-                if answer == PRD_SELECT_FIRST {
-                    waited.insert(id(spec));
-                }
+        let unpicked = !ctx.locked && nobody_picked_it(&ctx);
+        for spec in commands() {
+            let asks = asks_first(spec.id, &ctx);
+            if unpicked && covered.contains(&id(spec)) {
+                assert!(asks.is_some(), "{}, {ctx:?}", id(spec));
             } else {
-                // Any search lifts the rule, and so does picking the row.
-                assert_ne!(answer, PRD_SELECT_FIRST, "{}, {ctx:?}", id(spec));
+                // Any search lifts this part of the rule, and so does
+                // picking the row. Only signing in is left.
+                assert_ne!(asks, Some(AsksFirst::Unpicked), "{}, {ctx:?}", id(spec));
             }
         }
     }
-    // Each of them says why at least once, so none is hidden instead.
-    assert_eq!(waited, names.iter().copied().collect::<BTreeSet<_>>());
+}
+
+/// Nothing asks about an entry that is no production system, or while
+/// everything is locked.
+#[test]
+fn only_a_production_system_is_asked_about() {
+    for ctx in every_ctx() {
+        let production = !ctx.locked
+            && ctx
+                .selection
+                .is_some_and(|selection| selection.kind == SelectedKind::Sap { production: true });
+        if !production {
+            for spec in commands() {
+                assert_eq!(asks_first(spec.id, &ctx), None, "{}, {ctx:?}", id(spec));
+            }
+        }
+    }
 }
 
 /// The panel holds the same commands back until the row has been in view.
@@ -634,9 +608,9 @@ fn the_same_commands_wait_for_the_row_to_be_in_view() {
 
 #[test]
 fn only_entry_primary_takes_return() {
-    // Return runs the main action through entry.primary, which asks the
-    // rule for production systems and shows its reason. Any other command
-    // on plain Return would take its own way.
+    // Return runs the main action through entry.primary, which the rule for
+    // production systems knows as Return. Any other command on plain Return
+    // would take its own way.
     let enter = Keystroke::parse("enter").expect("enter parses");
     for spec in commands() {
         for key in spec.keys {
@@ -684,7 +658,11 @@ fn locked_hides_every_entry_command() {
         // What a locked panel still offers.
         assert_eq!(
             shown(Surface::Panel, &ctx),
-            [("app.settings", Enabled), ("panel.close", Enabled)],
+            [
+                ("app.open", Enabled),
+                ("app.settings", Enabled),
+                ("panel.close", Enabled)
+            ],
             "{ctx:?}"
         );
     }
@@ -700,6 +678,9 @@ fn no_selection_hides_every_entry_command() {
         assert_eq!(
             shown(Surface::Panel, &nothing),
             [
+                ("app.new_entry", Enabled),
+                ("app.generate_password", Enabled),
+                ("app.open", Enabled),
                 ("app.lock_all", Enabled),
                 ("app.settings", Enabled),
                 ("panel.close", Enabled)
@@ -727,13 +708,12 @@ fn copy_code_needs_otp() {
         }
     }
     // In every situation, Copy code is there exactly when the app is
-    // unlocked and the selected entry has a one-time code. It waits only
-    // for a production system to be picked.
+    // unlocked and the selected entry has a one-time code.
     for ctx in every_ctx() {
         let offered = !ctx.locked && ctx.selection.is_some_and(|selection| selection.has_otp);
         assert_eq!(
             enablement(CommandId::ENTRY_COPY_CODE, &ctx),
-            covered(&ctx, offered),
+            shown_if(offered),
             "copy code, {ctx:?}"
         );
     }
@@ -758,8 +738,7 @@ fn copy_username_needs_a_user_name() {
         }
     }
     // In every situation, Copy user name is there exactly when the app is
-    // unlocked and the selected entry has a user name. It waits only for a
-    // production system to be picked.
+    // unlocked and the selected entry has a user name.
     for ctx in every_ctx() {
         let offered = !ctx.locked
             && ctx
@@ -767,7 +746,7 @@ fn copy_username_needs_a_user_name() {
                 .is_some_and(|selection| selection.has_username);
         assert_eq!(
             enablement(CommandId::ENTRY_COPY_USERNAME, &ctx),
-            covered(&ctx, offered),
+            shown_if(offered),
             "copy user name, {ctx:?}"
         );
     }
@@ -905,15 +884,18 @@ fn panel_more_lists_every_panel_command() {
             "entry.copy_url",
             "entry.open_url",
             "entry.show_in_app",
+            "app.new_entry",
+            "app.generate_password",
+            "app.open",
             "app.lock_all",
             "app.settings",
             "panel.close",
         ]
     );
     // For an entry that has everything, the panel's list of all commands
-    // offers every one of them, picked or not, with or without a search.
-    // Only the commands the rule for production systems covers can be
-    // disabled, and all of them are at once.
+    // offers every one of them, picked or not, with or without a search. Only
+    // a new entry is left to the pages without one. None is ever disabled:
+    // the list of all commands has no word for why.
     for kind in KINDS {
         for explicit in BOTH {
             for query_empty in BOTH {
@@ -924,15 +906,17 @@ fn panel_more_lists_every_panel_command() {
                 let situation = ctx(false, query_empty, Some(selection));
                 let listed = shown(Surface::Panel, &situation);
                 let ids: Vec<&str> = listed.iter().map(|(command_id, _)| *command_id).collect();
-                assert_eq!(ids, panel, "{selection:?}, empty search {query_empty}");
+                let with_an_entry: Vec<&str> = panel
+                    .iter()
+                    .copied()
+                    .filter(|command_id| *command_id != "app.new_entry")
+                    .collect();
+                assert_eq!(
+                    ids, with_an_entry,
+                    "{selection:?}, empty search {query_empty}"
+                );
                 for (command_id, enablement) in listed {
-                    let waits = CommandId(command_id).waits_for_the_row();
-                    let expected = if waits && nobody_picked_it(&situation) {
-                        PRD_SELECT_FIRST
-                    } else {
-                        Enabled
-                    };
-                    assert_eq!(enablement, expected, "{command_id}, {selection:?}");
+                    assert_eq!(enablement, Enabled, "{command_id}, {selection:?}");
                 }
             }
         }

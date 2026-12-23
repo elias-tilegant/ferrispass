@@ -26,10 +26,10 @@ use ferrispass::domain::FaviconImage;
 use ferrispass::ui::ds::ActiveTokens as _;
 use ferrispass::ui::ds::components::{
     ActionBar, ActionKey, ActionList, Actions, BarNotice, BarStatus, Button, ButtonKind,
-    ButtonSize, CapsuleField, Chip, ChipTone, CopyState, CopyThread, Ferris, FieldCard, FooterTone,
-    IconButton, NoteTone, OtpRing, OtpSize, PanelFooter, ResultList, Row, RowDensity, RowParts,
-    SearchGroup, SecretField, Shortcut, Switch, TextField, ThreadState, Tile, VaultBadge,
-    field_note, initial_for,
+    ButtonSize, CapsuleField, Chip, ChipTone, CopyState, CopyThread, Ferris, FieldCard, IconButton,
+    NoteTone, OtpRing, OtpSize, ResultList, Row, RowDensity, RowParts, SearchGroup, SearchLine,
+    SecretField, Shortcut, Switch, TextField, ThreadState, Tile, VaultBadge, field_note,
+    initial_for,
 };
 use ferrispass::ui::ds::icons::{self, FpIcon, IconSize, glyph};
 use ferrispass::ui::ds::motion::{HOLD_COPY_CHECK, HOLD_COPY_FLASH};
@@ -88,7 +88,6 @@ pub enum Page {
     CopyThread,
     ActionBar,
     ActionList,
-    PanelFooter,
     Ferris,
     Glyphs,
     StatusShapes,
@@ -114,7 +113,6 @@ impl Page {
         Page::CopyThread,
         Page::ActionBar,
         Page::ActionList,
-        Page::PanelFooter,
         Page::Ferris,
         Page::Glyphs,
         Page::StatusShapes,
@@ -140,7 +138,6 @@ impl Page {
             Page::CopyThread => "copy thread",
             Page::ActionBar => "action bar",
             Page::ActionList => "action list",
-            Page::PanelFooter => "panel footer",
             Page::Ferris => "Ferris",
             Page::Glyphs => "glyphs",
             Page::StatusShapes => "status shapes",
@@ -160,14 +157,13 @@ impl Page {
             Page::Chip => &["chip"],
             Page::VaultBadge => &["vault_badge"],
             Page::Row => &["row"],
-            Page::ResultList => &["result_list", "search_group"],
+            Page::ResultList => &["result_list", "search_group", "search_line"],
             Page::SecretField => &["secret_field"],
             Page::OneTimeCode => &["otp"],
             Page::FieldCard => &["field_card"],
             Page::CopyThread => &["copy_thread"],
             Page::ActionBar => &["action_bar"],
             Page::ActionList => &["action_list"],
-            Page::PanelFooter => &["panel_footer"],
             Page::Ferris => &["ferris"],
             Page::Glyphs | Page::StatusShapes | Page::KitGlyphs => &[],
         }
@@ -208,7 +204,6 @@ impl Page {
             Page::CopyThread => "gallery-copy-thread",
             Page::ActionBar => "gallery-action-bar",
             Page::ActionList => "gallery-action-list",
-            Page::PanelFooter => "gallery-panel-footer",
             Page::Ferris => "gallery-ferris",
             Page::Glyphs => "gallery-glyphs",
             Page::StatusShapes => "gallery-status-shapes",
@@ -269,7 +264,7 @@ impl Samples {
             own_icon: custom_icon::decode(&sample_icon()),
             card_copied: Rc::new(Cell::new(CopyState::Idle)),
             card_timer: Rc::new(RefCell::new(None)),
-            actions: Rc::new(RefCell::new(actions_for(Some(system(false, true))))),
+            actions: Rc::new(RefCell::new(actions_for(Some(system())))),
             actions_focus: cx.focus_handle(),
             last_run: Rc::new(RefCell::new("nothing yet".into())),
             kit_glyphs: kit_glyphs(),
@@ -289,7 +284,7 @@ impl Samples {
                 state.set_placeholder(tr!("glossary.password.master"), window, cx)
             });
         }
-        *self.actions.borrow_mut() = actions_for(Some(system(false, true)));
+        *self.actions.borrow_mut() = actions_for(Some(system()));
     }
 
     /// The inputs of the text field with text and of the masked one that
@@ -319,7 +314,6 @@ pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
         Page::CopyThread => copy_threads(),
         Page::ActionBar => action_bars(),
         Page::ActionList => action_lists(samples, cx),
-        Page::PanelFooter => panel_footers(),
         Page::Ferris => ferris(),
         Page::Glyphs => glyphs(cx),
         Page::StatusShapes => status_shapes(cx),
@@ -469,17 +463,25 @@ fn buttons() -> Div {
         };
         section(
             kind_name.clone(),
-            sizes.into_iter().chain([
-                cell("disabled", button("disabled").disabled(true)),
-                cell("loading", button("loading").loading(true)),
-                cell("shortcut", button("shortcut").shortcut("cmd-c")),
-                cell("glyph", button("glyph").icon(FpIcon::Fingerprint)),
-                cell(
-                    "shortcut, disabled",
-                    button("shortcut-disabled").shortcut("cmd-c").disabled(true),
-                ),
-                default,
-            ]),
+            sizes
+                .into_iter()
+                .chain([
+                    cell("disabled", button("disabled").disabled(true)),
+                    cell("loading", button("loading").loading(true)),
+                    cell("shortcut", button("shortcut").shortcut("cmd-c")),
+                    cell("glyph", button("glyph").icon(FpIcon::Fingerprint)),
+                    cell(
+                        "shortcut, disabled",
+                        button("shortcut-disabled").shortcut("cmd-c").disabled(true),
+                    ),
+                    default,
+                ])
+                .chain((kind == ButtonKind::Secondary).then(|| {
+                    cell(
+                        "with a line, for an empty page",
+                        button("edged").shortcut("cmd-n").edged(),
+                    )
+                })),
         )
     }))
 }
@@ -510,12 +512,13 @@ fn icon_buttons() -> Div {
             ),
             cell(
                 "menu closed",
-                IconButton::new("icon-closed", FpIcon::More, tr!("a11y.more_actions"))
+                IconButton::new("icon-closed", FpIcon::More, tr!("quick.footer.actions"))
                     .expanded(false),
             ),
             cell(
                 "menu open",
-                IconButton::new("icon-open", FpIcon::More, tr!("a11y.more_actions")).expanded(true),
+                IconButton::new("icon-open", FpIcon::More, tr!("quick.footer.actions"))
+                    .expanded(true),
             ),
         ],
     )
@@ -524,7 +527,7 @@ fn icon_buttons() -> Div {
 // ----------------------------------------------------------- shortcuts --
 
 /// The pair of every command in the command table, keys and word from the
-/// table, and one styled as the footer styles its first line.
+/// table, and one in the style of a heading.
 fn shortcuts() -> Div {
     sections([
         section(
@@ -604,7 +607,11 @@ fn plain_fields(samples: &Samples) -> Div {
                 "empty",
                 wide(
                     dimension::WIDTH_LIST,
-                    TextField::new("field-empty", &samples.empty, tr!("quick.preview.user")),
+                    TextField::new(
+                        "field-empty",
+                        &samples.empty,
+                        tr!("quick.preview.user_name"),
+                    ),
                 ),
             ),
             cell(
@@ -622,7 +629,11 @@ fn plain_fields(samples: &Samples) -> Div {
                 "text",
                 wide(
                     dimension::WIDTH_LIST,
-                    TextField::new("field-text", &samples.filled, tr!("quick.preview.user")),
+                    TextField::new(
+                        "field-text",
+                        &samples.filled,
+                        tr!("quick.preview.user_name"),
+                    ),
                 ),
             ),
             cell(
@@ -1107,17 +1118,17 @@ fn result_lists(samples: &Samples) -> Div {
         ROWS,
         |index, _, cx| result_row("plain-row", index, ROWS, None, cx),
     );
-    let field_and_rows = 64. + ROWS as f32 * dimension::HEIGHT_ROW_PANEL;
+    let line_and_rows = dimension::HEIGHT_PANEL_SEARCH + ROWS as f32 * dimension::HEIGHT_ROW_PANEL;
     sections([
         section(
             "search group, five rows, the second selected",
             [boxed(
                 dimension::WIDTH_PANEL,
-                field_and_rows,
+                line_and_rows,
                 SearchGroup::new(
                     "results-group",
                     tr!("a11y.search"),
-                    TextField::new("results-search", &samples.search, searching.clone()),
+                    SearchLine::new("results-search", &samples.search, searching.clone()),
                     five,
                 ),
             )],
@@ -1130,7 +1141,7 @@ fn result_lists(samples: &Samples) -> Div {
                 SearchGroup::new(
                     "empty-group",
                     tr!("a11y.search"),
-                    TextField::new("empty-search", &samples.search_empty, searching),
+                    SearchLine::new("empty-search", &samples.search_empty, searching),
                     none,
                 )
                 .description(tr!("quick.no_match.text", vault = VAULT)),
@@ -1425,11 +1436,20 @@ fn action_bars() -> Div {
             bar("copied")
                 .primary(open_website())
                 .status(copied(Some(10)))
+                .news(true)
                 .on_clear(nothing),
         ),
         (
-            "after a copy, no room for the seconds",
+            "after a copy, a long action gives way",
             bar("copied-tight")
+                .primary(sign_in())
+                .status(copied(Some(10)))
+                .news(true)
+                .on_clear(nothing),
+        ),
+        (
+            "a status that gives way itself, no room for the seconds",
+            bar("status-tight")
                 .primary(sign_in())
                 .status(copied(Some(10)))
                 .on_clear(nothing),
@@ -1439,17 +1459,23 @@ fn action_bars() -> Div {
             bar("kept")
                 .primary(sign_in())
                 .status(copied(None))
+                .news(true)
                 .on_clear(nothing),
         ),
         (
             "cleared",
             bar("cleared")
                 .primary(sign_in())
-                .status(BarStatus::cleared()),
+                .status(BarStatus::cleared())
+                .news(true),
         ),
         (
-            "production, select it first",
-            bar("waits").notice(BarNotice::Waits(tr!("quick.footer.prd_select_first"))),
+            "production, asks first",
+            bar("asks").notice(BarNotice::Asks {
+                question: tr!("quick.question.sign_in", keys = "\u{23ce}"),
+                about: tr!("quick.question.about", target = "NHP 100", user = "N.WEISS"),
+                gives: Vec::new(),
+            }),
         ),
         (
             "decision",
@@ -1507,12 +1533,11 @@ fn action_bars() -> Div {
 
 // -------------------------------------------------------- action list --
 
-/// A sample SAP system with everything an entry can have, picked by the
-/// user or only listed first.
-fn system(production: bool, picked: bool) -> Selection {
+/// A sample SAP system with everything an entry can have.
+fn system() -> Selection {
     Selection {
-        kind: SelectedKind::Sap { production },
-        explicit: picked,
+        kind: SelectedKind::Sap { production: false },
+        explicit: true,
         url: UrlKind::Empty,
         has_password: true,
         sap_connection: true,
@@ -1531,21 +1556,20 @@ fn actions_for(selection: Option<Selection>) -> Actions {
     Actions::on(Surface::Panel, &ctx)
 }
 
-/// The list for a system, for a production system that waits to be picked,
-/// for a web login and with nothing selected, and one that takes the arrow
-/// keys and Return once it was clicked.
+/// The list for a system, for a web login and with nothing selected, and one
+/// that takes the arrow keys and Return once it was clicked.
 fn action_lists(samples: &Samples, cx: &App) -> Div {
     let website = Selection {
         kind: SelectedKind::Web,
         url: UrlKind::Web,
         sap_connection: false,
-        ..system(false, true)
+        ..system()
     };
     let list = |name: &str, selection: Option<Selection>| {
         let list_id = id(format_args!("actions-{name}"));
         cell(
             name.to_string(),
-            ActionList::new(list_id, &actions_for(selection), |_, _, _| {}),
+            ActionList::new(list_id, &actions_for(selection), |_, _, _, _| {}),
         )
     };
     let ran = |last: &Rc<RefCell<String>>, command: CommandId, window: &mut Window| {
@@ -1569,13 +1593,12 @@ fn action_lists(samples: &Samples, cx: &App) -> Div {
         .child(ActionList::new(
             "actions-live",
             &samples.actions.borrow(),
-            move |command, window, _| ran(&clicked, command, window),
+            move |command, _, window, _| ran(&clicked, command, window),
         ));
     section(
         "action list",
         [
-            list("a system", Some(system(false, true))),
-            list("a production system that waits", Some(system(true, false))),
+            list("a system", Some(system())),
             list("a web login", Some(website)),
             list("nothing selected", None),
             cell(
@@ -1584,16 +1607,6 @@ fn action_lists(samples: &Samples, cx: &App) -> Div {
             ),
         ],
     )
-}
-
-// -------------------------------------------------------- panel footer --
-
-/// The three shortcuts after the first line.
-fn more_shortcuts(footer: PanelFooter) -> PanelFooter {
-    footer
-        .more(Shortcut::for_command(CommandId::ENTRY_COPY_PASSWORD))
-        .more(Shortcut::for_command(CommandId::ENTRY_COPY_USERNAME))
-        .more(Shortcut::for_command(CommandId::ENTRY_COPY_CODE))
 }
 
 /// The first line for an SAP system: Return and what it does.
@@ -1606,114 +1619,6 @@ fn sign_in() -> Shortcut {
             user = "N.WEISS"
         ),
     )
-}
-
-/// A footer whose menu button does nothing.
-fn footer(name: &str) -> PanelFooter {
-    PanelFooter::new(id(format_args!("footer-{name}")), |_, _, _| {})
-}
-
-/// What Return does while a production system waits to be chosen.
-fn select_first() -> Shortcut {
-    Shortcut::from_keystroke("", tr!("quick.footer.prd_select_first"))
-}
-
-/// The decision the first line names.
-fn decision() -> Shortcut {
-    Shortcut::from_keystroke("", tr!("msg.decision_needed", vault = VAULT))
-}
-
-/// A tone of the footer: its name, the tone, and what its first line says.
-type ToneSample = (&'static str, FooterTone, fn() -> Shortcut);
-
-/// Every tone with three more shortcuts and without them, then with the
-/// line about what to connect to first, with its menu open, and with
-/// nothing but the menu button.
-fn panel_footers() -> Div {
-    let tones: [ToneSample; 7] = [
-        ("normal", FooterTone::Normal, sign_in),
-        (
-            "production, select it first",
-            FooterTone::ProductionSelectFirst,
-            select_first,
-        ),
-        ("decision", FooterTone::Decision { stale: false }, decision),
-        (
-            "decision, a day old",
-            FooterTone::Decision { stale: true },
-            decision,
-        ),
-        (
-            "offline",
-            FooterTone::Offline("As of 13:40".into()),
-            sign_in,
-        ),
-        (
-            "matches that look the same",
-            FooterTone::Tie(tp!("quick.results.same_matches", 2)),
-            sign_in,
-        ),
-        (
-            "update ready",
-            FooterTone::UpdateReady("Update ready".into()),
-            sign_in,
-        ),
-    ];
-    let toned = tones.into_iter().flat_map(|(name, tone, primary)| {
-        let three = more_shortcuts(
-            footer(&format!("{name}-three"))
-                .primary(primary())
-                .tone(tone.clone()),
-        );
-        let none = footer(&format!("{name}-none"))
-            .primary(primary())
-            .tone(tone);
-        [
-            titled(
-                format!("{name}, three more shortcuts"),
-                wide(dimension::WIDTH_PANEL, three),
-            ),
-            titled(
-                format!("{name}, no more shortcuts"),
-                wide(dimension::WIDTH_PANEL, none),
-            ),
-        ]
-    });
-    let others = [
-        titled(
-            "connect first",
-            wide(
-                dimension::WIDTH_PANEL,
-                more_shortcuts(footer("connect").primary(sign_in()))
-                    .connect_first("Connect first: Nordhafen GP (VPN)"),
-            ),
-        ),
-        titled(
-            "menu open",
-            wide(
-                dimension::WIDTH_PANEL,
-                more_shortcuts(footer("menu").primary(sign_in())).menu_open(true),
-            ),
-        ),
-        titled(
-            "menu button only",
-            wide(dimension::WIDTH_PANEL, footer("empty")),
-        ),
-    ];
-    sections([
-        div()
-            .flex()
-            .flex_col()
-            .gap(u(dimension::SPACE_12))
-            .child(div().text_style(TextStyle::Headline).child("tones"))
-            .children(toned),
-        div()
-            .flex()
-            .flex_col()
-            .gap(u(dimension::SPACE_12))
-            .child(div().text_style(TextStyle::Headline).child("parts"))
-            .children(others),
-    ])
 }
 
 // ------------------------------------------------------------- Ferris --

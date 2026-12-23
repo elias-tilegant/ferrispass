@@ -8,9 +8,9 @@ use crate::{
         actions::{
             APP_CONTEXT, AddSharePointVault, CancelUnlock, CopyCode, CopyPassword, CopyUrl,
             CopyUsername, CopyUsernameFormerKey, CreateVault, DeleteEntry, DeleteGroup,
-            DownloadFavicons, DuplicateEntry, EditEntry, FocusSearch, InstallUpdate, LockVault,
-            MoveEntryToGroup, NewEntry, NewGroup, NewSubgroup, OpenAbout, OpenAddVault,
-            OpenConnect, OpenReconnect, OpenSettings, OpenSyncSettings, OpenVault,
+            DownloadFavicons, DuplicateEntry, EditEntry, FocusSearch, GeneratePassword,
+            InstallUpdate, LockVault, MoveEntryToGroup, NewEntry, NewGroup, NewSubgroup, OpenAbout,
+            OpenAddVault, OpenConnect, OpenReconnect, OpenSettings, OpenSyncSettings, OpenVault,
             OpenVaultSwitcher, OpenWhatsNew, PerformAutoType, PerformAutoTypeForSelected,
             RenameGroupOp, SaveVault, SubmitPassword, SyncNow, ToggleTheme,
         },

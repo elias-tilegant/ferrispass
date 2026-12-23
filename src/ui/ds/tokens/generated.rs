@@ -925,6 +925,7 @@ pub mod dimension {
     pub const HEIGHT_KEYCAP: f32 = 18.0;
     pub const HEIGHT_PANEL: f32 = 468.0;
     pub const HEIGHT_PANEL_FOOTER: f32 = 44.0;
+    pub const HEIGHT_PANEL_SEARCH: f32 = 54.0;
     pub const HEIGHT_ROW: f32 = 44.0;
     pub const HEIGHT_ROW_COMPACT: f32 = 28.0;
     pub const HEIGHT_ROW_PANEL: f32 = 48.0;
@@ -951,7 +952,7 @@ pub mod dimension {
     pub const STROKE_ICON: f32 = 1.5;
     pub const STROKE_OTP: f32 = 2.0;
     pub const STROKE_THREAD: f32 = 2.0;
-    pub const WIDTH_ACTIONS: f32 = 288.0;
+    pub const WIDTH_ACTIONS: f32 = 284.0;
     pub const WIDTH_DETAIL_MIN: f32 = 360.0;
     pub const WIDTH_DETAIL_WRAP: f32 = 340.0;
     pub const WIDTH_FIELD_LABEL_MIN: f32 = 108.0;
@@ -1163,6 +1164,8 @@ pub struct ColorSet {
     pub matrix_missing_text: Color,
     /// Footer of the quick panel
     pub panel_footer_bg: Color,
+    /// Preview of the quick panel, next to the results
+    pub panel_preview_bg: Color,
     pub row_selected_bg: Color,
     /// Inner border of a selected row, only with increased contrast
     pub row_selected_border: Color,
@@ -1371,6 +1374,7 @@ pub static LIGHT: ColorSet = ColorSet {
     kit_status_on: primitive::SAND_1000,
     matrix_missing_text: primitive::SAND_500,
     panel_footer_bg: primitive::SAND_974,
+    panel_preview_bg: primitive::SAND_974,
     row_selected_bg: primitive::COPPER_936,
     row_selected_border: Color {
         rgb: 0x000000,
@@ -1644,6 +1648,7 @@ pub static DARK: ColorSet = ColorSet {
     kit_status_on: primitive::COPPER_178,
     matrix_missing_text: primitive::SAND_664,
     panel_footer_bg: primitive::SAND_201,
+    panel_preview_bg: primitive::SAND_201,
     row_selected_bg: primitive::COPPER_285,
     row_selected_border: Color {
         rgb: 0x000000,
@@ -1917,6 +1922,7 @@ pub static LIGHT_HC: ColorSet = ColorSet {
     kit_status_on: primitive::SAND_1000,
     matrix_missing_text: primitive::SAND_414,
     panel_footer_bg: primitive::SAND_974,
+    panel_preview_bg: primitive::SAND_974,
     row_selected_bg: primitive::COPPER_936,
     row_selected_border: primitive::SAND_514,
     row_selected_unfocused_bg: primitive::SAND_927,
@@ -2158,6 +2164,7 @@ pub static DARK_HC: ColorSet = ColorSet {
     kit_status_on: primitive::COPPER_178,
     matrix_missing_text: primitive::SAND_780,
     panel_footer_bg: primitive::SAND_201,
+    panel_preview_bg: primitive::SAND_201,
     row_selected_bg: primitive::COPPER_285,
     row_selected_border: primitive::SAND_660,
     row_selected_unfocused_bg: primitive::SAND_290,
@@ -2354,6 +2361,7 @@ impl ColorSet {
             "kit.status.on" => self.kit_status_on,
             "matrix.missing.text" => self.matrix_missing_text,
             "panel.footer.bg" => self.panel_footer_bg,
+            "panel.preview.bg" => self.panel_preview_bg,
             "row.selected.bg" => self.row_selected_bg,
             "row.selected.border" => self.row_selected_border,
             "row.selected.unfocused.bg" => self.row_selected_unfocused_bg,

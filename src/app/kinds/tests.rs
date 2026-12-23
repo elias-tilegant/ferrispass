@@ -340,6 +340,21 @@ fn remote_table() {
             url: "",
             expect: "remote heuristic program=Citrix",
         },
+        // The address of a remote desktop is enough, in any case.
+        Row {
+            title: "Terminal server",
+            fields: &[],
+            tags: &[],
+            url: "RDP://ts1.nordhafen.example",
+            expect: "remote heuristic program=-",
+        },
+        Row {
+            title: "Lab screen",
+            fields: &[],
+            tags: &[],
+            url: " vnc://10.0.0.5:5901",
+            expect: "remote heuristic program=-",
+        },
     ]);
 }
 

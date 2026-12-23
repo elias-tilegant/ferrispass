@@ -162,6 +162,7 @@ cmd-w	-	ferrispass::CloseWindow
 escape	Panel	ferrispass::ClosePanel
 cmd-w	Panel > Input	ferrispass::ClosePanel
 enter	Panel	ferrispass::PanelPrimary
+cmd-k	Panel	ferrispass::PanelActions
 cmd-shift-c	Panel	ferrispass::PanelCopyPassword
 alt-cmd-c	Panel	ferrispass::PanelCopyCode
 cmd-shift-l	Panel	ferrispass::PanelCopyAddress
@@ -182,3 +183,16 @@ cmd-7	Panel > Input	ferrispass::PanelSelect
 cmd-8	Panel > Input	ferrispass::PanelSelect
 cmd-9	Panel > Input	ferrispass::PanelSelect
 cmd-n	Panel	ferrispass::PanelNewEntry
+alt-cmd-g	Panel	ferrispass::PanelGeneratePassword
+up	Panel	ferrispass::PanelMoveUp
+down	Panel	ferrispass::PanelMoveDown
+cmd-c	Panel	ferrispass::PanelCopyUsername
+cmd-1	Panel	ferrispass::PanelSelect
+cmd-2	Panel	ferrispass::PanelSelect
+cmd-3	Panel	ferrispass::PanelSelect
+cmd-4	Panel	ferrispass::PanelSelect
+cmd-5	Panel	ferrispass::PanelSelect
+cmd-6	Panel	ferrispass::PanelSelect
+cmd-7	Panel	ferrispass::PanelSelect
+cmd-8	Panel	ferrispass::PanelSelect
+cmd-9	Panel	ferrispass::PanelSelect

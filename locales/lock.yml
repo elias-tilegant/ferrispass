@@ -1,9 +1,9 @@
 _version: 2
 # The lock screen of the main window: one vault, the way that unlocks it
 # right now, and the master password as the quiet second way. The buttons
-# "Unlock with Touch ID" and "Unlock with Mac password" and the sentence
-# about a missing file are those of the locked panel, under quick.locked;
-# the wrong password and the incomplete file are standard messages.
+# "Unlock with Touch ID" and "Unlock with Mac password" are those of the
+# locked panel, under quick.locked; the wrong password and the incomplete file
+# are standard messages.
 lock:
   title:
     en: FerrisPass is locked
@@ -164,6 +164,10 @@ lock:
     touch_id_gone:
       en: Touch ID is no longer set up for this vault. Enter the master password.
       de: Touch ID ist für diesen Tresor nicht mehr eingerichtet. Gib das Master-Passwort ein.
+    # The quick access panel says it without the name, under quick.locked.
+    file_missing:
+      en: The file %{vault} is no longer where it was.
+      de: Die Datei %{vault} liegt nicht mehr dort, wo sie war.
     # "Forget Touch ID" failed.
     touch_id_kept:
       en: The password is still in the keychain, and Touch ID stays on for this vault. Try again.
