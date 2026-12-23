@@ -51,6 +51,7 @@ use tiny_skia::{ColorU8, Pixmap, PremultipliedColorU8};
 use uuid::Uuid;
 
 use crate::domain::FaviconImage;
+use crate::keepass::SaveAbortHandle;
 
 /// The most bytes an icon may have. KeePassXC stores icons of 128 pixels,
 /// which are far below this.
@@ -474,6 +475,9 @@ pub(crate) struct CustomIcons {
     /// How many more bytes the snapshot that is built may hash, with [`EACH`]
     /// for every icon it looks at.
     to_hash: usize,
+    /// The save the snapshot is built for, when that can be aborted. Once it
+    /// is, no further icon is looked at.
+    abort: Option<SaveAbortHandle>,
 }
 
 impl Default for CustomIcons {
@@ -491,7 +495,15 @@ impl CustomIcons {
             left: budget,
             budget,
             to_hash: MAX_HASHED,
+            abort: None,
         }
+    }
+
+    /// Until the end of the next [`Self::rebuild`], asks `abort` before each
+    /// icon.
+    pub(crate) fn asking(mut self, abort: &SaveAbortHandle) -> Self {
+        self.abort = Some(abort.clone());
+        self
     }
 
     /// Runs `build`, which takes every icon of a snapshot from
@@ -503,6 +515,7 @@ impl CustomIcons {
         let built = build(self);
         self.before = Decoded::new();
         self.found = HashMap::new();
+        self.abort = None;
         built
     }
 
@@ -517,6 +530,9 @@ impl CustomIcons {
     }
 
     fn look_up(&mut self, bytes: &[u8]) -> Option<FaviconImage> {
+        if self.abort.as_ref().is_some_and(|abort| abort.is_aborted()) {
+            return None;
+        }
         // Counted before anything is looked at: an icon that is refused by
         // its headers is not kept, so it is looked at after every change.
         self.to_hash = self.to_hash.checked_sub(EACH)?;
@@ -1613,6 +1629,37 @@ pub(crate) mod tests {
         let entries = document.snapshot().live_entries();
         let shown = entries.iter().filter(|entry| entry.favicon.image.is_some());
         assert_eq!((entries.len(), shown.count()), (3, 2));
+    }
+
+    /// Aborting the save stops its decoding before the next icon, and what is
+    /// decoded by then is no icon set for the vault. An abort that comes
+    /// later takes no icon away.
+    #[gpui::test]
+    fn an_abort_stops_the_decoding_before_the_next_icon(cx: &mut gpui::TestAppContext) {
+        let mut database = Database::new();
+        for side in [30, 31, 32] {
+            let mut root = database.root_mut();
+            root.add_entry().set_icon_custom_new(png(side, side));
+        }
+        let empty = VaultSnapshot::new(VaultGroup::default());
+        let mut document = VaultDocument::new(Database::new(), empty, "pw".into(), None);
+        let decoded = |abort: &SaveAbortHandle| {
+            DecodedDatabase::with_abort(database.clone(), document.known_icons(), abort)
+        };
+
+        let abort = SaveAbortHandle::new();
+        let discard = abort.clone();
+        decodes::watch_each(cx.executor(), move || assert!(discard.try_abort()));
+        assert!(decoded(&abort).is_none());
+        assert_eq!(decodes::take().on_main, 1, "the icon it was at");
+
+        let abort = SaveAbortHandle::new();
+        let merged = decoded(&abort).expect("not aborted");
+        assert!(abort.try_abort());
+        document.replace_database(merged);
+        let entries = document.snapshot().live_entries();
+        assert_eq!(entries.len(), 3);
+        assert!(entries.iter().all(|entry| entry.favicon.image.is_some()));
     }
 
     /// The same large icon under many ids costs the budget once, but a hash

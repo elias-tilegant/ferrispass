@@ -895,13 +895,17 @@ impl AppState {
         // with stale data.
         //
         // The icons the merge brought in are decoded here as well, which can
-        // take seconds. That comes before the save: once the merged file is
-        // published, nothing should hold up installing it, and until then
-        // "Discard changes and lock" can still stop it.
+        // take seconds. That comes before the save, so that nothing holds up
+        // installing the merged file once it is published. "Discard changes
+        // and lock" stops the decoding before the next icon. The save is not
+        // started then, so both copies of the merged database and the key go
+        // at once.
         let save_path = local_path.clone();
         let local_save_task = cx.background_spawn(async move {
-            let merged = DecodedDatabase::new(merged_for_document, known_icons);
-            (payload.save_to_with_abort(&save_path, &abort), merged)
+            match DecodedDatabase::with_abort(merged_for_document, known_icons, &abort) {
+                Some(merged) => (payload.save_to_with_abort(&save_path, &abort), Some(merged)),
+                None => (Err(crate::keepass::SaveError::Aborted), None),
+            }
         });
 
         let callback_path = local_path;
@@ -935,13 +939,16 @@ impl AppState {
                         // running. Preserve the user's resolved merge inside the
                         // save-only quarantine so a retry cannot write the older
                         // pre-merge document back to disk.
-                        let _ = state.install_failed_merge_for_deferred_retry(
-                            &callback_path,
-                            session,
-                            base_generation,
-                            queued.pending_session,
-                            merged,
-                        );
+                        // There is none when its decoding was aborted.
+                        if let Some(merged) = merged {
+                            let _ = state.install_failed_merge_for_deferred_retry(
+                                &callback_path,
+                                session,
+                                base_generation,
+                                queued.pending_session,
+                                merged,
+                            );
+                        }
                         state.apply_save_status_for_session(
                             &callback_path,
                             session.vault,
@@ -995,12 +1002,14 @@ impl AppState {
                         }
                         return None;
                     }
-                    let installed = state.replace_database_for_session(
-                        &callback_path,
-                        session.vault,
-                        merged,
-                        cx,
-                    );
+                    let installed = merged.is_some_and(|merged| {
+                        state.replace_database_for_session(
+                            &callback_path,
+                            session.vault,
+                            merged,
+                            cx,
+                        )
+                    });
                     if installed && let Some(entries) = history_slot.take() {
                         state.append_sync_history_for(&callback_path, entries);
                     }

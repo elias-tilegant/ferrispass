@@ -42,6 +42,17 @@ impl DecodedDatabase {
         drop(snapshot_with_icons(&database, &mut icons));
         Self { database, icons }
     }
+
+    /// Like [`Self::new`], but stops before the next icon once `abort` is
+    /// aborted, and drops the database: there is `None` then.
+    pub(crate) fn with_abort(
+        database: Database,
+        known: CustomIcons,
+        abort: &SaveAbortHandle,
+    ) -> Option<Self> {
+        let decoded = Self::new(database, known.asking(abort));
+        (!abort.is_aborted()).then_some(decoded)
+    }
 }
 
 pub struct VaultDocument {
@@ -1813,6 +1824,13 @@ impl SaveAbortHandle {
                 false
             }
         }
+    }
+
+    /// Worker side: whether a discard already won, so that work ahead of the
+    /// save can stop early. `false` promises nothing; the right to publish
+    /// still has to be claimed.
+    pub(crate) fn is_aborted(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Acquire) == SAVE_ABORTED
     }
 
     pub(crate) fn publication_started(&self) -> bool {

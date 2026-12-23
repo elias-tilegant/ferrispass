@@ -113,12 +113,54 @@ fn synced(cx: &mut TestAppContext) -> Synced {
 impl Synced {
     /// The remote copy with one more entry, "Theirs", which has an icon.
     fn with_theirs(&self) -> Database {
+        self.with([their_icon()])
+    }
+
+    /// The same with an entry for each of `icons`.
+    fn with(&self, icons: impl IntoIterator<Item = Vec<u8>>) -> Database {
         let mut remote = self.database.clone();
-        let mut root = remote.root_mut();
-        let mut entry = root.add_entry();
-        entry.set_unprotected(fields::TITLE, "Theirs");
-        entry.set_icon_custom_new(their_icon());
+        for icon in icons {
+            let mut root = remote.root_mut();
+            let mut entry = root.add_entry();
+            entry.set_unprotected(fields::TITLE, "Theirs");
+            entry.set_icon_custom_new(icon);
+        }
         remote
+    }
+
+    /// Starts a merge that brings in three icons and locks the vault while it
+    /// runs, long enough ago that "Discard changes and lock" is offered.
+    fn locked_with_three_icons_to_decode(&self, cx: &mut TestAppContext) {
+        self.merge(cx, &self.with([48, 49, 50].map(|side| png(side, side))));
+        self.up_to_the_save(cx);
+        self.state.update(cx, |state, cx| {
+            assert!(!state.lock_vault(cx), "the lock waits for the save");
+            state.deferred_lock_since =
+                std::time::Instant::now().checked_sub(DEFERRED_LOCK_STUCK_AFTER);
+            assert!(state.can_discard_deferred_saves());
+        });
+    }
+
+    /// "Discard changes and lock", to be chosen at any time.
+    fn discard(&self, cx: &TestAppContext) -> impl Fn() + 'static {
+        let (state, cx) = (self.state.clone(), cx.clone());
+        move || {
+            state.update(&mut cx.clone(), |state, cx| {
+                state.discard_deferred_saves_and_lock(cx);
+            });
+        }
+    }
+
+    /// All that is in the folder of the vault, by name.
+    fn files(&self) -> Vec<(std::ffi::OsString, Vec<u8>)> {
+        let folder = std::fs::read_dir(self.path.parent().expect("a folder"));
+        let mut files: Vec<_> = folder
+            .expect("read the folder")
+            .map(|file| file.expect("a file"))
+            .map(|file| (file.file_name(), std::fs::read(file.path()).expect("read")))
+            .collect();
+        files.sort();
+        files
     }
 
     /// Hands the remote copy to the merge, as a sync does that finds the
@@ -290,6 +332,64 @@ fn the_icons_of_a_merge_are_decoded_before_its_file_is_written(cx: &mut TestAppC
     assert_eq!(decodes::take(), ONE_IN_BACKGROUND);
     let after = std::fs::read(&vault.path).expect("read the file");
     assert!(after != before, "the merge was not saved");
+}
+
+/// "Discard changes and lock" before the icons of a merge are decoded or at
+/// the first of three. That one is finished and no other is begun, nothing is
+/// written, not even the file that locks the vault for a save, and the vault
+/// is locked.
+#[gpui::test]
+fn discarding_a_merge_stops_decoding_its_icons(cx: &mut TestAppContext) {
+    for decoded in [0, 1] {
+        let vault = synced(cx);
+        vault.locked_with_three_icons_to_decode(cx);
+        let files = vault.files();
+        let discard = vault.discard(cx);
+        match decoded {
+            0 => discard(),
+            _ => decodes::watch_each(cx.executor(), discard),
+        }
+        cx.run_until_parked();
+
+        let seen = decodes::take();
+        assert_eq!((seen.on_main, seen.in_background), (0, decoded));
+        assert!(vault.files() == files, "{decoded}: something was written");
+        vault.state.read_with(cx, |state, _| {
+            assert!(matches!(state.vault, VaultStatus::Empty), "{decoded}");
+            assert!(state.deferred_lock_sessions.is_empty());
+            assert!(!state.has_unpersisted_save_work());
+        });
+    }
+}
+
+/// Another vault is being written at that moment, so nothing can be discarded
+/// yet and this one is still held back. What was decoded of its merge is not
+/// put into it.
+#[gpui::test]
+fn a_merge_stopped_halfway_is_not_installed(cx: &mut TestAppContext) {
+    let vault = synced(cx);
+    vault.locked_with_three_icons_to_decode(cx);
+    let generation = vault.document(cx, |document| document.generation());
+    let files = vault.files();
+    vault.state.update(cx, |state, _| {
+        let other = QueuedSave::new(VaultSessionId::next());
+        assert!(other.abort.try_begin_publish());
+        let path = PathBuf::from("/nonexistent/other.kdbx");
+        state.saves_in_flight.insert(path, other);
+    });
+    decodes::watch_each(cx.executor(), vault.discard(cx));
+    cx.run_until_parked();
+
+    assert_eq!(decodes::take(), ONE_IN_BACKGROUND);
+    assert!(vault.files() == files, "something was written");
+    vault.state.read_with(cx, |state, _| {
+        assert!(matches!(state.vault, VaultStatus::LockedPendingSave));
+        assert!(matches!(state.save_status, SaveStatus::Failed(_)));
+    });
+    vault.document(cx, |document| {
+        assert_eq!(document.generation(), generation);
+        assert_eq!(document.snapshot().live_entries().len(), 1);
+    });
 }
 
 /// What the user changes while the merge is saved stays, on the screen and in
