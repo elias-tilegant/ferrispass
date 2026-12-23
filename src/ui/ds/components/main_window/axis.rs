@@ -36,7 +36,7 @@ const LEAST_SHARE: f32 = 0.6;
 
 /// Whether a line opens a group, with a hairline over it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Hairline {
+pub(in crate::ui::ds::components) enum Hairline {
     #[default]
     None,
     Above,
@@ -49,7 +49,10 @@ pub(super) const SPILL: f32 = 4.;
 
 /// What a value is called, in the room `shape` has for it: as many lines as
 /// it takes, set from the axis, or from the left in a stacked entry.
-pub(super) fn label(shape: EntryShape, words: impl Into<SharedString>) -> Div {
+pub(in crate::ui::ds::components) fn label(
+    shape: EntryShape,
+    words: impl Into<SharedString>,
+) -> Div {
     let words = wrapped(words)
         .debug_selector(|| "fp-label".into())
         .min_w(px(0.))
@@ -66,7 +69,7 @@ pub(super) fn label(shape: EntryShape, words: impl Into<SharedString>) -> Div {
 /// a tile or a glyph in its place. `top` is where the label starts below
 /// the top of the line, in points, so that its text stands level with the
 /// value beside it.
-pub(super) fn line(
+pub(in crate::ui::ds::components) fn line(
     shape: EntryShape,
     before: Option<Div>,
     top: f32,

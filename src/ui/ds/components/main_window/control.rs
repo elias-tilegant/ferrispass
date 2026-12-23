@@ -89,7 +89,7 @@ impl Underlay {
 /// How a control is pressed and what VoiceOver knows about it. It makes a
 /// button out of a box: Tab reaches it, a click, Space, Return and VoiceOver's
 /// press run the handler.
-pub(super) struct Press {
+pub(in crate::ui::ds::components) struct Press {
     pub id: ElementId,
     pub role: Role,
     pub name: SharedString,
@@ -204,7 +204,7 @@ pub(super) fn keep_press<E: gpui::InteractiveElement>(
 }
 
 /// The focus ring of a row or a field, inside its edge.
-pub(super) fn inside_ring(color: Hsla, radius: Option<f32>) -> Div {
+pub(in crate::ui::ds::components) fn inside_ring(color: Hsla, radius: Option<f32>) -> Div {
     inner_ring(color, radius).top_0().left_0().size_full()
 }
 
@@ -222,7 +222,7 @@ pub(super) fn inner_ring(color: Hsla, radius: Option<f32>) -> Div {
 }
 
 /// The focus ring of a button, outside it with a gap of 1.
-pub(super) fn outside_ring(color: Hsla, radius: Option<f32>) -> Div {
+pub(in crate::ui::ds::components) fn outside_ring(color: Hsla, radius: Option<f32>) -> Div {
     let outset = dimension::FOCUS_GAP + dimension::FOCUS_WIDTH;
     div()
         .debug_selector(|| "fp-focus-ring".into())
@@ -482,7 +482,7 @@ impl QuietVerb {
     /// The verb as it stands in an entry of `shape`: with the short words
     /// where the entry is narrow, and in a field with its glyph alone. Every
     /// part of the entry sets it for the verbs it is given.
-    pub(super) fn in_shape(mut self, shape: EntryShape) -> Self {
+    pub(in crate::ui::ds::components) fn in_shape(mut self, shape: EntryShape) -> Self {
         self.narrow = shape.narrow();
         self.wordless = shape.narrow() && self.size == VerbSize::Field && self.icon.is_some();
         self

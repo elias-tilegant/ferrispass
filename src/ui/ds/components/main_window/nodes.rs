@@ -19,15 +19,17 @@ use super::super::announced::{self, Announced};
 
 /// `element`, which has its role and everything it says.
 #[cfg(not(test))]
-pub(super) fn spoken(element: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+pub(in crate::ui::ds::components) fn spoken(
+    element: gpui::Stateful<gpui::Div>,
+) -> gpui::Stateful<gpui::Div> {
     element
 }
 
 #[cfg(test)]
-pub(super) use heard::spoken;
+pub(in crate::ui::ds::components) use heard::spoken;
 
 /// [`announced::announced`], which a test can read as well.
-pub(super) fn announced(
+pub(in crate::ui::ds::components) fn announced(
     line: Stateful<Div>,
     says: impl Into<SharedString>,
     live: Live,
@@ -77,7 +79,7 @@ impl RenderOnce for Announcement {
 }
 
 #[cfg(test)]
-pub(super) mod heard {
+pub(in crate::ui::ds::components) mod heard {
     use std::cell::RefCell;
     use std::time::Duration;
 
