@@ -26,14 +26,14 @@ use zeroize::Zeroizing;
 use super::super::button::{ClickHandler, PRESSED_OPACITY};
 use super::super::die::Die;
 use super::EntryShape;
-use super::control::{Press, Tool, outside_ring};
+use super::control::{Press, QuietVerb, Tool, VerbSize, VerbTone, outside_ring};
 use super::drop_list::{Hands, HangRoom, Hangs, cover, hang};
 use super::edit_rule::{Hung, RuleHandler, RuleList, RulePick};
 use super::editor::{
-    Change, EditField, EditPart, Framed, HiddenField, INSET, Replaced, close_ring, ends, frame,
-    sized,
+    CLOSE, Change, EditField, EditPart, Framed, HiddenField, INSET, Replaced, close_ring, ends,
+    frame, sized,
 };
-use super::field_line::{DOTS, card_number, secret_colors};
+use super::field_line::{DOT_GAP, DOTS, card_number, dots_with_room, secret_colors};
 use super::name::tip;
 use super::nodes::spoken;
 use crate::tr;
@@ -41,7 +41,10 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::motion::{self, Input};
 use crate::ui::ds::tokens::{ColorSet, dimension};
-use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
+use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
+
+/// How many dots there are where twelve have no room.
+const FEW: usize = 8;
 
 /// What a secret that shows is made of.
 #[derive(Clone, Copy, PartialEq)]
@@ -674,6 +677,164 @@ impl RenderOnce for PasswordField {
     }
 }
 
+/// The password that was saved elsewhere while the same one was changed here,
+/// under its field. It is hidden and has an eye of its own.
+#[derive(IntoElement)]
+pub struct OtherVersion {
+    id: ElementId,
+    shape: EntryShape,
+    words: SharedString,
+    field: SharedString,
+    secret: Option<(Zeroizing<String>, MadeOf)>,
+    number: bool,
+    assistive: bool,
+    on_eye: Option<ClickHandler>,
+    take: QuietVerb,
+}
+
+impl OtherVersion {
+    /// `words` says when it was saved: "From 10:41". `field` is what the field
+    /// is called, and `take` puts it in the place of the own one.
+    pub fn new(
+        id: impl Into<ElementId>,
+        shape: EntryShape,
+        words: impl Into<SharedString>,
+        field: impl Into<SharedString>,
+        take: QuietVerb,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            shape,
+            words: words.into(),
+            field: field.into(),
+            secret: None,
+            number: false,
+            assistive: false,
+            on_eye: None,
+            take: take.size(VerbSize::Field).tone(VerbTone::Primary),
+        }
+    }
+
+    /// See [`PasswordField::revealed`].
+    pub fn revealed(mut self, secret: Zeroizing<String>, of_words: bool) -> Self {
+        self.secret = Some((secret, MadeOf::of(of_words)));
+        self
+    }
+
+    /// See [`PasswordField::number`].
+    pub fn number(mut self) -> Self {
+        self.number = true;
+        self
+    }
+
+    /// See [`PasswordField::assistive`].
+    pub fn assistive(mut self, on: bool) -> Self {
+        self.assistive = on;
+        self
+    }
+
+    pub fn on_eye(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_eye = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for OtherVersion {
+    fn render(mut self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        let shape = self.shape;
+        let number = self.number;
+        self.secret = self
+            .secret
+            .map(|(secret, made_of)| as_number(secret, made_of, number));
+        // "Password, from 10:41" is what the eye shows.
+        let name = format!("{}, {}", self.field, self.words);
+        let state = if self.secret.is_some() {
+            name.clone()
+        } else {
+            format!("{name}, {}", tr!("a11y.hidden"))
+        };
+        let says = self
+            .secret
+            .as_ref()
+            .filter(|_| self.assistive)
+            .map(|(secret, _)| SharedString::from(secret.as_str().to_string()));
+        let eye = self.on_eye.map(|handler| {
+            let (icon, words) = if self.secret.is_some() {
+                (FpIcon::EyeOff, tr!("main.field.hide", field = name))
+            } else {
+                (FpIcon::Eye, tr!("main.field.show", field = name))
+            };
+            Tool::new((self.id.clone(), "eye"), icon, words)
+                .in_field()
+                .on_click(move |event, window, cx| handler(event, window, cx))
+        });
+        let shown = match &self.secret {
+            Some((secret, made_of)) => shown_secret(secret, *made_of, colors),
+            None if shape.stacked() => dots_with_room(FEW, 3., colors),
+            None if shape.narrow() => dots_with_room(DOTS, CLOSE, colors),
+            None => dots_with_room(DOTS, DOT_GAP, colors),
+        };
+        let before = if shape.stacked() {
+            dimension::SPACE_6
+        } else if shape.narrow() {
+            dimension::SPACE_8
+        } else {
+            14.
+        };
+        let value = spoken(
+            div()
+                .id(self.id.clone())
+                .role(Role::Label)
+                .aria_label(state)
+                .when_some(says, |this, says| this.aria_value(says)),
+        )
+        .flex()
+        .flex_1()
+        .min_w(px(0.))
+        .items_center()
+        .child(
+            div()
+                .flex_none()
+                .pr(u(before))
+                .text_style(TextStyle::Callout)
+                .font_features(tabular_figures())
+                .text_color(colors.text_secondary.hsla)
+                .child(self.words),
+        )
+        .child(div().flex().flex_1().min_w(px(0.)).child(shown));
+        // Beside narrow labels there is no room for all of it, so the verb
+        // stands below, with its word on the axis.
+        let below = shape.narrow() && !shape.stacked();
+        let take = self.take.in_shape(shape);
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(u(dimension::SPACE_2))
+            .min_h(u(26.))
+            .child(value)
+            .children(eye);
+        div()
+            .debug_selector(|| "fp-other-version".into())
+            .mt(u(dimension::SPACE_2))
+            // What a sentence under it has over it belongs to a field.
+            .mb(u(-3.))
+            .pl(px(INSET))
+            .map(|this| {
+                if below {
+                    let take = div().flex().ml(u(-dimension::SPACE_8)).child(take);
+                    return this.child(row).child(take);
+                }
+                // The verb ends with the field: its surface reaches further.
+                this.when(!shape.narrow(), |this| this.mr(u(-dimension::SPACE_2)))
+                    .child(row.child(take))
+            })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -847,21 +1008,31 @@ mod tests {
     }
 
     /// The number of a card shows in groups of four, for the eye and for
-    /// VoiceOver.
+    /// VoiceOver, also the one that was saved elsewhere.
     #[gpui::test]
     fn the_number_of_a_card_shows_in_groups(cx: &mut TestAppContext) {
         const NUMBER: &str = "0000111122223333";
         let said = heard::of(cx, |_, _| {
             let shape = EntryShape::of(EntryStep::Full);
-            let field = PasswordField::new("number", "Card number", shape)
-                .number()
-                .revealed(secret(NUMBER), false)
-                .assistive(true);
-            div().child(field).into_any_element()
+            let take = QuietVerb::new("take", "Take it").on_click(|_, _, _| {});
+            div()
+                .child(
+                    PasswordField::new("number", "Card number", shape)
+                        .number()
+                        .revealed(secret(NUMBER), false)
+                        .assistive(true),
+                )
+                .child(
+                    OtherVersion::new("other", shape, "From 10:41", "Card number", take)
+                        .number()
+                        .revealed(secret(NUMBER), false)
+                        .assistive(true),
+                )
+                .into_any_element()
         });
         let values = said.iter().map(|node| node.value.as_str());
         let values: Vec<_> = values.filter(|value| !value.is_empty()).collect();
-        assert_eq!(values, ["0000 1111 2222 3333"]);
+        assert_eq!(values, ["0000 1111 2222 3333"; 2]);
     }
 
     /// The field asks the input it stands around for the focus, so its ring
@@ -904,25 +1075,30 @@ mod tests {
             let said = heard::of(cx, move |_, _| {
                 let shape = EntryShape::default();
                 let field = field("p", shape).assistive(assistive);
-                let field = if shown {
-                    field.revealed(secret(SECRET), false)
+                let take = QuietVerb::new("take", "Take this one");
+                let other = OtherVersion::new("other", shape, "From 10:41", "Password", take)
+                    .assistive(assistive)
+                    .on_eye(|_, _, _| {});
+                let (field, other) = if shown {
+                    (
+                        field.revealed(secret(SECRET), false),
+                        other.revealed(secret(SECRET), false),
+                    )
                 } else {
-                    field
+                    (field, other)
                 };
                 div()
                     .w(px(500.))
                     .child(div().flex().child(field))
+                    .child(other)
                     .into_any_element()
             });
             let found = said
                 .iter()
                 .filter(|node| node.texts().iter().any(|text| text.contains(SECRET)))
                 .count();
-            assert_eq!(
-                found,
-                usize::from(inside),
-                "assistive: {assistive}, shown: {shown}"
-            );
+            let want = if inside { 2 } else { 0 };
+            assert_eq!(found, want, "assistive: {assistive}, shown: {shown}");
         }
     }
 
@@ -1076,6 +1252,52 @@ mod tests {
             );
             // It never starts left of the column.
             assert!(list.left() >= px(0.), "{step:?}: {list:?}");
+        }
+    }
+
+    /// The other version says when it is from and that it is hidden, its eye
+    /// what it shows, and the verb takes it. A narrow entry has the verb below,
+    /// on the axis.
+    #[gpui::test]
+    fn the_other_version(cx: &mut TestAppContext) {
+        let other = |step| {
+            let take = QuietVerb::new("take", "Take this one").on_click(|_, _, _| {});
+            OtherVersion::new(
+                "other",
+                EntryShape::of(step),
+                "From 10:41",
+                "Password",
+                take,
+            )
+            .on_eye(|_, _, _| {})
+        };
+        let said = heard::of(cx, move |_, _| other(EntryStep::Full).into_any_element());
+        let names = heard::names(&said);
+        for name in [
+            "Password, From 10:41, hidden",
+            "Show Password, From 10:41",
+            "Take this one",
+        ] {
+            assert!(names.contains(&name), "{names:?}");
+        }
+        for (step, width, below) in [
+            (EntryStep::Full, 455., false),
+            (EntryStep::Narrow, 252., true),
+            (EntryStep::Stacked, 330., false),
+        ] {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(13.));
+                div().w(px(width)).child(other(step)).into_any_element()
+            });
+            let line = cx.debug_bounds("fp-other-version").expect("the line");
+            let verb = cx.debug_bounds("fp-quiet-verb").expect("the verb");
+            let at = px(INSET - dimension::SPACE_8);
+            assert_eq!(
+                (verb.left() - line.left() - at).abs() < px(1.),
+                below,
+                "{step:?}"
+            );
+            assert_eq!(verb.top() > line.top() + px(20.), below, "{step:?}");
         }
     }
 }

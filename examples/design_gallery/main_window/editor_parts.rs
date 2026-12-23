@@ -7,10 +7,10 @@
 use ferrispass::tr;
 use ferrispass::ui::ds::components::main_window::{
     EditField, EditLine, EditNote, EditTitle, KindWords, KindsOpen, PasswordField, PlaceList,
-    PlaceWord, RuleKind, RuleList, SelectField,
+    PlaceWord, RuleKind, RuleList, SaysRoom, SelectField,
 };
 
-use super::editor::{Add, Ed, Kind, Rolled, Uses, file_stays};
+use super::editor::{Add, Ed, Kind, Rolled, Uses, failed_says, file_stays, only_here, open_step};
 use super::*;
 
 /// The page: what is around the fields, the fields, and the password, in a
@@ -81,6 +81,19 @@ fn around_the_fields(ed: &Ed) -> Vec<Div> {
     let shape = ed.shape;
     let login = || EntryTile::new(FpIcon::TypeWeb);
     let kinds = || ed.kinds(Uses::Private, Kind::Web).of_entry();
+    let missing = |fields: &[SharedString]| {
+        fields
+            .iter()
+            .fold(ed.says(SaysRoom::Action), |says, field| {
+                says.missing(field.clone(), |_, _, _| {})
+            })
+    };
+    let number = say("Systemnummer", "system number");
+    let applies = tr!("main.edit.applies_to", vault = team());
+    let elsewhere = tr!(
+        "main.edit.changed_elsewhere",
+        when = say("heute um 10:41", "today at 10:41")
+    );
     vec![
         part("the bar", ed.bar(1)),
         part("nothing changed", ed.bar_at_rest()),
@@ -127,7 +140,26 @@ fn around_the_fields(ed: &Ed) -> Vec<Div> {
             "keyboard focus on the place",
             head_with(ed, kinds(), ed.place(home(), false).ringed(true)),
         ),
+        part("whom it reaches", ed.says(SaysRoom::Action).note(applies)),
+        part("what is missing", missing(std::slice::from_ref(&number))),
+        part(
+            "more that is missing",
+            missing(&[number, "Server".into(), say("Passwort", "password")]),
+        ),
+        part(
+            "changed elsewhere",
+            ed.says(SaysRoom::Action).elsewhere(elsewhere),
+        ),
+        part(
+            "why it failed",
+            ed.says(SaysRoom::Action).failed(failed_says(false)),
+        ),
         part("what can be added", ed.adds(&Add::ALL)),
+        part(
+            "after a rolled password",
+            open_step(shape, tr!("main.password.now_website")),
+        ),
+        part("after closing on a failed save", only_here(shape)),
     ]
 }
 
@@ -282,11 +314,22 @@ fn passwords(ed: &Ed) -> Vec<Div> {
             ed.password(field().on_undo(|_, _, _| {}))
                 .under(EditNote::hint("old-says", tr!("main.password.old_is_gone"))),
         ),
+        part(
+            "another one was saved elsewhere",
+            ed.password(field().on_undo(|_, _, _| {}))
+                .under(ed.other_version())
+                .under(EditNote::new("other-says", tr!("main.edit.yours_applies"))),
+        ),
         part("the number of a card", card(number())),
         part("shown, in groups of four", card(shown("0000111122223333"))),
         part(
             "the one of a library card, as it was typed",
             card(shown("B-4471 7209")),
+        ),
+        part(
+            "the other one shown",
+            ed.password(field().on_undo(|_, _, _| {}))
+                .under(ed.other_version().revealed(Rolled::Mixed.secret(), false)),
         ),
         with_room("the rule: mixed", ed.password(ruled(Rolled::Mixed)), 330.),
         with_room("easy to type", ed.password(easy()), 300.),

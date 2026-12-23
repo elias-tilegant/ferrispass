@@ -1,20 +1,32 @@
-//! The head of the editor: the tile, the name in its field, and the kind and
-//! the place under it.
+//! The head of the editor: the tile, the name in its field, the kind and the
+//! place under it, and one sentence about the whole entry.
 //!
-//! Everything stands where the head of the reading view has it.
+//! Everything stands where the head of the reading view has it. The room of
+//! the main action holds the sentence, [`EditSays`], or nothing: it is there
+//! anyway, so that the user and the password stay where they are when
+//! somebody starts to edit, and when the sentence comes up.
+
+use std::rc::Rc;
 
 use gpui::{
-    App, IntoElement, ParentElement as _, RenderOnce, Styled as _, Window, div,
+    AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, SharedString, Styled as _, Window, accesskit::Live, div,
     prelude::FluentBuilder as _, px,
 };
 
 use super::EntryShape;
+use super::control::{Press, outside_ring};
 use super::edit_kinds::KindWords;
 use super::edit_place::PlaceWord;
 use super::editor::{EditField, INSET, edit_line};
+use super::name::wrapped;
+use super::nodes::{announced, spoken};
 use super::tile::EntryTile;
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
-use crate::ui::ds::typography::u;
+use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, tabular_figures, u};
+use crate::{tp, tr};
 
 /// The tile and the name of the entry, with its kind and its place.
 #[derive(IntoElement)]
@@ -75,5 +87,449 @@ impl RenderOnce for EditTitle {
             return div().flex().w_full().gap(u(14.)).child(tile).child(texts);
         }
         edit_line(shape, Some(div().child(tile)), 0., texts, cx)
+    }
+}
+
+/// How the sentence about the whole entry is meant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tone {
+    /// What there is to know: whom the change reaches.
+    Soft,
+    /// Something happened elsewhere while the entry is edited.
+    Elsewhere,
+    /// Saving failed.
+    Failed,
+}
+
+/// Which room of the reading view the sentence takes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SaysRoom {
+    /// The one of the main action, before a line that stands over the user:
+    /// a website, a network.
+    #[default]
+    Action,
+    /// The one of the first step and the main action, less the two lines of an
+    /// SAP system or a server over the user.
+    Steps,
+    /// The one before the text of a note, which has no main action.
+    Note,
+}
+
+type Handler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// One sentence about the whole entry between its head and its fields, or the
+/// room for it.
+#[derive(IntoElement)]
+pub struct EditSays {
+    id: ElementId,
+    shape: EntryShape,
+    room: SaysRoom,
+    tone: Tone,
+    words: Option<SharedString>,
+    missing: Vec<(SharedString, Handler)>,
+}
+
+impl EditSays {
+    /// The room without a sentence.
+    pub fn new(id: impl Into<ElementId>, shape: EntryShape, room: SaysRoom) -> Self {
+        Self {
+            id: id.into(),
+            shape,
+            room,
+            tone: Tone::Soft,
+            words: None,
+            missing: Vec::new(),
+        }
+    }
+
+    /// What there is to know: "Once saved, this applies to all in Team
+    /// Beratung."
+    pub fn note(self, words: impl Into<SharedString>) -> Self {
+        self.of(Tone::Soft, words)
+    }
+
+    /// The entry changed elsewhere while it was edited.
+    pub fn elsewhere(self, words: impl Into<SharedString>) -> Self {
+        self.of(Tone::Elsewhere, words)
+    }
+
+    /// Saving failed: what happened, why, and where the changes are. VoiceOver
+    /// reads it out at once.
+    pub fn failed(self, words: impl Into<SharedString>) -> Self {
+        self.of(Tone::Failed, words)
+    }
+
+    fn of(mut self, tone: Tone, words: impl Into<SharedString>) -> Self {
+        self.tone = tone;
+        self.words = Some(words.into());
+        self
+    }
+
+    /// A field the main action still needs. The sentence names it, and a press
+    /// on its name leads there. With one of these the sentence says what is
+    /// missing and nothing else.
+    pub fn missing(
+        mut self,
+        field: impl Into<SharedString>,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.missing.push((field.into(), Rc::new(handler)));
+        self
+    }
+
+    /// The least room, in points, and what of it is over the sentence.
+    fn rooms(&self) -> (f32, f32) {
+        if self.shape.narrow() {
+            return (17., 0.);
+        }
+        match self.room {
+            SaysRoom::Action => (51., dimension::SPACE_8),
+            SaysRoom::Steps => (31., dimension::SPACE_8),
+            SaysRoom::Note => (15., 0.),
+        }
+    }
+}
+
+/// The sentence "Still missing to sign in: ..." in pieces that may each stand
+/// in another line: words, and the names of the fields.
+enum Piece {
+    Word(SharedString),
+    /// The field at this place, and what follows it without a space.
+    Field(usize, SharedString),
+}
+
+/// Where the text of the sentence has the names of the fields.
+const HERE: &str = "\u{FFFC}";
+
+/// The sentence that `fields` are missing, `count` of them.
+fn missing(count: usize, fields: &str) -> SharedString {
+    tp!("main.edit.missing", count, fields = fields)
+}
+
+/// The sentence with `count` fields in it, piece by piece.
+fn pieces(count: usize) -> Vec<Piece> {
+    let sentence = missing(count, HERE);
+    let (before, after) = sentence.split_once(HERE).unwrap_or((&*sentence, ""));
+    let words = |text: &str| -> Vec<Piece> {
+        text.split_whitespace()
+            .map(|word| Piece::Word(word.to_string().into()))
+            .collect()
+    };
+    let mut all = words(before);
+    for at in 0..count {
+        let tail = match count - at {
+            1 => {
+                // What stands right behind the last name belongs to it.
+                let end = after.find(char::is_whitespace).unwrap_or(after.len());
+                after[..end].to_string()
+            }
+            2 => String::new(),
+            _ => ",".into(),
+        };
+        all.push(Piece::Field(at, tail.into()));
+        if count - at == 2 {
+            all.extend(words(&tr!("main.edit.and")));
+        }
+    }
+    if let Some(end) = after.find(char::is_whitespace) {
+        all.extend(words(&after[end..]));
+    }
+    all
+}
+
+/// The names in `fields` as the sentence has them: "a, b and c".
+fn listed(fields: &[SharedString]) -> SharedString {
+    let and = tr!("main.edit.and");
+    match fields {
+        [] => SharedString::default(),
+        [only] => only.clone(),
+        [first @ .., last] => format!("{} {and} {last}", first.join(", ")).into(),
+    }
+}
+
+/// Between two words of a sentence that is set piece by piece, in points.
+const SPACE: f32 = 3.5;
+
+impl EditSays {
+    /// The sentence that names the missing fields, each name a button.
+    fn names_missing(&self, window: &mut Window, cx: &mut App) -> Div {
+        let colors = cx.ds().colors;
+        let line = u(TextStyle::Callout.line_height());
+        let pieces: Vec<AnyElement> = pieces(self.missing.len())
+            .into_iter()
+            .map(|piece| match piece {
+                Piece::Word(word) => div().flex_none().h(line).child(word).into_any_element(),
+                Piece::Field(at, tail) => {
+                    let (name, handler) = &self.missing[at];
+                    let says = tr!("main.edit.go_to", field = name);
+                    let press = Press::new((self.id.clone(), format!("field-{at}")), says)
+                        .handler(Some(handler.clone()));
+                    let over = colors.bg_entry_hover.hsla;
+                    let word = div()
+                        .debug_selector(move || format!("fp-missing-{at}"))
+                        .relative()
+                        .h(line)
+                        .rounded(px(dimension::RADIUS_XS))
+                        .hover(move |style| style.bg(over))
+                        .font_weight(MEDIUM)
+                        .text_color(colors.text_primary.hsla)
+                        .underline()
+                        .text_decoration_color(colors.border_control.hsla)
+                        .child(name.clone());
+                    let (word, ringed) = press.make(word, window, cx);
+                    let word =
+                        spoken(word).children(ringed.then(|| {
+                            outside_ring(colors.focus_ring.hsla, Some(dimension::RADIUS_XS))
+                        }));
+                    div()
+                        .flex()
+                        .flex_none()
+                        .child(word)
+                        .child(tail)
+                        .into_any_element()
+                }
+            })
+            .collect();
+        div().flex().flex_wrap().gap_x(u(SPACE)).children(pieces)
+    }
+}
+
+impl RenderOnce for EditSays {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        let shape = self.shape;
+        let names = !self.missing.is_empty();
+        let says: Option<SharedString> = if names {
+            let fields: Vec<_> = self.missing.iter().map(|(name, _)| name.clone()).collect();
+            Some(missing(fields.len(), &listed(&fields)))
+        } else {
+            self.words.clone()
+        };
+        let (least, over) = self.rooms();
+        let tells = says.is_some();
+        let (style, ink, sign) = match self.tone {
+            Tone::Soft => (TextStyle::Callout, colors.text_secondary.hsla, None),
+            Tone::Elsewhere => (
+                TextStyle::Body,
+                colors.text_primary.hsla,
+                Some((FpIcon::StatusDecision, colors.text_secondary.hsla)),
+            ),
+            Tone::Failed => (
+                TextStyle::Body,
+                colors.text_primary.hsla,
+                Some((FpIcon::StatusDanger, colors.status_danger_text.hsla)),
+            ),
+        };
+        let sign = sign.filter(|_| tells).map(|(icon, color)| {
+            div()
+                .debug_selector(|| "fp-edit-says-sign".into())
+                .flex_none()
+                .pt(u(1.))
+                .child(glyph(icon, IconSize::Standard16).text_color(color))
+        });
+        let shown = if names {
+            Some(self.names_missing(window, cx))
+        } else {
+            self.words.map(|words| wrapped(words).min_w(px(0.)))
+        };
+        // The whole sentence is read out from behind its words, so that the
+        // names in it are buttons beside it and not inside of a text.
+        let live = if self.tone == Tone::Failed {
+            Live::Assertive
+        } else {
+            Live::Polite
+        };
+        let read = says.map(|says| {
+            announced(
+                div().id(self.id).absolute().top_0().left_0().size_full(),
+                says,
+                live,
+            )
+        });
+        let sentence = div()
+            .debug_selector(|| "fp-edit-says".into())
+            .relative()
+            // A word may end at the edge of the fields below. GPUI counts the
+            // space behind it in.
+            .mr(u(-dimension::SPACE_4))
+            .text_style(style)
+            .font_features(tabular_figures())
+            .text_color(ink)
+            .children(read)
+            .children(shown);
+        let narrow = shape.narrow();
+        let (sign, sentence) = if shape.stacked() {
+            // Without a column for labels the glyph stands before the words.
+            let both = div()
+                .flex()
+                .w_full()
+                .gap(u(dimension::SPACE_8))
+                .children(sign)
+                .child(sentence.flex_1().min_w(px(0.)));
+            (None, both)
+        } else {
+            (sign, sentence)
+        };
+        let row = edit_line(shape, sign, 0., sentence, cx);
+        div()
+            .debug_selector(|| "fp-edit-says-room".into())
+            .flex()
+            .flex_col()
+            .justify_center()
+            .min_h(u(least))
+            .pt(u(over))
+            .when(narrow && tells, |this| {
+                this.pt(u(10.)).pb(u(dimension::SPACE_4))
+            })
+            .child(row)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use gpui::{Modifiers, Pixels, Role, TestAppContext};
+
+    use super::super::super::probe;
+    use super::super::EntryStep;
+    use super::super::nodes::heard;
+    use super::*;
+
+    const FIELDS: [&str; 3] = ["system number", "server", "password"];
+
+    fn says(shape: EntryShape) -> EditSays {
+        EditSays::new("says", shape, SaysRoom::Action)
+    }
+
+    /// The sentence names what is missing, whole for VoiceOver, and every name
+    /// in it is a button that leads to its field.
+    #[gpui::test]
+    fn the_sentence_names_what_is_missing(cx: &mut TestAppContext) {
+        for (count, whole) in [
+            (1, "Still missing to sign in: system number."),
+            (2, "Still missing to sign in: system number and server."),
+            (
+                3,
+                "Still missing to sign in: system number, server and password.",
+            ),
+        ] {
+            let pressed = Rc::new(RefCell::new(Vec::new()));
+            let sentence = move |pressed: &Rc<RefCell<Vec<usize>>>| {
+                let says = says(EntryShape::default());
+                (0..count).fold(says, |says, at| {
+                    let pressed = pressed.clone();
+                    says.missing(FIELDS[at], move |_, _, _| pressed.borrow_mut().push(at))
+                })
+            };
+            let kept = pressed.clone();
+            let said = heard::of(cx, move |_, _| sentence(&kept).into_any_element());
+            assert_eq!(heard::read_out(&said), [(whole, Live::Polite)]);
+            let buttons: Vec<_> = said
+                .iter()
+                .filter(|node| node.role == Role::Button)
+                .map(|node| node.name.clone())
+                .collect();
+            let names: Vec<_> = FIELDS[..count]
+                .iter()
+                .map(|field| format!("Go to {field}"))
+                .collect();
+            assert_eq!(buttons, names);
+
+            let kept = pressed.clone();
+            let cx = probe::window(cx, move |_, _| {
+                div().w(px(700.)).child(sentence(&kept)).into_any_element()
+            });
+            for name in ["fp-missing-0", "fp-missing-1", "fp-missing-2"]
+                .into_iter()
+                .take(count)
+            {
+                let word = cx.debug_bounds(name).expect(name);
+                cx.simulate_click(word.center(), Modifiers::default());
+            }
+            assert_eq!(*pressed.borrow(), (0..count).collect::<Vec<_>>());
+        }
+    }
+
+    /// The pieces that are drawn and the sentence that is read say the same,
+    /// in both languages.
+    #[test]
+    fn the_pieces_are_the_sentence() {
+        for count in 1..=3 {
+            let fields: Vec<SharedString> = FIELDS[..count].iter().map(|f| (*f).into()).collect();
+            let drawn: Vec<String> = pieces(count)
+                .into_iter()
+                .map(|piece| match piece {
+                    Piece::Word(word) => word.to_string(),
+                    Piece::Field(at, tail) => format!("{}{tail}", fields[at]),
+                })
+                .collect();
+            assert_eq!(drawn.join(" "), &*missing(count, &listed(&fields)));
+        }
+    }
+
+    /// A save that failed is read out at once. Everything else waits, and an
+    /// empty room says nothing.
+    #[gpui::test]
+    fn only_a_failure_interrupts(cx: &mut TestAppContext) {
+        let said = heard::of(cx, |_, _| {
+            let says = |id: &'static str| EditSays::new(id, EntryShape::default(), SaysRoom::Note);
+            div()
+                .child(says("empty"))
+                .child(says("note").note("Applies to all."))
+                .child(says("elsewhere").elsewhere("Changed elsewhere, too."))
+                .child(says("failed").failed("Not saved: no room."))
+                .into_any_element()
+        });
+        assert_eq!(
+            heard::read_out(&said),
+            [
+                ("Applies to all.", Live::Polite),
+                ("Changed elsewhere, too.", Live::Polite),
+                ("Not saved: no room.", Live::Assertive),
+            ]
+        );
+        assert_eq!(said.len(), 3);
+    }
+
+    fn height(cx: &mut TestAppContext, says: impl Fn() -> EditSays + 'static) -> (Pixels, bool) {
+        let cx = probe::window(cx, move |window, _| {
+            window.set_rem_size(px(13.));
+            div().w(px(540.)).child(says()).into_any_element()
+        });
+        let room = cx.debug_bounds("fp-edit-says-room").expect("the room");
+        let sign = cx.debug_bounds("fp-edit-says-sign").is_some();
+        (room.size.height, sign)
+    }
+
+    /// A wide entry has the room of the main action, so nothing under it moves
+    /// when a sentence of one or two lines comes up or goes.
+    #[gpui::test]
+    fn a_sentence_moves_nothing(cx: &mut TestAppContext) {
+        for (room, points) in [
+            (SaysRoom::Action, 51.),
+            (SaysRoom::Steps, 31.),
+            (SaysRoom::Note, 15.),
+        ] {
+            let says = move || EditSays::new("says", EntryShape::default(), room);
+            assert_eq!(height(cx, says), (px(points), false), "{room:?}");
+            let one = move || says().note("Applies to all.");
+            let (height, sign) = height(cx, one);
+            assert!(!sign);
+            // The room of a note is as high as a line less one.
+            assert!(
+                (height - px(points)).abs() <= px(1.),
+                "{room:?}: {height:?}"
+            );
+        }
+        let two = || {
+            let long = "Not saved: there is no room left on this Mac.";
+            says(EntryShape::default()).failed(long)
+        };
+        assert_eq!(height(cx, two), (px(51.), true));
+        // A narrow entry keeps the room of a line and grows with the sentence.
+        let narrow = || says(EntryShape::of(EntryStep::Narrow));
+        assert_eq!(height(cx, narrow).0, px(17.));
+        assert!(height(cx, move || narrow().note("Applies to all.")).0 > px(17.));
     }
 }

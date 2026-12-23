@@ -729,6 +729,16 @@ main:
     then_website:
       en: After saving, change it on the website too.
       de: Ändere es nach dem Sichern auch auf der Website.
+    # The same after it, in the notice of the entry.
+    now_website:
+      en: The new password is saved. Now change it on the website too.
+      de: Das neue Passwort ist gesichert. Ändere es jetzt auch auf der Website.
+    copy_previous:
+      en: Copy the previous one
+      de: Voriges kopieren
+    done:
+      en: Done
+      de: Erledigt
   edit:
     name:
       en: Name
@@ -846,6 +856,20 @@ main:
     key_is_a_code:
       en: This is a code, not the key. The key is on the website next to the QR code, and it is longer.
       de: Das ist ein Code, nicht der Schlüssel. Der steht auf der Website beim QR-Code und ist länger.
+    # The sentence about the whole entry.
+    missing:
+      one:
+        en: "Still missing to sign in: %{fields}."
+        de: "Zum Anmelden fehlt noch %{fields}."
+      other:
+        en: "Still missing to sign in: %{fields}."
+        de: "Zum Anmelden fehlen noch %{fields}."
+    and:
+      en: and
+      de: und
+    go_to:
+      en: Go to %{field}
+      de: Zum Feld %{field}
     complete:
       en: Everything is there to sign in.
       de: Alles da zum Anmelden.
@@ -895,12 +919,42 @@ main:
     keep_editing_short:
       en: Back
       de: Zurück
+    # Saving failed: why, and then where the changes are or what happens next.
+    not_saved:
+      en: "Not saved: %{reason}"
+      de: "Nicht gesichert: %{reason}"
+    still_here:
+      en: Your changes are still in FerrisPass, but not in the file.
+      de: Deine Änderungen sind noch in FerrisPass, aber nicht in der Datei.
+    keeps_trying:
+      en: FerrisPass keeps trying while it is running.
+      de: FerrisPass versucht es weiter, solange es offen ist.
+    no_room:
+      en: there is no room left on this Mac.
+      de: Auf diesem Mac ist kein Platz mehr.
     close:
       en: Close
       de: Schließen
     save_again:
       en: Save again
       de: Erneut sichern
+    only_here:
+      en: Not saved yet, only in FerrisPass
+      de: Noch nicht gesichert, nur in FerrisPass
+    # Somebody else changed the same field meanwhile.
+    changed_elsewhere:
+      en: The password was changed elsewhere too, %{when}.
+      de: Das Passwort wurde auch woanders geändert, %{when}.
+    other_from:
+      en: From %{time}
+      de: Von %{time}
+    take_this_one:
+      en: Take this one
+      de: Dieses nehmen
+    # Two sentences, each on a line of its own.
+    yours_applies:
+      en: "If you save, your password applies.\nThe other one stays under Earlier versions."
+      de: "Wenn du sicherst, gilt dein Passwort.\nDas andere bleibt unter Frühere Versionen."
 # The question before the first sign-in to a production system since the
 # vault was unlocked. "SAP client" is a word of SAP entries. The system comes
 # with the folders it is in, "Nordhafen AG, SAP, NHP": two customers can both

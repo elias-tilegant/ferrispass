@@ -4,8 +4,9 @@
 //! an entry, is made up and stands here in German and in English, [`Fields`].
 
 use ferrispass::ui::ds::components::main_window::{
-    AddLine, EditBar, EditField, EditLine, EditNote, HiddenField, KindChoice, KindWords,
-    PasswordField, PlaceChoice, PlaceList, PlaceWord, RemovedField, RuleKind, RuleList, SaveButton,
+    AddLine, EditBar, EditField, EditLine, EditNote, EditSays, HiddenField, KindChoice, KindWords,
+    OtherVersion, PasswordField, PlaceChoice, PlaceList, PlaceWord, RemovedField, RuleKind,
+    RuleList, SaveButton, SaysRoom,
 };
 use ferrispass::ui::widgets::secret_input::SecretInput;
 use ferrispass::{tp, tr};
@@ -393,6 +394,10 @@ impl Ed<'_> {
             .on_move(|_, _, _| {})
     }
 
+    pub fn says(&self, room: SaysRoom) -> EditSays {
+        EditSays::new("says", self.shape, room)
+    }
+
     /// A field of one line.
     pub fn text(&self, id: &'static str, name: impl Into<SharedString>, key: &str) -> EditField {
         EditField::new(id, name, self.samples.fields.line(key))
@@ -631,6 +636,17 @@ impl Ed<'_> {
     }
 }
 
+/// Why nothing was saved, and what becomes of the changes.
+pub fn failed_says(tries_again: bool) -> SharedString {
+    let why = tr!("main.edit.not_saved", reason = tr!("main.edit.no_room"));
+    let then = if tries_again {
+        tr!("main.edit.keeps_trying")
+    } else {
+        tr!("main.edit.still_here")
+    };
+    format!("{why} {then}").into()
+}
+
 // ----------------------------------------------------------- systems --
 
 impl Ed<'_> {
@@ -678,6 +694,41 @@ impl Ed<'_> {
             .searches(self.samples.fields.line("folders-test"))
             .new_folder_in(CUSTOMER)
     }
+
+    pub fn other_version(&self) -> OtherVersion {
+        OtherVersion::new(
+            "other",
+            self.shape,
+            tr!("main.edit.other_from", time = "10:41"),
+            tr!("main.field.password"),
+            QuietVerb::new("take", tr!("main.edit.take_this_one")).on_click(|_, _, _| {}),
+        )
+        .on_eye(|_, _, _| {})
+    }
 }
 
 // ----------------------------------------------------------- reading --
+
+/// What is still to do after a rolled password was saved, with the way to the
+/// old one.
+pub fn open_step(shape: EntryShape, says: SharedString) -> Notice {
+    Notice::new("open-step", shape, NoticeTone::News, FpIcon::Dice, says)
+        .verb(
+            QuietVerb::new("copy-previous", tr!("main.password.copy_previous"))
+                .on_click(|_, _, _| {}),
+        )
+        .verb(QuietVerb::new("done", tr!("main.password.done")).on_click(|_, _, _| {}))
+}
+
+/// The changes are in FerrisPass and not in the file.
+pub fn only_here(shape: EntryShape) -> Notice {
+    let says = tr!("main.edit.only_here");
+    Notice::new(
+        "only-here",
+        shape,
+        NoticeTone::Danger,
+        FpIcon::StatusDanger,
+        says,
+    )
+    .verb(QuietVerb::new("save-again", tr!("main.edit.save_again")).on_click(|_, _, _| {}))
+}
