@@ -225,8 +225,17 @@ editor:
     signing_in:
       en: Uses the new password, which is not valid there yet.
       de: Nimmt das neue Passwort, das dort noch nicht gilt.
-  # Why a chosen file is not added to the entry.
   file:
+    # After files were removed, before saving. Earlier versions is the name of
+    # the place where they are then.
+    kept:
+      one:
+        en: The removed file stays under Earlier versions.
+        de: Die entfernte Datei bleibt unter Frühere Versionen.
+      other:
+        en: The removed files stay under Earlier versions.
+        de: Die entfernten Dateien bleiben unter Frühere Versionen.
+    # Why a chosen file is not added to the entry.
     too_large:
       en: "'%{name}' is too large. A file in an entry can have up to %{limit}."
       de: "'%{name}' ist zu groß. Eine Datei in einem Eintrag darf höchstens %{limit} haben."

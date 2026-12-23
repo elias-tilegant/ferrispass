@@ -7,7 +7,7 @@ use super::EditSession;
 use crate::i18n::Language;
 use crate::keepass::limits::MAX_NEW_FILE_BYTES;
 use crate::keepass::{EntryFile, FileTrouble};
-use crate::tr;
+use crate::{tp, tr};
 
 #[cfg(test)]
 mod tests;
@@ -35,6 +35,18 @@ impl EditSession {
 
     pub fn remove_file(&mut self, name: &str) {
         self.files_mut().retain(|file| file.name() != name);
+    }
+
+    /// What to say by the files once one that was saved before is removed: it is
+    /// not gone, and whoever removes a secret has to know that. A new one that
+    /// was taken out again leaves nothing behind.
+    ///
+    /// `keeps_versions` is [`crate::app::AppState::keeps_earlier_versions`].
+    pub fn after_removal(&self, keeps_versions: bool) -> Option<String> {
+        let saved = self.fields_in_file().files.iter();
+        let removed = saved.filter(|file| !self.files().contains(file)).count();
+        let stays = keeps_versions && removed > 0;
+        stays.then(|| tp!("editor.file.kept", removed).to_string())
     }
 
     /// The file that the vault's file has under this name, or none, instead of

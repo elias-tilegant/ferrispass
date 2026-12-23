@@ -126,3 +126,33 @@ fn a_change_of_a_file_does_not_print_its_name() {
     let text = format!("{:?}", on("contract-with-north.pdf"));
     assert!(!text.contains("north"), "{text}");
 }
+
+/// Only what was saved before is in an earlier version, and only in a vault
+/// that keeps them.
+#[test]
+fn a_removed_file_is_said_to_stay() {
+    let mut editor = mail();
+    assert_eq!(editor.after_removal(true), None);
+    editor.add_file(file("Plan.pdf", "plan"));
+    editor.remove_file("Plan.pdf");
+    assert_eq!(editor.after_removal(true), None, "it was never saved");
+
+    editor.remove_file("key.pem");
+    let one = "The removed file stays under Earlier versions.";
+    assert_eq!(editor.after_removal(true).as_deref(), Some(one));
+    assert_eq!(editor.after_removal(false), None);
+    editor.add_file(file("key.pem", "another key"));
+    let replaced = editor.after_removal(true);
+    assert_eq!(replaced.as_deref(), Some(one), "the old one is meant");
+    editor.remove_file("Contract.pdf");
+    let two = "The removed files stay under Earlier versions.";
+    assert_eq!(editor.after_removal(true).as_deref(), Some(two));
+    crate::i18n::shown_in::with(Language::German, || {
+        let two = "Die entfernten Dateien bleiben unter Frühere Versionen.";
+        assert_eq!(editor.after_removal(true).as_deref(), Some(two));
+    });
+
+    editor.take_back(&on("Contract.pdf"));
+    editor.take_back(&on("key.pem"));
+    assert_eq!(editor.after_removal(true), None);
+}
