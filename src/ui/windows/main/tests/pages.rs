@@ -55,6 +55,19 @@ fn ferris_waits_until_the_typing_rests(cx: &mut TestAppContext) {
     assert!(rested(cx) && app.at(cx, "fp-ferris").is_some());
 }
 
+/// Ferris sits on one line. The first line of text below it has none of its
+/// own: the two would lie next to each other and look like a thicker one.
+#[gpui::test]
+fn there_is_one_line_under_ferris(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.keys(cx, "cmd-f z z q");
+    let shelf = app.at(cx, "fp-shelf").expect("his line");
+    let first = app.at(cx, "fp-axis-bare").expect("a line without its own");
+    let next = app.at(cx, "fp-axis-line").expect("the one after it");
+    assert_eq!(first.top(), shelf.bottom());
+    assert_eq!(next.top(), first.bottom());
+}
+
 /// Tab goes from the search into the list, and past a list without a row.
 #[gpui::test]
 fn a_list_without_a_row_is_no_stop(cx: &mut TestAppContext) {
