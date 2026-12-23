@@ -23,6 +23,12 @@ fn said(
     )
 }
 
+/// What VoiceOver reads of the question on the page.
+fn asked(window: &Window) -> Option<String> {
+    let question = window.entry().question.as_ref()?;
+    Some(question.says.to_string())
+}
+
 /// One entry in a folder, picked.
 fn page_of(entry: New) -> Window {
     let title = names::name(&entry.title);
@@ -910,7 +916,7 @@ fn two_customers_are_told_apart_when_their_systems_lie_deeper() {
                 window.vm.press(PressedBy::Click, std::time::Instant::now());
                 window.refresh();
                 assert_eq!(
-                    window.entry().question.as_deref(),
+                    asked(&window).as_deref(),
                     Some(
                         format!(
                             "Du meldest dich in einem Produktivsystem an: {folder}, NHP, \
@@ -978,7 +984,7 @@ fn the_plain_question_names_the_customer_too() {
             let mut window = page_of(entry);
             window.vm.press(PressedBy::Click, std::time::Instant::now());
             window.refresh();
-            window.entry().question.clone().expect("a question")
+            asked(&window).expect("a question")
         };
         assert_eq!(
             question(system("NHP 100")),
@@ -1665,7 +1671,7 @@ fn the_question_names_the_vault_where_no_folder_tells_whose_it_is() {
             window.refresh();
             window.vm.press(PressedBy::Click, std::time::Instant::now());
             window.refresh();
-            let asked = window.entry().question.clone().expect("a question");
+            let asked = asked(&window).expect("a question");
             asked
                 .strip_prefix("Du meldest dich in einem Produktivsystem an: ")
                 .expect("the question")
@@ -1706,7 +1712,7 @@ fn a_vault_has_the_same_name_wherever_it_is_said() {
         assert_eq!(window.entry().vault, name);
         window.vm.press(PressedBy::Click, std::time::Instant::now());
         window.refresh();
-        let question = window.entry().question.clone().expect("a question");
+        let question = asked(&window).expect("a question");
         assert!(question.starts_with(name), "{question}");
         let vaults = |window: &Window| -> Vec<String> {
             let rows = &window.vm.sidebar().expect("a sidebar").rows;

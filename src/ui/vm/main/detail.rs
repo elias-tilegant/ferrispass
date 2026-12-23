@@ -89,6 +89,21 @@ pub struct SecondAction {
     pub label: SharedString,
 }
 
+/// The question before the first sign-in to a production system, in the words
+/// of quick access: "Production: press ⏎ again to sign in", "NHP 100 as
+/// N.WEISS".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProductionQuestion {
+    /// The word before the sentence, which stands where labels do.
+    pub word: SharedString,
+    pub asks: SharedString,
+    /// The system with its client, and the user.
+    pub about: SharedString,
+    /// The question for VoiceOver, with whose system it is. On the screen the
+    /// lines above the button say that.
+    pub says: SharedString,
+}
+
 /// The one notice the page has room for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Notice {
@@ -267,7 +282,7 @@ pub struct DetailVm {
     pub first_step: Option<FirstStep>,
     /// What the page asks before the first sign-in to a production system.
     /// `action` is the yes and `second` the no for as long as it stands.
-    pub question: Option<SharedString>,
+    pub question: Option<ProductionQuestion>,
     pub action: Option<MainAction>,
     pub second: Option<SecondAction>,
     pub fields: Vec<FieldVm>,
@@ -484,7 +499,7 @@ pub(super) fn ask(page: &mut DetailVm, entry: &Indexed, whole: &VaultEntry, seve
         let parts = vault.into_iter().chain(&page.folder);
         parts.map(|part| format!("{part}, ")).collect::<String>() + name
     };
-    page.question = Some(match (&entry.sid, client) {
+    let says = match (&entry.sid, client) {
         (Some(sid), Some(client)) => tr!(
             "entry.sap.production_question",
             system = whose(sid.as_str()),
@@ -494,6 +509,20 @@ pub(super) fn ask(page: &mut DetailVm, entry: &Indexed, whole: &VaultEntry, seve
             "entry.sap.production_question_plain",
             system = whose(&system)
         ),
+    };
+    let sentence = tr!("quick.question.sign_in", keys = "\u{23ce}");
+    let (word, asks) = match sentence.split_once(": ") {
+        Some((word, asks)) => (format!("{word}:").into(), asks.to_string().into()),
+        None => (SharedString::default(), sentence),
+    };
+    page.question = Some(ProductionQuestion {
+        word,
+        asks,
+        about: match &entry.user {
+            Some(user) => tr!("quick.question.about", target = system, user = user),
+            None => system.clone(),
+        },
+        says,
     });
     if let Some(action) = &mut page.action {
         action.label = tr!("main.action.sign_in_confirmed", system = system);

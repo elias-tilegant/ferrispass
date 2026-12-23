@@ -51,7 +51,7 @@ mod tests;
 pub use clock::{Reveal, RevealBy, SHOWN_BY_BUTTON, SHOWN_BY_KEY, UNDO, Undo};
 pub use detail::{
     DetailVm, Does, Fact, FieldId, FieldValue, FieldVm, FirstStep, Lacks, LineStop, LineSystem,
-    LineVm, MainAction, Notice, SapGui, SecondAction,
+    LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction,
 };
 pub use index::{ListKind, SignInField};
 pub use landscape::SystemRole;

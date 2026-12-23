@@ -51,7 +51,7 @@ Everything stands on one axis: labels end on its left, values start on its right
 | `EntryTitle` | Tile, title, what it is with the folder it is in, who can see it. A title of more than 24 characters is smaller and takes up to two lines. An entry whose kind is not certain has no word for it | The title while it is edited, for which there is `EditTitle` |
 | `Notice` | One sentence about the entry with one verb | The result of a press, which belongs under the button |
 | `FirstStep` | What has to happen before the main action, with the entry that does it | Advice. Without the step the action fails |
-| `MainAction` with a `StateLine` | The one thing the entry is for, a second way to do it, and what became of it or what is missing | A second main action. It is the one copper surface of the window |
+| `MainAction` with a `StateLine` | The one thing the entry is for, a second way to do it, and what became of it or what is missing. The room for the line is always there, one line in a wide entry and two in a narrow one, so a question moves nothing. `StateLine::confirms` is the question before a production system: its first word stands where labels do, and the system with the user stands behind it | A second main action. It is the one copper surface of the window |
 | `FieldLine` | One value to copy: plain text, an identifier, a secret or a code. A text or an identifier that is cut has a tooltip with all of it, a secret never. A website and a user name are texts; an identifier, in the monospaced font, is the host of a server, an id or a code | A value nobody copies, for which there is `Facts` |
 | `SystemLine` | The systems of a landscape by role, up to three beside each other, more in a second row. A role without an entry says so. A system that opens something is a button, any other only an item of the list | Folders or tags |
 | `Facts` | Short values to read, one line each. The last row of an entry is one too | Secrets |
@@ -142,7 +142,7 @@ What happens without a key press is read out by itself, once:
 | What became of the first step or the main action | Politely | `FirstStep::said`, `StateLine::told` |
 | What is new in the list | Politely | `Voice::News` |
 | Saved, or how much a search found | Politely, when the window says so | `Announcement` |
-| The question on leaving, and the one before a production system | At once | `EditBar::asks`, `StateLine::asks` |
+| The question on leaving, and the one before a production system | At once | `EditBar::asks`, `StateLine::asks`, `StateLine::confirms` |
 | A wrong value | At once | `EditNote::wrong` |
 | A failed save | At once | `Notice` in the tone `Danger` |
 | A sync that needs somebody | At once, when the window says so | `Announcement::at_once` |

@@ -12,7 +12,7 @@
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    Window, div, prelude::FluentBuilder as _, px, relative,
 };
 
 use super::EntryShape;
@@ -27,6 +27,12 @@ use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 /// What the pointer and the focus reach beyond the column on either side, in
 /// pixels.
 pub(super) const REACH: f32 = dimension::SPACE_8;
+
+/// The part of a row with this factor gets smaller before any other does.
+const GIVES_WAY: f32 = 1_000_000.;
+
+/// What the first part of [`thirds`] keeps however long the second one is.
+const LEAST_SHARE: f32 = 0.6;
 
 /// Whether a line opens a group, with a hairline over it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -112,16 +118,29 @@ pub(super) fn line(
 /// step and the main action have it. The two are 8 apart; a verb in the
 /// second starts its word another 8 in, which is where the third column of a
 /// system line starts.
-pub(super) fn thirds(first: impl IntoElement, second: Option<AnyElement>) -> Div {
+///
+/// With `wide` the first is that many points wide instead, and gives some of
+/// it to the second when the words there need more.
+pub(super) fn thirds(
+    first: impl IntoElement,
+    second: Option<AnyElement>,
+    wide: Option<f32>,
+) -> Div {
     div()
         .flex()
         .items_center()
         .w_full()
         .child(
             div()
-                .flex_none()
                 .flex()
-                .w(gpui::relative(2. / 3.))
+                .map(|mut this| match wide {
+                    None => this.flex_none().w(relative(2. / 3.)),
+                    Some(wide) => {
+                        this.style().flex_shrink = Some(GIVES_WAY);
+                        this.w(u(wide + dimension::SPACE_16))
+                            .min_w(relative(LEAST_SHARE))
+                    }
+                })
                 // Two thirds less 16. The padding keeps the 16 free, since a
                 // share and points do not add up in one width.
                 .pr(u(dimension::SPACE_16))
@@ -130,7 +149,10 @@ pub(super) fn thirds(first: impl IntoElement, second: Option<AnyElement>) -> Div
         .children(second.map(|second| {
             div()
                 .flex()
-                .flex_1()
+                .map(|this| match wide {
+                    None => this.flex_1(),
+                    Some(_) => this.flex_auto(),
+                })
                 .min_w(px(0.))
                 .ml(u(-dimension::SPACE_8))
                 .items_center()

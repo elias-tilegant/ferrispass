@@ -7,13 +7,15 @@
 //! is not grayed out, and a press still explains itself.
 //!
 //! The line has its room whether it says something or not, so that nothing
-//! moves when it does. Only a narrow entry, where the second verb stands
-//! under the capsule, gives the room up.
+//! moves when it does. In a narrow entry the second verb stands under the
+//! capsule, and the room is the one for both. The question before a
+//! production system fits into it at every width: its first word stands
+//! where labels do.
 
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, accesskit::Live, canvas, div, prelude::FluentBuilder as _, px,
 };
@@ -24,12 +26,25 @@ use super::super::keycap::{Keycap, keys_text, parse_keys};
 use super::EntryShape;
 use super::axis::{Hairline, line, thirds};
 use super::control::{Press, QuietVerb, outside_ring};
-use super::name::CutValue;
+use super::name::{CutValue, wrapped};
 use super::nodes::{announced, spoken};
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
 use crate::ui::ds::{ActiveTokens as _, Mode};
+
+/// The room for one line under the capsule, in points, and between the two.
+const LINE: f32 = 16.;
+const LINE_TOP: f32 = dimension::SPACE_8;
+
+/// The room under a narrow capsule: two lines, or a line and a verb.
+const NARROW_ROOM: f32 = 40.;
+const NARROW_TOP: f32 = dimension::SPACE_6;
+
+/// How wide the button is in a tight entry, in points. The yes to a production
+/// system, "Ja, in NHP 100 anmelden", is longer than the label it takes the
+/// place of, and it is not cut. "Abbrechen" still fits beside it.
+const TIGHT_WIDTH: f32 = 250.;
 
 /// The line under the main action.
 #[derive(IntoElement)]
@@ -37,7 +52,18 @@ pub struct StateLine {
     id: ElementId,
     kind: StateKind,
     words: SharedString,
+    /// What VoiceOver reads, where that is more than the line shows.
+    says: Option<SharedString>,
+    question: Option<Question>,
+    /// The sentence of a question alone: no sign, and as wide as its words.
+    bare: bool,
     seen: Option<Seen>,
+}
+
+/// What a question has around its sentence.
+struct Question {
+    word: SharedString,
+    about: SharedString,
 }
 
 /// Hears with every frame whether the line can be read in it.
@@ -72,13 +98,41 @@ impl StateLine {
         Self::of(id, StateKind::Asks, words)
     }
 
+    /// The question before a production system. `word` is what the sentence
+    /// begins with, "Production:", and stands where labels do; `about` is the
+    /// system and the user. A line that is too short cuts `about` at its end.
+    /// VoiceOver reads `says` instead of the three.
+    pub fn confirms(
+        id: impl Into<ElementId>,
+        word: impl Into<SharedString>,
+        asks: impl Into<SharedString>,
+        about: impl Into<SharedString>,
+        says: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            says: Some(says.into()),
+            question: Some(Question {
+                word: word.into(),
+                about: about.into(),
+            }),
+            ..Self::of(id, StateKind::Asks, asks)
+        }
+    }
+
     fn of(id: impl Into<ElementId>, kind: StateKind, words: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
             kind,
             words: words.into(),
+            says: None,
+            question: None,
+            bare: false,
             seen: None,
         }
+    }
+
+    fn says(&self) -> SharedString {
+        self.says.clone().unwrap_or_else(|| self.words.clone())
     }
 
     /// Runs `seen` with every frame that has the line in it, and says whether
@@ -90,45 +144,123 @@ impl StateLine {
     }
 }
 
+/// The sign for attention before a line.
+fn sign(cx: &App) -> impl IntoElement + use<> {
+    let color = cx.ds().colors.status_attention_text.hsla;
+    glyph(FpIcon::StatusAttention, IconSize::Standard16)
+        .flex_none()
+        .text_color(color)
+}
+
+/// Tells `seen` with every frame whether what it lies over is on the screen
+/// as a whole.
+fn watch(seen: Seen) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |line, (), window, cx| {
+            let shown = window.content_mask().bounds;
+            let whole = line.top() >= shown.top() && line.bottom() <= shown.bottom();
+            seen(whole, window, cx);
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 impl RenderOnce for StateLine {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
+        let says = self.says();
+        let signed = self.kind != StateKind::Told && !self.bare;
+        let bare = self.bare;
         let line = div()
             .id(self.id)
             .debug_selector(|| "fp-state-line".into())
             .relative()
             .flex()
-            .w_full()
-            .min_h(u(16.))
+            .map(|this| {
+                if bare {
+                    this.flex_none()
+                } else {
+                    this.w_full()
+                }
+            })
+            .min_h(u(LINE))
             .gap(u(dimension::SPACE_8))
             .text_style(TextStyle::Callout)
             .font_features(tabular_figures())
             .text_color(colors.text_secondary.hsla)
-            .when(self.kind != StateKind::Told, |this| {
-                let sign = glyph(FpIcon::StatusAttention, IconSize::Standard16);
-                this.child(sign.text_color(colors.status_attention_text.hsla))
-            })
-            .child(div().flex_1().min_w(px(0.)).child(self.words.clone()))
-            .children(self.seen.map(|seen| {
-                canvas(
-                    |_, _, _| {},
-                    move |line, (), window, cx| {
-                        let shown = window.content_mask().bounds;
-                        let whole = line.top() >= shown.top() && line.bottom() <= shown.bottom();
-                        seen(whole, window, cx);
-                    },
-                )
-                .absolute()
-                .inset_0()
-            }));
+            .when(signed, |this| this.child(sign(cx)))
+            .child(
+                div()
+                    .when(!bare, |this| this.flex_1().min_w(px(0.)))
+                    .child(self.words),
+            )
+            .children(self.seen.map(watch));
         match self.kind {
-            StateKind::Told => announced(line, self.words, Live::Polite).into_any_element(),
-            StateKind::Asks => announced(line, self.words, Live::Assertive).into_any_element(),
-            StateKind::Needs => {
-                spoken(line.role(Role::Status).aria_label(self.words)).into_any_element()
-            }
+            StateKind::Told => announced(line, says, Live::Polite).into_any_element(),
+            StateKind::Asks => announced(line, says, Live::Assertive).into_any_element(),
+            StateKind::Needs => spoken(line.role(Role::Status).aria_label(says)).into_any_element(),
         }
     }
+}
+
+/// The question before a production system under a capsule of `shape`: one
+/// line, or two in a narrow entry, where the way out stands at the end of the
+/// second.
+fn question(
+    shape: EntryShape,
+    mut asks: StateLine,
+    Question { word, about }: Question,
+    no: Option<QuietVerb>,
+    cx: &App,
+) -> Div {
+    let colors = cx.ds().colors;
+    let seen = asks.seen.take();
+    // Its sign stands with the first word.
+    asks.bare = true;
+    let word = wrapped(word)
+        .debug_selector(|| "fp-question-word".into())
+        .flex_none()
+        .text_color(colors.status_attention_text.hsla);
+    let about = div()
+        .debug_selector(|| "fp-question-about".into())
+        .flex()
+        .flex_1()
+        .min_w(px(0.))
+        .text_color(colors.text_primary.hsla)
+        .child(CutValue::at_end(about));
+    let row = || div().flex().w_full().items_center().h(u(LINE));
+    let marked = |row: Div| row.gap(u(dimension::SPACE_4)).child(sign(cx)).child(word);
+    let (label, first) = if shape.stacked() {
+        (None, marked(row()).child(asks))
+    } else {
+        let label = marked(div().flex().flex_none().items_center().h(u(LINE)));
+        (Some(label), row().child(asks))
+    };
+    let value = if shape.narrow() {
+        div()
+            .flex()
+            .flex_col()
+            .gap(u(NARROW_ROOM - NARROW_TOP - 2. * LINE))
+            .child(first)
+            .child(
+                row()
+                    .gap(u(dimension::SPACE_8))
+                    .child(about)
+                    .children(no.map(|no| {
+                        // Its box is higher than the line, and its word ends
+                        // where the column does.
+                        div().flex_none().mr(u(-dimension::SPACE_8)).child(no)
+                    })),
+            )
+    } else {
+        first.gap(u(dimension::SPACE_12)).child(about)
+    };
+    line(shape, label, 0., value, Hairline::None, cx)
+        .relative()
+        .text_style(TextStyle::Callout)
+        .children(seen.map(watch))
 }
 
 /// The main action with everything that belongs to it.
@@ -140,7 +272,7 @@ pub struct MainAction {
     calm: bool,
     alone: bool,
     second: Option<QuietVerb>,
-    state: Option<AnyElement>,
+    state: Option<StateLine>,
 }
 
 impl MainAction {
@@ -190,8 +322,8 @@ impl MainAction {
 
     /// The line under the action. VoiceOver reads it with the action too.
     pub fn state(mut self, line: StateLine) -> Self {
-        self.press.description = Some(line.words.clone());
-        self.state = Some(line.into_any_element());
+        self.press.description = Some(line.says());
+        self.state = Some(line);
         self
     }
 
@@ -289,33 +421,57 @@ impl RenderOnce for MainAction {
         if self.alone {
             return div().w_full().child(capsule);
         }
-        let value = if narrow {
+        let shape = self.shape;
+        let mut state = self.state;
+        let asked = state.as_mut().and_then(|state| state.question.take());
+        let hangs = |value: Div| line(shape, None, 0., value, Hairline::None, cx);
+        let room = |points: f32| {
             div()
-                .flex()
-                .flex_col()
-                .child(capsule)
-                .children(second.map(|second| {
+                .debug_selector(|| "fp-action-room".into())
+                .min_h(u(points))
+        };
+        if !narrow {
+            let under = match (state, asked) {
+                (Some(asks), Some(asked)) => question(shape, asks, asked, None, cx),
+                (state, _) => hangs(div().children(state)),
+            };
+            let second = second.map(IntoElement::into_any_element);
+            let row = thirds(capsule, second, shape.tight().then_some(TIGHT_WIDTH));
+            return div()
+                .child(hangs(row))
+                .child(room(LINE_TOP + LINE).pt(u(LINE_TOP)).child(under));
+        }
+        let under = match (state, asked) {
+            (Some(asks), Some(asked)) => {
+                let asks = question(shape, asks, asked, second, cx);
+                div().pt(u(NARROW_TOP)).child(asks)
+            }
+            (state, _) => {
+                // What became of the action comes up later, and the verb
+                // stays where it is. Anything else is read before the verb.
+                let last = state
+                    .as_ref()
+                    .is_some_and(|state| state.kind == StateKind::Told);
+                let verb = second.map(|second| {
                     div()
                         .flex()
                         .mt(u(dimension::SPACE_4))
                         .ml(u(-dimension::SPACE_8))
                         .child(second)
-                }))
-                .children(
-                    self.state
-                        .map(|state| div().py(u(dimension::SPACE_6)).child(state)),
-                )
-        } else {
-            div()
-                .child(thirds(capsule, second.map(IntoElement::into_any_element)))
-                .child(
+                });
+                let state = state.map(|state| div().pt(u(NARROW_TOP)).child(state));
+                let parts = if last { [verb, state] } else { [state, verb] };
+                hangs(
                     div()
-                        .min_h(u(16.))
-                        .mt(u(dimension::SPACE_8))
-                        .children(self.state),
+                        .flex()
+                        .flex_col()
+                        .children(parts.into_iter().flatten()),
                 )
+            }
         };
-        div().child(line(self.shape, None, 0., value, Hairline::None, cx))
+        div()
+            .child(hangs(div().child(capsule)))
+            .child(room(NARROW_ROOM).child(under))
     }
 }
 
@@ -397,27 +553,145 @@ mod tests {
         }
     }
 
-    /// The line under the button has its room at rest too, so that nothing
-    /// moves when it appears.
+    /// The letters of a test are wider than those of a window, so the
+    /// sentences here are shorter than the ones they stand for.
+    fn confirms() -> StateLine {
+        StateLine::confirms(
+            "asks",
+            "Produktion:",
+            "noch einmal \u{23ce} drücken",
+            "NHP 100 als maria.magdalena.weissenberger@nordhafen.example",
+            "Du meldest dich in einem Produktivsystem an.",
+        )
+    }
+
+    /// `action` in an entry `width` points wide.
+    fn drawn(
+        cx: &mut TestAppContext,
+        width: f32,
+        action: fn(EntryShape) -> MainAction,
+    ) -> &mut gpui::VisualTestContext {
+        probe::window(cx, move |_, _| {
+            let shape = EntryShape::for_width(px(width), px(13.));
+            div()
+                .flex()
+                .flex_col()
+                .w(u(width - 2. * shape.margin()))
+                .child(div().debug_selector(|| "whole".into()).child(action(shape)))
+                .into_any_element()
+        })
+    }
+
+    /// The question before production, and what became of the action, have
+    /// their room at rest too: nothing moves when they appear, at any width.
     #[gpui::test]
-    fn the_state_line_moves_nothing(cx: &mut TestAppContext) {
-        let mut heights = [false, true].map(|told| {
-            let cx = probe::window(cx, move |_, _| {
-                let action = action(false);
-                let action = if told {
-                    action.state(StateLine::told("told", "Handed over."))
-                } else {
-                    action
-                };
-                div()
-                    .w(px(580.))
-                    .child(div().debug_selector(|| "whole".into()).child(action))
-                    .into_any_element()
+    fn what_stands_under_the_button_moves_nothing(cx: &mut TestAppContext) {
+        const HANDED_OVER: &str = "An SAP GUI übergeben, 10:44. Startdatei in 30 s gelöscht.";
+        fn sign_in(shape: EntryShape) -> MainAction {
+            MainAction::new("act", shape, "In NHP 100 anmelden")
+        }
+        let states: [fn(EntryShape) -> MainAction; 3] = [
+            sign_in,
+            |shape| sign_in(shape).state(StateLine::told("told", HANDED_OVER)),
+            |shape| {
+                sign_in(shape)
+                    .state(confirms())
+                    .second(QuietVerb::new("no", "Abbrechen"))
+            },
+        ];
+        for width in [312., 340., 360., 520., 521., 600., 628., 700.] {
+            let [rest, told, asks] = states.map(|state| {
+                let cx = drawn(cx, width, state);
+                cx.debug_bounds("whole").expect("the action").size.height
             });
-            cx.debug_bounds("whole").expect("the action").size.height
+            assert_eq!(rest, asks, "{width}");
+            // Just above the border one line is a little short for this one.
+            if width <= 520. || width >= 600. {
+                assert_eq!(rest, told, "{width}");
+            }
+        }
+    }
+
+    /// Just above the border to the narrow entry two thirds are not enough for
+    /// the yes. The button is wider there, at rest too, and gives some of its
+    /// width to a verb with long words.
+    #[gpui::test]
+    fn the_button_has_room_for_the_yes(cx: &mut TestAppContext) {
+        let width = 521.;
+        let mut of = |action: fn(EntryShape) -> MainAction| {
+            let cx = drawn(cx, width, action);
+            let whole = cx.debug_bounds("whole").expect("the action");
+            let button = cx.debug_bounds("fp-main-action").expect("the button");
+            (button.size.width, whole.right() - button.left())
+        };
+        fn sign_in(shape: EntryShape) -> MainAction {
+            MainAction::new("act", shape, "Anmelden")
+        }
+        let (rest, room) = of(sign_in);
+        let (asks, _) = of(|shape| sign_in(shape).second(QuietVerb::new("no", "Nein")));
+        let (crowded, _) = of(|shape| {
+            sign_in(shape).second(QuietVerb::new("no", "Im Browser öffnen und dort eintippen"))
         });
-        heights.sort_by(|a, b| a.partial_cmp(b).expect("a height"));
-        assert_eq!(heights[0], heights[1]);
+        // A test draws text of 16 pixels, and a point is a thirteenth of it.
+        let points = |points: f32| px(points * 16. / 13.);
+        let share = room * (2. / 3.) - points(dimension::SPACE_16);
+        assert!(share + points(20.) < rest, "{share:?} {rest:?}");
+        assert_eq!(rest, asks);
+        assert!((rest - points(TIGHT_WIDTH)).abs() < px(1.), "{rest:?}");
+        assert!(crowded < share, "{crowded:?} {share:?}");
+        assert!(crowded > room / 2., "{crowded:?} {room:?}");
+    }
+
+    /// The first word of the question stands where labels do, its sentence
+    /// is there as a whole, and a long user name ends before the way out.
+    #[gpui::test]
+    fn the_question_has_its_room(cx: &mut TestAppContext) {
+        for width in [312., 340., 360., 520., 521., 600., 628., 700.] {
+            let cx = drawn(cx, width, |shape| {
+                MainAction::new("act", shape, "Ja, in NHP 100 anmelden")
+                    .state(confirms())
+                    .second(QuietVerb::new("no", "Abbrechen"))
+            });
+            let of = |cx: &mut gpui::VisualTestContext, name: &'static str| {
+                cx.debug_bounds(name).unwrap_or_else(|| panic!("{name}"))
+            };
+            let whole = of(cx, "whole");
+            let button = of(cx, "fp-main-action");
+            let word = of(cx, "fp-question-word");
+            let line = of(cx, "fp-state-line");
+            let about = of(cx, "fp-question-about");
+            let no = of(cx, "fp-quiet-verb");
+            assert!(word.left() >= whole.left(), "{width}: {word:?}");
+            assert!(word.right() < line.left(), "{width}: {word:?} {line:?}");
+            assert!(word.top() >= button.bottom(), "{width}: {word:?}");
+            assert!(line.size.height < px(LINE * 1.5), "{width}: {line:?}");
+            assert!(about.right() <= whole.right(), "{width}: {about:?}");
+            if EntryShape::for_width(px(width), px(13.)).narrow() {
+                assert!(about.top() >= line.bottom(), "{width}");
+                assert!(about.right() <= no.left(), "{width}: {about:?} {no:?}");
+                assert!(no.top() >= button.bottom(), "{width}");
+            } else {
+                assert!(about.left() >= line.right(), "{width}: {about:?}");
+                assert!(about.size.width > px(60.), "{width}: {about:?}");
+            }
+        }
+    }
+
+    /// VoiceOver hears the question in one piece, with whose system it is.
+    #[gpui::test]
+    fn the_question_is_read_out_whole(cx: &mut TestAppContext) {
+        let said = heard::of(cx, |_, _| {
+            action(false).state(confirms()).into_any_element()
+        });
+        let whole = "Du meldest dich in einem Produktivsystem an.";
+        assert_eq!(heard::read_out(&said), [(whole, Live::Assertive)]);
+        assert!(
+            !heard::names(&said)
+                .iter()
+                .any(|name| name.contains("noch einmal"))
+        );
+        let button = said.iter().find(|node| node.role == Role::Button);
+        assert_eq!(button.expect("the button").description, whole);
     }
 
     /// A label that is longer than the button is cut, and a tooltip has all of

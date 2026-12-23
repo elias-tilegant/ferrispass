@@ -30,7 +30,7 @@ use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{
     DetailVm, EntryKey, FieldId, FieldValue, FieldVm, LineVm, ListKind, MainAction as EntryAction,
-    Notice, Page, SystemRole,
+    Notice, Page, ProductionQuestion, SystemRole,
 };
 use crate::{tp, tr};
 
@@ -279,22 +279,35 @@ impl On<'_> {
             Some((key, told)) if *key == page.key => Some(told),
             _ => None,
         };
-        let asks_for = |question: SharedString| {
+        let hears = |question: StateLine| {
             let main = self.this.clone();
-            StateLine::asks("main-asks", question).on_seen(move |seen, _, cx| {
+            question.on_seen(move |seen, _, cx| {
                 let now = cx.background_executor().now();
                 let _ = main.update(cx, |main, _| main.question_is_seen(seen, now));
             })
         };
         let state = if asks {
             let question = tr!("msg.delete_permanently", entry = page.title);
-            Some(asks_for(if page.in_trash {
+            let question = if page.in_trash {
                 question
             } else {
                 format!("{} {question}", tr!("main.action.trash_is_off")).into()
-            }))
+            };
+            Some(hears(StateLine::asks("main-asks", question)))
         } else if let Some(question) = &page.question {
-            Some(asks_for(question.clone()))
+            let ProductionQuestion {
+                word,
+                asks,
+                about,
+                says,
+            } = question.clone();
+            Some(hears(StateLine::confirms(
+                "main-asks",
+                word,
+                asks,
+                about,
+                says,
+            )))
         } else {
             match told {
                 Some(Told::HandedOver(words)) => Some(StateLine::told("main-told", words.clone())),

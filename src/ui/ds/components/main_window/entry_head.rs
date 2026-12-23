@@ -517,7 +517,7 @@ impl RenderOnce for FirstStep {
                 .items_center()
                 .child(div().flex().flex_1().min_w(px(0.)).children(then))
                 .children(tool);
-            thirds(way, Some(then.into_any_element()))
+            thirds(way, Some(then.into_any_element()), None)
         };
         line(
             shape,

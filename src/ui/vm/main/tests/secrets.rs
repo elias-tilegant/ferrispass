@@ -386,8 +386,19 @@ impl Texts {
         for text in [title, vault] {
             self.say(text);
         }
-        for text in [what, folder, question, notes, changed, earlier_versions] {
+        for text in [what, folder, notes, changed, earlier_versions] {
             self.may_say(text);
+        }
+        if let Some(ProductionQuestion {
+            word,
+            asks,
+            about,
+            says,
+        }) = question
+        {
+            for text in [word, asks, about, says] {
+                self.say(text);
+            }
         }
         if let Some(notice) = notice {
             self.say(notice.text());

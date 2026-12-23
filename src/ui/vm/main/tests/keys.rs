@@ -469,8 +469,15 @@ fn the_first_sign_in_to_a_production_system_is_asked_about() {
         assert!(window.refresh().page);
         let page = window.entry();
         assert_eq!(
-            page.question.as_deref(),
-            Some("Du meldest dich in einem Produktivsystem an: Nordhafen AG, NHP, Mandant 100.")
+            page.question,
+            Some(ProductionQuestion {
+                word: "Produktion:".into(),
+                asks: "noch einmal \u{23ce} zum Anmelden".into(),
+                about: "NHP 100 als N.WEISS".into(),
+                says: "Du meldest dich in einem Produktivsystem an: Nordhafen AG, NHP, \
+                       Mandant 100."
+                    .into(),
+            })
         );
         let action = page.action.as_ref().expect("an action");
         assert_eq!(action.label, "Ja, in NHP 100 anmelden");
@@ -869,6 +876,24 @@ fn a_copy_is_said_in_one_place_only() {
     assert_eq!(window.vm.copy_shown(&key), CopyShown::AtTheField);
     window.pick("Nordhafen AG/NHP 100");
     assert_eq!(window.vm.copy_shown(&key), CopyShown::InTheListHead);
+}
+
+/// The page asks in the words of quick access. The word it begins with stands
+/// apart, so both languages need one.
+#[test]
+fn the_question_is_the_one_of_quick_access() {
+    let ask = || {
+        let (window, ..) = asked();
+        let question = window.entry().question.clone().expect("a question");
+        let ProductionQuestion { word, asks, .. } = question;
+        assert!(word.ends_with(':'), "{word:?}");
+        assert_eq!(
+            format!("{word} {asks}"),
+            crate::tr!("quick.question.sign_in", keys = "\u{23ce}").as_ref()
+        );
+    };
+    in_german(ask);
+    shown_in::with(Language::English, ask);
 }
 
 // ------------------------------- what the question belongs to --

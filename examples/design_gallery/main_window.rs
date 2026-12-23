@@ -1631,7 +1631,16 @@ fn head_parts(shape: EntryShape, samples: &Samples, cx: &App) -> Vec<Div> {
                     .keys("escape")
                     .on_click(|_, _, _| {}),
             )
-            .state(StateLine::asks("a3-line", question))
+            .state(StateLine::confirms(
+                "a3-line",
+                say("Produktion:", "Production:"),
+                say(
+                    "noch einmal \u{23ce} zum Anmelden",
+                    "press \u{23ce} again to sign in",
+                ),
+                say("NHP 100 als N.WEISS", "NHP 100 as N.WEISS"),
+                question,
+            ))
             .on_click(|_, _, _| {}),
         ),
         part(

@@ -54,7 +54,8 @@ pub enum EntryStep {
     /// Everything has its place. Above 644 the column stands in the middle.
     #[default]
     Full,
-    /// Up to 600: in a copied line the dots give way to the words.
+    /// Up to 600: in a copied line the dots give way to the words, and the
+    /// button and the verb beside it share their row by what they say.
     NoCopiedDots,
     /// Up to 520: labels, gaps, title and tile are smaller, the second action
     /// stands below the button, and short words take the place of long ones.
@@ -129,6 +130,11 @@ impl EntryShape {
     /// Whether a copied line still shows its dots beside the words.
     pub fn copied_dots(self) -> bool {
         self.step < EntryStep::NoCopiedDots
+    }
+
+    /// Two thirds of the column are little for the label of a button.
+    pub(super) fn tight(self) -> bool {
+        self.step == EntryStep::NoCopiedDots
     }
 
     /// The side margin of the column, in pixels.
