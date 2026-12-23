@@ -58,7 +58,8 @@ const SENTENCE_SEPARATOR: &str = ". ";
 pub enum BarNotice {
     /// Return waits, for a production system to be picked: ochre.
     Waits(SharedString),
-    /// A decision is open: blue, and ochre once it is a day old.
+    /// A decision is open: blue, and ochre once it is a day old. The text
+    /// has to say how long it waits, since the glyph is the same.
     Decision { text: SharedString, stale: bool },
     /// The last action failed: carmine, and an alert.
     Failed(SharedString),

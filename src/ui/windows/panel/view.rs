@@ -174,7 +174,12 @@ impl PanelView {
         let keyed_vm = vm.clone();
         let clock = cx.new(CopyClock::new);
         let subscriptions = vec![
-            cx.observe(&clock, |_, _, cx| cx.notify()),
+            // The locked panel shows nothing of a copy.
+            cx.observe(&clock, |view, _, cx| {
+                if !view.is_locked(cx) {
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&search, window, Self::on_search_event),
             cx.observe_in(&vm, window, |view, _, window, cx| {
                 view.keep_focus(window, cx);

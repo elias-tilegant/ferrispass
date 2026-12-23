@@ -1119,6 +1119,8 @@ impl PanelVm {
         self.in_view.clear();
         self.explicit = false;
         self.waiting_code = None;
+        // The timer that ends the flash went with the panel's view.
+        self.flashing = None;
         self.hint = None;
         self.remembered_at = Some(now);
         self.footer_note = None;
@@ -1459,10 +1461,12 @@ mod tests {
         let mut vm = PanelVm {
             query: "nh".to_string(),
             explicit: true,
+            flashing: Some("1".to_string()),
             ..PanelVm::default()
         };
         vm.remember(start);
         assert!(!vm.is_explicit(), "a pick ends with the panel");
+        assert_eq!(vm.flashing, None, "and so does the flash of a copy");
         // Two minutes, written out: the rule, not whatever the constant says.
         vm.forget_if_stale(start + Duration::from_secs(119));
         assert_eq!(vm.query(), "nh");
