@@ -13,6 +13,7 @@
 //! how to switch the mode, the text size and the language.
 
 mod gallery;
+mod main_window;
 mod pages;
 #[cfg(test)]
 mod tests;

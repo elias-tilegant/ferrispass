@@ -27,7 +27,8 @@ use super::tokens::TEXT_SIZE_STANDARD;
 pub const UI_FAMILY: &str = ".SystemUIFont";
 
 /// The font for secrets, generated passwords, one-time codes, large type for
-/// typing a secret by hand, and the system id on a type tile. The app bundles its Regular and Medium.
+/// typing a secret by hand, the system id on a type tile, and hosts, clients
+/// and numbers. The app bundles its Regular and Medium.
 pub const MONO_FAMILY: &str = "Atkinson Hyperlegible Mono";
 
 /// What [`MONO_FAMILY`] text is set in when the bundled font did not load.
@@ -96,6 +97,12 @@ pub enum TextStyle {
     Secret,
     /// A generated password.
     Generator,
+    /// A host, a client or a number, beside text in [`TextStyle::Body`].
+    Identifier,
+    /// The system id on the large tile of an entry.
+    MonogramLg,
+    /// The same on the smaller tile of a narrow entry.
+    MonogramMd,
     /// The system id on a type tile, such as "NHP".
     Monogram,
     /// A one-time code.
@@ -106,7 +113,7 @@ pub enum TextStyle {
 
 impl TextStyle {
     /// Every style, from the largest UI style down, then the mono ones.
-    pub const ALL: [TextStyle; 15] = [
+    pub const ALL: [TextStyle; 18] = [
         Self::Display,
         Self::Title1,
         Self::Search,
@@ -119,6 +126,9 @@ impl TextStyle {
         Self::Caption,
         Self::Secret,
         Self::Generator,
+        Self::Identifier,
+        Self::MonogramLg,
+        Self::MonogramMd,
         Self::Monogram,
         Self::Code,
         Self::Typing,
@@ -140,6 +150,9 @@ impl TextStyle {
             Self::Caption => (11.0, 14.0, MEDIUM, Ui),
             Self::Secret => (15.0, 20.0, REGULAR, Mono),
             Self::Generator => (20.0, 26.0, REGULAR, Mono),
+            Self::Identifier => (13.0, 18.0, REGULAR, Mono),
+            Self::MonogramLg => (19.0, 24.0, MONO_MEDIUM, Mono),
+            Self::MonogramMd => (17.0, 22.0, MONO_MEDIUM, Mono),
             Self::Monogram => (11.0, 14.0, MONO_MEDIUM, Mono),
             Self::Code => (22.0, 28.0, MONO_MEDIUM, Mono),
             Self::Typing => (48.0, 56.0, REGULAR, Mono),
@@ -269,6 +282,9 @@ mod tests {
             TextStyle::Caption => "caption",
             TextStyle::Secret => "secret",
             TextStyle::Generator => "generator",
+            TextStyle::Identifier => "identifier",
+            TextStyle::MonogramLg => "monogram.lg",
+            TextStyle::MonogramMd => "monogram.md",
             TextStyle::Monogram => "monogram",
             TextStyle::Code => "code",
             TextStyle::Typing => "typing",

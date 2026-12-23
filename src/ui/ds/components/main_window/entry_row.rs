@@ -1,0 +1,537 @@
+//! A row of the list in the main window: the tile, two lines, and on the
+//! right at most two words.
+//!
+//! The name and the user stand beside the tile. On the right the first line
+//! has the role of an SAP system, and the second at most one word about the
+//! entry: new, changed, expires, expired, or the vault when it is not the one
+//! most of the list is in. Only production and what expires have a color.
+//!
+//! The row shows four things apart: the pointer over it, that it is selected,
+//! that the selection belongs to a list without the keyboard, and the ring of
+//! somebody who moves with the arrow keys. The list is one stop for Tab and
+//! holds the focus; the row only claims to be the one it stands on.
+//!
+//! This is not [`Row`](super::super::Row), which belongs to the quick panel:
+//! there a row has key hints and chips, here it has words.
+//!
+//! For VoiceOver the row is one option with one name, from [`RowName`], in
+//! which nothing is cut.
+
+use std::ops::Range;
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, HighlightStyle, InteractiveElement as _,
+    IntoElement, ParentElement as _, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
+    prelude::FluentBuilder as _, px,
+};
+
+use super::super::button::{ClickHandler, voiceover_press};
+use super::super::{AccessibilityId, RowParts};
+use super::control::inside_ring;
+use super::mark::VaultMark;
+use super::name::FadingName;
+use super::nodes::spoken;
+use super::tile::EntryTile;
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
+use crate::ui::ds::tokens::dimension;
+use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, u};
+
+/// The height of a row of two lines and of a compact one, in points.
+pub const ENTRY_ROW: (f32, f32) = (44., 28.);
+
+/// Between two rows of two lines, in points. Compact rows touch.
+pub const ENTRY_ROW_GAP: f32 = 2.;
+
+/// The one word a row may say about its entry, at the end of the second line.
+#[derive(Clone)]
+pub enum RowWord {
+    /// What came in from somebody else: "new", "changed".
+    News(SharedString),
+    /// What needs attention soon, with a clock: "expires", "expired".
+    Due(SharedString),
+    /// The vault of an entry that is not in the one most of the list is in.
+    Vault(VaultMark, SharedString),
+}
+
+impl RowWord {
+    fn text(&self) -> &SharedString {
+        match self {
+            Self::News(word) | Self::Due(word) | Self::Vault(_, word) => word,
+        }
+    }
+}
+
+/// The name VoiceOver reads for a row: kind, name, role, customer, client,
+/// user, vault, and then what the row says about the entry.
+pub struct RowName {
+    parts: RowParts,
+    state: Option<SharedString>,
+}
+
+impl RowName {
+    pub fn new(parts: RowParts) -> Self {
+        Self { parts, state: None }
+    }
+
+    /// The word of [`RowWord::News`] or [`RowWord::Due`]. The vault is one of
+    /// the parts already.
+    pub fn state(mut self, word: impl Into<SharedString>) -> Self {
+        self.state = Some(word.into());
+        self
+    }
+
+    fn text(&self) -> SharedString {
+        let name = self.parts.accessible_name();
+        match &self.state {
+            Some(state) => format!("{name}, {state}").into(),
+            None => name,
+        }
+    }
+}
+
+/// One entry of the list.
+#[derive(IntoElement)]
+pub struct EntryRow {
+    id: ElementId,
+    tile: EntryTile,
+    name: SharedString,
+    spoken_name: SharedString,
+    second: Option<SharedString>,
+    marked: Vec<Range<usize>>,
+    role: Option<(SharedString, bool)>,
+    word: Option<RowWord>,
+    selected: bool,
+    list_focused: bool,
+    list: Option<FocusHandle>,
+    ringed: bool,
+    held: bool,
+    compact: bool,
+    place: Option<(usize, usize)>,
+    on_click: Option<ClickHandler>,
+    accessibility_id: Option<AccessibilityId>,
+}
+
+impl EntryRow {
+    pub fn new(
+        id: impl Into<ElementId>,
+        tile: EntryTile,
+        name: impl Into<SharedString>,
+        spoken_name: RowName,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            tile,
+            name: name.into(),
+            spoken_name: spoken_name.text(),
+            second: None,
+            marked: Vec::new(),
+            role: None,
+            word: None,
+            selected: false,
+            list_focused: true,
+            list: None,
+            ringed: false,
+            held: false,
+            compact: false,
+            place: None,
+            on_click: None,
+            accessibility_id: None,
+        }
+    }
+
+    /// The second line: the user, or what a program or a note is. In a
+    /// compact row it stands behind the name.
+    pub fn second(mut self, line: impl Into<SharedString>) -> Self {
+        self.second = Some(line.into());
+        self
+    }
+
+    /// Sets the letters that were searched apart in the second line, as
+    /// ranges of bytes.
+    pub fn marked(mut self, ranges: impl IntoIterator<Item = Range<usize>>) -> Self {
+        self.marked = ranges.into_iter().collect();
+        self
+    }
+
+    /// The role of an SAP system as a word. Production is colored.
+    pub fn role(mut self, word: impl Into<SharedString>, production: bool) -> Self {
+        self.role = Some((word.into(), production));
+        self
+    }
+
+    pub fn word(mut self, word: RowWord) -> Self {
+        self.word = Some(word);
+        self
+    }
+
+    /// Whether the entry shows beside the list.
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    /// Whether the list holds the selection. It does not while somebody
+    /// types in the search or in the editor, and in a window behind another
+    /// one. Then the selected row is neutral.
+    pub fn list_focused(mut self, focused: bool) -> Self {
+        self.list_focused = focused;
+        self
+    }
+
+    /// The stop of the list the row stands in, the one [`EntryList`] is given.
+    /// While it has the focus from the keyboard, the selected row shows the
+    /// ring.
+    ///
+    /// [`EntryList`]: super::EntryList
+    pub fn in_list(mut self, focus: &FocusHandle) -> Self {
+        self.list = Some(focus.clone());
+        self
+    }
+
+    /// Draws the focus ring without the focus, for a picture of it.
+    pub fn ringed(mut self, ringed: bool) -> Self {
+        self.ringed = ringed;
+        self
+    }
+
+    /// Keeps the look a row has under the pointer, such as while its menu is
+    /// open.
+    pub fn held(mut self, held: bool) -> Self {
+        self.held = held;
+        self
+    }
+
+    /// One line of 28, with the glyph alone.
+    pub fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
+    }
+
+    /// Which of how many rows this is, counted from 0. The heads of the
+    /// groups do not count.
+    pub fn place(mut self, at: usize, of: usize) -> Self {
+        self.place = Some((at, of));
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn accessibility_id(mut self, id: AccessibilityId) -> Self {
+        self.accessibility_id = Some(id);
+        self
+    }
+}
+
+impl RenderOnce for EntryRow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        let has_focus = self.selected
+            && self.list.is_some_and(|list| list.is_focused(window))
+            && window.last_input_was_keyboard();
+        let ringed = self.ringed || has_focus;
+        let hover = colors.bg_hover.hsla;
+        let surface = match (self.selected, self.list_focused) {
+            (true, true) => colors.row_selected_bg.hsla,
+            (true, false) => colors.row_selected_unfocused_bg.hsla,
+            (false, _) if self.held => hover,
+            (false, _) => colors.bg_window.hsla,
+        };
+        let group: SharedString = format!("entry {}", self.id).into();
+        let fading = |text: SharedString| {
+            let name = FadingName::new(text, surface);
+            if self.selected {
+                name
+            } else {
+                name.hover(group.clone(), hover)
+            }
+        };
+        let role = self.role.map(|(word, production)| {
+            div()
+                .debug_selector(|| "fp-entry-role".into())
+                .flex_none()
+                .whitespace_nowrap()
+                .text_style(TextStyle::Caption)
+                .line_height(u(16.))
+                .map(|this| {
+                    if production {
+                        this.font_weight(TextStyle::Headline.weight())
+                            .text_color(colors.status_attention_text.hsla)
+                    } else {
+                        this.text_color(colors.text_secondary.hsla)
+                    }
+                })
+                .child(word)
+        });
+        let word = self.word.map(|word| {
+            let text = word.text().clone();
+            let (color, before): (_, Option<AnyElement>) = match word {
+                RowWord::News(_) => (colors.text_primary.hsla, None),
+                RowWord::Due(_) => (
+                    colors.status_attention_text.hsla,
+                    Some(
+                        glyph(FpIcon::Clock, IconSize::Chip12)
+                            .text_color(colors.status_attention_text.hsla)
+                            .into_any_element(),
+                    ),
+                ),
+                RowWord::Vault(mark, _) => {
+                    (colors.text_secondary.hsla, Some(mark.into_any_element()))
+                }
+            };
+            div()
+                .debug_selector(|| "fp-entry-word".into())
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(u(dimension::SPACE_4))
+                .whitespace_nowrap()
+                .text_style(TextStyle::Caption)
+                .line_height(u(16.))
+                .text_color(color)
+                .children(before)
+                .child(text)
+        });
+        let line = || {
+            div()
+                .flex()
+                .items_center()
+                .w_full()
+                .gap(u(dimension::SPACE_8))
+                .line_height(u(16.))
+        };
+        let title = if self.selected {
+            TextStyle::Headline
+        } else {
+            TextStyle::RowTitle
+        };
+        let texts = if self.compact {
+            let first = div()
+                .flex_none()
+                .max_w_full()
+                .flex()
+                .text_style(title)
+                .child(fading(self.name.clone()));
+            let second = self.second.map(|second| {
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .text_style(TextStyle::Body)
+                    .text_color(colors.text_secondary.hsla)
+                    .child(fading(second).fill())
+            });
+            line()
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .items_center()
+                        .gap(u(dimension::SPACE_8))
+                        .child(first)
+                        .children(second),
+                )
+                .children(role)
+        } else {
+            let marked = HighlightStyle {
+                color: Some(colors.text_primary.hsla),
+                font_weight: Some(MEDIUM),
+                ..HighlightStyle::default()
+            };
+            // Without anything to say on the second line the first stands in
+            // the middle.
+            let has_second = self.second.is_some() || word.is_some();
+            let second = fading(self.second.unwrap_or_default())
+                .marked(self.marked, marked)
+                .fill();
+            div()
+                .w_full()
+                .child(
+                    line()
+                        .text_style(title)
+                        .child(fading(self.name.clone()).fill())
+                        .children(role),
+                )
+                .when(has_second, |this| {
+                    this.child(
+                        line()
+                            .pt(u(1.))
+                            .text_style(TextStyle::Callout)
+                            .text_color(colors.text_secondary.hsla)
+                            .child(second)
+                            .children(word),
+                    )
+                })
+        };
+        let tile = self.tile.selected(self.selected);
+        let row = div()
+            .id(self.id)
+            .debug_selector(|| "fp-entry-row".into())
+            .group(group.clone())
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .w_full()
+            .h(u(if self.compact {
+                ENTRY_ROW.1
+            } else {
+                ENTRY_ROW.0
+            }))
+            .gap(u(if self.compact {
+                10.
+            } else {
+                dimension::SPACE_12
+            }))
+            .px(px(dimension::SPACE_8))
+            .rounded(px(dimension::RADIUS_MD))
+            .text_color(colors.text_primary.hsla)
+            .when(self.selected || self.held, |this| this.bg(surface))
+            .when(!self.selected, |this| {
+                this.hover(move |style| style.bg(hover))
+            })
+            .role(Role::ListBoxOption)
+            .aria_label(self.spoken_name)
+            .aria_selected(self.selected)
+            .when_some(self.place, |this, (at, of)| {
+                this.aria_position_in_set(at + 1).aria_size_of_set(of)
+            })
+            .when_some(self.accessibility_id, |this, id| id.apply(this))
+            .when(self.selected && self.list_focused, |this| {
+                this.aria_active_descendant()
+            })
+            .when_some(self.on_click, |this, handler| {
+                this.on_a11y_action(accesskit::Action::Click, voiceover_press(handler.clone()))
+                    .on_click(move |event, window, cx| handler(event, window, cx))
+            })
+            .child(if self.compact { tile.bare() } else { tile })
+            .child(div().flex_1().min_w(px(0.)).child(texts))
+            .when(self.selected, |this| {
+                // Shows with increased contrast only.
+                this.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .rounded(px(dimension::RADIUS_MD))
+                        .border_1()
+                        .border_color(colors.row_selected_border.hsla),
+                )
+            })
+            .children(
+                ringed.then(|| inside_ring(colors.focus_ring.hsla, Some(dimension::RADIUS_MD))),
+            );
+        spoken(row)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use gpui::{Modifiers, TestAppContext};
+
+    use super::super::super::probe;
+    use super::super::nodes::heard;
+    use super::*;
+    use crate::app::kinds::Sid;
+
+    fn parts() -> RowParts {
+        RowParts::new("SAP system", "NHP 100")
+            .role_word("Production system")
+            .customer("Nordhafen AG")
+            .client("SAP client 100")
+            .user("N.WEISS")
+            .vault("Team Beratung")
+    }
+
+    fn row(id: &'static str) -> EntryRow {
+        let sid = Sid::parse("NHP").expect("a system id");
+        EntryRow::new(
+            id,
+            EntryTile::monogram(&sid),
+            "NHP 100",
+            RowName::new(parts()),
+        )
+        .second("N.WEISS")
+        .role("Production", true)
+    }
+
+    /// A row says kind, name, role, customer, client, user, vault and what is
+    /// new, in this order, also when it has no room for all of it. Tile and
+    /// words write no node of their own.
+    #[gpui::test]
+    fn a_row_says_everything_in_one_name(cx: &mut TestAppContext) {
+        let said = heard::of(cx, |_, _| {
+            let named = RowName::new(parts()).state("changed");
+            let sid = Sid::parse("NHP").expect("a system id");
+            div()
+                .w(px(120.))
+                .child(
+                    EntryRow::new("row", EntryTile::monogram(&sid), "NHP 100", named)
+                        .role("Production", true)
+                        .word(RowWord::News("changed".into()))
+                        .selected(true)
+                        .place(2, 10),
+                )
+                .into_any_element()
+        });
+        assert_eq!(said.len(), 1, "{said:?}");
+        let row = &said[0];
+        assert_eq!(row.role, Role::ListBoxOption);
+        assert_eq!(
+            row.name,
+            "SAP system NHP 100, Production system, Nordhafen AG, SAP client 100, N.WEISS, \
+             Team Beratung, changed"
+        );
+        assert_eq!((row.selected, row.place), (Some(true), Some((3, 10))));
+    }
+
+    /// The ring of the arrow keys lies inside the edge of the row, and the
+    /// row is no stop for Tab: the list is.
+    #[gpui::test]
+    fn the_ring_lies_inside_and_the_row_is_no_stop(cx: &mut TestAppContext) {
+        let cx = probe::window(cx, |_, _| {
+            div()
+                .w(px(304.))
+                .child(row("a").selected(true).ringed(true))
+                .into_any_element()
+        });
+        let bounds = cx.debug_bounds("fp-entry-row").expect("the row");
+        let unit = cx.update(|window, _| u(1.).to_pixels(window.rem_size()));
+        assert!((bounds.size.height - unit * ENTRY_ROW.0).abs() < px(1.));
+        assert_eq!(cx.debug_bounds("fp-focus-ring-inside"), Some(bounds));
+        cx.update(|window, cx| window.focus_next(cx));
+        assert!(cx.update(|window, cx| window.focused(cx)).is_none());
+    }
+
+    #[gpui::test]
+    fn a_click_reaches_the_row_it_hits(cx: &mut TestAppContext) {
+        let log: Rc<RefCell<Vec<&str>>> = Rc::default();
+        let noted = log.clone();
+        let cx = probe::window(cx, move |_, _| {
+            let row = |id: &'static str| {
+                let log = noted.clone();
+                row(id).on_click(move |_, _, _| log.borrow_mut().push(id))
+            };
+            div()
+                .w(px(304.))
+                .child(row("a").compact(true))
+                .child(row("b"))
+                .into_any_element()
+        });
+        let last = cx.debug_bounds("fp-entry-row").expect("the last row");
+        cx.simulate_click(last.center(), Modifiers::default());
+        assert_eq!(*log.borrow(), ["b"]);
+    }
+}

@@ -50,6 +50,10 @@ Each page has the component's name and its source file at the top, then the stat
 | action list | A system, a production system that waits, a web login, nothing selected, and one that takes the arrow keys and Return once it was clicked and says what ran. |
 | panel footer | Each of the seven tones (normal, a production system to choose first, a decision, a decision a day old, offline, matches that look the same, an update ready), with three more shortcuts and with none; then the line about what to connect to first, the menu open, and nothing but the menu button. |
 | Ferris | Asleep, awake and breathing; the wake-up in steps of 40 ms; and asleep at a smaller size. |
+| Main window parts | Every part of the main window in each of its states, in the full entry, the narrow one and the one with labels above their values. `p2-07a-window-parts.md` says what each part is for. |
+| Main window, 1180 by 760 and 900 by 600 | The parts put together as the window, with an SAP system open. |
+| Main window, many folders, a private vault, no folders | The same window around other vaults: with more folders than the sidebar has room for, a private person's, and one without any folder. |
+| Main window, the editor | The same window while the entry is edited. |
 | glyphs | Every glyph in `icons::all()` at 12, 16 and 20 points, with its name under it. |
 | status shapes | The four status glyphs side by side at 64 points in the text color, so the shape alone tells them apart, and at 20 points in the color of each status. |
 | Kit glyphs | Each Lucide glyph of the Kit that the app draws again under `assets/icons/`: the app's drawing, which every Kit control shows, next to the Kit's own, at 16 and 32 points. |
@@ -89,6 +93,9 @@ The tests are in `examples/design_gallery/tests.rs`. The `[[example]]` entry in 
 - `every_component_module_has_a_page`: each page says in `Page::modules` which component modules it shows. Every `pub mod` in `src/ui/ds/components/mod.rs` is named there by some page, and no page names a module that is gone. The test reads those lists, not what a page draws. The copper count, a module written inline that only debug builds have, is no component.
 - `the_gallery_builds_no_component_of_its_own`: no code in the gallery names a color token of a component (the aliases, the brand tokens and the component tokens in `ColorSet`), the keycap, or what the components are built on: `gpui_base`, `uniform_list`, `canvas`, and the Kit's input, switch, button and spinner. The semantic tokens are left for frames and captions. Comments and strings do not count.
 - `the_gallery_reads_nothing`: no code in the gallery names `settings::load`, the app's settings or state, KeePass, `fs::`, `File::`, `env::var`, the clipboard or the pasteboard in any spelling, or the macOS accessibility settings (`a11y_prefs`, `Appearance::current`, `apply_choice`).
+- `a_composed_window_has_one_copper_surface`, `a_composed_window_rests` and `every_control_of_a_composed_window_shows_its_ring`: the windows put together from the parts, around each vault, with the entry in the editor and with the question on leaving, at both sizes, have one copper surface, draw nothing in a minute without a change, and show one focus ring at every stop of Tab.
+- `a_countdown_leaves_the_sidebar_and_the_list_alone`: while a copy counts down in the entry, the sidebar and the list are not drawn when each is a cached view.
+- `a_private_vault_says_nothing_about_work`: the samples of a private person name no SAP system, customer, company or team.
 - `the_kit_page_holds_every_glyph_the_app_draws_again`: the Kit glyphs page lists exactly the files directly under `assets/icons/`, and the drawing next to each is the Kit's, not the app's.
 - `the_keys_switch_the_page_the_mode_the_text_size_and_the_language`: Up and Down move through the pages and stop at the first, 1 to 4 pick the mode, + and - the text size, L the language.
 - `the_keys_stay_off_while_a_text_field_has_focus`: each of those keys is bound in the gallery and not inside a text field.

@@ -46,6 +46,8 @@ use gpui_component::Icon;
 use gpui_component::input::InputState;
 use zeroize::Zeroizing;
 
+use crate::main_window::{self, Scene};
+
 /// The gallery's test secret. It looks like a password and is none.
 pub const SECRET: &str = "gallery-9Qz!2026";
 
@@ -90,6 +92,13 @@ pub enum Page {
     ActionList,
     PanelFooter,
     Ferris,
+    MainWindowParts,
+    MainWindow,
+    MainWindowSmall,
+    MainWindowManyFolders,
+    MainWindowPrivate,
+    MainWindowNoFolders,
+    MainWindowEditor,
     Glyphs,
     StatusShapes,
     KitGlyphs,
@@ -116,6 +125,13 @@ impl Page {
         Page::ActionList,
         Page::PanelFooter,
         Page::Ferris,
+        Page::MainWindowParts,
+        Page::MainWindow,
+        Page::MainWindowSmall,
+        Page::MainWindowManyFolders,
+        Page::MainWindowPrivate,
+        Page::MainWindowNoFolders,
+        Page::MainWindowEditor,
         Page::Glyphs,
         Page::StatusShapes,
         Page::KitGlyphs,
@@ -142,6 +158,13 @@ impl Page {
             Page::ActionList => "action list",
             Page::PanelFooter => "panel footer",
             Page::Ferris => "Ferris",
+            Page::MainWindowParts => "Main window parts",
+            Page::MainWindow => "Main window, 1180 by 760",
+            Page::MainWindowSmall => "Main window, 900 by 600",
+            Page::MainWindowManyFolders => "Main window, many folders",
+            Page::MainWindowPrivate => "Main window, a private vault",
+            Page::MainWindowNoFolders => "Main window, no folders",
+            Page::MainWindowEditor => "Main window, the editor",
             Page::Glyphs => "glyphs",
             Page::StatusShapes => "status shapes",
             Page::KitGlyphs => "Kit glyphs",
@@ -169,6 +192,13 @@ impl Page {
             Page::ActionList => &["action_list"],
             Page::PanelFooter => &["panel_footer"],
             Page::Ferris => &["ferris"],
+            Page::MainWindowParts
+            | Page::MainWindow
+            | Page::MainWindowSmall
+            | Page::MainWindowManyFolders
+            | Page::MainWindowPrivate
+            | Page::MainWindowNoFolders
+            | Page::MainWindowEditor => &["main_window"],
             Page::Glyphs | Page::StatusShapes | Page::KitGlyphs => &[],
         }
     }
@@ -210,6 +240,13 @@ impl Page {
             Page::ActionList => "gallery-action-list",
             Page::PanelFooter => "gallery-panel-footer",
             Page::Ferris => "gallery-ferris",
+            Page::MainWindowParts => "gallery-main-window-parts",
+            Page::MainWindow => "gallery-main-window",
+            Page::MainWindowSmall => "gallery-main-window-small",
+            Page::MainWindowManyFolders => "gallery-main-window-many-folders",
+            Page::MainWindowPrivate => "gallery-main-window-private",
+            Page::MainWindowNoFolders => "gallery-main-window-no-folders",
+            Page::MainWindowEditor => "gallery-main-window-editor",
             Page::Glyphs => "gallery-glyphs",
             Page::StatusShapes => "gallery-status-shapes",
             Page::KitGlyphs => "gallery-kit-glyphs",
@@ -243,6 +280,8 @@ pub struct Samples {
     actions_focus: FocusHandle,
     last_run: Rc<RefCell<String>>,
     kit_glyphs: Vec<KitGlyph>,
+    /// What the pages of the main window keep.
+    pub window: main_window::Samples,
 }
 
 impl Samples {
@@ -273,6 +312,7 @@ impl Samples {
             actions_focus: cx.focus_handle(),
             last_run: Rc::new(RefCell::new("nothing yet".into())),
             kit_glyphs: kit_glyphs(),
+            window: main_window::Samples::new(window, cx),
         };
         samples.follow_language(window, cx);
         samples
@@ -290,6 +330,7 @@ impl Samples {
             });
         }
         *self.actions.borrow_mut() = actions_for(Some(system(false, true)));
+        self.window.follow_language(window, cx);
     }
 
     /// The inputs of the text field with text and of the masked one that
@@ -298,6 +339,10 @@ impl Samples {
     pub fn text_and_secret(&self) -> [Entity<InputState>; 2] {
         [self.filled.clone(), self.wrong.clone()]
     }
+}
+
+fn whole_window(samples: &Samples, scene: Scene, width: f32, height: f32, cx: &App) -> Div {
+    main_window::window(&samples.window, scene, width, height, cx)
 }
 
 /// `page` with its heading.
@@ -321,6 +366,19 @@ pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
         Page::ActionList => action_lists(samples, cx),
         Page::PanelFooter => panel_footers(),
         Page::Ferris => ferris(),
+        Page::MainWindowParts => main_window::parts(&samples.window, cx),
+        Page::MainWindow => whole_window(samples, Scene::Work, 1180., 760., cx),
+        Page::MainWindowSmall => whole_window(samples, Scene::Work, 900., 600., cx),
+        Page::MainWindowManyFolders => whole_window(samples, Scene::ManyFolders, 900., 600., cx),
+        Page::MainWindowPrivate => whole_window(samples, Scene::Private, 1180., 760., cx),
+        Page::MainWindowNoFolders => whole_window(samples, Scene::NoFolders, 900., 600., cx),
+        Page::MainWindowEditor => main_window::editing(
+            &samples.window,
+            (1180., 760.),
+            true,
+            |shape| main_window::count_bar("bar", shape, None),
+            cx,
+        ),
         Page::Glyphs => glyphs(cx),
         Page::StatusShapes => status_shapes(cx),
         Page::KitGlyphs => kit_glyph_page(samples, cx),
