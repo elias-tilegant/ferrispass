@@ -139,8 +139,12 @@ What that means, precisely:
   FFI around the most sensitive secret in the app. That is a change worth
   making on its own, with its own review, and it has not been made yet.
 - Turning the feature off, or choosing "Forget Touch ID" on the unlock screen,
-  removes the item. A vault without Touch ID enabled never has its password in
-  the keychain.
+  removes the item. If macOS does not delete it, FerrisPass says so, and Touch
+  ID stays on. A vault without Touch ID enabled never has its password in the
+  keychain.
+- When the first vault gets Touch ID, the Mac password does not work in its
+  place until you allow that in the settings. A further vault leaves your
+  setting as it is.
 - Changing the master password replaces what the item holds. If macOS refuses
   that, FerrisPass deletes the item, and Touch ID is off.
 - A new master password does not reach the copies that exist already. Backups,

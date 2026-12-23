@@ -33,6 +33,8 @@ use std::sync::{
 use std::time::{Duration, SystemTime};
 use zeroize::Zeroizing;
 
+use crate::app::services::settings::SettingsStore;
+
 mod binding;
 mod browse;
 mod connect;
@@ -48,11 +50,13 @@ mod select;
 mod session;
 mod sync;
 mod sync_all;
+mod touch_id;
 mod updates;
 
 pub(crate) use failed_saves::UnsavedVault;
 pub use master_password::{PasswordChange, PasswordRefused, TouchIdAfterwards};
 pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
+pub use touch_id::TouchIdRefused;
 
 /// Process-wide ids prevent an async callback from ever confusing a newly
 /// opened copy of the same path with the vault session that started the work.

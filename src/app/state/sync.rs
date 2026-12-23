@@ -531,7 +531,7 @@ impl AppState {
     /// `commit_merged_for` refuses the result if the live document was edited
     /// since.
     #[allow(clippy::too_many_arguments)]
-    fn continue_remote_conflict_for(
+    pub(super) fn continue_remote_conflict_for(
         &mut self,
         target: &Path,
         session: SyncSession,

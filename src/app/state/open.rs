@@ -593,12 +593,17 @@ impl AppState {
         // path, drop the old keychain item before installing the new
         // one. Confirm the delete; if it can't be confirmed, abort
         // rather than risk two keychain items for one vault.
+        let first = !self.any_vault_uses_touch_id();
         if let Some(prior) = self.biometric_registry.get(&path).cloned() {
             self.biometric.forget(&prior.id)?;
             self.biometric_registry.remove(&path);
         }
         let id = EnrollmentId::new_random();
-        self.biometric.enroll(&id, password)?;
+        if let Err(error) = self.biometric.enroll(&id, password) {
+            // The prior item is gone, and the list on disk still has it.
+            let _ = crate::biometric::registry::save(&self.biometric_registry);
+            return Err(error);
+        }
 
         // Tentatively install the pointer, then persist. On a persist
         // failure, roll back both the in-memory registry and the
@@ -622,6 +627,9 @@ impl AppState {
         }
 
         self.pending_biometric_enrollment = false;
+        if first {
+            self.first_vault_uses_touch_id(cx);
+        }
         cx.notify();
         Ok(())
     }

@@ -77,13 +77,99 @@ fn the_copy_is_merged_with_the_old_password_and_gets_the_new_one(cx: &mut TestAp
     assert!(!wanted_to_send(&app, cx));
     assert_eq!(entries(&file, OLD), 2);
 
+    let copy = fs::read(&file.path).expect("the file");
     app.change(&file, cx);
     assert!(wanted_to_send(&app, cx), "the change itself goes out");
-    let copy = with_theirs(&with_theirs(&copy, OLD), OLD);
-    merge(&app, &file, copy, cx);
+    merge(&app, &file, with_theirs(&copy, OLD), cx);
     assert!(wanted_to_send(&app, cx));
     assert!(file.opened_with(OLD).is_none());
-    assert!(entries(&file, NEW) > 2, "their entries are in");
+    assert_eq!(entries(&file, NEW), 3, "their entry is in");
+    assert!(app.is_settled(cx));
+}
+
+/// It was worked out before the vault had the new password, so it does not
+/// know that the copy still needs it.
+#[gpui::test]
+fn a_merge_from_before_the_change_is_worked_out_again(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("personal.kdbx", cx);
+    bind(&app, &file, cx);
+    let copy = with_theirs(&fs::read(&file.path).expect("the file"), OLD);
+    let key = DatabaseKey::new().with_password(OLD);
+    let remote = Database::parse(&copy, key).expect("the copy opens");
+    let (ours, generation) = app.state.read_with(cx, |state, _| {
+        let session = state.vault_session_id_for(&file.path).expect("unlocked");
+        let document = state.document_for_session(&file.path, session);
+        let document = document.expect("unlocked");
+        (document.database().clone(), document.generation())
+    });
+    app.change(&file, cx);
+    app.state.update(cx, |state, cx| {
+        let session = state.sync_session_for(&file.path).expect("unlocked");
+        state.continue_remote_conflict_for(
+            &file.path,
+            session,
+            Ok((remote, 0)),
+            ours,
+            generation,
+            "etag-1".into(),
+            true,
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(wanted_to_send(&app, cx), "the copy is not taken for synced");
+    assert!(file.opened_with(NEW).is_some());
+}
+
+/// The file has the merge, so a change that fails behind it leaves nothing
+/// unsaved.
+#[gpui::test]
+fn a_change_behind_a_merge_fails_alone(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("personal.kdbx", cx);
+    bind(&app, &file, cx);
+    let copy = with_theirs(&fs::read(&file.path).expect("the file"), OLD);
+    app.state.update(cx, |state, cx| {
+        let session = state.sync_session_for(&file.path).expect("unlocked");
+        state.handle_remote_conflict_for(&file.path, session, copy, "etag-1".into(), true, cx);
+    });
+    let writes = |cx: &TestAppContext, change_waits: bool| {
+        app.state.read_with(cx, |state, _| {
+            let slot = state.saves_in_flight.get(&file.path);
+            slot.is_some_and(|slot| slot.pending_session.is_some() == change_waits)
+        })
+    };
+    while !writes(cx, false) {
+        assert!(cx.executor().tick(), "the merge ended without a save");
+    }
+    app.start(&file, OLD, NEW, cx).expect("it begins");
+    assert!(writes(cx, true));
+    while !writes(cx, false) {
+        assert!(cx.executor().tick(), "the change did not follow");
+    }
+    file.break_it();
+    cx.run_until_parked();
+    file.mend();
+    let failed = PasswordChange::Failed(SaveTrouble::Other);
+    assert_eq!(app.result(&file, cx), Some(failed));
+    assert_eq!(entries(&file, OLD), 2);
+    assert!(app.is_settled(cx));
+}
+
+/// Nothing was sent for a change that did not happen.
+#[gpui::test]
+fn a_failed_change_leaves_a_vault_in_sync_alone(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("personal.kdbx", cx);
+    bind(&app, &file, cx);
+    // A second name for the file, which no save takes away.
+    fs::hard_link(&file.path, file.away()).expect("a second name");
+    let failed = app.change(&file, cx);
+    assert!(matches!(failed, Some(PasswordChange::Failed(_))));
+    app.state.read_with(cx, |state, _| {
+        assert!(matches!(state.sync_status(), SyncStatus::Idle));
+    });
     assert!(app.is_settled(cx));
 }
 
