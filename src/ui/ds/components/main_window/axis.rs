@@ -12,10 +12,11 @@
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px, relative,
+    Window, canvas, div, prelude::FluentBuilder as _, px, relative,
 };
 
 use super::EntryShape;
+use super::drop_list::HangRoom;
 use super::fold::{fold, more_below};
 use super::list_head::ZONE;
 use super::name::wrapped;
@@ -50,8 +51,9 @@ pub(super) const SPILL: f32 = 4.;
 /// What a value is called, in the room `shape` has for it: as many lines as
 /// it takes, set from the axis, or from the left in a stacked entry.
 pub(super) fn label(shape: EntryShape, words: impl Into<SharedString>) -> Div {
-    let words = wrapped(words)
-        .debug_selector(|| "fp-label".into())
+    let words = words.into();
+    let words = wrapped(words.clone())
+        .debug_selector(move || format!("fp-label {words}"))
         .min_w(px(0.))
         .max_w_full()
         .text_style(TextStyle::Callout);
@@ -170,6 +172,7 @@ pub struct EntryColumn {
     bar: Option<AnyElement>,
     verbs: Vec<AnyElement>,
     scroll: Option<ScrollHandle>,
+    lists: Option<HangRoom>,
     children: Vec<AnyElement>,
 }
 
@@ -186,6 +189,7 @@ impl EntryColumn {
             bar: None,
             verbs: Vec::new(),
             scroll: None,
+            lists: None,
             children: Vec::new(),
         }
     }
@@ -212,6 +216,13 @@ impl EntryColumn {
         self
     }
 
+    /// The lists that hang in the entry have this room. One that would end
+    /// below the entry brings it up under itself.
+    pub fn lists(mut self, room: &HangRoom) -> Self {
+        self.lists = Some(room.clone());
+        self
+    }
+
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.children.push(child.into_any_element());
         self
@@ -232,6 +243,10 @@ impl RenderOnce for EntryColumn {
         let (points, pixels) = shape.column_max();
         let widest = u(points).to_pixels(window.rem_size()) + px(pixels);
         let column = || div().ml(shape.left()).max_w(widest).px(px(shape.margin()));
+        // The ring around the name of an entry that is edited reaches into the
+        // room over it, so what scrolls starts that much higher. The name
+        // itself stays.
+        let edits = self.bar.is_some();
         let zone = column()
             .debug_selector(|| "fp-entry-zone".into())
             .flex_none()
@@ -247,6 +262,12 @@ impl RenderOnce for EntryColumn {
                     .mr(u(-dimension::SPACE_6))
                     .children(self.verbs),
             });
+        let more = self.lists.as_ref().map(|room| room.begin(&scroll));
+        let last = self.lists.map(|room| {
+            canvas(move |_, window, _| room.end(window), |_, _, _, _| {})
+                .w_full()
+                .h(more.unwrap_or_default())
+        });
         let body = div()
             .id("body")
             .size_full()
@@ -255,9 +276,14 @@ impl RenderOnce for EntryColumn {
             .child(
                 column()
                     .debug_selector(|| "fp-entry-body".into())
-                    .pt(u(dimension::SPACE_8))
+                    .pt(u(if edits {
+                        dimension::SPACE_16
+                    } else {
+                        dimension::SPACE_8
+                    }))
                     .pb(u(dimension::SPACE_24))
-                    .children(self.children),
+                    .children(self.children)
+                    .children(last),
             );
         spoken(
             div()
@@ -277,6 +303,7 @@ impl RenderOnce for EntryColumn {
                 .relative()
                 .flex_1()
                 .min_h(px(0.))
+                .when(edits, |this| this.mt(u(-dimension::SPACE_8)))
                 .child(body)
                 .child(fold(colors.bg_entry.hsla, move || more_below(&scroll))),
         )
@@ -322,7 +349,8 @@ mod tests {
                         .into_any_element()
                 });
                 let whole = cx.debug_bounds("whole").expect("the line");
-                let label = cx.debug_bounds("fp-label").expect("the label");
+                let label = format!("fp-label {words}").leak();
+                let label = cx.debug_bounds(label).expect("the label");
                 let value = cx.debug_bounds("value").expect("the value");
                 let at = format!("{words} at {width}: {label:?} in {whole:?}");
                 let spill = cx.update(|window, _| u(SPILL).to_pixels(window.rem_size()));

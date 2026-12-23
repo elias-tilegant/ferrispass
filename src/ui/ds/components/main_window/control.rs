@@ -446,12 +446,15 @@ pub struct QuietVerb {
     tone: VerbTone,
     on: Underlay,
     keys: Option<&'static str>,
+    keys_unseen: bool,
     icon: Option<FpIcon>,
     chevron: Option<FpIcon>,
     expanded: Option<bool>,
     short: Option<SharedString>,
     narrow: bool,
     wordless: bool,
+    ringed: bool,
+    rings_for_any_focus: bool,
 }
 
 impl QuietVerb {
@@ -463,12 +466,15 @@ impl QuietVerb {
             tone: VerbTone::Secondary,
             on: Underlay::Entry,
             keys: None,
+            keys_unseen: false,
             icon: None,
             chevron: None,
             expanded: None,
             short: None,
             narrow: false,
             wordless: false,
+            ringed: false,
+            rings_for_any_focus: false,
         }
     }
 
@@ -493,6 +499,20 @@ impl QuietVerb {
         self
     }
 
+    /// Draws the focus ring without the focus, for a picture of it.
+    pub fn ringed(mut self, ringed: bool) -> Self {
+        self.ringed = ringed;
+        self
+    }
+
+    /// The ring shows whenever the verb has the focus, also after a click:
+    /// something brought the focus here that the pointer did not ask for, and
+    /// Return would take an answer nobody sees.
+    pub(super) fn rings_for_any_focus(mut self) -> Self {
+        self.rings_for_any_focus = true;
+        self
+    }
+
     pub fn tone(mut self, tone: VerbTone) -> Self {
         self.tone = tone;
         self
@@ -507,6 +527,13 @@ impl QuietVerb {
     /// They stand behind the word as plain text.
     pub fn keys(mut self, keys: &'static str) -> Self {
         self.keys = Some(keys);
+        self
+    }
+
+    /// Where the narrow bar of the editor has no room for the keys. VoiceOver
+    /// reads them all the same.
+    pub(super) fn keys_unseen(mut self) -> Self {
+        self.keys_unseen = true;
         self
     }
 
@@ -554,7 +581,9 @@ impl QuietVerb {
     }
 
     /// The verb as it is drawn, with its node.
-    pub(super) fn build(self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    pub(super) fn build(mut self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+        let focused = self.press.focus_or_own(window, cx).is_focused(window);
+        let shows_ring = self.ringed || (self.rings_for_any_focus && focused);
         let colors = cx.ds().colors;
         let (secondary, primary) = self.on.ink(colors);
         let ink = match self.tone {
@@ -577,9 +606,9 @@ impl QuietVerb {
             (None, self.short)
         };
         // The keys take room as well, so a verb without its word loses them.
-        let shown_keys = keys.clone().filter(|_| !self.wordless);
-        let whole =
-            (self.wordless || short.is_some()).then(|| with_keys(&self.press.name, keys.as_ref()));
+        let shown_keys = keys.clone().filter(|_| !self.wordless && !self.keys_unseen);
+        let whole = (self.wordless || short.is_some() || self.keys_unseen)
+            .then(|| with_keys(&self.press.name, keys.as_ref()));
         let label = short.unwrap_or_else(|| self.press.name.clone());
         let drawn = |icon, size| {
             glyph(icon, size)
@@ -645,7 +674,7 @@ impl QuietVerb {
                 .when_some(keys, |this, keys| this.aria_keyshortcuts(keys))
                 .when_some(self.expanded, |this, open| this.aria_expanded(open)),
         )
-        .children(ringed.then(|| outside_ring(focus, Some(radius))))
+        .children((ringed || shows_ring).then(|| outside_ring(focus, Some(radius))))
     }
 }
 

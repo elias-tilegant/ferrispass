@@ -27,7 +27,7 @@ forbidden_starts = ["Fehler:", "Error:"]
 # NHP 100 or a user name come in through placeholders.
 capitals = [
     "PRD", "QAS", "DEV", "SBX", "SID", "SAP", "GUI", "VPN", "RDP", "SSH",
-    "PIN", "PDF", "IT", "ID", "OK", "CLI", "URL", "EWM", "S/4",
+    "PIN", "PDF", "IT", "ID", "OK", "CLI", "URL", "EWM", "S/4", "WLAN", "QR",
 ]
 
 # German speaks to the reader with "du". The polite forms are wrong anywhere;
@@ -154,6 +154,8 @@ id = "network"
 de = ["Erst verbinden", "Weg ins Netz"]
 en = ["Connect first", "Way into the network"]
 avoid_de = ["Route"]
+# The router at home is a device and has no other name.
+allow_keys = ["main.password.*_router"]
 
 [[term]]
 id = "pending"

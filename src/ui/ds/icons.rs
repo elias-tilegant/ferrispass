@@ -64,6 +64,8 @@ glyphs! {
     TypeWeb => "type-web",
     TypeServer => "type-server",
     TypeNote => "type-note",
+    TypeWifi => "type-wifi",
+    TypeCard => "type-card",
     // Vaults and the lock. The shell with a keyhole is the lock; a vault of
     // one's own is the shell without one.
     VaultPersonal => "vault-personal",
@@ -95,6 +97,8 @@ glyphs! {
     EyeOff => "eye-off",
     OpenExternal => "open-external",
     Plus => "plus",
+    Minus => "minus",
+    Undo => "undo",
     Check => "check",
     Close => "close",
     More => "more",
@@ -111,6 +115,7 @@ glyphs! {
     Cloud => "cloud",
     Key => "key",
     Link => "link",
+    Message => "message",
     // The print of a version, filled.
     PrintTriangle => "print-triangle",
     PrintCircle => "print-circle",
