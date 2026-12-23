@@ -31,12 +31,13 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, BoxShadow, Div, ElementId, InteractiveElement as _, IntoElement, Keystroke,
+    App, BoxShadow, ClickEvent, Div, ElementId, InteractiveElement as _, IntoElement, Keystroke,
     MouseDownEvent, ParentElement as _, RenderOnce, Role, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, accesskit, div, point,
     prelude::FluentBuilder as _, px,
 };
 
+use super::button::{ClickHandler, voiceover_press};
 use super::keycap::{keys_text, parse_keys};
 use super::{ListSelection, Shortcut, move_selection};
 use crate::app::registry::{self, CommandCtx, CommandId, CommandSpec, Surface, TargetKind};
@@ -206,7 +207,7 @@ fn row_of(spec: &CommandSpec, word: &CommandSpec) -> Action {
     }
 }
 
-type RunHandler = Rc<dyn Fn(CommandId, &mut Window, &mut App)>;
+type RunHandler = Rc<dyn Fn(CommandId, &ClickEvent, &mut Window, &mut App)>;
 type OutsideHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
 /// The list on its raised surface, 288 points wide.
@@ -223,7 +224,7 @@ impl ActionList {
     pub fn new(
         id: impl Into<ElementId>,
         actions: &Actions,
-        on_run: impl Fn(CommandId, &mut Window, &mut App) + 'static,
+        on_run: impl Fn(CommandId, &ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             id: id.into(),
@@ -257,7 +258,8 @@ impl ActionList {
         let command = row.command;
         let keys = keys_text(&parse_keys(row.keys));
         let on_run = self.on_run.clone();
-        let pressed = on_run.clone();
+        let handler: ClickHandler =
+            Rc::new(move |event, window, cx| on_run(command, event, window, cx));
         let hover = colors.bg_hover.hsla;
         div()
             .id((self.id.clone(), row.command.as_str()))
@@ -273,10 +275,8 @@ impl ActionList {
             })
             .cursor_pointer()
             .when(!selected, |this| this.hover(move |style| style.bg(hover)))
-            .on_a11y_action(accesskit::Action::Click, move |_, window, cx| {
-                pressed(command, window, cx)
-            })
-            .on_click(move |_, window, cx| on_run(command, window, cx))
+            .on_a11y_action(accesskit::Action::Click, voiceover_press(handler.clone()))
+            .on_click(move |event, window, cx| handler(event, window, cx))
     }
 
     /// The row at `index`: the word and the keys at the end.
@@ -651,7 +651,7 @@ mod tests {
     #[gpui::test]
     fn the_list_is_a_list_box_with_an_option_for_each_row(cx: &mut TestAppContext) {
         let (list, options) = probe::in_frame(cx, |_, cx| {
-            let list = ActionList::new("actions", &on_panel(Some(sap(true))), |_, _, _| {});
+            let list = ActionList::new("actions", &on_panel(Some(sap(true))), |_, _, _, _| {});
             let colors = cx.ds().colors;
             let options: Vec<_> = (0..list.actions.rows().len())
                 .map(|index| probe::node(list.option(index, colors)))
@@ -680,7 +680,8 @@ mod tests {
     fn the_selected_row_has_an_edge_with_increased_contrast(cx: &mut TestAppContext) {
         let _lock = crate::ui::ds::tests::lock_mode();
         let cx = probe::window(cx, |_, _| {
-            ActionList::new("actions", &on_panel(Some(sap(false))), |_, _, _| {}).into_any_element()
+            ActionList::new("actions", &on_panel(Some(sap(false))), |_, _, _, _| {})
+                .into_any_element()
         });
         for increase_contrast in [false, true] {
             cx.update(|window, cx| {
@@ -717,7 +718,7 @@ mod tests {
             ActionList::new(
                 "actions",
                 &on_panel(Some(sap(true))),
-                move |command, _, _| seen.borrow_mut().push(command),
+                move |command, _, _, _| seen.borrow_mut().push(command),
             )
             .into_any_element()
         });
@@ -751,7 +752,7 @@ mod tests {
                 .flex()
                 .flex_col()
                 .justify_end()
-                .child(ActionList::new("actions", &shown.borrow(), |_, _, _| {}))
+                .child(ActionList::new("actions", &shown.borrow(), |_, _, _, _| {}))
                 .into_any_element()
         });
         let room = cx.update(|window, _| u(120.).to_pixels(window.rem_size()));

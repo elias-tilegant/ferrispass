@@ -5,12 +5,15 @@
 use std::time::Duration;
 
 use gpui::{
-    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext,
+    ClickEvent, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
+    VisualTestContext,
 };
 
 use super::apps::{OTP, SENTINEL, bounds, click, click_at_once, drawn, sales};
+use super::question::two_systems;
 use super::*;
 use crate::app::Overlay;
+use crate::ui::vm::panel::Value;
 
 /// A system that signs in without a question.
 fn system() -> Fixture {
@@ -35,6 +38,16 @@ fn click_as(
     position: gpui::Point<gpui::Pixels>,
     click_count: usize,
 ) {
+    mouse_down(cx, panel, position, click_count);
+    mouse_up(cx, panel, position, click_count);
+}
+
+fn mouse_down(
+    cx: &mut TestAppContext,
+    panel: AnyWindowHandle,
+    position: gpui::Point<gpui::Pixels>,
+    click_count: usize,
+) {
     let mut window = VisualTestContext::from_window(panel, cx);
     window.simulate_event(MouseDownEvent {
         position,
@@ -43,6 +56,16 @@ fn click_as(
         click_count,
         first_mouse: false,
     });
+    window.run_until_parked();
+}
+
+fn mouse_up(
+    cx: &mut TestAppContext,
+    panel: AnyWindowHandle,
+    position: gpui::Point<gpui::Pixels>,
+    click_count: usize,
+) {
+    let mut window = VisualTestContext::from_window(panel, cx);
     window.simulate_event(MouseUpEvent {
         position,
         button: MouseButton::Left,
@@ -225,7 +248,7 @@ fn a_click_on_a_row_means_the_entry_it_was_drawn_for(cx: &mut TestAppContext) {
             .update(cx, |_, window, cx| {
                 view.update(cx, |view, cx| {
                     let copy = CommandId::ENTRY_COPY_PASSWORD;
-                    view.click_row(copy, Some(drawn_for), window, cx);
+                    view.click_row(copy, Some(drawn_for), &ClickEvent::default(), window, cx);
                 });
             })
             .expect("the panel");
@@ -243,7 +266,8 @@ fn a_click_on_a_row_means_the_entry_it_was_drawn_for(cx: &mut TestAppContext) {
 }
 
 /// The press that closes the action list copies nothing, also where a card
-/// stands when the list is closed. The next click there copies.
+/// stands when the list is closed, and neither does the second half of a
+/// double click. The next click there copies.
 #[gpui::test]
 fn the_click_that_closes_the_list_copies_nothing(cx: &mut TestAppContext) {
     let app = open_app(cx, &[vpn()]);
@@ -261,17 +285,15 @@ fn the_click_that_closes_the_list_copies_nothing(cx: &mut TestAppContext) {
         !bounds(cx, panel, "fp-action-list").contains(&card),
         "the test needs a card beside the list"
     );
-    for copies in [0, 1] {
-        let mut window = VisualTestContext::from_window(panel, cx);
-        window.simulate_click(card, Modifiers::none());
-        cx.run_until_parked();
+    for (click_count, copies) in [(1, 0), (2, 0), (1, 1)] {
+        click_as(cx, panel, card, click_count);
         assert!(!list_is_open(&app, cx));
-        assert_eq!(app.copied().0, copies);
+        assert_eq!(app.copied().0, copies, "click {click_count}");
     }
 }
 
 /// The same press on "Clear now" or on the thread closes the list and clears
-/// nothing. The next one clears.
+/// nothing, a double click neither. The next one clears.
 #[gpui::test]
 fn the_click_that_closes_the_list_keeps_the_copy(cx: &mut TestAppContext) {
     let app = open_app(cx, &[vpn()]);
@@ -280,7 +302,7 @@ fn the_click_that_closes_the_list_keeps_the_copy(cx: &mut TestAppContext) {
     for thread in [false, true] {
         keys(cx, panel, "cmd-shift-c cmd-k");
         assert!(bar(cx).clear, "the test needs the button");
-        let click_clear = |cx: &mut TestAppContext| {
+        let click_clear = |cx: &mut TestAppContext, click_count: usize| {
             look(cx, panel);
             let position = if thread {
                 bounds(cx, panel, "fp-copy-thread").center()
@@ -288,14 +310,15 @@ fn the_click_that_closes_the_list_keeps_the_copy(cx: &mut TestAppContext) {
                 let buttons = bounds(cx, panel, "fp-action-bar-buttons");
                 gpui::point(buttons.left() + px(12.), buttons.center().y)
             };
-            VisualTestContext::from_window(panel, cx).simulate_click(position, Modifiers::none());
-            cx.run_until_parked();
+            click_as(cx, panel, position, click_count);
         };
-        click_clear(cx);
-        assert!(!list_is_open(&app, cx), "thread: {thread}");
-        let kept = app.copied().1;
-        assert_eq!(kept.as_deref(), Some("sp-vpn"), "thread: {thread}");
-        click_clear(cx);
+        for click_count in [1, 2] {
+            click_clear(cx, click_count);
+            assert!(!list_is_open(&app, cx), "thread: {thread}");
+            let kept = app.copied().1;
+            assert_eq!(kept.as_deref(), Some("sp-vpn"), "thread: {thread}");
+        }
+        click_clear(cx, 1);
         assert_eq!(app.copied().1, None, "thread: {thread}");
     }
 }
@@ -316,6 +339,96 @@ fn the_second_click_copies_when_the_first_came_too_early(cx: &mut TestAppContext
         }
         look(cx, panel);
     }
+}
+
+/// A click counts from when the button went down, on a card and on a row of
+/// the action list: held down since before the question had been on the screen
+/// for 300 ms, letting go of it answers nothing. The right button, pressed
+/// meanwhile, makes no click and begins none.
+#[gpui::test]
+fn a_click_counts_from_when_the_button_went_down(cx: &mut TestAppContext) {
+    let app = open_app(cx, &two_systems());
+    let asks = Some(tr!("quick.question.click"));
+    for (copies, in_the_list) in [false, true].into_iter().enumerate() {
+        let panel = app.open_panel(cx);
+        look(cx, panel);
+        let target = if in_the_list {
+            keys(cx, panel, "cmd-k");
+            "fp-action-2"
+        } else {
+            "fp-preview-password"
+        };
+        let place = bounds(cx, panel, target).center();
+        click(cx, panel, target);
+        assert_eq!(question(cx), asks, "{target}: the test needs it");
+        cx.executor().advance_clock(Duration::from_millis(299));
+        mouse_down(cx, panel, place, 1);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        VisualTestContext::from_window(panel, cx).simulate_event(MouseDownEvent {
+            position: place,
+            button: MouseButton::Right,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        mouse_up(cx, panel, place, 1);
+        assert_eq!(app.copied().0, copies, "{target}: 299 ms");
+        assert_eq!(question(cx), asks, "{target}: it still asks");
+        mouse_down(cx, panel, place, 1);
+        mouse_up(cx, panel, place, 1);
+        let password = Some("sp-prd".to_string());
+        assert_eq!(app.copied(), (copies + 1, password), "{target}");
+        cx.update(close);
+    }
+}
+
+/// VoiceOver presses without a key and without the mouse, so its press counts
+/// from when it comes, however long ago either of them was. It can answer a
+/// question that it asked, and Return, which goes elsewhere, cannot.
+#[gpui::test]
+fn a_press_by_voiceover_counts_from_when_it_comes(cx: &mut TestAppContext) {
+    let app = open_app(cx, &two_systems());
+    let panel = app.open_panel(cx);
+    let voiceover = |cx: &mut TestAppContext, in_the_list: bool| {
+        let view = cx.update(|cx| view_for_test(cx)).expect("the view");
+        let shown = app
+            .vm(cx)
+            .read_with(cx, |vm, _| vm.selected().expect("a row").entry_id.clone());
+        let press = ClickEvent::default();
+        panel
+            .update(cx, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    if in_the_list {
+                        let copy = CommandId::ENTRY_COPY_PASSWORD;
+                        view.click_row(copy, Some(&shown), &press, window, cx);
+                    } else {
+                        view.click_card(&shown, Value::Password, &press, window, cx);
+                    }
+                });
+            })
+            .expect("the panel");
+        cx.run_until_parked();
+    };
+    // A key and the mouse, both before the row is there.
+    let search = bounds(cx, panel, "fp-search-line-text").center();
+    click_as(cx, panel, search, 1);
+    keys_at_once(cx, panel, "n backspace");
+    look(cx, panel);
+    voiceover(cx, false);
+    assert_eq!(question(cx), Some(tr!("quick.question.click")));
+    voiceover(cx, false);
+    assert_eq!(app.copied().0, 0, "at once it answers nothing");
+    look(cx, panel);
+    voiceover(cx, false);
+    assert_eq!(app.copied().0, 1, "a card");
+
+    // Picked by the answer, the row asks no more.
+    voiceover(cx, false);
+    assert_eq!(app.copied().0, 2, "without a question");
+    keys(cx, panel, "cmd-k");
+    look(cx, panel);
+    voiceover(cx, true);
+    assert_eq!(app.copied().0, 3, "a row of the action list");
 }
 
 /// Holding Return on something that fails leaves the bar saying so: the

@@ -83,7 +83,7 @@ pub use accessibility_id::AccessibilityId;
 pub use action_bar::{ActionBar, BarNotice, BarStatus, page_notice};
 pub use action_list::{Action, ActionKey, ActionList, ActionSection, Actions};
 pub use announced::Announced;
-pub use button::{Button, ButtonKind, ButtonSize, IconButton};
+pub use button::{Button, ButtonKind, ButtonSize, IconButton, is_voiceover_press};
 pub use chip::{Chip, ChipTone};
 pub use copy_thread::{CopyThread, ThreadState};
 pub use custom_icon::CustomIcon;

@@ -36,9 +36,11 @@
 //! close layer after layer, and a question would answer itself. So after
 //! Return or Escape the same key counts again only once it has been let go
 //! (`is_held_down`), and a repeat of any key that copies does nothing, by the
-//! word of macOS (`platform::key_repeat`). A press of the mouse that began on
-//! the action list does nothing more once the list is gone, though its double
-//! click ends on the card in its place.
+//! word of macOS (`platform::key_repeat`). A press of the mouse that began
+//! while the action list was open does nothing more once the list is gone,
+//! though its double click ends on the card in its place. A click counts from
+//! when the button or the key went down (`Began`), and VoiceOver's press, for
+//! which neither does, from when it comes.
 //!
 //! A search without a match names the vault and offers the main window, to
 //! switch to other vaults or to add an entry. What failed stands in the bar
@@ -73,9 +75,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Action, AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
-    Focusable as _, InteractiveElement as _, IntoElement, KeyUpEvent, MouseDownEvent,
-    ParentElement as _, Pixels, Point, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, Text, WeakEntity, Window, div, px,
+    Focusable as _, InteractiveElement as _, IntoElement, KeyUpEvent, MouseButton, MouseDownEvent,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Text, WeakEntity, Window, div, px,
 };
 use gpui_component::input::{Copy as FieldCopy, Cut as FieldCut, InputEvent, InputState};
 use zeroize::Zeroizing;
@@ -100,7 +102,7 @@ use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::{
-    ActionKey, ActionList, Actions, BarNotice, BarStatus, CopyState, CopyThread,
+    ActionKey, ActionList, Actions, BarNotice, BarStatus, CopyState, CopyThread, is_voiceover_press,
 };
 use crate::ui::ds::motion;
 use crate::ui::vm::panel::{
@@ -109,8 +111,7 @@ use crate::ui::vm::panel::{
 
 use super::locked::Locked;
 use super::parts::{
-    CodeTime, CopyHandler, action_bar, assemble_preview, began_at, missing, page, preview,
-    search_group,
+    CodeTime, CopyHandler, action_bar, assemble_preview, missing, page, preview, search_group,
 };
 
 /// How often the one-time code ring is drawn again while it shows.
@@ -153,6 +154,18 @@ pub(super) enum InApp {
     Opening(Box<dyn Action>),
 }
 
+/// How a click began. It comes when the mouse button or the key is let go,
+/// and what counts is what was on the screen when that went down.
+#[derive(Clone, Copy)]
+struct Began {
+    /// On GPUI's clock.
+    at: Instant,
+    by: PressedBy,
+    /// The action list was open. The press ran one of its rows or closed it,
+    /// and was not meant for what stands in its place now.
+    list_was_open: bool,
+}
+
 /// The panel's root view.
 pub struct PanelView {
     pub(super) vm: Entity<PanelVm>,
@@ -168,15 +181,10 @@ pub struct PanelView {
     hint_painted: Rc<std::cell::Cell<bool>>,
     /// Return or Escape while it is held down, and when it last sent a press.
     held_down: Option<(HeldKey, Instant)>,
-    /// When the last key or mouse button went down, on GPUI's clock: a card
-    /// is pressed when it is let go, which may be long after.
-    press_began: Option<Instant>,
-    /// Where the mouse went down when that closed the action list, until the
-    /// next press.
-    closed_by_press: Option<Point<Pixels>>,
-    /// A click ran a row of the action list, and the list is gone. The rest
-    /// of a double click then lands on what is in its place.
-    row_was_clicked: bool,
+    /// The last press of a key and the last one of the mouse. Only `began`
+    /// reads them, since VoiceOver's press is neither.
+    key_down: Option<Began>,
+    mouse_down: Option<Began>,
     /// Whether the keyboard is where the locked panel wants it, or the open
     /// one.
     locked_focus: bool,
@@ -213,6 +221,7 @@ impl PanelView {
             input.set_value(query, window, cx);
             input
         });
+        let search_focus = search.read(cx).focus_handle(cx);
         let focus = cx.focus_handle();
         let this_window = window.window_handle();
         let keyed_vm = vm.clone();
@@ -228,6 +237,13 @@ impl PanelView {
             // "Clear now" goes when the copy ends, also while it has the
             // keyboard, and then the panel would hear no key at all.
             cx.on_focus_lost(window, |view, window, cx| view.keep_focus(window, cx)),
+            cx.on_focus(&search_focus, window, |view, _, cx| {
+                view.vm.update(cx, |vm, cx| {
+                    if vm.keyboard_left_the_card() {
+                        cx.notify();
+                    }
+                });
+            }),
             cx.subscribe_in(&search, window, Self::on_search_event),
             // The keyboard stays where it is, or a sync would take it from a
             // card just before Return, which then means the main action.
@@ -262,7 +278,11 @@ impl PanelView {
                     }
                     let now = cx.background_executor().now();
                     let _ = this.update(cx, |view, _| {
-                        view.press_began = Some(now);
+                        view.key_down = Some(Began {
+                            at: now,
+                            by: PressedBy::Return,
+                            list_was_open: false,
+                        });
                         view.held_down
                             .take_if(|(held, _)| held.name() != event.keystroke.key);
                     });
@@ -285,9 +305,8 @@ impl PanelView {
             locked: Locked::default(),
             hint_painted: Rc::default(),
             held_down: None,
-            press_began: None,
-            closed_by_press: None,
-            row_was_clicked: false,
+            key_down: None,
+            mouse_down: None,
             locked_focus: false,
             copied: None,
             clock,
@@ -561,7 +580,7 @@ impl PanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !began_at(event, self.closed_by_press) {
+        if !self.began(event, cx).list_was_open {
             self.update_vm(cx, PanelVm::toggle_actions);
         }
         self.keep_focus(window, cx);
@@ -570,26 +589,47 @@ impl PanelView {
     /// The button "Clear now" and the thread. The press that closes the open
     /// action list does no more than that here either.
     fn on_clear_click(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if !began_at(event, self.closed_by_press) {
+        if !self.began(event, cx).list_was_open {
             self.clock.update(cx, |clock, cx| clock.clear_now(cx));
         }
         self.keep_focus(window, cx);
     }
 
     /// The mouse went down anywhere in the panel, before anything there hears
-    /// of it.
-    fn on_press_begins(&mut self, event: &MouseDownEvent, cx: &App) {
-        self.press_began = Some(cx.background_executor().now());
-        self.closed_by_press = None;
-        if event.click_count < 2 {
-            self.row_was_clicked = false;
+    /// of it. Only the left button makes a click. A double click is one press:
+    /// its second half is meant for what was there at the first.
+    fn on_mouse_down(&mut self, event: &MouseDownEvent, cx: &App) {
+        if event.button != MouseButton::Left {
+            return;
         }
+        let goes_on = event.click_count > 1;
+        let list_was_open = self.vm.read(cx).actions().is_some()
+            || goes_on && self.mouse_down.is_some_and(|began| began.list_was_open);
+        self.mouse_down = Some(Began {
+            at: cx.background_executor().now(),
+            by: PressedBy::Click,
+            list_was_open,
+        });
+    }
+
+    /// How the click `event` began. For VoiceOver's press nothing went down,
+    /// so it begins when it comes, and Return would press something else.
+    fn began(&self, event: &ClickEvent, cx: &App) -> Began {
+        let pressed = match event {
+            ClickEvent::Mouse(_) => self.mouse_down,
+            ClickEvent::Keyboard(_) if !is_voiceover_press(event) => self.key_down,
+            _ => None,
+        };
+        pressed.unwrap_or_else(|| Began {
+            at: cx.background_executor().now(),
+            by: PressedBy::Click,
+            list_was_open: false,
+        })
     }
 
     /// The mouse went down outside the open action list.
-    fn on_press_outside(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_press_outside(&mut self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.close_actions(cx);
-        self.closed_by_press = Some(event.position);
     }
 
     /// Closes the action list. Says whether it was open.
@@ -872,9 +912,8 @@ impl PanelView {
     /// `drawn_for`: with the mouse, or with Return, Space or VoiceOver on the
     /// card that has the keyboard. It copies like the value's keys. When the
     /// selection has just moved, the click was not meant for what stands
-    /// there now, and nothing is copied. The rest of a double click whose
-    /// first half ran a row of the action list was not meant for the card
-    /// either.
+    /// there now, and nothing is copied. A press that began on or beside the
+    /// open action list was not meant for the card either.
     pub(super) fn click_card(
         &mut self,
         drawn_for: &str,
@@ -883,22 +922,15 @@ impl PanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.row_was_clicked && !event.is_keyboard() {
+        let began = self.began(event, cx);
+        if began.list_was_open {
             return;
         }
         if self.selected_entry(cx).as_deref() != Some(drawn_for) {
             self.refuse(BarNote::CopyAgain, cx);
             return;
         }
-        let now = self.press_began(cx);
-        self.run_at(now, what.command(), pressed_by(event), window, cx);
-    }
-
-    /// When the press that is a click now began: a mouse button or a key goes
-    /// down first, and what counts is what was on the screen by then.
-    fn press_began(&self, cx: &App) -> Instant {
-        self.press_began
-            .unwrap_or_else(|| cx.background_executor().now())
+        self.run_at(began.at, what.command(), began.by, window, cx);
     }
 
     /// Copies a value of the entry with `entry_id`, for a press that may.
@@ -1219,6 +1251,7 @@ impl PanelView {
         &mut self,
         command: CommandId,
         drawn_for: Option<&str>,
+        event: &ClickEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1226,8 +1259,9 @@ impl PanelView {
         if !same_entry || self.vm.read(cx).actions().is_none() {
             return;
         }
-        self.run_row(command, PressedBy::Click, window, cx);
-        self.row_was_clicked = self.vm.read(cx).actions().is_none();
+        let began = self.began(event, cx);
+        let meant = self.meant_by_row(command, cx);
+        self.run_at(began.at, meant, began.by, window, cx);
         // The question is about this row, which Return means from now on too.
         if self.vm.read(cx).asks() {
             self.update_vm(cx, |vm| vm.stand_on_action(command));
@@ -1246,23 +1280,17 @@ impl PanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let main = self.vm.read(cx).main_action() == Some(command);
-        let command = if main {
+        let command = self.meant_by_row(command, cx);
+        self.run(command, by, window, cx);
+    }
+
+    /// What a press on the row of `command` in the action list stands for.
+    fn meant_by_row(&self, command: CommandId, cx: &App) -> CommandId {
+        if self.vm.read(cx).main_action() == Some(command) {
             CommandId::ENTRY_PRIMARY
         } else {
             command
-        };
-        self.run(command, by, window, cx);
-    }
-}
-
-/// How `event` came about. Return and Space on the element that has the
-/// keyboard make a click too, and so does VoiceOver.
-fn pressed_by(event: &ClickEvent) -> PressedBy {
-    if event.is_keyboard() {
-        PressedBy::Return
-    } else {
-        PressedBy::Click
+        }
     }
 }
 
@@ -1303,7 +1331,7 @@ fn input_activity(view: WeakEntity<PanelView>) -> impl IntoElement {
             window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, _, cx| {
                 if phase == gpui::DispatchPhase::Capture {
                     activity::touch(ActivitySource::Panel);
-                    let _ = pressed.update(cx, |view, cx| view.on_press_begins(event, cx));
+                    let _ = pressed.update(cx, |view, cx| view.on_mouse_down(event, cx));
                 }
             });
             window.on_mouse_event(|_: &gpui::ScrollWheelEvent, phase, _, _| {
@@ -1416,11 +1444,15 @@ impl PanelView {
     fn action_list(&self, actions: &Actions, cx: &mut Context<Self>) -> ActionList {
         let drawn_for = self.selected_entry(cx);
         let run = cx.entity().downgrade();
-        ActionList::new("panel-actions", actions, move |command, window, cx| {
-            let _ = run.update(cx, |view, cx| {
-                view.click_row(command, drawn_for.as_deref(), window, cx);
-            });
-        })
+        ActionList::new(
+            "panel-actions",
+            actions,
+            move |command, event, window, cx| {
+                let _ = run.update(cx, |view, cx| {
+                    view.click_row(command, drawn_for.as_deref(), event, window, cx);
+                });
+            },
+        )
         .on_press_outside(cx.listener(Self::on_press_outside))
     }
 

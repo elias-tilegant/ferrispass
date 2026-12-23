@@ -555,14 +555,6 @@ pub(super) fn page(
         .child(rest())
 }
 
-/// Whether `event` is the click that began with a press at `pressed`.
-pub(super) fn began_at(event: &ClickEvent, pressed: Option<gpui::Point<gpui::Pixels>>) -> bool {
-    match event {
-        ClickEvent::Mouse(click) => pressed == Some(click.down.position),
-        _ => false,
-    }
-}
-
 /// The row of each result, as the list draws it, for the tests.
 #[cfg(test)]
 pub(super) fn rows_of(vm: &PanelVm) -> Vec<Row> {

@@ -776,7 +776,13 @@ fn a_row_whose_value_is_gone_closes_the_list(cx: &mut TestAppContext) {
     panel
         .update(cx, |_, window, cx| {
             view.update(cx, |view, cx| {
-                view.click_row(CommandId::ENTRY_COPY_PASSWORD, Some(&shown), window, cx);
+                view.click_row(
+                    CommandId::ENTRY_COPY_PASSWORD,
+                    Some(&shown),
+                    &gpui::ClickEvent::default(),
+                    window,
+                    cx,
+                );
             });
         })
         .expect("the panel");

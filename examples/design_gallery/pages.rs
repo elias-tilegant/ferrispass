@@ -1569,7 +1569,7 @@ fn action_lists(samples: &Samples, cx: &App) -> Div {
         let list_id = id(format_args!("actions-{name}"));
         cell(
             name.to_string(),
-            ActionList::new(list_id, &actions_for(selection), |_, _, _| {}),
+            ActionList::new(list_id, &actions_for(selection), |_, _, _, _| {}),
         )
     };
     let ran = |last: &Rc<RefCell<String>>, command: CommandId, window: &mut Window| {
@@ -1593,7 +1593,7 @@ fn action_lists(samples: &Samples, cx: &App) -> Div {
         .child(ActionList::new(
             "actions-live",
             &samples.actions.borrow(),
-            move |command, window, _| ran(&clicked, command, window),
+            move |command, _, window, _| ran(&clicked, command, window),
         ));
     section(
         "action list",
