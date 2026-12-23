@@ -26,6 +26,7 @@ mod drop_list;
 mod edit_bar;
 mod edit_head;
 mod edit_kinds;
+mod edit_place;
 mod edit_words;
 mod editor;
 mod entry_head;
@@ -53,6 +54,7 @@ pub use drop_list::HangRoom;
 pub use edit_bar::{EditBar, SaveButton};
 pub use edit_head::EditTitle;
 pub use edit_kinds::{KindChoice, KindPick, KindWords, KindsOpen};
+pub use edit_place::{PlaceChoice, PlaceList, PlacePick, PlaceWord};
 pub use editor::{
     EditField, EditLine, EditNote, EditPart, HiddenField, RemovedField, Replaced, SelectField,
 };

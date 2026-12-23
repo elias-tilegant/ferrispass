@@ -269,7 +269,7 @@ mod tests {
             let name = path.file_name().expect("a name").to_string_lossy();
             name.starts_with("edit") || name == "drop_list.rs"
         });
-        assert_eq!(files.len(), 6, "{files:?}");
+        assert_eq!(files.len(), 7, "{files:?}");
         for path in files {
             let source = std::fs::read_to_string(&path).expect("the source");
             for color in ["ground_", "Underlay::Ground", "MarkOn::Ground"] {

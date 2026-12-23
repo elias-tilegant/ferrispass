@@ -667,6 +667,34 @@ main:
     from_message:
       en: Fill in from a message
       de: Aus Nachricht übernehmen
+    # Where an entry belongs: the vault, and the folder in it.
+    place_name:
+      en: Vault and folder
+      de: Tresor und Ordner
+    place:
+      en: "%{vault}, folder %{folder}"
+      de: "%{vault}, Ordner %{folder}"
+    place_short:
+      en: "%{vault}, %{folder}"
+      de: "%{vault}, %{folder}"
+    no_folder:
+      en: no folder
+      de: ohne Ordner
+    search_folders:
+      en: Search folders
+      de: Ordner suchen
+    new_folder:
+      en: New folder ...
+      de: Neuer Ordner ...
+    new_folder_in:
+      en: New folder in %{folder} ...
+      de: Neuer Ordner in %{folder} ...
+    new_folder_named:
+      en: New folder “%{name}”
+      de: Neuer Ordner „%{name}“
+    new_folder_named_in:
+      en: New folder “%{name}” in %{folder}
+      de: Neuer Ordner „%{name}“ in %{folder}
     one_time_code:
       en: One-time code
       de: Einmalcode

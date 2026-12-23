@@ -487,7 +487,8 @@ fn hard_editor(samples: &Samples, shape: EntryShape, cx: &App) -> Vec<Div> {
                     EntryTile::new(FpIcon::Key),
                     ed.name("long-name").on_undo(|_, _, _| {}),
                 )
-                .kind(ed.kinds(Uses::Work, Kind::Sap)),
+                .kind(ed.kinds(Uses::Work, Kind::Sap))
+                .place(ed.place(Some(LONG.into()), true).on_undo(|_, _, _| {})),
             ),
         ),
         part(

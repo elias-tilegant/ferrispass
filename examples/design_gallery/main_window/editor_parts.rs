@@ -6,7 +6,8 @@
 
 use ferrispass::tr;
 use ferrispass::ui::ds::components::main_window::{
-    EditField, EditLine, EditNote, EditTitle, KindWords, KindsOpen, SelectField,
+    EditField, EditLine, EditNote, EditTitle, KindWords, KindsOpen, PlaceList, PlaceWord,
+    SelectField,
 };
 
 use super::editor::{Ed, Kind, Uses, file_stays};
@@ -62,9 +63,17 @@ pub fn head(title: EditTitle) -> Div {
 
 /// The head of an entry with these words in it: their lists hang from the axis
 /// and may reach back over the tile.
-fn head_with(ed: &Ed, kinds: KindWords) -> Div {
+fn head_with(ed: &Ed, kinds: KindWords, place: PlaceWord) -> Div {
     let tile = EntryTile::new(FpIcon::TypeWeb);
-    head(EditTitle::new(ed.shape, tile, ed.name("city-name")).kind(kinds))
+    head(
+        EditTitle::new(ed.shape, tile, ed.name("city-name"))
+            .kind(kinds)
+            .place(place),
+    )
+}
+
+fn home() -> Option<SharedString> {
+    Some(say("Zuhause", "Home"))
 }
 
 fn around_the_fields(ed: &Ed) -> Vec<Div> {
@@ -81,12 +90,16 @@ fn around_the_fields(ed: &Ed) -> Vec<Div> {
             "a new entry",
             head(
                 EditTitle::new(shape, login(), ed.name("new-name"))
-                    .kind(ed.kinds(Uses::Private, Kind::Web)),
+                    .kind(ed.kinds(Uses::Private, Kind::Web))
+                    .place(ed.place(None, false)),
             ),
         ),
-        part("an entry that exists", head_with(ed, kinds())),
         part(
-            "name and kind changed",
+            "an entry that exists",
+            head_with(ed, kinds(), ed.place(home(), false)),
+        ),
+        part(
+            "name, kind and place changed",
             head(
                 EditTitle::new(
                     shape,
@@ -97,12 +110,21 @@ fn around_the_fields(ed: &Ed) -> Vec<Div> {
                     ed.kinds(Uses::Private, Kind::Web)
                         .of_entry()
                         .on_undo(|_, _, _| {}),
-                ),
+                )
+                .place(ed.place(home(), false).on_undo(|_, _, _| {})),
             ),
         ),
         part(
             "keyboard focus on the kinds",
-            head_with(ed, ed.kinds(Uses::Private, Kind::Note).ringed(true)),
+            head_with(
+                ed,
+                ed.kinds(Uses::Private, Kind::Note).ringed(true),
+                ed.place(home(), false),
+            ),
+        ),
+        part(
+            "keyboard focus on the place",
+            head_with(ed, kinds(), ed.place(home(), false).ringed(true)),
         ),
     ]
 }
@@ -111,18 +133,38 @@ fn lists(ed: &Ed) -> Vec<Div> {
     let more = |uses| {
         let open = KindsOpen { at: 0, all: false };
         let kinds = ed.kinds(uses, Kind::Web).open(Some(open));
-        head_with(ed, kinds)
+        head_with(ed, kinds, ed.place(home(), false))
     };
     let kinds = |uses, all| {
         let kinds = ed.kinds(uses, Kind::Web).of_entry();
         let kinds = kinds.open(Some(KindsOpen { at: 0, all }));
-        head_with(ed, kinds)
+        head_with(ed, kinds, ed.place(home(), false))
+    };
+    let place = |folder: SharedString, team_vault, list: PlaceList| {
+        let kinds = ed.kinds(Uses::Private, Kind::Web).of_entry();
+        let place = ed.place(Some(folder), team_vault).open(Some(list));
+        head_with(ed, kinds, place)
     };
     vec![
         with_room("more kinds", more(Uses::Private), 350.),
         with_room("more kinds at work", more(Uses::Work), 350.),
         with_room("the kinds of an entry", kinds(Uses::Private, false), 280.),
         with_room("all of them", kinds(Uses::Private, true), 340.),
+        with_room(
+            "a few folders",
+            place(say("Zuhause", "Home"), false, ed.few_folders()),
+            280.,
+        ),
+        with_room(
+            "many folders",
+            place(CUSTOMER.into(), true, ed.many_folders()),
+            480.,
+        ),
+        with_room(
+            "what the search found",
+            place(CUSTOMER.into(), true, ed.found_folders()),
+            310.,
+        ),
     ]
 }
 

@@ -4,8 +4,8 @@
 //! an entry, is made up and stands here in German and in English, [`Fields`].
 
 use ferrispass::ui::ds::components::main_window::{
-    EditBar, EditField, EditLine, EditNote, HiddenField, KindChoice, KindWords, RemovedField,
-    SaveButton,
+    EditBar, EditField, EditLine, EditNote, HiddenField, KindChoice, KindWords, PlaceChoice,
+    PlaceList, PlaceWord, RemovedField, SaveButton,
 };
 use ferrispass::{tp, tr};
 use gpui_component::input::TextareaState;
@@ -38,6 +38,8 @@ type WhileEmpty = fn(bool) -> SharedString;
 /// while it is empty.
 const LINES: &[(&str, Words, WhileEmpty)] = &[
     ("mail", mail, silent),
+    ("folders", nothing, |_| tr!("main.edit.search_folders")),
+    ("folders-test", || "test".into(), silent),
     // The utility of the city.
     ("city-name", || "Stadtwerke".into(), silent),
     ("city-wrong-code", || "418 203".into(), silent),
@@ -137,6 +139,20 @@ impl Fields {
 }
 
 // ------------------------------------------------------------- parts --
+
+const MUSTERWERK: &str = "Musterwerk GmbH";
+
+fn family() -> SharedString {
+    say("Familie", "Family")
+}
+
+fn money() -> SharedString {
+    say("Finanzen", "Money")
+}
+
+fn home() -> SharedString {
+    say("Zuhause", "Home")
+}
 
 /// What the parts of the editor need to be put together.
 pub struct Ed<'a> {
@@ -285,6 +301,19 @@ impl Ed<'_> {
             .on_move(|_, _, _| {})
     }
 
+    pub fn place(&self, folder: Option<SharedString>, team_vault: bool) -> PlaceWord {
+        let (mark, vault) = if team_vault {
+            (team_mark(self.cx), team())
+        } else {
+            (VaultMark::own(), personal())
+        };
+        PlaceWord::new("place", self.shape, mark, vault, folder)
+            .hangs_in(&self.room)
+            .on_pick(|_, _, _| {})
+            .on_open(|_, _, _| {})
+            .on_move(|_, _, _| {})
+    }
+
     /// A field of one line.
     pub fn text(&self, id: &'static str, name: impl Into<SharedString>, key: &str) -> EditField {
         EditField::new(id, name, self.samples.fields.line(key))
@@ -413,6 +442,65 @@ impl Ed<'_> {
         let name = tr!("main.edit.file");
         let gone = RemovedField::new("file", name.clone(), file_stays()).on_undo(|_, _, _| {});
         EditLine::new(self.shape, name).field(gone)
+    }
+
+    pub fn few_folders(&self) -> PlaceList {
+        let places = [
+            PlaceChoice::vault(VaultMark::own(), personal()),
+            PlaceChoice::folder(family(), 0),
+            PlaceChoice::folder(money(), 0),
+            PlaceChoice::folder(home(), 0).current(true),
+        ];
+        PlaceList::new(places, 3)
+    }
+}
+
+// ----------------------------------------------------------- systems --
+
+impl Ed<'_> {
+    pub fn many_folders(&self) -> PlaceList {
+        let tests = || say("Testsysteme", "Test systems");
+        let portals = || say("Portale", "Portals");
+        let folder = |name: SharedString, level| PlaceChoice::folder(name, level);
+        let places = [
+            folder(say("Archiv", "Archive"), 0),
+            folder("Brenner Antriebe".into(), 0),
+            folder("S/4HANA".into(), 1),
+            folder(tests(), 2),
+            folder(say("Intern", "Internal"), 0),
+            folder(say("Vorlagen", "Templates"), 1),
+            folder(MUSTERWERK.into(), 0),
+            folder(portals(), 1),
+            folder("S/4HANA".into(), 1),
+            folder(tests(), 2),
+            folder(CUSTOMER.into(), 0).current(true),
+            folder(portals(), 1),
+            folder("S/4HANA".into(), 1),
+            folder(tests(), 2),
+            folder(say("Partner", "Partners"), 0),
+            folder(say("Schulung", "Training"), 0),
+        ];
+        PlaceList::new(places, 10)
+            .searches(self.samples.fields.line("folders"))
+            .new_folder_in(CUSTOMER)
+    }
+
+    pub fn found_folders(&self) -> PlaceList {
+        let found =
+            |name: SharedString, within: &str| PlaceChoice::found(name, 0..4, within.to_string());
+        let tests = || say("Testsysteme", "Test systems");
+        let places = [
+            found(tests(), "Nordhafen AG, S/4HANA"),
+            found(tests(), "Brenner Antriebe, S/4HANA"),
+            found(tests(), "Musterwerk GmbH, S/4HANA"),
+            found(
+                say("Testzugänge", "Test logins"),
+                &say("Intern", "Internal"),
+            ),
+        ];
+        PlaceList::new(places, 0)
+            .searches(self.samples.fields.line("folders-test"))
+            .new_folder_in(CUSTOMER)
     }
 }
 

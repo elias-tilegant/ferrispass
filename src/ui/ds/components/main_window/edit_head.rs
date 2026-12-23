@@ -1,5 +1,5 @@
-//! The head of the editor: the tile, the name in its field, and the kind
-//! under it.
+//! The head of the editor: the tile, the name in its field, and the kind and
+//! the place under it.
 //!
 //! Everything stands where the head of the reading view has it.
 
@@ -10,17 +10,20 @@ use gpui::{
 
 use super::EntryShape;
 use super::edit_kinds::KindWords;
+use super::edit_place::PlaceWord;
 use super::editor::{EditField, INSET, edit_line};
 use super::tile::EntryTile;
+use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 
-/// The tile and the name of the entry, with its kind.
+/// The tile and the name of the entry, with its kind and its place.
 #[derive(IntoElement)]
 pub struct EditTitle {
     shape: EntryShape,
     tile: EntryTile,
     name: EditField,
     kind: Option<KindWords>,
+    place: Option<PlaceWord>,
 }
 
 impl EditTitle {
@@ -32,11 +35,17 @@ impl EditTitle {
             tile,
             name: name.entry_name(shape),
             kind: None,
+            place: None,
         }
     }
 
     pub fn kind(mut self, kind: KindWords) -> Self {
         self.kind = Some(kind);
+        self
+    }
+
+    pub fn place(mut self, place: PlaceWord) -> Self {
+        self.place = Some(place);
         self
     }
 }
@@ -55,7 +64,11 @@ impl RenderOnce for EditTitle {
             .flex_1()
             .min_w(px(0.))
             .child(name)
-            .children(self.kind.map(|kind| div().pt(u(7.)).child(kind)));
+            .children(self.kind.map(|kind| div().pt(u(7.)).child(kind)))
+            .children(
+                self.place
+                    .map(|place| div().pt(u(dimension::SPACE_4)).child(place)),
+            );
         let tile = self.tile.large(shape);
         if shape.stacked() {
             // As in the reading view, the tile stands beside the texts.
