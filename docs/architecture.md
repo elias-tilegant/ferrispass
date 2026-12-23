@@ -233,6 +233,41 @@ Coverage for the fork and FerrisPass proves that the merge preserves:
 
 Continue exercising round trips through FerrisPass, KeePassXC, and KeePass2 with divergent local/remote fixtures when changing this path.
 
+### Order of the earlier versions
+
+KeePass and KeePassXC write the earlier versions of an entry oldest first.
+KeePassXC makes room by dropping the versions at the front of that list,
+whatever their time, so the order in the file decides what another program
+throws away. `src/keepass/history.rs` does the same: a change puts the version
+it replaces at the back, and when there are more than the vault's
+`HistoryMaxItems` the ones at the front go, second copies first. No time is
+compared there. A clock that was ahead once must not make the password somebody
+just replaced look like the oldest one.
+
+The fork's `track_changes` puts a new version at the front, and FerrisPass wrote
+that order up to 0.9.5. `parse_database_bytes`, which every file the app reads
+comes through, puts such a list right by time. It is known by where it begins:
+newer versions in front of older ones. Any other list stays as it is, also one
+in which a later time goes back. A list of another program that begins with a
+version dated ahead looks the same and is turned once. Reading a vault this way
+is not a change. The file, its hash and the document's generation stay the same,
+and the next save writes the order.
+
+The fork's merge unites two histories by time alone. It puts versions of one
+second in once more at every merge, so a device never stopped saving, and it
+comes out in another order depending on which copy it started from. `apply_picks`
+therefore notes what both copies hold before the merge and applies the order
+after it, when the vault has the limit it is going to have. A version both copies
+hold keeps the place both have it in, and one only one copy holds stays between
+its neighbors there. Where the copies disagree, the one with more versions
+decides, and of two as long a rule that is the same from both sides. Versions the
+limit drops have no say in the order of the ones that stay. A version the merge
+archives beyond the noted ones is kept at the place its time gives it. Both
+copies and the result are put in order the way a file is when it is read, because
+that is how the next device sees it. The version that loses a conflict is
+archived in the copy it comes from, because its attachments and its picture are
+only known there.
+
 ## Async runtime
 
 GPUI provides its own task scheduler. Two flavors:

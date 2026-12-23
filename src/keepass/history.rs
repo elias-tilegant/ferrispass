@@ -1,0 +1,517 @@
+//! The earlier versions of an entry and the order they stand in.
+//!
+//! In memory and in every file this app writes they stand oldest first, as
+//! KeePass and KeePassXC have them. The place decides, not the time: a change
+//! puts the version it replaces at the back, and the ones at the front go when
+//! there are too many. A clock that was ahead once must not make the password
+//! somebody just replaced look like the oldest one.
+//!
+//! Times are asked in two places only, where the place says nothing: to put
+//! right a list this app wrote the wrong way round up to 0.9.5
+//! ([`put_in_order`]), and to bring together what two copies of a vault each
+//! hold alone ([`unite`]).
+
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use chrono::NaiveDateTime;
+use keepass::db::{
+    AttachmentId, CustomIconId, Database, Entry, EntryId, EntryMut, EntryRef, History, Times,
+};
+use sha2::{Digest as _, Sha256};
+
+use super::document::history_cap;
+use super::merge::{Contents, history_version_digest};
+
+/// A history with these versions, given from the oldest to the newest.
+fn history_of(versions: Vec<Entry>) -> History {
+    let mut history = History::default();
+    // `add_entry` puts a version at the front.
+    for version in versions.into_iter().rev() {
+        history.add_entry(version);
+    }
+    history
+}
+
+/// Put right every list this app wrote the wrong way round. For a database
+/// that was just read from a file, where it is not a change and nothing has to
+/// be saved because of it, and for one a merge made, so that the list in
+/// memory is the one the next device reads from the file.
+pub(crate) fn put_in_order(db: &mut Database) {
+    db.foreach_entry_mut(|mut entry| {
+        let Some(history) = entry.history.as_ref() else {
+            return;
+        };
+        let versions = history.get_entries();
+        if let Some(order) = order_of_a_reversed_list(versions, entry.times.last_modification) {
+            let versions = order.iter().map(|at| versions[*at].clone()).collect();
+            entry.history = Some(history_of(versions));
+        }
+    });
+}
+
+/// Where the versions stand from the oldest to the newest, or `None` for a
+/// list that is to stay as it is.
+///
+/// Up to 0.9.5 this app put a new version at the front, so a list it had a
+/// hand in begins with a stretch that runs from newer to older. Only that
+/// stretch goes behind the others, by time. A list that begins with older
+/// versions came from another program, and where a time goes back further on,
+/// a clock was set. A version without a time, or dated after the one the entry
+/// has `now`, tells nothing about the order.
+///
+/// One list of another program is taken for ours: a clock ran ahead, that
+/// version has come to the front, and the entry has a later time by now. The
+/// list is turned once and stays so. That costs the place of a version and not
+/// the version, but with a full history the one after it is dropped first, in
+/// place of the one the clock had dated ahead. The file does not say who wrote
+/// it, so the two cannot be told apart.
+///
+/// What comes out never begins with such a stretch, so a list is put in order
+/// once and stays.
+fn order_of_a_reversed_list(versions: &[Entry], now: Option<NaiveDateTime>) -> Option<Vec<usize>> {
+    // The epoch is what the fork's merge writes for a time that is missing.
+    let time = |at: usize| {
+        let time = versions[at].times.last_modification;
+        time.filter(|time| *time != Times::epoch())
+    };
+    let telling: Vec<usize> = (0..versions.len())
+        .filter(|at| time(*at).is_some_and(|time| now.is_none_or(|now| time <= now)))
+        .collect();
+    let steps: Vec<Ordering> = telling
+        .windows(2)
+        .map(|pair| time(pair[1]).cmp(&time(pair[0])))
+        .collect();
+    let rise = steps.iter().position(|step| step.is_gt());
+    let start = &steps[..rise.unwrap_or(steps.len())];
+    let last_fall = start.iter().rposition(|step| step.is_lt())?;
+    let front = match rise {
+        Some(_) => telling[last_fall + 1],
+        None => versions.len(),
+    };
+    let front_reversed: Vec<usize> = (0..front).rev().collect();
+    let rest: Vec<usize> = (front..versions.len()).collect();
+    Some(interleave(&rest, &front_reversed, |at| {
+        time(at).unwrap_or(NaiveDateTime::MAX)
+    }))
+}
+
+/// Archive what an entry holds now. Called before every change, in place of
+/// the fork's `track_changes`, which puts the version in front of the others.
+pub(crate) fn archive(entry: &mut EntryMut<'_>) {
+    append(entry);
+    keep_the_newest(entry, &mut Contents::default());
+}
+
+/// Put what an entry holds now behind its earlier versions.
+pub(crate) fn append(entry: &mut EntryMut<'_>) {
+    let earlier = entry.history.take().unwrap_or_default();
+    let mut versions = earlier.get_entries().clone();
+    versions.push(Entry::clone(entry));
+    entry.history = Some(history_of(versions));
+}
+
+/// Trim every entry's history to the vault's `HistoryMaxItems`. The fork's
+/// merge does not, so repeated merges would grow the vault without bound -
+/// until the 250 MB save limit refuses to write it at all.
+pub(crate) fn enforce_limits(db: &mut Database) {
+    let mut contents = Contents::default();
+    db.foreach_entry_mut(|mut entry| keep_the_newest(&mut entry, &mut contents));
+}
+
+/// Drop as many as are over the vault's `HistoryMaxItems`: first second copies
+/// of a version, which merges up to 0.9.5 left behind, then the ones at the
+/// front.
+// ponytail: HistoryMaxSize (byte cap) is not enforced, only the item count;
+// add it if vaults with huge notes/attachment history show up in practice.
+fn keep_the_newest(entry: &mut EntryMut<'_>, contents: &mut Contents) {
+    let now = entry.as_ref();
+    let held = now.history.as_ref().map_or(0, |h| h.get_entries().len());
+    let Some(cap) = history_cap(now.database()).filter(|cap| held > *cap) else {
+        return;
+    };
+    let mut seen = HashSet::new();
+    let mut only_copy: Vec<bool> = keys(&now, contents)
+        .into_iter()
+        .rev()
+        .map(|key| seen.insert(key))
+        .collect();
+    only_copy.reverse();
+    let mut places: Vec<usize> = (0..held).collect();
+    places.sort_by_key(|at| only_copy[*at]);
+    let mut kept = places.split_off(held - cap);
+    kept.sort_unstable();
+    let versions = kept.into_iter().filter_map(|at| now.historical(at));
+    let versions = versions.map(|version| Entry::clone(&version)).collect();
+    entry.history = Some(history_of(versions));
+}
+
+/// What tells one version of an entry from every other: the second it was
+/// made in and a digest of all it holds, the same in every copy of the vault.
+type Key = (NaiveDateTime, [u8; 32]);
+
+/// Stricter than the report about a merge, which leaves out markers and the
+/// former group: a version that differs in one of them is a version.
+fn key(version: &EntryRef<'_>, contents: &mut Contents) -> Key {
+    let plugin_data: BTreeMap<_, _> = version.custom_data.iter().collect();
+    let mut hasher = Sha256::new();
+    hasher.update(history_version_digest(version, contents));
+    hasher.update(format!(
+        "{plugin_data:?}{:?}",
+        version.previous_parent_group
+    ));
+    // The fork's merge gives a version without a time the epoch.
+    let time = version.times.last_modification.unwrap_or_else(Times::epoch);
+    (time, hasher.finalize().into())
+}
+
+/// Whether two versions hold the same, whenever they were made. With what is
+/// known of the contents of the database each is from.
+pub(crate) fn hold_the_same(
+    one: &EntryRef<'_>,
+    other: &EntryRef<'_>,
+    [here, there]: &mut [Contents; 2],
+) -> bool {
+    key(one, here).1 == key(other, there).1
+}
+
+fn keys(entry: &EntryRef<'_>, contents: &mut Contents) -> Vec<Key> {
+    earlier(entry)
+        .map(|version| key(&version, contents))
+        .collect()
+}
+
+fn earlier<'a>(entry: &'a EntryRef<'_>) -> impl Iterator<Item = EntryRef<'a>> {
+    (0..).map_while(|at| entry.historical(at))
+}
+
+/// What the history of an entry is to be after a merge.
+pub(crate) enum Settled {
+    /// The other copy adds nothing, no limit takes anything away, and the
+    /// merge replaces nothing because both are of one time, so the list stays
+    /// as it is.
+    AsItWas(Option<History>),
+    /// What each copy holds, ours first. The order follows after the merge,
+    /// when the vault has the limit it is going to have.
+    Together([Vec<Key>; 2]),
+}
+
+/// Settle the histories of the entries both copies hold, before the fork
+/// merges them. Its own union goes by time alone, puts some versions in twice
+/// and comes out in another order for each side.
+pub(crate) fn settle(ours: &Database, theirs: &Database) -> Vec<(EntryId, Settled)> {
+    // The number of an attachment or a picture means something in its own
+    // database only, so in two lists that are equal what it stands for has to
+    // be the same as well. Compared once for each number.
+    let attachments: HashSet<AttachmentId> = ours
+        .iter_all_attachments()
+        .filter(|ours| {
+            let theirs = theirs.attachment(ours.id());
+            theirs.is_some_and(|theirs| ours.data == theirs.data)
+        })
+        .map(|same| same.id())
+        .collect();
+    let pictures: HashSet<CustomIconId> = ours
+        .iter_all_custom_icons()
+        .filter(|ours| {
+            let theirs = theirs.custom_icon(ours.id());
+            theirs.is_some_and(|theirs| ours.data == theirs.data)
+        })
+        .map(|same| same.id())
+        .collect();
+    let same_contents = |version: EntryRef<'_>| {
+        let picture = version.custom_icon();
+        picture.is_none_or(|picture| pictures.contains(&picture.id()))
+            && version
+                .attachments()
+                .all(|attachment| attachments.contains(&attachment.id()))
+    };
+    let (mut our_contents, mut their_contents) = (Contents::default(), Contents::default());
+    // The merged vault has one of the two limits.
+    let limits = [ours, theirs].map(|db| history_cap(db).unwrap_or(usize::MAX));
+    let limit = limits[0].min(limits[1]);
+    let mut settle_one = |our: &EntryRef<'_>, their: &EntryRef<'_>| {
+        let one_time = our.times.last_modification == their.times.last_modification;
+        // The merge gives a version without a time the epoch. Both copies get
+        // that, or each would keep its own.
+        let dated = our.history.as_ref().is_none_or(|history| {
+            let mut versions = history.get_entries().iter();
+            versions.all(|version| version.times.last_modification.is_some())
+        });
+        let untouched = one_time && dated;
+        if our.history != their.history || !untouched || !earlier(our).all(same_contents) {
+            let ours = keys(our, &mut our_contents);
+            let theirs = keys(their, &mut their_contents);
+            if unite(&ours, &theirs) != ours || !untouched || ours.len() > limit {
+                return Settled::Together([ours, theirs]);
+            }
+        }
+        Settled::AsItWas(our.history.clone())
+    };
+    ours.iter_all_entries()
+        .filter_map(|our| Some((our.id(), settle_one(&our, &theirs.entry(our.id())?))))
+        .collect()
+}
+
+/// Give the entries of a merged database the histories settled before.
+///
+/// A clumsy order costs nothing here, a lost version is gone for good.
+/// So what the merge has archived beyond the settled list is kept, at the
+/// place its time gives it, unless a settled version or the entry itself holds
+/// the same. It often does: the version that lost a conflict is archived with
+/// its own time before the merge, and by the fork with a stand-in. And where a
+/// settled version is not to be found, the entry keeps all the merge has made.
+pub(crate) fn apply(merged: &mut Database, histories: Vec<(EntryId, Settled)>) {
+    let mut contents = Contents::default();
+    let limit = history_cap(merged).unwrap_or(usize::MAX);
+    for (id, settled) in histories {
+        let Some(mut entry) = merged.entry_mut(id) else {
+            continue;
+        };
+        let order = match settled {
+            Settled::AsItWas(history) => {
+                entry.history = history;
+                continue;
+            }
+            Settled::Together([ours, theirs]) => unite_within(limit, &ours, &theirs),
+        };
+        let now = entry.as_ref();
+        let found = keys(&now, &mut contents);
+        let place_of: HashMap<Key, usize> = found.iter().copied().zip(0..).collect();
+        let settled: Option<Vec<usize>> =
+            order.iter().map(|key| place_of.get(key).copied()).collect();
+        let places = if let Some(settled) = settled {
+            let mut held: HashSet<[u8; 32]> = order.iter().map(|key| key.1).collect();
+            held.insert(key(&now, &mut contents).1);
+            let mut beyond: Vec<usize> = place_of
+                .into_iter()
+                .filter(|(key, _)| !held.contains(&key.1))
+                .map(|(_, at)| at)
+                .collect();
+            beyond.sort_unstable_by_key(|at| made(found[*at]));
+            interleave(&settled, &beyond, |at| made(found[at]))
+        } else {
+            // The fork's list, which begins with the newest.
+            (0..found.len()).rev().collect()
+        };
+        let versions = places.into_iter().filter_map(|at| now.historical(at));
+        let versions = versions.map(|version| Entry::clone(&version)).collect();
+        entry.history = Some(history_of(versions));
+    }
+}
+
+/// As [`unite`], with the versions the limit is going to drop in front.
+///
+/// Those have no say in the order of the ones that stay. A file can hold some
+/// that this device has dropped before, and when they counted, the same few
+/// versions could change places at every sync and be saved every time.
+fn unite_within(limit: usize, ours: &[Key], theirs: &[Key]) -> Vec<Key> {
+    let mut united = unite(ours, theirs);
+    let stay: HashSet<Key> = united
+        .split_off(united.len().saturating_sub(limit))
+        .into_iter()
+        .collect();
+    let [ours, theirs] = [ours, theirs].map(|list| -> Vec<Key> {
+        let list = list.iter().filter(|key| stay.contains(key));
+        list.copied().collect()
+    });
+    united.extend(unite(&ours, &theirs));
+    united
+}
+
+/// One order for the versions two copies hold, the same whichever comes
+/// first, so that two devices end with the same file.
+///
+/// What both hold keeps the order both have it in. Where they disagree, the
+/// copy that holds more counts, because a merge made it, and of two as long
+/// the one with the older version at the first difference. A version only one
+/// copy holds stays between the neighbors it has there.
+fn unite(ours: &[Key], theirs: &[Key]) -> Vec<Key> {
+    let (ours, theirs) = (once_each(ours), once_each(theirs));
+    let common: HashSet<Key> = {
+        let ours: HashSet<Key> = ours.iter().copied().collect();
+        theirs
+            .iter()
+            .copied()
+            .filter(|key| ours.contains(key))
+            .collect()
+    };
+    let shared = |side: &[Key]| -> Vec<Key> {
+        side.iter()
+            .copied()
+            .filter(|key| common.contains(key))
+            .collect()
+    };
+    let shared = match ours.len().cmp(&theirs.len()) {
+        Ordering::Greater => shared(&ours),
+        Ordering::Less => shared(&theirs),
+        Ordering::Equal => shared(&ours).min(shared(&theirs)),
+    };
+    let (mut our_gaps, mut their_gaps) = (
+        ours.split(|key| common.contains(key)),
+        theirs.split(|key| common.contains(key)),
+    );
+    let mut united = Vec::new();
+    for at in 0..=shared.len() {
+        let gap = (our_gaps.next(), their_gaps.next());
+        united.extend(interleave(
+            gap.0.unwrap_or_default(),
+            gap.1.unwrap_or_default(),
+            made,
+        ));
+        united.extend(shared.get(at));
+    }
+    united
+}
+
+/// A list without second copies. The later one stays.
+fn once_each(versions: &[Key]) -> Vec<Key> {
+    let mut seen = HashSet::new();
+    let mut once: Vec<Key> = versions.iter().rev().copied().collect();
+    once.retain(|key| seen.insert(*key));
+    once.reverse();
+    once
+}
+
+/// When a version was made, as far as its key can tell. The digest settles
+/// what two copies hold of the same second, the same way for both.
+fn made(key: Key) -> Key {
+    if key.0 == Times::epoch() {
+        (NaiveDateTime::MAX, key.1)
+    } else {
+        key
+    }
+}
+
+/// Two lists as one, by the time their versions were made, each in its own
+/// order. At the same time the first list goes first.
+///
+/// Nothing is newer than what comes after it. A version whose time says so
+/// was made with a clock ahead and counts as old as the next one, like one
+/// that has no time at all.
+fn interleave<T: Copy, M: Ord + Copy>(first: &[T], second: &[T], made: impl Fn(T) -> M) -> Vec<T> {
+    let mut all: Vec<(M, T)> = Vec::with_capacity(first.len() + second.len());
+    for list in [second, first] {
+        let mut next = None;
+        for version in list.iter().rev() {
+            let own = made(*version);
+            let counts_as = next.map_or(own, |next| own.min(next));
+            next = Some(counts_as);
+            all.push((counts_as, *version));
+        }
+    }
+    // Pushed from the back, so this is the first list and then the second.
+    all.reverse();
+    all.sort_by_key(|(counts_as, _)| *counts_as);
+    all.into_iter().map(|(_, version)| version).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use keepass::db::{Value, fields};
+
+    fn made_in(second: i64) -> Option<NaiveDateTime> {
+        Some(Times::epoch() + chrono::TimeDelta::seconds(second))
+    }
+
+    /// An entry of second 9 as the fork's merge leaves it, with its earlier
+    /// versions from the newest to the oldest, and their keys oldest first.
+    fn merged_by_the_fork(earlier: &[(i64, &str)]) -> (Database, EntryId, Vec<Key>) {
+        let mut db = Database::new();
+        let mut root = db.root_mut();
+        let mut entry = root.add_entry();
+        let mut history = History::default();
+        for (second, notes) in earlier {
+            entry.set_unprotected(fields::NOTES, *notes);
+            entry.times.last_modification = made_in(*second);
+            history.add_entry(Entry::clone(&entry));
+        }
+        entry.set_unprotected(fields::NOTES, "now");
+        entry.times.last_modification = made_in(9);
+        entry.history = Some(history);
+        let mut order = keys(&entry.as_ref(), &mut Contents::default());
+        order.reverse();
+        let id = entry.id();
+        (db, id, order)
+    }
+
+    fn notes(db: &Database, id: EntryId) -> Vec<String> {
+        let entry = db.entry(id).expect("entry");
+        let history = entry.history.as_ref().expect("a history");
+        let notes = history.get_entries().iter().map(|v| v.get(fields::NOTES));
+        notes.map(|notes| notes.expect("notes").into()).collect()
+    }
+
+    /// A settled version that is not to be found must not take another one
+    /// with it, not even one that holds the same under another time, and what
+    /// the merge has made is not trimmed from the wrong end.
+    #[test]
+    fn a_version_that_is_not_there_costs_no_other() {
+        let (mut db, id, mut order) = merged_by_the_fork(&[(1, "a"), (2, "b"), (3, "c")]);
+        order[0].0 = made_in(8).expect("a time");
+        apply(&mut db, vec![(id, Settled::Together([order, Vec::new()]))]);
+        assert_eq!(notes(&db, id), ["a", "b", "c"]);
+        db.meta.history_max_items = Some(2);
+        enforce_limits(&mut db);
+        assert_eq!(notes(&db, id), ["b", "c"]);
+    }
+
+    /// Two lists that read alike are the same only when the attachments and
+    /// pictures behind their numbers are.
+    #[test]
+    fn a_number_can_stand_for_something_else_in_the_other_file() {
+        let mut ours = Database::new();
+        let mut root = ours.root_mut();
+        let mut entry = root.add_entry();
+        entry.times.last_modification = made_in(1);
+        let file = entry.add_attachment("a", Value::Unprotected(vec![1])).id();
+        let picture = entry.set_icon_custom_new(vec![1]).id();
+        append(&mut entry);
+        let as_it_was = |theirs: &Database| {
+            let settled = settle(&ours, theirs);
+            matches!(settled[..], [(_, Settled::AsItWas(_))])
+        };
+        let mut theirs = ours.clone();
+        assert!(as_it_was(&theirs));
+        theirs.attachment_mut(file).expect("a file").data = Value::Unprotected(vec![2]);
+        assert!(!as_it_was(&theirs));
+        let mut theirs = ours.clone();
+        theirs.custom_icon_mut(picture).expect("a picture").data = vec![2];
+        assert!(!as_it_was(&theirs));
+    }
+
+    /// Two equal lists settle nothing where the entry itself is of two times:
+    /// the merge can still archive the older one, and nobody else has it.
+    #[test]
+    fn equal_lists_do_not_hide_what_the_merge_archives() {
+        let (mut ours, id, _) = merged_by_the_fork(&[(1, "a")]);
+        let mut theirs = ours.clone();
+        let mut entry = theirs.entry_mut(id).expect("entry");
+        entry.set_unprotected(fields::NOTES, "later");
+        entry.times.last_modification = made_in(10);
+        let histories = settle(&ours, &theirs);
+        ours.merge(&theirs).expect("merges");
+        apply(&mut ours, histories);
+        assert_eq!(notes(&ours, id), ["a", "now"]);
+    }
+
+    /// The merge can archive a version nobody settled. It is the only copy,
+    /// unless the entry still holds the same.
+    #[test]
+    fn a_version_nobody_settled_is_kept_at_its_time() {
+        for (beyond, kept) in [
+            ((2, "x"), vec!["a", "x", "c"]),
+            ((5, "x"), vec!["a", "c", "x"]),
+            // No time, as the merge writes it.
+            ((0, "x"), vec!["a", "c", "x"]),
+            ((2, "now"), vec!["a", "c"]),
+            ((0, "a"), vec!["a", "c"]),
+        ] {
+            let (mut db, id, mut order) = merged_by_the_fork(&[(1, "a"), beyond, (3, "c")]);
+            order.remove(1);
+            apply(&mut db, vec![(id, Settled::Together([order, Vec::new()]))]);
+            assert_eq!(notes(&db, id), kept, "{beyond:?}");
+        }
+    }
+}
