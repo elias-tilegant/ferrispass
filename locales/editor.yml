@@ -1,6 +1,6 @@
 _version: 2
-# The entry editor: what it says when the entry was changed elsewhere while
-# the editor was open.
+# The entry editor: what it says about a value while it is typed, and when the
+# entry was changed elsewhere while the editor was open.
 editor:
   # The same field was changed here and elsewhere. One sentence, and two
   # buttons that say which value stays.
@@ -105,3 +105,62 @@ editor:
   folder_renamed:
     en: This folder is called '%{folder}' by now. Save again to use your name.
     de: Dieser Ordner heißt inzwischen '%{folder}'. Sichere noch einmal, um deinen Namen zu nehmen.
+  # Under the password field: how strong it is, how long, and what it is made
+  # of. One that was typed or pasted is called weak or nothing, never strong.
+  password:
+    weak:
+      en: Weak
+      de: Schwach
+    medium:
+      en: Medium
+      de: Mittel
+    strong:
+      en: Strong
+      de: Stark
+    mixed:
+      one:
+        en: "%{strength}, %{count} character, mixed."
+        de: "%{strength}, %{count} Zeichen, gemischt."
+      other:
+        en: "%{strength}, %{count} characters, mixed."
+        de: "%{strength}, %{count} Zeichen, gemischt."
+    easy:
+      one:
+        en: "%{strength}, %{count} character, easy to type."
+        de: "%{strength}, %{count} Zeichen, abtippbar."
+      other:
+        en: "%{strength}, %{count} characters, easy to type."
+        de: "%{strength}, %{count} Zeichen, abtippbar."
+    characters:
+      one:
+        en: "%{strength}, %{count} character."
+        de: "%{strength}, %{count} Zeichen."
+      other:
+        en: "%{strength}, %{count} characters."
+        de: "%{strength}, %{count} Zeichen."
+    words:
+      one:
+        en: "%{strength}, %{count} word."
+        de: "%{strength}, %{count} Wort."
+      other:
+        en: "%{strength}, %{count} words."
+        de: "%{strength}, %{count} Wörter."
+    digits:
+      one:
+        en: "%{strength}, %{count} digit."
+        de: "%{strength}, %{count} Ziffer."
+      other:
+        en: "%{strength}, %{count} digits."
+        de: "%{strength}, %{count} Ziffern."
+    # Behind "Weak, 6 digits."
+    few_tries:
+      en: "%{what} Enough only where a few wrong tries lock the account."
+      de: "%{what} Das reicht nur, wo nach wenigen falschen Versuchen gesperrt wird."
+    # One that was typed or pasted and is not weak.
+    length:
+      one:
+        en: "%{count} character."
+        de: "%{count} Zeichen."
+      other:
+        en: "%{count} characters."
+        de: "%{count} Zeichen."

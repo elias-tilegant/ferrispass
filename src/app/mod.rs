@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod assets;
+pub mod editor;
 
 pub mod kinds;
 mod recents;

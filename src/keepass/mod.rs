@@ -2,6 +2,7 @@ mod document;
 pub mod limits;
 pub mod merge;
 pub mod password_gen;
+pub mod password_rule;
 pub(crate) mod repository;
 mod save_trouble;
 
