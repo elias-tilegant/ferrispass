@@ -38,6 +38,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::domain::CustomField;
+use crate::keepass::document::{history_cap, history_size_cap};
 use crate::keepass::repository::{
     STANDARD_FIELDS, collect_custom_fields, find_entry_id, find_group_id,
 };
@@ -696,7 +697,8 @@ fn meta_divergences(local: &Database, remote: &Database) -> Vec<MetaDivergence> 
         let (ours, theirs) = (normalised_group_uuid(ours), normalised_group_uuid(theirs));
         let here = ours.map(|id| folder_name(local, id));
         let there = theirs.map(|id| folder_name(remote, id));
-        if here != there || ours == theirs {
+        let shown = |name: &Option<String>| name.clone().unwrap_or_else(words::no_folder);
+        if shown(&here) != shown(&there) || ours == theirs {
             return [here, there];
         }
         let tagged = |name: Option<String>, id: Option<Uuid>| {
@@ -834,29 +836,29 @@ fn meta_divergences(local: &Database, remote: &Database) -> Vec<MetaDivergence> 
     // leaves a limit to the format and one that writes the format's own value
     // are not asked about: KeePassXC writes both out, and comparing the raw
     // options made a round trip through it a prompt with nothing at stake.
+    let (ours, theirs) = (history_cap(local), history_cap(remote));
     push(
         &mut out,
         MetaField::Settings,
         FieldName::HistoryEntries,
-        crate::keepass::document::history_cap(local)
-            != crate::keepass::document::history_cap(remote),
+        ours != theirs,
         || {
             (
-                words::limit(a.history_max_items, words::count),
-                words::limit(b.history_max_items, words::count),
+                words::limit(ours, words::count),
+                words::limit(theirs, words::count),
             )
         },
     );
+    let (ours, theirs) = (history_size_cap(local), history_size_cap(remote));
     push(
         &mut out,
         MetaField::Settings,
         FieldName::HistorySize,
-        crate::keepass::document::history_size_cap(local)
-            != crate::keepass::document::history_size_cap(remote),
+        ours != theirs,
         || {
             (
-                words::limit(a.history_max_size, words::size),
-                words::limit(b.history_max_size, words::size),
+                words::limit(ours, words::size),
+                words::limit(theirs, words::size),
             )
         },
     );
@@ -3416,8 +3418,8 @@ fn metadata_differences(local: &EntrySnapshot, remote: &EntrySnapshot) -> Vec<Me
     if local.view.override_url != remote.view.override_url {
         note(
             Setting::AddressOverride,
-            local.view.override_url.clone(),
-            remote.view.override_url.clone(),
+            local.view.override_url.as_deref().map(words::on_one_line),
+            remote.view.override_url.as_deref().map(words::on_one_line),
         );
     }
     if local.quality_check != remote.quality_check {
@@ -5991,6 +5993,65 @@ mod tests {
             "{:?}",
             conflict.fields
         );
+
+        // A file that leaves the limit to the format still has one, and the
+        // row says which.
+        let row = conflict
+            .fields
+            .iter()
+            .find(|field| field.label == "History entries kept")
+            .expect("the row for the limit");
+        assert_eq!((&*row.local, &*row.remote), ("10", "25"));
+    }
+
+    /// The address of an entry is text from the file. A line break in it must
+    /// not look like one more setting that changed.
+    #[test]
+    fn an_address_override_stays_on_its_line() {
+        let mut local = Database::new();
+        let id = add(&mut local, "GitHub", "secret");
+        let mut remote = fork(&local);
+        let one = |db: &mut Database, address: &str| {
+            db.entry_mut(id).expect("entry").override_url = Some(address.into());
+        };
+        one(&mut local, "cmd://open\nIcon: Default icon");
+        one(&mut remote, "cmd://open");
+        let [ours, theirs] =
+            [&local, &remote].map(|db| entry_to_snapshot(&db.entry(id).expect("entry")));
+        let lines = metadata_differences(&ours, &theirs);
+        let lines: Vec<_> = lines
+            .iter()
+            .map(|line| (&*line.local, &*line.remote))
+            .collect();
+        assert_eq!(
+            lines,
+            [(
+                "Address to open instead: \"cmd://open\\nIcon: Default icon\"",
+                "Address to open instead: cmd://open"
+            )]
+        );
+    }
+
+    /// A folder can have the very words for its name that stand for none.
+    #[test]
+    fn a_folder_named_like_no_folder_is_told_apart_from_none() {
+        let mut local = Database::new();
+        add(&mut local, "GitHub", "secret");
+        let mut remote = fork(&local);
+        let mut root = local.root_mut();
+        let mut group = root.add_group();
+        group.name = words::no_folder();
+        let id = group.id().uuid();
+        local.meta.entry_templates_group = Some(id);
+        remote.meta.entry_templates_group = None;
+        let conflict = diff(&local, &remote).metadata_conflict.expect("a question");
+        let row = conflict
+            .fields
+            .iter()
+            .find(|field| field.label == "Entry templates group")
+            .expect("the row for the templates");
+        assert_eq!(row.local, format!("{} ({id})", words::no_folder()));
+        assert_eq!(row.remote, words::no_folder());
     }
 
     /// An Auto-Type sequence is free text, and people put credentials in one:

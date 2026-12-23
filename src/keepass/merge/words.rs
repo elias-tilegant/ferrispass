@@ -282,12 +282,22 @@ pub(super) fn trash(on: bool, folder: Option<String>) -> String {
     format!("{}, {}", on_or_off(on), folder.unwrap_or_else(no_folder))
 }
 
-/// How many or how much, where a number below zero means no limit.
-pub(super) fn limit(value: Option<isize>, unit: impl Fn(u64) -> String) -> String {
-    match value.map(u64::try_from) {
-        None => not_set(),
-        Some(Ok(value)) => unit(value),
-        Some(Err(_)) => tr!("save.two_versions.value.unlimited").to_string(),
+/// How many or how much a vault keeps, `None` for all of it. It is the limit
+/// that applies, so a file that names none shows the one of the format.
+pub(super) fn limit(value: Option<usize>, unit: impl Fn(u64) -> String) -> String {
+    match value {
+        Some(value) => unit(value as u64),
+        None => tr!("save.two_versions.value.unlimited").to_string(),
+    }
+}
+
+/// Text from the file as it is, or in quotes where it would not look like one
+/// line of text.
+pub(super) fn on_one_line(text: &str) -> String {
+    if text.is_empty() || text.contains(char::is_control) {
+        format!("{text:?}")
+    } else {
+        text.to_owned()
     }
 }
 
