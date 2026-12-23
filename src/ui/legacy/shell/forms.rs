@@ -243,6 +243,7 @@ impl AppShell {
             otp: Zeroizing::new(self.new_entry_otp_input.read(cx).value().to_string()),
             expires: None,
             custom_fields,
+            files: Vec::new(),
         }
     }
 

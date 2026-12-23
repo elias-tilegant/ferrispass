@@ -25,6 +25,7 @@ fn in_file() -> EntryDraft {
         otp: Zeroizing::new("JBSWY3DPEHPK3PXP".into()),
         expires: Some(NaiveDate::default().and_time(NaiveTime::MIN) + chrono::Days::new(20_000)),
         custom_fields: vec![extra("Portal", "north"), extra("Empty", "")],
+        files: Vec::new(),
     }
 }
 

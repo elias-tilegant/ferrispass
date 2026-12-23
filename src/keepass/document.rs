@@ -18,6 +18,7 @@ use zeroize::Zeroizing;
 
 mod editing;
 mod entry_edit;
+mod files;
 mod open_steps;
 mod previous;
 
@@ -26,6 +27,7 @@ pub use entry_edit::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryField, FieldQuestion, FieldValue, FieldWrite,
     OpenedEntry, merge_edit,
 };
+pub use files::{EntryFile, FileTrouble};
 pub(crate) use open_steps::OpenSince;
 
 /// Tag we use to mark favourites. Compared case-insensitively on read so
@@ -56,9 +58,9 @@ pub struct VaultDocument {
     in_file: u64,
     /// See [`Self::has_open_step`].
     open_steps: HashMap<String, OpenSince>,
-    /// How often a merged database took the place of this one. An entry from
-    /// before cannot be put back into that: the files and icons it refers to
-    /// may have other numbers there.
+    /// How often a merged database took the place of this one or an entry was
+    /// removed for good. An entry from before cannot be put back after that:
+    /// the files and icons it refers to may have other numbers or be gone.
     replaced: u64,
     /// Canonical write target plus the exact bytes revision that was opened or
     /// last saved. Shared with background save payloads so a completed save
@@ -445,6 +447,9 @@ impl VaultDocument {
         if draft.expires.is_some() {
             entry_edit::set_expiry(&mut entry.times, draft.expires);
         }
+        for file in &draft.files {
+            entry.add_attachment(file.name(), file.value());
+        }
         let id = entry.id().to_string();
         self.refresh_snapshot();
         Ok(id)
@@ -740,6 +745,7 @@ impl VaultDocument {
                 .max(entry.times.location_changed),
         );
         entry.track_changes().remove();
+        self.replaced = self.replaced.wrapping_add(1);
         // `EntryTrack::remove` uses wall-clock seconds directly. A rapid edit
         // may already have advanced the entry timestamp to preserve ordering,
         // so make the tombstone monotonic as well or native merge can mistake
@@ -1127,6 +1133,8 @@ pub struct EntryDraft {
     /// write, so the editor can keep blank rows around without polluting
     /// the saved database.
     pub custom_fields: Vec<CustomField>,
+    /// The files by their names, which are all different.
+    pub files: Vec<EntryFile>,
 }
 
 /// The password must stay in a zeroizing container. A plain `String`
@@ -1169,6 +1177,7 @@ impl fmt::Debug for EntryDraft {
             .field("has_otp", &!self.otp.is_empty())
             .field("expires", &self.expires.is_some())
             .field("custom_field_count", &self.custom_fields.len())
+            .field("file_count", &self.files.len())
             .field(
                 "protected_custom_field_count",
                 &self
@@ -1181,7 +1190,7 @@ impl fmt::Debug for EntryDraft {
     }
 }
 
-/// Fill a new entry from `draft`, all but its tags and its expiry.
+/// Fill a new entry from `draft`, all but its tags, its expiry and its files.
 fn apply_draft_to_entry<E>(entry: &mut E, draft: &EntryDraft)
 where
     E: std::ops::DerefMut<Target = keepass::db::Entry>,
@@ -2313,6 +2322,7 @@ mod tests {
                 value: sentinels[8].into(),
                 protected: true,
             }],
+            files: Vec::new(),
         };
         let otp = OtpDisplay {
             code: sentinels[9].into(),
@@ -2753,6 +2763,7 @@ mod tests {
             otp: Zeroizing::new(String::new()),
             expires: None,
             custom_fields: Vec::new(),
+            files: Vec::new(),
         };
         let new_id = doc
             .create_entry(&root_id, &draft)
@@ -3681,6 +3692,7 @@ mod tests {
                             protected: true,
                         },
                     ],
+                    files: Vec::new(),
                 },
             )
             .expect("create");

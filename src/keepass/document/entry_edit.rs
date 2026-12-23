@@ -21,6 +21,7 @@ use chrono::NaiveDateTime;
 use keepass::db::{EntryId, GroupId, Times, fields};
 use zeroize::Zeroizing;
 
+use super::files::{FileWrites, merge_files};
 use super::{
     EntryDraft, MutationError, VaultDocument, find_entry_id, find_group_id, group_is_within,
     next_change_time,
@@ -214,6 +215,7 @@ impl OpenedEntry {
         if let Some(tags) = tags {
             self.fields.tags = tags;
         }
+        change.files.apply_to(&mut self.fields.files);
         if now.group_id != seen.group_id {
             self.group_id.clone_from(&now.group_id);
         }
@@ -343,6 +345,7 @@ pub struct FieldWrite {
 pub struct EditMerge {
     pub writes: Vec<FieldWrite>,
     pub tags: Option<Vec<String>>,
+    pub files: FileWrites,
     pub questions: Vec<FieldQuestion>,
 }
 
@@ -353,6 +356,7 @@ impl std::fmt::Debug for EditMerge {
             .debug_struct("EditMerge")
             .field("writes", &self.writes)
             .field("tag_count", &self.tags.as_ref().map(Vec::len))
+            .field("files", &self.files)
             .field("questions", &self.questions)
             .finish()
     }
@@ -360,7 +364,7 @@ impl std::fmt::Debug for EditMerge {
 
 impl EditMerge {
     fn is_empty(&self) -> bool {
-        self.writes.is_empty() && self.tags.is_none()
+        self.writes.is_empty() && self.tags.is_none() && self.files.is_empty()
     }
 }
 
@@ -400,6 +404,7 @@ pub fn merge_edit(opened: &EntryDraft, mine: &EntryDraft, current: &EntryDraft) 
         otp,
         expires,
         custom_fields,
+        files,
     } = opened;
 
     let mut merge = EditMerge::default();
@@ -452,6 +457,7 @@ pub fn merge_edit(opened: &EntryDraft, mine: &EntryDraft, current: &EntryDraft) 
         }
     }
     merge.tags = merge_tags(tags, &mine.tags, &current.tags);
+    merge.files = merge_files(files, &mine.files, &current.files);
     match decide(expires, &mine.expires, &current.expires) {
         Side::Current => {}
         Side::Mine => merge.writes.push(FieldWrite {
@@ -665,7 +671,7 @@ impl VaultDocument {
             entry_id: entry_id.to_string(),
             group_id: group.to_string(),
             in_trash: self.is_in_trash(group),
-            fields: self.held_fields(id)?,
+            fields: self.fields_and_files(id)?,
         })
     }
 
@@ -724,7 +730,7 @@ impl VaultDocument {
         }
 
         let current = self
-            .held_fields(entry_id)
+            .fields_and_files(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
         check_names(
             &mine.custom_fields,
@@ -775,7 +781,9 @@ impl VaultDocument {
         change: impl FnOnce(&mut EntryDraft),
     ) -> Result<(), MutationError> {
         let id = find_entry_id(&self.database, entry_id).ok_or(MutationError::EntryNotFound)?;
-        let current = self.held_fields(id).ok_or(MutationError::EntryNotFound)?;
+        let current = self
+            .fields_and_files(id)
+            .ok_or(MutationError::EntryNotFound)?;
         let mut changed = current.clone();
         change(&mut changed);
         check_names(&changed.custom_fields, &[&current.custom_fields])?;
@@ -878,14 +886,28 @@ impl VaultDocument {
         if let Some(tags) = &merge.tags {
             entry.as_mut().tags = tags.clone();
         }
+        for name in &merge.files.removed {
+            entry.as_mut().remove_attachment_by_name(name);
+        }
+        for file in &merge.files.added {
+            entry.as_mut().add_attachment(file.name(), file.value());
+        }
         entry.times.last_modification = Some(changed_at);
         drop(entry);
         self.refresh_snapshot();
         Ok(())
     }
 
+    fn fields_and_files(&self, entry_id: EntryId) -> Option<EntryDraft> {
+        Some(EntryDraft {
+            files: self.held_files(entry_id),
+            ..self.held_fields(entry_id)?
+        })
+    }
+
     /// The fields as the entry holds them. The title is the real one, not the
-    /// "Untitled" the list shows for an entry without one.
+    /// "Untitled" the list shows for an entry without one. The files are left
+    /// out, because each call would copy what is in them.
     fn held_fields(&self, entry_id: EntryId) -> Option<EntryDraft> {
         let entry = self.database.entry(entry_id)?;
         let text = |key: &str| entry.get(key).unwrap_or_default().to_string();
@@ -904,6 +926,7 @@ impl VaultDocument {
                 .then_some(entry.times.expiry)
                 .flatten(),
             custom_fields: collect_custom_fields(&entry),
+            files: Vec::new(),
         })
     }
 

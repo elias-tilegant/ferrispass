@@ -278,6 +278,12 @@ impl EditSession {
         let mut more = self.left_over();
         more.extend(self.added());
         more.extend(self.own_fields());
+        more.extend(self.files().iter().map(|file| Slot {
+            field: FormField::File(file.name().to_string()),
+            label: Addition::File.label(),
+            own: None,
+            removable: true,
+        }));
         let at = lines.len().saturating_sub(1).max(1);
         lines.splice(at..at, more.into_iter().map(|slot| vec![slot]));
         lines
@@ -295,7 +301,7 @@ impl EditSession {
 
     /// Shows the field so that somebody can fill it. An own field is the last
     /// row then. A file has to be chosen first, so for that nothing happens
-    /// here.
+    /// here, see [`Self::add_file`].
     pub fn add(&mut self, addition: Addition) {
         if addition == Addition::OwnField {
             self.add_extra(CustomField {
@@ -314,6 +320,7 @@ impl EditSession {
         match (&slot.field, slot.own) {
             (_, Some(row)) => self.remove_extra(row),
             (FormField::Entry(EntryField::Expires), _) => self.set_valid_until(None),
+            (FormField::File(name), _) => self.remove_file(name),
             (field, _) => self.set_text(field, ""),
         }
     }

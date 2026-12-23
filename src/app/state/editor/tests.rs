@@ -8,7 +8,7 @@ use crate::clipboard::AccessBehavior;
 use crate::clipboard::fake::FakePasteboard;
 use crate::domain::VaultGroup;
 use crate::keepass::password_rule::{PasswordRule, RuleKind};
-use crate::keepass::{EntryField, KeePassRepository};
+use crate::keepass::{EntryField, EntryFile, KeePassRepository};
 
 fn rule() -> PasswordRule {
     PasswordRule::new(RuleKind::Mixed)
@@ -524,4 +524,27 @@ fn a_lock_ends_every_open_step(cx: &mut TestAppContext) {
         state.open_for_test(there, file.expect("it opens"));
         assert_eq!(state.open_step(&entry), None);
     });
+}
+
+/// A file that is added while the vault can't be saved reaches it with the
+/// next try, without being chosen again.
+#[gpui::test]
+fn a_file_is_saved_with_its_entry(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    let contents = Zeroizing::new(b"ssh-ed25519".to_vec());
+    let key = EntryFile::new("key.pub", contents).expect("it is small");
+    bench.editor.add_file(key.clone());
+    bench.save(cx);
+    cx.run_until_parked();
+    assert!(matches!(bench.now(cx), EditorState::NotSaved(_)));
+    let is_new = FormField::File("key.pub".into());
+    assert!(bench.editor.is_changed(&is_new), "the file lacks it");
+    bench.repair(cx);
+    bench.save(cx);
+    cx.run_until_parked();
+    assert_eq!(bench.now(cx), EditorState::InFile);
+    assert!(!bench.editor.has_changes());
+    let file = KeePassRepository::open_with_password(bench.there(), "pw").expect("it opens");
+    let entry = file.open_entry(&bench.entry).expect("the entry");
+    assert_eq!(entry.fields().files, [key]);
 }

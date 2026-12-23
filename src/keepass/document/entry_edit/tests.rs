@@ -56,6 +56,7 @@ fn full_draft() -> EntryDraft {
         otp: Zeroizing::new("JBSWY3DPEHPK3PXP".into()),
         expires: None,
         custom_fields: vec![extra("SAP_CLIENT", "100", false)],
+        files: Vec::new(),
     }
 }
 

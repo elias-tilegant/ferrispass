@@ -15,14 +15,15 @@ use crate::app::state::VaultSessionId;
 use crate::domain::CustomField;
 use crate::keepass::password_rule::PasswordRule;
 use crate::keepass::{
-    Editing, EntryDraft, EntryField, FieldQuestion, FieldValue, FieldWrite, OpenSince, merge_edit,
+    EditMerge, Editing, EntryDraft, EntryField, EntryFile, FieldQuestion, FieldValue, FieldWrite,
+    OpenSince, merge_edit,
 };
 
 #[cfg(test)]
 mod tests;
 
 /// A place in the form that can be changed and taken back by itself.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum FormField {
     Kind,
     /// All tags together.
@@ -31,8 +32,25 @@ pub enum FormField {
     Address,
     ConnectWith,
     Port,
+    /// A file, by its name.
+    File(String),
     /// The folder is one of them.
     Entry(EntryField),
+}
+
+/// The name of a file is the person's own text, so only its length is printed.
+impl std::fmt::Debug for FormField {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Kind => formatter.write_str("Kind"),
+            Self::Tags => formatter.write_str("Tags"),
+            Self::Address => formatter.write_str("Address"),
+            Self::ConnectWith => formatter.write_str("ConnectWith"),
+            Self::Port => formatter.write_str("Port"),
+            Self::File(name) => write!(formatter, "File({} chars)", name.chars().count()),
+            Self::Entry(field) => write!(formatter, "Entry({field:?})"),
+        }
+    }
 }
 
 impl From<EntryField> for FormField {
@@ -224,6 +242,7 @@ impl EditSession {
             FormField::Address => self.server.address.clone(),
             FormField::ConnectWith => self.connect_with().name().to_string(),
             FormField::Port => self.server.port.clone(),
+            FormField::File(name) => name,
             FormField::Kind => String::new(),
         };
         Zeroizing::new(text)
@@ -262,7 +281,7 @@ impl EditSession {
                     self.set_connect_with(program);
                 }
             }
-            FormField::Kind => {}
+            FormField::Kind | FormField::File(_) => {}
         }
     }
 
@@ -360,7 +379,12 @@ impl EditSession {
 
     /// Everything that differs from the file, each place once.
     pub fn changes(&self) -> Vec<FormField> {
-        let (writes, tags) = self.writes();
+        let EditMerge {
+            writes,
+            tags,
+            files,
+            questions: _,
+        } = self.merge();
         let renamed = self.renamed(&writes);
         let mut changes = Vec::new();
         if self.kind != self.kind_in_file() {
@@ -373,9 +397,13 @@ impl EditSession {
                 changes.push(write.field.clone().into());
             }
         }
-        if tags {
+        if tags.is_some() {
             changes.push(FormField::Tags);
         }
+        let added = files.added.iter().map(|file| file.name().to_string());
+        let added = added.filter(|name| !files.removed.contains(name));
+        let files = files.removed.iter().cloned().chain(added);
+        changes.extend(files.map(FormField::File));
         if self.form.folder != self.folder_in_file() {
             changes.push(EntryField::Folder.into());
         }
@@ -436,6 +464,7 @@ impl EditSession {
                 self.server.port = address.port;
                 return self.write_address();
             }
+            FormField::File(name) => return self.take_file_back(name),
             FormField::Entry(EntryField::Folder) => {
                 self.form.folder = self.folder_in_file().to_string();
                 return;
@@ -450,7 +479,7 @@ impl EditSession {
             self.form.fields.put(field, was);
             return self.take_address_apart();
         };
-        let renamed = self.renamed(&self.writes().0);
+        let renamed = self.renamed(&self.merge().writes);
         let old_name = renamed.into_iter().find(|(_, now)| now == field);
         // The name in the form can have blanks around it, which are dropped
         // when it is saved.
@@ -522,11 +551,14 @@ impl EditSession {
         self.rolled = None;
     }
 
-    /// What a save would write into the file, and whether tags are part of it.
-    fn writes(&self) -> (Vec<FieldWrite>, bool) {
+    /// What a save would write into the file.
+    fn merge(&self) -> EditMerge {
         let in_file = self.fields_in_file();
-        let merge = merge_edit(in_file, &self.to_save(), in_file);
-        (merge.writes, merge.tags.is_some())
+        merge_edit(in_file, &self.to_save(), in_file)
+    }
+
+    pub(super) fn files_mut(&mut self) -> &mut Vec<EntryFile> {
+        &mut self.form.fields.files
     }
 
     /// The extra fields that have the same value under another name: the old

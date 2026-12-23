@@ -4,7 +4,8 @@ use zeroize::Zeroizing;
 
 use super::*;
 use crate::domain::{VaultGroup, VaultSnapshot};
-use crate::keepass::document::EntryField;
+use crate::keepass::KeePassRepository;
+use crate::keepass::document::{EntryField, EntryFile};
 
 fn named(title: &str, password: &str) -> EntryDraft {
     EntryDraft {
@@ -18,6 +19,8 @@ struct Bench {
     doc: VaultDocument,
     folder: String,
     entry: String,
+    /// Where its file is, once it has one.
+    disk: tempfile::TempDir,
 }
 
 /// A vault that is in its file, with one entry in a folder.
@@ -34,7 +37,13 @@ fn bench() -> Bench {
         .create_entry(&folder, &named("Mail", "in the file"))
         .expect("an entry");
     doc.note_in_file(doc.generation());
-    Bench { doc, folder, entry }
+    let disk = tempfile::tempdir().expect("a folder");
+    Bench {
+        doc,
+        folder,
+        entry,
+        disk,
+    }
 }
 
 impl Bench {
@@ -401,4 +410,194 @@ fn an_editing_prints_no_value() {
     for secret in ["never saved", "in the file", "Mail", "Portal"] {
         assert!(!printed.contains(secret), "{secret}: {printed}");
     }
+}
+
+fn file(name: &str, contents: &str) -> EntryFile {
+    let contents = Zeroizing::new(contents.as_bytes().to_vec());
+    EntryFile::new(name, contents).expect("it is small")
+}
+
+fn names(files: &[EntryFile]) -> Vec<&str> {
+    files.iter().map(EntryFile::name).collect()
+}
+
+impl Bench {
+    /// Saves the fields the editor holds, with these files.
+    fn save_files(&mut self, editing: &mut Editing, files: &[EntryFile]) {
+        let folder = self.folder.clone();
+        let mut mine = editing.in_vault().expect("opened").fields().clone();
+        mine.files = files.to_vec();
+        let saved = self.doc.save_editing(editing, &mine, &folder, None);
+        assert!(matches!(saved, Ok(EditOutcome::Done(_))));
+    }
+
+    /// The file has everything from here on.
+    fn settle(&mut self, editing: &mut Editing) {
+        self.doc.note_in_file(self.doc.generation());
+        self.doc.settle_editing(editing);
+    }
+
+    fn files(&self) -> Vec<EntryFile> {
+        let opened = self.doc.open_entry(&self.entry).expect("the entry");
+        opened.fields().files.clone()
+    }
+
+    fn versions(&self) -> usize {
+        self.entry()
+            .history
+            .map_or(0, |history| history.get_entries().len())
+    }
+
+    /// The vault as it comes out of its file.
+    fn through_the_file(&mut self) {
+        let path = self.disk.path().join("work.kdbx");
+        let saved = self.doc.save_payload().save_to(&path);
+        saved.expect("it is saved");
+        self.doc = KeePassRepository::open_with_password(path, "pw").expect("it opens");
+    }
+}
+
+#[test]
+fn files_go_into_the_vault_with_the_rest_of_the_edit() {
+    let mut bench = bench();
+    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    let folder = bench.folder.clone();
+    let mine = EntryDraft {
+        files: vec![file("Contract.pdf", "one"), file("key.pem", "two")],
+        ..named("Mail", "new")
+    };
+    let saved = bench.doc.save_editing(&mut editing, &mine, &folder, None);
+    assert!(matches!(saved, Ok(EditOutcome::Done(done)) if done.wrote()));
+    bench.through_the_file();
+    assert_eq!(bench.files(), mine.files);
+    assert_eq!(bench.versions(), 1, "one step for both");
+
+    // An editor that shows no files leaves them alone.
+    let opened = bench.doc.open_entry(&bench.entry).expect("the entry");
+    let before = bench.versions();
+    bench
+        .doc
+        .change_entry(&bench.entry, |fields| fields.notes = "x".into())
+        .expect("changed");
+    assert_eq!(bench.files(), mine.files);
+    assert_eq!(bench.versions(), before + 1);
+    let saved = bench.doc.save_edit(&opened, opened.fields(), None, None);
+    assert!(matches!(saved, Ok(EditOutcome::Done(done)) if !done.wrote()));
+    let mut held = bench.doc.database.iter_all_attachments();
+    assert!(held.all(|contents| contents.data.is_protected()));
+}
+
+#[test]
+fn a_removed_file_stays_in_the_earlier_version() {
+    let mut bench = bench();
+    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    let (contract, key) = (file("Contract.pdf", "one"), file("key.pem", "two"));
+    bench.save_files(&mut editing, &[contract.clone(), key.clone()]);
+    bench.through_the_file();
+    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    bench.save_files(&mut editing, std::slice::from_ref(&key));
+    bench.through_the_file();
+    assert_eq!(bench.files(), [key]);
+    let id = bench.doc.entry_id(&bench.entry).expect("the entry");
+    let entry = bench.doc.database.entry(id).expect("the entry");
+    let held: Vec<_> = (0..bench.versions())
+        .filter_map(|at| {
+            let version = entry.historical(at)?;
+            let kept = version.attachment_by_name("Contract.pdf")?;
+            Some(kept.data.get().clone())
+        })
+        .collect();
+    assert_eq!(held, [b"one"]);
+}
+
+/// The next try takes the place of the one that failed, with its files.
+#[test]
+fn a_file_waits_for_the_try_that_works() {
+    let mut bench = bench();
+    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    let (contract, key) = (file("Contract.pdf", "one"), file("key.pem", "two"));
+    bench.save_files(&mut editing, std::slice::from_ref(&contract));
+    assert!(editing.in_file().expect("opened").fields().files.is_empty());
+    let both = [contract.clone(), key.clone()];
+    bench.save_files(&mut editing, &both);
+    assert_eq!(bench.versions(), 1);
+    assert_eq!(bench.files(), both);
+    bench.settle(&mut editing);
+    assert_eq!(editing.in_file().expect("saved").fields().files, both);
+
+    bench.save_files(&mut editing, std::slice::from_ref(&key));
+    assert_eq!(names(&bench.files()), ["key.pem"]);
+    bench.doc.discard_editing(&mut editing).expect("given up");
+    assert_eq!(bench.files(), both, "the file still has both");
+    bench.through_the_file();
+    assert_eq!(bench.files(), both);
+}
+
+/// Contents go with the last entry that has them. So when another entry is
+/// removed for good, an earlier state of this one may refer to nothing, and is
+/// not put back.
+#[test]
+fn a_file_comes_back_although_another_entry_went() {
+    for given_up in [false, true] {
+        let mut bench = bench();
+        // The earlier version would keep the contents.
+        bench.doc.database.meta.history_max_items = Some(0);
+        let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+        let contract = [file("Contract.pdf", "one")];
+        bench.save_files(&mut editing, &contract);
+        let folder = bench.folder.clone();
+        let mut other = named("Other", "x");
+        other.files = vec![file("Plan.pdf", "three")];
+        if given_up {
+            let mut new = Editing::default();
+            bench.settle(&mut editing);
+            bench.save_files(&mut editing, &[]);
+            let saved = bench.doc.save_editing(&mut new, &other, &folder, None);
+            assert!(matches!(saved, Ok(EditOutcome::Done(_))));
+            bench.doc.discard_editing(&mut new).expect("given up");
+        } else {
+            let other = bench.doc.create_entry(&folder, &other).expect("an entry");
+            bench.settle(&mut editing);
+            bench.save_files(&mut editing, &[]);
+            bench.doc.delete_entry_permanent(&other).expect("removed");
+        }
+        bench.doc.discard_editing(&mut editing).expect("given up");
+        assert_eq!(bench.files(), contract);
+    }
+}
+
+/// What was changed elsewhere stays, and counts as in the file.
+#[test]
+fn files_from_elsewhere_stay_next_to_those_from_here() {
+    let mut bench = bench();
+    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    let (contract, key) = (file("Contract.pdf", "one"), file("key.pem", "two"));
+    bench
+        .doc
+        .change_entry(&bench.entry, |fields| fields.files.push(key.clone()))
+        .expect("changed elsewhere");
+    bench.save_files(&mut editing, std::slice::from_ref(&contract));
+    assert_eq!(bench.files(), [contract, key]);
+    let in_file = editing.in_file().expect("opened").fields();
+    assert_eq!(names(&in_file.files), ["key.pem"]);
+}
+
+#[test]
+fn an_entry_deleted_for_good_comes_back_with_its_files() {
+    let mut bench = bench();
+    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    let contract = [file("Contract.pdf", "one")];
+    bench.save_files(&mut editing, &contract);
+    bench.doc.note_in_file(bench.doc.generation());
+    let id = bench.entry.clone();
+    bench.doc.delete_entry_permanent(&id).expect("removed");
+    let folder = bench.folder.clone();
+    let mine = editing.in_vault().expect("opened").fields().clone();
+    let answer = Some(Deleted::ForGood);
+    let saved = bench.doc.save_editing(&mut editing, &mine, &folder, answer);
+    let Ok(EditOutcome::Done(done)) = saved else {
+        panic!("it comes back");
+    };
+    bench.entry = done.new_entry.expect("a new entry");
+    assert_eq!(bench.files(), contract);
 }

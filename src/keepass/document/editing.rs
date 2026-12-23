@@ -236,6 +236,7 @@ impl VaultDocument {
                     && let Some(entry) = self.database.entry_mut(entry)
                 {
                     entry.remove();
+                    self.replaced = self.replaced.wrapping_add(1);
                 }
                 self.refresh_snapshot();
                 if only_change {

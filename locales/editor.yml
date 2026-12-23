@@ -225,6 +225,17 @@ editor:
     signing_in:
       en: Uses the new password, which is not valid there yet.
       de: Nimmt das neue Passwort, das dort noch nicht gilt.
+  # Why a chosen file is not added to the entry.
+  file:
+    too_large:
+      en: "'%{name}' is too large. A file in an entry can have up to %{limit}."
+      de: "'%{name}' ist zu groß. Eine Datei in einem Eintrag darf höchstens %{limit} haben."
+    not_a_file:
+      en: "'%{name}' is a folder. Compress it first, then add the file."
+      de: "'%{name}' ist ein Ordner. Komprimiere ihn zuerst und füge dann die Datei hinzu."
+    unreadable:
+      en: "FerrisPass can't read '%{name}'. It may be gone, or you may not be allowed to open it."
+      de: "FerrisPass kann '%{name}' nicht lesen. Vielleicht ist die Datei weg, oder du darfst sie nicht öffnen."
   # The entry was deleted while the editor was open. Nothing comes back
   # without a click.
   deleted:
