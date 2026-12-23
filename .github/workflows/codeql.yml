@@ -6,8 +6,8 @@ on:
     # master; scanning it on the way finds problems while they are small.
     # Pull requests are not scanned: the Rust scan holds a macOS runner for
     # 15 to 20 minutes, and the checks in ci.yml need those runners. What a
-    # pull request brings is scanned as soon as it is merged. To scan a branch
-    # before that, start this workflow by hand.
+    # pull request brings is scanned as soon as it is merged. A branch of this
+    # repository can be scanned earlier by starting this workflow by hand.
     branches: [master, main, rebuild]
   schedule:
     # Pick up newly published queries even when the repository is unchanged.

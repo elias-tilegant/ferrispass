@@ -1362,10 +1362,10 @@ fn lint_levels_are_read_from_the_lints_table() {
 /// in the workflow or in that script: it ranks `0.10.0-pre.1` above
 /// `0.10.0`. No step or job may fail quietly.
 ///
-/// CI runs for pushes to `master` and `rebuild` and for pull requests into
-/// either. CodeQL runs for the pushes only, so what a pull request brings is
-/// scanned once it is merged. Merges from `master` into the long-lived
-/// `rebuild` branch are built and scanned like everything else.
+/// CI and CodeQL run for pushes to `master` and `rebuild`, so merges from
+/// `master` into the long-lived `rebuild` branch are built and scanned like
+/// everything else. CI also runs for pull requests into either. CodeQL does
+/// not have to: what a pull request brings is scanned once it is merged.
 #[test]
 fn release_pipeline_rules_hold() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
