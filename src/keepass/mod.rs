@@ -5,7 +5,7 @@ pub mod password_gen;
 pub(crate) mod repository;
 mod save_trouble;
 
-pub(crate) use document::DecodedDatabase;
+pub(crate) use document::{DecodedDatabase, NewKey, open_with_one_of};
 pub use document::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryDraft, EntryField, FAVORITE_TAG, FieldQuestion,
     FieldValue, FieldWrite, MutationError, OpenedEntry, OtpDisplay, SaveAbortHandle, SaveError,

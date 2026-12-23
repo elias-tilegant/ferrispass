@@ -92,6 +92,12 @@ impl AppState {
     /// The next save of the vault: its whole content, or only the question
     /// that is still open when the file has it already.
     fn what_to_write(&self, target: &Path, session_id: VaultSessionId) -> Option<Writing> {
+        if let Some(new) = self.new_key_for(session_id) {
+            let document = self.document_for_session(target, session_id)?;
+            return Some(Writing::All(Box::new(
+                document.save_payload().with_key(new),
+            )));
+        }
         if self.only_confirmation_is_missing(target, session_id) {
             let document = self.document_for_session(target, session_id)?;
             return Some(Writing::OnlyConfirm(Box::new(
@@ -159,6 +165,7 @@ impl AppState {
         self.apply_save_status_for_session(&target, session_id, SaveStatus::Saving, cx);
 
         let generation = self.document_generation_for_session(&target, session_id);
+        let has_new_key = self.new_key_for(session_id).is_some();
         let save_target = target.clone();
         let task = cx.background_spawn(async move {
             match payload {
@@ -180,17 +187,31 @@ impl AppState {
                     state.saves_in_flight.insert(target, queued);
                     return;
                 }
+                let mut generation = generation;
+                // A new master password that did not get into the file, in
+                // which everything else is.
+                let mut only_the_key = false;
                 let receipt = match result {
-                    Ok(receipt) => Some(receipt),
+                    Ok(receipt) => {
+                        if has_new_key {
+                            generation = state.the_file_has_the_new_key(session_id, generation, cx);
+                        }
+                        Some(receipt)
+                    }
                     Err(error) => {
-                        state.save_failed(
-                            &target,
-                            session_id,
-                            error.trouble(),
-                            sync_after,
-                            error.to_string(),
-                            cx,
-                        );
+                        let trouble = error.trouble();
+                        only_the_key =
+                            has_new_key && state.the_new_key_was_not_saved(session_id, trouble, cx);
+                        if !only_the_key {
+                            state.save_failed(
+                                &target,
+                                session_id,
+                                trouble,
+                                sync_after,
+                                error.to_string(),
+                                cx,
+                            );
+                        }
                         None
                     }
                 };
@@ -208,16 +229,20 @@ impl AppState {
                         cx,
                     );
                 } else if durable {
+                    state.note_saved_state(session_id, generation);
                     if state.save_worked(session_id) {
                         // Also for a vault nobody looks at.
                         cx.notify();
                     }
                     state.apply_save_status_for_session(&target, session_id, SaveStatus::Saved, cx);
+                } else if only_the_key {
+                    state.apply_save_status_for_session(&target, session_id, SaveStatus::Idle, cx);
                 }
+                let settled = durable || only_the_key;
 
                 // A successful payload makes its owner durable unless that
                 // same session requested a newer trailing snapshot.
-                if durable && queued.pending_session != Some(session_id) {
+                if settled && queued.pending_session != Some(session_id) {
                     state.mark_vault_session_persisted(session_id);
                 }
 
@@ -234,8 +259,13 @@ impl AppState {
 
                 // Lock requests wait for local durability, not cloud sync.
                 // Once the final writer succeeds, clear secrets immediately.
-                if durable && state.finish_deferred_lock_if_ready() {
+                if settled && state.finish_deferred_lock_if_ready() {
                     cx.notify();
+                    return;
+                }
+                if only_the_key {
+                    // The save before it left its push to this one.
+                    state.push_what_the_cloud_lacks(&target, cx);
                     return;
                 }
                 // Chain into sync against the same vault that just saved

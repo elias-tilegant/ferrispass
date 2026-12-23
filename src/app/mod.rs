@@ -17,9 +17,9 @@ pub(crate) use search::match_groups;
 pub use settings::AppSettings;
 pub use state::{
     AppState, BiometricAttempt, BiometricLaunch, ConflictState, ConnectFlow, CopyValueKind,
-    FaviconDownloadStatus, LibrarySelection, Overlay, SaveStatus, SyncActivity, SyncBinding,
-    SyncNeeds, SyncOverview, SyncStatus, SyncTone, SyncTrouble, UnlockPrompt, VaultBrowserModel,
-    VaultStatus, VaultSummary,
+    FaviconDownloadStatus, LibrarySelection, Overlay, PasswordChange, PasswordRefused, SaveStatus,
+    SyncActivity, SyncBinding, SyncNeeds, SyncOverview, SyncStatus, SyncTone, SyncTrouble,
+    TouchIdAfterwards, UnlockPrompt, VaultBrowserModel, VaultStatus, VaultSummary,
 };
 pub use sync_history::{SyncChangeKind, SyncHistoryEntry};
 

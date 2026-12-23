@@ -475,7 +475,7 @@ impl AppState {
             return;
         };
 
-        let Some(remote_key) = self.database_key_for_session(target, session.vault) else {
+        let Some(keys) = self.keys_of_the_cloud_copy(target, session.vault) else {
             // Vault was locked between issuing the upload and the 412
             // response landing - nothing to merge against. Drop silently.
             return;
@@ -489,9 +489,8 @@ impl AppState {
         let token = self.remote_merge_token;
         self.remote_merges_in_flight
             .insert(target.to_path_buf(), token);
-        let parse = cx.background_spawn(async move {
-            crate::keepass::repository::parse_database_bytes(&remote_bytes, remote_key)
-        });
+        let parse = cx
+            .background_spawn(async move { crate::keepass::open_with_one_of(&remote_bytes, keys) });
         let target = target.to_path_buf();
         cx.spawn(async move |this, cx| {
             let parsed = parse.await;
@@ -536,7 +535,7 @@ impl AppState {
         &mut self,
         target: &Path,
         session: SyncSession,
-        parsed: Result<Database, keepass::db::DatabaseOpenError>,
+        parsed: Result<(Database, usize), keepass::db::DatabaseOpenError>,
         local_db: Database,
         base_generation: u64,
         remote_etag: String,
@@ -549,7 +548,10 @@ impl AppState {
         );
 
         match parsed {
-            Ok(remote_db) => {
+            Ok((remote_db, key)) => {
+                // It opened with a key this vault has given up. It has to get
+                // the new one, also if nothing else in it is missing.
+                let has_an_old_key = key > 0;
                 self.remote_kdf_confirmations.remove(target);
                 let report = crate::keepass::merge::diff(&local_db, &remote_db);
 
@@ -568,7 +570,7 @@ impl AppState {
                     // redundant SharePoint version for someone else's change.
                     // We must push only when the local side contributes:
                     // entries only we have, or a divergence our side won.
-                    let needs_upload = report.has_local_contribution();
+                    let needs_upload = report.has_local_contribution() || has_an_old_key;
                     // Snapshot the change list now (silent path → empty
                     // picks), but defer the actual append until the
                     // local save phase inside commit_merged_for has
@@ -1051,6 +1053,9 @@ impl AppState {
                             cx,
                         );
                     } else if installed {
+                        let generation =
+                            state.document_generation_for_session(&callback_path, session.vault);
+                        state.note_saved_state(session.vault, generation);
                         if state.save_worked(session.vault) {
                             cx.notify();
                         }

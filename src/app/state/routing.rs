@@ -8,7 +8,7 @@ impl AppState {
     /// Resolve a path to the exact unlocked session that currently owns it.
     /// The active slot wins if the same path also exists in `parked` during a
     /// close/reopen transition.
-    fn vault_session_id_for(&self, target: &Path) -> Option<VaultSessionId> {
+    pub(super) fn vault_session_id_for(&self, target: &Path) -> Option<VaultSessionId> {
         if self.is_active_vault(target) {
             return self.active_vault_session_id;
         }
@@ -639,22 +639,17 @@ impl AppState {
             .flatten()
     }
 
-    pub(super) fn database_key_for_session(
+    /// The keys the cloud copy of the vault may open with, its own first.
+    pub(super) fn keys_of_the_cloud_copy(
         &self,
         target: &Path,
         session_id: VaultSessionId,
-    ) -> Option<DatabaseKey> {
+    ) -> Option<Vec<DatabaseKey>> {
         if !self.vault_session_is_current(target, session_id) {
             return None;
         }
-        if let VaultStatus::Open { path, document, .. } = &self.vault
-            && path.as_path() == target
-        {
-            return Some(document.database_key());
-        }
-        self.parked
-            .get(target)
-            .map(|session| session.document.database_key())
+        self.document_for_session(target, session_id)
+            .map(VaultDocument::keys_of_the_cloud_copy)
     }
 
     /// Resolve the session's document to a deferred bytes-reader. The lookup

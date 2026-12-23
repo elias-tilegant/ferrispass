@@ -16,11 +16,13 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 mod entry_edit;
+mod master_key;
 
 pub use entry_edit::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryField, FieldQuestion, FieldValue, FieldWrite,
     OpenedEntry, merge_edit,
 };
+pub(crate) use master_key::{NewKey, open_with_one_of};
 
 /// Tag we use to mark favourites. Compared case-insensitively on read so
 /// vaults that already use "favorite" / "FAVORITE" / etc. just work.
@@ -72,6 +74,11 @@ pub struct VaultDocument {
     /// zeroizes itself on drop. Reusing it prevents an external keyfile
     /// replacement from silently changing the key used by the next save.
     database_key: DatabaseKey,
+    /// Keys this vault had before, the newest last, for as long as its cloud
+    /// copy may still have one of them.
+    former_keys: Vec<DatabaseKey>,
+    /// Whether there is a password in the key, or a key file alone.
+    has_password: bool,
     /// Monotonic mutation counter. Every mutator funnels through
     /// `refresh_snapshot`, which bumps it. The sync merge flow snapshots
     /// this alongside the database clone it diffs against and compares it
@@ -91,6 +98,12 @@ pub(crate) struct DiskRevision([u8; 32]);
 impl DiskRevision {
     pub(crate) fn from_bytes(bytes: &[u8]) -> Self {
         Self(Sha256::digest(bytes).into())
+    }
+
+    /// As [`crate::sync::config::local_revision`] writes it.
+    fn name(&self) -> String {
+        let digits: String = self.0.iter().map(|byte| format!("{byte:02x}")).collect();
+        format!("sha256:{digits}")
     }
 
     fn from_path(path: &Path) -> Result<Self, io::Error> {
@@ -152,6 +165,7 @@ impl VaultDocument {
         let database_key = database_key_from_sources(&password, keyfile_path.as_deref())
             .expect("VaultDocument::new keyfile must be readable");
         Self::new_with_key(database, snapshot, keyfile_path, database_key)
+            .opened_without_password(password.is_empty())
     }
 
     /// The password is deliberately not a parameter and never stored. It is
@@ -171,6 +185,8 @@ impl VaultDocument {
             icons: CustomIcons::default(),
             keyfile_path,
             database_key,
+            former_keys: Vec::new(),
+            has_password: true,
             generation: 0,
             storage: Arc::new(Mutex::new(None)),
         }
@@ -197,6 +213,8 @@ impl VaultDocument {
             icons: CustomIcons::default(),
             keyfile_path,
             database_key,
+            former_keys: Vec::new(),
+            has_password: true,
             generation: 0,
             storage: Arc::new(Mutex::new(Some(StorageState {
                 path: storage_path,
@@ -356,6 +374,7 @@ impl VaultDocument {
         SavePayload {
             database: self.database.clone(),
             database_key: self.database_key.clone(),
+            must_open: false,
             storage: Arc::clone(&self.storage),
             expected_storage,
         }
@@ -372,6 +391,7 @@ impl VaultDocument {
         SavePayload {
             database,
             database_key: self.database_key.clone(),
+            must_open: false,
             storage: Arc::clone(&self.storage),
             expected_storage,
         }
@@ -1435,6 +1455,8 @@ fn format_code(raw: &str) -> String {
 pub struct SavePayload {
     database: Database,
     database_key: DatabaseKey,
+    /// Whether the written file is opened once before it takes its place.
+    must_open: bool,
     storage: Arc<Mutex<Option<StorageState>>>,
     expected_storage: Option<StorageState>,
 }
@@ -1536,6 +1558,7 @@ impl SavePayload {
         }
         reject_hardlinked_target(&write_path)?;
 
+        let must_open_with = self.must_open.then(|| self.database_key.clone());
         let tmp_path = temp_path_for(&write_path);
         let mut tmp = create_temp_file(&write_path, &tmp_path)?;
         let write_result = (|| {
@@ -1572,6 +1595,12 @@ impl SavePayload {
                 return Err(error);
             }
         };
+        if let Some(key) = must_open_with
+            && let Err(error) = master_key::check_it_opens(&published_bytes, key)
+        {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(error);
+        }
         let new_revision = DiskRevision::from_bytes(&published_bytes);
 
         // Recheck after encoding, while the process-wide storage guard,
@@ -2086,6 +2115,9 @@ pub enum SaveError {
 
     #[error("could not encode database: {0}")]
     Encode(String),
+
+    #[error("the written vault does not open with its new key")]
+    DoesNotOpen,
 
     /// The vault opened, and it cannot be written back.
     ///

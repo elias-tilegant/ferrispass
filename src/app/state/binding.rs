@@ -304,9 +304,10 @@ impl AppState {
         let mut updated = None;
         self.with_sync_binding_mut_for_session(target, session, |binding| {
             binding.config.last_etag = remote_etag;
-            binding.config.uploaded_local_revision = Some(revision);
+            binding.config.uploaded_local_revision = Some(revision.clone());
             updated = Some(binding.config.clone());
         });
+        self.the_cloud_has(target, session.vault, &revision);
         updated
     }
 
@@ -330,9 +331,10 @@ impl AppState {
         let mut updated = None;
         self.with_sync_binding_mut_for_session(target, session, |binding| {
             binding.config.last_etag = new_etag;
-            binding.config.uploaded_local_revision = Some(uploaded_revision);
+            binding.config.uploaded_local_revision = Some(uploaded_revision.clone());
             updated = Some(binding.config.clone());
         });
+        self.the_cloud_has(target, session.vault, &uploaded_revision);
         updated
     }
 

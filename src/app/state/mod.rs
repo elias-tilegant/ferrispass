@@ -38,6 +38,7 @@ mod browse;
 mod connect;
 mod failed_saves;
 mod lock;
+mod master_password;
 mod mutate;
 mod open;
 mod present;
@@ -50,6 +51,7 @@ mod sync_all;
 mod updates;
 
 pub(crate) use failed_saves::UnsavedVault;
+pub use master_password::{PasswordChange, PasswordRefused, TouchIdAfterwards};
 pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
 
 /// Process-wide ids prevent an async callback from ever confusing a newly
@@ -339,6 +341,11 @@ pub struct AppState {
     /// Sessions with a failed save that was to be followed by a push to the
     /// cloud. The last save of the vault brings it along.
     owed_pushes: HashSet<VaultSessionId>,
+    /// New master passwords on their way into the file.
+    key_changes: HashMap<VaultSessionId, master_password::KeyChange>,
+    /// How the last change of a master password went, by path. Nothing in it
+    /// comes from inside a vault, so a lock leaves it.
+    password_changes: HashMap<PathBuf, PasswordChange>,
     /// A lock requested while a save was unsafe to abandon. Completion of the
     /// final successful local save consumes this flag and performs the lock.
     lock_requested_after_save: bool,
@@ -723,6 +730,8 @@ impl Default for AppState {
             unpersisted_vault_sessions: HashSet::new(),
             failed_saves: HashMap::new(),
             owed_pushes: HashSet::new(),
+            key_changes: HashMap::new(),
+            password_changes: HashMap::new(),
             lock_requested_after_save: false,
             deferred_lock_sessions: HashMap::new(),
             discard_deferred_armed: false,

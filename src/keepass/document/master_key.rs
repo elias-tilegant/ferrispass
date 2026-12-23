@@ -1,0 +1,174 @@
+//! A new master password for a vault that is open.
+//!
+//! The vault keeps the key it was opened with until the file has the new one.
+//! Whoever writes the file takes the new key along in the payload, and only a
+//! write that has replaced the file hands it to the document. So the document
+//! always has the key of the file, also after a write that failed.
+//!
+//! The key file stays what it was. The unlock screen suggests the key file it
+//! finds next to the vault, so a vault that has lost or changed its own would
+//! be refused there with the right password.
+
+use chrono::NaiveDateTime;
+use keepass::db::DatabaseOpenError;
+use keepass::error::DatabaseKeyError;
+
+use super::*;
+use crate::keepass::repository::parse_database_bytes;
+
+/// The key the vault's file gets with its next save.
+#[derive(Clone)]
+pub(crate) struct NewKey {
+    key: DatabaseKey,
+    /// What the file says about when its key was changed.
+    changed: NaiveDateTime,
+}
+
+impl fmt::Debug for NewKey {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("NewKey").finish_non_exhaustive()
+    }
+}
+
+impl VaultDocument {
+    /// For a vault that was opened with its key file alone.
+    pub(crate) fn opened_without_password(mut self, without: bool) -> Self {
+        self.has_password = !without;
+        self
+    }
+
+    /// Whether the vault has a master password. One that opens with its key
+    /// file alone has none, and there is none to ask for.
+    pub fn has_password(&self) -> bool {
+        self.has_password
+    }
+
+    /// Whether `password` is the master password of this vault, together with
+    /// the key file it was opened with. Compares the key only, so the answer
+    /// is there at once. For a vault without a password that is no password.
+    pub fn is_opened_by(&self, password: &str) -> bool {
+        if password.is_empty() || !self.has_password {
+            return password.is_empty() && !self.has_password;
+        }
+        self.database_key.clone().with_password(password) == self.database_key
+    }
+
+    /// The key of this vault with another password, which must not be empty:
+    /// FerrisPass takes an empty field for no password at all.
+    pub(crate) fn key_with(&self, password: &str) -> DatabaseKey {
+        debug_assert!(!password.is_empty());
+        self.database_key.clone().with_password(password)
+    }
+
+    /// `password` as the new master password, from now on.
+    pub(crate) fn new_key(&self, password: &str) -> NewKey {
+        NewKey {
+            key: self.key_with(password),
+            changed: keepass::db::Times::now(),
+        }
+    }
+
+    /// The file has `new` now. The key from before stays until
+    /// [`Self::the_cloud_has`] the file with the new one, if there is a cloud
+    /// copy: somebody may have changed that copy meanwhile, and it still opens
+    /// with the old key alone.
+    pub(crate) fn take_key(&mut self, new: NewKey, has_cloud_copy: bool) {
+        let before = std::mem::replace(&mut self.database_key, new.key);
+        if has_cloud_copy {
+            self.former_keys.push(before);
+        }
+        self.has_password = true;
+        self.database.meta.master_key_changed = Some(new.changed);
+        // A merge that was worked out before has the old date in it, and does
+        // not know that the other copy needs the new key.
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// The keys the cloud copy may have, the likeliest first.
+    pub(crate) fn keys_of_the_cloud_copy(&self) -> Vec<DatabaseKey> {
+        let former = self.former_keys.iter().rev();
+        std::iter::once(&self.database_key)
+            .chain(former)
+            .cloned()
+            .collect()
+    }
+
+    /// The cloud copy is the file with this revision. If that is the file as
+    /// it is now, the former keys have done their work. They must not stay:
+    /// whoever knows an old password could otherwise still bring changes in.
+    pub(crate) fn the_cloud_has(&mut self, revision: &str) {
+        // A save that is running holds the lock for as long as it takes. The
+        // push after it asks again.
+        let is_the_file = self.storage.try_lock().is_ok_and(|storage| {
+            storage
+                .as_ref()
+                .is_some_and(|state| state.revision.name() == revision)
+        });
+        if is_the_file {
+            self.former_keys.clear();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn former_key_count(&self) -> usize {
+        self.former_keys.len()
+    }
+}
+
+/// Opens a cloud copy with the first of `keys` that fits, and says which one
+/// that was. The error is that of the first.
+pub(crate) fn open_with_one_of(
+    bytes: &[u8],
+    keys: Vec<DatabaseKey>,
+) -> Result<(Database, usize), DatabaseOpenError> {
+    let mut first_error = None;
+    for (at, key) in keys.into_iter().enumerate() {
+        match parse_database_bytes(bytes, key) {
+            Ok(database) => return Ok((database, at)),
+            Err(error) => {
+                // Only a wrong key makes it worth trying the next one. The
+                // rest is about the file, and each try takes as long as an
+                // unlock.
+                let wrong_key = is_wrong_key(&error);
+                first_error.get_or_insert(error);
+                if !wrong_key {
+                    break;
+                }
+            }
+        }
+    }
+    Err(first_error.unwrap_or(DatabaseOpenError::Key(DatabaseKeyError::EmptyKey)))
+}
+
+/// Whether the file did not open because the key does not fit. A damaged file
+/// looks the same.
+pub(crate) fn is_wrong_key(error: &DatabaseOpenError) -> bool {
+    matches!(
+        error,
+        DatabaseOpenError::Key(_)
+            | DatabaseOpenError::Cryptography(_)
+            | DatabaseOpenError::Format(_)
+    )
+}
+
+impl SavePayload {
+    /// The same save, with `new` as the key of the file.
+    pub(crate) fn with_key(mut self, new: &NewKey) -> Self {
+        self.database.meta.master_key_changed = Some(new.changed);
+        self.database_key = new.key.clone();
+        self.must_open = true;
+        self
+    }
+}
+
+/// Whether the vault in `bytes` opens with `key`. For the first file with a
+/// new key: if it did not, nobody would find out before the next unlock.
+pub(super) fn check_it_opens(bytes: &[u8], key: DatabaseKey) -> Result<(), SaveError> {
+    match parse_database_bytes(bytes, key) {
+        Ok(_) => Ok(()),
+        Err(_) => Err(SaveError::DoesNotOpen),
+    }
+}
+
+#[cfg(test)]
+mod tests;

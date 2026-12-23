@@ -176,6 +176,8 @@ impl AppState {
             // Remember the vault for next launch's auto-resume + the
             // Welcome screen's Recents list.
             self.push_recent(opened.clone(), cx);
+            // Whoever typed the password knows by now which one it is.
+            self.password_changes.remove(&opened);
             if self.install_pending_sync_for(&opened) {
                 cx.notify();
                 return did_open;
@@ -632,6 +634,12 @@ impl AppState {
     /// stored master password. Returns whether the enrolment is fully
     /// gone.
     pub fn forget_biometric(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
+        let gone = self.forget_enrollment(path);
+        cx.notify();
+        gone
+    }
+
+    pub(super) fn forget_enrollment(&mut self, path: &Path) -> bool {
         let Some(entry) = self.biometric_registry.get(path).cloned() else {
             return true; // nothing enrolled - already "forgotten"
         };
@@ -640,12 +648,10 @@ impl AppState {
             // Keychain item may still be present; keep the registry
             // pointer so the UI doesn't claim Touch ID is gone while
             // the password lingers in the keychain.
-            cx.notify();
             return false;
         }
         self.biometric_registry.remove(path);
         let _ = crate::biometric::registry::save(&self.biometric_registry);
-        cx.notify();
         true
     }
 }
