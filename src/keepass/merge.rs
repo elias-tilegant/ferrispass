@@ -4566,6 +4566,49 @@ mod tests {
         assert_kept(&moved, &emptied, &[entry]);
     }
 
+    /// The device that restores the folder has put an entry into a new folder
+    /// in it before, which the other one has never seen.
+    #[test]
+    fn a_new_folder_in_a_restored_one_keeps_its_entries() {
+        let ([mut base, emptied], folder, [_, entry, below]) = with_a_bin_emptied_elsewhere();
+        let before = Some(Times::now() - chrono::TimeDelta::seconds(700));
+        let new = {
+            let mut folder = base.group_mut(folder).expect("folder");
+            let mut new = folder.add_group();
+            new.times.last_modification = before;
+            new.times.location_changed = before;
+            new.id()
+        };
+        let mut moved = base.entry_mut(entry).expect("entry");
+        moved.move_to(new).expect("moves");
+        moved.times.location_changed = before;
+        let snapshot = crate::keepass::repository::snapshot_from_database(&base);
+        let mut doc = crate::keepass::VaultDocument::new(base, snapshot, "pw".into(), None);
+        doc.restore_group(&folder.to_string()).expect("restores");
+        assert_kept(doc.database(), &emptied, &[entry, below]);
+    }
+
+    /// One device deletes an entry for good and later the folder it was in.
+    /// That another one had moved the folder in between brings neither back.
+    #[test]
+    fn a_folder_deleted_for_good_after_it_was_moved_stays_deleted() {
+        let ago = |seconds| Some(Times::now() - chrono::TimeDelta::seconds(seconds));
+        let ([base, mut emptied], folder, [_, entry, _]) = with_a_bin_emptied_elsewhere();
+        emptied.deleted_objects.insert(entry.uuid(), ago(800));
+        let mut ours = base;
+        let root = ours.root().id();
+        let mut moved = ours.group_mut(folder).expect("folder");
+        moved.move_to(root).expect("moves");
+        moved.times.location_changed = ago(700);
+        moved.times.last_modification = ago(700);
+        assert_kept(&ours, &emptied, &[]);
+        assert!(
+            merged_with(&ours, &emptied, Side::Local)
+                .group(folder)
+                .is_none()
+        );
+    }
+
     #[test]
     fn local_tombstone_forces_writeback_and_is_not_resurrected() {
         let mut local = Database::new();

@@ -35,7 +35,7 @@ strip = "none"
 # reference rather than by its id and keeps what stands in a folder that was
 # deleted elsewhere. Re-evaluate the pin if those land upstream; bump it
 # deliberately and re-run the interop round trip against KeePassXC first.
-keepass = { git = "https://github.com/elias-tilegant/keepass-rs", rev = "a1cfc0b", features = ["save_kdbx4", "totp", "_merge"] }
+keepass = { git = "https://github.com/elias-tilegant/keepass-rs", rev = "a1c3e0a", features = ["save_kdbx4", "totp", "_merge"] }
 # GPUI ships as the crates.io snapshot family `gpui-pre` (0.3.8 = zed@279fe07).
 # gpui-component requires exactly this snapshot (=0.3.8); these pins must match it,
 # or resolution fails loudly instead of drifting. On every bump: diff the snapshot
