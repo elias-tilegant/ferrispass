@@ -21,6 +21,8 @@ use gpui::{
     Window,
 };
 
+use gpui_component::input;
+
 use super::{MainView, menu::OpenMenu};
 use crate::app::actions::{
     APP_CONTEXT, CopyCode, CopyPassword, CopyUrl, CopyUsername, CopyUsernameFormerKey, DeleteEntry,
@@ -29,7 +31,8 @@ use crate::app::actions::{
     MainToggleStar, MainUndo, MoveEntryToGroup, NewEntry, PerformAutoTypeForSelected,
 };
 use crate::platform::key_repeat;
-use crate::ui::vm::main::{EscState, EscStep, FieldId, Page, Place, PressedBy, esc};
+use crate::tr;
+use crate::ui::vm::main::{EntryKey, EscState, EscStep, FieldId, Page, Place, PressedBy, esc};
 
 /// Whether a command is done, or somebody else on the way of the key has to
 /// have it.
@@ -113,18 +116,34 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
     });
 
     let root = on(root, view, |main, _: &MainToggleStar, window, cx| {
-        if let Some(key) = main.shown_and_live() {
+        if let Some(key) = main.live_or_say(cx) {
             main.toggle_star(&key, window, cx);
         }
         Then::Done
     });
     let root = on(root, view, |main, _: &DeleteEntry, window, cx| {
-        main.delete_shown(window, cx);
+        main.delete_by_key(window, cx);
         Then::Done
     });
     let root = on(root, view, |main, _: &MainUndo, window, cx| {
         main.undo_delete(window, cx);
         Then::Done
+    });
+    // "Undo" of the menu bar, and ⌘Z in the search field, are about what was
+    // typed there. An entry that went to the trash after that comes first.
+    let undoes = view.clone();
+    let root = root.capture_action(move |_: &input::Undo, window, cx| {
+        let taken = undoes.update(cx, |main, cx| {
+            let entry_first = main.undo_means_the_entry(window, cx);
+            if entry_first {
+                main.close_menu(window, cx);
+                main.undo_delete(window, cx);
+            }
+            entry_first
+        });
+        if taken {
+            cx.stop_propagation();
+        }
     });
     let root = on(root, view, |main, _: &DuplicateEntry, window, cx| {
         main.duplicate_shown(window, cx);
@@ -167,13 +186,17 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
 
 /// A command of the window. It is about the window and not about a menu that
 /// is open when it comes, by its key or from the menu bar, so it closes that
-/// first.
+/// first. It runs once for each time its key goes down: a star that is held
+/// would go on and off, and save the vault each time.
 fn on<A: Action>(
     root: Div,
     view: &Entity<MainView>,
     run: impl Fn(&mut MainView, &A, &mut Window, &mut Context<MainView>) -> Then + 'static,
 ) -> Div {
     in_menus(root, view, move |main, action, window, cx| {
+        if key_repeat::is_a_repeat() {
+            return Then::Done;
+        }
         main.close_menu(window, cx);
         run(main, action, window, cx)
     })
@@ -303,22 +326,35 @@ impl MainView {
         Then::Done
     }
 
-    /// The entry that is shown, unless it is in the trash.
-    fn shown_and_live(&self) -> Option<crate::ui::vm::main::EntryKey> {
-        self.vm
-            .page()
-            .and_then(Page::entry)
-            .filter(|page| !page.in_trash)
-            .map(|page| page.key.clone())
+    /// The entry that is shown, for a key that uses or changes it. With one
+    /// that is in the trash no such key does anything, and the head of the
+    /// list says why. The buttons on its page do what they say.
+    pub(super) fn live_or_say(&mut self, cx: &mut Context<Self>) -> Option<EntryKey> {
+        let page = self.vm.page().and_then(Page::entry)?;
+        if page.in_trash {
+            self.say(tr!("main.action.restore_first"), cx);
+            return None;
+        }
+        Some(page.key.clone())
+    }
+
+    /// Whether ⌘Z takes back an entry that went to the trash, and not what
+    /// was typed into the search since.
+    fn undo_means_the_entry(&self, window: &Window, cx: &gpui::App) -> bool {
+        let now = cx.background_executor().now();
+        let typing = self.typed_since_deleting && self.search_has_focus(window, cx);
+        self.vm.undoable(now).is_some() && !typing
     }
 
     /// Hands the entry that is shown to a command of the old window, which
     /// acts on that window's selection. Without one, or with one that is in
     /// the trash, the command ends here: it would take another entry.
     fn hand_over(&mut self, cx: &mut Context<Self>) -> Then {
-        let handed = self.shown_and_live().is_some_and(|key| {
-            self.state
-                .update(cx, |state, cx| state.hand_over_entry(key.as_str(), cx))
+        let picked = self.vm.is_picked();
+        let handed = self.live_or_say(cx).is_some_and(|key| {
+            self.state.update(cx, |state, cx| {
+                state.hand_over_entry(key.as_str(), picked, cx)
+            })
         });
         if handed { Then::GoesOn } else { Then::Done }
     }

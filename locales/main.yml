@@ -410,6 +410,11 @@ main:
     pick_neighbor:
       en: Select this entry with ↓ first, then ⏎.
       de: Diesen Eintrag erst mit ↓ auswählen, dann ⏎.
+    # Said for a key that copies, shows, changes or types an entry in the
+    # trash. The buttons on its page work.
+    restore_first:
+      en: This entry is in the trash. Restore it first.
+      de: Dieser Eintrag liegt im Papierkorb. Erst wiederherstellen.
     handed_over:
       en: Handed to SAP GUI, %{time}. Launch file is deleted in %{seconds} s.
       de: An SAP GUI übergeben, %{time}. Startdatei wird in %{seconds} s gelöscht.

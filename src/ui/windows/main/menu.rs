@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use super::{MainView, on};
-use crate::app::actions::{DeleteEntry, DuplicateEntry, MoveEntryToGroup};
+use crate::app::actions::{DuplicateEntry, MoveEntryToGroup};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::Shortcut;
@@ -194,7 +194,9 @@ impl MainView {
             Some(Runs::Show(kind)) => self.show_kind(kind, window, cx),
             Some(Runs::Duplicate) => self.hand_on(&DuplicateEntry, window, cx),
             Some(Runs::Move) => self.hand_on(&MoveEntryToGroup, window, cx),
-            Some(Runs::ToTrash) => self.hand_on(&DeleteEntry, window, cx),
+            // Not by its key: that one waits when nobody has picked the entry,
+            // and this menu is the one of the entry it hangs on.
+            Some(Runs::ToTrash) => self.delete_shown(window, cx),
             None => {}
         }
     }

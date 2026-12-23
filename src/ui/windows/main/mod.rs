@@ -155,6 +155,9 @@ pub struct MainView {
     deleting: Option<Question<EntryKey>>,
     /// What could not be done, in the head of the list.
     news: Option<SharedString>,
+    /// Something was typed into the search since an entry went to the trash,
+    /// so ⌘Z there is about the typing.
+    typed_since_deleting: bool,
 
     /// The entry that was shown and the one that was selected when the view
     /// was last brought up to date. The model moves on its own in between.
@@ -275,6 +278,7 @@ impl MainView {
             told: None,
             deleting: None,
             news: None,
+            typed_since_deleting: false,
             settled: Settled::default(),
             session: None,
             covered: false,
@@ -574,6 +578,7 @@ impl MainView {
         }
         let query = search.read(cx).value().to_string();
         self.vm.set_query(query);
+        self.typed_since_deleting = true;
         self.close_menu(window, cx);
         self.rested = false;
         self._rest = Some(cx.spawn(async move |view, cx| {

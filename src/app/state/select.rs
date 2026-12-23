@@ -133,14 +133,21 @@ impl AppState {
 
     /// Makes `entry_id` the entry this state's own selection is on, for a
     /// command of the old window that acts on it. The new main window calls
-    /// it right before it hands such a command over. It is no request to show
-    /// the entry. Returns whether the old selection is on it now; a command
-    /// must not run otherwise, since it would take the first row of the list.
+    /// it right before it hands such a command over, and says whether somebody
+    /// `picked` the entry there, which counts here as well
+    /// ([`Self::selection_is_explicit`]). It is no request to show the entry.
+    ///
+    /// Returns whether the old selection is on it now; a command must not run
+    /// otherwise, since it would take the first row of the list. An entry in
+    /// the trash is not handed over: no such command is for it.
     #[must_use]
-    pub fn hand_over_entry(&mut self, entry_id: &str, cx: &mut Context<Self>) -> bool {
-        if self.shown_entry_id() == Some(entry_id) {
-            return true;
-        }
+    pub fn hand_over_entry(
+        &mut self,
+        entry_id: &str,
+        picked: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let selected = self.shown_entry_id() == Some(entry_id);
         let VaultStatus::Open {
             document,
             selection,
@@ -158,22 +165,26 @@ impl AppState {
         let Some(entry) = snapshot.find_entry(entry_id) else {
             return false;
         };
-        let place = if entry.in_recycle_bin {
-            LibrarySelection::Trash
-        } else {
-            LibrarySelection::AllItems
-        };
-        let entries = entries_for_selection(snapshot, &place, "", last_used);
-        if entries.iter().all(|entry| entry.id != entry_id) {
+        if entry.in_recycle_bin {
             return false;
         }
-        *selected_strength = document.strength_for_entry(entry_id);
-        *selected_entry_id = Some(entry_id.to_string());
-        *selection = place;
-        search_query.clear();
-        *visible_entries = Rc::new(entries);
-        self.explicit_selection = None;
-        cx.notify();
+        if !selected {
+            let place = LibrarySelection::AllItems;
+            let entries = entries_for_selection(snapshot, &place, "", last_used);
+            if entries.iter().all(|entry| entry.id != entry_id) {
+                return false;
+            }
+            *selected_strength = document.strength_for_entry(entry_id);
+            *selected_entry_id = Some(entry_id.to_string());
+            *selection = place;
+            search_query.clear();
+            *visible_entries = Rc::new(entries);
+            cx.notify();
+        }
+        self.explicit_selection = picked.then(|| ExplicitChoice {
+            entry_id: entry_id.to_string(),
+            list: Rc::downgrade(visible_entries),
+        });
         true
     }
 
@@ -279,20 +290,28 @@ impl AppState {
     /// `RecentlyUsed` list is rebuilt on the next selection change,
     /// which matches KeePassXC (the list is a snapshot, not live).
     pub fn mark_selected_used(&mut self) {
-        let Some(id) = self.shown_entry_id().map(str::to_string) else {
-            return;
-        };
-        if let VaultStatus::Open { last_used, .. } = &mut self.vault {
-            last_used.insert(id, Local::now());
+        if let Some(id) = self.shown_entry_id().map(str::to_string) {
+            self.mark_entry_used(&id);
         }
     }
 
     /// Same as `mark_selected_used` but for an explicit entry id -
     /// used by the auto-type path, where the credential we just typed
     /// is the foreground-matched entry, not necessarily the one the
-    /// user has selected in the sidebar.
+    /// user has selected in the sidebar. An entry in the trash is not used:
+    /// it would come back into the list of those with the time of a copy that
+    /// was made of it there.
     pub fn mark_entry_used(&mut self, entry_id: &str) {
-        if let VaultStatus::Open { last_used, .. } = &mut self.vault {
+        let VaultStatus::Open {
+            document,
+            last_used,
+            ..
+        } = &mut self.vault
+        else {
+            return;
+        };
+        let entry = document.snapshot().find_entry(entry_id);
+        if entry.is_some_and(|entry| !entry.in_recycle_bin) {
             last_used.insert(entry_id.to_string(), Local::now());
         }
     }

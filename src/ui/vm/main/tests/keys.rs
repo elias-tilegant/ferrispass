@@ -779,7 +779,7 @@ fn only_what_is_hidden_can_be_shown() {
 }
 
 #[test]
-fn an_entry_can_be_taken_back_for_8_seconds_and_once() {
+fn an_entry_can_be_taken_back_for_8_seconds() {
     let mut window = open(consultant());
     window.pick("Postfach");
     let start = Instant::now();
@@ -792,11 +792,8 @@ fn an_entry_can_be_taken_back_for_8_seconds_and_once() {
     let last = start + Duration::from_millis(7_999);
     let end = start + Duration::from_secs(8);
     assert_eq!(window.vm.next_end(), Some(end));
-    assert_eq!(window.vm.undoable(last).map(|undo| &undo.key), Some(&key));
+    assert_eq!(window.vm.undoable(last), Some(&key));
     assert_eq!(window.vm.undoable(end), None);
-    assert_eq!(window.vm.undo(end), None);
-    assert_eq!(window.vm.undo(last), Some(key.clone()));
-    assert_eq!(window.vm.undo(last), None, "once");
 }
 
 #[test]
@@ -983,7 +980,7 @@ fn a_key_of_another_vault_matches_nothing() {
     window.delete("Postfach");
     let now = Instant::now();
     window.vm.was_deleted(&key, now);
-    assert_eq!(window.vm.undo(now), None);
+    assert_eq!(window.vm.undoable(now), None);
     window.vm.was_deleted(&own, now);
-    assert_eq!(window.vm.undo(now), Some(own));
+    assert_eq!(window.vm.undoable(now), Some(&own));
 }

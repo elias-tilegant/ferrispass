@@ -691,21 +691,15 @@ impl MainWindowVm {
         });
     }
 
-    /// The entry that can still be taken back at `now`.
-    pub fn undoable(&self, now: Instant) -> Option<&Undo> {
-        self.undo.as_ref().filter(|undo| {
-            now < undo.until
-                // Somebody can have put it back already, here or by a sync,
-                // and a vault without a trash has nothing to take it from.
-                && self.indexed(&undo.key).is_some_and(|entry| entry.in_trash)
-        })
-    }
-
-    /// ⌘Z at `now`: the entry to restore, once.
-    pub fn undo(&mut self, now: Instant) -> Option<EntryKey> {
-        let key = self.undoable(now)?.key.clone();
-        self.undo = None;
-        Some(key)
+    /// The entry ⌘Z takes back at `now`. The offer is over when the time is,
+    /// or when the entry is out of the trash, and not before that works.
+    pub fn undoable(&self, now: Instant) -> Option<&EntryKey> {
+        let undo = self.undo.as_ref().filter(|undo| now < undo.until)?;
+        // Somebody can have put it back already, here or by a sync, and a
+        // vault without a trash has nothing to take it from.
+        self.indexed(&undo.key)
+            .is_some_and(|entry| entry.in_trash)
+            .then_some(&undo.key)
     }
 
     /// When the next of the two ends, for the view's timer.

@@ -138,14 +138,15 @@ impl MainView {
     // ------------------------------------------------------------ copying --
 
     /// A key copies `field` of the entry that is shown. It is held back like
-    /// Return is, when nobody has picked the entry yet.
+    /// Return is, when nobody has picked the entry yet, and does nothing in
+    /// the trash.
     pub(super) fn copy_by_key(
         &mut self,
         field: FieldId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(key) = self.shown().cloned() else {
+        let Some(key) = self.live_or_say(cx) else {
             return;
         };
         if let Some(hold) = self.vm.hold() {
@@ -425,6 +426,9 @@ impl MainView {
 
     /// ⌘Y: a look at the password.
     pub(super) fn show_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.live_or_say(cx).is_none() {
+            return;
+        }
         if let Some(hold) = self.vm.hold() {
             self.say(hold.reason(), cx);
             return;

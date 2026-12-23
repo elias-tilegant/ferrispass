@@ -120,7 +120,9 @@ impl MainView {
             Does::OpenWebsite => self.open_website(key, cx),
             Does::CopyPassword => self.copy(key, FieldId::Password, window, cx),
             Does::Complete => self.hand_on(&EditEntry, window, cx),
-            Does::Restore => self.restore(key, window, cx),
+            Does::Restore => {
+                self.restore(key, window, cx);
+            }
             Does::DeleteForever => {
                 // Only what is on the screen can be asked about.
                 self.deleting = Some(Question::new(key.clone()))
@@ -253,25 +255,32 @@ impl MainView {
         self.settle(window, cx);
     }
 
+    /// ⌘⌫. It is held back like Return is, when nobody has picked the entry
+    /// yet. Pressed twice in a row it says nothing the second time: the head
+    /// of the list offers to take the first entry back, and that stays.
+    pub(super) fn delete_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(hold) = self.vm.hold() else {
+            self.delete_shown(window, cx);
+            return;
+        };
+        let now = cx.background_executor().now();
+        if self.vm.undoable(now).is_none() {
+            self.say(hold.reason(), cx);
+        }
+    }
+
     /// Puts the entry that is shown into the trash. It can be taken back for
     /// a few seconds, and later from the trash. An entry that is in there
     /// already stays: deleting it for good is a button of its own.
     pub(super) fn delete_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((key, in_trash)) = self
+        let live = self
             .vm
             .page()
             .and_then(Page::entry)
-            .map(|page| (page.key.clone(), page.in_trash))
-        else {
+            .filter(|page| !page.in_trash);
+        let Some(key) = live.map(|page| page.key.clone()) else {
             return;
         };
-        if in_trash {
-            return;
-        }
-        if let Some(hold) = self.vm.hold() {
-            self.say(hold.reason(), cx);
-            return;
-        }
         self.acted(window, cx);
         let done = self
             .state
@@ -280,6 +289,7 @@ impl MainView {
             Ok(()) => {
                 let now = cx.background_executor().now();
                 self.vm.was_deleted(&key, now);
+                self.typed_since_deleting = false;
                 self.settle(window, cx);
                 self.leave_the_page(window, cx);
                 self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
@@ -289,24 +299,28 @@ impl MainView {
         }
     }
 
-    /// ⌘Z, and the verb in the head of the list.
+    /// ⌘Z, and the verb in the head of the list. When it does not work, the
+    /// head says so, and it can be tried again.
     pub(super) fn undo_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
-        let Some(key) = self.vm.undo(now) else {
+        let Some(key) = self.vm.undoable(now).cloned() else {
             return;
         };
-        self.restore(&key, window, cx);
-        self.show_entry(&key, window, cx);
+        if self.restore(&key, window, cx) {
+            self.show_entry(&key, window, cx);
+        }
     }
 
-    fn restore(&mut self, key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) {
+    /// Takes an entry out of the trash. Returns whether it is out.
+    fn restore(&mut self, key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let done = self
             .state
             .update(cx, |state, cx| state.restore_entry(key.as_str(), cx));
-        if let Err(error) = done {
-            self.failed(&error, cx);
+        if let Err(error) = &done {
+            self.failed(error, cx);
         }
         self.settle(window, cx);
+        done.is_ok()
     }
 
     /// The answer to the question whether to delete the entry `key` for good,
@@ -340,13 +354,7 @@ impl MainView {
 
     /// Makes a copy of the entry that is shown, and shows the copy.
     pub(super) fn duplicate_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = self
-            .vm
-            .page()
-            .and_then(Page::entry)
-            .filter(|page| !page.in_trash)
-            .map(|page| page.key.clone())
-        else {
+        let Some(key) = self.live_or_say(cx) else {
             return;
         };
         self.acted(window, cx);

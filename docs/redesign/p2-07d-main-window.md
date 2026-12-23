@@ -56,7 +56,7 @@ Both questions take an answer only once they have been in view for 300 ms. The l
 
 ### One press does one thing
 
-A click arrives when the key or the mouse button comes up, and what counts is what was there when it went down. `ui::windows::press` notes that for quick access and for this window: when the press began, whether it was a key, and which menu was open. A key on a button of the page is a Return like the one in the list, so it waits as long after a question, and it waits when the entry that is shown has not been picked. VoiceOver's press is a click. The repeats of a held key do nothing anywhere in the window.
+A click arrives when the key or the mouse button comes up, and what counts is what was there when it went down. `ui::windows::press` notes that for quick access and for this window: when the press began, whether it was a key, and which menu was open. A key on a button of the page is a Return like the one in the list, so it waits as long after a question, and it waits when the entry that is shown has not been picked. VoiceOver's press is a click. The arrows go on while they are held. No other key does anything more until it comes up.
 
 ### What is drawn when
 
@@ -84,7 +84,9 @@ Tab stays in a dialog that lies over the window, whatever has the focus when it 
 | ⌘⌫, ⌘Z | To the trash, and back |
 | ⌘R, ⌘L, ⌃⌘S | Sync, lock, sidebar |
 
-⌘⌫ in the search field deletes what was typed and never an entry, as in every text field of macOS. "To the trash" in the menu works from there as well.
+⌘⌫ in the search field deletes what was typed and never an entry, as in every text field of macOS. "To the trash" in the menu works from there as well. ⌘Z after that takes the entry back, unless something was typed since: then it is the undo of the field.
+
+The keys that copy, show, change or type an entry do nothing to one in the trash, and the head of the list says that it has to be restored first. The buttons on its page work. A copy made there does not put the entry among the ones that were used.
 
 ⌘D is the star here. In the old window it duplicates, which has moved to the menu of the entry.
 
