@@ -426,9 +426,11 @@ mod tests {
     /// The four cards with their keys and a handler.
     const CARDS: [(&str, Build); 4] = [
         ("user", || {
-            FieldCard::user("card", "n.weiss").shortcut("cmd-shift-c")
+            FieldCard::user("card", "n.weiss").shortcut("cmd-c")
         }),
-        ("password", || FieldCard::password("card").shortcut("cmd-shift-c")),
+        ("password", || {
+            FieldCard::password("card").shortcut("cmd-shift-c")
+        }),
         ("code", || {
             FieldCard::code("card", Duration::from_secs(12), PERIOD).shortcut("alt-cmd-c")
         }),
@@ -442,13 +444,13 @@ mod tests {
     #[gpui::test]
     fn a_card_is_one_button_named_after_what_it_copies(cx: &mut TestAppContext) {
         let expected = [
+            ("Copy user name", Some("n.weiss"), None, Some("\u{2318}C")),
             (
-                "Copy user name",
-                Some("n.weiss"),
+                "Copy password",
                 None,
+                Some("hidden"),
                 Some("\u{21e7}\u{2318}C"),
             ),
-            ("Copy password", None, Some("hidden"), Some("\u{2318}C")),
             (
                 "Copy code",
                 None,
@@ -581,8 +583,8 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "User name · \u{21e7}\u{2318}C",
-                "Password · \u{2318}C",
+                "User name · \u{2318}C",
+                "Password · \u{21e7}\u{2318}C",
                 "One-time code · \u{2325}\u{2318}C",
                 "Address",
             ]
