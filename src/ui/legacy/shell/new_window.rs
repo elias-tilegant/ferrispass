@@ -10,6 +10,7 @@
 use std::rc::Rc;
 
 use gpui::AnyElement;
+use gpui_component::FocusTrapElement as _;
 
 use super::*;
 use crate::app::VaultStatus;
@@ -65,6 +66,42 @@ impl AppShell {
         );
         let open = matches!(state.vault_status(), VaultStatus::Open { .. });
         (open && !replaced && self.lock_screen(window, cx).is_none()).then(|| view.clone())
+    }
+
+    /// A dialog over the view. Tab stays in it: the view behind it can be
+    /// seen at its sides, and what has the focus there would take the keys.
+    /// One without a single stop of its own is one itself, or Tab would find
+    /// none in it and go on behind it.
+    pub(super) fn over_the_view(&self, dialog: AnyElement, cx: &App) -> AnyElement {
+        let without_a_stop = matches!(
+            self.state.read(cx).overlay(),
+            Overlay::AddVault | Overlay::About | Overlay::WhatsNew { .. }
+        );
+        let focus = self.dialog_focus.clone().tab_stop(without_a_stop);
+        div()
+            .absolute()
+            .inset_0()
+            .child(dialog)
+            .focus_trap("shell-dialog", &focus)
+            .into_any_element()
+    }
+
+    /// A dialog that has no field to put the caret in, or that opened without
+    /// a word to one, takes the focus from what lies under it. Runs on every
+    /// change of the state, before the dialog is drawn: a field of its own
+    /// that has the focus already is not in the window yet.
+    pub(super) fn dialog_takes_the_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let overlay = self.state.read(cx).overlay();
+        let dialog = overlay.is_active().then(|| std::mem::discriminant(overlay));
+        if std::mem::replace(&mut self.dialog_seen, dialog) == dialog
+            || dialog.is_none()
+            || self.drawn_main_view(window, cx).is_none()
+        {
+            return;
+        }
+        if window.focused(cx).is_none() || self.focus_handle.contains_focused(window, cx) {
+            window.focus(&self.dialog_focus, cx);
+        }
     }
 
     /// An old screen in a window without a title bar.

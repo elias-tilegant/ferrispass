@@ -68,6 +68,64 @@ fn there_is_one_line_under_ferris(cx: &mut TestAppContext) {
     assert_eq!(next.top(), first.bottom());
 }
 
+/// While a dialog lies over the window, Tab stays in it. Everything behind it
+/// can be seen at its sides, and a Return there would press it.
+#[gpui::test]
+fn tab_stays_in_the_dialog(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let key = app.pick(cx, "NHD 200");
+    let entry_id = key.as_str().to_string();
+    let folder = app.state.read_with(cx, |state, _| {
+        let browser = state.vault_browser().expect("a vault");
+        browser.snapshot.root.id.clone()
+    });
+    let focused = |cx: &mut TestAppContext| app.with(cx, |_, window, cx| window.focused(cx));
+    let tabs = |cx: &mut TestAppContext, key: &str| {
+        (0..40)
+            .filter_map(|_| {
+                app.keys(cx, key);
+                focused(cx)
+            })
+            .collect::<Vec<_>>()
+    };
+    let behind = tabs(cx, "tab");
+    assert!(behind.len() > 5, "the window has its stops");
+    for overlay in [
+        Overlay::AddEntry,
+        Overlay::EditEntry { entry_id },
+        Overlay::AddGroup {
+            parent_group_id: folder.clone(),
+        },
+        Overlay::RenameGroup { group_id: folder },
+        Overlay::VaultSwitcher,
+        Overlay::AddVault,
+        Overlay::About,
+        Overlay::WhatsNew {
+            info: crate::update::UpdateInfo {
+                version: "1.0.0".into(),
+                notes: "- A new window".into(),
+                pub_date: None,
+                candidate_id: None,
+            },
+        },
+    ] {
+        let name = format!("{overlay:?}");
+        app.state
+            .update(cx, |state, cx| state.open_overlay(overlay, cx));
+        cx.run_until_parked();
+        for key in ["tab", "shift-tab"] {
+            for stop in tabs(cx, key) {
+                assert!(!behind.contains(&stop), "{name}: {key} leaves it");
+            }
+        }
+        app.state.update(cx, |state, cx| {
+            state.close_overlay(cx);
+        });
+        cx.run_until_parked();
+        assert!(app.with(cx, |view, window, _| view.list_focus.is_focused(window)));
+    }
+}
+
 /// Tab goes from the search into the list, and past a list without a row.
 #[gpui::test]
 fn a_list_without_a_row_is_no_stop(cx: &mut TestAppContext) {

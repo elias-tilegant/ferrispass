@@ -140,7 +140,10 @@ impl Render for AppShell {
         let clipboard_deadline = ClipboardService::handle(cx).read(cx).deadline();
         let clipboard_pill =
             Self::render_clipboard_pill(clipboard_deadline.filter(|_| !in_new_view));
-        let modal_overlay = self.render_modal_overlay(in_new_view, cx);
+        let mut modal_overlay = self.render_modal_overlay(in_new_view, cx);
+        if in_new_view {
+            modal_overlay = modal_overlay.map(|dialog| self.over_the_view(dialog, cx));
+        }
 
         // The commands of the new view come first, on the same element.
         let root = match self.shown_main_view(cx) {
