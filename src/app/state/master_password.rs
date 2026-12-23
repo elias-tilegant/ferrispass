@@ -78,8 +78,12 @@ impl std::fmt::Debug for KeyChange {
 
 impl AppState {
     /// Gives the unlocked vault at `target` another master password, once
-    /// `current` turned out to be the one it has. `judge` says whether the new
-    /// one is good enough. [`Self::password_change`] says how it goes on.
+    /// `current` turned out to be the one it has. [`Self::password_change`]
+    /// says how it goes on.
+    ///
+    /// `judge` says whether the new one is good enough. It gets what somebody
+    /// who knows the person would try first: `person`, their names, and the
+    /// name of the vault.
     ///
     /// Everything that is not saved yet goes into the file with it.
     pub fn change_master_password<R>(
@@ -87,7 +91,8 @@ impl AppState {
         target: &Path,
         current: &str,
         new: Zeroizing<String>,
-        judge: impl FnOnce(&str) -> Result<(), R>,
+        person: &[&str],
+        judge: impl FnOnce(&str, &[&str]) -> Result<(), R>,
         cx: &mut Context<Self>,
     ) -> Result<(), PasswordRefused<R>> {
         let Some(session) = self.vault_session_id_for(target) else {
@@ -108,7 +113,9 @@ impl AppState {
         if document.is_opened_by(&new) {
             return Err(PasswordRefused::TheSame);
         }
-        judge(&new).map_err(PasswordRefused::TooEasy)?;
+        let vault = target.file_stem().unwrap_or_default().to_string_lossy();
+        let about = [person, &[&*vault]].concat();
+        judge(&new, &about).map_err(PasswordRefused::TooEasy)?;
         let new_key = document.new_key(&new);
         self.start_key_change(target, session, new_key, new);
         self.request_save_for_session(target.to_path_buf(), session, true, cx);

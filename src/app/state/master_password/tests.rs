@@ -105,12 +105,14 @@ impl Bench {
         new: &str,
         cx: &mut TestAppContext,
     ) -> Result<(), PasswordRefused<&'static str>> {
-        let judge = |password: &str| match password {
+        let judge = |password: &str, about: &[&str]| match password {
             "easy" => Err("a program would find it"),
+            name if about.contains(&name) => Err("whoever knows them would try it"),
             _ => Ok(()),
         };
+        let new = new.to_string().into();
         self.state.update(cx, |state, cx| {
-            state.change_master_password(&file.path, current, new.to_string().into(), judge, cx)
+            state.change_master_password(&file.path, current, new, &["Anna"], judge, cx)
         })
     }
 
@@ -252,6 +254,17 @@ fn a_change_that_is_refused_begins_nothing(cx: &mut TestAppContext) {
             OLD,
             "easy",
             PasswordRefused::TooEasy("a program would find it"),
+        ),
+        // The name of the person, and that of the vault.
+        (
+            OLD,
+            "Anna",
+            PasswordRefused::TooEasy("whoever knows them would try it"),
+        ),
+        (
+            OLD,
+            "personal",
+            PasswordRefused::TooEasy("whoever knows them would try it"),
         ),
     ] {
         assert_eq!(app.start(&file, current, new, cx), Err(refused));
