@@ -23,6 +23,7 @@ use ferrispass::tr;
 use ferrispass::ui::ds::components::main_window::{
     EntryColumn, EntryShape, FieldLine, LiveLine, WindowGround,
 };
+use ferrispass::ui::ds::tokens::dimension;
 use ferrispass::ui::ds::{self, ActiveTokens as _, Mode};
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, Focusable as _, IntoElement,
@@ -32,7 +33,8 @@ use gpui::{
 use gpui_component::Root;
 use gpui_component::input::InputState;
 
-use crate::gallery::{self, Gallery, Look};
+use crate::gallery::{self, Gallery, Ground, Look};
+use crate::main_window::editor::Moment;
 use crate::main_window::{self, Scene};
 use crate::pages::{self, Page, SECRET};
 
@@ -85,30 +87,47 @@ fn assert_shows(cx: &mut VisualTestContext, page: Page, look: Look) {
     assert_eq!(&*rust_i18n::locale(), look.language.code(), "{page:?}");
 }
 
+/// The looks a page is drawn in: all of them. The states of the editor are
+/// many windows made of the same parts, so four looks do for each, which have
+/// every mode and both text sizes in both languages between them.
+fn looks_of(page: Page) -> Vec<Look> {
+    let mut looks = Vec::new();
+    for (at, mode) in Mode::ALL.into_iter().enumerate() {
+        for text_size in [TextSize::Standard, TextSize::Large] {
+            for language in Language::ALL {
+                let large = text_size == TextSize::Large;
+                let german = language == Language::German;
+                if !matches!(page, Page::Editor(_))
+                    || at == 2 * usize::from(large) + usize::from(german)
+                {
+                    looks.push(Look {
+                        mode,
+                        text_size,
+                        language,
+                        ground: Ground::Patina,
+                    });
+                }
+            }
+        }
+    }
+    looks
+}
+
 #[gpui::test]
 fn every_page_renders_in_every_mode_size_and_language(cx: &mut TestAppContext) {
     let _lock = lock();
     let (gallery, cx) = open(cx);
     let mut cancel = BTreeMap::new();
     for page in Page::ALL.iter().copied() {
-        for mode in Mode::ALL {
-            for text_size in [TextSize::Standard, TextSize::Large] {
-                for language in Language::ALL {
-                    let look = Look {
-                        mode,
-                        text_size,
-                        language,
-                    };
-                    cx.update(|window, cx| {
-                        gallery.update(cx, |gallery, cx| {
-                            gallery.show(page, cx);
-                            gallery.set_look(look, window, cx);
-                        })
-                    });
-                    assert_shows(cx, page, look);
-                    cancel.insert(language.code(), tr!("common.cancel"));
-                }
-            }
+        for look in looks_of(page) {
+            cx.update(|window, cx| {
+                gallery.update(cx, |gallery, cx| {
+                    gallery.show(page, cx);
+                    gallery.set_look(look, window, cx);
+                })
+            });
+            assert_shows(cx, page, look);
+            cancel.insert(look.language.code(), tr!("common.cancel"));
         }
     }
     // The text keys follow the language the gallery sets, although the app
@@ -122,22 +141,29 @@ fn every_page_renders_in_every_mode_size_and_language(cx: &mut TestAppContext) {
 enum Shown {
     /// An entry of the vault of a page.
     Open(Scene),
+    /// The editor in one of its states, or the entry before and after.
+    Edited(Moment),
 }
-
-const SHOWN: [Shown; 4] = [
-    Shown::Open(Scene::Work),
-    Shown::Open(Scene::ManyFolders),
-    Shown::Open(Scene::Private),
-    Shown::Open(Scene::NoFolders),
-];
 
 /// Both sizes of the design, with everything a window shows.
 fn composed() -> impl Iterator<Item = ((f32, f32), Shown)> {
-    let sizes = [(1180., 760.), (900., 600.)];
-    sizes
+    let scenes = [
+        Scene::Work,
+        Scene::ManyFolders,
+        Scene::Private,
+        Scene::NoFolders,
+    ];
+    let shown: Vec<_> = scenes
+        .map(Shown::Open)
         .into_iter()
-        .flat_map(|size| SHOWN.map(move |shown| (size, shown)))
+        .chain(Moment::ALL.map(Shown::Edited))
+        .collect();
+    SIZES
+        .into_iter()
+        .flat_map(move |size| shown.clone().into_iter().map(move |shown| (size, shown)))
 }
+
+const SIZES: [(f32, f32); 2] = [(1180., 760.), (900., 600.)];
 
 /// A window put together from the parts, as one of its pages shows it, and
 /// how often it was drawn.
@@ -154,6 +180,9 @@ impl Render for Composed {
         let (width, height) = self.size;
         match self.shown {
             Shown::Open(scene) => main_window::window(&self.samples, scene, width, height, cx),
+            Shown::Edited(moment) => {
+                main_window::editor::window(&self.samples, moment, self.size, cx)
+            }
         }
     }
 }
@@ -165,8 +194,10 @@ fn compose(
     let draws = Rc::new(Cell::new(0));
     let count = draws.clone();
     let cx = shown_in_a_window(cx, |window, cx| {
-        cx.new(|cx| Composed {
-            samples: main_window::Samples::new(false, window, cx),
+        let mut samples = main_window::Samples::new(size.0 < 1000., window, cx);
+        samples.rings = false;
+        cx.new(|_| Composed {
+            samples,
             size,
             shown,
             draws: count,
@@ -193,8 +224,10 @@ fn shown_in_a_window<V: Render>(
     cx
 }
 
-/// A window has one copper surface, the main action. Selection, focus and the
-/// thread of a copy do not count themselves.
+/// A window has one copper surface: the main action, or in the editor the
+/// button that saves, also while the bar asks, and none while that waits for
+/// something. Selection, focus and the thread of a copy do not count
+/// themselves.
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn a_composed_window_has_one_copper_surface(cx: &mut TestAppContext) {
@@ -202,7 +235,8 @@ fn a_composed_window_has_one_copper_surface(cx: &mut TestAppContext) {
     for composed in composed() {
         let (_, cx) = compose(cx, composed);
         let surfaces = cx.update(|window, cx| ds::components::copper::surfaces(window, cx));
-        assert_eq!(surfaces, 1, "{composed:?}");
+        let waits = matches!(composed.1, Shown::Edited(moment) if moment.is_calm());
+        assert_eq!(surfaces, usize::from(!waits), "{composed:?}");
     }
 }
 
@@ -303,22 +337,117 @@ fn a_countdown_leaves_the_sidebar_and_the_list_alone(cx: &mut TestAppContext) {
     assert_eq!(entry, 10, "once for each of the ten seconds, then never");
 }
 
+/// Somebody who starts to edit finds everything where it was: the tile, the
+/// name, the user and the password have the same place as before, and where the
+/// narrow entry has less room for labels they only go to the left.
+#[gpui::test]
+fn nothing_jumps_when_somebody_starts_to_edit(cx: &mut TestAppContext) {
+    let _lock = lock();
+    let looks = [
+        (SIZES[0], TextSize::Standard, 0.),
+        (SIZES[0], TextSize::Large, 0.),
+        (SIZES[1], TextSize::Standard, dimension::SPACE_8),
+    ];
+    for language in Language::ALL {
+        for (size, text_size, left) in looks {
+            let at = format!("{size:?} {text_size:?} {language:?}");
+            let look = Look {
+                text_size,
+                language,
+                ..Look::FIRST
+            };
+            let place = |cx: &mut TestAppContext, moment: Moment| {
+                let mut name = None;
+                let cx = shown_in_a_window(cx, |window, cx| {
+                    look.apply(cx);
+                    let narrow = size.0 < 1000.;
+                    let samples = main_window::Samples::new(narrow, window, cx);
+                    name = Some(samples.field("city-name").clone());
+                    let draws = Rc::default();
+                    let shown = Shown::Edited(moment);
+                    cx.new(|_| Composed {
+                        samples,
+                        size,
+                        shown,
+                        draws,
+                    })
+                });
+                let [user, password] = [tr!("main.field.user"), tr!("main.field.password")]
+                    .map(|label| &*format!("fp-label {label}").leak());
+                let part = |cx: &mut VisualTestContext, part| {
+                    let bounds = cx.debug_bounds(part);
+                    bounds.unwrap_or_else(|| panic!("{at}: {part}"))
+                };
+                let title = if moment.reads() {
+                    part(cx, "fp-entry-title")
+                } else {
+                    let name = name.expect("the field");
+                    let bounds = cx.update(|_, cx| name.read(cx).range_to_bounds(&(0..4)));
+                    bounds.expect("the name")
+                };
+                let tile = part(cx, "fp-entry-tile");
+                let dots = part(cx, "fp-field-dots");
+                let labels = [user, password].map(|label| part(cx, label));
+                let [user, password] = labels;
+                let middles = [tile, title, dots].map(|part| part.center().y);
+                (
+                    [title.left(), dots.left()],
+                    [user.right(), password.right(), tile.right()],
+                    // The box of a label that is read may be taller.
+                    [&middles[..], &[user.top(), password.top()]].concat(),
+                )
+            };
+            let read = place(cx, Moment::Read);
+            for moment in [Moment::EditHidden, Moment::Edit] {
+                let edited = place(cx, moment);
+                for (read, edited) in read.0.iter().zip(&edited.0) {
+                    let off = (*read - *edited).abs();
+                    assert!(off <= px(0.5), "{at} {moment:?}: {read:?} {edited:?}");
+                }
+                for (read, edited) in read.1.iter().zip(&edited.1) {
+                    let off = *read - *edited - px(left * ds::text_size_points(text_size) / 13.);
+                    assert!(off.abs() <= px(0.5), "{at} {moment:?}: {read:?} {edited:?}");
+                }
+                for (read, edited) in read.2.iter().zip(&edited.2) {
+                    let off = (*read - *edited).abs();
+                    assert!(off <= px(0.5), "{at} {moment:?}: {read:?} {edited:?}");
+                }
+            }
+        }
+    }
+    cx.update(|cx| Look::FIRST.apply(cx));
+}
+
 /// Tab goes through every control of a window and back to the first, and
 /// each shows one ring: inside its edge in the rows, the search and the
-/// values, outside it everywhere else.
+/// values, outside it everywhere else. An open list marks a row instead. Each
+/// stop is a drawing of the whole window, so the states of the editor take
+/// turns with the two sizes.
 #[gpui::test]
 fn every_control_of_a_composed_window_shows_its_ring(cx: &mut TestAppContext) {
     let _lock = lock();
-    for composed in composed() {
+    let turn = |(size, shown): &((f32, f32), Shown)| match shown {
+        Shown::Open(_) => true,
+        Shown::Edited(moment) => {
+            let at = Moment::ALL.iter().position(|known| known == moment);
+            *size == SIZES[at.expect("a state") % 2]
+        }
+    };
+    for composed in composed().filter(turn) {
         // Three zones, the search and the list, and then the values.
         let inside = 5 + match composed.1 {
             Shown::Open(Scene::Work | Scene::ManyFolders | Scene::NoFolders) => 2,
             Shown::Open(Scene::Private) => 4,
+            Shown::Edited(Moment::Read | Moment::After | Moment::AfterUnsaved) => 3,
+            Shown::Edited(Moment::WorkAfter) => 2,
+            // The ring of a field is outside its edge.
+            Shown::Edited(_) => 0,
         };
         let (_, cx) = compose(cx, composed);
         cx.simulate_keystrokes("tab");
         let mut stops = Vec::new();
-        let (mut inner, mut outer) = (0, 0);
+        let (mut inner, mut outer, mut marks) = (0, 0, 0);
+        let lists = cx.debug_bounds("fp-drop-list").iter().count();
         loop {
             cx.update(|window, cx| {
                 window.focus_next(cx);
@@ -335,10 +464,12 @@ fn every_control_of_a_composed_window_shows_its_ring(cx: &mut TestAppContext) {
             match rings {
                 [true, false] => inner += 1,
                 [false, true] => outer += 1,
+                [false, false] if marks < lists => marks += 1,
                 _ => panic!("{composed:?}: stop {} has {rings:?}", stops.len()),
             }
         }
         assert_eq!(inner, inside, "{composed:?}, and {outer} outside");
+        assert_eq!(marks, lists, "{composed:?}");
         assert!(outer > 5, "{composed:?}: {outer} outside");
     }
 }
@@ -349,29 +480,49 @@ fn every_control_of_a_composed_window_shows_its_ring(cx: &mut TestAppContext) {
 #[test]
 fn a_private_vault_says_nothing_about_work() {
     let sources = gallery_sources();
-    let (_, source) = sources
-        .iter()
-        .find(|(file, _)| file.ends_with("main_window.rs"))
-        .expect("the samples");
-    let words = |name: &str| {
+    let words = |file: &str, name: &str| {
+        let (_, source) = sources
+            .iter()
+            .find(|(known, _)| known.ends_with(file))
+            .expect("the samples");
         let start = source.find(&format!("fn {name}(")).expect("the function");
         let end = source[start..].find("\n}\n").expect("its end");
+        // Everybody is the customer of somebody.
+        let source = source[start..start + end]
+            .replace("Kundennummer", "")
+            .replace("customer number", "");
         let work = regex::Regex::new(
             r"(?i)\bsap|mandant|\bclient|kunde|customer|team|firma|company|vpn|nordhafen|sharepoint",
         )
         .expect("a pattern");
-        work.find_iter(&source[start..start + end])
+        work.find_iter(&source)
             .map(|word| word.as_str().to_string())
             .collect::<Vec<_>>()
     };
-    for private in ["private_groups", "films_entry", "wifi_entry", "mine"] {
-        assert!(words(private).is_empty(), "{private}: {:?}", words(private));
+    let window = ["private_groups", "films_entry", "wifi_entry", "mine"];
+    let editor = [
+        "holiday",
+        "city_note",
+        "city_note_and_more",
+        "papers",
+        "all_mine",
+        "few",
+        "one_folder",
+    ];
+    let private = window.map(|name| ("main_window.rs", name));
+    let private = private
+        .into_iter()
+        .chain(editor.map(|name| ("editor.rs", name)));
+    for (file, name) in private {
+        let found = words(file, name);
+        assert!(found.is_empty(), "{name}: {found:?}");
     }
-    assert!(words("sap_entry").len() > 2);
+    assert!(words("main_window.rs", "sap_entry").len() > 2);
+    assert!(words("editor.rs", "nordhafen").len() > 1);
 }
 
 /// ↑ and ↓ move through the pages and stop at the first, 1 to 4 pick the
-/// mode, + and - the text size, L the language.
+/// mode, + and - the text size, L the language, G the ground.
 #[gpui::test]
 fn the_keys_switch_the_page_the_mode_the_text_size_and_the_language(cx: &mut TestAppContext) {
     let _lock = lock();
@@ -400,6 +551,16 @@ fn the_keys_switch_the_page_the_mode_the_text_size_and_the_language(cx: &mut Tes
     look.language = Language::English;
     look.mode = Mode::Light;
     assert_shows(cx, Page::ALL[0], look);
+    // The other ground changes what the sheet lies on and nothing on it.
+    let colors = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.ds().colors);
+    let patina = colors(cx);
+    cx.simulate_keystrokes("g");
+    let neutral = colors(cx);
+    assert_ne!(patina.ground_bg, neutral.ground_bg);
+    assert_eq!(patina.bg_entry, neutral.bg_entry);
+    assert_eq!(patina.accent_fill, neutral.accent_fill);
+    cx.simulate_keystrokes("g");
+    assert_eq!(colors(cx).ground_bg, patina.ground_bg);
 }
 
 /// A text field takes the same keys as text, so the gallery's keys are off
