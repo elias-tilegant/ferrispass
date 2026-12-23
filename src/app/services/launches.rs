@@ -12,7 +12,8 @@ use crate::launch::{LaunchHandle, sweeper};
 
 /// One task for each file, which owns it: the file is deleted when the task
 /// ends or is dropped. Each has its own time, so a cleanup time made shorter
-/// between two sign-ins doesn't take the first one's file away early.
+/// between two sign-ins doesn't take the first one's file away early. The
+/// next sign-in takes finished tasks off the list.
 #[derive(Default)]
 struct Launches(Vec<Task<()>>);
 
@@ -27,7 +28,17 @@ pub(crate) fn keep(launch: LaunchHandle, cx: &mut App) {
         wait.await;
         drop(launch);
     });
-    cx.default_global::<Launches>().0.push(task);
+    let tasks = &mut cx.default_global::<Launches>().0;
+    // Dropping a task that still waits would delete its file.
+    tasks.retain(|task| !task.is_ready());
+    tasks.push(task);
+}
+
+/// How many tasks are on the list, finished ones included.
+#[cfg(test)]
+pub(crate) fn listed(cx: &App) -> usize {
+    cx.try_global::<Launches>()
+        .map_or(0, |launches| launches.0.len())
 }
 
 /// Deletes every launch file now, and with them the folder, which also takes

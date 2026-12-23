@@ -19,6 +19,8 @@ use keepass::{Database, DatabaseKey};
 use super::*;
 use crate::app::actions;
 use crate::app::services::clipboard::ClipboardService;
+use crate::app::services::lock::fake_session_lock::FakeSessionLock;
+use crate::app::time::wall_clock_for_test;
 use crate::biometric::memory::InMemoryBiometricStore;
 use crate::biometric::registry::{BiometricEnrollment, BiometricRegistry};
 use crate::biometric::{BiometricError, BiometricStore, EnrollmentId};
@@ -35,8 +37,6 @@ const PASSWORD: &str = "correct horse battery staple";
 const SENTINEL: &str = "sp-typed-7Qx";
 
 thread_local! {
-    /// How far the tests moved the wall clock forward, on this thread.
-    static AHEAD: Cell<Duration> = const { Cell::new(Duration::ZERO) };
     /// How often the panel took key status back, on this thread.
     static KEY_TAKEN: Cell<usize> = const { Cell::new(0) };
 }
@@ -50,20 +50,15 @@ fn key_taken() -> usize {
     KEY_TAKEN.with(Cell::get)
 }
 
-/// How far the tests moved the panel's wall clock forward.
-pub(super) fn wall_clock_ahead() -> Duration {
-    AHEAD.with(Cell::get)
-}
-
 fn move_wall_clock(by: Duration) {
-    AHEAD.with(|ahead| ahead.set(ahead.get() + by));
+    wall_clock_for_test::move_forward(by);
 }
 
-/// Puts the panel's wall clock back to the system's. A buffer begun after
-/// the clock moved starts its 30 seconds at the system's time, so a test
-/// that types again first puts the clock back.
+/// Puts the wall clock back to the system's. A buffer begun after the clock
+/// moved starts its 30 seconds at the system's time, so a test that types
+/// again first puts the clock back.
 fn reset_wall_clock() {
-    AHEAD.with(|ahead| ahead.set(Duration::ZERO));
+    wall_clock_for_test::reset();
 }
 
 /// What waits for the panel when it opens.
@@ -118,7 +113,7 @@ fn locked_app(cx: &mut TestAppContext, setup: Setup) -> Locked {
 /// The app locked as `setup` says, secure input answered by `api`, the vault
 /// holding `titles`.
 fn locked_app_with(cx: &mut TestAppContext, setup: Setup, api: FakeApi, titles: &[&str]) -> Locked {
-    AHEAD.with(|ahead| ahead.set(Duration::ZERO));
+    reset_wall_clock();
     KEY_TAKEN.with(|taken| taken.set(0));
     crate::autotype::hotkey::fake::reset();
     crate::platform::activation::fake::reset();
@@ -2363,4 +2358,106 @@ fn menu_panel_open_failure_waits_for_a_new_confirmation(cx: &mut TestAppContext)
     cx.dispatch_action(main, actions::SubmitBiometricUnlock);
     cx.run_until_parked();
     assert_eq!(app.retrieves(), 2, "manual retry must still work");
+}
+
+// ------------------------------------------------ what macOS reports --
+
+/// The Mac woke up and the panel stays open. Text from more than 30 seconds
+/// ago, sleep included, is gone once the report is in, before the next tick.
+/// Younger text stays: the user may be typing it.
+#[gpui::test]
+fn a_wake_up_wipes_text_from_before_a_long_sleep(cx: &mut TestAppContext) {
+    let session = cx.update(FakeSessionLock::install);
+    let app = locked_app(cx, Setup::TouchId);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    type_into(cx, panel, "nhq");
+    // GPUI's clock stays where it is from here on, so no tick runs.
+    for (asleep, left) in [(10, 3), (20, 0)] {
+        move_wall_clock(Duration::from_secs(asleep));
+        session.wake();
+        cx.run_until_parked();
+        assert!(panel_is_open(cx), "the panel is gone");
+        assert_eq!(dots(cx), left, "after {asleep} seconds more");
+        assert!(app.secure.held(), "the key panel takes keys unshielded");
+    }
+    reset_wall_clock();
+}
+
+/// macOS has given the password and the key is being derived. The state still
+/// says that the vault waits for its password. If the unlock was started
+/// before the Mac slept, the report ends it, and the vault does not open. If
+/// it was started just now, the panel stays and the vault opens.
+#[gpui::test]
+fn a_wake_up_ends_a_touch_id_unlock_from_before_the_sleep(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("a_wake_up_ends_a_touch_id_unlock_from_before_the_sleep") {
+        return;
+    }
+    let session = cx.update(FakeSessionLock::install);
+    let app = locked_app(cx, Setup::TouchId);
+    // The one that opens comes first: the panel offers a vault again after a
+    // lock if it was open before.
+    for (asleep, opens) in [(1, true), (3600, false)] {
+        let panel = app.open_panel(cx);
+        activate(cx, panel);
+        press_return(cx, panel);
+        while !app
+            .state
+            .read_with(cx, |state, _| state.biometric_answer_is_in())
+        {
+            assert!(cx.executor().tick(), "the prompt was never answered");
+        }
+        move_wall_clock(Duration::from_secs(asleep));
+        cx.update(FakeSessionLock::wake_at_once);
+        assert_eq!(cx.update(|cx| panel::is_open(cx)), opens, "{asleep}");
+        cx.run_until_parked();
+        assert_eq!(app.vault_is_open(cx), opens, "{asleep}");
+        // Five seconds since the prompt went up, four since the vault opened.
+        move_wall_clock(Duration::from_secs(4));
+        session.wake();
+        cx.run_until_parked();
+        assert!(!app.vault_is_open(cx), "{asleep}");
+        reset_wall_clock();
+    }
+}
+
+/// The app was locked before, so no vault is open or waits for its password,
+/// and nothing watches the Mac's lock screen. Opening the panel puts the last
+/// vault on the unlock screen, and with it the watch is back: a lock takes the
+/// typed text, secure input and the panel.
+#[gpui::test]
+fn a_session_lock_takes_what_was_typed_after_an_earlier_lock(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("a_session_lock_takes_what_was_typed_after_an_earlier_lock") {
+        return;
+    }
+    let session = cx.update(FakeSessionLock::install);
+    let app = locked_app(cx, Setup::TouchId);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    keys(cx, panel, "enter");
+    assert!(app.vault_is_open(cx), "the test needs a recent vault");
+    session.lock();
+    cx.run_until_parked();
+    app.state.read_with(cx, |state, _| {
+        assert!(matches!(state.vault_status(), VaultStatus::Empty));
+    });
+    let (started, listening) = session.watches();
+    assert_eq!(listening, 0);
+
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    type_into(cx, panel, "nhq");
+    assert_eq!(dots(cx), 3);
+    assert!(app.secure.held());
+    assert_eq!(session.watches(), (started + 1, 1));
+    let typed = view(cx);
+
+    session.lock();
+    cx.run_until_parked();
+    assert!(!panel_is_open(cx), "the panel outlived the lock");
+    assert!(!app.secure.held(), "secure input outlived the lock");
+    typed.read_with(cx, |view, _| {
+        assert!(!view.locked.has_buffer(), "the text outlived the lock");
+    });
+    assert_eq!(session.watches(), (started + 1, 0));
 }

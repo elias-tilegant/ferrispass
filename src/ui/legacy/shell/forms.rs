@@ -7,6 +7,7 @@ use super::*;
 impl AppShell {
     pub(super) fn clear_unlock_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_typed_password(window, cx);
+        self.password_to_enroll = None;
         self.keyfile_input
             .update(cx, |input, cx| input.set_value("", window, cx));
     }

@@ -94,8 +94,8 @@ impl AppShell {
         // Snapshot the "Enable Touch ID" checkbox state *before* we
         // clear the password input - by the time the open task
         // completes the input has been wiped, and the password we
-        // need to enrol with is gone. Move it into the spawn closure
-        // alongside the path.
+        // need to enrol with is gone. The shell keeps it until then, so
+        // that a lock can take it away.
         //
         // Without the checkbox there is no second copy of it.
         let password_for_enroll = self
@@ -111,6 +111,7 @@ impl AppShell {
             state.begin_open(path.clone(), cx);
             state.open_attempt()
         });
+        self.password_to_enroll = password_for_enroll.map(|password| (attempt, password));
 
         let state = self.state.downgrade();
         let path_for_task = path.clone();
@@ -121,7 +122,7 @@ impl AppShell {
             // a missing key file from a missing vault takes a look at the
             // disk.
             let result =
-                KeePassRepository::open(&path_for_task, &password, keyfile_for_task.as_deref())
+                KeePassRepository::open(&path_for_task, password, keyfile_for_task.as_deref())
                     .map_err(|error| {
                         Refusal::of(&error, &path_for_task, keyfile_for_task.as_deref())
                     });
@@ -131,6 +132,14 @@ impl AppShell {
 
         cx.spawn(async move |this, cx| {
             let (path, result) = open_task.await;
+            // Before the state changes: the form is cleared once it has.
+            let password_for_enroll = this
+                .update(cx, |shell, _| {
+                    let kept = &mut shell.password_to_enroll;
+                    kept.take_if(|(of, _)| *of == attempt)
+                })
+                .ok()
+                .flatten();
             let refusal = result.as_ref().err().copied();
             let result = result.map_err(|refusal| refusal.failure);
             // Gate enrolment on whether the vault *actually* opened for
@@ -154,7 +163,7 @@ impl AppShell {
             if current && refusal.is_some_and(|refusal| refusal.failure.is_wrong_password()) {
                 let _ = this.update(cx, |shell, cx| shell.note_wrong_password(cx));
             }
-            if did_open && let Some(password) = password_for_enroll {
+            if did_open && let Some((_, password)) = password_for_enroll {
                 // Vault is `Open` now, so `set_unlock_error` would be a
                 // silent no-op; surface enrolment failure as an in-app
                 // notification instead.

@@ -473,13 +473,13 @@ fn open_vault(
     crate::keepass::limits::set_confirmed_kdf_costs(
         &crate::app::settings::load().confirmed_kdf_costs,
     );
-    // Local to this function, so it is wiped as soon as the vault is open
-    // rather than living through the rest of the command: a `launch` waits
+    // Handed over, so it is wiped before the key is derived rather than
+    // living through the rest of the command: a `launch` waits
     // ten seconds for the target app, a `sync` makes network calls, and a
     // `run` waits for its program. The GUI does the same, and SECURITY.md
     // says so for both.
     let password = unlock_password(cli, reason, store, registry)?;
-    KeePassRepository::open(vault, &password, cli.key_file.as_deref())
+    KeePassRepository::open(vault, password, cli.key_file.as_deref())
         .map_err(|e| CliError::new("unlock_failed", 3, e.to_string()))
 }
 

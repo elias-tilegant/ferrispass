@@ -287,9 +287,10 @@ fn run(
         };
 
         let opened = cx.background_spawn(async move {
-            let result = KeePassRepository::open(&path, &password, keyfile.as_deref())
+            // `open` drops `password` (Zeroizing), which wipes the buffer,
+            // before the key derivation.
+            let result = KeePassRepository::open(&path, password, keyfile.as_deref())
                 .map_err(|error| Refusal::of(&error, &path, keyfile.as_deref()));
-            // `password` (Zeroizing) drops here, wiping the buffer.
             BiometricUnlockOutcome::Open {
                 path,
                 result,
