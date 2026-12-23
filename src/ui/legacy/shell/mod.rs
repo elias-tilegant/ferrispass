@@ -21,8 +21,10 @@ use crate::{
     keepass::{KeePassRepository, MutationError, limits::KdfCost},
     launch::{self, LaunchContext, LaunchError, LaunchHandle},
     platform::secure_input::{self, HoldError, SecureInputGuard},
-    ui::errors,
+    ui::{ds::motion::Moment, errors, widgets::secret_input::SecretInput},
 };
+pub use lock_screen::LockScreen;
+use lock_screen::{Leaving, LockParts, LockVisit};
 
 /// Which section of the unified Settings overlay is currently active.
 /// Lives in AppShell because it's UI-local state - not worth persisting,
@@ -53,6 +55,7 @@ mod forms;
 mod handlers;
 mod inputs;
 mod lock;
+mod lock_screen;
 mod render;
 mod secrets;
 mod tasks;
@@ -274,6 +277,15 @@ pub struct AppShell {
     /// started for the current stay on the unlock screen. Cleared when the
     /// unlock screen goes away, so coming back to it checks again.
     kdf_check_started_for: Option<PathBuf>,
+    /// What the lock screen remembers about the vault on it.
+    visit: LockVisit,
+    lock_parts: LockParts,
+    /// The lock screen as it fades over the vault that has just opened.
+    leaving: Option<Leaving>,
+    /// Lets Ferris wake up once per unlock.
+    moment: Moment,
+    /// Caps Lock, as the lock screen last showed it.
+    caps_lock: bool,
     /// Handle to the window that hosts this shell. Captured at
     /// construction so the global-hotkey poll task can dispatch
     /// `perform_auto_type` directly into this window's context - bypassing
@@ -303,10 +315,12 @@ impl AppShell {
         let password_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
-                .placeholder("Master password")
+                .placeholder(crate::tr!("glossary.password.master"))
         });
-        let keyfile_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Optional key file path"));
+        SecretInput::made_masked(&password_input, cx);
+        let keyfile_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::tr!("lock.key_file.placeholder"))
+        });
         let search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search vault…  ⌘F"));
         let new_entry_title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
@@ -388,6 +402,7 @@ impl AppShell {
         // which notifies once a second while a clear is pending.
         let clipboard = ClipboardService::handle(cx);
         let password_focus = password_input.read(cx).focus_handle(cx);
+        let keyfile_focus = keyfile_input.read(cx).focus_handle(cx);
 
         let _subscriptions = vec![
             cx.observe_in(&state, window, |shell: &mut AppShell, state, window, cx| {
@@ -422,6 +437,7 @@ impl AppShell {
                 // `render` mutated shell state during layout.
                 shell.sync_unlock_form(window, cx);
                 shell.sync_kdf_check(cx);
+                shell.sync_lock_visit(window, cx);
                 shell.schedule_automatic_biometric_unlock(window, cx);
                 // Failures raised where no window was in hand park a message
                 // on the state; show it once, here.
@@ -453,6 +469,9 @@ impl AppShell {
             }),
             cx.on_focus_out(&password_focus, window, |shell, _, _, _| {
                 shell.secure_input = None;
+            }),
+            cx.on_focus_in(&keyfile_focus, window, |shell, _, cx| {
+                shell.show_end_of_lock_screen(cx);
             }),
             cx.subscribe_in(&keyfile_input, window, Self::on_keyfile_input_event),
             cx.subscribe_in(&search_input, window, Self::on_search_input_event),
@@ -513,6 +532,8 @@ impl AppShell {
             cx.observe_window_activation(window, move |shell: &mut AppShell, window, cx| {
                 if !window.is_window_active() {
                     shell.secure_input = None;
+                    // Nothing moves in a window that is not in front.
+                    shell.leaving = None;
                     return;
                 }
                 if password_focus.is_focused(window) {
@@ -523,6 +544,10 @@ impl AppShell {
                     shell.automatic_biometric_attempted_for = None;
                 }
                 shell.schedule_automatic_biometric_unlock(window, cx);
+                shell.put_caret_into_password(window, cx);
+                // The file may be back, and Caps Lock may have changed.
+                shell.look_for_vault_file(window, cx);
+                shell.note_modifiers(window, cx);
             }),
             // "System" has to mean "follow the system", not "read it once at
             // startup": macOS switches appearance at sunset for a lot of
@@ -619,6 +644,11 @@ impl AppShell {
             automatic_biometric_interrupted: false,
             automatic_biometric_rearmed: false,
             kdf_check_started_for: None,
+            visit: LockVisit::default(),
+            lock_parts: LockParts::new(cx),
+            leaving: None,
+            moment: Moment::new(),
+            caps_lock: false,
             window_handle: window.window_handle(),
             _subscriptions,
         };
@@ -636,6 +666,7 @@ impl AppShell {
         // automatic Touch ID prompt fired at launch only by luck.
         cx.defer_in(window, |shell, window, cx| {
             shell.sync_kdf_check(cx);
+            shell.sync_lock_visit(window, cx);
             shell.schedule_automatic_biometric_unlock(window, cx);
         });
         shell
@@ -730,5 +761,7 @@ mod biometric_tests;
 mod characterization_tests;
 #[cfg(test)]
 mod clipboard_tests;
+#[cfg(test)]
+mod lock_screen_tests;
 #[cfg(test)]
 mod secure_input_tests;

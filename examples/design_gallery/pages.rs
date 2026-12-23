@@ -20,13 +20,15 @@ use ferrispass::app::assets::AppAssets;
 use ferrispass::app::registry::{self, CommandId};
 use ferrispass::ui::ds::ActiveTokens as _;
 use ferrispass::ui::ds::components::{
-    Button, ButtonKind, ButtonSize, Chip, ChipTone, CopyState, FooterTone, IconButton, OtpRing,
-    OtpSize, PanelFooter, ResultList, Row, RowDensity, RowParts, SearchGroup, SecretField,
-    Shortcut, Switch, TextField, Tile, VaultBadge, initial_for,
+    Button, ButtonKind, ButtonSize, CapsuleField, Chip, ChipTone, CopyState, Ferris, FooterTone,
+    IconButton, NoteTone, OtpRing, OtpSize, PanelFooter, ResultList, Row, RowDensity, RowParts,
+    SearchGroup, SecretField, Shortcut, Switch, TextField, Tile, VaultBadge, field_note,
+    initial_for,
 };
 use ferrispass::ui::ds::icons::{self, FpIcon, IconSize, glyph};
 use ferrispass::ui::ds::tokens::{ColorSet, dimension};
 use ferrispass::ui::ds::typography::{TextStyle, TextStyled as _, u};
+use ferrispass::ui::widgets::secret_input::SecretInput;
 use ferrispass::{tp, tr};
 use gpui::{
     AnyElement, App, AppContext as _, AssetSource as _, ClickEvent, Div, ElementId, Entity, Hsla,
@@ -53,6 +55,10 @@ const VAULT: &str = "Team Beratung";
 const FLASH: Duration = Duration::from_millis(200);
 const TICK: Duration = Duration::from_millis(1500);
 
+/// How wide the capsule field is on the lock screen, in points at text
+/// size 13.
+const CAPSULE_WIDTH: f32 = 360.0;
+
 /// The size the status shapes are drawn at to compare them, in points at
 /// text size 13.
 const SHAPE_SIZE: f32 = 64.0;
@@ -77,6 +83,7 @@ pub enum Page {
     SecretField,
     OneTimeCode,
     PanelFooter,
+    Ferris,
     Glyphs,
     StatusShapes,
     KitGlyphs,
@@ -98,6 +105,7 @@ impl Page {
         Page::SecretField,
         Page::OneTimeCode,
         Page::PanelFooter,
+        Page::Ferris,
         Page::Glyphs,
         Page::StatusShapes,
         Page::KitGlyphs,
@@ -119,6 +127,7 @@ impl Page {
             Page::SecretField => "secret field",
             Page::OneTimeCode => "one-time code ring",
             Page::PanelFooter => "panel footer",
+            Page::Ferris => "Ferris",
             Page::Glyphs => "glyphs",
             Page::StatusShapes => "status shapes",
             Page::KitGlyphs => "Kit glyphs",
@@ -141,6 +150,7 @@ impl Page {
             Page::SecretField => &["secret_field"],
             Page::OneTimeCode => &["otp"],
             Page::PanelFooter => &["panel_footer"],
+            Page::Ferris => &["ferris"],
             Page::Glyphs | Page::StatusShapes | Page::KitGlyphs => &[],
         }
     }
@@ -177,6 +187,7 @@ impl Page {
             Page::SecretField => "gallery-secret-field",
             Page::OneTimeCode => "gallery-one-time-code",
             Page::PanelFooter => "gallery-panel-footer",
+            Page::Ferris => "gallery-ferris",
             Page::Glyphs => "gallery-glyphs",
             Page::StatusShapes => "gallery-status-shapes",
             Page::KitGlyphs => "gallery-kit-glyphs",
@@ -193,6 +204,7 @@ pub struct Samples {
     filled: Entity<InputState>,
     wrong: Entity<InputState>,
     disabled: Entity<InputState>,
+    capsules: [Entity<InputState>; 4],
     search: Entity<InputState>,
     search_empty: Entity<InputState>,
     switch_on: Rc<Cell<bool>>,
@@ -214,6 +226,9 @@ impl Samples {
                     .default_value(SECRET)
             }),
             disabled: cx.new(|cx| InputState::new(window, cx).default_value("100")),
+            capsules: std::array::from_fn(|_| {
+                cx.new(|cx| InputState::new(window, cx).masked(true))
+            }),
             search: cx.new(|cx| InputState::new(window, cx).default_value("nhp")),
             search_empty: cx.new(|cx| InputState::new(window, cx).default_value("xyz")),
             switch_on: Rc::new(Cell::new(true)),
@@ -232,6 +247,11 @@ impl Samples {
         self.placeholder.update(cx, |state, cx| {
             state.set_placeholder(tr!("quick.search.placeholder"), window, cx)
         });
+        for capsule in &self.capsules {
+            capsule.update(cx, |state, cx| {
+                state.set_placeholder(tr!("glossary.password.master"), window, cx)
+            });
+        }
     }
 
     /// The inputs of the text field with text and of the masked one that
@@ -248,7 +268,7 @@ pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
         Page::Button => buttons(),
         Page::IconButton => icon_buttons(),
         Page::Shortcut => shortcuts(),
-        Page::TextField => text_fields(samples),
+        Page::TextField => text_fields(samples, cx),
         Page::Switch => switches(samples),
         Page::Tile => tiles(cx),
         Page::Chip => chips(),
@@ -258,6 +278,7 @@ pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
         Page::SecretField => secret_fields(samples),
         Page::OneTimeCode => one_time_codes(),
         Page::PanelFooter => panel_footers(),
+        Page::Ferris => ferris(),
         Page::Glyphs => glyphs(cx),
         Page::StatusShapes => status_shapes(cx),
         Page::KitGlyphs => kit_glyph_page(samples, cx),
@@ -410,6 +431,7 @@ fn buttons() -> Div {
                 cell("disabled", button("disabled").disabled(true)),
                 cell("loading", button("loading").loading(true)),
                 cell("shortcut", button("shortcut").shortcut("cmd-c")),
+                cell("glyph", button("glyph").icon(FpIcon::Fingerprint)),
                 cell(
                     "shortcut, disabled",
                     button("shortcut-disabled").shortcut("cmd-c").disabled(true),
@@ -482,8 +504,57 @@ fn shortcuts() -> Div {
 // --------------------------------------------------- fields and switches --
 
 /// Empty, with a placeholder, with text, with an error, disabled. The Kit
-/// input keeps the text, so each field can be typed into.
-fn text_fields(samples: &Samples) -> Div {
+/// input keeps the text, so each field can be typed into. Then the capsule
+/// of the lock screen, whose focus the screen tells it, and the sentences
+/// that stand below a field.
+fn text_fields(samples: &Samples, cx: &App) -> Div {
+    let capsule = |at: usize| {
+        CapsuleField::new(
+            SecretInput::new(&samples.capsules[at], true, None)
+                .name(tr!("glossary.password.master"))
+                .framed_elsewhere(),
+        )
+    };
+    let unlock = |name: &'static str| Button::large(name, tr!("lock.unlock")).default_button();
+    let capsules = section(
+        "capsule field",
+        [
+            (
+                "with its button",
+                capsule(0).action(unlock("capsule-plain")),
+            ),
+            (
+                "focused",
+                capsule(1).action(unlock("capsule-focused")).focused(true),
+            ),
+            (
+                "error, focused",
+                capsule(2)
+                    .action(unlock("capsule-error"))
+                    .focused(true)
+                    .error(true),
+            ),
+            ("without a button", capsule(3)),
+        ]
+        .map(|(name, field)| cell(name, wide(CAPSULE_WIDTH, field))),
+    );
+    let notes = section(
+        "sentence below a field",
+        [
+            (NoteTone::Error, tr!("msg.wrong_master_password")),
+            (NoteTone::Attention, tr!("lock.caps_lock")),
+            (NoteTone::Hint, tr!("lock.written_down")),
+        ]
+        .map(|(tone, sentence)| {
+            let name = named(tone);
+            let note = field_note(id(format_args!("note-{name}")), tone, sentence, cx);
+            cell(name, wide(dimension::WIDTH_LIST, note))
+        }),
+    );
+    sections([plain_fields(samples), capsules, notes])
+}
+
+fn plain_fields(samples: &Samples) -> Div {
     section(
         "text field",
         [
@@ -1218,6 +1289,33 @@ fn panel_footers() -> Div {
             .gap(u(dimension::SPACE_12))
             .child(div().text_style(TextStyle::Headline).child("parts"))
             .children(others),
+    ])
+}
+
+// ------------------------------------------------------------- Ferris --
+
+/// The two frames, the breath, the wake-up as steps, and the figure at a
+/// smaller size. The wake-up itself plays over a vault that has just opened
+/// and has no place here.
+fn ferris() -> Div {
+    let steps = (0..=8).map(|step| {
+        let at = Duration::from_millis(step * 40);
+        cell(format!("{} ms", at.as_millis()), Ferris::waking(at))
+    });
+    sections([
+        section(
+            "frames",
+            [
+                cell("asleep", Ferris::asleep()),
+                cell("awake", Ferris::awake()),
+                cell("breathing", Ferris::breathing("ferris-breathing")),
+            ],
+        ),
+        section("waking up", steps),
+        section(
+            "smaller",
+            [cell("asleep, 64 wide", Ferris::asleep().width(64.0))],
+        ),
     ])
 }
 

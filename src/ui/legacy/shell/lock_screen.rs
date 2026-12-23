@@ -1,0 +1,583 @@
+//! What the lock screen remembers while one vault is on it, and what it
+//! leaves behind as the vault opens.
+//!
+//! The rules for what shows are in `ui::vm::lock`; this gathers the facts
+//! for them and does what they ask of the window: the caret goes into the
+//! password field when that is the way in, the field shakes once for a wrong
+//! password, and Ferris wakes up over the vault that has taken the screen's
+//! place.
+//!
+//! The focus never stays on something that has left the screen. Buttons and
+//! fields come and go here with every step, and GPUI keeps the focus on an
+//! element that is no longer drawn, where no key reaches the shell and its
+//! shortcuts. [`AppShell::follow_focus`] moves it on.
+
+use std::time::SystemTime;
+
+use gpui::{App, ScrollHandle};
+
+use super::*;
+use crate::app::unlock::failure::UnlockFailure;
+use crate::app::{BiometricAttempt, VaultStatus};
+use crate::ui::ds::components::{BreathPhase, WakeUp};
+use crate::ui::ds::motion::{self, Input, Shake};
+use crate::ui::vm::lock::{Ask, Facts, Progress, Sensor, Stage};
+use crate::ui::vm::panel::vault_name;
+
+/// What the lock screen keeps for as long as the window lives.
+pub(super) struct LockParts {
+    /// The frame of the switch that stores the password for Touch ID.
+    switch: FocusHandle,
+    scroll: ScrollHandle,
+    /// The breath as Ferris last showed it. He wakes up out of it.
+    breath: BreathPhase,
+}
+
+impl LockParts {
+    pub(super) fn new(cx: &mut App) -> Self {
+        Self {
+            switch: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+            breath: BreathPhase::default(),
+        }
+    }
+}
+
+/// What stands on the screen, as far as the focus is concerned.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Shown {
+    /// No vault waits to be unlocked.
+    #[default]
+    Nothing,
+    /// A dialog of the app lies over the screen and has the focus.
+    Covered,
+    /// macOS asks.
+    Dialog,
+    Opening,
+    Controls(Controls),
+}
+
+/// The controls that come and go while the screen waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Controls {
+    /// The password field stands there.
+    field: bool,
+    /// The one button chooses another vault.
+    unusable: bool,
+    /// A quiet button for another way in.
+    second: bool,
+    /// The button that forgets Touch ID.
+    forget: bool,
+}
+
+impl Shown {
+    fn has_field(self) -> bool {
+        matches!(self, Self::Controls(Controls { field: true, .. }))
+    }
+}
+
+/// The vault's file, as the last look at the disk found it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VaultFile {
+    Missing,
+    /// Its size and when it was last written, if the disk says.
+    There(Option<(u64, SystemTime)>),
+}
+
+impl VaultFile {
+    /// Only a clear "not there" is one: a folder that cannot be read says
+    /// nothing about the file, and the unlock reports what is wrong with it.
+    fn look(path: &std::path::Path) -> Self {
+        if matches!(path.try_exists(), Ok(false)) {
+            return Self::Missing;
+        }
+        Self::There(
+            std::fs::metadata(path)
+                .and_then(|file| Ok((file.len(), file.modified()?)))
+                .ok(),
+        )
+    }
+}
+
+/// One stay of one vault on the lock screen. Another vault, a lock and an
+/// unlock begin a new one, so nothing here outlives what it is about.
+#[derive(Default)]
+pub(super) struct LockVisit {
+    vault: Option<PathBuf>,
+    /// The person asked for the password field.
+    password_wanted: bool,
+    key_file_wanted: bool,
+    pub(super) wrong_passwords: u32,
+    pub(super) shake: Option<Shake>,
+    /// `None` until someone has looked.
+    file: Option<VaultFile>,
+    /// What stood on the screen when the focus was last looked after.
+    shown: Shown,
+    /// The password field came up and waits for the caret, which goes only
+    /// into the window in front.
+    caret_due: bool,
+    failure: Option<UnlockFailure>,
+    /// Touch ID gave a password that no longer fits.
+    saved_password_outdated: bool,
+    /// "Forget Touch ID" was pressed, and the keychain still has the
+    /// password.
+    touch_id_kept: bool,
+    /// The key file its field names, until a path is typed there.
+    key_file: Option<PathBuf>,
+    /// The key file that lay next to the vault. Its path in the field is
+    /// not something the person typed.
+    key_file_found: Option<PathBuf>,
+    /// What sent the attempt under way.
+    sent_by: Option<Input>,
+    look: Option<Task<()>>,
+}
+
+/// The lock screen on its way out.
+pub(super) struct Leaving {
+    pub(super) wake_up: WakeUp,
+    pub(super) vault: SharedString,
+    _end: Task<()>,
+}
+
+/// What the lock screen draws.
+pub struct LockScreen {
+    pub vault: SharedString,
+    pub path: SharedString,
+    pub stage: Stage,
+    pub shake: Option<Shake>,
+    pub password_focused: bool,
+    pub enrolled: bool,
+    pub enrolment_pending: bool,
+    /// Whether nothing covers the screen, so that Ferris may breathe.
+    pub uncovered: bool,
+}
+
+impl AppShell {
+    /// The lock screen as it is right now, or `None` while no vault waits
+    /// to be unlocked.
+    pub fn lock_screen(&self, window: &Window, cx: &App) -> Option<LockScreen> {
+        let state = self.state.read(cx);
+        let path = locked_vault(state)?;
+        let facts = self.lock_facts(window, cx);
+        Some(LockScreen {
+            vault: vault_name(path),
+            path: path.display().to_string().into(),
+            stage: facts.stage(),
+            shake: self.visit.shake,
+            password_focused: facts.password_focused,
+            enrolled: facts.enrolled,
+            enrolment_pending: state.pending_biometric_enrollment(),
+            uncovered: !state.overlay().is_active(),
+        })
+    }
+
+    fn lock_facts(&self, window: &Window, cx: &App) -> Facts {
+        let state = self.state.read(cx);
+        let prompt = state.unlock_prompt();
+        let store = state.biometric_store();
+        let in_use = |field: &Entity<InputState>| {
+            let field = field.read(cx);
+            (
+                field.focus_handle(cx).is_focused(window),
+                !field.value().is_empty(),
+            )
+        };
+        let (password_focused, password_typed) = in_use(&self.password_input);
+        let (key_file_focused, key_file_filled) = in_use(&self.keyfile_input);
+        let key_file_typed = key_file_filled && !self.key_file_was_found(cx);
+        let enrolment = state.biometric_for_pending();
+        Facts {
+            progress: if matches!(state.vault_status(), VaultStatus::Opening { .. })
+                || state.biometric_answer_is_in()
+            {
+                Progress::Opening
+            } else if matches!(state.biometric_attempt(), BiometricAttempt::InFlight { .. }) {
+                Progress::Confirm
+            } else {
+                Progress::Idle
+            },
+            file_missing: self.visit.file == Some(VaultFile::Missing),
+            enrolled: enrolment.is_some(),
+            // Two questions, because the answers differ: whether the sensor
+            // can be reached right now, and whether the Mac has one. With
+            // the lid closed it has one that cannot be reached.
+            sensor: if store.is_available() {
+                Sensor::Ready
+            } else if store.is_supported() {
+                Sensor::OutOfReach
+            } else {
+                Sensor::Missing
+            },
+            mac_password_allowed: self.settings.biometric_allow_passcode_fallback,
+            cost: prompt.as_ref().and_then(|prompt| prompt.kdf_confirmation),
+            failure: prompt.as_ref().and_then(|prompt| prompt.error),
+            touch_id_failure: state.biometric_failure().cloned(),
+            touch_id_kept: self.visit.touch_id_kept,
+            saved_password_outdated: self.visit.saved_password_outdated,
+            vault: self
+                .visit
+                .vault
+                .as_deref()
+                .map(vault_name)
+                .unwrap_or_default(),
+            wrong_passwords: self.visit.wrong_passwords,
+            password_wanted: self.visit.password_wanted || password_focused || password_typed,
+            key_file_wanted: self.visit.key_file_wanted || key_file_focused || key_file_typed,
+            key_file_known: prompt.is_some_and(|prompt| prompt.keyfile.is_some())
+                || enrolment.is_some_and(|enrolment| enrolment.keyfile.is_some()),
+            password_focused,
+            caps_lock: window.capslock().on,
+        }
+    }
+
+    /// Whether the path in the key file field is the one that was found next
+    /// to the vault, and nobody typed it.
+    fn key_file_was_found(&self, cx: &App) -> bool {
+        self.visit.key_file_found.as_ref().is_some_and(|found| {
+            self.keyfile_input.read(cx).value().as_ref() == found.display().to_string()
+        })
+    }
+
+    fn focus_is_in_a_field(&self, window: &Window, cx: &App) -> bool {
+        [&self.password_input, &self.keyfile_input]
+            .iter()
+            .any(|field| field.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    fn focus_password(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.password_input
+            .update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    pub(crate) fn lock_switch(&self) -> &FocusHandle {
+        &self.lock_parts.switch
+    }
+
+    pub(crate) fn lock_scroll(&self) -> &ScrollHandle {
+        &self.lock_parts.scroll
+    }
+
+    pub(crate) fn breath(&self) -> &BreathPhase {
+        &self.lock_parts.breath
+    }
+
+    /// Keeps the visit in step with the state: a new one for another vault,
+    /// the wake-up when the vault opened, a look at the disk, the focus and
+    /// the caret. Runs on every change of the state and of what was asked
+    /// for on the screen, not while drawing.
+    pub(super) fn sync_lock_visit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (vault, open) = {
+            let state = self.state.read(cx);
+            let open = match state.vault_status() {
+                VaultStatus::Open { path, .. } => Some(path.clone()),
+                _ => None,
+            };
+            (locked_vault(state).cloned(), open)
+        };
+        if self.visit.vault != vault {
+            let left = std::mem::take(&mut self.visit);
+            self.leaving = None;
+            if left.vault.is_some() && left.vault == open {
+                self.wake_ferris(&left, window, cx);
+            }
+            if !self.state.read(cx).overlay().is_active() {
+                window.focus(&self.focus_handle, cx);
+            }
+            self.visit.vault = vault;
+            self.visit.key_file_found = self.state.read(cx).pending_unlock_keyfile();
+            self.look_for_vault_file(window, cx);
+        }
+        self.sync_key_file_placeholder(window, cx);
+
+        if self.unlock_form_paused(cx) {
+            // What opens the vault now is the answer to the dialog.
+            self.visit.sent_by = None;
+            self.visit.touch_id_kept = false;
+        }
+        let failure = {
+            let state = self.state.read(cx);
+            state.unlock_prompt().and_then(|prompt| prompt.error)
+        };
+        if self.visit.failure != failure {
+            self.visit.failure = failure;
+            match failure {
+                Some(UnlockFailure::FileMissing) => {
+                    self.visit.file = Some(VaultFile::Missing);
+                    self.take_empty_fields_away(window, cx);
+                }
+                Some(UnlockFailure::SavedPassword) => self.visit.saved_password_outdated = true,
+                Some(failure) if failure.is_about_the_vault() => {
+                    // It is about the file as it is now, not as it was when
+                    // the screen came up.
+                    self.visit.file = None;
+                    self.look_for_vault_file(window, cx);
+                }
+                _ => {}
+            }
+        }
+        self.follow_focus(window, cx);
+    }
+
+    fn shown(&self, window: &Window, cx: &App) -> Shown {
+        let state = self.state.read(cx);
+        if locked_vault(state).is_none() {
+            return Shown::Nothing;
+        }
+        if state.overlay().is_active() {
+            return Shown::Covered;
+        }
+        let facts = self.lock_facts(window, cx);
+        let controls = Controls {
+            field: false,
+            unusable: false,
+            second: false,
+            forget: facts.enrolled,
+        };
+        match facts.stage() {
+            Stage::Confirm(_) => Shown::Dialog,
+            Stage::Opening => Shown::Opening,
+            Stage::Unusable { .. } => Shown::Controls(Controls {
+                unusable: true,
+                ..controls
+            }),
+            Stage::Ask(ask) => Shown::Controls(Controls {
+                field: ask.password.is_some(),
+                second: ask.second.is_some(),
+                ..controls
+            }),
+        }
+    }
+
+    /// Moves the focus on when what stands on the screen has changed: to the
+    /// shell, unless it is in a field that still shows, and from there into
+    /// a password field.
+    ///
+    /// The caret stays out after a dialog of macOS that gave no answer: what
+    /// is typed next was meant for that. One that did leads to the vault
+    /// being opened, and what comes after that is about the password again.
+    fn follow_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.shown(window, cx);
+        let before = std::mem::replace(&mut self.visit.shown, shown);
+        if shown == before {
+            return;
+        }
+        self.visit.caret_due = shown.has_field() && before != Shown::Dialog;
+        if matches!(shown, Shown::Nothing | Shown::Covered) {
+            return;
+        }
+        if !shown.has_field() || !self.focus_is_in_a_field(window, cx) {
+            window.focus(&self.focus_handle, cx);
+        }
+        self.put_caret_into_password(window, cx);
+    }
+
+    /// Puts the caret into the password field that came up, once, as soon as
+    /// the window is in front.
+    pub(super) fn put_caret_into_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.is_window_active() || !std::mem::take(&mut self.visit.caret_due) {
+            return;
+        }
+        if !self.focus_is_in_a_field(window, cx) {
+            self.focus_password(window, cx);
+        }
+    }
+
+    /// The file is gone, so the fields are of no use, unless something is
+    /// typed into one: sending that finds out about the file as well.
+    fn take_empty_fields_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = !self.password_input.read(cx).value().is_empty()
+            || !self.keyfile_input.read(cx).value().is_empty() && !self.key_file_was_found(cx);
+        if typed {
+            return;
+        }
+        self.visit.password_wanted = false;
+        self.visit.key_file_wanted = false;
+        if self.focus_is_in_a_field(window, cx) {
+            window.focus(&self.focus_handle, cx);
+        }
+    }
+
+    /// The name of the key file that will be used stands in its field, until
+    /// a path is typed there.
+    fn sync_key_file_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let Some(prompt) = state.unlock_prompt() else {
+            return;
+        };
+        if self.visit.key_file == prompt.keyfile {
+            return;
+        }
+        let placeholder = match &prompt.keyfile {
+            Some(path) => key_file_name(path),
+            None => crate::tr!("lock.key_file.placeholder"),
+        };
+        self.visit.key_file = prompt.keyfile;
+        self.keyfile_input.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx);
+        });
+    }
+
+    /// Looks whether the vault's file is where it was, off the foreground:
+    /// it may lie on a share that takes its time to answer. Nothing waits
+    /// for the answer: until it is in, the file counts as being there.
+    pub(super) fn look_for_vault_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.visit.vault.clone() else {
+            return;
+        };
+        let look = cx.background_spawn(async move { VaultFile::look(&path) });
+        // Kept with the visit: a look for another vault ends with it.
+        self.visit.look = Some(cx.spawn_in(window, async move |shell, cx| {
+            let file = look.await;
+            let _ = shell.update_in(cx, |shell, window, cx| {
+                let before = shell.visit.file.replace(file);
+                if before == Some(file) {
+                    return;
+                }
+                if file == VaultFile::Missing {
+                    shell.take_empty_fields_away(window, cx);
+                } else if before.is_some()
+                    && shell
+                        .visit
+                        .failure
+                        .is_some_and(UnlockFailure::is_about_the_vault)
+                {
+                    // Another program wrote the file since, KeePassXC for
+                    // one, which can turn an old format into a new one.
+                    shell
+                        .state
+                        .update(cx, |state, cx| state.clear_unlock_error(cx));
+                }
+                shell.follow_focus(window, cx);
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Brings up the password field with the caret in it, for the quiet
+    /// second way and for Return while another way is the first.
+    pub fn show_password_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.visit.password_wanted = true;
+        self.focus_password(window, cx);
+        self.follow_focus(window, cx);
+        cx.notify();
+    }
+
+    pub fn show_key_file_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.visit.key_file_wanted = true;
+        self.keyfile_input
+            .update(cx, |input, cx| input.focus(window, cx));
+        self.follow_focus(window, cx);
+        cx.notify();
+    }
+
+    /// In a low window the end of the content lies below the edge. The key
+    /// file field stands there and comes into view with the focus.
+    pub(super) fn show_end_of_lock_screen(&mut self, cx: &mut Context<Self>) {
+        self.lock_parts.scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
+    /// The password was sent. The field stays the way in should it be
+    /// wrong, and comes back with the caret in it then.
+    pub(super) fn note_password_sent(&mut self, cx: &mut Context<Self>) {
+        self.visit.password_wanted = true;
+        self.visit.sent_by = Some(motion::last_input(cx));
+        self.visit.shake = None;
+        self.visit.touch_id_kept = false;
+    }
+
+    /// The typed password did not fit the vault on the screen.
+    pub(super) fn note_wrong_password(&mut self, cx: &mut Context<Self>) {
+        self.visit.wrong_passwords = self.visit.wrong_passwords.saturating_add(1);
+        self.visit.shake = Shake::begin(cx);
+        cx.notify();
+    }
+
+    /// The answer to "Forget Touch ID": whether the password is gone from
+    /// the keychain.
+    pub(super) fn note_forgetting_touch_id(&mut self, gone: bool, cx: &mut Context<Self>) {
+        self.visit.touch_id_kept = !gone;
+        cx.notify();
+    }
+
+    /// Whether Return belongs to an element that has focus, such as a quiet
+    /// button, rather than to the screen. A switch answers to Space, and
+    /// Return next to it sends the password.
+    pub(super) fn return_belongs_to_a_button(&self, window: &Window, cx: &App) -> bool {
+        self.lock_screen(window, cx).is_some()
+            && !self.focus_is_in_a_field(window, cx)
+            && !self.lock_parts.switch.contains_focused(window, cx)
+            && window
+                .focused(cx)
+                .is_some_and(|focused| focused != self.focus_handle)
+    }
+
+    /// Whether Return has nothing to send yet: the password field is not on
+    /// the screen, or it is empty and the caret is elsewhere.
+    pub(super) fn return_asks_for_the_password(
+        &self,
+        ask: &Ask,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        ask.password.is_none()
+            || self.password_input.read(cx).value().is_empty()
+                && !self.focus_is_in_a_field(window, cx)
+    }
+
+    /// Redraws the hint about Caps Lock when the key was pressed.
+    pub(super) fn note_modifiers(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let on = window.capslock().on;
+        if std::mem::replace(&mut self.caps_lock, on) != on && self.visit.vault.is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Ferris wakes up over the open vault, if this window shows it. What
+    /// Touch ID opened was completed by the finger, whatever key asked for
+    /// it, and a vault the quick access panel opened leaves this window
+    /// alone.
+    fn wake_ferris(&mut self, left: &LockVisit, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(path), true) = (&left.vault, window.is_window_active()) else {
+            return;
+        };
+        if self.state.read(cx).overlay().is_active() {
+            return;
+        }
+        let input = left.sent_by.unwrap_or(Input::System);
+        let Some(wake_up) = WakeUp::begin(&mut self.moment, input, &self.lock_parts.breath, cx)
+        else {
+            return;
+        };
+        let end = cx.background_executor().timer(wake_up.takes());
+        self.leaving = Some(Leaving {
+            wake_up,
+            vault: vault_name(path),
+            _end: cx.spawn(async move |shell, cx| {
+                end.await;
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.leaving = None;
+                    cx.notify();
+                });
+            }),
+        });
+    }
+}
+
+/// The vault on the lock screen: it waits for its password, or it is being
+/// opened with one.
+fn locked_vault(state: &AppState) -> Option<&PathBuf> {
+    match state.vault_status() {
+        VaultStatus::AwaitingPassword { path, .. } | VaultStatus::Opening { path } => Some(path),
+        _ => None,
+    }
+}
+
+fn key_file_name(path: &std::path::Path) -> SharedString {
+    crate::ui::vm::panel::display_untrusted(
+        &path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    )
+}

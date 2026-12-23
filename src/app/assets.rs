@@ -8,6 +8,7 @@ use rust_embed::RustEmbed;
 #[derive(RustEmbed)]
 #[folder = "assets"]
 #[include = "icons/**/*.svg"]
+#[include = "brand/ferris/*.svg"]
 #[include = "fonts/**/*.ttf"]
 pub struct ProjectAssets;
 

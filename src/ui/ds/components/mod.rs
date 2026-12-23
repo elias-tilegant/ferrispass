@@ -36,10 +36,15 @@
 //! the search field and the list under one node that tracks the field's
 //! focus handle, so that the selected row, which says it is the active
 //! descendant, has a focused ancestor while the keyboard stays in the field.
+//!
+//! The capsule field frames an input the caller brings, which keeps its own
+//! name; the sentence below a field is a node of its own. Ferris is
+//! decoration and writes no node at all.
 
 mod accessibility_id;
 pub mod button;
 pub mod chip;
+pub mod ferris;
 mod focus_ring;
 pub(in crate::ui::ds) mod keycap;
 pub mod otp;
@@ -62,6 +67,7 @@ use gpui::{
 pub use accessibility_id::AccessibilityId;
 pub use button::{Button, ButtonKind, ButtonSize, IconButton};
 pub use chip::{Chip, ChipTone};
+pub use ferris::{BreathPhase, Ferris, LOCK_SCREEN_WIDTH, WakeUp};
 pub use otp::{OtpRing, OtpSize};
 pub use panel_footer::{FooterTone, PanelFooter};
 pub use result_list::{ListSelection, ResultList, ResultsDrawn, move_selection, select_by_number};
@@ -70,7 +76,7 @@ pub use search_group::SearchGroup;
 pub use secret_field::{CopyState, SecretField};
 pub use shortcut::Shortcut;
 pub use switch::Switch;
-pub use text_field::{TextField, field_box};
+pub use text_field::{CapsuleField, NoteTone, TextField, field_box, field_note};
 pub use tile::Tile;
 pub use vault_badge::{VaultBadge, initial_for};
 

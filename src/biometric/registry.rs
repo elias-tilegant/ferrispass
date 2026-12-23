@@ -60,6 +60,21 @@ pub enum RegistryError {
     Serialize(#[source] serde_json::Error),
 }
 
+impl RegistryError {
+    /// What went wrong, without the path the error is about, which names the
+    /// user's folder.
+    pub fn cause(&self) -> String {
+        match self {
+            Self::NoSupportDir(_) => "no application support folder".to_string(),
+            Self::Io(_, error) => match error.raw_os_error() {
+                Some(code) => format!("os error {code}"),
+                None => error.kind().to_string(),
+            },
+            Self::Serialize(_) => "could not be serialised".to_string(),
+        }
+    }
+}
+
 impl BiometricRegistry {
     pub fn new() -> Self {
         Self::default()
@@ -162,6 +177,27 @@ pub(crate) fn save_in(dir: &Path, registry: &BiometricRegistry) -> Result<(), Re
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    /// The cause goes to the log, which names no folder.
+    #[test]
+    fn the_cause_of_an_error_names_no_path() {
+        const PLACE: &str = "/Users/someone/team.kdbx";
+        let denied = io::Error::from_raw_os_error(13);
+        for (error, cause) in [
+            (RegistryError::Io(PLACE.into(), denied), "os error 13"),
+            (
+                RegistryError::Io(PLACE.into(), io::ErrorKind::TimedOut.into()),
+                "timed out",
+            ),
+            (
+                RegistryError::NoSupportDir(PLACE.into()),
+                "no application support folder",
+            ),
+        ] {
+            assert!(error.to_string().contains(PLACE));
+            assert_eq!(error.cause(), cause);
+        }
+    }
 
     fn sample(path: &str) -> (PathBuf, BiometricEnrollment) {
         (

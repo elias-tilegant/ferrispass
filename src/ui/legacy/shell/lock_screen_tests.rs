@@ -1,0 +1,1658 @@
+//! The lock screen in a window of the real shell: where the caret goes,
+//! what Return does, what a wrong password leaves behind, and that Ferris
+//! keeps nobody waiting. What shows for which facts is tested in
+//! `ui::vm::lock`.
+
+use super::*;
+use crate::app::VaultStatus;
+use crate::app::services::clipboard::ClipboardService;
+use crate::app::unlock::failure::UnlockFailure;
+use crate::biometric::memory::InMemoryBiometricStore;
+use crate::biometric::registry::{BiometricEnrollment, BiometricRegistry};
+use crate::biometric::{BiometricError, BiometricStore, EnrollmentId};
+use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
+use crate::platform::secure_input::fake::FakeApi;
+use crate::ui::ds::components::ferris::drawings;
+use crate::ui::ds::motion::{self, Input};
+use crate::ui::vm::lock::{Ask, KeyFile, Stage, Way};
+use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, WindowHandle};
+use gpui_base::test_support::ElementSnapshot;
+use gpui_component::Root;
+use keepass::config::{DatabaseConfig, KdfConfig};
+use keepass::{Database, DatabaseKey};
+use std::sync::Arc;
+
+/// The sentence about the file of this vault.
+fn missing(lock: &Lock) -> SharedString {
+    crate::tr!(
+        "quick.locked.file_missing",
+        vault = crate::ui::vm::panel::vault_name(&lock.path)
+    )
+}
+
+/// Every element of the lock screen that takes part in unlocking.
+const ACTIONS: [&str; 2] = ["unlock-submit", "fp-capsule-field"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TouchId {
+    Ready,
+    LidClosed,
+    /// The Mac has it, the vault does not use it.
+    NotSetUp,
+    NoSensor,
+}
+
+struct Lock {
+    state: Entity<AppState>,
+    store: Arc<InMemoryBiometricStore>,
+    shell: Entity<AppShell>,
+    window: WindowHandle<Root>,
+    path: PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+fn write_vault(path: &std::path::Path) {
+    let database = Database::with_config(DatabaseConfig {
+        kdf_config: KdfConfig::Aes { rounds: 1_000 },
+        ..DatabaseConfig::default()
+    });
+    let mut file = std::fs::File::create(path).expect("create the vault file");
+    database
+        .save(&mut file, DatabaseKey::new().with_password("pw"))
+        .expect("write the vault file");
+}
+
+fn enrolment(id: EnrollmentId) -> BiometricEnrollment {
+    BiometricEnrollment {
+        id,
+        keyfile: None,
+        enrolled_at: chrono::Local::now(),
+    }
+}
+
+/// Runs the calling test again in a child process of this test binary
+/// whose home and temporary folder are a new, empty directory, and returns
+/// `false` once that run has passed. In the child it returns `true`, and
+/// the test goes on there. Opening a vault writes the list of recent vaults
+/// under the home folder, so every test that opens one runs in a child.
+fn in_a_home_of_its_own(test: &str) -> bool {
+    const OWN_HOME: &str = "FERRISPASS_TEST_OWN_HOME";
+    if let Some(home) = std::env::var_os(OWN_HOME) {
+        assert_eq!(
+            std::env::var_os("HOME"),
+            Some(home),
+            "a child run has to have the home it was given"
+        );
+        return true;
+    }
+    let home = tempfile::tempdir().expect("a temporary home");
+    let module = module_path!()
+        .split_once("::")
+        .map_or(module_path!(), |(_, rest)| rest);
+    let name = format!("{module}::{test}");
+    let output = std::process::Command::new(std::env::current_exe().expect("the test binary"))
+        .args([name.as_str(), "--exact", "--test-threads=1"])
+        .env(OWN_HOME, home.path())
+        .env("HOME", home.path())
+        .env("TMPDIR", home.path())
+        .output()
+        .expect("run the test binary");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("test result: ok. 1 passed"),
+        "{name} failed in a home of its own:\n{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}
+
+/// What the shell needs, once per test: the GPUI Kit, the actions, and
+/// fakes for the clipboard and secure input.
+fn app(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        crate::app::actions::init(cx);
+        cx.set_reduce_motion(false);
+        ClipboardService::install_for_test(
+            cx,
+            Box::new(FakePasteboard::new(AccessBehavior::Default)),
+        );
+        secure_input::fake::install(cx, FakeApi::new());
+    });
+}
+
+/// The lock screen of a vault that opens with "pw", in the window in front.
+/// `exists`: whether its file is there. The automatic Touch ID prompt is
+/// off, since these tests are about the screen that waits.
+fn lock(cx: &mut TestAppContext, touch_id: TouchId, exists: bool) -> Lock {
+    lock_with(cx, touch_id, exists, "pw")
+}
+
+/// The same, with `saved` as the password that Touch ID gives.
+fn lock_with(cx: &mut TestAppContext, touch_id: TouchId, exists: bool, saved: &str) -> Lock {
+    let dir = tempfile::tempdir().expect("a folder for the vault");
+    let path = dir.path().join("nordhafen.kdbx");
+    if exists {
+        write_vault(&path);
+    }
+    let store = Arc::new(match touch_id {
+        TouchId::Ready | TouchId::NotSetUp => InMemoryBiometricStore::available(),
+        TouchId::LidClosed => InMemoryBiometricStore::supported_but_unavailable(),
+        TouchId::NoSensor => InMemoryBiometricStore::unavailable(),
+    });
+    let mut registry = BiometricRegistry::new();
+    if matches!(touch_id, TouchId::Ready | TouchId::LidClosed) {
+        let id = EnrollmentId::new_random();
+        // A sensor out of reach takes no new enrolment, and none is needed.
+        let _ = store.enroll(&id, saved);
+        registry.upsert(path.clone(), enrolment(id));
+    }
+    let shared: Arc<dyn BiometricStore> = store.clone();
+    let waiting = path.clone();
+    let state = cx.new(|cx| {
+        let mut state = AppState::with_biometric(shared, registry);
+        state.request_password(waiting, cx);
+        state.require_biometric_confirmation();
+        state
+    });
+    let mut shell = None;
+    let window = cx.add_window(|window, cx| {
+        let view = cx.new(|cx| AppShell::new(state.clone(), window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let lock = Lock {
+        state,
+        store,
+        shell: shell.expect("the shell"),
+        window,
+        path,
+        _dir: dir,
+    };
+    lock.activate(cx);
+    assert_eq!(lock.store.retrieve_calls().len(), 0, "a prompt by itself");
+    lock
+}
+
+impl Lock {
+    fn handle(&self) -> AnyWindowHandle {
+        self.window.into()
+    }
+
+    fn view(&self, cx: &TestAppContext) -> VisualTestContext {
+        VisualTestContext::from_window(self.handle(), cx)
+    }
+
+    fn activate(&self, cx: &mut TestAppContext) {
+        self.handle()
+            .update(cx, |_, window, _| window.activate_window())
+            .expect("the window");
+        cx.run_until_parked();
+    }
+
+    fn in_window<R>(
+        &self,
+        cx: &mut TestAppContext,
+        f: impl FnOnce(&mut AppShell, &mut Window, &mut Context<AppShell>) -> R,
+    ) -> R {
+        self.handle()
+            .update(cx, |_, window, cx| {
+                self.shell.update(cx, |shell, cx| f(shell, window, cx))
+            })
+            .expect("the window")
+    }
+
+    fn stage(&self, cx: &mut TestAppContext) -> Option<Stage> {
+        self.in_window(cx, |shell, window, cx| {
+            shell.lock_screen(window, cx).map(|screen| screen.stage)
+        })
+    }
+
+    fn ask(&self, cx: &mut TestAppContext) -> Ask {
+        match self.stage(cx) {
+            Some(Stage::Ask(ask)) => ask,
+            stage => panic!("the screen waits, but shows {stage:?}"),
+        }
+    }
+
+    /// Why nothing opens this vault, on a screen without a field.
+    fn unusable(&self, cx: &mut TestAppContext) -> Option<SharedString> {
+        assert!(self.bounds(cx, "fp-capsule-field").is_none());
+        match self.stage(cx) {
+            Some(Stage::Unusable { why, .. }) => Some(why),
+            _ => None,
+        }
+    }
+
+    fn password_has_focus(&self, cx: &mut TestAppContext) -> bool {
+        self.in_window(cx, |shell, window, cx| {
+            shell
+                .password_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        })
+    }
+
+    fn typed(&self, cx: &mut TestAppContext) -> usize {
+        self.in_window(cx, |shell, _, cx| {
+            shell.password_input.read(cx).value().len()
+        })
+    }
+
+    fn is_open(&self, cx: &TestAppContext) -> bool {
+        cx.read(|cx| matches!(self.state.read(cx).vault_status(), VaultStatus::Open { .. }))
+    }
+
+    fn leaving(&self, cx: &TestAppContext) -> bool {
+        cx.read(|cx| self.shell.read(cx).leaving.is_some())
+    }
+
+    /// Types `password` and sends it the way `input` does.
+    fn send(&self, cx: &mut TestAppContext, password: &str, input: Input) {
+        self.in_window(cx, |shell, window, cx| {
+            shell.show_password_field(window, cx)
+        });
+        cx.run_until_parked();
+        cx.simulate_input(self.handle(), password);
+        match input {
+            Input::Keyboard => cx.simulate_keystrokes(self.handle(), "enter"),
+            _ => self.click(cx, "unlock-submit"),
+        }
+        cx.run_until_parked();
+    }
+
+    /// Clicks near the right end of the element, where the button stands in
+    /// a password field.
+    fn click(&self, cx: &mut TestAppContext, selector: &'static str) {
+        let mut view = self.view(cx);
+        let bounds = view.debug_bounds(selector).expect(selector);
+        let right = gpui::point(bounds.right() - gpui::px(30.), bounds.center().y);
+        view.simulate_click(right, Modifiers::default());
+    }
+
+    /// The buttons and switches on the screen.
+    fn controls(&self, cx: &TestAppContext) -> Vec<ElementSnapshot> {
+        self.view(cx)
+            .update(|window, _| gpui_base::test_support::snapshots(window))
+            .into_iter()
+            .filter(|node| matches!(node.role(), Some(gpui::Role::Button | gpui::Role::Switch)))
+            .collect()
+    }
+
+    /// The one that VoiceOver reads as `name`.
+    fn control(&self, cx: &TestAppContext, name: &str) -> Option<ElementSnapshot> {
+        self.controls(cx)
+            .into_iter()
+            .find(|node| node.label() == Some(name))
+    }
+
+    /// Clicks the button or the switch with this name, like a mouse does.
+    fn press(&self, cx: &mut TestAppContext, name: &str) {
+        let control = self.control(cx, name).expect(name);
+        self.view(cx)
+            .simulate_click(control.bounds().center(), Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    /// Presses Tab until the button or the switch with this name has the
+    /// focus.
+    fn tab_to(&self, cx: &mut TestAppContext, name: &str) {
+        for _ in 0..12 {
+            cx.simulate_keystrokes(self.handle(), "tab");
+            cx.run_until_parked();
+            if self.control(cx, name).expect(name).focused() == Some(true) {
+                return;
+            }
+        }
+        panic!("Tab does not reach {name}");
+    }
+
+    /// Presses a key and lets it go, which is when a button takes it.
+    fn key(&self, cx: &mut TestAppContext, key: &str) {
+        cx.simulate_keystrokes(self.handle(), key);
+        self.view(cx).simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse(key).expect("a key"),
+        });
+        cx.run_until_parked();
+    }
+
+    fn type_and_return(&self, cx: &mut TestAppContext, password: &str) {
+        cx.simulate_input(self.handle(), password);
+        self.key(cx, "enter");
+    }
+
+    fn bounds(&self, cx: &TestAppContext, selector: &'static str) -> Option<Bounds<Pixels>> {
+        self.view(cx).debug_bounds(selector)
+    }
+
+    /// Copper is for the one action.
+    fn assert_one_copper_surface(&self, cx: &mut TestAppContext, state: &str) {
+        self.handle()
+            .update(cx, |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                #[cfg(debug_assertions)]
+                {
+                    let surfaces = crate::ui::ds::components::copper::surfaces(window, cx);
+                    assert!(surfaces <= 1, "{surfaces} copper surfaces: {state}");
+                }
+                #[cfg(not(debug_assertions))]
+                let _ = state;
+            })
+            .expect("the window");
+    }
+
+    /// The next frame of the display, `later`. Returns how many asked for
+    /// it; without one, nothing is drawn for it.
+    fn next_frame(&self, cx: &mut TestAppContext, later: Duration) -> usize {
+        cx.executor().advance_clock(later);
+        cx.run_until_parked();
+        let asked = self
+            .view(cx)
+            .update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        asked
+    }
+
+    /// Touch ID opens the vault, as the dialog of macOS answers it.
+    fn unlock_with_touch_id(&self, cx: &mut TestAppContext) {
+        cx.dispatch_action(self.handle(), crate::app::actions::SubmitBiometricUnlock);
+        cx.run_until_parked();
+        assert_eq!(self.store.retrieve_calls().len(), 1);
+    }
+}
+
+#[gpui::test]
+fn the_password_field_has_the_caret_at_once_when_touch_id_cannot_be_used(cx: &mut TestAppContext) {
+    app(cx);
+    for touch_id in [TouchId::NoSensor, TouchId::NotSetUp] {
+        let lock = lock(cx, touch_id, true);
+        assert!(lock.password_has_focus(cx), "{touch_id:?}");
+        assert!(lock.bounds(cx, "fp-capsule-field").is_some());
+        assert!(
+            cx.read(|cx| lock.shell.read(cx).secure_input.is_some()),
+            "secure input holds from the first key on"
+        );
+        cx.simulate_input(lock.handle(), "pw");
+        assert_eq!(lock.typed(cx), 2);
+    }
+    // The lid is closed, and the settings allow no Mac password.
+    let lock = lock(cx, TouchId::LidClosed, true);
+    lock.in_window(cx, |shell, window, cx| {
+        shell.settings.biometric_allow_passcode_fallback = false;
+        shell.sync_lock_visit(window, cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(lock.password_has_focus(cx));
+}
+
+#[gpui::test]
+fn with_touch_id_there_is_one_button_and_no_field(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::Ready, true);
+    assert!(!lock.password_has_focus(cx));
+    assert!(lock.bounds(cx, "unlock-submit").is_some());
+    assert!(lock.bounds(cx, "fp-capsule-field").is_none());
+    assert!(cx.read(|cx| lock.shell.read(cx).secure_input.is_none()));
+    assert_eq!(lock.ask(cx).way, Way::TouchId);
+}
+
+#[gpui::test]
+fn return_brings_up_the_password_field_and_never_touch_id(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::Ready, true);
+    cx.simulate_keystrokes(lock.handle(), "enter");
+    cx.run_until_parked();
+    assert_eq!(
+        lock.store.retrieve_calls().len(),
+        0,
+        "Return started Touch ID"
+    );
+    assert!(lock.password_has_focus(cx));
+    assert!(lock.bounds(cx, "fp-capsule-field").is_some());
+    assert_eq!(lock.ask(cx).error, None, "nothing was sent yet");
+    // The second one sends, and there is nothing to send.
+    cx.simulate_keystrokes(lock.handle(), "enter");
+    cx.run_until_parked();
+    assert_eq!(
+        lock.ask(cx).error,
+        Some(crate::tr!("lock.error.nothing_entered"))
+    );
+    assert!(lock.password_has_focus(cx));
+}
+
+#[gpui::test]
+fn return_on_a_button_with_the_focus_presses_that_button(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("return_on_a_button_with_the_focus_presses_that_button") {
+        return;
+    }
+    app(cx);
+    let lock = lock(cx, TouchId::Ready, true);
+    // Tab to the copper button.
+    cx.simulate_keystrokes(lock.handle(), "tab");
+    cx.simulate_keystrokes(lock.handle(), "enter");
+    lock.view(cx).simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").expect("a key"),
+    });
+    cx.run_until_parked();
+    assert!(lock.is_open(cx), "the focused button is Touch ID");
+    assert_eq!(lock.store.retrieve_calls().len(), 1);
+}
+
+#[gpui::test]
+fn the_caret_stays_out_after_a_dialog_of_macos(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    assert!(lock.password_has_focus(cx));
+    let generation = lock.state.update(cx, |state, cx| {
+        state
+            .begin_biometric_unlock(cx)
+            .map(|launch| launch.generation)
+    });
+    // Without an enrolment there is no dialog; with one, the field pauses.
+    assert!(generation.is_none());
+
+    let lock = self::lock(cx, TouchId::Ready, true);
+    let launch = lock
+        .state
+        .update(cx, |state, cx| state.begin_biometric_unlock(cx))
+        .expect("the dialog");
+    cx.run_until_parked();
+    assert_eq!(lock.stage(cx), Some(Stage::Confirm(Way::TouchId)));
+    for selector in ACTIONS {
+        assert!(
+            lock.bounds(cx, selector).is_none(),
+            "{selector} under a dialog"
+        );
+    }
+    lock.state.update(cx, |state, cx| {
+        // The password is the only way in from here on.
+        state.install_biometric(lock.store.clone(), BiometricRegistry::new());
+        state.fail_biometric_unlock(
+            lock.path.clone(),
+            launch.generation,
+            BiometricError::Invalidated,
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    cx.simulate_input(lock.handle(), "x");
+    assert_eq!(lock.typed(cx), 0, "typed for the dialog, not for the field");
+    // Return has nothing to send, and brings the caret.
+    let error = lock.ask(cx).error;
+    assert_eq!(error, Some(crate::tr!("lock.error.touch_id_gone")));
+    lock.key(cx, "enter");
+    assert!(lock.password_has_focus(cx));
+    assert_eq!(lock.ask(cx).error, error);
+}
+
+#[gpui::test]
+fn a_missing_file_leaves_no_field_until_it_is_back(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, false);
+    assert_eq!(lock.unusable(cx), Some(missing(&lock)));
+    assert!(!lock.password_has_focus(cx));
+    assert!(lock.bounds(cx, "fp-capsule-field").is_none());
+    // Return has nothing to send.
+    cx.simulate_keystrokes(lock.handle(), "enter");
+    cx.run_until_parked();
+    assert_eq!(lock.unusable(cx), Some(missing(&lock)));
+
+    write_vault(&lock.path);
+    lock.view(cx).deactivate_window();
+    lock.activate(cx);
+    assert!(lock.ask(cx).password.is_some(), "the file is back");
+    assert!(lock.password_has_focus(cx));
+}
+
+#[gpui::test]
+fn a_file_that_goes_missing_while_typing_is_reported_and_then_shown(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    cx.simulate_input(lock.handle(), "p");
+    std::fs::remove_file(&lock.path).expect("remove the vault");
+    lock.view(cx).deactivate_window();
+    lock.activate(cx);
+    assert!(
+        lock.ask(cx).password.is_some(),
+        "the field went away from under what was typed"
+    );
+    cx.simulate_input(lock.handle(), "w");
+    cx.simulate_keystrokes(lock.handle(), "enter");
+    cx.run_until_parked();
+    assert_eq!(lock.unusable(cx), Some(missing(&lock)));
+}
+
+#[gpui::test]
+fn a_wrong_password_shakes_the_field_once_and_the_third_adds_a_hint(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    for typed in 1..=3 {
+        lock.send(cx, "wrong", Input::Keyboard);
+        let ask = lock.ask(cx);
+        assert_eq!(ask.error, Some(crate::tr!("msg.wrong_master_password")));
+        let field = ask.password.expect("the field");
+        assert!(field.wrong, "the error is text and an edge");
+        assert_eq!(field.written_down, typed == 3, "wrong {typed} times");
+        assert!(lock.password_has_focus(cx), "ready for the next try");
+        assert_eq!(lock.typed(cx), 0);
+
+        // It moves to the side and back, and then rests for good.
+        let ferris = lock.bounds(cx, "fp-ferris");
+        let rest = lock.bounds(cx, "unlock-submit").unwrap().left();
+        let mut way = Vec::new();
+        for _ in 0..12 {
+            let asked = lock.next_frame(cx, Duration::from_millis(27));
+            let left = lock.bounds(cx, "fp-capsule-field").unwrap().left();
+            way.push((asked, f32::from(left - rest)));
+        }
+        let (asked, places): (Vec<usize>, Vec<f32>) = way.into_iter().unzip();
+        assert!(places[0] > 3.0, "to the right at first: {places:?}");
+        assert!(places.iter().any(|x| *x < -2.0), "and back: {places:?}");
+        assert_eq!(places[11], 0.0, "it rests: {places:?}");
+        assert!(asked[..11].iter().all(|asked| *asked > 0), "{asked:?}");
+        assert_eq!(
+            lock.next_frame(cx, Duration::from_millis(27)),
+            0,
+            "at rest it asks for no frame"
+        );
+        assert_eq!(lock.bounds(cx, "fp-ferris"), ferris, "Ferris stays put");
+    }
+}
+
+#[gpui::test]
+fn with_reduce_motion_a_wrong_password_is_text_alone(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    lock.send(cx, "wrong", Input::Keyboard);
+    assert_eq!(
+        lock.ask(cx).error,
+        Some(crate::tr!("msg.wrong_master_password"))
+    );
+    assert!(cx.read(|cx| lock.shell.read(cx).visit.shake.is_none()));
+    let place = lock.bounds(cx, "fp-capsule-field");
+    for _ in 0..12 {
+        assert_eq!(lock.next_frame(cx, Duration::from_millis(27)), 0);
+        assert_eq!(lock.bounds(cx, "fp-capsule-field"), place);
+    }
+}
+
+#[gpui::test]
+fn the_count_of_wrong_passwords_ends_with_the_visit(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    for _ in 0..3 {
+        lock.send(cx, "wrong", Input::Keyboard);
+    }
+    assert!(lock.ask(cx).password.expect("the field").written_down);
+    // Another vault, and back.
+    let other = lock.path.with_file_name("other.kdbx");
+    write_vault(&other);
+    for path in [other, lock.path.clone()] {
+        lock.state
+            .update(cx, |state, cx| state.request_password(path, cx));
+        cx.run_until_parked();
+    }
+    lock.send(cx, "wrong", Input::Keyboard);
+    assert!(!lock.ask(cx).password.expect("the field").written_down);
+}
+
+/// The answer about one vault comes in while another is on the screen.
+#[gpui::test]
+fn a_wrong_password_says_nothing_about_the_next_vault(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    let other = lock.path.with_file_name("other.kdbx");
+    write_vault(&other);
+    lock.in_window(cx, |shell, window, cx| {
+        shell.password_input.update(cx, |input, cx| {
+            input.set_value("wrong", window, cx);
+        });
+        shell.submit_password(window, cx);
+    });
+    lock.state
+        .update(cx, |state, cx| state.request_password(other, cx));
+    cx.run_until_parked();
+    assert_eq!(lock.ask(cx).error, None);
+    cx.read(|cx| {
+        let visit = &lock.shell.read(cx).visit;
+        assert!(visit.shake.is_none());
+        assert_eq!(visit.wrong_passwords, 0);
+    });
+}
+
+/// What the password gets wrong is told apart from the file. Neither shakes
+/// for something nobody typed.
+#[gpui::test]
+fn only_a_wrong_password_shakes_the_field(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    std::fs::write(&lock.path, b"not a vault").expect("write the file");
+    lock.send(cx, "pw", Input::Keyboard);
+    assert_eq!(
+        lock.unusable(cx),
+        Some(crate::tr!("lock.error.not_a_vault"))
+    );
+    cx.read(|cx| {
+        let visit = &lock.shell.read(cx).visit;
+        assert!(visit.shake.is_none());
+        assert_eq!(visit.wrong_passwords, 0);
+    });
+}
+
+#[gpui::test]
+fn a_password_that_stays_in_the_keychain_is_said_on_the_screen(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::Ready, true);
+    let forget = |cx: &mut TestAppContext| {
+        cx.dispatch_action(lock.handle(), crate::app::actions::ForgetBiometric);
+        cx.run_until_parked();
+    };
+    lock.store
+        .fail_next_forget(BiometricError::Backend("locked".into()));
+    forget(cx);
+    assert_eq!(lock.store.entry_count(), 1);
+    assert_eq!(
+        lock.ask(cx).error,
+        Some(crate::tr!("lock.error.touch_id_kept"))
+    );
+    // A dialog of macOS takes it away, whatever becomes of it.
+    lock.store.fail_next_retrieve(BiometricError::UserCancelled);
+    lock.press(cx, &Way::TouchId.button(false));
+    assert_eq!(lock.ask(cx).error, None);
+    lock.store
+        .fail_next_forget(BiometricError::Backend("locked".into()));
+    forget(cx);
+    // So does the next password.
+    cx.simulate_keystrokes(lock.handle(), "enter");
+    cx.simulate_input(lock.handle(), "wrong");
+    cx.simulate_keystrokes(lock.handle(), "enter");
+    cx.run_until_parked();
+    assert_eq!(
+        lock.ask(cx).error,
+        Some(crate::tr!("msg.wrong_master_password"))
+    );
+}
+
+#[gpui::test]
+fn a_key_file_next_to_the_vault_does_not_bring_up_the_password(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::Ready, true);
+    let other = lock.path.with_file_name("with-key.kdbx");
+    write_vault(&other);
+    std::fs::write(other.with_extension("key"), b"key").expect("write the key file");
+    let id = EnrollmentId::new_random();
+    lock.store.enroll(&id, "pw").expect("enrol");
+    lock.state.update(cx, |state, _| {
+        let mut registry = BiometricRegistry::new();
+        registry.upsert(other.clone(), enrolment(id));
+        state.install_biometric(lock.store.clone(), registry);
+    });
+    lock.in_window(cx, |shell, window, cx| {
+        shell.select_vault_path(other.clone(), window, cx);
+        // Not the prompt that comes by itself.
+        shell
+            .state
+            .update(cx, |state, _| state.require_biometric_confirmation());
+    });
+    cx.run_until_parked();
+    assert_eq!(lock.ask(cx).way, Way::TouchId, "one button, no field");
+    // A path of one's own is a wish for the fields.
+    lock.in_window(cx, |shell, window, cx| {
+        shell.keyfile_input.update(cx, |input, cx| {
+            input.set_value("/tmp/other.key", window, cx)
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(lock.ask(cx).way, Way::MasterPassword);
+}
+
+/// Touch ID was set up with a key file, so whoever types the password needs
+/// its field, and sees it without asking.
+#[gpui::test]
+fn a_key_file_that_touch_id_uses_shows_next_to_the_password(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::Ready, true);
+    lock.state.update(cx, |state, _| {
+        let mut registry = BiometricRegistry::new();
+        registry.upsert(
+            lock.path.clone(),
+            BiometricEnrollment {
+                keyfile: Some(lock.path.with_file_name("elsewhere.key")),
+                ..enrolment(EnrollmentId::new_random())
+            },
+        );
+        state.install_biometric(lock.store.clone(), registry);
+    });
+    assert_eq!(lock.ask(cx).password, None, "one button, no field");
+    lock.press(cx, &Way::MasterPassword.second(false));
+    let field = lock.ask(cx).password.expect("the field");
+    assert_eq!(field.key_file, KeyFile::Field);
+}
+
+/// The caret stood in the password field of the vault before. The next one
+/// begins with its own way in.
+#[gpui::test]
+fn another_vault_begins_with_its_own_way_in(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::Ready, true);
+    let other = lock.path.with_file_name("other.kdbx");
+    write_vault(&other);
+    lock.state
+        .update(cx, |state, cx| state.request_password(other, cx));
+    cx.run_until_parked();
+    assert!(lock.password_has_focus(cx), "the other has no Touch ID");
+    lock.state.update(cx, |state, cx| {
+        state.request_password(lock.path.clone(), cx);
+        state.require_biometric_confirmation();
+    });
+    cx.run_until_parked();
+    assert_eq!(lock.ask(cx).way, Way::TouchId);
+    assert!(!lock.password_has_focus(cx));
+}
+
+#[gpui::test]
+fn caps_lock_is_named_while_a_password_can_be_typed(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    let named =
+        |cx: &mut TestAppContext| lock.ask(cx).password.is_some_and(|field| field.caps_lock);
+    assert!(!named(cx));
+    lock.view(cx).simulate_capslock_change(true);
+    cx.run_until_parked();
+    assert!(named(cx));
+    lock.view(cx).simulate_capslock_change(false);
+    cx.run_until_parked();
+    assert!(!named(cx));
+}
+
+/// The figure, the title and the name keep their place in every state, and
+/// the screen has one copper surface at most.
+#[gpui::test]
+fn nothing_above_the_button_moves_from_state_to_state(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::Ready, true);
+    let at_rest = (lock.bounds(cx, "fp-ferris"), lock.bounds(cx, "lock-vault"));
+    let figure = at_rest.0.expect("the figure");
+    assert_eq!(f32::from(figure.size.width), 120.0);
+    assert_eq!(f32::from(figure.size.height), 96.0);
+    let button = lock.bounds(cx, "unlock-submit").expect("the button");
+    assert_eq!(f32::from(button.size.width), 320.0);
+    assert_eq!(f32::from(button.size.height), 44.0);
+    assert_eq!(figure.center().x, button.center().x, "one column");
+
+    let check = |cx: &mut TestAppContext, state: &str| {
+        cx.run_until_parked();
+        assert_eq!(
+            (lock.bounds(cx, "fp-ferris"), lock.bounds(cx, "lock-vault")),
+            at_rest,
+            "{state}"
+        );
+        lock.assert_one_copper_surface(cx, state);
+    };
+    check(cx, "Touch ID is ready");
+    lock.in_window(cx, |shell, window, cx| {
+        shell.show_password_field(window, cx)
+    });
+    check(cx, "the password field");
+    lock.state.update(cx, |state, cx| {
+        state.set_unlock_error(UnlockFailure::WrongPassword { key_file: false }, cx);
+    });
+    check(cx, "a wrong password");
+    lock.state.update(cx, |state, cx| {
+        state.begin_biometric_unlock(cx).expect("the dialog");
+    });
+    check(cx, "the dialog of macOS");
+    lock.state
+        .update(cx, |state, cx| state.begin_open(lock.path.clone(), cx));
+    check(cx, "the vault opens");
+    assert_eq!(lock.stage(cx), Some(Stage::Opening));
+}
+
+/// The vault is there, and takes keys and clicks, in the same frame in which
+/// Ferris begins to wake up.
+#[gpui::test]
+fn the_vault_never_waits_for_ferris(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_vault_never_waits_for_ferris") {
+        return;
+    }
+    app(cx);
+    let lock = lock(cx, TouchId::Ready, true);
+    lock.unlock_with_touch_id(cx);
+    assert!(lock.is_open(cx));
+    assert!(lock.leaving(cx), "he wakes up");
+    assert!(lock.bounds(cx, "fp-wake-up").is_some());
+    assert_eq!(lock.stage(cx), None, "the lock screen is gone");
+    cx.simulate_keystrokes(lock.handle(), "cmd-f");
+    cx.simulate_input(lock.handle(), "nord");
+    lock.in_window(cx, |shell, _, cx| {
+        assert_eq!(shell.search_input.read(cx).value().as_ref(), "nord");
+    });
+    assert!(lock.leaving(cx), "all of it while he wakes up");
+    for _ in 0..31 {
+        assert!(lock.next_frame(cx, Duration::from_millis(10)) > 0);
+        assert!(lock.leaving(cx));
+    }
+    cx.executor().advance_clock(Duration::from_millis(10));
+    cx.run_until_parked();
+    assert!(!lock.leaving(cx), "nothing is left of it after 320 ms");
+    assert!(lock.bounds(cx, "fp-wake-up").is_none());
+    lock.next_frame(cx, Duration::from_millis(10));
+    assert_eq!(lock.next_frame(cx, Duration::from_millis(10)), 0);
+}
+
+#[gpui::test]
+fn after_return_the_vault_stands_there_at_once(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("after_return_the_vault_stands_there_at_once") {
+        return;
+    }
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    lock.send(cx, "pw", Input::Keyboard);
+    assert!(lock.is_open(cx));
+    assert!(!lock.leaving(cx));
+    assert!(lock.bounds(cx, "fp-wake-up").is_none());
+}
+
+#[gpui::test]
+fn after_a_click_on_unlock_ferris_wakes_up(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("after_a_click_on_unlock_ferris_wakes_up") {
+        return;
+    }
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    lock.send(cx, "pw", Input::Pointer);
+    assert!(lock.is_open(cx));
+    assert!(lock.leaving(cx));
+}
+
+#[gpui::test]
+fn with_reduce_motion_the_lock_screen_only_fades(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("with_reduce_motion_the_lock_screen_only_fades") {
+        return;
+    }
+    app(cx);
+    let lock = lock(cx, TouchId::Ready, true);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    lock.unlock_with_touch_id(cx);
+    assert!(lock.leaving(cx));
+    cx.executor().advance_clock(motion::REDUCED_FADE);
+    cx.run_until_parked();
+    assert!(!lock.leaving(cx), "120 ms, not 320");
+}
+
+#[gpui::test]
+fn ferris_does_not_wake_up_in_a_window_that_is_not_in_front(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("ferris_does_not_wake_up_in_a_window_that_is_not_in_front") {
+        return;
+    }
+    app(cx);
+    let lock = lock(cx, TouchId::Ready, true);
+    lock.view(cx).deactivate_window();
+    cx.run_until_parked();
+    let document = KeePassRepository::open(&lock.path, "pw", None).expect("open the vault");
+    lock.state.update(cx, |state, cx| {
+        state.begin_open(lock.path.clone(), cx);
+        assert!(state.finish_open_attempt(lock.path.clone(), Ok(document), cx));
+    });
+    cx.run_until_parked();
+    assert!(lock.is_open(cx));
+    assert!(!lock.leaving(cx));
+
+    // And one that is waking up stops when another window comes in front.
+    let lock = self::lock(cx, TouchId::Ready, true);
+    lock.unlock_with_touch_id(cx);
+    assert!(lock.leaving(cx));
+    lock.view(cx).deactivate_window();
+    cx.run_until_parked();
+    assert!(!lock.leaving(cx));
+}
+
+/// Drawings of the figure in `seconds` on a display with 120 Hz.
+fn drawn_in(cx: &mut TestAppContext, lock: &Lock, seconds: u32) -> usize {
+    drawings::take();
+    for _ in 0..seconds * 120 {
+        lock.next_frame(cx, Duration::from_nanos(1_000_000_000 / 120));
+    }
+    drawings::take()
+}
+
+#[gpui::test]
+fn the_lock_screen_draws_nothing_in_the_background(cx: &mut TestAppContext) {
+    app(cx);
+    // Without a field, and with one whose caret blinks in front.
+    for touch_id in [TouchId::Ready, TouchId::NoSensor] {
+        let lock = lock(cx, touch_id, true);
+        let front = drawn_in(cx, &lock, 5);
+        assert!(front >= 40, "Ferris breathes in front: {front} in 5 s");
+        assert!(front <= 60, "{touch_id:?}: {front} drawings in 5 s");
+        lock.view(cx).deactivate_window();
+        cx.run_until_parked();
+        assert_eq!(drawn_in(cx, &lock, 5), 0, "{touch_id:?} in the background");
+        lock.activate(cx);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        cx.run_until_parked();
+        // The caret still blinks; Ferris does not ask for more.
+        let still = drawn_in(cx, &lock, 5);
+        assert!(still <= 12, "{touch_id:?}: {still} with Reduce Motion");
+        lock.view(cx).deactivate_window();
+        cx.run_until_parked();
+    }
+}
+
+/// The keys of the window end up on something only while the focus is on
+/// something that is drawn. A click and Tab both take it to the button, and
+/// the button is gone as soon as macOS asks.
+#[gpui::test]
+fn after_touch_id_the_shortcuts_of_the_open_vault_work(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("after_touch_id_the_shortcuts_of_the_open_vault_work") {
+        return;
+    }
+    app(cx);
+    for by_key in [false, true] {
+        let lock = lock(cx, TouchId::Ready, true);
+        let touch_id = Way::TouchId.button(false);
+        if by_key {
+            lock.tab_to(cx, &touch_id);
+            lock.key(cx, "enter");
+        } else {
+            lock.press(cx, &touch_id);
+        }
+        assert!(lock.is_open(cx), "by key: {by_key}");
+        cx.simulate_keystrokes(lock.handle(), "cmd-f");
+        cx.simulate_input(lock.handle(), "nord");
+        lock.in_window(cx, |shell, _, cx| {
+            let search = shell.search_input.read(cx).value();
+            assert_eq!(search.as_ref(), "nord", "by key: {by_key}");
+        });
+        cx.simulate_keystrokes(lock.handle(), "cmd-l");
+        cx.run_until_parked();
+        assert!(!lock.is_open(cx), "Cmd+L locks, by key: {by_key}");
+    }
+}
+
+#[gpui::test]
+fn after_a_cancelled_dialog_return_and_escape_work(cx: &mut TestAppContext) {
+    app(cx);
+    for by_key in [false, true] {
+        let lock = lock(cx, TouchId::Ready, true);
+        let ask = |cx: &mut TestAppContext| {
+            lock.store.fail_next_retrieve(BiometricError::UserCancelled);
+            let touch_id = Way::TouchId.button(false);
+            if by_key {
+                lock.tab_to(cx, &touch_id);
+                lock.key(cx, "enter");
+            } else {
+                lock.press(cx, &touch_id);
+            }
+            assert_eq!(lock.ask(cx).way, Way::TouchId, "the screen waits again");
+        };
+        ask(cx);
+        assert!(!lock.password_has_focus(cx), "nothing by itself");
+        cx.simulate_keystrokes(lock.handle(), "enter");
+        cx.run_until_parked();
+        assert!(
+            lock.password_has_focus(cx),
+            "Return brings up the field, by key: {by_key}"
+        );
+
+        let lock = self::lock(cx, TouchId::Ready, true);
+        lock.store.fail_next_retrieve(BiometricError::UserCancelled);
+        lock.press(cx, &Way::TouchId.button(false));
+        cx.simulate_keystrokes(lock.handle(), "escape");
+        cx.run_until_parked();
+        assert_eq!(lock.stage(cx), None, "Esc leaves the screen");
+    }
+}
+
+/// The password is typed, the switch for Touch ID is turned on, and Return
+/// sends the password: the switch answers to Space.
+#[gpui::test]
+fn return_sends_the_password_after_the_switch_was_turned_on(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("return_sends_the_password_after_the_switch_was_turned_on") {
+        return;
+    }
+    app(cx);
+    for by_key in [false, true] {
+        let lock = lock(cx, TouchId::NotSetUp, true);
+        let switch = crate::tr!("lock.touch_id.enable");
+        cx.simulate_input(lock.handle(), "pw");
+        if by_key {
+            lock.tab_to(cx, &switch);
+            lock.key(cx, "space");
+        } else {
+            lock.press(cx, &switch);
+        }
+        assert!(
+            cx.read(|cx| lock.state.read(cx).pending_biometric_enrollment()),
+            "the switch is on, by key: {by_key}"
+        );
+        assert_eq!(lock.typed(cx), 2);
+        lock.key(cx, "enter");
+        assert!(lock.is_open(cx), "Return opens it, by key: {by_key}");
+        assert_eq!(lock.store.entry_count(), 1, "stored, by key: {by_key}");
+    }
+}
+
+/// The eye in the field and the switch below it are pressed while someone
+/// types. The caret is where it was after that.
+#[gpui::test]
+fn a_click_next_to_the_field_leaves_the_caret_in_it(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NotSetUp, true);
+    cx.simulate_input(lock.handle(), "p");
+    lock.press(cx, &crate::tr!("lock.touch_id.enable"));
+    assert!(lock.password_has_focus(cx));
+    cx.simulate_input(lock.handle(), "w");
+    let eye = lock
+        .controls(cx)
+        .into_iter()
+        .find(|node| node.path().last() == Some(&"toggle-mask".into()))
+        .expect("the eye in the field");
+    lock.view(cx)
+        .simulate_click(eye.bounds().center(), Modifiers::default());
+    cx.run_until_parked();
+    assert!(lock.password_has_focus(cx));
+    assert_eq!(lock.typed(cx), 2);
+}
+
+#[gpui::test]
+fn forgetting_touch_id_puts_the_caret_into_the_field(cx: &mut TestAppContext) {
+    app(cx);
+    for by_key in [false, true] {
+        let lock = lock(cx, TouchId::Ready, true);
+        let forget = crate::tr!("lock.touch_id.forget");
+        if by_key {
+            lock.tab_to(cx, &forget);
+            lock.key(cx, "enter");
+        } else {
+            lock.press(cx, &forget);
+        }
+        assert_eq!(lock.store.entry_count(), 0);
+        assert!(lock.ask(cx).password.is_some(), "the one way that is left");
+        assert!(lock.password_has_focus(cx), "by key: {by_key}");
+    }
+}
+
+/// The button is gone afterwards, and the rest of the screen is as it was.
+#[gpui::test]
+fn forgetting_touch_id_next_to_the_field_leaves_the_focus_on_the_screen(cx: &mut TestAppContext) {
+    app(cx);
+    let forget = crate::tr!("lock.touch_id.forget");
+    let lock = lock(cx, TouchId::Ready, true);
+    lock.in_window(cx, |shell, window, cx| {
+        shell.show_password_field(window, cx)
+    });
+    cx.run_until_parked();
+    lock.press(cx, &forget);
+    assert!(lock.password_has_focus(cx), "next to the field");
+
+    // Without a field the keys go to the window.
+    let lock = self::lock(cx, TouchId::Ready, false);
+    assert_eq!(lock.unusable(cx), Some(missing(&lock)));
+    lock.press(cx, &forget);
+    assert_eq!(lock.store.entry_count(), 0);
+    cx.simulate_keystrokes(lock.handle(), "escape");
+    cx.run_until_parked();
+    assert_eq!(lock.stage(cx), None, "next to a missing file");
+}
+
+/// The file goes while the focus is on the button for Touch ID, which goes
+/// with it.
+#[gpui::test]
+fn a_file_that_goes_missing_takes_no_key_with_it(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::Ready, true);
+    lock.tab_to(cx, &Way::TouchId.button(false));
+    std::fs::remove_file(&lock.path).expect("remove the vault");
+    lock.view(cx).deactivate_window();
+    lock.activate(cx);
+    assert_eq!(lock.unusable(cx), Some(missing(&lock)));
+    cx.simulate_keystrokes(lock.handle(), "escape");
+    cx.run_until_parked();
+    assert_eq!(lock.stage(cx), None);
+}
+
+/// The caret goes into the field once, as it comes up. Whoever has gone on
+/// to another control stays there.
+#[gpui::test]
+fn the_caret_does_not_come_back_by_itself(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::Ready, true);
+    lock.press(cx, &Way::MasterPassword.second(false));
+    assert!(lock.password_has_focus(cx));
+    let cancel = crate::tr!("common.cancel");
+    lock.tab_to(cx, &cancel);
+    lock.state.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let focused = |cx: &TestAppContext| lock.control(cx, &cancel).expect("the button").focused();
+    assert_eq!(focused(cx), Some(true), "the caret took the focus");
+    // Nor when the window comes back to the front.
+    lock.view(cx).deactivate_window();
+    lock.activate(cx);
+    assert_eq!(focused(cx), Some(true), "the caret took the focus");
+}
+
+/// Touch ID gives a password from before it was changed. Nobody typed it, so
+/// the field shows no typing mistake, and Touch ID is no way in any more.
+#[gpui::test]
+fn a_saved_password_that_no_longer_fits_leads_to_the_field(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock_with(cx, TouchId::Ready, true, "before");
+    lock.press(cx, &Way::TouchId.button(false));
+    let ask = lock.ask(cx);
+    assert_eq!(ask.error, Some(crate::tr!("lock.error.saved_password")));
+    assert!(ask.password.is_some());
+    cx.read(|cx| {
+        let visit = &lock.shell.read(cx).visit;
+        assert!(visit.shake.is_none());
+        assert_eq!(visit.wrong_passwords, 0);
+    });
+    assert_eq!(ask.second, None, "the same password again");
+    assert!(lock.password_has_focus(cx));
+    // It stays that way when the password typed next is wrong as well.
+    lock.type_and_return(cx, "wrong");
+    assert_eq!(lock.ask(cx).second, None);
+}
+
+#[gpui::test]
+fn the_caret_does_not_wait_for_the_disk(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    let other = lock.path.with_file_name("other.kdbx");
+    write_vault(&other);
+    lock.in_window(cx, |shell, window, cx| {
+        window.focus(&shell.focus_handle, cx);
+    });
+    lock.state
+        .update(cx, |state, cx| state.request_password(other, cx));
+    // The look at the disk runs in the background and has not begun.
+    assert!(lock.password_has_focus(cx));
+}
+
+#[gpui::test]
+fn a_wrong_password_sent_with_a_click_leaves_the_caret_in_the_field(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    lock.send(cx, "wrong", Input::Pointer);
+    assert!(lock.ask(cx).password.expect("the field").wrong);
+    assert!(lock.password_has_focus(cx));
+}
+
+#[gpui::test]
+fn no_caret_goes_into_a_window_in_the_background(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    let other = lock.path.with_file_name("other.kdbx");
+    write_vault(&other);
+    lock.view(cx).deactivate_window();
+    lock.in_window(cx, |shell, window, cx| {
+        window.focus(&shell.focus_handle, cx);
+    });
+    lock.state
+        .update(cx, |state, cx| state.request_password(other, cx));
+    cx.run_until_parked();
+    assert!(!lock.password_has_focus(cx), "behind another window");
+    lock.activate(cx);
+    assert!(lock.password_has_focus(cx), "once it is in front");
+}
+
+/// The search of a vault that was locked still has the focus, and is gone.
+#[gpui::test]
+fn the_lock_screen_takes_the_focus_from_what_was_there_before(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_lock_screen_takes_the_focus_from_what_was_there_before") {
+        return;
+    }
+    app(cx);
+    for touch_id in [TouchId::Ready, TouchId::NoSensor] {
+        let lock = lock(cx, touch_id, true);
+        lock.send(cx, "pw", Input::Keyboard);
+        assert!(lock.is_open(cx));
+        cx.simulate_keystrokes(lock.handle(), "cmd-f");
+        cx.simulate_keystrokes(lock.handle(), "cmd-l");
+        cx.run_until_parked();
+        lock.state.update(cx, |state, cx| {
+            state.request_password(lock.path.clone(), cx);
+            state.require_biometric_confirmation();
+        });
+        cx.run_until_parked();
+        if touch_id == TouchId::Ready {
+            assert_eq!(lock.ask(cx).password, None);
+            cx.simulate_keystrokes(lock.handle(), "enter");
+            cx.run_until_parked();
+        }
+        assert!(lock.password_has_focus(cx), "{touch_id:?}");
+        cx.simulate_keystrokes(lock.handle(), "escape");
+        cx.run_until_parked();
+        assert_eq!(lock.stage(cx), None, "{touch_id:?}: Esc leaves it");
+    }
+}
+
+/// macOS has answered, and the vault takes its time to open: the screen says
+/// so and does not go on asking for a finger.
+#[gpui::test]
+fn after_the_finger_the_screen_says_that_the_vault_opens(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("after_the_finger_the_screen_says_that_the_vault_opens") {
+        return;
+    }
+    app(cx);
+    let lock = lock(cx, TouchId::Ready, true);
+    lock.in_window(cx, |shell, window, cx| {
+        shell.submit_biometric_unlock(window, cx)
+    });
+    let mut stages = Vec::new();
+    while !lock.is_open(cx) {
+        if let Some(stage) = lock.stage(cx)
+            && stages.last() != Some(&stage)
+        {
+            stages.push(stage);
+        }
+        assert!(cx.executor().tick(), "the vault never opened: {stages:?}");
+    }
+    assert_eq!(
+        stages,
+        [Stage::Confirm(Way::TouchId), Stage::Opening],
+        "one line after the other"
+    );
+}
+
+/// The password was sent with Return, and a finger opened the vault later:
+/// what completed the unlock is the finger.
+#[gpui::test]
+fn what_opened_the_vault_is_the_last_answer(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("what_opened_the_vault_is_the_last_answer") {
+        return;
+    }
+    app(cx);
+    let lock = lock(cx, TouchId::Ready, true);
+    lock.send(cx, "wrong", Input::Keyboard);
+    lock.unlock_with_touch_id(cx);
+    assert!(lock.is_open(cx));
+    assert!(lock.leaving(cx), "Ferris wakes up for a finger");
+}
+
+/// Under a dialog of the app nothing breathes.
+#[gpui::test]
+fn ferris_rests_under_a_dialog_of_the_app(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::Ready, true);
+    assert!(drawn_in(cx, &lock, 1) > 0, "he breathes");
+    lock.state
+        .update(cx, |state, cx| state.open_overlay(Overlay::AddVault, cx));
+    cx.run_until_parked();
+    lock.next_frame(cx, Duration::from_millis(200));
+    assert_eq!(drawn_in(cx, &lock, 2), 0, "he rests under a dialog");
+}
+
+/// Nobody would see him wake up there.
+#[gpui::test]
+fn ferris_does_not_wake_up_under_a_dialog_of_the_app(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("ferris_does_not_wake_up_under_a_dialog_of_the_app") {
+        return;
+    }
+    app(cx);
+    let lock = lock(cx, TouchId::Ready, true);
+    lock.state
+        .update(cx, |state, cx| state.open_overlay(Overlay::AddVault, cx));
+    cx.run_until_parked();
+    let document = KeePassRepository::open(&lock.path, "pw", None).expect("open the vault");
+    lock.state.update(cx, |state, cx| {
+        state.begin_open(lock.path.clone(), cx);
+        assert!(state.finish_open_attempt(lock.path.clone(), Ok(document), cx));
+    });
+    cx.run_until_parked();
+    assert!(lock.is_open(cx));
+    assert!(!lock.leaving(cx), "he wakes up under a dialog");
+}
+
+/// A folder that cannot be read says nothing about the file in it.
+#[cfg(unix)]
+#[gpui::test]
+fn a_place_that_cannot_be_read_is_not_a_missing_file(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    let folder = lock.path.with_file_name("private");
+    std::fs::create_dir(&folder).expect("a folder");
+    let path = folder.join("team.kdbx");
+    write_vault(&path);
+    let allow = |mode| {
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode))
+            .expect("change who may read the folder");
+    };
+    allow(0o000);
+    assert!(path.try_exists().is_err(), "the test needs an error here");
+    lock.state
+        .update(cx, |state, cx| state.request_password(path, cx));
+    cx.run_until_parked();
+    let field = lock.ask(cx).password.is_some();
+    lock.type_and_return(cx, "pw");
+    let error = lock.ask(cx).error;
+    allow(0o700);
+    assert!(field, "the field is there");
+    assert_eq!(error, Some(crate::tr!("lock.error.not_allowed")));
+}
+
+/// No password opens a file that is no vault. The screen says so and offers
+/// another one, until the file has changed.
+#[gpui::test]
+fn a_file_that_is_no_vault_leaves_no_field_until_it_has_changed(cx: &mut TestAppContext) {
+    app(cx);
+    for touch_id in [TouchId::Ready, TouchId::NoSensor] {
+        let lock = lock(cx, touch_id, true);
+        let vault = std::fs::read(&lock.path).expect("read the vault");
+        std::fs::write(&lock.path, b"not a vault").expect("write the file");
+        lock.send(cx, "pw", Input::Keyboard);
+        let why = Some(crate::tr!("lock.error.not_a_vault"));
+        assert_eq!(lock.unusable(cx), why, "{touch_id:?}");
+        let choose = crate::tr!("lock.choose_vault");
+        assert!(lock.control(cx, &choose).is_some());
+        assert!(!lock.password_has_focus(cx));
+        cx.simulate_keystrokes(lock.handle(), "enter");
+        cx.run_until_parked();
+        assert_eq!(lock.unusable(cx), why, "Return has nothing to send");
+
+        // Coming back to the window alone changes nothing about the file.
+        lock.view(cx).deactivate_window();
+        lock.activate(cx);
+        assert_eq!(lock.unusable(cx), why);
+        std::fs::write(&lock.path, vault).expect("put the vault back");
+        lock.view(cx).deactivate_window();
+        lock.activate(cx);
+        assert_eq!(lock.ask(cx).error, None, "it is another file now");
+        assert!(lock.password_has_focus(cx));
+    }
+}
+
+/// Where the figure stands in a window of each size, in each language and
+/// at both text sizes, and how far each state may take it from there.
+mod places {
+    use super::*;
+    use crate::app::settings::{TextSize, ThemeChoice};
+    use crate::i18n::{Language, shown_in};
+    use crate::keepass::limits::{Argon2Variant, KdfCost};
+    use crate::ui::ds::{self, A11yPrefs, Appearance};
+
+    /// The window as it first opens, one of the pictures, and the smallest.
+    const SIZES: [(f32, f32); 3] = [(1120., 760.), (960., 700.), (860., 560.)];
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum State {
+        TouchId,
+        LidClosed,
+        Confirm,
+        Opening,
+        Field,
+        Wrong,
+        ThirdWrong,
+        Cost,
+        CostWithField,
+        Missing,
+        TooLarge,
+        KeyFile,
+        KeyFileThirdWrong,
+    }
+
+    impl State {
+        const ALL: [Self; 13] = [
+            Self::TouchId,
+            Self::LidClosed,
+            Self::Confirm,
+            Self::Opening,
+            Self::Field,
+            Self::Wrong,
+            Self::ThirdWrong,
+            Self::Cost,
+            Self::CostWithField,
+            Self::Missing,
+            Self::TooLarge,
+            Self::KeyFile,
+            Self::KeyFileThirdWrong,
+        ];
+
+        /// A window that shows this state.
+        fn show(self, cx: &mut TestAppContext) -> Lock {
+            let touch_id = match self {
+                Self::LidClosed => TouchId::LidClosed,
+                Self::KeyFile | Self::KeyFileThirdWrong => TouchId::NotSetUp,
+                _ => TouchId::Ready,
+            };
+            let lock = lock(cx, touch_id, self != Self::Missing);
+            let cost = KdfCost {
+                variant: Argon2Variant::Argon2id,
+                memory: 1024 * 1024 * 1024,
+                iterations: 40,
+                parallelism: 4,
+            };
+            lock.state.update(cx, |state, cx| match self {
+                Self::Confirm => {
+                    state.begin_biometric_unlock(cx).expect("the dialog");
+                }
+                Self::Opening => state.begin_open(lock.path.clone(), cx),
+                Self::Cost | Self::CostWithField => {
+                    state.note_kdf_check(lock.path.clone(), Some(cost), cx)
+                }
+                Self::TooLarge => {
+                    let limit = crate::keepass::limits::LimitExceeded::Memory;
+                    state.set_unlock_error(UnlockFailure::Limit(limit), cx);
+                }
+                _ => {}
+            });
+            lock.in_window(cx, |shell, window, cx| match self {
+                Self::Field | Self::Wrong | Self::ThirdWrong | Self::CostWithField => {
+                    shell.show_password_field(window, cx)
+                }
+                Self::KeyFile | Self::KeyFileThirdWrong => shell.show_key_file_field(window, cx),
+                _ => {}
+            });
+            cx.run_until_parked();
+            let wrong = match self {
+                Self::Wrong => 1,
+                Self::ThirdWrong | Self::KeyFileThirdWrong => 3,
+                _ => 0,
+            };
+            for _ in 0..wrong {
+                lock.send(cx, "wrong", Input::Keyboard);
+            }
+            if wrong == 3 {
+                lock.view(cx).simulate_capslock_change(true);
+            }
+            cx.run_until_parked();
+            lock
+        }
+    }
+
+    fn dress(cx: &mut TestAppContext, text: TextSize) {
+        cx.update(|cx| {
+            ds::apply(
+                cx,
+                Appearance {
+                    choice: ThemeChoice::Light,
+                    prefs: A11yPrefs::default(),
+                    text_size: ds::text_size_points(text),
+                },
+            );
+            cx.refresh_windows();
+        });
+        cx.run_until_parked();
+    }
+
+    /// The figure, the name and the end of the content, in points at text
+    /// size 13, and how far the content scrolls.
+    #[derive(Clone, Copy, Debug)]
+    struct Place {
+        figure: (f32, f32),
+        name: f32,
+        scrolls: f32,
+    }
+
+    fn look(lock: &Lock, cx: &mut TestAppContext, text: TextSize, size: (f32, f32)) -> Place {
+        lock.view(cx)
+            .simulate_resize(gpui::size(gpui::px(size.0), gpui::px(size.1)));
+        cx.run_until_parked();
+        let unit = ds::text_size_points(text) / ds::text_size_points(TextSize::Standard);
+        let figure = lock.bounds(cx, "fp-ferris").expect("the figure");
+        let name = lock.bounds(cx, "lock-vault").expect("the name");
+        let scrolls = lock.in_window(cx, |shell, _, _| {
+            f32::from(shell.lock_scroll().max_offset().y)
+        });
+        Place {
+            figure: (
+                f32::from(figure.top()) / unit,
+                f32::from(figure.size.height) / unit,
+            ),
+            name: f32::from(name.top()) / unit,
+            scrolls: scrolls / unit,
+        }
+    }
+
+    impl State {
+        /// How much more room this state needs in these tests than it has
+        /// in the app, in points. The font of the tests is wider than the
+        /// app's, and the three sentences under a third wrong password take
+        /// up to four more lines in it. With the app's own fonts no state
+        /// moves the figure at any of these sizes, which the pictures show.
+        fn wider_font(self, language: Language) -> f32 {
+            match (self, language) {
+                (Self::ThirdWrong, Language::German) => 32.0,
+                (Self::KeyFileThirdWrong, Language::German) => 64.0,
+                (Self::KeyFileThirdWrong, Language::English) => 32.0,
+                _ => 0.0,
+            }
+        }
+    }
+
+    /// The figure, the title and the name keep their place from state to
+    /// state, in a window of any size, and every state fits into it.
+    #[gpui::test]
+    fn the_figure_keeps_its_place_in_every_state_and_window(cx: &mut TestAppContext) {
+        let _mode = ds::tests::lock_mode();
+        app(cx);
+        const TEXTS: [TextSize; 2] = [TextSize::Standard, TextSize::Large];
+        let looks = || {
+            TEXTS
+                .into_iter()
+                .flat_map(|text| SIZES.map(|size| (text, size)))
+        };
+        for language in Language::ALL {
+            shown_in::with(language, || {
+                let mut at_rest = Vec::new();
+                for state in State::ALL {
+                    let lock = state.show(cx);
+                    lock.assert_one_copper_surface(cx, &format!("{state:?}"));
+                    let mut places = Vec::new();
+                    for text in TEXTS {
+                        dress(cx, text);
+                        places.extend(SIZES.map(|size| look(&lock, cx, text, size)));
+                    }
+                    if at_rest.is_empty() {
+                        at_rest.clone_from(&places);
+                    }
+                    let more = state.wider_font(language);
+                    for ((look, place), rest) in looks().zip(places).zip(&at_rest) {
+                        let case = format!("{language:?} {look:?} {state:?}: {place:?}, {rest:?}");
+                        let up = rest.figure.0 - place.figure.0;
+                        assert!(up > -0.6 && up < more + 0.6, "moves the figure: {case}");
+                        assert_eq!(place.figure.1, rest.figure.1, "{case}");
+                        let name = rest.name - place.name;
+                        assert!((name - up).abs() < 0.6, "the name goes along: {case}");
+                        assert!(place.scrolls < more + 0.6, "does not fit: {case}");
+                    }
+                }
+                // The default window has it in the middle, and only the
+                // lowest one with large text has a smaller figure.
+                let [first, _, lowest, _, _, lowest_large] = at_rest[..] else {
+                    panic!("six looks: {at_rest:?}");
+                };
+                assert_eq!(first.figure, (233.0, 96.0));
+                assert_eq!(lowest.figure.1, 96.0);
+                assert!(lowest_large.figure.1 < 90.0);
+                assert!(
+                    lowest_large.figure.0 >= 15.0,
+                    "room above: {lowest_large:?}"
+                );
+            });
+        }
+    }
+
+    /// Where even that is not enough, the content scrolls, and a field that
+    /// gets the focus is in view.
+    #[gpui::test]
+    fn the_key_file_field_comes_into_view_with_the_focus(cx: &mut TestAppContext) {
+        let _mode = ds::tests::lock_mode();
+        app(cx);
+        shown_in::with(Language::German, || {
+            let lock = State::KeyFileThirdWrong.show(cx);
+            dress(cx, TextSize::Large);
+            let place = look(&lock, cx, TextSize::Large, SIZES[2]);
+            assert!(place.scrolls > 20.0, "the test needs a cut: {place:?}");
+            let below = |cx: &mut TestAppContext| {
+                let field = lock.bounds(cx, "lock-key-file").expect("the field");
+                let content = lock.bounds(cx, "lock-content").expect("the content");
+                f32::from(field.bottom() - content.bottom())
+            };
+            assert!(below(cx) > 0.0, "the test needs the field cut");
+            lock.in_window(cx, |shell, window, cx| {
+                shell
+                    .keyfile_input
+                    .update(cx, |input, cx| input.focus(window, cx));
+            });
+            cx.run_until_parked();
+            assert!(below(cx) <= 0.0, "cut at the edge: {}", below(cx));
+        });
+    }
+
+    /// The first frame of the wake-up lies over the last one of the lock
+    /// screen, also where the figure is smaller.
+    #[gpui::test]
+    fn ferris_wakes_up_where_he_slept(cx: &mut TestAppContext) {
+        if !in_a_home_of_its_own("places::ferris_wakes_up_where_he_slept") {
+            return;
+        }
+        let _mode = ds::tests::lock_mode();
+        app(cx);
+        for size in SIZES {
+            let lock = State::TouchId.show(cx);
+            dress(cx, TextSize::Large);
+            look(&lock, cx, TextSize::Large, size);
+            let slept = lock.bounds(cx, "fp-ferris");
+            assert!(slept.is_some());
+            lock.unlock_with_touch_id(cx);
+            assert!(lock.bounds(cx, "fp-wake-up").is_some());
+            assert_eq!(lock.bounds(cx, "fp-ferris"), slept, "{size:?}");
+            // Behind the next one.
+            lock.view(cx).deactivate_window();
+            cx.run_until_parked();
+        }
+    }
+}
+
+/// The screen has one plain sentence for it. The status code goes to the
+/// log, and nothing there names the vault.
+#[gpui::test]
+fn why_the_password_was_not_stored_is_written_down(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("why_the_password_was_not_stored_is_written_down") {
+        return;
+    }
+    app(cx);
+    let lock = lock(cx, TouchId::NotSetUp, true);
+    lock.store
+        .fail_next_enroll(BiometricError::Backend("Keychain OSStatus -34018".into()));
+    cx.simulate_input(lock.handle(), "pw");
+    lock.press(cx, &crate::tr!("lock.touch_id.enable"));
+    crate::biometric::notes::take();
+    lock.key(cx, "enter");
+    assert!(lock.is_open(cx));
+    assert_eq!(lock.store.entry_count(), 0);
+    let notes = crate::biometric::notes::take();
+    let [note] = &notes[..] else {
+        panic!("one line: {notes:?}");
+    };
+    assert!(note.contains("-34018"), "{note}");
+    for secret in ["nordhafen", ".kdbx", "/", "pw"] {
+        assert!(!note.contains(secret), "{secret} in {note}");
+    }
+}

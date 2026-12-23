@@ -17,6 +17,36 @@
 #![forbid(unsafe_code)]
 
 pub mod fmt;
+/// Lets a test read the texts in either language. The locale of rust-i18n is
+/// one for the whole process, and the other tests run at the same time, so
+/// this holds for the thread of the test alone.
+#[cfg(test)]
+pub(crate) mod shown_in {
+    use std::cell::Cell;
+
+    use super::Language;
+
+    thread_local! {
+        static LANGUAGE: Cell<Option<Language>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn language() -> Option<Language> {
+        LANGUAGE.get()
+    }
+
+    /// Runs `f` with every text in `language`.
+    pub(crate) fn with<R>(language: Language, f: impl FnOnce() -> R) -> R {
+        struct Back(Option<Language>);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                LANGUAGE.set(self.0);
+            }
+        }
+        let _back = Back(LANGUAGE.replace(Some(language)));
+        f()
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -104,7 +134,11 @@ fn language_of(tag: &str) -> Option<Language> {
 }
 
 /// The language the catalogues are read in right now.
-fn current_language() -> Language {
+pub fn current_language() -> Language {
+    #[cfg(test)]
+    if let Some(language) = shown_in::language() {
+        return language;
+    }
     if &*rust_i18n::locale() == Language::German.code() {
         Language::German
     } else {
@@ -136,6 +170,7 @@ const CATALOGUES: &[(&str, &str)] = &[
     ("common.yml", include_str!("../../locales/common.yml")),
     ("glossary.yml", include_str!("../../locales/glossary.yml")),
     ("kit.yml", include_str!("../../locales/kit.yml")),
+    ("lock.yml", include_str!("../../locales/lock.yml")),
     ("menubar.yml", include_str!("../../locales/menubar.yml")),
     ("msg.yml", include_str!("../../locales/msg.yml")),
     ("quick.yml", include_str!("../../locales/quick.yml")),

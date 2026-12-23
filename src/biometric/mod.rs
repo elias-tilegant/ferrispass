@@ -150,6 +150,15 @@ impl std::error::Error for BiometricError {}
 
 pub type BiometricResult<T> = Result<T, BiometricError>;
 
+/// Writes down why something failed that the screen has one plain sentence
+/// for: `what`, and the kind of the error or its status code. No error of
+/// this module names a vault, a path or an entry.
+pub(crate) fn note_failure(what: &'static str, error: &BiometricError) {
+    eprintln!("ferrispass: {what}: {error}");
+    #[cfg(test)]
+    notes::push(format!("{what}: {error}"));
+}
+
 /// Per-call options for [`BiometricStore::retrieve`]. Lets callers
 /// adjust the auth surface without rewiring the trait every time a
 /// new toggle ships. Default = "strict biometry only", so the
@@ -245,6 +254,24 @@ pub fn default_store() -> Arc<dyn BiometricStore> {
     #[cfg(not(target_os = "macos"))]
     {
         Arc::new(NoopBiometricStore)
+    }
+}
+
+/// What was written down on this thread, for the tests.
+#[cfg(test)]
+pub(crate) mod notes {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static NOTES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn push(line: String) {
+        NOTES.with_borrow_mut(|notes| notes.push(line));
+    }
+
+    pub(crate) fn take() -> Vec<String> {
+        NOTES.take()
     }
 }
 

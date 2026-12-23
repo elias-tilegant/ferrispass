@@ -2,12 +2,15 @@ use std::collections::HashMap;
 
 use gpui::{
     App, Entity, Global, InteractiveElement as _, IntoElement, Menu, MenuItem, ParentElement as _,
-    RenderOnce, WeakEntity, Window, div, prelude::FluentBuilder as _,
+    RenderOnce, SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{
+    FocusableExt as _,
     input::{self, Input, InputContentType, InputState},
     native_menu::NativeMenu,
 };
+
+use crate::ui::ds::typography::{TextStyle, TextStyled as _};
 
 /// Remembers whether a shared input was protected on its previous paint.
 /// Synchronizing only on protection transitions preserves an explicit reveal
@@ -38,6 +41,8 @@ pub struct SecretInput {
     state: Entity<InputState>,
     protected: bool,
     content_type: Option<InputContentType>,
+    name: Option<SharedString>,
+    framed_elsewhere: bool,
 }
 
 impl SecretInput {
@@ -50,7 +55,33 @@ impl SecretInput {
             state: state.clone(),
             protected,
             content_type,
+            name: None,
+            framed_elsewhere: false,
         }
+    }
+
+    /// Takes note that `state` was made masked and holds a secret. A field
+    /// that is drawn for the first time long after it was made, such as the
+    /// one behind the second way of the lock screen, is not masked anew then.
+    pub fn made_masked(state: &Entity<InputState>, cx: &mut App) {
+        debug_assert!(state.read(cx).presentation().is_masked());
+        cx.default_global::<SecretInputMaskRegistry>()
+            .protected
+            .insert(state.downgrade(), true);
+    }
+
+    /// The field's name for VoiceOver. Without one the Kit takes the
+    /// placeholder.
+    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// Without an edge, a ring or a surface of its own, for a field that
+    /// stands in a frame such as the design system's `CapsuleField`.
+    pub fn framed_elsewhere(mut self) -> Self {
+        self.framed_elsewhere = true;
+        self
     }
 }
 
@@ -75,6 +106,14 @@ impl RenderOnce for SecretInput {
             .when_some(self.content_type, |input, content_type| {
                 input.content_type(content_type)
             })
+            .when_some(self.name, |input, name| input.aria_label(name))
+            .when(self.framed_elsewhere, |input| {
+                input
+                    .appearance(false)
+                    .focus_ring(false)
+                    .px_0()
+                    .text_style(TextStyle::Body)
+            })
             .when(self.protected, |input| {
                 input
                     .mask_toggle()
@@ -97,7 +136,7 @@ impl RenderOnce for SecretInput {
 mod tests {
     use super::*;
     use gpui::{
-        Action as _, AppContext as _, ClipboardItem, Context, Focusable as _, Render, Styled as _,
+        Action as _, AppContext as _, ClipboardItem, Context, Focusable as _, Render,
         TestAppContext, WindowHandle,
     };
     use gpui_component::Root;

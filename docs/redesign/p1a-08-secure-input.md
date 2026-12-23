@@ -72,7 +72,7 @@ If another app holds secure event input at the same time (Terminal's "Secure Key
 ## Limits
 
 - GPUI also reports the focus leaving the field when the window stops being active, and entering it again when the window comes back, but only with the next frame. The activation handler doesn't wait for that, because a hidden window may not draw one. Coming back to the window, the field is therefore held twice in a row, by the handler and then by the focus report; the second guard replaces the first, so it is still one Enable. If macOS refuses secure input at that moment, the notice appears twice.
-- The refusal notice is checked by count, not by text: a headless window can't give the text back. The text is the constant `SECURE_INPUT_REFUSED` in `src/ui/legacy/shell/unlock.rs`.
+- The refusal notice is checked by count, not by text: a headless window can't give the text back. The text is `lock.secure_input_refused` in `locales/lock.yml`.
 - Only the master password field on the unlock screen is covered. The password fields in the entry editor are masked but don't hold secure input.
 - On platforms other than macOS there is no secure event input. CI only builds for macOS, so the no-op is compiled there only for its test.
 - `carbon_calls_balance` compares with the state before the test. If another app holds secure input during the run (Terminal's "Secure Keyboard Entry", for example), it shows less.

@@ -14,19 +14,26 @@
 //! - Its focus ring. The Kit tints the edge and lays a 3 px band at half
 //!   opacity around it, without a gap; the field turns that off and shows
 //!   the ring of every component instead, for focus from the keyboard.
+//!
+//! The lock screen asks for one secret and nothing else. Its field is a
+//! [`CapsuleField`], the frame around an input that holds a secret, with the
+//! button inside and its sentences below, each a [`field_note`].
 
 use gpui::{
-    App, Div, ElementId, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Div, ElementId, Entity, FocusHandle, Focusable as _, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{FocusableExt as _, Icon, IconName};
 
-use super::AccessibilityId;
 use super::focus_ring::{Outline, focus_ring, keyboard_focus_ring};
+use super::{AccessibilityId, Button, ButtonSize};
 use crate::ui::ds::ActiveTokens as _;
-use crate::ui::ds::tokens::dimension;
+use crate::ui::ds::icons::FpIcon;
+use crate::ui::ds::motion::Shake;
+use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 
 /// Between the edge of a Kit input and its text, in points.
@@ -187,13 +194,157 @@ pub fn field_box(content: impl IntoElement, ringed: bool, cx: &App) -> Div {
         .children(ringed.then(|| focus_ring(Outline::Rounded, cx)))
 }
 
+/// Space around the button inside the capsule field, in points: the button's
+/// corners follow the field's.
+const CAPSULE_GAP: f32 = (dimension::HEIGHT_CAPSULE - dimension::HEIGHT_CONTROL_LG) / 2.0;
+
+/// A field in the shape of the capsule button, with the button that sends it
+/// inside: the master password on the lock screen. It frames an input the
+/// caller brings, which has neither an edge nor a ring of its own.
+///
+/// The input keeps its own name; the frame writes no node.
+#[derive(IntoElement)]
+pub struct CapsuleField {
+    input: AnyElement,
+    focused: bool,
+    error: bool,
+    shake: Option<Shake>,
+    action: Option<Button>,
+}
+
+impl CapsuleField {
+    pub fn new(input: impl IntoElement) -> Self {
+        Self {
+            input: input.into_any_element(),
+            focused: false,
+            error: false,
+            shake: None,
+            action: None,
+        }
+    }
+
+    /// Whether the input has focus. The ring shows then, however the focus
+    /// came: the lock screen opens to be typed into.
+    pub fn focused(mut self, focused: bool) -> Self {
+        self.focused = focused;
+        self
+    }
+
+    /// Turns the edge carmine. The sentence that says why goes below the
+    /// field, as a [`field_note`].
+    pub fn error(mut self, error: bool) -> Self {
+        self.error = error;
+        self
+    }
+
+    /// The shake the field is in, if any. It moves the field, not what
+    /// stands around it.
+    pub fn shake(mut self, shake: Option<Shake>) -> Self {
+        self.shake = shake;
+        self
+    }
+
+    /// The button that sends the field, at its right end.
+    pub fn action(mut self, button: Button) -> Self {
+        self.action = Some(button.size(ButtonSize::Capsule32));
+        self
+    }
+}
+
+impl RenderOnce for CapsuleField {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let offset = self.shake.and_then(|shake| shake.offset(cx));
+        if offset.is_some() {
+            window.request_animation_frame();
+        }
+        let colors = cx.ds().colors;
+        let edge = if self.error {
+            colors.field_border_error
+        } else {
+            colors.field_border
+        };
+        let has_action = self.action.is_some();
+        // The edge is inside the height, so what follows is one pixel in.
+        let frame = div()
+            .flex()
+            .items_center()
+            .gap(u(dimension::SPACE_8))
+            .w_full()
+            .h(u(dimension::HEIGHT_CAPSULE))
+            .pl(u(dimension::SPACE_16))
+            .pr(u(if has_action {
+                CAPSULE_GAP - 1.0
+            } else {
+                dimension::SPACE_12
+            }))
+            .rounded_full()
+            .border_1()
+            .border_color(edge.hsla)
+            .bg(colors.field_bg.hsla)
+            .child(div().flex_1().min_w_0().child(self.input))
+            .children(self.action);
+        div()
+            .debug_selector(|| "fp-capsule-field".into())
+            .relative()
+            .when_some(offset, |this, offset| this.left(u(offset)))
+            .flex_none()
+            .w_full()
+            .child(frame)
+            .children(self.focused.then(|| focus_ring(Outline::Capsule, cx)))
+    }
+}
+
+/// What a sentence below a field is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteTone {
+    /// What went wrong.
+    Error,
+    /// What to look out for while typing, such as Caps Lock.
+    Attention,
+    /// What may help. It has no glyph, so it stays behind the other two.
+    Hint,
+}
+
+impl NoteTone {
+    fn glyph(self) -> Option<Icon> {
+        match self {
+            Self::Error => Some(Icon::new(IconName::CircleX)),
+            Self::Attention => Some(Icon::new(FpIcon::StatusAttention)),
+            Self::Hint => None,
+        }
+    }
+
+    fn color(self, colors: &ColorSet) -> Hsla {
+        match self {
+            Self::Error => colors.status_danger_text.hsla,
+            Self::Attention => colors.status_attention_text.hsla,
+            Self::Hint => colors.text_secondary.hsla,
+        }
+    }
+}
+
+/// A sentence below a field that is drawn without a [`TextField`], as the
+/// text field draws its own error.
+pub fn field_note(
+    id: impl Into<ElementId>,
+    tone: NoteTone,
+    sentence: impl Into<SharedString>,
+    cx: &App,
+) -> impl IntoElement {
+    note_line(id.into(), tone, sentence.into(), cx)
+}
+
 /// The sentence under a field with an error. The Kit input takes no
 /// description, so the sentence is a node of its own, which VoiceOver
 /// reaches right after the field.
 fn error_line(field: ElementId, sentence: SharedString, cx: &App) -> Stateful<Div> {
-    let color = cx.ds().colors.status_danger_text.hsla;
+    note_line((field, "error").into(), NoteTone::Error, sentence, cx)
+}
+
+fn note_line(id: ElementId, tone: NoteTone, sentence: SharedString, cx: &App) -> Stateful<Div> {
+    let color = tone.color(cx.ds().colors);
     div()
-        .id((field, "error"))
+        .id(id)
         .debug_selector(|| "fp-text-field-error".into())
         .role(Role::Label)
         .aria_value(sentence.clone())
@@ -203,21 +354,19 @@ fn error_line(field: ElementId, sentence: SharedString, cx: &App) -> Stateful<Di
         .text_style(TextStyle::Callout)
         .text_color(color)
         .child(
-            // As high as a line, so the glyph stays with the first one.
+            // As high as a line, so the glyph stays with the first one, and
+            // as wide as a glyph without one, so sentences line up.
             div()
                 .flex()
                 .flex_none()
                 .items_center()
+                .w(u(ERROR_GLYPH))
                 .h(u(TextStyle::Callout.line_height()))
-                .child(
+                .children(tone.glyph().map(|glyph| {
                     div()
                         .debug_selector(|| "fp-text-field-error-glyph".into())
-                        .child(
-                            Icon::new(IconName::CircleX)
-                                .size(u(ERROR_GLYPH))
-                                .text_color(color),
-                        ),
-                ),
+                        .child(glyph.size(u(ERROR_GLYPH)).text_color(color))
+                })),
         )
         // Without a minimum of zero, a flex item is as wide as its longest
         // line and a long sentence runs out of the field.
@@ -628,5 +777,93 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    fn capsule(
+        cx: &mut TestAppContext,
+        build: impl Fn(CapsuleField) -> CapsuleField + 'static,
+    ) -> &mut VisualTestContext {
+        apply_text_size(cx, TEXT_SIZE_STANDARD);
+        probe::window(cx, move |_, _| {
+            div()
+                .p_4()
+                .child(build(CapsuleField::new(div().child(text("input")))))
+                .into_any_element()
+        })
+    }
+
+    #[gpui::test]
+    fn the_capsule_field_is_as_high_as_the_large_button(cx: &mut TestAppContext) {
+        let _lock = ds::tests::lock_mode();
+        for with_button in [false, true] {
+            let cx = capsule(cx, move |field| {
+                if with_button {
+                    field.action(Button::large("send", text("Unlock")))
+                } else {
+                    field
+                }
+            });
+            let field = cx.debug_bounds("fp-capsule-field").expect("the field");
+            assert_eq!(f32::from(field.size.height), dimension::HEIGHT_CAPSULE);
+            // The button is the only thing filled in copper. Its corners
+            // follow the field's: the same gap above, below and beside it.
+            let filled: Vec<Bounds<Pixels>> = cx.update(|window, _| {
+                let scale = window.scale_factor();
+                window
+                    .painted_quads()
+                    .into_iter()
+                    .filter(|quad| quad.background == LIGHT.button_primary_bg.hsla.into())
+                    .map(|quad| quad.bounds.map(|value| px(value.0 / scale)))
+                    .collect()
+            });
+            assert_eq!(!filled.is_empty(), with_button);
+            for button in filled {
+                assert_eq!(f32::from(button.size.height), dimension::HEIGHT_CONTROL_LG);
+                assert_eq!(f32::from(button.top() - field.top()), CAPSULE_GAP);
+                assert_eq!(f32::from(field.bottom() - button.bottom()), CAPSULE_GAP);
+                assert_eq!(f32::from(field.right() - button.right()), CAPSULE_GAP);
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn the_capsule_field_shows_focus_and_error_on_its_edge(cx: &mut TestAppContext) {
+        let _lock = ds::tests::lock_mode();
+        for (focused, error) in [(false, false), (true, false), (false, true), (true, true)] {
+            let cx = capsule(cx, move |field| field.focused(focused).error(error));
+            let edges: Vec<Hsla> = cx.update(|window, _| {
+                window
+                    .painted_quads()
+                    .into_iter()
+                    .map(|quad| quad.border_color)
+                    .collect()
+            });
+            let case = format!("focused {focused}, error {error}");
+            assert_eq!(edges.contains(&LIGHT.focus_ring.hsla), focused, "{case}");
+            assert_eq!(
+                edges.contains(&LIGHT.field_border_error.hsla),
+                error,
+                "{case}"
+            );
+            assert_eq!(edges.contains(&LIGHT.field_border.hsla), !error, "{case}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_note_below_a_field_is_read_as_text(cx: &mut TestAppContext) {
+        for (tone, glyph) in [
+            (NoteTone::Error, true),
+            (NoteTone::Attention, true),
+            (NoteTone::Hint, false),
+        ] {
+            let (role, node) = probe::in_frame(cx, move |_, cx| {
+                probe::node(note_line("note".into(), tone, text("Caps Lock is on."), cx))
+            });
+            assert_eq!(role, Some(Role::Label));
+            assert_eq!(node.value(), Some("Caps Lock is on."));
+            // Color alone tells nothing: what went wrong and what to look
+            // out for have a shape as well.
+            assert_eq!(tone.glyph().is_some(), glyph, "{tone:?}");
+        }
     }
 }

@@ -5,7 +5,8 @@
 //! top of the tokens:
 //!
 //! - After a key press every duration is zero. Someone at the keyboard
-//!   waits for nothing.
+//!   waits for nothing. The one exception is [`Shake`], for a password that
+//!   does not fit.
 //! - With Reduce Motion on in macOS, a transition is at most a fade of
 //!   [`REDUCED_FADE`], and nothing changes place: no springs, no sliding.
 //!   [`springs_allowed`] says whether a spring or any move may run.
@@ -29,7 +30,8 @@
 //! Kit control animates after a key press too.
 
 use std::collections::HashSet;
-use std::time::Duration;
+use std::f32::consts::TAU;
+use std::time::{Duration, Instant};
 
 use gpui::{App, Global};
 use gpui_base::Spring;
@@ -98,6 +100,9 @@ pub const TIMER_THREAD_HZ: u32 = 12;
 pub const TIMER_OTP_HZ: u32 = 10;
 /// Updates per second of the menu bar fill.
 pub const TIMER_MENUBAR_HZ: u32 = 1;
+/// Steps per second of the breath Ferris takes on the lock screen. The
+/// limit is 12 redraws; the caret of the password field needs two of them.
+pub const TIMER_FERRIS_HZ: u32 = 10;
 
 /// How long a change of `token` takes when `input` caused it: zero after a
 /// key press, at most [`REDUCED_FADE`] with Reduce Motion, the token's time
@@ -128,6 +133,48 @@ pub const fn spring_firm() -> Spring {
 /// caller shows the end state at once, or fades to it.
 pub fn springs_allowed(cx: &App) -> bool {
     !cx.reduce_motion()
+}
+
+/// One shake of a field that did not take what was sent from it, the way
+/// macOS turns down a password.
+///
+/// It is the one motion that answers a key: Return sends the password, and
+/// the shake says "no" faster than the sentence below the field. With Reduce
+/// Motion there is none, and the sentence and the field's edge say it alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shake {
+    began: Instant,
+}
+
+impl Shake {
+    /// How far the field goes to either side at first, in points.
+    const REACH: f32 = 8.0;
+    /// How often it goes there and back.
+    const SWINGS: f32 = 3.0;
+    const TIME: Duration = Token::Long.base();
+
+    /// Begins now, or not at all with Reduce Motion.
+    pub fn begin(cx: &App) -> Option<Self> {
+        springs_allowed(cx).then(|| Self {
+            began: cx.background_executor().now(),
+        })
+    }
+
+    /// How far to the right of its place the field is now, in points at
+    /// text size 13, or `None` once it rests again.
+    pub fn offset(self, cx: &App) -> Option<f32> {
+        if !springs_allowed(cx) {
+            return None;
+        }
+        let elapsed = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(self.began);
+        (elapsed < Self::TIME).then(|| {
+            let done = elapsed.as_secs_f32() / Self::TIME.as_secs_f32();
+            Self::REACH * (1.0 - done) * (done * Self::SWINGS * TAU).sin()
+        })
+    }
 }
 
 /// The kind of input the windows saw last.
@@ -382,6 +429,43 @@ mod tests {
             moment.begin_unlock();
             cx.set_reduce_motion(true);
             assert_eq!(moment.may_run(Occasion::Wake, Input::System, cx), None);
+        });
+    }
+
+    #[gpui::test]
+    fn a_shake_runs_once_and_ends_where_it_began(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_reduce_motion(false));
+        // Also after Return: the one motion that answers a key.
+        let shake = cx.update(|cx| Shake::begin(cx)).expect("a shake");
+        let mut reached: Vec<f32> = Vec::new();
+        for _ in 0..32 {
+            reached.push(cx.update(|cx| shake.offset(cx)).expect("still shaking"));
+            cx.executor().advance_clock(Duration::from_millis(10));
+        }
+        assert_eq!(reached[0], 0.0, "it does not jump");
+        let turns = reached
+            .windows(2)
+            .filter(|pair| pair[0].signum() != pair[1].signum() && pair[1] != 0.0)
+            .count();
+        assert_eq!(turns, 5, "three swings to each side: {reached:?}");
+        let farthest = |part: &[f32]| part.iter().fold(0.0_f32, |far, x| far.max(x.abs()));
+        assert!((4.0..=Shake::REACH).contains(&farthest(&reached)));
+        assert!(farthest(&reached[20..]) < farthest(&reached[..10]) / 2.0);
+        // It rests, and does not begin again.
+        for _ in 0..100 {
+            assert_eq!(cx.update(|cx| shake.offset(cx)), None);
+            cx.executor().advance_clock(Duration::from_millis(50));
+        }
+    }
+
+    #[gpui::test]
+    fn nothing_shakes_with_reduce_motion(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_reduce_motion(false);
+            let shake = Shake::begin(cx).expect("a shake");
+            cx.set_reduce_motion(true);
+            assert_eq!(Shake::begin(cx), None);
+            assert_eq!(shake.offset(cx), None, "one under way stops");
         });
     }
 

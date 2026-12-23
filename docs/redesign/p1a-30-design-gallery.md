@@ -32,10 +32,10 @@ Each page has the component's name and its source file at the top, then the stat
 
 | Page | States |
 |---|---|
-| button | Each of the six kinds (primary, secondary, quiet, ghost, danger, large) at the four sizes (24, 28, 32 and the 44 capsule), then disabled, loading, with a shortcut, with a shortcut and disabled, and as the default button. A danger button is never the default; its cell says so instead. |
+| button | Each of the six kinds (primary, secondary, quiet, ghost, danger, large) at the five sizes (24, 28, 32, the capsule of 32 that stands inside a field, and the 44 capsule), then disabled, loading, with a shortcut, with a shortcut and disabled, with a glyph, and as the default button. A danger button is never the default; its cell says so instead. |
 | icon button | As it is, disabled, as a switch off and on, as a menu button with the menu closed and open. |
 | shortcut pair | The keys and word of every command in the command table, and one in `Headline`, as the panel footer styles its first line. |
-| text field | Empty, empty with a placeholder, with text, with an error, disabled. The fields take typing. |
+| text field | Empty, empty with a placeholder, with text, with an error, disabled. Then the capsule field of the lock screen with its button, with focus, with focus and an error, and without a button; and the sentence below a field as an error, something to look out for and a hint. The fields take typing. |
 | switch | Off, on, disabled off and on, with a note, and one that switches on a click. |
 | type tile | The five kinds on their own, and each selected in a selected row, the only place a tile is drawn selected. |
 | chip | The six tones, each with text only and with a glyph. |
@@ -45,6 +45,7 @@ Each page has the component's name and its source file at the top, then the stat
 | secret field | Hidden without buttons, with the copy button, with the copy and reveal buttons; the flash right after a copy; the tick; revealed with and without buttons; without a value; and one whose buttons answer clicks. |
 | one-time code ring | At 16 and 18: masked and shown with 25 seconds left, shown with 4 seconds left and the next code beside it, masked with 4 seconds left, and without a code. |
 | panel footer | Each of the seven tones (normal, a production system to choose first, a decision, a decision a day old, offline, matches that look the same, an update ready), with three more shortcuts and with none; then the line about what to connect to first, the menu open, and nothing but the menu button. |
+| Ferris | Asleep, awake and breathing; the wake-up in steps of 40 ms; and asleep at a smaller size. |
 | glyphs | Every glyph in `icons::all()` at 12, 16 and 20 points, with its name under it. |
 | status shapes | The four status glyphs side by side at 64 points in the text color, so the shape alone tells them apart, and at 20 points in the color of each status. |
 | Kit glyphs | Each Lucide glyph of the Kit that the app draws again under `assets/icons/`: the app's drawing, which every Kit control shows, next to the Kit's own, at 16 and 32 points. |
@@ -53,7 +54,7 @@ The keycap has no page of its own. It is not public outside the design system an
 
 What the components say comes from the text keys wherever the app has one, so it follows the language. The rest is made-up sample data: the entries of a customer called Nordhafen AG in the vault "Team Beratung", the footer's notes on being offline and on an update, and the line about what to connect to first, which have no text keys yet. The one value that looks like a secret is `gallery-9Qz!2026`, and the one-time codes are `123456` and `654321`. None of them opens anything.
 
-The captions under each state are names of components and states in English, written as literals. They name code, not text a user reads, so they do not go through the text keys. The test `no_literals_in_render_code` reads only `src/ui/ds` and `src/ui/windows` and does not see them.
+The captions under each state are names of components and states in English, written as literals. They name code, not text a user reads, so they do not go through the text keys. The test `no_literals_in_render_code` reads only `src/ui/ds`, `src/ui/windows` and the lock screen, and does not see them.
 
 ## How the mode, the text size and the language are switched
 
