@@ -30,6 +30,14 @@ pub enum InstallError {
     Unsupported(&'static str),
 }
 
+impl InstallError {
+    /// Whether somebody pressed Cancel when macOS asked for the password.
+    /// `osascript` says that in the language of the Mac, with this number.
+    pub fn is_cancelled(&self) -> bool {
+        matches!(self, Self::Authorization(detail) if detail.contains("(-128)"))
+    }
+}
+
 pub fn status() -> InstallStatus {
     match paths().and_then(|(source, target)| inspect(source, target)) {
         Ok(status) => status,
@@ -222,6 +230,19 @@ mod tests {
             inspect(source, target).unwrap(),
             InstallStatus::Conflict { .. }
         ));
+    }
+
+    #[test]
+    fn only_the_cancel_button_counts_as_cancelled() {
+        let answer = |detail: &str| InstallError::Authorization(detail.into()).is_cancelled();
+        assert!(answer("0:94: execution error: User canceled. (-128)"));
+        assert!(answer(
+            "0:94: execution error: Der Benutzer hat abgebrochen. (-128)"
+        ));
+        assert!(!answer(
+            "ln: /usr/local/bin/ferrispass-cli: Permission denied (1)"
+        ));
+        assert!(!InstallError::Conflict("(-128)".into()).is_cancelled());
     }
 
     #[cfg(target_os = "macos")]
