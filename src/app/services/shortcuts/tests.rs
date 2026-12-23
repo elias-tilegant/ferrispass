@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
-use gpui::{Keystroke, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Keystroke, Modifiers, TestAppContext, VisualContext as _, VisualTestContext};
 use proptest::prelude::*;
 
 use super::*;
@@ -53,13 +53,19 @@ fn press(combo: Combo, cx: &mut VisualTestContext) {
 }
 
 fn press_in_window(combo: Combo, repeats: bool, cx: &mut VisualTestContext) {
+    let keystroke = keystroke(combo, repeats);
+    cx.update(|window, cx| window.dispatch_keystroke(keystroke, cx));
+    cx.run_until_parked();
+}
+
+fn keystroke(combo: Combo, repeats: bool) -> Keystroke {
     let held = combo.held();
     keys::press(Pressed {
         code: combo.code().expect("a key of the table"),
         held,
         repeats,
     });
-    let keystroke = Keystroke {
+    Keystroke {
         modifiers: Modifiers {
             control: held.control,
             alt: held.option,
@@ -74,9 +80,7 @@ fn press_in_window(combo: Combo, repeats: bool, cx: &mut VisualTestContext) {
             .to_lowercase()
             .replace("esc", "escape"),
         key_char: None,
-    };
-    cx.update(|window, cx| window.dispatch_keystroke(keystroke, cx));
-    cx.run_until_parked();
+    }
 }
 
 /// What macOS reports for a registered shortcut, whatever is in front.
@@ -293,6 +297,61 @@ fn listening_ends_when_another_window_comes_to_the_front(cx: &mut TestAppContext
     cx.run_until_parked();
     press(combo("⌥⌘K"), cx);
     assert_eq!(shows(QUICK, cx), Field::Set(combo("⌃⌥⌘P")));
+}
+
+/// A key can reach a window that is not in front, as with the panel.
+#[gpui::test]
+fn a_key_in_another_window_is_not_for_the_field(cx: &mut TestAppContext) {
+    let other = cx.add_empty_window().window_handle();
+    let cx = start(cx);
+    listen_to(QUICK, cx);
+    let keystroke = keystroke(combo("⌥⌘K"), false);
+    cx.update_window(other, |_, window, cx| {
+        window.dispatch_keystroke(keystroke, cx);
+    })
+    .expect("the other window is there");
+    assert_eq!(shows(QUICK, cx), listening("⌃⌥⌘P", None));
+    assert_eq!(
+        set_in_settings(cx).0.as_deref(),
+        Some("ctrl+alt+super+KeyP")
+    );
+}
+
+/// The keys are written down and registered later, so nobody can try them.
+#[gpui::test]
+fn typing_in_that_is_switched_off_takes_keys_for_later(cx: &mut TestAppContext) {
+    let cx = start(cx);
+    cx.update(|_, cx| {
+        change_in_memory(cx, |settings| settings.auto_type_enabled = false);
+        hotkeys::follow_the_settings(cx);
+    });
+    // macOS would refuse them, and is not asked before they are used.
+    os::refuse(&combo("⌥⌘K").to_setting());
+    listen_to(TYPING, cx);
+    press(combo("⌥⌘K"), cx);
+    assert_eq!(shows(TYPING, cx), Field::Set(combo("⌥⌘K")));
+    cx.update(|_, cx| {
+        assert!(!hotkeys::registered(cx).holds(TYPING));
+        change_in_memory(cx, |settings| settings.auto_type_enabled = true);
+        hotkeys::follow_the_settings(cx);
+    });
+    assert_eq!(shows(TYPING, cx), Field::NotSetUp(combo("⌥⌘K")));
+}
+
+/// The old settings window changes the shortcut without the field.
+#[gpui::test]
+fn trying_counts_for_the_keys_that_were_tried(cx: &mut TestAppContext) {
+    let cx = start(cx);
+    cx.update(|_, cx| ask_to_try(TYPING, cx));
+    press_anywhere(combo("⌃⌥⌘V"), cx);
+    assert_eq!(shows(TYPING, cx), Field::Worked(combo("⌃⌥⌘V")));
+    cx.update(|_, cx| {
+        change_in_memory(cx, |settings| {
+            settings.auto_type_hotkey = "alt+shift+KeyV".into();
+        });
+        hotkeys::follow_the_settings(cx);
+    });
+    assert_eq!(shows(TYPING, cx), Field::Set(combo("⌥⇧V")));
 }
 
 #[gpui::test]

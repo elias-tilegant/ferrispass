@@ -432,6 +432,12 @@ mod tests {
             assert_eq!(facts.copying, Some(60));
             assert_eq!(facts.launch_file, 10);
             assert!(!facts.sap_sign_in);
+
+            // Never at the Mac is not on offer, and would not fall back to
+            // the time for FerrisPass.
+            choose_lock_time(None, cx);
+            let facts = Facts::read(&state, cx);
+            assert_eq!((facts.in_ferrispass, facts.on_the_mac), (None, None));
         });
     }
 

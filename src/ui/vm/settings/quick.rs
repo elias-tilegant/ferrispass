@@ -725,6 +725,29 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_field_that_goes_away_stops_listening(cx: &mut TestAppContext) {
+        keyboard::reset();
+        crate::ui::windows::panel::tests::open_app_without_a_window(cx, &[]);
+        cx.update(keep_in_memory);
+        let cx = cx.add_empty_window();
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            switch_typing(true, cx);
+            shortcuts::listen(Shortcut::AutoType, window, cx);
+            let listens = |cx: &App| {
+                matches!(
+                    shortcuts::field(Shortcut::AutoType, cx),
+                    Field::Listening { .. }
+                )
+            };
+            assert!(listens(cx));
+            switch_typing(false, cx);
+            assert!(!listens(cx));
+        });
+    }
+
+    #[gpui::test]
     fn the_page_follows_the_settings_and_macos(cx: &mut TestAppContext) {
         keyboard::reset();
         accessibility::reset();
