@@ -5,6 +5,7 @@
 use super::menu::MenuKind;
 use super::*;
 use crate::app::actions::{DuplicateEntry, EditEntry, NewEntry, PerformAutoTypeForSelected};
+use crate::autotype::typer::fake::take_typed;
 
 impl App {
     pub(super) fn open_menu(&self, cx: &mut TestAppContext, kind: MenuKind) {
@@ -52,6 +53,8 @@ const WAYS: [Way; 17] = [
     ("a new entry", |app, cx| app.dispatch(cx, &NewEntry)),
     ("typing into another window", |app, cx| {
         app.dispatch(cx, &PerformAutoTypeForSelected);
+        app.wait(cx, Duration::from_secs(4));
+        assert_eq!(take_typed(), "NWEISS_TEST\tpw-nhq\n");
     }),
     ("the search", |app, cx| app.keys(cx, "cmd-f")),
     ("the sidebar goes", |app, cx| app.keys(cx, "ctrl-cmd-s")),

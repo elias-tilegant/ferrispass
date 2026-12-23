@@ -1,6 +1,6 @@
 //! Registration of the CLI shipped inside the FerrisPass macOS app bundle.
 
-use std::{env, fs, io, path::PathBuf, process::Command};
+use std::{env, fs, io, path::PathBuf};
 
 use thiserror::Error;
 
@@ -156,9 +156,7 @@ fn run_as_administrator(shell_script: &str) -> Result<(), InstallError> {
         "do shell script \"{}\" with administrator privileges",
         apple_string(shell_script)
     );
-    let output = Command::new("/usr/bin/osascript")
-        .args(["-e", &apple_script])
-        .output()
+    let output = run_apple_script(&apple_script)
         .map_err(|error| InstallError::Authorization(error.to_string()))?;
     if output.status.success() {
         Ok(())
@@ -170,6 +168,19 @@ fn run_as_administrator(shell_script: &str) -> Result<(), InstallError> {
             detail
         }))
     }
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+fn run_apple_script(script: &str) -> io::Result<std::process::Output> {
+    std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", script])
+        .output()
+}
+
+/// Unit tests ask nobody for the password of an administrator.
+#[cfg(all(target_os = "macos", test))]
+fn run_apple_script(_: &str) -> io::Result<std::process::Output> {
+    Err(io::Error::other("a unit test starts no other program"))
 }
 
 #[cfg(target_os = "macos")]

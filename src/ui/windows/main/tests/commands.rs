@@ -7,6 +7,7 @@ use crate::app::actions::{
     CopyUrl, CopyUsernameFormerKey, DuplicateEntry, MainPrimary, MoveEntryToGroup, NewEntry,
     PerformAutoTypeForSelected,
 };
+use crate::autotype::typer::fake::take_typed;
 
 /// Where the focus can be while a vault shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,14 +159,13 @@ const CASES: [Case; 12] = [
     },
     Case {
         name: "typing into another window",
-        run: |app, cx| app.dispatch(cx, &PerformAutoTypeForSelected),
-        // The old code types the entry its own selection is on.
-        meant: |app, cx, key| {
-            app.state.read_with(cx, |state, _| {
-                let browser = state.vault_browser().expect("an open vault");
-                browser.selected_entry_id.as_deref() == Some(key.as_str())
-            })
+        run: |app, cx| {
+            app.dispatch(cx, &PerformAutoTypeForSelected);
+            assert_eq!(take_typed(), "", "first the countdown");
+            // No key is pressed: a test build only writes down which.
+            app.wait(cx, Duration::from_secs(4));
         },
+        meant: |_, _, _| take_typed() == "NWEISS_TEST\tpw-nhq\n",
         back: nothing,
     },
     Case {

@@ -206,6 +206,7 @@ pub(crate) fn open(cx: &mut TestAppContext, document: VaultDocument) -> App {
 /// The window before a vault is open.
 pub(crate) fn open_locked(cx: &mut TestAppContext) -> App {
     crate::autotype::hotkey::fake::reset();
+    crate::autotype::typer::fake::take_typed();
     crate::platform::activation::fake::reset();
     crate::platform::status_item::fake::reset();
     apps::reset();

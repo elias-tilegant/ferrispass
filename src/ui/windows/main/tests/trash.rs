@@ -8,6 +8,7 @@ use crate::app::LibrarySelection;
 use crate::app::actions::{
     CopyUrl, DeleteEntry, DuplicateEntry, EditEntry, MoveEntryToGroup, PerformAutoTypeForSelected,
 };
+use crate::autotype::typer::fake::take_typed;
 use crate::tr;
 
 impl App {
@@ -82,6 +83,8 @@ fn a_key_says_why_it_does_nothing_in_the_trash(cx: &mut TestAppContext) {
         assert!(!shows, "{name}");
         assert_eq!(app.shown(cx).as_ref(), Some(&key), "{name}");
     }
+    app.wait(cx, Duration::from_secs(4));
+    assert_eq!(take_typed(), "", "no countdown ran");
 
     // It is where it goes already, so there is nothing to say.
     app.view.update(cx, |view, _| view.news = None);

@@ -207,12 +207,13 @@ impl AppShell {
     /// (or whatever the server gave us) so the user doesn't have to copy/paste.
     pub fn open_browser(url: &str) {
         // macOS only for now (matches the rest of the MVP scope). On other
-        // platforms this is a no-op; the user can copy the URL manually.
-        #[cfg(target_os = "macos")]
+        // platforms this is a no-op; the user can copy the URL manually. In
+        // unit tests it is one too: they open nothing on the Mac.
+        #[cfg(all(target_os = "macos", not(test)))]
         {
             let _ = std::process::Command::new("open").arg(url).spawn();
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(any(not(target_os = "macos"), test))]
         let _ = url;
     }
 

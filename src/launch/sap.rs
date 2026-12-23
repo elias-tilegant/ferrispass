@@ -57,8 +57,6 @@
 //! an argument. The password reaches SAP GUI through the file (mode
 //! 0600 in our 0700 tempdir).
 
-use std::process::Command;
-
 use crate::domain::{CustomField, VaultEntry};
 
 use super::{LaunchContext, LaunchError, LaunchHandle, Launcher, TempLaunchFile};
@@ -130,22 +128,34 @@ impl Launcher for SapGuiMacLauncher {
         // seconds parsing it and connecting. `app::services::launches`
         // keeps the file until the cleanup time from the settings is over,
         // so SAP GUI has time to read it.
-        // Absolute path and a scrubbed environment: this hands a file holding
-        // a cleartext password to a child process, and resolving `open`
-        // through an inherited `$PATH` would let a shim placed anywhere on it
-        // receive that path instead of Launch Services.
-        Command::new("/usr/bin/open")
-            .arg(temp_file.path())
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", std::env::var_os("HOME").unwrap_or_default())
-            .spawn()?;
+        open(temp_file.path())?;
 
         Ok(LaunchHandle {
             temp_file: Some(temp_file),
             launcher_id: "sap-gui",
         })
     }
+}
+
+/// Absolute path and a scrubbed environment: this hands a file holding a
+/// cleartext password to a child process, and resolving `open` through an
+/// inherited `$PATH` would let a shim placed anywhere on it receive that path
+/// instead of Launch Services.
+#[cfg(not(test))]
+fn open(launch_file: &std::path::Path) -> std::io::Result<()> {
+    std::process::Command::new("/usr/bin/open")
+        .arg(launch_file)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", std::env::var_os("HOME").unwrap_or_default())
+        .spawn()
+        .map(drop)
+}
+
+/// Unit tests never start SAP GUI, whichever way they get here.
+#[cfg(test)]
+fn open(_: &std::path::Path) -> std::io::Result<()> {
+    Err(std::io::Error::other("a unit test starts no other program"))
 }
 
 /// Where a launch goes and as whom, read as the launch file gets it. The

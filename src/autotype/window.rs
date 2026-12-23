@@ -108,12 +108,24 @@ fn is_known_browser_name(raw: &str) -> bool {
 /// `active-win-pos-rs`'s macOS path uses CFRetained references that
 /// won't unwind safely. Instead we rely on the crate's `Result` for
 /// the documented failure modes.
+#[cfg(not(test))]
 pub fn foreground() -> Option<ForegroundInfo> {
     let win = active_win_pos_rs::get_active_window().ok()?;
     Some(ForegroundInfo {
         app_name: win.app_name,
         window_title: win.title,
         process_path: win.process_path,
+    })
+}
+
+/// Unit tests never look at the programs of the developer's Mac. The one in
+/// front is always this one, which no entry names.
+#[cfg(test)]
+pub fn foreground() -> Option<ForegroundInfo> {
+    Some(ForegroundInfo {
+        app_name: "Another App".into(),
+        window_title: "Its window".into(),
+        process_path: PathBuf::from("/Applications/Another App.app/Contents/MacOS/Another App"),
     })
 }
 
