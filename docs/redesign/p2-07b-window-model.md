@@ -25,7 +25,7 @@ Started from `rebuild` at `898cbf6` on 2026-12-23.
 
 ## The order of the list
 
-Inside a folder the way into the network comes first, then the system lines by name, each from development to production, then systems without a line, websites, servers, passwords, notes and the rest, each by title. Entries without a title come last in their kind. "All entries" stands by folder of the first level, and in that order inside each. A folder with folders in it is grouped by those, any other place by kind. One kind alone needs no head.
+Inside a folder the way into the network comes first, then the system lines by name, each from development to production, then systems without a line, websites, servers, passwords, notes and the rest, each by title. Entries without a title come last in their kind. "All entries" stands by folder of the first level, in the order of the sidebar, and in that order inside each. What is in no folder has no row in the sidebar and comes last, under "Not in a folder". A folder with folders in it is grouped by those, any other place by kind. One kind alone needs no head.
 
 A search has no groups and no order of its own. It lists what `rank` finds, which is what the old window lists. `read.rs` has a second implementation of the old window's `entries_for_selection`, because that one copies every entry it returns, protected values included, and this one lends them. `lists_what_the_old_window_lists` compares the two for every place and 18 searches, and `the_old_window_shows_the_same_rows_for_the_same_words` compares the finished lists. Once the old window goes, so does the first implementation.
 

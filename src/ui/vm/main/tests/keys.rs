@@ -194,17 +194,19 @@ fn arrow_keys_walk_over_the_heads_and_stop_at_both_ends() {
             window.vm.is_picked(),
         )
     };
-    assert_eq!(step(1), ("Postfach".into(), true));
     assert_eq!(step(1), ("NHQ 100".into(), true));
-    assert_eq!(step(-1), ("Postfach".into(), true));
-    assert_eq!(step(-1), ("Postfach".into(), true));
+    assert_eq!(step(1), ("NHP 100".into(), true));
+    assert_eq!(step(1), ("Nordhafen VPN".into(), true), "over a head");
+    assert_eq!(step(-1), ("NHP 100".into(), true));
+    assert_eq!(step(-1), ("NHQ 100".into(), true));
+    assert_eq!(step(-1), ("NHQ 100".into(), true));
     window.vm.pick_last();
     window.refresh();
-    assert_eq!(window.selected_title().as_deref(), Some("Wartungsfenster"));
-    window.vm.step(1);
-    assert_eq!(window.selected_title().as_deref(), Some("Wartungsfenster"));
-    window.vm.pick_first();
     assert_eq!(window.selected_title().as_deref(), Some("Postfach"));
+    window.vm.step(1);
+    assert_eq!(window.selected_title().as_deref(), Some("Postfach"));
+    window.vm.pick_first();
+    assert_eq!(window.selected_title().as_deref(), Some("NHQ 100"));
 }
 
 #[test]

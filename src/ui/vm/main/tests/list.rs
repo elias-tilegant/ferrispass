@@ -73,8 +73,6 @@ fn all_entries_stand_by_folder_and_keep_the_order_inside() {
         assert_eq!(
             window.lines(),
             [
-                "[Ohne Ordner]",
-                "Postfach",
                 "[Brenner GmbH]",
                 "NHQ 100",
                 "NHP 100",
@@ -87,6 +85,8 @@ fn all_entries_stand_by_folder_and_keep_the_order_inside() {
                 "Ticketportal",
                 "mw-db02",
                 "Wartungsfenster",
+                "[Ohne Ordner]",
+                "Postfach",
             ]
         );
         assert_eq!(window.list().head.name, "Alle Einträge");
@@ -471,9 +471,6 @@ fn a_private_vault_reads_as_well_as_a_consultants() {
         assert_eq!(
             window.lines(),
             [
-                "[Ohne Ordner]",
-                "Buchladen",
-                "Mail",
                 "[Familie]",
                 "Filme",
                 "WLAN zu Hause",
@@ -481,6 +478,9 @@ fn a_private_vault_reads_as_well_as_a_consultants() {
                 "[Finanzen]",
                 "Sparkasse",
                 "Kreditkarte",
+                "[Ohne Ordner]",
+                "Buchladen",
+                "Mail",
             ]
         );
         assert_eq!(
@@ -771,7 +771,7 @@ fn a_folder_without_a_readable_name_is_called_something() {
         }));
         assert_eq!(
             window.lines(),
-            ["[Ohne Ordner]", "Mail", "[Ordner ohne Namen]", "Bahn"]
+            ["[Ordner ohne Namen]", "Bahn", "[Ohne Ordner]", "Mail"]
         );
         let sidebar = window.vm.sidebar().expect("a sidebar");
         let row = sidebar.rows.iter().find(|row| row.takes_entries);
