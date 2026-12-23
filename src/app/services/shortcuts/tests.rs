@@ -8,6 +8,7 @@ use gpui::{Keystroke, Modifiers, TestAppContext, VisualContext as _, VisualTestC
 use proptest::prelude::*;
 
 use super::*;
+use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::services::settings::{change_in_memory, keep_in_memory};
 use crate::app::shortcuts::combo;
 use crate::autotype::hotkey::fake as os;
@@ -85,10 +86,19 @@ fn keystroke(combo: Combo, repeats: bool) -> Keystroke {
 
 /// What macOS reports for a registered shortcut, whatever is in front.
 fn press_anywhere(combo: Combo, cx: &mut VisualTestContext) {
+    press_unseen(combo);
+    look_at_the_presses(cx);
+}
+
+/// The same, before the loop has looked. It does so 30 times a second.
+fn press_unseen(combo: Combo) {
     os::send(GlobalHotKeyEvent {
         id: combo.id(),
         state: HotKeyState::Pressed,
     });
+}
+
+fn look_at_the_presses(cx: &mut VisualTestContext) {
     cx.executor().advance_clock(Duration::from_millis(40));
     cx.run_until_parked();
 }
@@ -228,6 +238,103 @@ fn our_own_shortcuts_are_only_keys_while_a_field_listens(cx: &mut TestAppContext
     assert!(!cx.update(|_, cx| panel::is_open(cx)));
     press(combo("⌃⌥⌘P"), cx);
     assert!(cx.update(|_, cx| panel::is_open(cx)));
+}
+
+/// The press is on its way when the field stops listening. It was meant for
+/// the field, however that ended.
+#[gpui::test]
+fn a_press_from_before_the_end_of_listening_is_not_carried_out(cx: &mut TestAppContext) {
+    let cx = start(cx);
+    type End = fn(&mut VisualTestContext);
+    let ends: [(&str, End); 6] = [
+        ("Escape", |cx| press_in_window(combo("Esc"), false, cx)),
+        ("new keys", |cx| press_in_window(combo("⌃⇧J"), false, cx)),
+        ("another window", |cx| cx.deactivate_window()),
+        ("the page closed", |cx| cx.update(|_, cx| page_closed(cx))),
+        ("cancelled", |cx| cx.update(|_, cx| cancel(cx))),
+        ("a lock", |cx| {
+            cx.update(|_, cx| lock_all(LockReason::Session, cx))
+        }),
+    ];
+    for (name, end) in ends {
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        listen_to(TYPING, cx);
+        press_unseen(combo("⌃⌥⌘P"));
+        end(cx);
+        assert!(!cx.update(|_, cx| is_listening(cx)), "{name}");
+        look_at_the_presses(cx);
+        assert!(!cx.update(|_, cx| panel::is_open(cx)), "{name}");
+    }
+    press_anywhere(combo("⌃⌥⌘P"), cx);
+    assert!(cx.update(|_, cx| panel::is_open(cx)), "that one counts");
+}
+
+/// Both arrive in one look: the first ends the listening, and the second was
+/// pressed before anybody could know.
+#[gpui::test]
+fn a_press_right_after_the_one_that_was_taken_is_not_carried_out(cx: &mut TestAppContext) {
+    let cx = start(cx);
+    listen_to(TYPING, cx);
+    press_unseen(combo("⌃⌥⌘V"));
+    press_anywhere(combo("⌃⌥⌘P"), cx);
+    assert_eq!(shows(TYPING, cx), Field::Set(combo("⌃⌥⌘V")));
+    assert!(!cx.update(|_, cx| panel::is_open(cx)));
+
+    // With no field that listens, both count.
+    press_unseen(combo("⌃⌥⌘V"));
+    press_anywhere(combo("⌃⌥⌘P"), cx);
+    assert!(cx.update(|_, cx| panel::is_open(cx)));
+}
+
+/// The window stays in front, and what comes next is the master password.
+/// Nothing but the lock itself tells the field, since no page is drawn here.
+#[gpui::test]
+fn a_lock_gives_the_keys_back(cx: &mut TestAppContext) {
+    let cx = start(cx);
+    let ran = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = ran.clone();
+    cx.update(|_, cx| {
+        cx.bind_keys([gpui::KeyBinding::new(
+            "k",
+            crate::app::actions::CloseWindow,
+            None,
+        )]);
+        cx.on_action(move |_: &crate::app::actions::CloseWindow, _| count.set(count.get() + 1));
+    });
+    let before = set_in_settings(cx);
+    listen_to(QUICK, cx);
+    press(combo("K"), cx);
+    assert_eq!(ran.get(), 0, "the test needs the key to go to the field");
+    cx.update(|_, cx| {
+        lock_all(LockReason::Idle, cx);
+        assert!(!is_listening(cx), "the lock left it to somebody else");
+    });
+    assert_eq!(shows(QUICK, cx), Field::Set(combo("⌃⌥⌘P")));
+    press(combo("K"), cx);
+    assert_eq!(ran.get(), 1, "the key did not reach the window");
+    press(combo("⌥⌘K"), cx);
+    assert_eq!(set_in_settings(cx), before);
+}
+
+/// Another vault that asks for its password, chosen from the app menu.
+#[gpui::test]
+fn another_vault_gives_the_keys_back_too(cx: &mut TestAppContext) {
+    keys::reset();
+    cx.update(keep_in_memory);
+    let (state, _) = panel::tests::open_app_without_a_window(cx, &[]);
+    let cx = cx.add_empty_window();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    listen_to(QUICK, cx);
+    state.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| is_listening(cx)), "nothing happened yet");
+    state.update(cx, |state, cx| {
+        state.request_password("/nonexistent/ferrispass-tests/Other.kdbx".into(), cx);
+    });
+    cx.run_until_parked();
+    assert!(!cx.update(|_, cx| is_listening(cx)));
 }
 
 /// ⌘W is bound in the app. While the field listens it closes nothing, and a
@@ -474,6 +581,9 @@ enum Step {
     Listen(bool),
     Press(usize),
     PressAnywhere(usize),
+    /// Shortcuts that come in only after the step that follows them here.
+    Late(Vec<usize>, Box<Step>),
+    Lock,
     Escape,
     Remove,
     Typing(bool),
@@ -508,7 +618,13 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         1 => (2..SOME.len()).prop_map(Step::Taken),
         1 => Just(Step::LookAway),
         1 => Just(Step::Close),
+        1 => Just(Step::Lock),
     ];
+    let late = proptest::collection::vec(0..4usize, 1..4);
+    let step = (proptest::option::weighted(0.3, late), step).prop_map(|(late, step)| match late {
+        Some(late) => Step::Late(late, Box::new(step)),
+        None => step,
+    });
     proptest::collection::vec(step, 1..40)
 }
 
@@ -517,7 +633,9 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
 ///   only for a field that says so;
 /// - a shortcut that worked once in a field is registered in every later
 ///   state until somebody changes it;
-/// - at most one field listens, and while it does no panel opens;
+/// - at most one field listens, and while it does no panel opens, and none
+///   opens afterwards for a press from before;
+/// - after a lock none listens;
 /// - neither field ever gets keys that the rules refuse.
 fn holds_under(steps: &[Step], cx: &mut TestAppContext) -> Result<(), TestCaseError> {
     let cx = start(cx);
@@ -527,7 +645,16 @@ fn holds_under(steps: &[Step], cx: &mut TestAppContext) -> Result<(), TestCaseEr
             .any(|field| matches!(shows(field, cx), Field::Listening { .. }));
         let open = cx.update(|_, cx| panel::is_open(cx));
         let before = set_in_settings(cx);
+        let step = match step {
+            Step::Late(late, step) => {
+                late.iter().for_each(|at| press_unseen(combo(SOME[*at])));
+                step
+            }
+            step => step,
+        };
         match step {
+            Step::Late(..) => unreachable!("one step comes late at a time"),
+            Step::Lock => cx.update(|_, cx| lock_all(LockReason::Idle, cx)),
             Step::Listen(quick) => listen_to(if *quick { QUICK } else { TYPING }, cx),
             Step::Press(at) => press(combo(SOME[*at]), cx),
             Step::PressAnywhere(at) => press_anywhere(combo(SOME[*at]), cx),
@@ -541,7 +668,9 @@ fn holds_under(steps: &[Step], cx: &mut TestAppContext) -> Result<(), TestCaseEr
             Step::LookAway => cx.deactivate_window(),
             Step::Close => cx.update(|_, cx| page_closed(cx)),
         }
-        cx.run_until_parked();
+        let locked = matches!(step, Step::Lock);
+        prop_assert!(!(locked && cx.update(|_, cx| is_listening(cx))));
+        look_at_the_presses(cx);
 
         if listened {
             prop_assert_eq!(

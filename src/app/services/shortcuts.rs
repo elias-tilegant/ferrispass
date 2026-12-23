@@ -6,14 +6,16 @@
 //!
 //! 1. One field listens at a time, in one window. From then on every key of
 //!    that window goes to the field, ⌘W and ⌘Q too, until Escape, a shortcut
-//!    that is taken, or another window in front.
+//!    that is taken, another window in front, or a lock. The lock ends it by
+//!    itself (`services::lock`), since the next keys are the master password.
 //! 2. The shortcut from before keeps working and stays in the settings until
 //!    a new one is registered (`hotkeys::change`). A refused one changes
 //!    nothing but what the field says, and the field goes on listening.
 //! 3. The shortcuts of FerrisPass are pressed like any other keys then. macOS
 //!    reports them past the window, so they come in through [`arrived`] and
 //!    are not carried out: whoever tries the one for typing in the wrong
-//!    field must not have a password typed.
+//!    field must not have a password typed. They come in with a delay, so the
+//!    ones still on their way when the field stops listening are dropped.
 //! 4. macOS does not say whether another app is faster. A new shortcut is
 //!    therefore [`Field::Fresh`] until it came through once, and
 //!    [`Field::Worked`] from then on. FerrisPass never claims that one is free.
@@ -132,8 +134,10 @@ impl ShortcutFields {
         }
     }
 
+    /// The one way listening ends.
     fn stop(&mut self, cx: &mut Context<Self>) {
         if self.listening.take().is_some() {
+            hotkeys::drop_waiting_presses();
             cx.notify();
         }
     }
@@ -231,9 +235,18 @@ pub fn listen(field: Shortcut, window: &mut Window, cx: &mut App) {
     });
 }
 
+/// Whether one of the two fields listens.
+pub(crate) fn is_listening(cx: &App) -> bool {
+    cx.try_global::<Shared>()
+        .is_some_and(|shared| shared.0.read(cx).listening.is_some())
+}
+
 /// Ends listening. The shortcut from before was never gone.
 pub fn cancel(cx: &mut App) {
-    ShortcutFields::handle(cx).update(cx, |fields, cx| fields.stop(cx));
+    if let Some(shared) = cx.try_global::<Shared>() {
+        let fields = shared.0.clone();
+        fields.update(cx, |fields, cx| fields.stop(cx));
+    }
 }
 
 /// The × in the field of the quick access shortcut.
@@ -373,7 +386,7 @@ fn take(combo: Option<Combo>, in_use: bool, cx: &mut App) {
                         worked: false,
                     });
                 }
-                fields.listening = None;
+                fields.stop(cx);
             }
             Err(why) => {
                 if let Some(listening) = &mut fields.listening {

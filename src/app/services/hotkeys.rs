@@ -311,6 +311,12 @@ pub fn reconcile(settings: &AppSettings, cx: &mut App) {
     }
 }
 
+/// Drops the presses the loop has not looked at yet. Called when a shortcut
+/// field stops listening: they were meant for the field.
+pub(super) fn drop_waiting_presses() {
+    drop(take_events());
+}
+
 /// The ids of the shortcuts registered now.
 pub fn registered(cx: &App) -> Registered {
     cx.try_global::<HotkeyLoop>()
@@ -342,9 +348,16 @@ pub fn quick_access(cx: &mut App) -> Option<Combo> {
 /// closes the panel and counts as activity, the Auto-Type shortcut goes to
 /// the main window, the way it did when the loop ran on the window, unless
 /// the panel is open.
+///
+/// If one of the presses ends the recording of a shortcut in the settings, the
+/// ones after it are dropped. They were pressed before anybody could see that.
 fn handle(events: Vec<GlobalHotKeyEvent>, cx: &mut App) {
     let ids = registered(cx);
+    let recording = shortcuts::is_listening(cx);
     for shortcut in drain_pressed(events.into_iter(), &ids) {
+        if recording && !shortcuts::is_listening(cx) {
+            return;
+        }
         if shortcuts::arrived(shortcut, cx) {
             continue;
         }

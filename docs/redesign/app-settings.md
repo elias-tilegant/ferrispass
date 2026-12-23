@@ -22,11 +22,12 @@ Both global shortcuts can be any keys now. The one that opens quick access can b
 
 - Two of ⌘, ⌥ and ⌃ and one more key are fine. So is ⇧ with ⌘ or ⌃, unless most apps use it. F1 to F19 need one of the three.
 - What a key types comes from the layout in use. On a German keyboard ⌥L is refused because it types an @, and the sentence says so.
-- The shortcuts of macOS and those of FerrisPass's own windows are refused too.
+- The shortcuts of macOS and those of FerrisPass's own windows are refused too. What macOS uses together with 🌐 does not count, since no shortcut here can have that key.
 - The advice in a refusal is checked: whatever it says to add leads to a shortcut that is taken.
 - A new shortcut is registered at once. If macOS refuses it, the one from before works on and the settings still name it.
 - macOS does not say whether another app is faster. So a new shortcut asks to be tried, and "worked" stands there only after it came through. Nothing says that a shortcut is free.
-- While a field listens, the two shortcuts of FerrisPass are keys like any other and are not carried out.
+- While a field listens, the two shortcuts of FerrisPass are keys like any other and are not carried out. That goes for a press that is still on its way when the field stops.
+- A lock ends the recording, and so does another vault. The lock does that itself and not the page, because the same window asks for the master password next and the field would swallow it.
 
 A settings file from before means what it meant: without the new field the shortcut is ⌃⌥⌘P, and a shortcut that would be refused today keeps working.
 
