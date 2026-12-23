@@ -8,7 +8,9 @@
 //! The first and the last step cannot be checked, so they never get a check
 //! mark. The password of the vault gets one when the file says that it was
 //! changed after that day, and the passwords of the entries when every single
-//! one is new. An entry the vault knows too little about is not new.
+//! one is new. An entry the vault knows too little about is not new. In a
+//! vault that keeps no earlier versions that is every one that changed, and
+//! the third step says so, since it can never get its check mark there.
 
 use std::cmp::Reverse;
 
@@ -228,7 +230,7 @@ fn page<Tz: TimeZone>(
                 changed.map(|at| in_words(local_day(at))),
                 abilities.change_team_password,
             ),
-            entries_step(&counts, since.as_deref()),
+            entries_step(&counts, since.as_deref(), passwords.keeps_versions),
             step(
                 4,
                 tr!("after_leave.step.versions.title"),
@@ -255,6 +257,9 @@ impl Counts {
     }
 
     fn in_words(&self) -> SharedString {
+        if self.all() == 0 {
+            return tr!("after_leave.count.none");
+        }
         if self.all_new() {
             return tr!("after_leave.count.all_new");
         }
@@ -300,22 +305,30 @@ fn team_password(changed: Option<String>, can_change: bool) -> Step {
 }
 
 /// `since` is the last day in words, `None` while none is chosen.
-fn entries_step(counts: &Counts, since: Option<&str>) -> Step {
+fn entries_step(counts: &Counts, since: Option<&str>, keeps_versions: bool) -> Step {
     let (new, all) = (counts.new, counts.all());
+    // How many are new says something only where there are some and the vault
+    // can show it.
+    let is_counted = since.is_some() && all > 0 && keeps_versions;
     let why = match since {
         None => tr!("after_leave.step.entries.choose_first"),
+        Some(_) if all == 0 => tr!("after_leave.step.entries.none"),
+        Some(_) if !keeps_versions => {
+            let group = tr!("after_leave.group.unknown");
+            tr!("after_leave.step.entries.no_versions", group = group)
+        }
         Some(since) if counts.all_new() => {
             tp!("after_leave.step.entries.done", all, day = since)
         }
         Some(_) => tp!("after_leave.step.entries.progress", new, all = all),
     };
-    let progress = (since.is_some() && !counts.all_new()).then(|| Progress {
+    let progress = (is_counted && !counts.all_new()).then(|| Progress {
         new,
         all,
         spoken: tr!("after_leave.step.entries.bar", new = new, all = all),
     });
     Step {
-        done: since.is_some() && counts.all_new(),
+        done: is_counted && counts.all_new(),
         progress,
         ..step(3, tr!("after_leave.step.entries.title"), why)
     }

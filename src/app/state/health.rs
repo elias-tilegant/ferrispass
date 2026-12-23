@@ -236,6 +236,8 @@ pub struct VaultPasswords<'a> {
     pub path: &'a Path,
     /// When the password of the vault itself was last changed.
     pub master_key_changed_at: Option<DateTime<Utc>>,
+    /// Without earlier versions the file cannot show that a password is new.
+    pub keeps_versions: bool,
     /// The last day of somebody who leaves, as it is kept on this Mac.
     pub last_day: Option<NaiveDate>,
     entries: Vec<EntryPast<'a>>,
@@ -261,7 +263,7 @@ impl VaultPasswords<'_> {
             })
             .collect();
         let judged = match last_day {
-            Some(day) => leaving::judge(&pasts, leaving::end_of(day, zone)),
+            Some(day) => leaving::judge(&pasts, leaving::end_of(day, zone), self.keeps_versions),
             None => vec![None; pasts.len()],
         };
         self.entries
@@ -682,6 +684,7 @@ impl AppState {
             id: vault,
             path,
             master_key_changed_at: document.master_key_changed_at(),
+            keeps_versions: document.keeps_versions(),
             last_day: self.notes_about(path).unwrap_or_default().last_day,
             entries: document.entry_pasts(),
         })

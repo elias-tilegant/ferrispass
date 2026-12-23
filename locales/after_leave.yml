@@ -42,6 +42,10 @@ after_leave:
     all_new:
       en: All new
       de: Alle neu
+    # No entry has a password of its own.
+    none:
+      en: No passwords to change
+      de: Keine Passwörter zu wechseln
     no_day:
       en: No day chosen yet
       de: Noch kein Tag gewählt
@@ -96,6 +100,14 @@ after_leave:
         other:
           en: "%{count} of %{all} are new since then. The list shows what is left."
           de: "%{count} von %{all} sind seitdem neu. Links steht, was noch fehlt."
+      none:
+        en: No entry in this vault has a password of its own.
+        de: Kein Eintrag in diesem Tresor hat ein eigenes Passwort.
+      # In a vault that keeps no earlier versions. "group" is the heading that
+      # the entries with a change stand under.
+      no_versions:
+        en: "FerrisPass can’t tell which are new, because this vault keeps no earlier versions. What was changed since then is under “%{group}”."
+        de: "Welche neu sind, kann FerrisPass nicht sehen, denn dieser Tresor behält keine früheren Versionen. Was seitdem geändert wurde, steht unter „%{group}“."
       # What VoiceOver reads for the bar.
       bar:
         en: "%{new} of %{all}"

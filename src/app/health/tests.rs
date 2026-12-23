@@ -374,7 +374,7 @@ const LATER: &str = "2026-12-05T08:00:00Z";
 const LAST: &str = "2026-12-10T08:00:00Z";
 
 fn standings(pasts: &[Past<'_>]) -> Vec<Standing> {
-    judge(pasts, at(DAY)).into_iter().flatten().collect()
+    judge(pasts, at(DAY), true).into_iter().flatten().collect()
 }
 
 #[test]
@@ -473,6 +473,14 @@ fn how_an_entry_stands_after_somebody_left() {
         let mut turned = past(created, &states);
         turned.earlier.reverse();
         assert_eq!(standings(&[turned]), [stands], "{says}, turned around");
+        // Without versions the file cannot show that a password is new, only
+        // that one is old.
+        let judged = judge(&[past(created, &states)], at(DAY), false);
+        let expected = match stands {
+            Standing::Old => Standing::Old,
+            Standing::Unknown | Standing::New(_) => Standing::Unknown,
+        };
+        assert_eq!(judged, [Some(expected)], "{says}, without versions");
     }
 }
 
@@ -483,7 +491,7 @@ fn a_known_password_does_not_get_new_in_another_entry() {
     deleted.counts = false;
     let copied = past(LATER, &[(LATER, "a")]);
     let taken = past(JUNE, &[(JUNE, "x"), (LATER, "a")]);
-    let judged = judge(&[deleted, copied, taken], at(DAY));
+    let judged = judge(&[deleted, copied, taken], at(DAY), true);
     assert_eq!(judged, [None, Some(Standing::Old), Some(Standing::Old)]);
 }
 

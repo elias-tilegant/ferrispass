@@ -6,7 +6,9 @@
 //! - [`Standing::Old`] when its password of today is one of them,
 //! - [`Standing::New`] when it is not, and the vault shows that it came
 //!   later: the entry had another password before, or there was no entry,
-//! - [`Standing::Unknown`] when the vault does not reach back that far.
+//! - [`Standing::Unknown`] when the vault does not reach back that far. In a
+//!   vault that keeps no earlier versions nothing is new: whatever versions it
+//!   still has from before, a password can have been replaced without one.
 //!
 //! The times of the versions decide and not their order in the file, which
 //! differs from program to program. A version without a time says that a
@@ -68,8 +70,13 @@ struct Seen {
 }
 
 /// Says for every entry that counts how it stands. `None` for the others, so
-/// that the answers are in the places of `pasts`.
-pub fn judge(pasts: &[Past<'_>], left_at: DateTime<Utc>) -> Vec<Option<Standing>> {
+/// that the answers are in the places of `pasts`. `keeps_versions` is whether
+/// the vault does.
+pub fn judge(
+    pasts: &[Past<'_>],
+    left_at: DateTime<Utc>,
+    keeps_versions: bool,
+) -> Vec<Option<Standing>> {
     // References into the vault, for as long as this call.
     let mut seen: HashMap<&str, Seen> = HashMap::new();
     for state in pasts.iter().flat_map(Past::states) {
@@ -83,7 +90,10 @@ pub fn judge(pasts: &[Past<'_>], left_at: DateTime<Utc>) -> Vec<Option<Standing>
         .iter()
         .map(|past| {
             let seen = seen.get(past.now.password).copied().unwrap_or_default();
-            past.counts.then(|| stand(past, seen, left_at))
+            past.counts.then(|| match stand(past, seen, left_at) {
+                Standing::New(_) if !keeps_versions => Standing::Unknown,
+                standing => standing,
+            })
         })
         .collect()
 }

@@ -243,9 +243,42 @@ fn a_vault_without_passwords_gets_no_check_mark() {
     put(&mut database, "Paper", &[]);
     let (state, id) = opened_with("no-passwords", database, day());
     let vm = show(&state, id);
-    assert_eq!(vm.entries, 0);
+    assert_eq!(list(&vm), ["Team Harbor 0 / No passwords to change"]);
     assert!(!vm.steps[2].done);
-    assert!(vm.groups.is_empty());
+    assert_eq!(vm.steps[2].progress, None, "no bar of none");
+    assert_eq!(
+        &*vm.steps[2].why,
+        "No entry in this vault has a password of its own."
+    );
+}
+
+/// There the third step can never get its check mark, and it says why.
+#[test]
+fn a_vault_without_versions_says_that_it_cannot_tell() {
+    let mut database = some_entries();
+    database.meta.history_max_items = Some(0);
+    let (state, id) = opened_with("no-versions", database, day());
+    let vm = show(&state, id);
+    assert_eq!(
+        list(&vm),
+        [
+            "Team Harbor 6 / 3 old, 3 unknown",
+            "[Still the old password]",
+            "NHP 100 / me",
+            "Mail / me",
+            "Printer / me",
+            "[Not known whether new]",
+            "Door / me",
+            "Shop / me",
+            "Wiki / me",
+        ]
+    );
+    assert_eq!(
+        steps(&vm)[2],
+        "3 Change the passwords of the entries. FerrisPass can\u{2019}t tell which are new, \
+         because this vault keeps no earlier versions. What was changed since then is under \
+         \u{201c}Not known whether new\u{201d}."
+    );
 }
 
 #[test]
