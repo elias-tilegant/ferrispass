@@ -21,7 +21,7 @@ fn system(title: &'static str, sid_host: &'static str) -> Fixture {
 }
 
 /// Two production systems, the first of them first in an empty search too.
-fn two_systems() -> Vec<Fixture> {
+pub(super) fn two_systems() -> Vec<Fixture> {
     vec![
         system("NHP 100", "nhp.example").starred(),
         system("NKP 100", "nkp.example").starred(),
@@ -181,6 +181,34 @@ fn a_click_on_a_card_asks_and_a_second_one_answers(cx: &mut TestAppContext) {
     click(cx, panel, "fp-preview-password");
     assert_eq!(app.copied(), (1, Some("sp-prd".to_string())));
     assert_eq!(question(cx), None);
+}
+
+/// Return on a card asks about the card. Once the keyboard is back in the
+/// search Return means the entry's main action, so the question goes, whether
+/// the mouse went to an empty place or to the search itself.
+#[gpui::test]
+fn a_question_about_a_card_goes_when_the_keyboard_leaves_it(cx: &mut TestAppContext) {
+    let app = open_app(cx, &two_systems());
+    let panel = app.open_panel(cx);
+    let main = Some(CommandId::ENTRY_SAP_LOGIN);
+    for place in ["fp-preview-title", "fp-search-line-text"] {
+        look(cx, panel);
+        // The user name comes first, then the password.
+        keys_at_once(cx, panel, "tab tab enter");
+        let asks = Some(tr!("quick.question.copy", keys = "\u{23ce}"));
+        assert_eq!(question(cx), asks, "{place}: Return on the card");
+        click(cx, panel, place);
+        assert_eq!(question(cx), None, "{place}: Return is no answer here");
+        assert_eq!(main_action(cx), main);
+        assert!(
+            bar(cx).action.is_some(),
+            "{place}: the bar says what it does"
+        );
+        keys(cx, panel, "enter");
+        assert_eq!(question(cx), sign_in_question(), "{place}: and it does");
+        keys(cx, panel, "escape");
+    }
+    assert_eq!(app.copied().0, 0);
 }
 
 /// The answer makes the sign-in with the entry as it is, and the bar names

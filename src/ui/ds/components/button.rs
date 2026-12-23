@@ -19,9 +19,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, Hsla, InteractiveElement as _, IntoElement, Keystroke,
-    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled,
-    Window, accesskit, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, ClickEvent, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    Keystroke, ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled, Window, accesskit, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::Icon;
 use gpui_component::spinner::Spinner;
@@ -625,6 +625,13 @@ pub(super) fn voiceover_press(
     move |_, window, cx| handler(&ClickEvent::default(), window, cx)
 }
 
+/// Whether `event` is VoiceOver's press, for which no key and no mouse button
+/// went down. GPUI gives a click from the keyboard the bounds of what it
+/// pressed, and [`voiceover_press`] gives it none.
+pub fn is_voiceover_press(event: &ClickEvent) -> bool {
+    matches!(event, ClickEvent::Keyboard(click) if click.bounds == Bounds::default())
+}
+
 /// Whether the spinner of a button that has been loading since `since` is
 /// due at `now`.
 fn shows_spinner(since: Instant, now: Instant) -> bool {
@@ -1070,7 +1077,7 @@ mod tests {
             let pressed = Rc::new(Cell::new(0));
             let counted = pressed.clone();
             let handler: ClickHandler = Rc::new(move |event, _, _| {
-                assert!(matches!(event, ClickEvent::Keyboard(_)));
+                assert!(is_voiceover_press(event));
                 counted.set(counted.get() + 1);
             });
             voiceover_press(handler)(None, window, cx);

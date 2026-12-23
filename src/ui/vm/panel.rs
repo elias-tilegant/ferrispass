@@ -685,6 +685,7 @@ pub enum PressedBy {
     Return,
     /// The command's own keys.
     Keys,
+    /// The mouse, or VoiceOver, wherever the keyboard is.
     Click,
 }
 
@@ -1212,6 +1213,18 @@ impl PanelVm {
     /// Says whether there was one.
     pub fn answer_no(&mut self) -> bool {
         self.question.take().is_some()
+    }
+
+    /// The search has the keyboard again. Return means what the bar says there
+    /// and no longer the card it was on, so a question about that card goes.
+    /// Says whether there was one.
+    pub fn keyboard_left_the_card(&mut self) -> bool {
+        self.question
+            .take_if(|question| {
+                let asked = question.about();
+                asked.by == PressedBy::Return && asked.command != CommandId::ENTRY_PRIMARY
+            })
+            .is_some()
     }
 
     /// The selected entry's one-time code is about to end: the next one is
