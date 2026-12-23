@@ -88,7 +88,7 @@ What stays is under Limits.
 
 ### A save that fails after the lock
 
-With a main window nothing has changed: its screen says that the vault is locked and the save failed, and offers to try again or to give the changes up. Without a window nobody would see that. The service then leaves a notice, which the next window shows once: "FerrisPass is locked, but the last changes to Work.kdbx could not be saved." If a later save works or the changes are given up first, the notice goes.
+With a main window nothing has changed: its screen says that the vault is locked and the save failed, and offers to try again or to give the changes up. Without a window nobody would see that. The service then leaves a notice, which the next window shows once: "FerrisPass is locked, but the last changes to Work.kdbx could not be saved." If a later save works or the changes are given up first, the notice goes. FerrisPass tries such a save again by itself; see [safe-saves.md](safe-saves.md).
 
 ## The main window's view
 

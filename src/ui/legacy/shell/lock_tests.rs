@@ -3,10 +3,10 @@
 //! and clears its own fields.
 use super::characterization_tests::take_error_notice;
 use super::*;
-use crate::app::VaultStatus;
 use crate::app::services::lock::{IDLE_CHECK_SECS, fake_session_lock::FakeSessionLock};
 use crate::app::services::settings::change_in_memory;
 use crate::app::services::{activity, menubar};
+use crate::app::{SaveStatus, VaultStatus};
 use crate::clipboard::fake::FakePasteboard;
 use crate::domain::{VaultGroup, VaultSnapshot};
 use crate::keepass::VaultDocument;
@@ -498,6 +498,69 @@ fn a_wake_up_tries_a_failed_save_again(cx: &mut TestAppContext) {
     app.session.wake();
     cx.run_until_parked();
     assert_eq!(locks.take(), [LockReason::Session]);
+}
+
+/// FerrisPass tries again by itself while somebody reaches for a button. No
+/// button may move then or give its place to another one. For a file that
+/// another program changed "Save again" can't help, so it isn't there.
+#[gpui::test]
+fn the_buttons_behind_the_lock_stay_in_place_while_a_try_runs(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    app.unlock(cx);
+    lock_over_a_save_that_fails(&app, cx);
+    let buttons = |cx: &mut TestAppContext| {
+        let mut window = gpui::VisualTestContext::from_window(main, cx);
+        ["locked-retry-save", "locked-discard-arm"].map(|id| window.debug_bounds(id))
+    };
+    let before = buttons(cx);
+    assert!(before.iter().all(Option::is_some), "{before:?}");
+    app.state.update(cx, |state, cx| {
+        state.retry_unpersisted_vault_saves(cx);
+        assert_eq!(state.save_status(), &SaveStatus::Saving, "a try is running");
+    });
+    assert_eq!(buttons(cx), before);
+    cx.run_until_parked();
+    assert_eq!(buttons(cx), before);
+
+    // The same with a reason that takes another number of lines.
+    app.state.update(cx, |state, cx| {
+        state.pretend_the_reason_is(crate::keepass::SaveTrouble::NotAllowed, cx);
+    });
+    assert_eq!(buttons(cx), before);
+    app.state.update(cx, |state, cx| {
+        state.pretend_the_reason_is(crate::keepass::SaveTrouble::ChangedElsewhere, cx);
+    });
+    let [again, discard] = buttons(cx);
+    assert_eq!(again, None, "a button that can't help");
+    assert!(discard.is_some(), "and no way out");
+}
+
+/// The person is about to confirm the discard, and just then a try gets past
+/// the point where it can be stopped. The button is dimmed until that is over.
+#[gpui::test]
+fn a_discard_cannot_be_confirmed_while_a_try_publishes(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    app.unlock(cx);
+    lock_over_a_save_that_fails(&app, cx);
+    app.state
+        .update(cx, |state, cx| state.arm_discard_deferred(true, cx));
+    let confirm = |cx: &mut TestAppContext| {
+        let mut window = gpui::VisualTestContext::from_window(main, cx);
+        let button = window.debug_bounds("locked-discard-confirm");
+        button.expect("the button stays there")
+    };
+    let before = confirm(cx);
+    app.state
+        .update(cx, |state, cx| state.pretend_a_try_publishes(cx));
+    assert_eq!(confirm(cx), before);
+    let mut window = gpui::VisualTestContext::from_window(main, cx);
+    window.simulate_click(before.center(), gpui::Modifiers::none());
+    app.state.read_with(cx, |state, _| {
+        assert!(state.discard_deferred_armed(), "the click went through");
+        assert!(state.failed_save_behind_the_lock().is_some());
+    });
 }
 
 #[gpui::test]

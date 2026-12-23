@@ -1,0 +1,88 @@
+_version: 2
+# A save that did not reach the vault's file: what stands in its way, and what
+# happens next. The windows put the sentences together, each one complete.
+save:
+  # Before the reason below.
+  not_saved:
+    en: Not saved. %{why}
+    de: Nicht gesichert. %{why}
+  why:
+    no_room:
+      en: The disk is full.
+      de: Auf dem Laufwerk ist kein Platz mehr.
+    in_use:
+      en: Another program is using the file right now.
+      de: Ein anderes Programm benutzt die Datei gerade.
+    not_written:
+      en: The file could not be written.
+      de: Die Datei ließ sich nicht schreiben.
+    not_allowed:
+      en: FerrisPass may not write there.
+      de: FerrisPass darf dort nicht schreiben.
+    missing:
+      en: The file or its folder is gone.
+      de: Die Datei oder ihr Ordner ist nicht mehr da.
+    changed_elsewhere:
+      en: Another program has changed the file.
+      de: Ein anderes Programm hat die Datei geändert.
+    too_large:
+      en: The vault has grown larger than %{limit}.
+      de: Der Tresor ist größer als %{limit} geworden.
+    second_name:
+      en: The file has a second name (a hard link).
+      de: Die Datei hat einen zweiten Namen (einen Hardlink).
+    old_format:
+      en: The file has an older KeePass format that FerrisPass can only read.
+      de: Die Datei hat ein älteres KeePass-Format, das FerrisPass nur lesen kann.
+  # Instead of "Not saved" when only macOS's word is missing that the file is
+  # safely on the disk.
+  unconfirmed:
+    en: The file is written, but macOS has not confirmed it yet.
+    de: Die Datei ist geschrieben, aber macOS hat das noch nicht bestätigt.
+  still_here:
+    en: Your changes are still in FerrisPass, but not in the file.
+    de: Deine Änderungen sind noch in FerrisPass, aber nicht in der Datei.
+  # What happens next, or what to do where trying again cannot help alone.
+  # With changed_elsewhere, too_large and old_format the same save never works,
+  # and there is no "Save again" next to them.
+  next:
+    keeps_trying:
+      en: FerrisPass keeps trying while it is running.
+      de: FerrisPass versucht es weiter, solange es offen ist.
+    no_room:
+      en: Make some room, and FerrisPass saves by itself.
+      de: Schaff etwas Platz, dann sichert FerrisPass von selbst.
+    not_allowed:
+      en: Check the permissions of the file and its folder in Finder, then save again.
+      de: Prüf die Rechte der Datei und ihres Ordners im Finder, dann sichere erneut.
+    missing:
+      en: Put the file back or connect its disk, then save again.
+      de: Leg die Datei zurück oder schließ ihr Laufwerk an, dann sichere erneut.
+    changed_elsewhere:
+      en: FerrisPass doesn't overwrite it. Note what you changed, lock the vault, discard the changes there and unlock it again.
+      de: FerrisPass überschreibt sie nicht. Notier dir deine Änderungen, sperr den Tresor, verwirf sie dort und entsperre ihn neu.
+    too_large:
+      en: Delete entries with large attachments for good.
+      de: Lösche Einträge mit großen Anhängen endgültig.
+    second_name:
+      en: Delete the other name in Finder, then save again.
+      de: Lösche den anderen Namen im Finder, dann sichere erneut.
+    old_format:
+      en: "Your change can't get into this file: note it, lock the vault and discard it there. KeePassXC can convert the file, and after that you can repeat the change."
+      de: "In diese Datei kommt deine Änderung nicht: Notier sie dir, sperr den Tresor und verwirf sie dort. KeePassXC kann die Datei umwandeln, danach kannst du die Änderung wiederholen."
+    # Behind the lock, where the three above cannot be followed.
+    only_discard:
+      en: "While the vault is locked there is only one way: discard the changes, then unlock it again."
+      de: "Solange der Tresor gesperrt ist, gibt es nur einen Weg: die Änderungen verwerfen und ihn neu entsperren."
+  again:
+    en: Save again
+    de: Erneut sichern
+  # The first attempt to quit while changes are not saved. The second one goes
+  # through.
+  quit_loses:
+    en: The last changes to %{vault} are not in its file yet. If you quit again now, they are lost.
+    de: Die letzten Änderungen an %{vault} stehen noch nicht in der Datei. Beendest du noch einmal, gehen sie verloren.
+  # The same for more than one, with their file names one after the other.
+  quit_loses_several:
+    en: "These vaults have changes that are not in their files yet: %{vaults}. If you quit again now, the changes are lost."
+    de: "Diese Tresore haben Änderungen, die noch nicht in ihren Dateien stehen: %{vaults}. Beendest du noch einmal, gehen die Änderungen verloren."

@@ -250,14 +250,12 @@ fn an_error_names_the_field(cx: &mut TestAppContext) {
     );
     let key = app.pick(cx, "NHQ 100");
     // The page is drawn, and a sync has emptied the fields meanwhile.
-    app.state.update(cx, |state, cx| {
-        let draft = crate::keepass::EntryDraft {
+    app.edit(cx, &key, |draft| {
+        *draft = crate::keepass::EntryDraft {
             title: "NHQ 100".into(),
             ..Default::default()
         };
-        state.update_entry(key.as_str(), draft, cx).expect("saved");
     });
-    cx.run_until_parked();
     for (field, says) in [
         (
             FieldId::Custom("SAP_USER".into()),

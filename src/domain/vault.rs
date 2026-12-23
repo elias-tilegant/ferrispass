@@ -149,7 +149,9 @@ pub struct TagRow {
     pub entry_count: usize,
 }
 
-#[derive(Clone, Default, PartialEq, Eq)]
+/// An extra field of an entry. It can hold a password, so it wipes itself, in
+/// every list and every draft it is part of.
+#[derive(Clone, Default, PartialEq, Eq, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
 pub struct CustomField {
     pub key: String,
     pub value: String,
@@ -175,8 +177,8 @@ pub struct Favicon {
     /// renderer prefers this over the synthesized letter when present.
     pub image: Option<FaviconImage>,
     /// Whether the entry has a custom icon at all. It can have one without
-    /// an `image`: `crate::custom_icon` takes PNG only, within limits. The
-    /// icon download leaves such an entry alone, since the icon is the
+    /// an `image`: `crate::custom_icon` takes PNG and ICO only, within limits.
+    /// The icon download leaves such an entry alone, since the icon is the
     /// user's choice and other KeePass clients may well show it.
     pub has_custom_icon: bool,
 }

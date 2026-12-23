@@ -241,10 +241,12 @@ impl AppState {
                             && let Some(document) =
                                 state.document_mut_for_session(&vault_path, session_id)
                         {
-                            // Errors here mean the entry vanished
-                            // mid-run (e.g. user deleted it) - fine to
-                            // silently skip.
-                            if document.set_entry_custom_icon(&entry_id, bytes).is_ok() {
+                            // The entry can have changed since the run began:
+                            // gone, with an icon of its own by now, or with
+                            // another address. Then this icon is not for it,
+                            // and it is skipped without a word.
+                            let set = document.set_fetched_icon(&entry_id, &url, bytes);
+                            if set.unwrap_or(false) {
                                 succeeded += 1;
                                 // Mark it dirty now rather than at the end of
                                 // the run: an auto-lock partway through used to

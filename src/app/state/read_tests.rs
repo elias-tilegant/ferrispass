@@ -16,14 +16,6 @@ const LOCKED_VAULT: &str = "/nonexistent/ferrispass-read-tests/locked.kdbx";
 /// a change without the save that follows one, and the traces of things they
 /// do not run.
 impl AppState {
-    /// The open vault's document, to change it as an edit or a sync does.
-    pub(crate) fn document_for_test(&mut self) -> &mut VaultDocument {
-        let VaultStatus::Open { document, .. } = &mut self.vault else {
-            panic!("no vault is open");
-        };
-        document
-    }
-
     pub(crate) fn set_status_for_test(&mut self, save: SaveStatus, sync: SyncStatus) {
         self.save_status = save;
         self.sync_status = sync;
@@ -357,14 +349,11 @@ fn an_earlier_password_is_read_only_from_the_list_it_was_pointed_at_in() {
     };
     let mut state = open(document(database));
     let change = |state: &mut AppState, password: &str| {
-        let draft = EntryDraft {
-            title: "Mail".into(),
-            password: Zeroizing::new(password.into()),
-            ..EntryDraft::default()
-        };
         state
             .document_for_test()
-            .update_entry(&id, &draft)
+            .change_entry(&id, |draft| {
+                draft.password = Zeroizing::new(password.into())
+            })
             .expect("changed");
     };
     change(&mut state, "second-pw");

@@ -3,7 +3,6 @@
 use std::rc::Rc;
 
 use super::*;
-use crate::keepass::EntryDraft;
 use crate::ui::ds::motion::TIMER_OTP_HZ;
 
 /// How often each part of the window was drawn. `rows` counts rows, the
@@ -401,7 +400,6 @@ fn the_rows_stay_when_the_head_gets_another_line(cx: &mut TestAppContext) {
 /// and no longer the second. The code stays on the screen.
 #[gpui::test]
 fn the_code_stays_when_a_line_comes_before_it(cx: &mut TestAppContext) {
-    const SEED: &str = "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&issuer=x";
     let app = open(
         cx,
         vault(|root| {
@@ -410,16 +408,7 @@ fn the_code_stays_when_a_line_comes_before_it(cx: &mut TestAppContext) {
     );
     let key = app.pick(cx, "Portal");
     assert!(app.at(cx, "fp-field-ring").is_some(), "the code shows");
-    let draft = EntryDraft {
-        title: "Portal".into(),
-        username: "nora".into(),
-        password: "pw".to_string().into(),
-        otp: SEED.to_string().into(),
-        ..EntryDraft::default()
-    };
-    app.state.update(cx, |state, cx| {
-        state.update_entry(key.as_str(), draft, cx).expect("saved");
-    });
+    app.edit(cx, &key, |draft| draft.username = "nora".into());
     app.wait(cx, Duration::from_secs(1));
     assert!(app.at(cx, "fp-field-ring").is_some(), "and still shows");
 }
@@ -503,16 +492,7 @@ fn the_row_of_a_renamed_entry_stays_in_view(cx: &mut TestAppContext) {
     );
     let key = app.pick(cx, "Entry 03");
     let rename = |cx: &mut TestAppContext, title: &str| {
-        let draft = EntryDraft {
-            title: title.into(),
-            username: "nora".into(),
-            password: "pw".to_string().into(),
-            ..EntryDraft::default()
-        };
-        app.state.update(cx, |state, cx| {
-            state.update_entry(key.as_str(), draft, cx).expect("saved");
-        });
-        cx.run_until_parked();
+        app.edit(cx, &key, |draft| draft.title = title.into());
     };
     let at = |cx: &mut TestAppContext| {
         let view = app.view.clone();

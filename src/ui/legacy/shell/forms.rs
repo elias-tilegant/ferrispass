@@ -254,16 +254,14 @@ impl AppShell {
     /// and why a missing title arrived as a toast rather than as a message
     /// next to the field it is about.
     pub(crate) fn submit_entry_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let editing_id = match self.state.read(cx).overlay() {
-            Overlay::EditEntry { entry_id } => Some(entry_id.clone()),
-            _ => None,
-        };
-        let draft = self.collect_entry_draft(cx);
-        if draft.title.trim().is_empty() {
-            self.entry_form_error = Some("A title is required.".into());
-            cx.notify();
+        if matches!(self.state.read(cx).overlay(), Overlay::EditEntry { .. }) {
+            self.submit_entry_edit(window, cx);
             return;
         }
+        if self.title_is_missing(cx) {
+            return;
+        }
+        let draft = self.collect_entry_draft(cx);
         let target_group_id = self.new_entry_target_group_id.clone().or_else(|| {
             self.state
                 .read(cx)
@@ -274,70 +272,43 @@ impl AppShell {
                 })
         });
 
-        let state = self.state.clone();
-        // A pick in Edit mode that differs from the entry's group moves the
-        // entry, in one mutation with the field changes if there are any. A
-        // pure move hands over no draft: saving one would rewrite fields the
-        // user never touched (`apply_draft_to_entry` sets the protection of
-        // the standard fields and adds the ones an entry lacks). For the same
-        // reason an edit that changed nothing writes nothing.
-        let pending_move = self.pending_group_move(cx);
-        // Without a baseline the editor cannot tell what changed, so it
-        // saves the draft rather than risk dropping an edit.
-        let fields_changed = self.entry_form_baseline.is_none() || self.entry_fields_changed(cx);
-        let result = match (editing_id.as_ref(), pending_move.as_ref()) {
-            (Some(entry_id), Some(target)) => state.update(cx, |state, cx| {
-                state.update_and_move_entry(entry_id, fields_changed.then_some(draft), target, cx)
-            }),
-            (Some(_), None) if !fields_changed => Ok(()),
-            (Some(entry_id), None) => {
-                state.update(cx, |state, cx| state.update_entry(entry_id, draft, cx))
-            }
-            (None, _) => {
-                let Some(group_id) = target_group_id else {
-                    self.entry_form_error = Some("Pick a group to save this entry in.".into());
-                    cx.notify();
-                    return;
-                };
-                state
-                    .update(cx, |state, cx| state.create_entry(&group_id, draft, cx))
-                    .map(|_id| ())
-            }
+        let Some(group_id) = target_group_id else {
+            self.entry_form_error = Some("Pick a group to save this entry in.".into());
+            cx.notify();
+            return;
         };
+        let result = self
+            .state
+            .clone()
+            .update(cx, |state, cx| state.create_entry(&group_id, draft, cx));
         match result {
-            Ok(()) => {
-                // The entry leaves the list it was in, so say where it went.
-                let moved_to = pending_move.as_ref().and_then(|group_id| {
-                    self.state.read(cx).vault_browser().and_then(|browser| {
-                        browser
-                            .snapshot
-                            .find_group(group_id)
-                            .map(|group| group.name.clone())
-                    })
-                });
-                let message: Option<SharedString> = match (editing_id.is_some(), moved_to) {
-                    (true, Some(group)) if fields_changed => {
-                        Some(format!("Changes saved, entry moved to {group}.").into())
-                    }
-                    (true, Some(group)) => Some(format!("Moved to {group}.").into()),
-                    (true, None) if fields_changed => Some("Changes saved.".into()),
-                    // Nothing was written, so there is nothing to report.
-                    (true, None) => None,
-                    (false, _) => Some("Entry saved.".into()),
-                };
+            Ok(_id) => {
                 self.clear_entry_form(window, cx);
                 self.state.clone().update(cx, |state, cx| {
                     let _ = state.close_overlay(cx);
                 });
-                if let Some(message) = message {
-                    window.push_notification(message, cx);
-                }
+                window.push_notification("Entry saved.", cx);
             }
             Err(error) => {
-                self.entry_form_error = Some(errors::mutation_message(&error));
+                self.entry_form_error = Some(self.draft_refused(&error, cx));
                 cx.notify();
             }
         }
+    }
+
+    /// Says so next to the form if it is.
+    pub(super) fn title_is_missing(&mut self, cx: &mut Context<Self>) -> bool {
+        let missing = self
+            .new_entry_title_input
+            .read(cx)
+            .value()
+            .trim()
+            .is_empty();
+        if missing {
+            self.entry_form_error = Some("A title is required.".into());
+            cx.notify();
+        }
+        missing
     }
 
     pub fn entry_form_error(&self) -> Option<&str> {
@@ -409,27 +380,10 @@ impl AppShell {
             .is_some_and(|baseline| baseline != self.entry_form_fingerprint(cx))
     }
 
-    /// The group the edited entry moves to on save: a pick in Edit mode that
-    /// differs from the group the entry is in. A pick in Add mode only says
-    /// where a new entry lands, and picking the entry's own group changes
-    /// nothing, so neither counts.
-    fn pending_group_move(&self, cx: &gpui::App) -> Option<String> {
-        let target = self.new_entry_target_group_id.as_ref()?;
-        let state = self.state.read(cx);
-        let Overlay::EditEntry { entry_id } = state.overlay() else {
-            return None;
-        };
-        let current = state
-            .vault_browser()?
-            .snapshot
-            .find_entry_group_id(entry_id);
-        (current.as_deref() != Some(target.as_str())).then(|| target.clone())
-    }
-
     /// A pending move is lost on close as silently as a typed change, so it
     /// counts as one.
     pub fn entry_form_is_dirty(&self, cx: &gpui::App) -> bool {
-        self.entry_fields_changed(cx) || self.pending_group_move(cx).is_some()
+        self.entry_fields_changed(cx) || self.picked_folder(cx).is_some()
     }
 
     pub fn entry_discard_armed(&self) -> bool {
@@ -578,6 +532,7 @@ impl AppShell {
     /// Cancel so the next "New entry" opens with a blank form.
     pub fn clear_entry_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.entry_form_baseline = None;
+        self.entry_edit = Default::default();
         self.entry_discard_armed = false;
         self.entry_form_error = None;
         for input in [

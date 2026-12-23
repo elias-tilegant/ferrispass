@@ -249,6 +249,24 @@ impl App {
         cx.run_until_parked();
     }
 
+    /// Changes an entry as the editor does, and saves.
+    pub fn edit(
+        &self,
+        cx: &mut TestAppContext,
+        key: &EntryKey,
+        change: impl FnOnce(&mut crate::keepass::EntryDraft),
+    ) {
+        self.state.update(cx, |state, cx| {
+            let opened = state.document_for_test().open_entry(key.as_str());
+            let opened = opened.expect("the entry");
+            let mut mine = opened.fields().clone();
+            change(&mut mine);
+            let saved = state.save_entry_edit(&opened, &mine, None, None, cx);
+            assert!(matches!(saved, Ok(crate::keepass::EditOutcome::Done(_))));
+        });
+        cx.run_until_parked();
+    }
+
     pub fn see(&self, cx: &mut TestAppContext) -> VisualTestContext {
         VisualTestContext::from_window(self.window, cx)
     }

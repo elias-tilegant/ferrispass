@@ -134,12 +134,19 @@ fn no_command_acts_on_an_entry_under_a_dialog(cx: &mut TestAppContext) {
 fn the_root_gets_its_commands_in_one_place() {
     let shell = concat!(env!("CARGO_MANIFEST_DIR"), "/src/ui/legacy/shell");
     let mut handling = Vec::new();
-    for file in std::fs::read_dir(shell).expect("the folder of the shell") {
-        let path = file.expect("a file").path();
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let source = std::fs::read_to_string(&path).expect("a source file");
-        if !name.ends_with("_tests.rs") && source.contains(".on_action(") {
-            handling.push(name.into_owned());
+    let mut folders = vec![std::path::PathBuf::from(shell)];
+    while let Some(folder) = folders.pop() {
+        for file in std::fs::read_dir(folder).expect("a folder of the shell") {
+            let path = file.expect("a file").path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let source = std::fs::read_to_string(&path).expect("a source file");
+            if !name.ends_with("tests.rs") && source.contains(".on_action(") {
+                handling.push(name.into_owned());
+            }
         }
     }
     assert_eq!(handling, ["commands.rs"]);

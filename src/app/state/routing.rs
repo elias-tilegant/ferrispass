@@ -120,14 +120,16 @@ impl AppState {
             // AcqRel, matching the decrement below: this counter gates
             // whether quitting can discard a save, so both edges need the
             // same ordering.
-            UNPERSISTED_VAULT_SESSION_COUNT.fetch_add(1, Ordering::AcqRel);
+            save_signals().unpersisted.fetch_add(1, Ordering::AcqRel);
         }
     }
 
     pub(super) fn mark_vault_session_persisted(&mut self, session_id: VaultSessionId) {
         if self.unpersisted_vault_sessions.remove(&session_id) {
-            UNPERSISTED_VAULT_SESSION_COUNT.fetch_sub(1, Ordering::AcqRel);
+            save_signals().saved(1);
         }
+        self.failed_saves.remove(&session_id);
+        self.owed_pushes.remove(&session_id);
         self.deferred_lock_sessions.remove(&session_id);
         self.refresh_locked_pending_save_status();
     }
@@ -282,37 +284,34 @@ impl AppState {
     }
 
     /// Republish whether a save is stuck rather than running, so the app-global
-    /// quit handler can tell the two apart without borrowing this state.
+    /// quit handler can tell the two apart without borrowing this state. A
+    /// running repeat of a failed save counts as stuck. A warning before
+    /// quitting named the vaults of that moment, so it ends with any other.
     pub(super) fn publish_stalled_save(&self) {
-        let stalled = self
-            .failed_save_paths()
-            .next()
-            .map(file_name)
-            .filter(|_| self.saves_in_flight.is_empty());
-        if let Ok(mut slot) = STALLED_SAVE_VAULT.lock() {
-            *slot = stalled;
+        let stalled = self.stalled_vaults();
+        if let Ok(mut published) = save_signals().stalled.lock()
+            && *published != stalled
+        {
+            *published = stalled;
+            forget_the_warning_before_quitting();
         }
     }
 
-    /// Every retained session whose latest save failed.
-    pub(super) fn failed_save_paths(&self) -> impl Iterator<Item = &Path> {
-        let active = matches!(self.save_status, SaveStatus::Failed(_))
-            .then(|| match &self.vault {
-                VaultStatus::Open { path, .. } => Some(path.as_path()),
-                _ => None,
+    pub(super) fn save_status_for_session(
+        &self,
+        session_id: VaultSessionId,
+    ) -> Option<&SaveStatus> {
+        if self.active_vault_session_id == Some(session_id) {
+            return Some(&self.save_status);
+        }
+        let mut parked = self.parked.values();
+        parked
+            .find(|session| session.session_id == session_id)
+            .map(|session| &session.save_status)
+            .or_else(|| {
+                let behind_the_lock = self.deferred_lock_sessions.get(&session_id);
+                behind_the_lock.map(|session| &session.save_status)
             })
-            .flatten();
-        let parked = self
-            .parked
-            .iter()
-            .filter(|(_, session)| matches!(session.save_status, SaveStatus::Failed(_)))
-            .map(|(path, _)| path.as_path());
-        let deferred = self
-            .deferred_lock_sessions
-            .values()
-            .filter(|session| matches!(session.save_status, SaveStatus::Failed(_)))
-            .map(|session| session.path.as_path());
-        active.into_iter().chain(parked).chain(deferred)
     }
 
     /// Mirror of `apply_save_status` for the cloud-sync lifecycle. Notifies
@@ -686,22 +685,8 @@ impl AppState {
         target: &Path,
         session_id: VaultSessionId,
     ) -> Option<u64> {
-        if self.active_vault_session_id == Some(session_id)
-            && let VaultStatus::Open { path, document, .. } = &self.vault
-            && path.as_path() == target
-        {
-            return Some(document.generation());
-        }
-        self.parked
-            .get(target)
-            .filter(|session| session.session_id == session_id)
-            .map(|session| session.document.generation())
-            .or_else(|| {
-                self.deferred_lock_sessions
-                    .get(&session_id)
-                    .filter(|session| session.path == target)
-                    .map(|session| session.document.generation())
-            })
+        self.document_for_session(target, session_id)
+            .map(VaultDocument::generation)
     }
 
     /// Install a merged database only in the session that initiated the save.
@@ -712,7 +697,7 @@ impl AppState {
         &mut self,
         target: &Path,
         session_id: VaultSessionId,
-        database: Database,
+        merged: DecodedDatabase,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.active_vault_session_id == Some(session_id) && self.is_active_vault(target) {
@@ -727,7 +712,7 @@ impl AppState {
                 ..
             } = &mut self.vault
             {
-                document.replace_database(database);
+                document.replace_database(merged);
                 let entries =
                     entries_for_selection(document.snapshot(), selection, search_query, last_used);
                 if !entries
@@ -748,7 +733,7 @@ impl AppState {
             .get_mut(target)
             .filter(|parked| parked.session_id == session_id)
         {
-            parked.document.replace_database(database);
+            parked.document.replace_database(merged);
             let entries = entries_for_selection(
                 parked.document.snapshot(),
                 &parked.selection,
@@ -772,36 +757,25 @@ impl AppState {
             .get_mut(&session_id)
             .filter(|deferred| deferred.path == target)
         {
-            deferred.document.replace_database(database);
+            deferred.document.replace_database(merged);
             return true;
         }
         false
     }
 
-    /// Preserve a failed merge result for retry only when no newer mutation
-    /// was queued and the quarantined document still matches the merge base.
-    pub(super) fn install_failed_merge_for_deferred_retry(
+    /// The save of a merge failed. The vault takes the merge all the same, so
+    /// that the next try writes it: the person may have settled a conflict in
+    /// it by hand. Only a change made since then stands in the way. The sync
+    /// after the next save merges with that one again.
+    pub(super) fn install_unsaved_merge(
         &mut self,
         target: &Path,
         session: SyncSession,
         base_generation: u64,
-        pending_session: Option<VaultSessionId>,
-        database: Database,
+        merged: DecodedDatabase,
+        cx: &mut Context<Self>,
     ) -> bool {
-        if pending_session.is_some() {
-            return false;
-        }
-        let Some(deferred) = self
-            .deferred_lock_sessions
-            .get_mut(&session.vault)
-            .filter(|deferred| deferred.path == target)
-        else {
-            return false;
-        };
-        if deferred.document.generation() != base_generation {
-            return false;
-        }
-        deferred.document.replace_database(database);
-        true
+        self.document_generation_for_session(target, session.vault) == Some(base_generation)
+            && self.replace_database_for_session(target, session.vault, merged, cx)
     }
 }

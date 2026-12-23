@@ -31,7 +31,7 @@ use std::time::{Duration, SystemTime};
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 
 use super::settings::{SettingsEvent, SettingsStore};
-use super::{activity, clipboard, launches};
+use super::{activity, clipboard, launches, save_retry};
 #[cfg(target_os = "macos")]
 use crate::app::VaultStatus;
 use crate::app::{AppState, actions};
@@ -338,6 +338,11 @@ impl LockService {
 /// vault that is open is back.
 #[cfg(target_os = "macos")]
 fn session_changed(event: SessionLockEvent, cx: &mut App) {
+    if event == SessionLockEvent::PostWake {
+        // The disk or the network folder may be back, whether or not this
+        // wake-up locks.
+        save_retry::try_now(cx);
+    }
     let Some(shared) = cx.try_global::<SharedLock>() else {
         return;
     };

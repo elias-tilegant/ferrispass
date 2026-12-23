@@ -585,14 +585,9 @@ fn full_of_secrets() -> VaultDocument {
     };
     let note = id(&document, "WLAN");
     document
-        .update_entry(
-            &note,
-            &crate::keepass::EntryDraft {
-                title: "WLAN".into(),
-                password: zeroize::Zeroizing::new(mark(26)),
-                ..Default::default()
-            },
-        )
+        .change_entry(&note, |draft| {
+            draft.password = zeroize::Zeroizing::new(mark(26));
+        })
         .expect("changed");
     let old = id(&document, "Alt");
     document.delete_entry(&old).expect("deleted");

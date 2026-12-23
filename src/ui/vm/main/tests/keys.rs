@@ -959,23 +959,14 @@ fn a_change_takes_the_question_back() {
     let set = |window: &mut Window, key: &EntryKey, name: &str, value: &str| {
         window
             .change(|document| {
-                let snapshot = document.snapshot();
-                let entry = snapshot.find_entry(key.as_str()).expect("the entry");
-                let mut fields = entry.custom_fields.clone();
-                fields.retain(|field| field.key != name);
-                fields.push(crate::domain::CustomField {
-                    key: name.into(),
-                    value: value.into(),
-                    protected: false,
-                });
-                let draft = crate::keepass::EntryDraft {
-                    title: entry.title.clone(),
-                    username: entry.username.clone(),
-                    password: zeroize::Zeroizing::new("pw".into()),
-                    custom_fields: fields,
-                    ..Default::default()
-                };
-                document.update_entry(key.as_str(), &draft)
+                document.change_entry(key.as_str(), |draft| {
+                    draft.custom_fields.retain(|field| field.key != name);
+                    draft.custom_fields.push(crate::domain::CustomField {
+                        key: name.into(),
+                        value: value.into(),
+                        protected: false,
+                    });
+                })
             })
             .expect("changed");
     };

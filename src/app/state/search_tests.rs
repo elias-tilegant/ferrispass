@@ -390,7 +390,7 @@ fn a_rebuilt_list_makes_the_choice_implicit(cx: &mut TestAppContext) {
         let VaultStatus::Open { document, .. } = &state.vault else {
             unreachable!("open");
         };
-        let merged = document.database().clone();
+        let merged = DecodedDatabase::new(document.database().clone(), document.known_icons());
         let session = state.active_vault_session_id.expect("session");
         assert!(state.replace_database_for_session(Path::new(VAULT), session, merged, cx));
         assert_eq!(shown(state).as_deref(), Some("NHP 100 PRD"));

@@ -50,12 +50,12 @@ impl AppState {
         }
         self.save_status = self
             .deferred_lock_sessions
-            .values()
-            .find_map(|session| match &session.save_status {
-                SaveStatus::Failed(message) => Some(SaveStatus::Failed(message.clone())),
-                _ => None,
-            })
-            .unwrap_or(SaveStatus::Saving);
+            .iter()
+            .filter(|(_, session)| matches!(session.save_status, SaveStatus::Failed(_)))
+            .min_by_key(|(id, _)| self.place_behind_the_lock(**id))
+            .map_or(SaveStatus::Saving, |(_, session)| {
+                session.save_status.clone()
+            });
     }
 
     /// Revoke all user access immediately while retaining only documents that
@@ -179,6 +179,8 @@ impl AppState {
         self.parked.clear();
         self.parked_order.clear();
         self.deferred_lock_sessions.clear();
+        self.failed_saves.clear();
+        self.owed_pushes.clear();
         self.lock_requested_after_save = false;
         // Touch ID UI bits are session-scoped; drop them so the next
         // unlock screen starts clean rather than re-showing a stale
@@ -195,35 +197,16 @@ impl AppState {
         true
     }
 
-    /// Retry sessions left dirty by a previous failed write. In-flight and
-    /// already-queued sessions need no extra request: their normal completion
-    /// path will finish the deferred lock.
-    pub(super) fn retry_unpersisted_vault_saves(&mut self, cx: &mut Context<Self>) {
-        let retries: Vec<(PathBuf, VaultSessionId)> = self
-            .unpersisted_vault_sessions
-            .iter()
-            .copied()
-            .filter(|session_id| !self.save_queue_contains_session(*session_id))
-            .filter_map(|session_id| {
-                self.path_for_vault_session(session_id)
-                    .map(|path| (path, session_id))
-            })
-            .collect();
-
-        for (path, session_id) in retries {
-            // Lock only promises durable local bytes. A cloud push can resume
-            // after the next unlock and must not delay clearing secrets.
-            self.request_save_for_session(path, session_id, false, cx);
-        }
-    }
-
     /// The file name of a vault whose last changes could not be saved, while
     /// the lock still waits for them.
     pub(crate) fn failed_save_behind_the_lock(&self) -> Option<String> {
         if !matches!(self.vault, VaultStatus::LockedPendingSave) {
             return None;
         }
-        self.failed_save_paths().next().map(file_name)
+        // The one whose reason the lock screen gives.
+        self.failed_session_behind_the_lock()
+            .and_then(|session| self.path_for_vault_session(session))
+            .map(|path| file_name(&path))
     }
 
     /// `true` when every open vault comes from an unlock that was started
@@ -257,19 +240,23 @@ impl AppState {
     /// a worker has claimed publication because those bytes can no longer be
     /// truthfully described as discarded.
     pub fn can_discard_deferred_saves(&self) -> bool {
-        self.deferred_discard_gate_open() && !self.deferred_save_is_publishing()
+        self.deferred_discard_is_offered() && !self.deferred_save_is_publishing()
     }
 
-    fn deferred_discard_gate_open(&self) -> bool {
+    /// The same, also while a save publishes and nobody can press it.
+    pub fn deferred_discard_is_offered(&self) -> bool {
         if !matches!(self.vault, VaultStatus::LockedPendingSave) {
             return false;
         }
         let failed_and_settled =
             matches!(self.save_status, SaveStatus::Failed(_)) && self.saves_in_flight.is_empty();
+        // FerrisPass tries again by itself, and that must not take the way
+        // out away again.
+        let failed_before = self.only_repeats_run();
         let stuck = self
             .deferred_lock_since
             .is_some_and(|since| since.elapsed() >= DEFERRED_LOCK_STUCK_AFTER);
-        failed_and_settled || stuck
+        failed_and_settled || failed_before || stuck
     }
 
     /// A writer has crossed the last abortable point and may already have
@@ -313,7 +300,7 @@ impl AppState {
         // Use the time/status gate directly rather than `can_discard`: the UI
         // may have rendered the action while all writers were still abortable
         // and then lose the CAS race to a publisher before this callback.
-        if !self.deferred_discard_gate_open() {
+        if !self.deferred_discard_is_offered() {
             return false;
         }
         // Arbitrate every writer before mutating AppState. This can partially

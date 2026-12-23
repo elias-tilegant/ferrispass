@@ -1,6 +1,13 @@
 //! Background saves: the payload per vault session and one writer per file.
 
 use super::*;
+use crate::keepass::{SaveError, SaveReceipt, SaveTrouble};
+
+/// What a writer does.
+enum Writing {
+    All(Box<SavePayload>),
+    OnlyConfirm(Box<dyn FnOnce() -> Result<SaveReceipt, SaveError> + Send>),
+}
 
 impl AppState {
     /// Spawn an atomic save of the open vault on a background thread.
@@ -51,56 +58,65 @@ impl AppState {
         target: &Path,
         session_id: VaultSessionId,
     ) -> Option<SavePayload> {
+        self.document_for_session(target, session_id)
+            .map(VaultDocument::save_payload)
+    }
+
+    /// The document of exactly this session, in front, behind another vault or
+    /// behind the lock. A merged save is built from it, which keeps the shared
+    /// guard over the file on disk: a payload made without it would write over
+    /// a newer file from another program.
+    pub(super) fn document_for_session(
+        &self,
+        target: &Path,
+        session_id: VaultSessionId,
+    ) -> Option<&VaultDocument> {
         if let VaultStatus::Open { document, path, .. } = &self.vault
             && path == target
             && self.active_vault_session_id == Some(session_id)
         {
-            return Some(document.save_payload());
+            return Some(document);
         }
         self.parked
             .get(target)
             .filter(|session| session.session_id == session_id)
-            .map(|session| session.document.save_payload())
+            .map(|session| &*session.document)
             .or_else(|| {
                 self.deferred_lock_sessions
                     .get(&session_id)
                     .filter(|session| session.path == target)
-                    .map(|session| session.document.save_payload())
+                    .map(|session| &*session.document)
             })
     }
 
-    /// Build a merged save from the exact session that owns the file. This
-    /// retains the document's shared disk revision guard; constructing a free
-    /// payload here would let conflict resolution bypass external-change
-    /// detection and overwrite a newer file from another KeePass client.
-    pub(super) fn save_payload_for_database_for_session(
-        &self,
-        target: &Path,
+    /// The next save of the vault: its whole content, or only the question
+    /// that is still open when the file has it already.
+    fn what_to_write(&self, target: &Path, session_id: VaultSessionId) -> Option<Writing> {
+        if self.only_confirmation_is_missing(target, session_id) {
+            let document = self.document_for_session(target, session_id)?;
+            return Some(Writing::OnlyConfirm(Box::new(
+                document.confirm_last_save(target),
+            )));
+        }
+        self.save_payload_for_session(target, session_id)
+            .map(|payload| Writing::All(Box::new(payload)))
+    }
+
+    /// Saves something new. Whoever was warned before was not told about it.
+    pub(super) fn request_save_for_session(
+        &mut self,
+        target: PathBuf,
         session_id: VaultSessionId,
-        database: Database,
-    ) -> Option<SavePayload> {
-        if let VaultStatus::Open { document, path, .. } = &self.vault
-            && path == target
-            && self.active_vault_session_id == Some(session_id)
-        {
-            return Some(document.save_payload_for_database(database));
-        }
-        if let Some(session) = self
-            .parked
-            .get(target)
-            .filter(|session| session.session_id == session_id)
-        {
-            return Some(session.document.save_payload_for_database(database));
-        }
-        self.deferred_lock_sessions
-            .get(&session_id)
-            .filter(|session| session.path == target)
-            .map(|session| session.document.save_payload_for_database(database))
+        sync_after: bool,
+        cx: &mut Context<Self>,
+    ) {
+        forget_the_warning_before_quitting();
+        self.start_save(target, session_id, sync_after, cx);
     }
 
     /// Run or queue a save for an exact vault session. The per-path slot still
     /// serializes writers, while `session_id` prevents cross-session results.
-    pub(super) fn request_save_for_session(
+    pub(super) fn start_save(
         &mut self,
         target: PathBuf,
         session_id: VaultSessionId,
@@ -110,6 +126,9 @@ impl AppState {
         if !self.save_session_is_retained(&target, session_id) {
             return;
         }
+        // A push that a failed save left undone. Nobody waits for it, so
+        // it must not bring up a question as a push after an edit may.
+        let owed_push = self.owes_a_push(session_id);
         self.mark_vault_session_unpersisted(session_id);
 
         if let Some(queued) = self.saves_in_flight.get_mut(&target) {
@@ -122,23 +141,31 @@ impl AppState {
         // then bailing left the session counted as unpersisted with no writer
         // running: quit stayed vetoed, the status never left `Saving`, and the
         // discard escape waits for `Failed`, which would never arrive.
-        let Some(payload) = self.save_payload_for_session(&target, session_id) else {
-            self.apply_save_status_for_session(
+        let Some(payload) = self.what_to_write(&target, session_id) else {
+            self.save_failed(
                 &target,
                 session_id,
-                SaveStatus::Failed("This vault is no longer open for saving.".into()),
+                SaveTrouble::Other,
+                sync_after,
+                "This vault is no longer open for saving.".into(),
                 cx,
             );
             return;
         };
-        self.apply_save_status_for_session(&target, session_id, SaveStatus::Saving, cx);
         let queued_save = QueuedSave::new(session_id);
         let abort = queued_save.abort.clone();
+        // Before the status, which publishes whether quitting has to wait.
         self.saves_in_flight.insert(target.clone(), queued_save);
+        self.apply_save_status_for_session(&target, session_id, SaveStatus::Saving, cx);
 
+        let generation = self.document_generation_for_session(&target, session_id);
         let save_target = target.clone();
-        let task =
-            cx.background_spawn(async move { payload.save_to_with_abort(&save_target, &abort) });
+        let task = cx.background_spawn(async move {
+            match payload {
+                Writing::All(payload) => payload.save_to_with_abort(&save_target, &abort),
+                Writing::OnlyConfirm(ask_again) => ask_again(),
+            }
+        });
 
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -156,10 +183,12 @@ impl AppState {
                 let receipt = match result {
                     Ok(receipt) => Some(receipt),
                     Err(error) => {
-                        state.apply_save_status_for_session(
+                        state.save_failed(
                             &target,
                             session_id,
-                            SaveStatus::Failed(error.to_string()),
+                            error.trouble(),
+                            sync_after,
+                            error.to_string(),
                             cx,
                         );
                         None
@@ -170,15 +199,19 @@ impl AppState {
                     .as_ref()
                     .and_then(|receipt| receipt.durability_error())
                 {
-                    state.apply_save_status_for_session(
+                    state.save_unconfirmed(
                         &target,
                         session_id,
-                        SaveStatus::Failed(format!(
-                            "Vault was written, but directory sync failed: {error}"
-                        )),
+                        generation,
+                        sync_after,
+                        format!("Vault was written, but directory sync failed: {error}"),
                         cx,
                     );
                 } else if durable {
+                    if state.save_worked(session_id) {
+                        // Also for a vault nobody looks at.
+                        cx.notify();
+                    }
                     state.apply_save_status_for_session(&target, session_id, SaveStatus::Saved, cx);
                 }
 
@@ -195,12 +228,7 @@ impl AppState {
                     // that save instead, so the newest bytes are what
                     // reach the server - pushing now would upload state
                     // the trailing save is about to supersede.
-                    state.request_save_for_session(
-                        target,
-                        pending_session,
-                        queued.sync_after || sync_after,
-                        cx,
-                    );
+                    state.start_save(target, pending_session, queued.sync_after || sync_after, cx);
                     return;
                 }
 
@@ -216,7 +244,7 @@ impl AppState {
                 // `target`, so a parked vault's edit still makes it to
                 // SharePoint.
                 if durable
-                    && sync_after
+                    && (sync_after || owed_push)
                     && state.vault_session_is_current(&target, session_id)
                     && state.save_should_reach_the_cloud(&target)
                     // The sync that follows belongs to whatever relationship
@@ -224,7 +252,7 @@ impl AppState {
                     && let Some(session) = state.sync_session_for(&target)
                 {
                     let bytes = receipt.expect("durable save has a receipt").bytes();
-                    state.sync_now_for_path_inner(&target, session, true, Some(bytes), cx);
+                    state.sync_now_for_path_inner(&target, session, sync_after, Some(bytes), cx);
                 }
             });
         })

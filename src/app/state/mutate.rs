@@ -95,86 +95,60 @@ impl AppState {
         Ok(new_id)
     }
 
-    pub fn update_entry(
+    /// Save what an editor changed on an entry of the vault on screen. What
+    /// is written, and when there is a question instead, is decided in
+    /// `VaultDocument::save_edit`. A save starts only when something was
+    /// written.
+    pub fn save_entry_edit(
         &mut self,
-        entry_id: &str,
-        draft: EntryDraft,
+        opened: &OpenedEntry,
+        mine: &EntryDraft,
+        folder: Option<&str>,
+        bring_back: Option<Deleted>,
         cx: &mut Context<Self>,
-    ) -> Result<(), MutationError> {
-        {
-            let VaultStatus::Open {
-                document,
-                selection,
-                selected_entry_id,
-                search_query,
-                visible_entries,
-                selected_strength,
-                last_used,
-                ..
-            } = &mut self.vault
-            else {
-                return Err(MutationError::EntryNotFound);
-            };
+    ) -> Result<EditOutcome, MutationError> {
+        let VaultStatus::Open {
+            document,
+            selection,
+            selected_entry_id,
+            search_query,
+            visible_entries,
+            selected_strength,
+            last_used,
+            ..
+        } = &mut self.vault
+        else {
+            return Err(MutationError::EntryNotFound);
+        };
 
-            document.update_entry(entry_id, &draft)?;
-
-            *visible_entries = Rc::new(entries_for_selection(
-                document.snapshot(),
-                selection,
-                search_query,
-                last_used,
-            ));
-            // Re-score; the password may have changed.
-            if selected_entry_id.as_deref() == Some(entry_id) {
-                *selected_strength = document.strength_for_entry(entry_id);
-            }
+        let outcome = document.save_edit(opened, mine, folder, bring_back)?;
+        let EditOutcome::Done(done) = &outcome else {
+            return Ok(outcome);
+        };
+        if !done.wrote() {
+            return Ok(outcome);
+        }
+        if let (Some(new_entry), Some(folder)) = (&done.new_entry, &done.moved_to) {
+            // As in `create_entry`: show what was just created.
+            *selection = LibrarySelection::Group(folder.clone());
+            search_query.clear();
+            *selected_entry_id = Some(new_entry.clone());
+            self.show_request = Some(new_entry.clone());
+        }
+        *visible_entries = Rc::new(entries_for_selection(
+            document.snapshot(),
+            selection,
+            search_query,
+            last_used,
+        ));
+        // Re-score; the password may have changed.
+        let saved = done.new_entry.as_deref().unwrap_or(opened.entry_id());
+        if selected_entry_id.as_deref() == Some(saved) {
+            *selected_strength = document.strength_for_entry(saved);
         }
         cx.notify();
         self.save_async(cx);
-        Ok(())
-    }
-
-    /// File an entry into another group from the entry editor, applying the
-    /// editor's draft in the same step when it changed fields. One mutation
-    /// and one save; see `VaultDocument::update_and_move_entry` for why the
-    /// two are not run one after the other.
-    pub fn update_and_move_entry(
-        &mut self,
-        entry_id: &str,
-        draft: Option<EntryDraft>,
-        target_group_id: &str,
-        cx: &mut Context<Self>,
-    ) -> Result<(), MutationError> {
-        {
-            let VaultStatus::Open {
-                document,
-                selection,
-                selected_entry_id,
-                search_query,
-                visible_entries,
-                selected_strength,
-                last_used,
-                ..
-            } = &mut self.vault
-            else {
-                return Err(MutationError::EntryNotFound);
-            };
-
-            document.update_and_move_entry(entry_id, draft.as_ref(), target_group_id)?;
-
-            *visible_entries = Rc::new(entries_for_selection(
-                document.snapshot(),
-                selection,
-                search_query,
-                last_used,
-            ));
-            if selected_entry_id.as_deref() == Some(entry_id) {
-                *selected_strength = document.strength_for_entry(entry_id);
-            }
-        }
-        cx.notify();
-        self.save_async(cx);
-        Ok(())
+        Ok(outcome)
     }
 
     /// Move an entry to the recycle bin (creating one if necessary). Selection
