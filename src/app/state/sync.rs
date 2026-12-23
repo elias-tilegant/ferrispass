@@ -58,24 +58,21 @@ impl AppState {
         }
         let Some((config, token)) = self.snapshot_sync_inputs_for_session(target, session.vault)
         else {
-            // No live binding. For the active vault this usually means the
-            // unlock-time binding restore failed (network blip), so retry it
-            // and hold this push until it lands: `retry_sync_restore` is
-            // idempotent, and auto-sync is pull-only unless the status is
-            // `Failed`, so a dropped push here was never retried by anything.
-            // Parked vaults keep the silent bail: the restore path is
-            // active-vault-only by design.
-            if self.is_active_vault(target) {
-                self.queue_push_awaiting_restore(
-                    target,
-                    QueuedSyncRequest {
-                        session,
-                        interactive,
-                        bytes: published_bytes,
-                    },
-                );
-                self.retry_sync_restore(cx);
-            }
+            // No live binding. This usually means the unlock-time binding
+            // restore failed (network blip), so retry it and hold this push
+            // until it lands: `try_restore_sync_binding` is idempotent, and
+            // auto-sync is pull-only unless the status is `Failed`, so a
+            // dropped push here was never retried by anything. A parked vault
+            // gets the same: the restore finds its slot by session.
+            self.queue_push_awaiting_restore(
+                target,
+                QueuedSyncRequest {
+                    session,
+                    interactive,
+                    bytes: published_bytes,
+                },
+            );
+            self.try_restore_sync_binding(target.to_path_buf(), cx);
             return;
         };
         let bytes_source = match published_bytes {

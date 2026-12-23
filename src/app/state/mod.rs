@@ -44,7 +44,10 @@ mod save;
 mod select;
 mod session;
 mod sync;
+mod sync_all;
 mod updates;
+
+pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
 
 /// Process-wide ids prevent an async callback from ever confusing a newly
 /// opened copy of the same path with the vault session that started the work.
@@ -205,6 +208,11 @@ pub struct AppState {
     /// User-facing sync state. Drives the status pill, the SyncSettings card
     /// content, and whether the Conflict overlay opens.
     sync_status: SyncStatus,
+    /// When each vault was last in step with its cloud copy, by path. Kept
+    /// apart from the status, which forgets the time as soon as the next sync
+    /// starts or fails. Nothing in it comes from inside a vault, so a lock
+    /// leaves it.
+    last_synced: HashMap<PathBuf, DateTime<Local>>,
     /// Session-scoped log of entries that flowed in from remote (silent
     /// merges + user-resolved conflicts). Surfaced as the "Recent
     /// activity" list in Settings → Sync. Cleared on lock and on sync
@@ -633,6 +641,7 @@ impl Default for AppState {
             sync: None,
             sync_binding_generations: HashMap::new(),
             sync_status: SyncStatus::default(),
+            last_synced: HashMap::new(),
             sync_history: Vec::new(),
             connect_flow: None,
             connect_operations: ConnectOperationGate::default(),

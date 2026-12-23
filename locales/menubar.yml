@@ -1,5 +1,6 @@
 _version: 2
 # The shortcut hint appears once. Menu commands use action.yml.
+# None of these texts names a vault, an entry or a file.
 menubar:
   notch:
     hidden:
@@ -18,3 +19,73 @@ menubar:
     unlocked:
       en: FerrisPass, unlocked
       de: FerrisPass, entsperrt
+    # The name stays the same while the time runs. The seconds are its value.
+    copy:
+      en: FerrisPass, copy on the clipboard
+      de: FerrisPass, Kopie in der Zwischenablage
+  # The lines on top of the menu.
+  status:
+    open:
+      one:
+        en: "%{count} vault open"
+        de: "%{count} Tresor offen"
+      other:
+        en: "%{count} vaults open"
+        de: "%{count} Tresore offen"
+    all_locked:
+      en: All vaults locked
+      de: Alle Tresore gesperrt
+    # These two stand where the time of the last sync would.
+    sync_failed:
+      en: Last sync failed
+      de: Letzter Abgleich fehlgeschlagen
+    sync_waits:
+      en: Sync is waiting for you
+      de: Der Abgleich wartet auf dich
+    synced:
+      now:
+        en: Synced just now
+        de: Gerade abgeglichen
+      minutes:
+        one:
+          en: Synced %{count} minute ago
+          de: Abgeglichen vor %{count} Minute
+        other:
+          en: Synced %{count} minutes ago
+          de: Abgeglichen vor %{count} Minuten
+      hours:
+        one:
+          en: Synced %{count} hour ago
+          de: Abgeglichen vor %{count} Stunde
+        other:
+          en: Synced %{count} hours ago
+          de: Abgeglichen vor %{count} Stunden
+      days:
+        one:
+          en: Synced %{count} day ago
+          de: Abgeglichen vor %{count} Tag
+        other:
+          en: Synced %{count} days ago
+          de: Abgeglichen vor %{count} Tagen
+  sync:
+    # Why "Sync now" is grey.
+    unlock_first:
+      en: Unlock a vault to sync
+      de: Zum Abgleichen einen Tresor entsperren
+  copy:
+    # The value of the icon, read after its name.
+    left:
+      one:
+        en: "%{count} second left"
+        de: noch %{count} Sekunde
+      other:
+        en: "%{count} seconds left"
+        de: noch %{count} Sekunden
+    # action.clear_copy.label with the time left when the menu opened.
+    clear:
+      one:
+        en: Clear copy now (%{count} second left)
+        de: Kopie jetzt löschen (noch %{count} Sekunde)
+      other:
+        en: Clear copy now (%{count} seconds left)
+        de: Kopie jetzt löschen (noch %{count} Sekunden)
