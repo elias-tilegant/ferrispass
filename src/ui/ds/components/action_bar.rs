@@ -3,12 +3,16 @@
 //! At the left it says what Return does, one action with its key. While
 //! Return waits, or a decision is open, or the last action failed, that
 //! sentence stands there instead. Next to it is room for one short status.
-//! When the line gets tight, one that only adds something, such as "2
-//! identical matches", gives way first. One that says what just happened,
-//! such as "Password copied · cleared in 10 s" or "Nothing copied", stays
-//! whole, and the action gives way ([`ActionBar::news`]). At the right are at most two buttons: "Clear now",
+//! When the line gets tight, the action gives what it can do without, such as
+//! the end of a long title or of the name before an `@`, but neither the
+//! client nor the user ([`Shortcut::gives_way`]). Only then does a status that
+//! adds something, such as "2 identical matches", go, and it goes as a whole.
+//! One that says what just happened, such as "Password copied · cleared in
+//! 10 s" or "Nothing copied", stays, and the action gives way
+//! ([`ActionBar::news`]). At the right are at most two buttons: "Clear now",
 //! only while a copy of ours is on the clipboard, and "Actions" with the key
-//! that opens the action list.
+//! that opens the action list. While the panel is locked there is one, "Open
+//! FerrisPass".
 //!
 //! Only the sentence at the left is semibold: it is what the eye should land
 //! on. The status and the buttons are in the regular weight.
@@ -18,8 +22,10 @@
 //! the thread shows the time as well. All of it is in
 //! [`ActionBar::description_text`], which the panel puts into the
 //! description of the element that has focus, since the texts in the bar are
-//! no nodes. What failed is an exception. It is an alert, so VoiceOver says
-//! it as it appears.
+//! no nodes. What comes up by itself is an exception, since VoiceOver does not
+//! read a description again when it changes: what failed and what just
+//! happened are live texts ([`Announced`]), which it reads out as they
+//! appear, what failed at once.
 //!
 //! The keys of both ends are the caller's to say. The bar binds none.
 
@@ -27,11 +33,12 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, RenderOnce, SharedString, Stateful, Styled as _, Window, accesskit::Live,
+    div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::Icon;
 
+use super::announced::{Announced, announced};
 use super::button::ClickHandler;
 use super::{Button, Shortcut};
 use crate::tr;
@@ -46,6 +53,12 @@ const GLYPH: f32 = 14.0;
 /// The height of the status, one line of `Callout`, in points. What wraps
 /// under it is not drawn.
 const STATUS_LINE: f32 = 16.0;
+
+/// How much sooner than the status the action gives way. So large that the
+/// share of the status is lost in the rounding while the action has something
+/// to give: a thousandth of a point less, and a note that has to show whole
+/// wraps out of the line.
+const GIVES_WAY: f32 = 1e12;
 
 /// Between what was copied and when it is cleared. Punctuation, the same in
 /// both languages, as on a row's second line.
@@ -63,7 +76,7 @@ pub enum BarNotice {
     /// A decision is open: blue, and ochre once it is a day old. The text
     /// has to say how long it waits, since the glyph is the same.
     Decision { text: SharedString, stale: bool },
-    /// The last action failed: carmine, and an alert.
+    /// The last action failed: carmine, and read out at once.
     Failed(SharedString),
 }
 
@@ -164,6 +177,7 @@ pub struct ActionBar {
     news: bool,
     on_clear: Option<ClickHandler>,
     actions: Option<(SharedString, ClickHandler)>,
+    open_app: Option<(SharedString, ClickHandler)>,
     open: bool,
 }
 
@@ -177,6 +191,7 @@ impl ActionBar {
             news: false,
             on_clear: None,
             actions: None,
+            open_app: None,
             open: false,
         }
     }
@@ -224,6 +239,17 @@ impl ActionBar {
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.actions = Some((keys.into(), Rc::new(handler)));
+        self
+    }
+
+    /// The button "Open FerrisPass" with `keys`, for a panel that has no
+    /// actions to list, since it is locked.
+    pub fn open_app(
+        mut self,
+        keys: impl Into<SharedString>,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.open_app = Some((keys.into(), Rc::new(handler)));
         self
     }
 
@@ -278,7 +304,13 @@ impl ActionBar {
                 .expanded(self.open)
                 .on_click(move |event, window, cx| handler(event, window, cx))
         });
-        clear.into_iter().chain(actions).collect()
+        let open_app = self.open_app.clone().map(|(keys, handler)| {
+            Button::quiet((self.id.clone(), "open-app"), tr!("quick.locked.open_app"))
+                .regular()
+                .shortcut(&keys)
+                .on_click(move |event, window, cx| handler(event, window, cx))
+        });
+        clear.into_iter().chain(actions).chain(open_app).collect()
     }
 }
 
@@ -299,8 +331,9 @@ fn sentence(glyph: Option<FpIcon>, text: SharedString, color: Hsla) -> Div {
         .child(div().min_w(px(0.)).truncate().child(text))
 }
 
-/// The notice at the left. What failed is an alert with its text as name.
-fn notice_line(id: &ElementId, notice: &BarNotice, colors: &ColorSet) -> Stateful<Div> {
+/// The notice at the left. Only what failed is a node, which VoiceOver reads
+/// out at once.
+fn notice_line(id: &ElementId, notice: &BarNotice, colors: &ColorSet) -> AnyElement {
     let line = sentence(
         Some(notice.glyph()),
         notice.text().clone(),
@@ -309,19 +342,27 @@ fn notice_line(id: &ElementId, notice: &BarNotice, colors: &ColorSet) -> Statefu
     .text_style(TextStyle::Headline)
     .id((id.clone(), "notice"));
     match notice {
-        BarNotice::Failed(text) => line.role(Role::Alert).aria_label(text.clone()),
-        BarNotice::Waits(_) | BarNotice::Decision { .. } => line,
+        BarNotice::Failed(text) => failure(line, text).into_any_element(),
+        BarNotice::Waits(_) | BarNotice::Decision { .. } => line.into_any_element(),
     }
 }
 
+/// `line` with what failed: VoiceOver reads `text` out at once.
+fn failure(line: Stateful<Div>, text: &SharedString) -> Announced {
+    announced(line, text.clone(), Live::Assertive)
+}
+
+/// `line` with what just happened: VoiceOver reads `text` out when it is done
+/// with what it says. The seconds until a copy is cleared count down and are
+/// not in it.
+fn happened(line: Stateful<Div>, text: &SharedString) -> Announced {
+    announced(line, text.clone(), Live::Polite)
+}
+
 /// A notice on a page of the panel, with the glyph and the color it has in
-/// the bar and, for what failed, as the same alert. It wraps, and it is no
-/// bolder than the sentence whose place it takes.
-pub fn page_notice(
-    id: impl Into<ElementId>,
-    notice: &BarNotice,
-    colors: &ColorSet,
-) -> Stateful<Div> {
+/// the bar. It comes up by itself, so VoiceOver reads it out, what failed at
+/// once. It wraps, and it is no bolder than the sentence whose place it takes.
+pub fn page_notice(id: impl Into<ElementId>, notice: &BarNotice, colors: &ColorSet) -> Announced {
     let color = notice.color(colors);
     let line = div()
         .id(id)
@@ -342,11 +383,8 @@ pub fn page_notice(
         // glyph.
         .child(div().min_w(px(0.)).text_left().child(notice.text().clone()));
     match notice {
-        BarNotice::Failed(text) => line.role(Role::Alert).aria_label(text.clone()),
-        BarNotice::Waits(text) | BarNotice::Decision { text, .. } => {
-            // As GPUI writes the node of a text.
-            line.role(Role::Label).aria_value(text.clone())
-        }
+        BarNotice::Failed(text) => failure(line, text),
+        BarNotice::Waits(text) | BarNotice::Decision { text, .. } => happened(line, text),
     }
 }
 
@@ -356,25 +394,36 @@ impl RenderOnce for ActionBar {
         let buttons = self.buttons();
         let news = self.news && self.status.is_some();
         let lead: Option<AnyElement> = match (self.notice, self.primary) {
-            (Some(notice), _) => Some(notice_line(&self.id, &notice, colors).into_any_element()),
+            (Some(notice), _) => Some(notice_line(&self.id, &notice, colors)),
             (None, Some(action)) => Some(
-                action
-                    .cut_off()
-                    .gap(u(dimension::SPACE_8))
-                    .text_style(TextStyle::Headline)
-                    .text_color(colors.text_primary.hsla)
-                    .into_any_element(),
+                if news {
+                    action.cut_off()
+                } else {
+                    action.fitted()
+                }
+                .gap(u(dimension::SPACE_8))
+                .text_style(TextStyle::Headline)
+                .text_color(colors.text_primary.hsla)
+                .into_any_element(),
             ),
             (None, None) => None,
         };
+        // A note shows whole or not at all: next to an item that is as high
+        // as the line and takes no width, it wraps out of the line when it
+        // does not fit.
+        let whole = matches!(self.status, Some(BarStatus::Note(_)));
         let status = self.status.map(|status| {
             let color = status.color(colors);
             let (first, rest) = status.texts();
+            let said = sentence(status.glyph(), first.clone(), color)
+                .debug_selector(|| "fp-action-bar-said".into())
+                .when(whole, |said| said.flex_none().whitespace_nowrap());
             [
-                Some(
-                    sentence(status.glyph(), first.clone(), color)
-                        .debug_selector(|| "fp-action-bar-said".into()),
-                ),
+                Some(if news {
+                    happened(said.id((self.id.clone(), "said")), first).into_any_element()
+                } else {
+                    said.into_any_element()
+                }),
                 rest.map(|rest| {
                     div()
                         .debug_selector(|| "fp-action-bar-clears".into())
@@ -383,6 +432,7 @@ impl RenderOnce for ActionBar {
                         .pl(u(dimension::SPACE_4))
                         .text_color(color)
                         .child(rest)
+                        .into_any_element()
                 }),
             ]
         });
@@ -404,36 +454,55 @@ impl RenderOnce for ActionBar {
             .border_color(colors.border_separator.hsla)
             .child(
                 div()
-                    .debug_selector(|| "fp-action-bar-lead".into())
                     .flex()
-                    .min_w(px(0.))
-                    .overflow_hidden()
-                    .children(lead),
-            )
-            // The status takes only what the action leaves over, unless it is
-            // news. Its second part wraps when it has no room, out of the one
-            // line that shows.
-            .child(
-                div()
-                    .debug_selector(|| "fp-action-bar-status".into())
-                    .flex()
-                    .flex_wrap()
-                    .content_start()
-                    .justify_end()
+                    .items_center()
+                    .gap(u(dimension::SPACE_12))
                     .flex_1()
                     .min_w(px(0.))
-                    .map(|mut this| {
-                        if news {
-                            let style = this.style();
-                            style.flex_basis = Some(gpui::Length::Auto);
-                            style.flex_shrink = Some(0.);
-                        }
-                        this
-                    })
-                    .h(u(STATUS_LINE))
-                    .overflow_hidden()
-                    .text_style(TextStyle::Callout)
-                    .children(status.into_iter().flatten().flatten()),
+                    // Unless there is news, the action gives way first, down
+                    // to what it cannot do without: the least its content
+                    // takes, and never more than there is.
+                    .child(
+                        div()
+                            .debug_selector(|| "fp-action-bar-lead".into())
+                            .flex()
+                            .max_w_full()
+                            .map(|mut this| {
+                                if news {
+                                    return this.min_w(px(0.)).overflow_hidden();
+                                }
+                                this.style().flex_shrink = Some(GIVES_WAY);
+                                this
+                            })
+                            .children(lead),
+                    )
+                    // The second part of the status wraps when it has no
+                    // room, out of the one line that shows.
+                    .child(
+                        div()
+                            .debug_selector(|| "fp-action-bar-status".into())
+                            .flex()
+                            .flex_wrap()
+                            .content_start()
+                            .justify_end()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .map(|mut this| {
+                                let style = this.style();
+                                style.flex_basis = Some(gpui::Length::Auto);
+                                if news {
+                                    style.flex_shrink = Some(0.);
+                                }
+                                this
+                            })
+                            .h(u(STATUS_LINE))
+                            .overflow_hidden()
+                            .text_style(TextStyle::Callout)
+                            .when(whole, |this| {
+                                this.child(div().flex_none().h(u(STATUS_LINE)))
+                            })
+                            .children(status.into_iter().flatten().flatten()),
+                    ),
             )
             .child(
                 div()
@@ -451,9 +520,9 @@ impl RenderOnce for ActionBar {
 mod tests {
     use std::cell::RefCell;
 
-    use gpui::{Modifiers, TestAppContext};
+    use gpui::{Modifiers, Role, TestAppContext};
 
-    use super::super::probe;
+    use super::super::{GivesWay, announced, probe};
     use super::*;
 
     fn text(value: &'static str) -> SharedString {
@@ -546,28 +615,50 @@ mod tests {
         assert!(TextStyle::Body.weight() < TextStyle::Headline.weight());
     }
 
-    /// Only what failed is a node, an alert with its text as name.
-    #[gpui::test]
-    fn what_failed_is_an_alert(cx: &mut TestAppContext) {
-        let nodes = probe::in_frame(cx, |_, cx| {
-            let colors = cx.ds().colors;
-            [
-                BarNotice::Failed(text("SAP GUI didn't start.")),
-                BarNotice::Waits(text("Select it first")),
-                BarNotice::Decision {
-                    text: text("Decision needed"),
-                    stale: false,
-                },
-            ]
-            .map(|notice| probe::node(notice_line(&"bar".into(), &notice, colors)))
-        });
-        assert_eq!(nodes[0].0, Some(Role::Alert));
-        assert_eq!(nodes[0].1.label(), Some("SAP GUI didn't start."));
-        assert_eq!([nodes[1].0, nodes[2].0], [None, None]);
+    /// What VoiceOver gets of a line it reads out by itself: a text whose
+    /// words are the value of a live node. AccessKit's Mac side reads out
+    /// nothing else, neither a name nor a role such as alert.
+    fn read_out(line: Announced) -> (String, Live) {
+        let (role, node) = probe::node(line);
+        assert_eq!(role, Some(Role::Label));
+        assert_eq!(node.label(), None, "the words are the value");
+        let words = node.value().expect("words");
+        (words.to_string(), node.live().expect("a live node"))
     }
 
-    /// On a page a notice has the glyph and the color it has in the bar. What
-    /// failed is the same alert there, the others are read as text.
+    /// What failed is read out at once, and what just happened when VoiceOver
+    /// is done with what it says. Nothing else in the bar is a node, so of
+    /// the seconds, which count down, it hears nothing.
+    #[gpui::test]
+    fn what_failed_and_what_just_happened_are_read_out(cx: &mut TestAppContext) {
+        let line = || div().id("line");
+        let failed = read_out(failure(line(), &text("SAP GUI didn't start.")));
+        assert_eq!(failed, ("SAP GUI didn't start.".into(), Live::Assertive));
+        let copied = read_out(happened(line(), &text("Password copied")));
+        assert_eq!(copied, ("Password copied".into(), Live::Polite));
+
+        let nodes = |cx: &mut TestAppContext, bar: fn() -> ActionBar| {
+            announced::heard_in_a_frame(cx, move |_, _| bar().into_any_element())
+        };
+        let news = nodes(cx, || full().news(true));
+        assert_eq!(news, [("Password copied".into(), Live::Polite)]);
+        assert_eq!(nodes(cx, full), [], "it is not news");
+        let failed = nodes(cx, || {
+            full().notice(BarNotice::Failed(text("SAP GUI didn't start.")))
+        });
+        assert_eq!(failed, [("SAP GUI didn't start.".into(), Live::Assertive)]);
+        let waits = nodes(cx, || {
+            full().notice(BarNotice::Waits(text("Select it first")))
+        });
+        assert_eq!(
+            waits,
+            [],
+            "it comes with the row, whose description says it"
+        );
+    }
+
+    /// On a page a notice has the glyph and the color it has in the bar, and
+    /// is read out, what failed at once.
     #[gpui::test]
     fn a_notice_on_a_page_is_the_one_of_the_bar(cx: &mut TestAppContext) {
         let failed = || BarNotice::Failed(text("The vault wasn't unlocked."));
@@ -576,16 +667,17 @@ mod tests {
             let colors = cx.ds().colors;
             [failed(), waits()].map(|notice| {
                 let mut line = page_notice("notice", &notice, colors);
-                let color = line.style().text.color;
+                let color = line.line().style().text.color;
                 assert_eq!(color, Some(notice.color(colors)));
                 assert_ne!(color, Some(colors.text_secondary.hsla));
-                probe::node(line)
+                read_out(line)
             })
         });
-        assert_eq!(nodes[0].0, Some(Role::Alert));
-        assert_eq!(nodes[0].1.label(), Some("The vault wasn't unlocked."));
-        assert_eq!(nodes[1].0, Some(Role::Label));
-        assert_eq!(nodes[1].1.value(), Some("The typed text is gone."));
+        let expected = [
+            ("The vault wasn't unlocked.".to_string(), Live::Assertive),
+            ("The typed text is gone.".to_string(), Live::Polite),
+        ];
+        assert_eq!(nodes, expected);
     }
 
     /// What just happened stays whole and it is the action that gives way,
@@ -648,6 +740,49 @@ mod tests {
         assert_eq!(buttons, [buttons[0]; 3], "the buttons keep their size");
         assert_eq!(leads[0], leads[1], "the status gives way first");
         assert!(leads[2] < leads[0], "then the sentence");
+    }
+
+    /// A long title in the action gives way before what can be read later,
+    /// which stays whole for as long as the title has something to give, and
+    /// then goes as a whole. The buttons are never pushed out.
+    #[gpui::test]
+    fn a_long_title_gives_way_before_a_note(cx: &mut TestAppContext) {
+        const TITLE: &str = "Nordhafen Logistik Gruppe Europa Lagerverwaltung";
+        let bar = || {
+            let words = format!("Sign in to NHP 100 {TITLE} as N.WEISS");
+            let start = words.find(TITLE).expect("the title");
+            let gives = GivesWay::name(start..start + TITLE.len());
+            ActionBar::new("bar")
+                .primary(Shortcut::from_keystroke("enter", words).gives_way(vec![gives]))
+                .status(BarStatus::Note(text("2 identical matches")))
+                .actions("cmd-k", |_, _, _| {})
+        };
+        let mut seen = Vec::new();
+        for width in (400..=1400).step_by(40) {
+            let cx = probe::window(cx, move |_, _| {
+                div().w(u(width as f32)).child(bar()).into_any_element()
+            });
+            let mut part = |name| cx.debug_bounds(name).expect(name);
+            let (lead, status) = (part("fp-action-bar-lead"), part("fp-action-bar-status"));
+            let (note, end) = (part("fp-action-bar-said"), part("fp-action-bar-buttons"));
+            let whole = note.top() == status.top()
+                && note.left() >= status.left()
+                && note.right() <= status.right();
+            let gone = note.top() >= status.bottom() || status.size.width == px(0.);
+            assert!(whole || gone, "{width}: half a note");
+            assert!(lead.right() <= status.left(), "{width}");
+            assert!(status.right() <= end.left(), "{width}");
+            assert!(end.right() <= part("fp-action-bar").right(), "{width}");
+            seen.push((whole, lead.size.width));
+        }
+        // From the widest bar down: the title gets shorter and shorter next
+        // to a whole note, and only then the note goes.
+        seen.reverse();
+        let whole = seen.iter().take_while(|(whole, _)| *whole).count();
+        assert!(seen[whole..].iter().all(|(whole, _)| !whole), "{seen:?}");
+        let title = seen[0].1 - seen[whole - 1].1;
+        assert!(title > px(200.), "the title gave only {title:?}: {seen:?}");
+        assert!(whole < seen.len(), "the note stays in any bar: {seen:?}");
     }
 
     /// When the bar gets tight the seconds go as a whole, before a letter of

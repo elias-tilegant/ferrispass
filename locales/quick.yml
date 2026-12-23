@@ -119,6 +119,10 @@ quick:
     nothing:
       en: There is nothing to copy in this entry.
       de: In diesem Eintrag gibt es nichts zu kopieren.
+    # The same place, for a note. The panel never shows its text.
+    note:
+      en: You read the note in FerrisPass.
+      de: Die Notiz liest du in FerrisPass.
   # The page in the place of the results: a title, a sentence and buttons.
   empty:
     text:
@@ -143,10 +147,6 @@ quick:
       en: Switch in main window
       de: Im Hauptfenster wechseln
   locked:
-    # Typed ahead while locked, with Touch ID set up.
-    search_pending:
-      en: Search waiting
-      de: Suche vorgemerkt
     title:
       en: Your vaults are locked
       de: Deine Tresore sind gesperrt
@@ -157,8 +157,8 @@ quick:
       en: Your search starts once the vaults are unlocked.
       de: Deine Suche startet nach dem Entsperren.
     failed:
-      en: Unlocking didn't work. Try again, or open FerrisPass (⌘O).
-      de: Entsperren hat nicht geklappt. Versuch es noch einmal oder öffne FerrisPass (⌘O).
+      en: Unlocking didn't work. Try again, or open FerrisPass.
+      de: Entsperren hat nicht geklappt. Versuch es noch einmal oder öffne FerrisPass.
     expired:
       en: After 30 seconds, what you typed was discarded. You can type it again.
       de: Nach 30 Sekunden wurde deine Eingabe verworfen. Du kannst sie noch einmal eintippen.
@@ -173,10 +173,12 @@ quick:
     confirm:
       en: Confirm it in the macOS dialog.
       de: Bestätige es im Dialog von macOS.
-    # Only after a confirmed Touch ID is the vault named.
-    still_unlocking:
-      en: Still unlocking %{vault}...
-      de: "%{vault} wird noch entsperrt ..."
+    # What macOS puts into its own sentence in the Touch ID dialog, "FerrisPass
+    # is trying to unlock your vaults." It has no capital and no full stop, and
+    # it names no vault.
+    touch_id_reason:
+      en: unlock your vaults
+      de: deine Tresore entsperren
     # The special cases while locked.
     needs_main_window:
       en: Unlock your vaults in the main window.

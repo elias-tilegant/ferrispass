@@ -2,15 +2,15 @@
 //! palette and the main window's list.
 //!
 //! A row shows the type tile, the title with at most one chip, a second
-//! line with the customer, the client and the user, and the vault badge at
-//! its end. In the panel it also shows the keys that select it, ⌘1 to ⌘9,
-//! and a ghost button with its verb while it is selected or under the
-//! pointer.
+//! line with the customer, the client and the user, and at its end the role
+//! of an SAP system as a word and the vault badge. In the panel it also shows
+//! the keys that select it, ⌘1 to ⌘9, and a ghost button with its verb while
+//! it is selected or under the pointer.
 //!
 //! For VoiceOver a row is one node, an option in a list box, with its place
 //! in the list, whether it is selected, and a name that puts what the row
 //! shows into words: [`RowParts::accessible_name`]. The tile, the chip, the
-//! badge and the texts write no node of their own: none of them gets an
+//! role, the badge and the texts write no node of their own: none of them gets an
 //! element id or a role, and the texts are plain strings, not GPUI text
 //! with an id. The tests render the parts and read the source for the
 //! calls that would give one of them a node; only a device session shows
@@ -48,6 +48,7 @@ use gpui::{
 };
 
 use super::button::{ClickHandler, voiceover_press};
+use super::fitted_text::{FittedText, GivesWay};
 use super::keycap::{keys_text, parse_keys};
 use super::{AccessibilityId, Button, Chip, Tile, VaultBadge};
 use crate::ui::ds::ActiveTokens as _;
@@ -164,16 +165,21 @@ impl RowParts {
 
     /// The second line, the customer, the client and the user between
     /// middle dots; a row of one line has room for the customer and the
-    /// user. What tells the entry from one like it begins either. `None`
-    /// when there is nothing to show.
-    fn second_line(&self, density: RowDensity) -> Option<SharedString> {
-        let parts = if density.two_lines() {
-            vec![&self.apart, &self.customer, &self.client, &self.user]
+    /// user. What tells the entry from one like it begins either. A user
+    /// name that is an address gives way before its `@`. `None` when there is
+    /// nothing to show.
+    fn second_line(&self, density: RowDensity) -> Option<FittedText> {
+        let before = if density.two_lines() {
+            vec![&self.apart, &self.customer, &self.client]
         } else {
-            vec![&self.apart, &self.customer, &self.user]
+            vec![&self.apart, &self.customer]
         };
-        let line = words(parts.into_iter().flatten()).join(LINE_SEPARATOR);
-        (!line.is_empty()).then(|| line.into())
+        let mut line = words(before.into_iter().flatten());
+        let user = words(&self.user).pop();
+        line.extend(user.clone());
+        let line = line.join(LINE_SEPARATOR);
+        let address = user.and_then(|user| GivesWay::user(&user, line.len() - user.len()));
+        (!line.is_empty()).then(|| FittedText::new(line, address))
     }
 }
 
@@ -227,6 +233,7 @@ pub struct Row {
     parts: RowParts,
     tile: Tile,
     chip: Option<Chip>,
+    role: Option<(SharedString, bool)>,
     badge: Option<VaultBadge>,
     selected: bool,
     focused: bool,
@@ -261,6 +268,7 @@ impl Row {
             parts,
             tile,
             chip: None,
+            role: None,
             badge: badge.into(),
             selected: false,
             focused: true,
@@ -278,6 +286,15 @@ impl Row {
     /// The chip after the title, at most one per row.
     pub fn chip(mut self, chip: Chip) -> Self {
         self.chip = Some(chip);
+        self
+    }
+
+    /// The role of an SAP system as a word, such as "Quality", at the end of
+    /// the row before its keys, where the words of all rows stand under one
+    /// another. It is in ochre for a `production` system and quiet for any
+    /// other.
+    pub fn role_mark(mut self, word: impl Into<SharedString>, production: bool) -> Self {
+        self.role = Some((word.into(), production));
         self
     }
 
@@ -388,8 +405,8 @@ fn title(text: SharedString, selected: bool, colors: &ColorSet) -> Div {
 }
 
 /// The second line, in `Callout`: `text_primary` on the selected row and
-/// `text_secondary` on the others, cut off in the middle.
-fn second_line(text: SharedString, selected: bool, colors: &ColorSet) -> Div {
+/// `text_secondary` on the others.
+fn second_line(text: FittedText, selected: bool, colors: &ColorSet) -> Div {
     let color = if selected {
         colors.text_primary
     } else {
@@ -398,12 +415,28 @@ fn second_line(text: SharedString, selected: bool, colors: &ColorSet) -> Div {
     div()
         .debug_selector(|| "fp-row-second-line".into())
         .min_w(px(0.))
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .text_ellipsis_middle()
         .text_style(TextStyle::Callout)
         .text_color(color.hsla)
         .child(text)
+}
+
+/// The role of a system, in the `Callout` of the second line. That it is a
+/// production system says the word, not the color alone.
+fn role_mark(word: SharedString, production: bool, selected: bool, colors: &ColorSet) -> Div {
+    let color = if production {
+        colors.prd_chip_text
+    } else if selected {
+        colors.text_primary
+    } else {
+        colors.text_secondary
+    };
+    div()
+        .debug_selector(|| "fp-row-role".into())
+        .flex_none()
+        .whitespace_nowrap()
+        .text_style(TextStyle::Callout)
+        .text_color(color.hsla)
+        .child(word)
 }
 
 /// The surface of a row: none, `flash_copy_bg` right after a copy,
@@ -436,8 +469,8 @@ fn keys_hint(keys: SharedString, colors: &ColorSet) -> Div {
 }
 
 /// What a row draws inside its node, each part as the row builds it: the
-/// tile, the title, the chip, the second line, the vault badge, the keys that
-/// select the row, and the verb while it shows. None of them but the verb has
+/// tile, the title, the chip, the second line, the role, the vault badge, the
+/// keys that select the row, and the verb while it shows. None of them but the verb has
 /// an element id or a role, so GPUI writes no node for them and the row's
 /// name says what they show; the verb is a button inside the option. The
 /// title, the second line and the keys are plain `Div`s: GPUI gives a role
@@ -449,6 +482,7 @@ struct Inside {
     tile: Tile,
     title: Div,
     chip: Option<Chip>,
+    role: Option<Div>,
     second_line: Option<Div>,
     badge: Option<VaultBadge>,
     keys: Option<Div>,
@@ -476,6 +510,9 @@ impl Row {
             tile: self.tile.selected(selected).bare(!self.density.two_lines()),
             title: title(self.parts.title, selected, colors),
             chip: self.chip.map(|chip| chip.on_selection(selected)),
+            role: self
+                .role
+                .map(|(word, production)| role_mark(word, production, selected, colors)),
             second_line: second,
             badge: self.badge,
             keys,
@@ -486,7 +523,7 @@ impl Row {
 
 /// Puts what a row draws inside its node in its place: the tile, then the
 /// title with the chip and the second line, on two lines or on one, then
-/// the badge, the keys and the verb.
+/// the role, the badge, the keys and the verb.
 fn lay_out(row: Stateful<Div>, inside: Inside, density: RowDensity) -> Stateful<Div> {
     let title_line = div()
         .flex()
@@ -531,6 +568,7 @@ fn lay_out(row: Stateful<Div>, inside: Inside, density: RowDensity) -> Stateful<
     };
     row.child(inside.tile)
         .child(text)
+        .children(inside.role)
         .children(inside.badge)
         .children(inside.keys)
         .children(inside.verb.map(|verb| {
@@ -1185,7 +1223,8 @@ mod tests {
                 Some(AbsoluteLength::Rems(u(style.size()))),
                 "selected: {selected}"
             );
-            let mut second = second_line(text("Nordhafen AG"), selected, colors);
+            let line_of = FittedText::new(text("Nordhafen AG"), None);
+            let mut second = second_line(line_of, selected, colors);
             let second = Styled::text_style(&mut second).clone();
             assert_eq!(second.color, Some(line), "selected: {selected}");
         }
@@ -1285,19 +1324,80 @@ mod tests {
             .into_any_element()
         });
         assert_eq!(cx.debug_bounds("fp-row-second-line"), None);
+        let line = |parts: RowParts, density| {
+            parts
+                .second_line(density)
+                .map(|line| line.text().to_string())
+        };
+        let note = RowParts::new(text("Note"), text("Door codes"));
+        assert_eq!(line(note, RowDensity::Panel48), None);
         assert_eq!(
-            RowParts::new(text("Note"), text("Door codes")).second_line(RowDensity::Panel48),
-            None
-        );
-        assert_eq!(
-            nhp().second_line(RowDensity::Panel48).as_deref(),
+            line(nhp(), RowDensity::Panel48).as_deref(),
             Some("Nordhafen AG · Client 100 · N.WEISS")
         );
         assert_eq!(
-            nhp().second_line(RowDensity::Compact28).as_deref(),
+            line(nhp(), RowDensity::Compact28).as_deref(),
             Some("Nordhafen AG · N.WEISS"),
             "one line has room for the customer and the user"
         );
+    }
+
+    /// A user name that is an address gives way before its `@`, wherever it
+    /// stands in the second line. Any other user name does not.
+    #[test]
+    fn an_address_in_the_second_line_gives_way_before_its_domain() {
+        for (density, start) in [
+            (RowDensity::Panel48, "Nordhafen AG · Client 100 · "),
+            (RowDensity::Compact28, "Nordhafen AG · "),
+        ] {
+            let address = "petra.engel@nordhafen.example";
+            let line = nhp().user(address).second_line(density).expect("a line");
+            assert_eq!(line.text().as_ref(), format!("{start}{address}"));
+            let gives = GivesWay::user(address, start.len()).expect("an address");
+            assert_eq!(line.gives(), [gives], "{density:?}");
+            let line = nhp().second_line(density).expect("a line");
+            assert_eq!(line.gives(), [], "{density:?}");
+        }
+    }
+
+    /// The role of a system stands at the end of the row, next to its keys
+    /// and at their height, and under the one of the row above, whatever the
+    /// titles are. A long title ends before it. It is in ochre for a
+    /// production system only.
+    #[gpui::test]
+    fn the_role_is_a_word_at_the_end_of_the_row(cx: &mut TestAppContext) {
+        const LONG: &str = "NHP 100 Nordhafen Logistik Gruppe Europa Lagerverwaltung";
+        let mut ends = Vec::new();
+        for (title, number) in [("NHQ 100", 1), (LONG, 9)] {
+            let cx = probe::window(cx, move |_, _| {
+                let parts = RowParts::new(text("SAP system"), text(title)).user(text("N.WEISS"));
+                let row = Row::new("row", 0, 1, parts, Tile::new(IconName::Globe), None)
+                    .density(RowDensity::Panel48)
+                    .role_mark(text("Production"), true)
+                    .shortcut_index(number);
+                div().w(px(404.)).child(row).into_any_element()
+            });
+            let mut part = |name| cx.debug_bounds(name).expect(name);
+            let (heading, role) = (part("fp-row-title"), part("fp-row-role"));
+            assert!(heading.right() < role.left(), "{title}: the title is cut");
+            let keys = part("fp-row-keys");
+            assert!(role.right() < keys.left(), "{title}");
+            let apart = role.center().y - keys.center().y;
+            assert!(apart.abs() < px(1.), "{title}: {apart:?} off the keys");
+            ends.push(role.right());
+        }
+        assert_eq!(ends[0], ends[1], "the words stand under one another");
+
+        let colors = &crate::ui::ds::tokens::LIGHT;
+        for (production, selected, color) in [
+            (true, true, colors.prd_chip_text),
+            (true, false, colors.prd_chip_text),
+            (false, true, colors.text_primary),
+            (false, false, colors.text_secondary),
+        ] {
+            let mut word = role_mark(text("Quality"), production, selected, colors);
+            assert_eq!(word.style().text.color, Some(color.hsla));
+        }
     }
 
     /// Rows are 44 points high in the main window's list and 28 in its

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use ::keepass::db::{Database, GroupMut, fields};
+use gpui::accesskit::Live;
 use gpui::{
     AnyWindowHandle, Entity, RenderOnce, Role, SharedString, TestAppContext, WeakEntity,
     WindowBackgroundAppearance, WindowKind,
@@ -32,6 +33,8 @@ use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::keepass::repository::snapshot_from_database;
 use crate::keepass::{FAVORITE_TAG, VaultDocument};
 use crate::tr;
+use crate::ui::ds::components::announced::heard;
+use crate::ui::ds::components::fitted_text::tests::drawn_texts;
 use crate::ui::ds::components::{
     BarNotice, BarStatus, CopyThread, SearchGroup, ThreadState, probe,
 };
@@ -843,6 +846,8 @@ fn panel_actions_use_the_panel_selection_not_the_main_windows(cx: &mut TestAppCo
 
 // ---------------------------------------------------------- names and bar --
 
+/// The row's name has the role in words, and at its end the row shows the
+/// role as one word. The letters of a role stand in neither.
 #[gpui::test]
 fn a_row_is_named_after_the_pattern_and_never_by_the_letters_prd(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
@@ -857,10 +862,7 @@ fn a_row_is_named_after_the_pattern_and_never_by_the_letters_prd(cx: &mut TestAp
         name.contains(production.as_ref()),
         "the role in words: {name}"
     );
-    assert!(
-        !name.contains("PRD"),
-        "the letters stay on the chip: {name}"
-    );
+    assert!(!name.contains("PRD"), "letters for the role: {name}");
     assert_eq!(
         name.to_string(),
         format!(
@@ -869,9 +871,11 @@ fn a_row_is_named_after_the_pattern_and_never_by_the_letters_prd(cx: &mut TestAp
             tr!("glossary.sap_client")
         )
     );
-    let (tone, letters) = hit.chip.clone().expect("a chip");
-    assert_eq!(tone, crate::ui::ds::components::ChipTone::Production);
-    assert_eq!(letters.as_ref(), "PRD");
+    assert_eq!(hit.role, Some(tr!("glossary.role_in_a_list.production")));
+    assert!(
+        apps::drawn(cx, panel, "fp-row-role"),
+        "the row shows the word"
+    );
 
     // The row's node takes that name.
     let model = vm.read_with(cx, |vm, _| vm.clone());
@@ -1177,9 +1181,7 @@ fn a_production_role_in_a_protected_field_counts_in_the_panel(cx: &mut TestAppCo
     // it takes from the protected field.
     let hit = vm.read_with(cx, |vm, _| vm.results()[0].clone());
     assert!(hit.production);
-    let (tone, letters) = hit.chip.clone().expect("a chip");
-    assert_eq!(tone, crate::ui::ds::components::ChipTone::Production);
-    assert_eq!(letters.as_ref(), "PRD");
+    assert_eq!(hit.role, Some(tr!("glossary.role_in_a_list.production")));
     let name = hit.parts.accessible_name();
     assert!(
         name.contains(tr!("glossary.role.production_system").as_ref()),
@@ -1191,9 +1193,9 @@ fn a_production_role_in_a_protected_field_counts_in_the_panel(cx: &mut TestAppCo
 /// but never make a production system an ordinary one. NHP 100 has the
 /// production letter in its SID and plain `SAP_HOST`, `SAP_INSTANCE` and
 /// `SAP_CLIENT`, so the fields the row shows make it a production system
-/// and its chip says PRD. Its protected `SAP_ROLE` of QAS would make it a
+/// and the row says so. Its protected `SAP_ROLE` of QAS would make it a
 /// quality system, were the whole entry the only answer: then a row that
-/// shows PRD would sign in from an empty search. It stays a production
+/// says "Production" would sign in from an empty search. It stays a production
 /// system: from an empty search Return signs in to nothing, and the one
 /// exact match waits like any production system.
 #[gpui::test]
@@ -1213,9 +1215,7 @@ fn a_protected_role_never_takes_production_away_in_the_panel(cx: &mut TestAppCon
     let vm = app.vm(cx);
     assert_eq!(app.selected_title(cx).as_deref(), Some("NHP 100"));
     let hit = vm.read_with(cx, |vm, _| vm.results()[0].clone());
-    let (tone, letters) = hit.chip.clone().expect("a chip");
-    assert_eq!(tone, crate::ui::ds::components::ChipTone::Production);
-    assert_eq!(letters.as_ref(), "PRD");
+    assert_eq!(hit.role, Some(tr!("glossary.role_in_a_list.production")));
 
     keys(cx, panel, "enter");
     assert!(
@@ -2423,8 +2423,8 @@ fn announces(role: Option<Role>) -> bool {
     )
 }
 
-/// What the panel has to say goes into its bar, what failed too, and
-/// nowhere else: no copy, failed copy, refused website or sign-in puts up a
+/// What the panel has to say goes into its bar, what failed too, where
+/// VoiceOver reads it out, and nowhere else: no copy, failed copy, refused website or sign-in puts up a
 /// notification, in the panel or in
 /// the main window, and neither a row nor the group around the list is a
 /// live region or has a role that announces itself.
@@ -2474,6 +2474,7 @@ fn what_the_panel_says_stays_in_its_bar(cx: &mut TestAppContext) {
             keys(cx, panel, "escape");
         }
         type_into(cx, panel, query);
+        heard();
         if keystrokes.is_empty() {
             open_address(cx, panel);
         } else {
@@ -2481,6 +2482,12 @@ fn what_the_panel_says_stays_in_its_bar(cx: &mut TestAppContext) {
         }
         let step = format!("{query}, {keystrokes}");
         assert_eq!(status(cx), said, "{step}: the bar says it");
+        let aloud = match (&said, failed) {
+            (Some(said), _) => Some((said.to_string(), Live::Polite)),
+            (None, Some(error)) => Some((error.text().to_string(), Live::Assertive)),
+            (None, None) => None,
+        };
+        assert_eq!(heard().pop(), aloud, "{step}: VoiceOver reads it out");
         assert_eq!(
             bar(cx).notice,
             failed.map(|error| BarNotice::Failed(error.text())),
@@ -2531,9 +2538,9 @@ fn what_the_panel_says_stays_in_its_bar(cx: &mut TestAppContext) {
 }
 
 /// No notification and no live region in the panel's code either, so a
-/// path the tests above do not drive is held too. What failed is an alert,
+/// path the tests above do not drive is held too. What failed is read out,
 /// and that is the bar's work (`action_bar.rs`), so the panel's own files
-/// have none.
+/// have nothing of the kind.
 #[test]
 fn the_panel_builds_no_notification_and_no_live_region() {
     let mut found = Vec::new();
@@ -2630,10 +2637,11 @@ fn rows_for_the_same_system_are_counted_in_the_bar(cx: &mut TestAppContext) {
 
 /// Two customers' systems with the same SID and client, told apart only by
 /// their titles: the bar names the title of the selected one with its
-/// user, and counts the rows. A title too long for the line is shortened in
-/// the middle, so its end and the user stay. A row with the same title as
-/// the only other one gains nothing from naming it and keeps the sentence
-/// with the system. A protected SID or client pairs with nothing.
+/// user, and counts the rows. In the bar a title too long for the line loses
+/// its middle behind the system and the client, so those, its end, the user
+/// and the count stay. A row with the same title as the only other one gains
+/// nothing from naming it and keeps the sentence with the system. A protected
+/// SID or client pairs with nothing.
 #[gpui::test]
 fn the_bar_names_the_title_when_two_customers_share_a_system(cx: &mut TestAppContext) {
     const LONG: &str = "P02 100 Lindenau Beteiligungsgesellschaft für Hafenlogistik mbH, Werk Nord";
@@ -2686,14 +2694,22 @@ fn the_bar_names_the_title_when_two_customers_share_a_system(cx: &mut TestAppCon
     assert_eq!(said(cx).1, None);
     keys(cx, panel, "escape");
     type_into(cx, panel, "p02");
+    drawn_texts();
     keys(cx, panel, "down");
+    let shown = drawn_texts();
     assert_eq!(app.selected_title(cx).as_deref(), Some(LONG));
     let (words, count) = said(cx);
     assert_eq!(count, two);
-    assert!(!words.contains(LONG), "{words}");
-    for kept in ["P02 100 Lindenau", "Werk Nord", "N.WEISS"] {
-        assert!(words.contains(kept), "{kept} is cut from {words}");
+    assert!(words.contains(LONG), "VoiceOver reads all of it: {words}");
+    let count = apps::bounds(cx, panel, "fp-action-bar-said");
+    let status = apps::bounds(cx, panel, "fp-action-bar-status");
+    let shown = shown.last().expect("the sentence is drawn last");
+    assert!(!shown.contains(LONG), "{shown}");
+    for kept in ["P02 100 ", "Nord", "N.WEISS"] {
+        assert!(shown.contains(kept), "{kept} is cut from {shown}");
     }
+    assert_eq!(count.top(), status.top(), "the count is pushed out");
+    assert!(count.right() <= status.right(), "the count is cut");
 
     keys(cx, panel, "escape");
     type_into(cx, panel, "p03");

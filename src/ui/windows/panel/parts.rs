@@ -18,12 +18,12 @@ use gpui_component::input::InputState;
 
 use super::view::PanelView;
 use crate::app::kinds::EntryKind;
-use crate::app::registry::{self, CommandId};
+use crate::app::registry::{self, CommandId, UrlKind};
 use crate::app::services::one_time_code;
 use crate::keepass::OtpDisplay;
 use crate::tr;
 use crate::ui::ds::components::{
-    AccessibilityId, ActionBar, Button, Chip, CopyState, CopyThread, FieldCard, ResultList, Row,
+    AccessibilityId, ActionBar, Button, CopyState, CopyThread, FieldCard, ResultList, Row,
     RowDensity, SearchGroup, SearchLine, Shortcut, Tile,
 };
 use crate::ui::ds::icons::FpIcon;
@@ -41,17 +41,30 @@ const PAGE_TEXT_WIDTH: f32 = 560.0;
 /// How much of the preview's first line the vault's name may take, in points.
 const VAULT_WIDTH: f32 = 120.0;
 
-/// The tile of a row: the id of an SAP system, or its glyph while no id is
-/// known, the glyph of remote access, and the icon a web login has in the
+/// The glyph of an entry that shows neither a system id nor an icon of its
+/// own: the one of its kind, the globe for a login to a website, and a key
+/// for what is no website and no note.
+pub(super) fn glyph(hit: &Hit) -> FpIcon {
+    match &hit.kind {
+        EntryKind::Sap(_) => FpIcon::TypeSap,
+        EntryKind::Remote(_) => FpIcon::TypeRemote,
+        EntryKind::Web(_) if hit.note => FpIcon::TypeNote,
+        EntryKind::Web(_) if hit.url == UrlKind::Web => FpIcon::TypeWeb,
+        EntryKind::Web(_) => FpIcon::Key,
+    }
+}
+
+/// The tile of a row: the id of an SAP system, the icon the entry has in the
 /// vault, or its glyph.
 fn tile(hit: &Hit) -> Tile {
-    let tile = match &hit.kind {
-        EntryKind::Sap(sap) => match &sap.sid {
-            Some(sid) => Tile::monogram(sid),
-            None => Tile::new(FpIcon::TypeSap),
-        },
-        EntryKind::Remote(_) => Tile::new(FpIcon::TypeRemote),
-        EntryKind::Web(_) => Tile::website(hit.icon.clone()),
+    let sid = match &hit.kind {
+        EntryKind::Sap(sap) => sap.sid.as_ref(),
+        EntryKind::Remote(_) | EntryKind::Web(_) => None,
+    };
+    let tile = match (sid, &hit.icon) {
+        (Some(sid), _) => Tile::monogram(sid),
+        (None, Some(icon)) => Tile::website(Some(icon.clone())),
+        (None, None) => Tile::new(glyph(hit)),
     };
     tile.production(hit.production)
 }
@@ -62,7 +75,8 @@ pub(super) fn action_bar(model: &BarModel) -> ActionBar {
         .open(model.actions == Some(true))
         .news(model.news);
     if let Some((keys, words)) = &model.action {
-        bar = bar.primary(Shortcut::from_keystroke(keys, words.clone()));
+        let action = Shortcut::from_keystroke(keys, words.clone());
+        bar = bar.primary(action.gives_way(model.gives.clone()));
     }
     if let Some(notice) = &model.notice {
         bar = bar.notice(notice.clone());
@@ -94,8 +108,8 @@ pub(super) fn row(
     .density(RowDensity::Panel48)
     .selected(selected)
     .accessibility_id(AccessibilityId::new("panel", "row", index));
-    if let Some((tone, letters)) = &hit.chip {
-        row = row.chip(Chip::new(*tone, letters.clone()));
+    if let Some(role) = &hit.role {
+        row = row.role_mark(role.clone(), hit.production);
     }
     if let Ok(number) = u8::try_from(index + 1)
         && number <= 9
@@ -205,6 +219,8 @@ pub(super) struct PreviewParts {
     pub(super) about: SharedString,
     pub(super) vault: SharedString,
     pub(super) cards: Vec<(Value, FieldCard)>,
+    /// What stands in the place of the cards when there is none.
+    pub(super) nothing: SharedString,
 }
 
 /// Builds the preview of `model`, with `code` as the time of its one-time
@@ -268,6 +284,11 @@ pub(super) fn preview(
             .into_iter()
             .flatten()
             .collect(),
+        nothing: if model.note {
+            tr!("quick.preview.note")
+        } else {
+            tr!("quick.preview.nothing")
+        },
     }
 }
 
@@ -297,6 +318,7 @@ pub(super) fn assemble_preview(
         about,
         vault,
         cards,
+        nothing,
     } = parts;
     let head = div()
         .flex()
@@ -395,7 +417,7 @@ pub(super) fn assemble_preview(
                             .debug_selector(|| "fp-preview-nothing".into())
                             .text_style(TextStyle::Body)
                             .text_color(colors.text_secondary.hsla)
-                            .child(tr!("quick.preview.nothing")),
+                            .child(nothing),
                     )
                 })
         }))
@@ -459,8 +481,8 @@ pub(super) fn missing(vm: &PanelVm, vault: &SharedString) -> Option<Missing> {
 
 /// A page in the middle of the panel: a picture, a title, a sentence and
 /// what to press, one under the other. The sentence keeps the room of two
-/// lines, and under a picture the button keeps its own, so that nothing moves
-/// when the sentence changes or the button goes while a vault opens.
+/// lines and the buttons keep theirs, so that nothing moves when the sentence
+/// changes or a button goes, while a vault opens or the action list is open.
 pub(super) fn page(
     picture: Option<AnyElement>,
     title: impl IntoElement,
@@ -508,9 +530,12 @@ pub(super) fn page(
                 .items_center()
                 .gap(u(dimension::SPACE_8))
                 .pt(u(dimension::SPACE_16))
-                .when(pictured, |this| {
-                    this.h(u(dimension::SPACE_16 + dimension::HEIGHT_CAPSULE))
-                })
+                .h(u(dimension::SPACE_16
+                    + if pictured {
+                        dimension::HEIGHT_CAPSULE
+                    } else {
+                        dimension::HEIGHT_CONTROL
+                    }))
                 .children(buttons),
         )
 }

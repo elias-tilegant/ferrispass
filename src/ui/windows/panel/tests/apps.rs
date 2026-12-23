@@ -14,6 +14,8 @@ use crate::app::Overlay;
 use crate::app::settings::{TextSize, ThemeChoice};
 use crate::platform::activation::fake as shown;
 use crate::ui::ds::components::CopyState;
+use crate::ui::ds::components::fitted_text::tests::drawn_texts;
+use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::typography::TextStyle;
 use crate::ui::vm::panel::{PanelError, Value};
 use crate::ui::windows::panel::parts::{CodeTime, CopyHandler, PreviewParts, missing, preview};
@@ -501,13 +503,16 @@ fn the_preview_shows_the_user_and_hides_the_secret_and_the_code(cx: &mut TestApp
                 about,
                 vault,
                 cards,
+                nothing,
             } = preview(
                 &model,
                 Some(CodeTime::of(&otp)),
                 |_| CopyState::Idle,
                 &on_copy,
             );
-            let mut texts = vec![title.to_string(), about.to_string(), vault.to_string()];
+            let mut texts = [title, about, vault, nothing]
+                .map(|text| text.to_string())
+                .to_vec();
             let mut names = Vec::new();
             for (value, card) in cards {
                 let node = card.node(window, cx);
@@ -931,17 +936,19 @@ fn the_ring_ticks_only_while_a_code_is_shown(cx: &mut TestAppContext) {
     assert_eq!(ticks_in_a_second(cx), 0, "a code nobody can read");
 }
 
-/// Under the title stands what the entry is, when something says so. A note
-/// and a door code are no web logins, and the address of a remote desktop is
-/// remote access. The cards of all of them begin at the same height.
+/// Under the title stands what the entry is, when something says so: only one
+/// with a website is a login, and the address of a remote desktop is remote
+/// access. A door code and a password without a website are not called
+/// anything. The cards of all of them begin at the same height.
 #[gpui::test]
-fn the_preview_calls_only_a_website_a_web_login(cx: &mut TestAppContext) {
+fn the_preview_calls_only_a_website_a_login(cx: &mut TestAppContext) {
     let app = open_app(
         cx,
         &[
             entry("Webmail").user("nora").url("mail.example.com/login"),
             entry("Door").user("4711").notes("side entrance"),
             entry("Files").user("nora").url("ftp://files.example"),
+            entry("Home").user("engel").password("x"),
             entry("Terminal")
                 .user("nweiss")
                 .url("rdp://ts1.nordhafen.example"),
@@ -953,6 +960,7 @@ fn the_preview_calls_only_a_website_a_web_login(cx: &mut TestAppContext) {
         ("webmail", tr!("glossary.type.web_login")),
         ("door", SharedString::default()),
         ("files", SharedString::default()),
+        ("home", SharedString::default()),
         ("terminal", tr!("glossary.type.remote_access")),
     ] {
         type_into(cx, panel, search);
@@ -964,6 +972,137 @@ fn the_preview_calls_only_a_website_a_web_login(cx: &mut TestAppContext) {
         keys(cx, panel, "escape");
     }
     assert!(tops.iter().all(|top| *top == tops[0]), "{tops:?}");
+}
+
+/// An entry with a text and nothing else is a note, on the row, for VoiceOver
+/// and in the preview, and gets the glyph of one. Anything else in it, also a
+/// protected field, and it is no longer called that. Of the text itself
+/// nothing is shown.
+#[gpui::test]
+fn only_an_entry_with_nothing_but_a_text_is_a_note(cx: &mut TestAppContext) {
+    const TEXT: &str = "frame number WTU 204 K";
+    let app = open_app(
+        cx,
+        &[
+            entry("A plain one").notes(TEXT),
+            entry("B user").notes(TEXT).user("nora"),
+            entry("C password").notes(TEXT).password("x"),
+            entry("D website").notes(TEXT).url("https://shop.example"),
+            entry("E code").notes(TEXT).field("otp", OTP),
+            entry("F field").notes(TEXT).field("Number", "4711"),
+            entry("G protected").notes(TEXT).protected("PIN", "4711"),
+            entry("H title only"),
+        ],
+    );
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "");
+    let vm = app.vm(cx);
+    let hits = vm.read_with(cx, |vm, _| vm.results().to_vec());
+    assert_eq!(hits.len(), 8);
+    for hit in hits {
+        let name = hit.parts.accessible_name();
+        let note = hit.title.as_ref() == "A plain one";
+        let word = tr!("glossary.type.secure_note");
+        assert_eq!(hit.note, note, "{name}");
+        assert_eq!(name.contains(word.as_ref()), note, "{name}");
+        assert_eq!(hit.about == word, note, "{name}");
+        for text in [&name, &hit.about] {
+            assert!(!text.contains("WTU"), "{text}");
+        }
+        let glyph = match hit.title.as_ref() {
+            "A plain one" => FpIcon::TypeNote,
+            "D website" => FpIcon::TypeWeb,
+            _ => FpIcon::Key,
+        };
+        assert_eq!(super::super::parts::glyph(&hit), glyph, "{name}");
+    }
+}
+
+/// A user name that is an address loses letters before its `@` and keeps the
+/// domain whole, on the row, on the card and in the bar. The title in the
+/// bar gives way before it, but never the system and the client.
+#[gpui::test]
+fn an_address_keeps_its_domain_on_the_row_the_card_and_in_the_bar(cx: &mut TestAppContext) {
+    const DOMAIN: &str = "@nordhafen.example";
+    let address = "technischer.benutzer.integration.logistik.europa@nordhafen.example";
+    let system = |title| {
+        entry(title)
+            .user(address)
+            .password("sp-nhq")
+            .field("SAP_HOST", "nhq.example")
+            .field("SAP_INSTANCE", "00")
+            .field("SAP_CLIENT", "100")
+    };
+    let app = open_app(
+        cx,
+        &[
+            entry("Portal").user(address).url("https://portal.example"),
+            system("NHQ 100 Nordhafen Logistik Gruppe Bremerhaven"),
+            system("NHQ 100 Nordhafen Logistik Gruppe Rostock"),
+        ],
+    );
+    let panel = app.open_panel(cx);
+    let mut texts = |search: &str| {
+        drawn_texts();
+        type_into(cx, panel, search);
+        let texts = drawn_texts();
+        keys(cx, panel, "escape");
+        texts
+    };
+    let shortened = |text: &str| {
+        let before = text
+            .strip_suffix(DOMAIN)
+            .and_then(|text| text.strip_suffix('…'));
+        before.is_some_and(|before| before.starts_with("te"))
+    };
+    let portal = texts("portal");
+    // The card has less room than the row, so it shows less of the name.
+    let shown: Vec<&String> = portal.iter().filter(|text| shortened(text)).collect();
+    let shorter = shown.iter().any(|text| text.len() < shown[0].len());
+    let longer = shown.iter().any(|text| text.len() > shown[0].len());
+    assert!(shorter || longer, "on the row and on the card: {portal:?}");
+    let name = portal.iter().filter(|text| text.starts_with("tech"));
+    let cut: Vec<&String> = name.filter(|text| text.contains('…')).collect();
+    assert_eq!(cut, shown, "nothing is shortened in another place");
+    let bar = texts("nhq 100");
+    let bar = bar.iter().rfind(|text| text.contains("NHQ 100"));
+    let bar = bar.expect("the sentence of the bar");
+    assert!(bar.contains(&format!("…{DOMAIN}")), "{bar}");
+    assert!(!bar.contains("Bremerhaven"), "{bar}");
+}
+
+/// Where a system stands is a word on its row, never letters, and a system
+/// that nothing tells it of has none.
+#[gpui::test]
+fn a_row_says_the_role_of_a_system_in_a_word(cx: &mut TestAppContext) {
+    let system = |title| {
+        entry(title)
+            .user("N.WEISS")
+            .field("SAP_HOST", "nh.example")
+            .field("SAP_INSTANCE", "00")
+    };
+    let titles = ["NHP 100", "NHQ 100", "NHD 100", "NHS 100", "NH1 100"];
+    let app = open_app(cx, &titles.map(system));
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "nh");
+    let hits = app.vm(cx).read_with(cx, |vm, _| vm.results().to_vec());
+    let role = |title: &str| {
+        let hit = hits.iter().find(|hit| hit.title.as_ref() == title);
+        hit.expect(title).role.clone()
+    };
+    let words = titles.map(|title| role(title).map(|word| word.to_string()));
+    let expected = ["Production", "Quality", "Development", "Sandbox"].map(String::from);
+    assert_eq!(words[..4], expected.map(Some));
+    assert_eq!(words[4], None);
+    let german = crate::i18n::shown_in::with(crate::i18n::Language::German, || {
+        [
+            tr!("glossary.role_in_a_list.production"),
+            tr!("glossary.role_in_a_list.quality"),
+            tr!("glossary.role_in_a_list.development"),
+            tr!("glossary.role_in_a_list.sandbox"),
+        ]
+    });
+    assert_eq!(german, ["Produktion", "Qualität", "Entwicklung", "Sandbox"]);
 }
 
 /// Rows that would read the same say what tells them apart, on the row and

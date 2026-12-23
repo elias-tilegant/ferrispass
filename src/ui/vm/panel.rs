@@ -31,18 +31,20 @@
 //!   the titles differ. While Return waits for a production system to
 //!   be picked, the bar says that instead.
 //! - A row is named after its entry: kind and title, the role in words, the
-//!   client, the user and the vault. The letters of a role, such as PRD,
-//!   stand on the row's chip and never in its name.
+//!   client, the user and the vault. The row shows the role as one word,
+//!   such as "Production", never as the letters SAP has for it.
+//! - A login is called one only when it has the address of a website, and an
+//!   entry with a text and nothing else is a note. What nothing tells is not
+//!   called anything.
 //! - Rows that would read the same say what tells them apart: the folder
 //!   they are in, or the host they lead to.
 //! - The panel shows an entry without its notes and its protected custom
 //!   fields ([`shown_fields`]): neither reaches a row, the preview or the
-//!   bar. Three
-//!   answers also read the whole entry, each a yes or no: whether it is a
-//!   production system, which it is when the fields the row shows say so
-//!   or the whole entry does, whether SAP GUI has a host and an instance to
-//!   sign in to, and whether signing in uses the client and the user the
-//!   row shows. The bar names them only then.
+//!   bar. Four answers also read the whole entry, each a yes or no: whether
+//!   it is a production system, which it is when the fields the row shows
+//!   say so or the whole entry does, whether it is a note, whether SAP GUI
+//!   has a host and an instance to sign in to, and whether signing in uses
+//!   the client and the user the row shows. The bar names them only then.
 //! - What Return does follows from what the entry has, in one place
 //!   (`registry::primary_command`): the bar, the action list and Return
 //!   never disagree, and none promises an action that has to fail.
@@ -66,7 +68,9 @@
 //! - The bar is one line ([`PanelVm::bar`]): at its start what Return does,
 //!   or why it waits, or what failed; after it one short state. While that
 //!   state is news, such as a copy or a copy that did not happen, the action
-//!   stands there in its short word and leaves it the room. What failed
+//!   stands there in its short word and leaves it the room. Otherwise a
+//!   sentence too long for the bar loses the end of a title and of the name
+//!   before an `@`, never the system, the client or the user. What failed
 //!   ([`PanelError`]) is set by the action and gone with the next key. Its
 //!   texts name no entry.
 //! - The action list is the command table's view of the selected row
@@ -83,7 +87,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{Keystroke, SharedString};
 
-use crate::app::kinds::{self, EntryKind, SapRole, SapSystem, Sid, Source};
+use crate::app::kinds::{self, EntryKind, SapRole, SapSystem, Sid};
 use crate::app::registry::{
     self, CommandCtx, CommandId, Enablement, SelectedKind, Selection, Surface, UrlKind,
 };
@@ -98,7 +102,7 @@ use crate::launch::{
     sap::{KEY_CLIENT, KEY_HOST, KEY_USER, normalize_client},
 };
 use crate::ui::ds::components::{
-    ActionKey, Actions, BarNotice, BarStatus, ChipTone, ListSelection, ResultsDrawn, RowInView,
+    ActionKey, Actions, BarNotice, BarStatus, GivesWay, ListSelection, ResultsDrawn, RowInView,
     RowParts, Shortcut, ThreadState, move_selection, select_by_number,
 };
 use crate::{tp, tr};
@@ -134,8 +138,10 @@ pub struct Hit {
     pub kind: EntryKind,
     /// The icon a web login has in the vault, for its tile.
     pub icon: Option<FaviconImage>,
-    /// The chip after the title: the letters of an SAP system's role.
-    pub chip: Option<(ChipTone, SharedString)>,
+    /// The word for an SAP system's role at the end of the row, "Quality".
+    pub role: Option<SharedString>,
+    /// All the entry holds is a text ([`is_note`]).
+    pub note: bool,
     /// The entry is a production system: the fields the row shows say so,
     /// or the whole entry does (see `Hit::new`).
     pub production: bool,
@@ -157,20 +163,21 @@ pub struct Hit {
 
 impl Hit {
     /// The row for `entry`, read from [`shown_fields`]: its notes and its
-    /// protected custom fields reach neither the row nor the bar. Three
+    /// protected custom fields reach neither the row nor the bar. Four
     /// answers also read the whole entry, protected fields included, each a
     /// yes or no that keeps no value of such a field:
     ///
     /// - Whether the entry is a production system: it is when the fields
     ///   the row shows make it one, or when the whole entry does. A
     ///   production role in a protected `SAP_ROLE` makes it one: a row the
-    ///   shown fields make an SAP system gets the production role and its
-    ///   chip, a row they make a web login or remote access gets no chip,
-    ///   and Return waits for either as for any production system. A
+    ///   shown fields make an SAP system says "Production", a row they make
+    ///   a web login or remote access says nothing of the kind, and Return
+    ///   waits for either as for any production system. A
     ///   protected field can add production but never take it away: a
     ///   protected `SAP_ROLE` of QAS leaves NHP 100, whose SID says
     ///   production, a production system, so an empty search does not sign
     ///   in to it.
+    /// - Whether the entry is a note, a text and nothing else ([`is_note`]).
     /// - Whether the entry has the host and the instance SAP GUI needs. The
     ///   launch reads protected fields too, so an entry the row shows as an
     ///   SAP system still signs in when it protects these two.
@@ -191,32 +198,27 @@ impl Hit {
             }
             EntryKind::Remote(_) | EntryKind::Web(_) => false,
         };
-        let chip = match &kind {
-            EntryKind::Sap(sap) => sap.role.map(|role| {
-                let tone = if role == SapRole::Prd {
-                    ChipTone::Production
-                } else {
-                    ChipTone::Neutral
-                };
-                (tone, SharedString::new_static(role_letters(role)))
-            }),
+        let role = match &kind {
+            EntryKind::Sap(sap) => sap.role.map(role_on_the_row),
             EntryKind::Remote(_) | EntryKind::Web(_) => None,
         };
+        let note = is_note(entry, &kind);
         Self {
             entry_id: entry.id.clone(),
             title: shown.title.clone().into(),
             user: shown.username.clone().into(),
-            about: about(&kind, UrlKind::of(&shown.url)),
+            about: about(&kind, UrlKind::of(&shown.url), note),
             address: shown.url.trim().to_string().into(),
             folder: shown.group_path.clone(),
             host: host(&shown, &kind),
-            parts: row_parts(&shown, &kind, vault),
+            parts: row_parts(&shown, &kind, note, vault),
             icon: match &kind {
                 EntryKind::Web(_) => shown.favicon.image.clone(),
                 EntryKind::Sap(_) | EntryKind::Remote(_) => None,
             },
             production,
-            chip,
+            role,
+            note,
             url: UrlKind::of(&shown.url),
             has_username: !shown.username.trim().is_empty(),
             has_password: shown.has_password,
@@ -341,13 +343,13 @@ fn signs_in_as(entry: &VaultEntry, client: &str, user: &str) -> bool {
     launched_client == client && launched_user == user
 }
 
-/// The letters of a role, as the chip shows them.
-fn role_letters(role: SapRole) -> &'static str {
+/// The role as the row shows it, one word at its end.
+fn role_on_the_row(role: SapRole) -> SharedString {
     match role {
-        SapRole::Prd => "PRD",
-        SapRole::Qas => "QAS",
-        SapRole::Dev => "DEV",
-        SapRole::Sbx => "SBX",
+        SapRole::Prd => tr!("glossary.role_in_a_list.production"),
+        SapRole::Qas => tr!("glossary.role_in_a_list.quality"),
+        SapRole::Dev => tr!("glossary.role_in_a_list.development"),
+        SapRole::Sbx => tr!("glossary.role_in_a_list.sandbox"),
     }
 }
 
@@ -361,17 +363,32 @@ fn role_word(role: SapRole) -> SharedString {
     }
 }
 
+/// Whether a text is all `entry` of `kind` holds: there is something in its
+/// notes, and it has no user name, password, one-time code, address or field
+/// of its own. This reads the whole entry, the notes and the protected fields
+/// too, and keeps only the answer.
+fn is_note(entry: &VaultEntry, kind: &EntryKind) -> bool {
+    let is_empty = |text: &str| text.trim().is_empty();
+    matches!(kind, EntryKind::Web(_))
+        && !is_empty(&entry.notes)
+        && is_empty(&entry.username)
+        && is_empty(&entry.url)
+        && !entry.has_password
+        && !entry.has_otp
+        && entry.custom_fields.is_empty()
+}
+
 /// The kind of an entry as a word. Every entry that is nothing else counts as
-/// a web login, a note and a door code too, so one is called that only when
-/// it has the address of a website; without one there is no word for it.
-fn kind_word(kind: &EntryKind, url: UrlKind) -> SharedString {
+/// a web login, a door code and a membership number too, so it is called a
+/// login only when it has the address of a website. A `note` is one because a
+/// text is all it holds. Without either there is no word for it.
+fn kind_word(kind: &EntryKind, url: UrlKind, note: bool) -> SharedString {
     match kind {
         EntryKind::Sap(_) => tr!("glossary.type.sap_system"),
         EntryKind::Remote(_) => tr!("glossary.type.remote_access"),
-        EntryKind::Web(web) if web.source == Source::Fallback && url != UrlKind::Web => {
-            SharedString::default()
-        }
-        EntryKind::Web(_) => tr!("glossary.type.web_login"),
+        EntryKind::Web(_) if note => tr!("glossary.type.secure_note"),
+        EntryKind::Web(_) if url == UrlKind::Web => tr!("glossary.type.web_login"),
+        EntryKind::Web(_) => SharedString::default(),
     }
 }
 
@@ -435,11 +452,13 @@ fn tell_apart(hits: &mut [Hit]) {
 /// What an entry of `kind` is, for the line under the preview's title: an
 /// SAP system by its role, "Production system · Client 100", and any other
 /// entry by its kind.
-fn about(kind: &EntryKind, url: UrlKind) -> SharedString {
+fn about(kind: &EntryKind, url: UrlKind, note: bool) -> SharedString {
     let EntryKind::Sap(sap) = kind else {
-        return kind_word(kind, url);
+        return kind_word(kind, url, note);
     };
-    let word = sap.role.map_or_else(|| kind_word(kind, url), role_word);
+    let word = sap
+        .role
+        .map_or_else(|| kind_word(kind, url, note), role_word);
     match client_words(sap) {
         Some(client) => format!("{word} \u{b7} {client}").into(),
         None => word,
@@ -457,11 +476,15 @@ fn client_words(sap: &SapSystem) -> Option<SharedString> {
 
 /// What a row says about `entry` of `kind` in `vault`: the kind and the
 /// title, the role in words, the client, the user and the vault. A part the
-/// entry does not have is left out. The role is always written out, so the
-/// name of a production system says "Production system" and never the
-/// letters on its chip.
-pub fn row_parts(entry: &VaultEntry, kind: &EntryKind, vault: &SharedString) -> RowParts {
-    let word = kind_word(kind, UrlKind::of(&entry.url));
+/// entry does not have is left out. `note` says that a text is all there is
+/// in it ([`is_note`]).
+pub fn row_parts(
+    entry: &VaultEntry,
+    kind: &EntryKind,
+    note: bool,
+    vault: &SharedString,
+) -> RowParts {
+    let word = kind_word(kind, UrlKind::of(&entry.url), note);
     let mut parts = RowParts::new(word, entry.title.clone());
     let mut user = entry.username.trim().to_string();
     if let EntryKind::Sap(sap) = kind {
@@ -487,7 +510,7 @@ pub fn row_parts(entry: &VaultEntry, kind: &EntryKind, vault: &SharedString) -> 
 /// What the panel shows of an entry: everything but its notes and its
 /// protected custom fields. A protected `SAP_USER` or `SAP_SID` therefore
 /// counts as not set, as it does for the search, and never reaches a row's
-/// name or the bar. `Hit::new` reads the whole entry for three answers
+/// name or the bar. `Hit::new` reads the whole entry for four answers
 /// only, each a yes or no.
 ///
 /// Built field by field, so neither is copied, and so a field added to
@@ -697,30 +720,29 @@ pub struct PreviewModel {
     pub user: Option<SharedString>,
     pub has_password: bool,
     pub has_code: bool,
+    /// All the entry holds is a text, which only the main window shows.
+    pub note: bool,
     /// The next one-time code is copied when it starts, so the preview
     /// counts down to it.
     pub waits_for_code: bool,
     pub address: Option<SharedString>,
 }
 
-/// The most characters of a title the bar's sentence shows, so that the
-/// user after it stays in view.
-const TITLE_SHOWN: usize = 40;
+/// What Return does, in words, and what of them gives way where the bar gets
+/// tight, in this order. The client and the user never do before the rest.
+#[derive(Clone, Default, PartialEq)]
+struct Sentence {
+    words: SharedString,
+    gives: Vec<GivesWay>,
+}
 
-/// `text` with its middle taken out once it is longer than `max`
-/// characters, so that its start and its end both show.
-fn shortened_in_the_middle(text: &str, max: usize) -> SharedString {
-    let count = text.chars().count();
-    if count <= max || max < 3 {
-        return text.to_string().into();
+impl From<SharedString> for Sentence {
+    fn from(words: SharedString) -> Self {
+        Self {
+            words,
+            gives: Vec::new(),
+        }
     }
-    let kept = max - 1;
-    let head = kept.div_ceil(2);
-    let tail = kept - head;
-    let mut shown: String = text.chars().take(head).collect();
-    shown.push('\u{2026}');
-    shown.extend(text.chars().skip(count - tail));
-    shown.into()
 }
 
 /// What the bar shows, decided here and drawn by `ActionBar`. No `Debug`: its
@@ -730,6 +752,8 @@ pub struct BarModel {
     /// What Return does: its key and the words, with the target and the user
     /// where the entry has them. `None` when Return does nothing.
     pub action: Option<(&'static str, SharedString)>,
+    /// What of the action's words gives way first where the line gets tight.
+    pub gives: Vec<GivesWay>,
     /// Why Return waits, or what failed, in the action's place.
     pub notice: Option<BarNotice>,
     pub status: Option<BarStatus>,
@@ -742,6 +766,9 @@ pub struct BarModel {
     pub clear: bool,
     /// The button "Actions" is there, and whether its list is open.
     pub actions: Option<bool>,
+    /// The button that opens the main window is there, in place of
+    /// "Actions", which a locked panel has not.
+    pub open_app: bool,
 }
 
 /// Guidance for this opening only.
@@ -1233,6 +1260,7 @@ impl PanelVm {
             user: (!hit.user.trim().is_empty()).then(|| hit.user.trim().to_string().into()),
             has_password: hit.has_password,
             has_code: hit.has_otp,
+            note: hit.note,
             waits_for_code: self.waiting_code.as_deref() == Some(hit.entry_id.as_str()),
             address: (!hit.address.is_empty()).then(|| hit.address.clone()),
         })
@@ -1335,7 +1363,11 @@ impl PanelVm {
             }
             news => news,
         };
-        let (action, notice) = self.lead(news.is_some());
+        let (sentence, notice) = self.lead(news.is_some());
+        let (action, gives) = match sentence {
+            Some(sentence) => (Some((RETURN, sentence.words)), sentence.gives),
+            None => (None, Vec::new()),
+        };
         // Next to a sentence that wants to be read, and next to the open
         // action list, there is no room for what can be read later.
         let has_room = news.is_none() && notice.is_none() && self.actions.is_none();
@@ -1361,10 +1393,12 @@ impl PanelVm {
             news: news.is_some(),
             status: news.or_else(|| has_room.then(later).flatten()),
             action,
+            gives,
             notice,
             shows_hint,
             clear: copy.held,
             actions: Some(self.actions.is_some()),
+            open_app: false,
         }
     }
 
@@ -1373,14 +1407,10 @@ impl PanelVm {
     /// Return belongs to its selected row. Next to news the main action goes
     /// by its short word, "Sign in": which system and which user stand in the
     /// preview, and what just happened stands nowhere else.
-    fn lead(
-        &self,
-        next_to_news: bool,
-    ) -> (Option<(&'static str, SharedString)>, Option<BarNotice>) {
-        const RETURN: &str = "enter";
+    fn lead(&self, next_to_news: bool) -> (Option<Sentence>, Option<BarNotice>) {
         let main_words = |hit: &Hit| {
             if next_to_news {
-                registry::primary_label(&hit.selection(true))
+                registry::primary_label(&hit.selection(true)).into()
             } else {
                 self.main_words(hit)
             }
@@ -1394,15 +1424,15 @@ impl PanelVm {
             }
             let words = match self.selected() {
                 Some(hit) if self.main_action() == Some(row.command) => main_words(hit),
-                _ => row.label.clone(),
+                _ => row.label.clone().into(),
             };
-            return (Some((RETURN, words)), None);
+            return (Some(words), None);
         }
         if let Some(error) = self.error {
             return (None, Some(BarNotice::Failed(error.text())));
         }
         match (self.returns(), self.selected()) {
-            (Enablement::Enabled, Some(hit)) => (Some((RETURN, main_words(hit))), None),
+            (Enablement::Enabled, Some(hit)) => (Some(main_words(hit)), None),
             (Enablement::Disabled(reason), _) => {
                 let reason = crate::i18n::command_reason(reason);
                 (None, Some(BarNotice::Waits(reason)))
@@ -1413,7 +1443,7 @@ impl PanelVm {
 
     /// What Return does for `hit`, in words. Where another row shows the same
     /// system under another title, the sentence names the title.
-    fn main_words(&self, hit: &Hit) -> SharedString {
+    fn main_words(&self, hit: &Hit) -> Sentence {
         let titled = self
             .rows_of_the_same_system(hit)
             .iter()
@@ -1421,6 +1451,9 @@ impl PanelVm {
         main_words(hit, titled)
     }
 }
+
+/// The key the bar's sentence is about.
+const RETURN: &str = "enter";
 
 /// A press of `name` without modifiers.
 fn key(name: &str) -> Keystroke {
@@ -1461,19 +1494,19 @@ fn quick_access_keys() -> SharedString {
 /// exactly that client and user. `titled` says that another row shows the
 /// same system under another title; the entry's title stands for the system
 /// and the client then.
-fn main_words(hit: &Hit, titled: bool) -> SharedString {
-    match (hit.main_action(), &hit.kind) {
+fn main_words(hit: &Hit, titled: bool) -> Sentence {
+    let words = match (hit.main_action(), &hit.kind) {
         (CommandId::ENTRY_SAP_LOGIN, EntryKind::Sap(sap)) => {
             let sid = sap.sid.as_ref().map(|sid| sid.as_str().to_string());
             let login = shown_login(sap).filter(|_| hit.login_as_shown);
             match (sid, login) {
                 (Some(sid), Some((client, user))) => {
-                    let target = if titled {
-                        shortened_in_the_middle(hit.title.trim(), TITLE_SHOWN)
+                    return if titled {
+                        sign_in_words(hit.title.trim(), after_the_system(hit.title.trim()), user)
                     } else {
-                        tr!("quick.footer.sap_system", sid = sid, client = client)
+                        let system = tr!("quick.footer.sap_system", sid = sid, client = client);
+                        sign_in_words(&system, None, user)
                     };
-                    tr!("quick.footer.sap_login", target = target, user = user)
                 }
                 _ => registry::primary_label(&hit.selection(true)),
             }
@@ -1481,6 +1514,51 @@ fn main_words(hit: &Hit, titled: bool) -> SharedString {
         (CommandId::ENTRY_OPEN_WEBSITE, _) => tr!("quick.footer.open_website"),
         (CommandId::ENTRY_COPY_PASSWORD, _) => tr!("quick.footer.copy_password"),
         _ => registry::primary_label(&hit.selection(true)),
+    };
+    words.into()
+}
+
+/// Where in `title` the words begin that are more than the system and its
+/// client: at the customer in "NHP 100 Nordhafen", and at the start when the
+/// title does not begin with a system. `None` when there are none.
+fn after_the_system(title: &str) -> Option<usize> {
+    let Some((_, client)) = kinds::title_pattern(title) else {
+        return Some(0);
+    };
+    let end = title.find(client.as_str())? + client.len();
+    let more = title[end..].trim_start();
+    (!more.is_empty()).then(|| title.len() - more.len())
+}
+
+/// "Sign in to NHP 100 Nordhafen as N.WEISS". Where that is too long, first
+/// the words of `target` from `name` on give way, then the part of a user
+/// name before its `@`.
+fn sign_in_words(target: &str, name: Option<usize>, user: &str) -> Sentence {
+    // Stand-ins, since each language puts the two where it needs them.
+    const TARGET: char = '\u{E000}';
+    const USER: char = '\u{E001}';
+    let sentence = tr!("quick.footer.sap_login", target = TARGET, user = USER);
+    let mut words = String::new();
+    let (mut target_gives, mut user_gives) = (None, None);
+    for piece in sentence.split_inclusive([TARGET, USER]) {
+        let text = piece.trim_end_matches([TARGET, USER]);
+        words.push_str(text);
+        let start = words.len();
+        match piece[text.len()..].chars().next() {
+            Some(TARGET) => {
+                words.push_str(target);
+                target_gives = name.map(|name| GivesWay::name(start + name..words.len()));
+            }
+            Some(_) => {
+                words.push_str(user);
+                user_gives = GivesWay::user(user, start);
+            }
+            None => {}
+        }
+    }
+    Sentence {
+        words: words.into(),
+        gives: target_gives.into_iter().chain(user_gives).collect(),
     }
 }
 

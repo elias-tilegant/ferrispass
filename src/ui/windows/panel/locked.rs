@@ -25,7 +25,7 @@
 //! 4. The field is a plain element with the role of a text input and the
 //!    name "Search". It never has a value: the dots are a text without an
 //!    id, which assistive technology does not read, and `build` reads how
-//!    many characters were typed only for them; the bar only says
+//!    many characters were typed only for them, and the sentence only
 //!    whether there are any. Nothing typed reaches a node, a log line or a
 //!    `Debug` output. Every element the window draws comes from
 //!    [`PanelView::locked_parts`]; only `build` and `button` give one an
@@ -35,11 +35,11 @@
 //!    and in the source, where `build` hands it on as `button` makes it.
 //! 5. While locked, the panel shows nothing from a vault: no favorite, no
 //!    recently used entry, no row, no title and no number of results. Nor
-//!    does it name the vault, not even one whose file is missing: the panel
-//!    opens over any app, for whoever stands in front of the Mac. Only after
-//!    a confirmed Touch ID, while the vault still opens, does it say which
-//!    one. The empty field has the open one's placeholder; every other text
-//!    comes from `quick.locked.*`.
+//!    does it name the vault, not one whose file is missing, not one that
+//!    is being unlocked, and not in the reason of the Touch ID dialog: the
+//!    panel opens over any app, for whoever stands in front of the Mac. The
+//!    empty field has the open one's placeholder; every other text comes
+//!    from `quick.locked.*`.
 //! 6. Touch ID starts from the panel only in [`PanelView::on_return`] and
 //!    in the unlock button's handler, each through `touch_id::confirm` and
 //!    `touch_id::unlock_from_panel`. Opening, typing, becoming key again, a
@@ -79,10 +79,12 @@ use crate::app::{AppState, VaultStatus};
 use crate::biometric::BiometricError;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
-use crate::ui::ds::components::{BarNotice, BarStatus, Button, Ferris, page_notice, search_frame};
+use crate::ui::ds::components::{
+    Announced, BarNotice, BarStatus, Button, Ferris, page_notice, search_frame,
+};
 use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
-use crate::ui::vm::panel::{BarModel, Hint, vault_name};
+use crate::ui::vm::panel::{BarModel, Hint};
 
 /// How wide Ferris is on the locked panel, in points at text size 13: a
 /// little smaller than on the lock screen, so that the title and the button
@@ -223,14 +225,13 @@ pub(super) fn allow_device_passcode(cx: &mut App) -> bool {
         .biometric_allow_passcode_fallback
 }
 
-/// What the locked panel shows: the case, the number of dots, and the vault
-/// that is just being opened after a confirmed Touch ID. In every other case
-/// there is no vault in here, so none can be named.
+/// What the locked panel shows: the case and the number of dots. No vault is
+/// in here but the path in [`Kind::FileMissing`], which nothing reads, so
+/// none can be named.
 #[derive(Clone)]
 pub(super) struct Look {
     pub(super) kind: Kind,
     pub(super) dots: usize,
-    pub(super) opening: Option<SharedString>,
     /// The dialog from macOS that asks for Touch ID or the Mac password is
     /// up and has the keyboard.
     pub(super) asks: bool,
@@ -268,7 +269,7 @@ pub(super) struct Built {
 /// has in the bar.
 pub(super) enum Sentence {
     Plain(Text),
-    Notice(Box<Stateful<gpui::Div>>),
+    Notice(Box<Announced>),
 }
 
 /// The title for `kind`: that the vaults are locked, that one is being
@@ -284,8 +285,9 @@ pub(super) fn title(kind: &Kind) -> SharedString {
 }
 
 /// The sentence for `look`. While the panel offers Touch ID, it says what
-/// went wrong last, or else whether there is a search waiting. Only an
-/// unlock that is under way names its vault.
+/// went wrong last, or else whether there is a search waiting. While an
+/// unlock is under way the title says so, and the sentence says what else
+/// there is to know.
 pub(super) fn sentence(look: &Look) -> SharedString {
     match &look.kind {
         Kind::TouchId { .. } => match look.notice {
@@ -297,12 +299,9 @@ pub(super) fn sentence(look: &Look) -> SharedString {
         Kind::NeedsMainWindow => tr!("quick.locked.needs_main_window"),
         Kind::NotSetUp => tr!("quick.locked.set_up_first"),
         Kind::FileMissing(_) => tr!("quick.locked.file_missing"),
-        Kind::Unlocking => match &look.opening {
-            Some(vault) => tr!("quick.locked.still_unlocking", vault = vault),
-            None if look.dots > 0 => tr!("quick.locked.search_waits"),
-            None if look.asks => tr!("quick.locked.confirm"),
-            None => tr!("quick.locked.typed_ahead"),
-        },
+        Kind::Unlocking if look.dots > 0 => tr!("quick.locked.search_waits"),
+        Kind::Unlocking if look.asks => tr!("quick.locked.confirm"),
+        Kind::Unlocking => tr!("quick.locked.typed_ahead"),
     }
 }
 
@@ -335,18 +334,17 @@ fn button(kind: &Kind) -> Option<Button> {
     Some(Button::large(id, name).default_button())
 }
 
-/// The bar: what Return does, as the button says it, and "Search waiting"
-/// once something is typed. There is no action list while locked, and no copy
-/// of ours to clear: locking has cleared it.
+/// The bar. What Return does stands on the button above it, with the key, and
+/// that a search is waiting stands in the sentence, so the bar repeats
+/// neither. Next to Touch ID it offers the other way in, the main window;
+/// where the button leads there itself, the bar is empty. There is no action
+/// list while locked, and no copy of ours to clear: locking has cleared it.
 fn bar(look: &Look) -> BarModel {
     let hint = look.hint.filter(|_| look.dots == 0);
     BarModel {
-        action: button_name(&look.kind).map(|name| ("enter", name)),
-        status: (look.dots > 0)
-            .then(|| tr!("quick.locked.search_pending"))
-            .or_else(|| hint.map(Hint::text))
-            .map(BarStatus::Note),
+        status: hint.map(Hint::text).map(BarStatus::Note),
         shows_hint: hint.is_some(),
+        open_app: matches!(look.kind, Kind::TouchId { .. }),
         ..BarModel::default()
     }
 }
@@ -392,8 +390,8 @@ pub(super) fn build(look: &Look, focus: &FocusHandle, colors: &ColorSet) -> Buil
         sentence: {
             let id = ElementId::Name("panel-locked-sentence".into());
             let text = sentence(look);
-            // What failed is an alert, and typed text that is gone is
-            // something to mind.
+            // What failed is carmine, and typed text that is gone is
+            // something to mind. VoiceOver reads out either.
             let notice = match (&look.kind, look.notice) {
                 (Kind::TouchId { .. }, Some(Notice::Failed)) => {
                     Some(BarNotice::Failed(text.clone()))
@@ -495,18 +493,9 @@ impl PanelView {
 
     /// What the locked panel shows now.
     pub(super) fn look(&self, cx: &App) -> Look {
-        let kind = self.locked.kind();
-        let state = self.state.read(cx);
-        // The panel's own attempt, and macOS has said yes.
-        let confirmed = self.locked.attempt.is_some() && !self.locked.prompt_up;
-        let opening = (kind == Kind::Unlocking && confirmed)
-            .then(|| state.current_vault_path())
-            .flatten()
-            .map(|path| vault_name(&path));
         Look {
-            kind,
+            kind: self.locked.kind(),
             dots: self.locked.dots,
-            opening,
             asks: self.locked.prompt_up,
             notice: self.locked.notice,
             hint: self.vm.read(cx).hint,

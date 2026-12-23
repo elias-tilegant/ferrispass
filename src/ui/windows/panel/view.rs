@@ -36,8 +36,8 @@
 //! whose first half may have been meant for a row of the list above it.
 //!
 //! A search without a match names the vault and offers the main window, to
-//! switch to other vaults or to add an entry. What failed stands in the bar,
-//! an alert, until the next key.
+//! switch to other vaults or to add an entry. What failed stands in the bar
+//! until the next key, and VoiceOver reads it out.
 //!
 //! The keyboard stays in the search field and comes back to it after a click
 //! and when the button that had it is gone. Tab takes it to a card or to a
@@ -80,7 +80,7 @@ use crate::app::actions::{
     PanelGeneratePassword, PanelLockAll, PanelMoveDown, PanelMoveUp, PanelNewEntry,
     PanelOpenAddress, PanelPrimary, PanelSelect, PanelSettings, PanelShowInApp,
 };
-use crate::app::registry::CommandId;
+use crate::app::registry::{self, CommandId};
 use crate::app::services::activity::{self, ActivitySource};
 use crate::app::services::clipboard::ClipboardService;
 use crate::app::services::copy_clock::{CopyClock, CopyShown};
@@ -1221,13 +1221,11 @@ impl PanelView {
                         view.show_in_app(InApp::Opening(Box::new(NewEntry)), window, cx);
                     }))
                 });
-                group.instead(page(
-                    None,
-                    missing.title,
-                    missing.text,
-                    unlock.into_iter().chain(new_entry).collect(),
-                    colors,
-                ))
+                // The open action list has a row for each button and would
+                // lie over them.
+                let buttons = unlock.into_iter().chain(new_entry);
+                let buttons = buttons.filter(|_| list.is_none()).collect();
+                group.instead(page(None, missing.title, missing.text, buttons, colors))
             }
             None => group,
         };
@@ -1266,7 +1264,7 @@ impl PanelView {
         .on_press_outside(cx.listener(Self::on_press_outside))
     }
 
-    /// The bar for `model`, with what its two buttons do.
+    /// The bar for `model`, with what its buttons do.
     fn render_bar(&self, model: &BarModel, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut bar = action_bar(model);
         if model.clear {
@@ -1277,6 +1275,17 @@ impl PanelView {
         }
         if model.actions.is_some() {
             bar = bar.actions(PANEL_ACTIONS_KEYS, cx.listener(Self::on_actions_click));
+        }
+        if model.open_app {
+            let keys = registry::command(CommandId::ENTRY_SHOW_IN_APP)
+                .and_then(|spec| spec.keys.first().copied())
+                .unwrap_or_default();
+            bar = bar.open_app(
+                keys,
+                cx.listener(|view, _, window, cx| {
+                    view.show_in_app(InApp::AsItIs, window, cx);
+                }),
+            );
         }
         let hint = model.status.clone().filter(|_| model.shows_hint);
         div()

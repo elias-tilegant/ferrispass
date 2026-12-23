@@ -344,6 +344,27 @@ fn the_buttons_of_an_empty_page_have_a_line(cx: &mut TestAppContext, empty: &mut
     }
 }
 
+/// While the action list is open, the page behind it shows none of its
+/// buttons, which are rows of the list: "New entry" stands there once. The
+/// page does not move, and the keyboard, which may have been on a button, is
+/// in the search field.
+#[gpui::test]
+fn an_empty_page_hides_its_buttons_behind_the_action_list(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales()]);
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "zzz");
+    let title = bounds(cx, panel, "fp-panel-page-title");
+    tab(cx, panel, "tab", 1);
+    keys(cx, panel, "cmd-k");
+    assert!(list_is_open(&app, cx));
+    assert!(!drawn(cx, panel, "fp-button-edge"), "a button and its row");
+    assert_eq!(bounds(cx, panel, "fp-panel-page-title"), title);
+    assert!(in_the_search(cx, panel));
+    keys(cx, panel, "escape");
+    assert!(!list_is_open(&app, cx));
+    assert!(drawn(cx, panel, "fp-button-edge"), "the button is back");
+}
+
 /// The keys of the panel work from a card too: the arrows and Cmd with a
 /// number select, Cmd+C copies the user name, and Cmd+W closes the panel and
 /// not the main window behind it.

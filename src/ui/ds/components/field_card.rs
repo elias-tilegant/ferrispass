@@ -40,6 +40,7 @@ use gpui::{
 use gpui_component::Icon;
 
 use super::button::{ClickHandler, voiceover_press};
+use super::fitted_text::{FittedText, GivesWay};
 use super::focus_ring::{Outline, keyboard_focus_ring};
 use super::keycap::{keys_text, parse_keys};
 use super::otp::{MASKED_CODE, announced_seconds, ring_canvas, seconds_color, seconds_text};
@@ -125,27 +126,27 @@ impl Field {
                 .text_color(colors.text_primary.hsla)
         };
         // A user name shows its start and its end: a number at its end is
-        // often what tells two of them apart. So does the host of an address,
-        // whose end says where it leads.
-        let both_ends = |value: SharedString| {
-            div()
-                .min_w(px(0.))
-                .truncate()
-                .text_ellipsis_middle()
-                .child(value)
+        // often what tells two of them apart. One that is an address keeps
+        // its domain and gets shorter before it. The host of an address shows
+        // both ends too, since its end says where it leads.
+        let both_ends = |value: SharedString, gives: Option<GivesWay>| {
+            div().min_w(px(0.)).child(FittedText::new(value, gives))
         };
         match self {
-            Self::User(value) => line()
-                .text_style(TextStyle::Body)
-                .child(both_ends(value))
-                .into_any_element(),
+            Self::User(value) => {
+                let address = GivesWay::user(&value, 0);
+                line()
+                    .text_style(TextStyle::Body)
+                    .child(both_ends(value, address))
+                    .into_any_element()
+            }
             // What follows the host gives way first, down to its ellipsis.
             Self::Address(value) => {
                 let (host, rest) = host_and_rest(&value);
                 line()
                     .text_style(TextStyle::Body)
                     .child(
-                        both_ends(host.to_string().into())
+                        both_ends(host.to_string().into(), None)
                             .debug_selector(|| "fp-field-card-host".into()),
                     )
                     .children((!rest.is_empty()).then(|| {

@@ -10,14 +10,15 @@ The parts the next layout of the quick access panel is put together from, each f
 |---|---|
 | SAP system with a recognized id | the id in the mono font, `Tile::monogram`, which takes a `Sid` and so never letters from a title |
 | SAP system without one, remote access, server, note | the glyph of its kind |
-| Web login | the icon the vault holds for it, else the glyph, `Tile::website` |
+| Login with a website | the icon the vault holds for it, else the globe, `Tile::website` |
+| Any other entry | a key |
 | Production system | either of the first two in the colors of the production chip with an ocher edge |
 
-The entry kinds know SAP systems, remote access and web logins. A server or a note has its glyph, but nothing recognizes one yet, so the panel shows both with the globe of a web login.
+The entry kinds know SAP systems, remote access and web logins. The panel tells more apart among the last: an entry with a text and nothing else is a note, and one without a website is no login. A server has its glyph, but nothing recognizes one yet.
 
 The chip of a production system has the ocher edge of the tile. Its surface alone is 1.04:1 against a selected row in light and 1.07:1 in dark, so on the row Return acts on the mark would be loose letters. A neutral chip, such as QAS and DEV, has the same problem there and takes the surface of the selected tile.
 
-The panel's row, `RowDensity::Panel48`, is 48 points high in every case: the tile, the title with its chip, one second line, the vault badge at the right. The selection is a surface in soft copper without an outline. The keyboard focus is in the search field above the list, whose caret shows it, so the list has no ring of its own. With increased contrast the selected row has an edge. While the action list is open the arrow keys move in it, so the panel draws its selected row with `Row::focused(false)`, on the neutral surface: two copper rows side by side would not say which one the keys move. The row of 28 points in the main window's list has no room for a tile and shows the glyph alone.
+The panel's row, `RowDensity::Panel48`, is 48 points high in every case: the tile, the title, one second line, and at the right the role of an SAP system as a word (`Row::role_mark`), the vault badge and the keys that select the row, all at the height of the middle, so that the words stand under one another and next to the keys. Beside the title the word stood higher than the keys, and the end of the row looked uneven. Ocher is for production alone. The panel shows no chip. The selection is a surface in soft copper without an outline. The keyboard focus is in the search field above the list, whose caret shows it, so the list has no ring of its own. With increased contrast the selected row has an edge. While the action list is open the arrow keys move in it, so the panel draws its selected row with `Row::focused(false)`, on the neutral surface: two copper rows side by side would not say which one the keys move. The row of 28 points in the main window's list has no room for a tile and shows the glyph alone.
 
 ## Icons from the vault
 
@@ -42,7 +43,7 @@ There is a constructor for each value: `user`, `password`, `code` and `address`.
 
 ## Action bar and action list
 
-`ActionBar` is one line of 44 points. At the left stands what Return does, or in its place what it waits for, an open decision or what failed; at the right "Actions" with its keys, and before it "Clear now" while a copy is on the clipboard. Between them is room for one short status. When it gets tight a status that only adds something, such as "2 identical matches", gives way first. One that says what just happened is set with `news(true)`: it stays whole and the action gives way. `page_notice` draws a notice on a page of the panel with the glyph, the color and, for what failed, the alert it has in the bar. Only the sentence at the left is semibold; the status and the two buttons are in the regular weight.
+`ActionBar` is one line of 44 points. At the left stands what Return does, or in its place what it waits for, an open decision or what failed; at the right "Actions" with its keys, and before it "Clear now" while a copy is on the clipboard. Between them is room for one short status. When it gets tight a status that only adds something, such as "2 identical matches", gives way first. One that says what just happened is set with `news(true)`: it stays whole and the action gives way. The sentence says itself what it can do without (`Shortcut::gives_way`): `FittedText` draws a line that fits its room by shortening the parts it is given, in their order, a name in its middle and the part of an address before the `@` at its end, each down to one letter, and only then the whole. The second line of a row and the user name on a card are drawn by it too. `page_notice` draws a notice on a page of the panel with the glyph and the color it has in the bar. What failed and what is news are live texts (`Announced`), which VoiceOver reads out by itself. Only the sentence at the left is semibold; the status and the two buttons are in the regular weight.
 
 `Actions::on(surface, ctx)` reads the command table (`src/app/registry`) and keeps the selection; `ActionList` draws it. The entry's actions come first, the app's below a line. `Actions::press` takes the arrow keys, Return and Escape and says what to do. Closing the window is not listed. A command that is not available stays in the list in `text.tertiary`, which passes the contrast for text, and its reason is in its description; the arrows reach it, so VoiceOver reads the reason, and Return does nothing there. A click on it runs nothing either and says which row it was (`on_stand`), so that the caller can move the arrows there. The list is as high as its rows, up to ten; with more it shows nine and a half. In a lower box it scrolls too, and it keeps the selected row in view. The reason comes from the table, but a sentence that names ↓ or ⏎ has another wording in the list, where those keys pick and run an action (`quick.action_list.*`). What the table hides is not listed.
 
@@ -77,6 +78,9 @@ New in `design/tokens.json`: `prd.chip.border`, `tile.border`, `tile.sid.*`, `ti
 | No outline on the selection | `the_selection_is_a_surface_without_an_outline` |
 | A card is one button, a secret has no value | `a_card_is_one_button_named_after_what_it_copies`, `a_secret_shows_as_dots_and_has_no_value`, `an_address_is_shown_without_a_password_in_it` |
 | An address shows where it leads | `an_address_shows_its_host_apart`, `the_host_of_a_long_address_stays_in_view` |
+| An address keeps its domain, the bar its client and user | `an_address_keeps_its_domain_whole`, `an_address_in_the_second_line_gives_way_before_its_domain`, `the_parts_give_way_in_their_order` |
+| The role is a word at the end of the row | `the_role_is_a_word_at_the_end_of_the_row` |
+| What comes up by itself is read out | `what_failed_and_what_just_happened_are_read_out` |
 | The bar stays on one line | `the_bar_stays_one_line_and_the_status_gives_way_first`, `the_seconds_go_as_a_whole` |
 | The list is the command table | `the_rows_are_the_command_table`, `the_arrows_move_and_return_runs`, `closing_the_window_is_not_in_the_list`, `without_an_entry_the_first_row_is_a_new_one`, `a_row_that_is_not_available_says_why_and_runs_nothing`, `a_row_that_is_not_available_is_only_quieter`, `a_reason_in_the_list_names_no_key` |
 | The list scrolls to its row where it has no room | `a_list_without_room_scrolls_to_its_row` |

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui::accesskit::Live;
 use gpui::{AnyWindowHandle, AppContext as _, Entity, Keystroke, Role, TestAppContext};
 use keepass::config::{DatabaseConfig, KdfConfig};
 use keepass::db::fields;
@@ -877,10 +878,11 @@ fn no_copy_key_gets_the_typed_ahead_text_out_of_the_locked_panel(cx: &mut TestAp
 /// Each locked case says its sentence. The unlock button shows for Touch ID
 /// only, and says "Mac password" when no sensor is in reach; the cases only
 /// the main window helps with have a button that opens it, and there is none
-/// while an unlock is under way.
+/// while an unlock is under way. The bar repeats neither the button nor the
+/// sentence: next to Touch ID it offers to open FerrisPass, and in every
+/// other case it is empty.
 #[gpui::test]
 fn every_locked_case_renders_its_sentence(cx: &mut TestAppContext) {
-    let vault: SharedString = "team-beratung".into();
     let cases = [
         (
             Kind::TouchId {
@@ -911,17 +913,12 @@ fn every_locked_case_renders_its_sentence(cx: &mut TestAppContext) {
             tr!("quick.locked.file_missing"),
             Some(tr!("quick.locked.open_app")),
         ),
-        (
-            Kind::Unlocking,
-            tr!("quick.locked.still_unlocking", vault = vault),
-            None,
-        ),
+        (Kind::Unlocking, tr!("quick.locked.typed_ahead"), None),
     ];
     for (kind, said, button) in cases {
         let shown_as = |dots| Look {
             kind: kind.clone(),
             dots,
-            opening: Some(vault.clone()),
             asks: false,
             notice: None,
             hint: None,
@@ -940,20 +937,17 @@ fn every_locked_case_renders_its_sentence(cx: &mut TestAppContext) {
         };
         assert_eq!(value("title"), Some(expected.to_string()), "{kind:?}");
         assert_eq!(button_name(&kind), button, "{kind:?}");
-        let idle = bar(&shown_as(0));
-        assert_eq!(
-            idle.action,
-            button.map(|name| ("enter", name)),
-            "{kind:?}: Return does what the button does"
-        );
-        assert_eq!(note(&idle), None, "{kind:?}: nothing typed");
-        assert_eq!(idle.actions, None, "{kind:?}: no action list");
-        assert!(!idle.clear, "{kind:?}: nothing of ours to clear");
-        assert_eq!(
-            note(&bar(&shown_as(3))),
-            Some(tr!("quick.locked.search_pending")),
-            "{kind:?}: the bar says the search is saved"
-        );
+        let touch_id = matches!(kind, Kind::TouchId { .. });
+        for dots in [0, 3] {
+            let expected = BarModel {
+                open_app: touch_id,
+                ..BarModel::default()
+            };
+            let shown = bar(&shown_as(dots));
+            assert!(shown == expected, "{kind:?}, {dots} typed: the bar");
+        }
+        // What the bar offers is another way than the button's.
+        assert!(!(touch_id && button == Some(tr!("quick.locked.open_app"))));
     }
 }
 
@@ -995,6 +989,27 @@ fn return_opens_the_main_window_where_only_that_helps(
         .expect("the panel");
     assert!(panel_is_open(cx), "Return left before the header was read");
     assert_eq!(app.retrieves(), 0);
+}
+
+/// Next to Touch ID the bar offers to open FerrisPass: a click on it closes
+/// the panel, as Cmd+O does, and asks for no Touch ID.
+#[gpui::test]
+fn the_bar_of_the_locked_panel_opens_ferrispass(cx: &mut TestAppContext) {
+    let app = locked_app(cx, Setup::TouchId);
+    for by_key in [false, true] {
+        let panel = app.open_panel(cx);
+        activate(cx, panel);
+        let button = bounds_of(cx, panel, "fp-action-bar-buttons").expect("the button");
+        if by_key {
+            keys(cx, panel, "cmd-o");
+        } else {
+            let mut window = gpui::VisualTestContext::from_window(panel, cx);
+            window.simulate_click(button.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+        }
+        assert!(!panel_is_open(cx), "by key: {by_key}: the panel stayed");
+        assert_eq!(app.retrieves(), 0, "by key: {by_key}: Touch ID");
+    }
 }
 
 /// When the vault's file goes away under typed text, the field goes, and so
@@ -1292,11 +1307,12 @@ fn the_locked_panel_shows_nothing_from_a_vault(cx: &mut TestAppContext) {
 }
 
 /// While locked, the panel names no vault, whatever the case and also when
-/// its file is gone: not in a node, not in a text, not in the bar. After a
-/// confirmed Touch ID, while the vault still opens, it says which one.
+/// its file is gone: not in a node, not in a text, not in the bar. Nor does
+/// it after a confirmed Touch ID, while the vault still opens. The dialog of
+/// macOS names none either, in `the_panel_prompt_names_no_vault`.
 #[gpui::test]
-fn no_vault_is_named_before_touch_id(cx: &mut TestAppContext, missing: &mut TestAppContext) {
-    if !in_a_home_of_its_own("no_vault_is_named_before_touch_id") {
+fn the_locked_panel_names_no_vault(cx: &mut TestAppContext, missing: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_locked_panel_names_no_vault") {
         return;
     }
     // Read on the spot: a frame of its own would let the unlock go on.
@@ -1329,60 +1345,55 @@ fn no_vault_is_named_before_touch_id(cx: &mut TestAppContext, missing: &mut Test
         assert!(cx.executor().tick(), "macOS never answered");
     }
     assert_eq!(kind(cx), Kind::Unlocking);
+    assert!(!names(cx), "while the vault opens");
     let look = view(cx).read_with(cx, |view, cx| view.look(cx));
-    assert_eq!(
-        sentence(&look),
-        tr!("quick.locked.still_unlocking", vault = "team-beratung")
-    );
     cx.run_until_parked();
     assert!(app.vault_is_open(cx));
 
-    // An unlock that the panel did not start names none either, and the
-    // title says that one is under way. What stands under it helps: that the
-    // typing is saved, or what to do about the dialog.
+    // The title says that an unlock is under way. What stands under it says
+    // something else that helps: when the search starts, or what to do about
+    // the dialog.
     for (dots, asks, said) in [
         (3, false, tr!("quick.locked.search_waits")),
         (3, true, tr!("quick.locked.search_waits")),
         (0, true, tr!("quick.locked.confirm")),
         (0, false, tr!("quick.locked.typed_ahead")),
     ] {
-        let elsewhere = Look {
-            opening: None,
+        let shown = Look {
             dots,
             asks,
             ..look.clone()
         };
-        assert_eq!(title(&elsewhere.kind), tr!("quick.locked.unlocking"));
-        assert_eq!(sentence(&elsewhere), said, "{dots} dots, asks: {asks}");
+        assert_eq!(title(&shown.kind), tr!("quick.locked.unlocking"));
+        assert_eq!(sentence(&shown), said, "{dots} dots, asks: {asks}");
     }
 }
 
-/// What the panel says about an attempt that failed is an alert in the color
-/// of an error, as in the bar of the open panel, and typed text that is gone
-/// is something to mind. Neither names a vault. Everything else on the page
-/// is plain text.
+/// What the panel says about an attempt that failed is in the color of an
+/// error and read out at once, as in the bar of the open panel. Typed text
+/// that is gone is something to mind and read out too. Neither names a vault.
+/// Everything else on the page is plain text.
 #[gpui::test]
-fn a_failed_unlock_is_an_alert(cx: &mut TestAppContext) {
+fn a_failed_unlock_is_read_out(cx: &mut TestAppContext) {
     let look = |notice| Look {
         kind: Kind::TouchId {
             device_password: false,
         },
         dots: 0,
-        opening: None,
         asks: false,
         notice,
         hint: None,
     };
-    for (shown, role, said) in [
-        (None, Role::Label, tr!("quick.locked.typed_ahead")),
+    for (shown, live, said) in [
+        (None, None, tr!("quick.locked.typed_ahead")),
         (
             Some(Notice::Failed),
-            Role::Alert,
+            Some(Live::Assertive),
             tr!("quick.locked.failed"),
         ),
         (
             Some(Notice::Expired),
-            Role::Label,
+            Some(Live::Polite),
             tr!("quick.locked.expired"),
         ),
     ] {
@@ -1391,9 +1402,9 @@ fn a_failed_unlock_is_an_alert(cx: &mut TestAppContext) {
             .iter()
             .find(|part| part.name == "sentence")
             .expect("the sentence");
-        assert_eq!(part.role, Some(role), "{shown:?}");
-        let text = part.node.label().or(part.node.value());
-        assert_eq!(text, Some(said.as_ref()), "{shown:?}");
+        assert_eq!(part.role, Some(Role::Label), "{shown:?}");
+        assert_eq!(part.node.live(), live, "{shown:?}");
+        assert_eq!(part.node.value(), Some(said.as_ref()), "{shown:?}");
     }
 }
 
@@ -2174,12 +2185,8 @@ fn the_hint_leaves_the_typed_ahead_buffer_alone(cx: &mut TestAppContext) {
     assert_eq!(dots(cx), 3);
     assert!(has_buffer(cx));
     let said = view(cx).read_with(cx, |view, cx| note(&bar(&view.look(cx))));
-    assert_eq!(said, Some(tr!("quick.locked.search_pending")));
-    assert_eq!(
-        panel::tests::painted_hint(),
-        None,
-        "the search takes its place"
-    );
+    assert_eq!(said, None, "the bar is quiet once something is typed");
+    assert_eq!(panel::tests::painted_hint(), None);
     assert_eq!(search(cx), "");
     keys(cx, handle, "enter");
     assert!(app.vault_is_open(cx));

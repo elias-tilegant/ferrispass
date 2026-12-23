@@ -32,7 +32,9 @@
 //! and the button that opens the action list, a view of the command table.
 //! The copy thread shows how long a copy is still on the clipboard. None of
 //! them binds a key: the keys they show are handed to them, or come from the
-//! command table.
+//! command table. A line that has to fit, such as the bar's sentence or a
+//! row's second line, is a [`FittedText`], which knows what it can do
+//! without. What the bar says by itself is a live text ([`Announced`]).
 //!
 //! The result list holds the rows in GPUI's `uniform_list` inside a list box
 //! of its own, since `uniform_list` writes no node. The search group puts
@@ -49,12 +51,14 @@
 mod accessibility_id;
 pub mod action_bar;
 pub mod action_list;
+pub(crate) mod announced;
 pub mod button;
 pub mod chip;
 pub mod copy_thread;
 mod custom_icon;
 pub mod ferris;
 pub mod field_card;
+pub(crate) mod fitted_text;
 mod focus_ring;
 pub(in crate::ui::ds) mod keycap;
 pub mod otp;
@@ -78,12 +82,14 @@ use gpui::{
 pub use accessibility_id::AccessibilityId;
 pub use action_bar::{ActionBar, BarNotice, BarStatus, page_notice};
 pub use action_list::{Action, ActionKey, ActionList, ActionSection, Actions};
+pub use announced::Announced;
 pub use button::{Button, ButtonKind, ButtonSize, IconButton};
 pub use chip::{Chip, ChipTone};
 pub use copy_thread::{CopyThread, ThreadState};
 pub use custom_icon::CustomIcon;
 pub use ferris::{BreathPhase, Ferris, LOCK_SCREEN_WIDTH, WakeUp};
 pub use field_card::FieldCard;
+pub use fitted_text::{FittedText, GivesWay};
 pub use otp::{OtpRing, OtpSize};
 pub use result_list::{ListSelection, ResultList, ResultsDrawn, move_selection, select_by_number};
 pub use row::{Row, RowDensity, RowParts};
