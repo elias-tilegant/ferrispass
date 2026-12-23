@@ -23,16 +23,39 @@ The panel's row, `RowDensity::Panel48`, is 48 points high in every case: the til
 
 An icon in a vault is data some other program wrote, and in a shared vault someone else picked it. `src/custom_icon.rs` is the only code that makes an image of it:
 
-- PNG only, by its signature and first chunk. JPEG, ICO, GIF, BMP, WebP and SVG are not read.
+- PNG and ICO only, by their first bytes. JPEG, GIF, BMP, WebP and SVG are not read. What is read of an ICO stands [below](#icons-in-ico-files).
 - At most 256 KiB and 512 pixels on a side. Both are checked before anything is decoded, the size from the header, and the decoded picture has to have the size the header stated.
-- The decoder gets only the chunks the picture is made of: header, palette, transparent colors, pixels, end. A color profile, a text or an animation frame is packed data of its own. A profile that inflates to 63 MiB fits into 64 KB; before it was cut out, one such icon took 99 MiB of memory and 6 ms, and now it takes what any icon of its size does.
-- The icons of a vault share a budget (`MAX_COST`). An icon costs its bytes and one more for every 16 pixels, and together they may cost 16 MiB. Icons of 128 pixels and 8 KB fit 1,800 times; at the very worst the budget is about 0.8 seconds of decoding. An icon past it is not drawn, and the same ones show after every change. An icon many entries share counts once and is hashed once. No more than 64 MiB are hashed for a snapshot, which is built after every change, so a vault that holds one large icon under thousands of ids can't slow each change down.
+- The decoder gets only the chunks the picture is made of: header, palette, transparent colors, pixels, end. A palette has to be a list of 1 to 256 colors with 3 bytes each. On any other length the PNG decoder panics, and a panic ends the app: a vault with such an icon could not be opened. A color profile, a text or an animation frame is packed data of its own. A profile that inflates to 63 MiB fits into 64 KB; before it was cut out, one such icon took 99 MiB of memory and 6 ms, and now it takes what any icon of its size does.
+- The icons of a vault share a budget (`MAX_COST`). An icon costs its bytes and one more for every 4 pixels, and together they may cost 16 MiB. Icons of 128 pixels and 8 KB fit 1,300 times. At the very worst the budget is about 1.5 seconds of decoding when the vault is opened: of 23,000 kinds of PNG and BMP tried on an M-series Mac with little else to do, small interlaced PNGs with filtered rows were the slowest, and a vault full of them took 1.4 seconds. An icon past the budget is not drawn, and the same ones show after every change. An icon many entries share counts once and is hashed once. No more than 64 MiB are hashed for a snapshot, which is built after every change, so a vault that holds one large icon under thousands of ids can't slow each change down.
 - The image that is drawn is written new from the decoded pixels, with at most 64 pixels on its longest side. The bytes of the vault do not reach the drawing code.
 - `CustomIcon` draws it as large as it is on the display or smaller, never larger, and it stands next to the title, never in its place. An icon whose shorter side would be under 12 points is not drawn, and neither is one without a visible pixel.
 
 The main window's list, the entry's details and the icon picker use the same decoder. What it does not take is not drawn: the panel shows the glyph, the main window the letter it shows for an entry without an icon. The entry keeps the icon in the file.
 
-"Download favicons" goes through the same check. The icon service answers for many sites with an ICO, which is no longer stored: of five sites tried on 23 December 2026, three answered with an ICO, one with a PNG and one with nothing.
+"Download favicons" goes through the same check and stores the file as it came. Of 90 sites tried on 23 December 2026, the icon service had an icon for 83: an ICO for 53, a PNG for 28, a GIF and a WebP. 71 of them are stored, all of the PNGs and 43 of the ICOs. The other ten ICOs hold pictures with a palette. Five of the ICOs that are stored have 16 pixels, which is too small to be drawn on a Retina display.
+
+### Icons in ICO files
+
+An ICO holds one or more pictures, often the same one in several sizes, behind a directory of them. A small parser in `src/custom_icon.rs` reads it, in safe Rust and without a new dependency:
+
+- The whole directory has to make sense, also the lines of pictures that are not read: at most 32 pictures, each inside the file, behind the directory and clear of the others. This is checked without allocating anything.
+- One picture is read, the best one for 64 pixels: the smallest that is at least that large, else the largest, and at one size the one with the most colors. The directory decides which. If that picture is broken or of a kind that is not read, the entry has no icon, whatever the others are.
+- The picture has the size the directory gives for it. A 0 there stands for 256 and more.
+- It is a PNG, which then goes the way of any PNG with all of the limits above, or an uncompressed BMP with 32 or 24 bits a pixel, a header of 40 bytes, no palette and its rows from the bottom up. All of its rows have to be there. Everything else is refused, cursors too.
+- An ICO costs the budget all of its bytes and the pixels of the picture that is read.
+
+Whether a pixel of a BMP shows is up to its alpha or to the mask, which has one bit for each pixel. If any pixel has an alpha, the alphas count and the mask doesn't: in many files it is empty, and some leave it out. If no pixel has one, the program that wrote the file knew of no alpha, and the mask decides, as it does with 24 bits. A picture that needs the mask and has none is refused, and so is one of nothing but zeros, which is an empty picture and not a black square.
+
+These rules were checked on 129 different ICO files, 107 from public websites and 22 that came with installed programs, with 340 pictures in them:
+
+| Best picture for 64 pixels | From websites | Read |
+|---|---|---|
+| BMP, 32 bits | 72 | yes |
+| PNG | 9 | yes |
+| BMP, 24 bits | 4 | yes |
+| BMP with a palette (1, 4 or 8 bits) | 22 | no |
+
+No picture in these files breaks a rule of the directory, and all of the BMPs have the plain header of 40 bytes. None of the 236 pictures with 32 bits lacks its alpha, and neither does any in 15 more files from older websites, so for that case the rule rests on the format, on what the decoders of Chromium and Firefox do, and on the 24-bit pictures: without the mask, the icons of keepass.info and IKEA are black where they should be transparent. Pictures with 24 bits are rare, and three of the four are 16 pixels wide, which is too small for a Retina display. They are read because the mask is read anyway, and then only the width of a pixel is different.
 
 ## Field card
 
@@ -66,8 +89,15 @@ New in `design/tokens.json`: `prd.chip.border`, `tile.border`, `tile.sid.*`, `ti
 |---|---|
 | Too many bytes or pixels are refused before decoding | `an_oversized_icon_is_refused_before_it_is_decoded` |
 | Nothing but the picture reaches the decoder | `only_the_picture_reaches_the_decoder` |
+| A palette the decoder would panic on is refused | `a_png_with_a_broken_list_of_colors_is_refused` |
 | The icons of a vault share a budget | `the_icons_of_a_vault_share_a_budget`, `only_so_many_bytes_are_hashed_for_a_snapshot`, `an_icon_many_entries_share_is_looked_at_once` |
-| PNG only | `other_formats_are_not_read` |
+| PNG and ICO only | `other_formats_are_not_read` |
+| Of an ICO one picture, the best for 64 pixels, and no other one when it is broken | `the_best_picture_of_an_ico_is_read_and_no_other`, `an_ico_is_decoded_and_kept_small` |
+| A picture in an ICO is a PNG with the limits of any PNG, or a plain BMP | `a_png_in_an_ico_has_the_limits_of_any_png`, `an_ico_holds_plain_pictures_only`, `an_oversized_picture_in_an_ico_is_refused_before_it_is_decoded` |
+| A directory that points outside, overlaps or overflows is refused | `a_directory_that_lies_is_refused` |
+| No panic on damaged data: every truncation of four ICO files, 12,000 ICO files with random changes, and 12,000 PNGs with random changes and right checksums, half of them in an ICO | `a_damaged_ico_is_an_icon_or_none`, `a_damaged_png_with_right_checksums_is_an_icon_or_none` |
+| The mask counts when no pixel has an alpha | `the_mask_stands_in_for_an_alpha_that_is_missing` |
+| "Download favicons" stores only what the decoder takes | `only_an_icon_the_decoder_takes_is_kept` |
 | Broken data and an empty picture give no image | `a_broken_png_is_refused`, `a_picture_without_a_visible_pixel_is_no_icon` |
 | One decoder | `no_other_code_builds_an_image_from_bytes` |
 | Never larger than it is | `an_icon_is_drawn_no_larger_than_it_is` |
@@ -85,11 +115,18 @@ Each of these was made to fail once by taking its rule out:
 
 | Taken out | Fails |
 |---|---|
-| the byte limit | `an_oversized_icon_is_refused_before_it_is_decoded`, `icons_are_decoded_once_and_dropped_with_their_entry` |
-| the pixel limit | `an_oversized_icon_is_refused_before_it_is_decoded` |
-| the chunks cut out before decoding | `only_the_picture_reaches_the_decoder` |
-| the budget for all icons | `the_icons_of_a_vault_share_a_budget` |
-| PNG only: JPEG and ICO handed to GPUI as before | `other_formats_are_not_read` |
+| the byte limit | `an_oversized_icon_is_refused_before_it_is_decoded`, `an_oversized_picture_in_an_ico_is_refused_before_it_is_decoded`, `icons_are_decoded_once_and_dropped_with_their_entry` |
+| the pixel limit | `an_oversized_icon_is_refused_before_it_is_decoded`, `an_oversized_picture_in_an_ico_is_refused_before_it_is_decoded`, `a_png_in_an_ico_has_the_limits_of_any_png` |
+| the chunks cut out before decoding | `only_the_picture_reaches_the_decoder`, `a_png_in_an_ico_has_the_limits_of_any_png`, and the two tests of a palette, which is checked on the way |
+| the length of a palette | `a_png_with_a_broken_list_of_colors_is_refused`, `a_damaged_png_with_right_checksums_is_an_icon_or_none` |
+| the budget for all icons, the bytes or the pixels in the cost of one | `the_icons_of_a_vault_share_a_budget` |
+| PNG and ICO only: a JPEG handed to GPUI as before, a cursor read as an ICO | `other_formats_are_not_read` |
+| in the directory of an ICO: the number of pictures, the start behind the directory, the sum of start and length in 64 bits, the overlap, the size it gives | `a_directory_that_lies_is_refused` |
+| in the directory of an ICO: the end inside the file | `a_directory_that_lies_is_refused`, `a_damaged_ico_is_an_icon_or_none` |
+| the order of the pictures: at least 64 pixels first, the most colors of a size | `the_best_picture_of_an_ico_is_read_and_no_other` |
+| in the header of a BMP: its length, the compression, the palette, the doubled height | `an_ico_holds_plain_pictures_only` |
+| the mask for a missing alpha, nothing but zeros as an empty picture | `the_mask_stands_in_for_an_alpha_that_is_missing` |
+| the decoder's word on what "Download favicons" stores | `only_an_icon_the_decoder_takes_is_kept` |
 | the size of the icon as a limit to its size on the screen | `an_icon_is_never_drawn_larger_than_it_is`, `an_icon_is_drawn_no_larger_than_it_is` |
 | the password cut out of an address | `an_address_is_shown_without_a_password_in_it` |
 | no value on the password card | `a_card_is_one_button_named_after_what_it_copies`, `a_secret_shows_as_dots_and_has_no_value` |
@@ -98,6 +135,8 @@ Each of these was made to fail once by taking its rule out:
 ## Limits
 
 - An icon with dark lines on a transparent ground is hard to see on the dark tile.
+- An ICO whose best picture has a palette of 2, 16 or 256 colors is not read, so its entry shows the glyph. That is a fifth of the ICO files tried.
+- An icon of 16 pixels is read, and "Download favicons" stores it, but on a Retina display it is not drawn: it would be 8 points large, and below 12 the glyph or the letter says more. Since the entry then has an icon, a later download leaves it alone.
 - An address with a port and an `@` behind it, as in `https://portal.example:8443/@team`, is cut off before the port on the card. A password that starts with a number and a `/` looks just the same (`https://nora:2026/34@host.example`). The copy is the whole address.
 - The thread's end color switches on and off. A fade would draw at the rate of the display.
 - The old main window has no thread; it keeps its countdown pill.
