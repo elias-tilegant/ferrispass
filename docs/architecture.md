@@ -224,6 +224,26 @@ Coverage for the fork and FerrisPass proves that the merge preserves:
 
 Continue exercising round trips through FerrisPass, KeePassXC, and KeePass2 with divergent local/remote fixtures when changing this path.
 
+### Order of the earlier versions
+
+KeePass and KeePassXC write the earlier versions of an entry oldest first.
+KeePassXC makes room by dropping the versions at the front of that list,
+whatever their time, so the order in the file decides what another program
+throws away. The fork's `History::add_entry` puts a new version at the front,
+and FerrisPass wrote that order up to 0.9.5.
+
+`settle_histories` in `src/keepass/document.rs` puts every history in order,
+by the time of each version and by its place between two of the same second. It
+runs after every change, where the vault's `HistoryMaxItems` then drops the
+oldest versions, and before every write, where nothing is dropped. A vault that
+has the versions the wrong way round is put right by its next save.
+
+The fork's merge unites two histories by time but can put one version in twice:
+when several share a second, when the entry was moved on one side, and when the
+version it replaces is in the other history already. `apply_picks` takes the
+second copy out before the limit applies, because it would push out a version
+that exists only once.
+
 ## Async runtime
 
 GPUI provides its own task scheduler. Two flavors:
