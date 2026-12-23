@@ -27,7 +27,7 @@
 //! What was read from the file goes away with the round, unless its question
 //! is on the screen. A vault behind the lock keeps nothing of it.
 
-use super::merge_save::{MergeSave, MergeSaved};
+use super::merge_save::{MergeSave, MergeSaved, save_merge};
 use super::*;
 use crate::keepass::merge::{Resolutions, apply_picks, diff};
 use crate::keepass::{ChangedFile, SaveError, SaveReceipt, SaveTrouble, Unmergeable};
@@ -266,10 +266,10 @@ impl AppState {
         // they differ, somebody has set them in the other program.
         merged.config = file.database.config.clone();
         let payload = document.save_payload_over(merged.clone(), file);
+        let known_icons = document.known_icons();
         let save = MergeSave {
             target: merge.target.clone(),
             vault: merge.vault,
-            merged,
             base_generation,
             sync_after: merge.sync_after,
             // It is merged again with the next try.
@@ -277,11 +277,13 @@ impl AppState {
         };
         let abort = writer.abort.clone();
         let target = merge.target.clone();
-        let task = cx.background_spawn(async move { payload.save_to_with_abort(&target, &abort) });
+        let task = cx.background_spawn(async move {
+            save_merge(payload, &target, merged, known_icons, &abort)
+        });
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let (result, merged) = task.await;
             let _ = this.update(cx, |state, cx| {
-                state.merge_was_written(merge, save, brings_something, result, cx);
+                state.merge_was_written(merge, save, merged, brings_something, result, cx);
             });
         })
         .detach();
@@ -291,6 +293,7 @@ impl AppState {
         &mut self,
         mut merge: FileMerge,
         mut save: MergeSave,
+        merged: Option<DecodedDatabase>,
         brings_something: bool,
         result: Result<SaveReceipt, SaveError>,
         cx: &mut Context<Self>,
@@ -308,7 +311,7 @@ impl AppState {
         // What came from the file is new to the cloud as well.
         let push = sync_after || brings_something;
         save.sync_after = push;
-        match self.finish_merge_save(save, result, cx) {
+        match self.finish_merge_save(save, merged, result, cx) {
             MergeSaved::NotSaved { .. } | MergeSaved::Unconfirmed { .. } => {
                 // As after any other save: what was asked for meanwhile gets
                 // a try of its own. It may be what helps.
@@ -414,6 +417,7 @@ impl AppState {
         match apply_picks(document.database(), &file.database, &picks, &report) {
             Ok(mut merged) => {
                 merged.config = file.database.config.clone();
+                let merged = DecodedDatabase::new(merged, document.known_icons());
                 self.replace_database_for_session(&target, vault, merged, cx);
                 self.request_save_over(target, vault, &file, cx);
             }

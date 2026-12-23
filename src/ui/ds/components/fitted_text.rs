@@ -1,0 +1,466 @@
+//! One line of text that gets shorter where it says least.
+//!
+//! GPUI cuts a line that is too long at its start, at its end or in its
+//! middle, whatever stands there. In "petra.engel@nordhafen.example" the
+//! middle is the domain, which says whose address it is, and at the end of
+//! "Sign in to NHP 100 Nordhafen as N.WEISS" stands the user. A
+//! [`FittedText`] is told which parts give way, and in which order, each down
+//! to its first character. What is left when none of them can get any
+//! shorter is cut in its middle.
+//!
+//! It asks its box for the width of the whole text and says that it can do
+//! with the width it has once every part has given way, so a box around it
+//! that shrinks to its content never cuts the rest.
+//!
+//! The text is drawn with the style of the element around it. It has no id
+//! and no role, so GPUI writes no node for it: the row, the card or the bar
+//! it stands in says the whole text.
+
+use std::ops::Range;
+
+use gpui::{
+    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
+    IntoElement, LayoutId, Pixels, ShapedLine, SharedString, Size, Style, TextAlign, TextStyle,
+    Window, px, size,
+};
+
+/// What stands for the characters that are left out.
+const LEFT_OUT: char = '\u{2026}';
+
+/// How much wider than its box a text may be and still count as fitting. The
+/// layout rounds a box to whole device pixels.
+const ROUNDING: Pixels = px(0.5);
+
+/// Where a part that gives way loses its characters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cut {
+    /// Its end goes: "petra.eng…".
+    End,
+    /// Its middle goes, and its start and its end both show.
+    Middle,
+}
+
+/// A part of a text that gets shorter before the rest does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GivesWay {
+    range: Range<usize>,
+    cut: Cut,
+}
+
+impl GivesWay {
+    /// The name `range` holds, which loses its middle: what tells one from
+    /// another often stands at its end.
+    pub fn name(range: Range<usize>) -> Self {
+        Self {
+            range,
+            cut: Cut::Middle,
+        }
+    }
+
+    /// For `user`, which stands at `start` of the text: when it is an
+    /// address, the part before its `@`, so that the domain stays whole.
+    /// `None` for any other user name.
+    pub fn user(user: &str, start: usize) -> Option<Self> {
+        let at = user.rfind('@')?;
+        let is_address = at > 0 && at + 1 < user.len() && !user.contains(char::is_whitespace);
+        is_address.then(|| Self {
+            range: start..start + at,
+            cut: Cut::End,
+        })
+    }
+
+    fn is_inside(&self, other: &Self) -> bool {
+        other.range.start <= self.range.start && self.range.end <= other.range.end
+    }
+}
+
+/// One line of text, shortened where it is told to. No `Debug`: the text is
+/// an entry's.
+pub struct FittedText {
+    text: SharedString,
+    gives: Vec<GivesWay>,
+}
+
+impl FittedText {
+    /// `text` on one line, `gives` in the order in which they give way. A
+    /// part may lie inside a later one, which then gives way as a whole. A
+    /// part that is not in the text is left out.
+    pub fn new(text: impl Into<SharedString>, gives: impl IntoIterator<Item = GivesWay>) -> Self {
+        let text = text.into();
+        // GPUI shapes a line without breaks. Each is one byte, as the space
+        // is, so the parts stay where they are.
+        let text = if text.contains(['\n', '\r']) {
+            text.replace(['\n', '\r'], " ").into()
+        } else {
+            text
+        };
+        let gives = gives
+            .into_iter()
+            .filter(|part| text.get(part.range.clone()).is_some())
+            .collect();
+        Self { text, gives }
+    }
+}
+
+#[cfg(test)]
+impl FittedText {
+    pub(super) fn text(&self) -> &SharedString {
+        &self.text
+    }
+
+    pub(super) fn gives(&self) -> &[GivesWay] {
+        &self.gives
+    }
+}
+
+/// `part` with `kept` of its characters and the sign for the rest. A cut end
+/// takes a full stop or a hyphen in front of it along.
+fn shortened(part: &str, kept: usize, cut: Cut) -> String {
+    let count = part.chars().count();
+    match cut {
+        Cut::End => {
+            let head: String = part.chars().take(kept).collect();
+            let head = match head.trim_end_matches(|c: char| !c.is_alphanumeric()) {
+                "" => &head,
+                trimmed => trimmed,
+            };
+            format!("{head}{LEFT_OUT}")
+        }
+        Cut::Middle => {
+            let head: String = part.chars().take(kept.div_ceil(2)).collect();
+            let tail: String = part.chars().skip(count - kept / 2).collect();
+            format!("{}{LEFT_OUT}{}", head.trim_end(), tail.trim_start())
+        }
+    }
+}
+
+/// The longest `made(kept)` for `kept` from 1 to `most` characters that
+/// `fits`, or `None` when even one is too long.
+fn longest(
+    most: usize,
+    made: impl Fn(usize) -> String,
+    fits: &mut impl FnMut(&str) -> bool,
+) -> Option<String> {
+    let (mut low, mut high) = (0, most);
+    let mut best = None;
+    while low < high {
+        let kept = (low + high).div_ceil(2);
+        let text = made(kept);
+        if fits(&text) {
+            best = Some(text);
+            low = kept;
+        } else {
+            high = kept - 1;
+        }
+    }
+    best
+}
+
+/// `text` as long as it `fits`: the parts in `gives` get shorter first, one
+/// after the other, then the whole loses its middle.
+fn fitted(text: &str, gives: &[GivesWay], mut fits: impl FnMut(&str) -> bool) -> String {
+    if fits(text) {
+        return text.to_string();
+    }
+    // The parts that are down to one character each, by where they begin.
+    let mut spent: Vec<&GivesWay> = Vec::new();
+    for part in gives {
+        let chars = text[part.range.clone()].chars().count();
+        // Without one of two characters there is nothing to gain.
+        if chars > 2 {
+            spent.retain(|earlier| !earlier.is_inside(part));
+            let made = |kept| with_shortened(text, &spent, Some((part, kept)));
+            if let Some(found) = longest(chars - 2, made, &mut fits) {
+                return found;
+            }
+            spent.push(part);
+        }
+    }
+    let count = text.chars().count();
+    longest(
+        count.saturating_sub(1),
+        |kept| shortened(text, kept, Cut::Middle),
+        &mut fits,
+    )
+    .unwrap_or_else(|| LEFT_OUT.to_string())
+}
+
+/// `text` with the parts in `spent` down to one character and `part`, if
+/// there is one, down to as many as it is given.
+fn with_shortened(text: &str, spent: &[&GivesWay], part: Option<(&GivesWay, usize)>) -> String {
+    let mut parts: Vec<(&GivesWay, usize)> = spent.iter().map(|part| (*part, 1)).collect();
+    parts.extend(part);
+    parts.sort_by_key(|(part, _)| part.range.start);
+    let mut shown = String::new();
+    let mut from = 0;
+    for (part, kept) in parts {
+        shown.push_str(&text[from..part.range.start]);
+        shown.push_str(&shortened(&text[part.range.clone()], kept, part.cut));
+        from = part.range.end;
+    }
+    shown.push_str(&text[from..]);
+    shown
+}
+
+/// The text with every part down to its first character: what it cannot do
+/// without.
+fn smallest(text: &str, gives: &[GivesWay]) -> String {
+    let mut spent: Vec<&GivesWay> = Vec::new();
+    for part in gives {
+        if text[part.range.clone()].chars().count() > 2 {
+            spent.retain(|earlier| !earlier.is_inside(part));
+            spent.push(part);
+        }
+    }
+    with_shortened(text, &spent, None)
+}
+
+/// `text` as a line in `style`.
+fn line(text: SharedString, style: &TextStyle, window: &Window) -> ShapedLine {
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    let runs = [style.to_run(text.len())];
+    window
+        .text_system()
+        .shape_line(text, font_size, &runs, None)
+}
+
+fn line_height(style: &TextStyle, window: &Window) -> Pixels {
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    window.pixel_snap(
+        style
+            .line_height
+            .to_pixels(font_size.into(), window.rem_size()),
+    )
+}
+
+impl IntoElement for FittedText {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for FittedText {
+    type RequestLayoutState = TextStyle;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        _: &mut App,
+    ) -> (LayoutId, TextStyle) {
+        let style = window.text_style();
+        let height = line_height(&style, window);
+        let (text, gives) = (self.text.clone(), self.gives.clone());
+        let measured = style.clone();
+        let layout = window.request_measured_layout(Style::default(), {
+            move |known: Size<Option<Pixels>>, available: Size<AvailableSpace>, window, _| {
+                let whole = || line(text.clone(), &measured, window).width().ceil();
+                let width = known.width.unwrap_or_else(|| match available.width {
+                    AvailableSpace::Definite(room) => whole().min(room),
+                    AvailableSpace::MaxContent => whole(),
+                    AvailableSpace::MinContent if gives.is_empty() => whole(),
+                    AvailableSpace::MinContent => {
+                        let least = smallest(&text, &gives);
+                        line(least.into(), &measured, window).width().ceil()
+                    }
+                });
+                size(width, height)
+            }
+        });
+        (layout, style)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut TextStyle,
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        style: &mut TextStyle,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let room = bounds.size.width + ROUNDING;
+        let shown = fitted(&self.text, &self.gives, |text| {
+            line(text.to_string().into(), style, window).width() <= room
+        });
+        #[cfg(test)]
+        tests::note_drawn(&shown);
+        let height = line_height(style, window);
+        // Only a glyph that does not load fails here, as in any text.
+        let _ = line(shown.into(), style, window).paint(
+            bounds.origin,
+            height,
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::cell::RefCell;
+
+    use gpui::{InteractiveElement as _, ParentElement as _, Styled as _, TestAppContext, div};
+
+    use super::super::probe;
+    use super::*;
+
+    thread_local! {
+        static DRAWN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn note_drawn(text: &str) {
+        DRAWN.with_borrow_mut(|drawn| drawn.push(text.to_string()));
+    }
+
+    /// The texts drawn since the last call, as they were drawn.
+    pub(crate) fn drawn_texts() -> Vec<String> {
+        DRAWN.take()
+    }
+
+    const ADDRESS: &str = "petra.engel@nordhafen-logistik.example.com";
+
+    /// `text` in a line of `room` characters.
+    fn in_room(text: &str, gives: &[GivesWay], room: usize) -> String {
+        fitted(text, gives, |shown| shown.chars().count() <= room)
+    }
+
+    /// An address keeps its domain whole for as long as that fits, and loses
+    /// the end of what stands before it.
+    #[test]
+    fn an_address_keeps_its_domain_whole() {
+        let gives: Vec<GivesWay> = GivesWay::user(ADDRESS, 0).into_iter().collect();
+        for (room, shown) in [
+            (42, ADDRESS),
+            (41, "petra.eng…@nordhafen-logistik.example.com"),
+            (38, "petra…@nordhafen-logistik.example.com"),
+            (36, "petr…@nordhafen-logistik.example.com"),
+            (33, "p…@nordhafen-logistik.example.com"),
+            // There is no room for the domain any more.
+            (20, "petra.enge…ample.com"),
+        ] {
+            assert_eq!(in_room(ADDRESS, &gives, room), shown, "{room}");
+        }
+        // In a line, the address gives way and what stands before it stays.
+        let text = format!("Client 100 · {ADDRESS}");
+        let gives: Vec<GivesWay> = GivesWay::user(ADDRESS, text.len() - ADDRESS.len())
+            .into_iter()
+            .collect();
+        assert_eq!(
+            in_room(&text, &gives, 50),
+            "Client 100 · petra…@nordhafen-logistik.example.com"
+        );
+    }
+
+    /// Only a name with something on both sides of an `@` is an address.
+    #[test]
+    fn a_name_that_is_no_address_is_cut_in_its_middle() {
+        for name in ["N.WEISS", "@nordhafen", "nora@", "nora @ home", ""] {
+            assert_eq!(GivesWay::user(name, 0), None, "{name}");
+        }
+        assert_eq!(in_room("ADMINISTRATOR_01", &[], 9), "ADMI…R_01");
+        assert_eq!(in_room("ADMINISTRATOR_01", &[], 0), "…");
+    }
+
+    /// The parts give way one after the other. What stands between them, the
+    /// client and the user, stays.
+    #[test]
+    fn the_parts_give_way_in_their_order() {
+        let title = "NHP 100 Nordhafen Produktion Europa";
+        let text = format!("Sign in to {title} as {ADDRESS}");
+        let user = text.len() - ADDRESS.len();
+        let gives = [
+            Some(GivesWay::name(11..11 + title.len())),
+            GivesWay::user(ADDRESS, user),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+        let whole = text.chars().count();
+        assert_eq!(
+            in_room(&text, &gives, whole - 10),
+            format!("Sign in to NHP 100 Nord…ktion Europa as {ADDRESS}")
+        );
+        assert_eq!(
+            in_room(&text, &gives, whole - 35),
+            "Sign in to N… as petra.en…@nordhafen-logistik.example.com"
+        );
+        assert_eq!(
+            smallest(&text, &gives),
+            "Sign in to N… as p…@nordhafen-logistik.example.com"
+        );
+    }
+
+    /// A part inside a later one goes first. When that is not enough, the
+    /// later one gives way as a whole, and what is around it stays.
+    #[test]
+    fn a_part_inside_another_gives_way_first() {
+        let text = format!("NHP 100 as {ADDRESS}");
+        let user = text.len() - ADDRESS.len();
+        let mut gives: Vec<_> = GivesWay::user(ADDRESS, user).into_iter().collect();
+        gives.push(GivesWay::name(user..text.len()));
+        let whole = text.chars().count();
+        assert_eq!(
+            in_room(&text, &gives, whole - 5),
+            "NHP 100 as petra…@nordhafen-logistik.example.com"
+        );
+        assert_eq!(in_room(&text, &gives, 26), "NHP 100 as petra.e…ple.com");
+        assert_eq!(smallest(&text, &gives), "NHP 100 as p…");
+    }
+
+    /// The box may shrink down to what the parts leave and no further, and
+    /// what is drawn in it fits.
+    #[gpui::test]
+    fn the_box_shrinks_to_what_cannot_give_way(cx: &mut TestAppContext) {
+        let gives = || GivesWay::user(ADDRESS, 0);
+        let mut widths = Vec::new();
+        for room in [600., 200., 20.] {
+            drawn_texts();
+            let cx = probe::window(cx, move |_, _| {
+                div()
+                    .w(px(room))
+                    .flex()
+                    .child(
+                        div()
+                            .debug_selector(|| "fp-fitted".into())
+                            .flex()
+                            .child(FittedText::new(ADDRESS, gives())),
+                    )
+                    .into_any_element()
+            });
+            let bounds = cx.debug_bounds("fp-fitted").expect("the text");
+            widths.push(bounds.size.width);
+            let drawn = drawn_texts();
+            let last = drawn.last().expect("a text");
+            assert!(last.ends_with("@nordhafen-logistik.example.com"), "{last}");
+        }
+        assert!(widths[0] > widths[2], "{widths:?}");
+        assert!(widths[2] > px(20.), "the domain was cut: {widths:?}");
+    }
+}

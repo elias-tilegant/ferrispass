@@ -23,6 +23,7 @@ use crate::biometric::memory::InMemoryBiometricStore;
 use crate::biometric::registry::{BiometricEnrollment, BiometricRegistry};
 use crate::biometric::{BiometricResult, BiometricStore, EnrollmentId};
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
+use crate::i18n::{Language, shown_in};
 use crate::keepass::VaultDocument;
 use crate::keepass::limits::{Argon2Variant, KdfCost};
 use crate::keepass::repository::snapshot_from_database;
@@ -1045,6 +1046,25 @@ fn the_panel_never_answers_a_cost_question(cx: &mut TestAppContext) {
     header_read(cx, &costly, None);
     assert!(start(cx, &costly));
     assert_eq!(costly.store.retrieves(), 1);
+}
+
+/// macOS puts the reason into a sentence of its own: "FerrisPass is trying to
+/// unlock your vaults." Nothing is unlocked yet, so from the panel it names
+/// no vault. The lock screen's prompt does, in
+/// `the_lock_screen_unlocks_through_the_shared_flow`.
+#[gpui::test]
+fn the_panel_prompt_names_no_vault(cx: &mut TestAppContext) {
+    let vault = locked_panel(cx);
+    assert!(panel_sees(cx, &vault, PanelTrigger::ReturnKey));
+    let reason = tr!("quick.locked.touch_id_reason");
+    assert_eq!(vault.store.prompts(), [reason.as_ref()]);
+    for (language, sentence) in [
+        (Language::English, "unlock your vaults"),
+        (Language::German, "deine Tresore entsperren"),
+    ] {
+        let reason = shown_in::with(language, || tr!("quick.locked.touch_id_reason"));
+        assert_eq!(reason.as_ref(), sentence);
+    }
 }
 
 /// The panel's prompt takes the Mac password only when `unlock_from_panel`

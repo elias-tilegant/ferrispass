@@ -198,6 +198,7 @@ impl Bench {
             let document = state.document_for_test();
             let mut ours = document.database().clone();
             rename(&mut ours, "ours");
+            let ours = DecodedDatabase::new(ours, document.known_icons());
             document.replace_database(ours);
         });
         file.change(|theirs| rename(theirs, "theirs"));

@@ -22,7 +22,8 @@
 //!    "NHP 100" (see [`title_pattern`]): an SAP system, [`Source::Title`].
 //! 5. The title, the URL or a tag contains one of the words VPN,
 //!    GlobalProtect, Cisco, Forti, FortiClient, Citrix or Workspot, in any
-//!    case: remote access, [`Source::Heuristic`]. A word is a run of letters,
+//!    case, or the URL is one of a remote desktop, `rdp://` or `vnc://`:
+//!    remote access, [`Source::Heuristic`]. A word is a run of letters,
 //!    digits and underscores, so "vpn.example.com" counts and "myvpn" does
 //!    not.
 //! 6. Anything else is a web login, [`Source::Fallback`].
@@ -75,7 +76,7 @@ pub enum Source {
     Fields,
     /// A title of the form "SID client".
     Title,
-    /// A telling word in the title, the URL or a tag.
+    /// A telling word in the title, the URL or a tag, or the URL's scheme.
     Heuristic,
     /// Nothing matched.
     Fallback,

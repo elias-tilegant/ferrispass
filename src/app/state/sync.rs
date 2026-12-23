@@ -2,7 +2,7 @@
 //! merge.
 
 use super::changed_file::all_picks;
-use super::merge_save::{MergeSave, MergeSaved};
+use super::merge_save::{MergeSave, MergeSaved, save_merge};
 use super::*;
 
 impl AppState {
@@ -891,18 +891,18 @@ impl AppState {
         let merge = MergeSave {
             target: local_path.clone(),
             vault: session.vault,
-            merged: merged.clone(),
             base_generation,
             sync_after: true,
             // The person may have settled a conflict in it by hand. The sync
             // after the next save merges with a change made since then again.
             keep_if_unsaved: true,
         };
-        let Some(payload) =
-            self.save_payload_for_database_for_session(target, session.vault, merged)
-        else {
+        let merged_for_document = merged.clone();
+        let Some(document) = self.document_for_session(target, session.vault) else {
             return;
         };
+        let payload = document.save_payload_for_database(merged);
+        let known_icons = document.known_icons();
 
         // Hold the per-path save slot for the whole of phase 1 so ordinary
         // saves queue behind the merge write instead of racing it on disk.
@@ -926,13 +926,20 @@ impl AppState {
         // sat on disk - the next ordinary save would clobber the merge
         // with stale data.
         let save_path = local_path.clone();
-        let local_save_task =
-            cx.background_spawn(async move { payload.save_to_with_abort(&save_path, &abort) });
+        let local_save_task = cx.background_spawn(async move {
+            save_merge(
+                payload,
+                &save_path,
+                merged_for_document,
+                known_icons,
+                &abort,
+            )
+        });
 
         let callback_path = local_path;
 
         cx.spawn(async move |this, cx| {
-            let result = local_save_task.await;
+            let (result, merged) = local_save_task.await;
             let published_bytes = this
                 .update(cx, |state, cx| {
                     // Release the per-path save slot taken above; pick up
@@ -943,7 +950,8 @@ impl AppState {
                         state.saves_in_flight.insert(callback_path.clone(), queued);
                         return None;
                     }
-                    let (installed, receipt) = match state.finish_merge_save(merge, result, cx) {
+                    let ended = state.finish_merge_save(merge, merged, result, cx);
+                    let (installed, receipt) = match ended {
                         MergeSaved::NotSaved { message, installed } => {
                             if installed {
                                 state.append_sync_history_for(&callback_path, history_entries);

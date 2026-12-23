@@ -63,7 +63,9 @@ impl AppState {
     }
 
     /// The document of exactly this session, in front, behind another vault or
-    /// behind the lock.
+    /// behind the lock. A merged save is built from it, which keeps the shared
+    /// guard over the file on disk: a payload made without it would write over
+    /// a newer file from another program.
     pub(super) fn document_for_session(
         &self,
         target: &Path,
@@ -109,20 +111,6 @@ impl AppState {
         }
         self.save_payload_for_session(target, session_id)
             .map(|payload| Writing::All(Box::new(payload)))
-    }
-
-    /// Build a merged save from the exact session that owns the file. This
-    /// retains the document's shared disk revision guard; constructing a free
-    /// payload here would let conflict resolution bypass external-change
-    /// detection and overwrite a newer file from another KeePass client.
-    pub(super) fn save_payload_for_database_for_session(
-        &self,
-        target: &Path,
-        session_id: VaultSessionId,
-        database: Database,
-    ) -> Option<SavePayload> {
-        self.document_for_session(target, session_id)
-            .map(|document| document.save_payload_for_database(database))
     }
 
     /// Saves something new. Whoever was warned before was not told about it.

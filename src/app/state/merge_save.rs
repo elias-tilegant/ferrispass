@@ -6,15 +6,14 @@
 //! before this. What a cloud or the next save has to do comes after it.
 
 use super::*;
-use crate::keepass::{SaveError, SaveReceipt};
+use crate::custom_icon::CustomIcons;
+use crate::keepass::{SaveAbortHandle, SaveError, SaveReceipt};
 
 /// A merge on its way into the file.
 pub(super) struct MergeSave {
     pub(super) target: PathBuf,
     pub(super) vault: VaultSessionId,
-    /// What the vault becomes once it is in the file.
-    pub(super) merged: Database,
-    /// The state of the vault `merged` was made from.
+    /// The state of the vault the merge was made from.
     pub(super) base_generation: u64,
     /// Whether the save is to be followed by a push, as for any other.
     pub(super) sync_after: bool,
@@ -44,17 +43,40 @@ pub(super) enum MergeSaved {
     },
 }
 
+/// The part that runs in the background: decodes the icons that came with the
+/// merge, which can take seconds, and saves it. In this order, so that nothing
+/// holds up installing the merge once its file is there. "Discard changes and
+/// lock" stops the decoding before the next icon. The save is not started
+/// then, so both copies of the merged database and the key go at once.
+///
+/// What comes back is what the vault becomes, for
+/// [`AppState::finish_merge_save`].
+pub(super) fn save_merge(
+    payload: SavePayload,
+    target: &Path,
+    merged: Database,
+    known: CustomIcons,
+    abort: &SaveAbortHandle,
+) -> (Result<SaveReceipt, SaveError>, Option<DecodedDatabase>) {
+    match DecodedDatabase::with_abort(merged, known, abort) {
+        Some(merged) => (payload.save_to_with_abort(target, abort), Some(merged)),
+        None => (Err(SaveError::Aborted), None),
+    }
+}
+
 impl AppState {
+    /// `merged` is what the vault becomes. There is none if its decoding was
+    /// aborted.
     pub(super) fn finish_merge_save(
         &mut self,
         merge: MergeSave,
+        merged: Option<DecodedDatabase>,
         result: Result<SaveReceipt, SaveError>,
         cx: &mut Context<Self>,
     ) -> MergeSaved {
         let MergeSave {
             target,
             vault,
-            merged,
             base_generation,
             sync_after,
             keep_if_unsaved,
@@ -62,8 +84,9 @@ impl AppState {
         let receipt = match result {
             Ok(receipt) => receipt,
             Err(error) => {
-                let installed = keep_if_unsaved
-                    && self.install_unsaved_merge(&target, vault, base_generation, merged, cx);
+                let installed = merged.filter(|_| keep_if_unsaved).is_some_and(|merged| {
+                    self.install_unsaved_merge(&target, vault, base_generation, merged, cx)
+                });
                 let message = error.to_string();
                 let trouble = error.trouble();
                 self.save_failed(&target, vault, trouble, sync_after, message.clone(), cx);
@@ -78,7 +101,8 @@ impl AppState {
             }
             return MergeSaved::Overtaken;
         }
-        let installed = self.replace_database_for_session(&target, vault, merged, cx);
+        let installed = merged
+            .is_some_and(|merged| self.replace_database_for_session(&target, vault, merged, cx));
         if let Some(error) = receipt.durability_error() {
             let message = format!("Merge was written, but directory sync failed: {error}");
             // As it is with the merge in it, which is what the file has.

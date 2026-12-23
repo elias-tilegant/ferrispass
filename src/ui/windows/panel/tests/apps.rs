@@ -1,37 +1,29 @@
 //! The panel over the other apps: over a hidden FerrisPass, the preview of
-//! the selected entry, a search without a match, the line that says what
-//! failed, an SAP client written as a spreadsheet leaves it, and the
-//! footer's menu.
+//! the selected entry, a search without a match, what the bar says when
+//! something failed, an SAP client written as a spreadsheet leaves it, and
+//! the action list.
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{Focusable as _, RenderOnce, Role, TestAppContext, VisualTestContext};
+use gpui::{IntoElement as _, ParentElement as _, Styled as _, TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::app::Overlay;
+use crate::app::settings::{TextSize, ThemeChoice};
 use crate::platform::activation::fake as shown;
-use crate::ui::ds::components::CopyState;
-use crate::ui::ds::components::Shortcut;
+use crate::ui::ds::components::fitted_text::tests::drawn_texts;
+use crate::ui::ds::components::{Button, CopyState};
+use crate::ui::ds::icons::FpIcon;
+use crate::ui::ds::typography::TextStyle;
 use crate::ui::vm::panel::{PanelError, Value};
-use crate::ui::windows::panel::view::{
-    CodeShown, PreviewFlags, PreviewParts, PreviewValues, error_line, no_match, preview,
-    preview_flags,
+use crate::ui::windows::panel::parts::{
+    CodeTime, CopyHandler, PreviewParts, missing, page, preview,
 };
 
 thread_local! {
-    static VOICEOVER: Cell<bool> = const { Cell::new(false) };
     static OTP_TICKS: Cell<usize> = const { Cell::new(0) };
-}
-
-/// What the panel hears when it asks whether VoiceOver runs.
-pub(crate) fn voiceover_running() -> bool {
-    VOICEOVER.get()
-}
-
-fn set_voiceover(on: bool) {
-    VOICEOVER.set(on);
 }
 
 /// Called each time the one-time code ring is drawn again.
@@ -39,9 +31,13 @@ pub(crate) fn note_otp_tick() {
     OTP_TICKS.set(OTP_TICKS.get() + 1);
 }
 
-/// VoiceOver off and no ticks, as at the start of a test.
+/// How often the ring was drawn again since [`reset`].
+pub(super) fn otp_ticks() -> usize {
+    OTP_TICKS.get()
+}
+
+/// No ticks, as at the start of a test.
 pub(crate) fn reset() {
-    VOICEOVER.set(false);
     OTP_TICKS.set(0);
 }
 
@@ -111,135 +107,6 @@ fn spellings(digits: &str) -> Vec<String> {
             .join(" ")
     };
     vec![digits.to_string(), grouped(3), grouped(2)]
-}
-
-fn in_word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
-/// Whether `code` names `word` as a whole word.
-fn names(code: &str, word: &str) -> bool {
-    code.match_indices(word).any(|(at, _)| {
-        !code[..at].ends_with(in_word) && !code[at + word.len()..].starts_with(in_word)
-    })
-}
-
-/// Where `keyword` starts in `code` and is not the end of a longer word.
-fn starts_of(code: &str, keyword: &str) -> Vec<usize> {
-    code.match_indices(keyword)
-        .filter(|(at, _)| !code[..*at].ends_with(in_word))
-        .map(|(at, _)| at)
-        .collect()
-}
-
-/// The name that starts `code`.
-fn leading_name(code: &str) -> String {
-    code.trim_start()
-        .chars()
-        .take_while(|c| in_word(*c))
-        .collect()
-}
-
-/// The types of the panel's files that are or hold a copy button:
-/// `IconButton`, each name it is brought in under with `as`, and each
-/// struct, enum, union or alias whose definition names one of those, until
-/// no new one turns up.
-fn button_carriers(sources: &[(String, String)]) -> Vec<String> {
-    let mut carriers = vec!["IconButton".to_string()];
-    loop {
-        let known = carriers.len();
-        for (_, code) in sources {
-            for keyword in ["struct ", "enum ", "union ", "type "] {
-                for at in starts_of(code, keyword) {
-                    let rest = &code[at + keyword.len()..];
-                    let name = leading_name(rest);
-                    let definition = match (rest.find(';'), rest.find('{')) {
-                        (Some(end), Some(open)) if end < open => &rest[..end],
-                        (Some(end), None) => &rest[..end],
-                        (_, Some(_)) => probe::braced(rest),
-                        (None, None) => rest,
-                    };
-                    if !name.is_empty()
-                        && !carriers.contains(&name)
-                        && carriers.iter().any(|carrier| names(definition, carrier))
-                    {
-                        carriers.push(name);
-                    }
-                }
-            }
-            for carrier in carriers.clone() {
-                for at in starts_of(code, &format!("{carrier} as ")) {
-                    let name = leading_name(&code[at + carrier.len() + " as ".len()..]);
-                    if !name.is_empty() && !carriers.contains(&name) {
-                        carriers.push(name);
-                    }
-                }
-            }
-        }
-        if carriers.len() == known {
-            return carriers;
-        }
-    }
-}
-
-/// Where the signature that starts `code` ends: the offset of the brace
-/// that opens its body, or `None` for a declaration without one. Brackets
-/// and parentheses are skipped, so `[u8; 4]` ends nothing.
-fn body_start(code: &str) -> Option<usize> {
-    let mut depth = 0usize;
-    for (at, c) in code.char_indices() {
-        match c {
-            '(' | '[' => depth += 1,
-            ')' | ']' => depth = depth.saturating_sub(1),
-            '{' if depth == 0 => return Some(at),
-            ';' if depth == 0 => return None,
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Every function and `impl` block of the panel's files a copy button can
-/// pass through: a `fn` whose signature names one of `carriers`, and an
-/// `impl` whose header does. Each comes with a label, its file and its
-/// header, and its body.
-fn on_the_buttons_way<'a>(
-    sources: &'a [(String, String)],
-    carriers: &[String],
-) -> Vec<(String, &'a str)> {
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/");
-    let carries = |text: &str| carriers.iter().any(|carrier| names(text, carrier));
-    let mut way = Vec::new();
-    for (file, code) in sources {
-        let file = file.strip_prefix(root).unwrap_or(file);
-        for at in starts_of(code, "fn ") {
-            let rest = &code[at..];
-            let Some(open) = body_start(rest) else {
-                continue;
-            };
-            let header = &rest[..open];
-            if carries(header) {
-                let name = header.split('(').next().unwrap_or(header).trim();
-                way.push((format!("{file}: {name}("), probe::braced(&rest[open..])));
-            }
-        }
-        for at in starts_of(code, "impl") {
-            let line = code[..at].rfind('\n').map_or(0, |end| end + 1);
-            let before = code[line..at].trim();
-            let item = before.is_empty() || before == "unsafe";
-            let rest = &code[at..];
-            let follows = rest["impl".len()..].starts_with(|c: char| c.is_whitespace() || c == '<');
-            let Some(open) = rest.find('{').filter(|_| item && follows) else {
-                continue;
-            };
-            let header = &rest[..open];
-            if carries(header) {
-                let header = header.split_whitespace().collect::<Vec<_>>().join(" ");
-                way.push((format!("{file}: {header}"), probe::braced(&rest[open..])));
-            }
-        }
-    }
-    way
 }
 
 // ------------------------------------------------------ the hidden app --
@@ -411,161 +278,207 @@ pub(super) fn bounds(
         .unwrap_or_else(|| panic!("{selector} is drawn"))
 }
 
-/// The copy buttons of the preview stand under one another, and a long user
-/// name takes one line and leaves them there. The model keeps the name
-/// whole; only the drawing shortens it.
+/// Everything lines up on one grid: the glyph of the search line, the tiles
+/// and what the bar says begin 16 points from the left, the cards, the bar's
+/// last key and the action list end 16 points from the right. At both text
+/// sizes, on whole points at the standard one.
 #[gpui::test]
-fn the_copy_buttons_of_the_preview_stand_in_one_column(
-    short: &mut TestAppContext,
-    long: &mut TestAppContext,
-) {
-    const LONG: &str = "petra.engel-from-the-finance-department@subsidiary.example.com";
-    let mut heights = Vec::new();
-    for (cx, user) in [(short, "petra"), (long, LONG)] {
-        let app = open_app(cx, &[sales().user(user)]);
+fn the_edges_line_up(cx: &mut TestAppContext, large: &mut TestAppContext) {
+    for (cx, size) in [(cx, TextSize::Standard), (large, TextSize::Large)] {
+        let app = open_app(cx, &[sales(), entry("Webmail").password("sp-mail")]);
+        cx.update(|cx| crate::ui::ds::init(ThemeChoice::Light, size, cx));
         let panel = app.open_panel(cx);
         type_into(cx, panel, "sales");
-        let model = app.vm(cx).read_with(cx, |vm, _| vm.preview());
-        assert_eq!(model.expect("a preview").user.as_deref(), Some(user));
-        let name = bounds(cx, panel, "fp-preview-copy-user");
-        let password = bounds(cx, panel, "fp-preview-password");
-        let code = bounds(cx, panel, "fp-preview-copy-code");
-        assert_eq!(name.right(), password.right(), "{user}");
-        assert_eq!(name.right(), code.right(), "{user}");
-        heights.push(bounds(cx, panel, "fp-preview-user").size.height);
+        let scale = crate::ui::ds::text_size_points(size) / TEXT_SIZE_STANDARD;
+        let margin = 16. * scale;
+        let left = |cx: &mut TestAppContext, what| f32::from(bounds(cx, panel, what).left());
+        for what in ["fp-tile", "fp-action-bar-lead"] {
+            let at = left(cx, what);
+            assert!((at - margin).abs() < 0.6, "{size:?}: {what} at {at}");
+        }
+        // The glyph's own box is a little wider than what it draws.
+        let glyph = left(cx, "fp-search-line-glyph");
+        assert!(
+            (glyph - margin).abs() < 2.,
+            "{size:?}: the glyph at {glyph}"
+        );
+        let edge = f32::from(panel_size(crate::ui::ds::text_size_points(size)).width) - margin;
+        let ends = |cx: &mut TestAppContext, what| {
+            let at = f32::from(bounds(cx, panel, what).right());
+            assert!(
+                (at - edge).abs() < 0.6,
+                "{size:?}: {what} ends at {at}, not {edge}"
+            );
+        };
+        ends(cx, "fp-preview-password");
+        let card = left(cx, "fp-preview-password");
+        keys(cx, panel, "cmd-k");
+        ends(cx, "fp-action-list");
+        let list = left(cx, "fp-action-list");
+        assert!(
+            (card - list).abs() < 0.6,
+            "{size:?}: a card at {card}, the list at {list}"
+        );
     }
-    assert_eq!(heights[0], heights[1], "a long name takes one line");
 }
 
-/// The rule over the footer stays in place, whatever the footer says: with
-/// a row, after a copy that came too early and one that worked, and without
-/// a match.
+/// Four cards fit under a title of two lines without scrolling, at both text
+/// sizes and with a user name and an address too long for their line: no card
+/// is cut off at the edge of the preview.
 #[gpui::test]
-fn the_footer_keeps_its_height(cx: &mut TestAppContext) {
-    let app = open_app(cx, &[sales()]);
-    let panel = app.open_panel(cx);
-    type_into(cx, panel, "sales");
-    let row = bounds(cx, panel, "fp-footer");
-    keys_at_once(cx, panel, "cmd-c");
-    assert_eq!(
-        app.copied().0,
-        0,
-        "the test needs a copy that came too early"
-    );
-    assert!(drawn(cx, panel, "fp-footer-outcome"));
-    assert_eq!(bounds(cx, panel, "fp-footer"), row, "after no copy");
-    keys(cx, panel, "cmd-c");
-    assert!(drawn(cx, panel, "fp-footer-outcome"));
-    assert_eq!(bounds(cx, panel, "fp-footer"), row, "after a copy");
-    type_into(cx, panel, "zzz");
-    assert_eq!(bounds(cx, panel, "fp-footer"), row, "without a match");
-}
-
-/// Other unlocked vaults put their sentence on the footer's second line. A
-/// copy leaves that line as it is, whether it works or came too early, and
-/// the footer keeps its height.
-#[gpui::test]
-fn a_copy_leaves_the_second_line_of_the_footer(cx: &mut TestAppContext) {
-    let app = open_app(cx, &[sales()]);
-    let panel = app.open_panel(cx);
-    type_into(cx, panel, "sales");
-    let row = bounds(cx, panel, "fp-footer");
-    let vm = cx
-        .update(|cx| super::super::for_test(cx).1)
-        .expect("the model");
-    vm.update(cx, |vm, cx| {
-        vm.assume_parked_vaults(2);
-        cx.notify();
-    });
-    let second = |cx: &mut TestAppContext| {
-        vm.read_with(cx, |vm, _| {
-            let footer = vm.footer();
-            (footer.more, footer.note)
+fn every_card_fits_under_the_longest_title(cx: &mut TestAppContext, large: &mut TestAppContext) {
+    const TITLE: &str =
+        "Integration Suite Entwicklungsumgebung Nordhafen Logistik Gruppe Europa Nord und Süd";
+    for (cx, size) in [(cx, TextSize::Standard), (large, TextSize::Large)] {
+        let app = open_app(
+            cx,
+            &[entry(TITLE)
+                .user("technischer.benutzer.integration@nordhafen-logistik.example.com")
+                .password(SENTINEL)
+                .url("https://integration-suite.nordhafen.example/very/long/path/to/the/login")
+                .field("otp", OTP)],
+        );
+        cx.update(|cx| crate::ui::ds::init(ThemeChoice::Light, size, cx));
+        let panel = app.open_panel(cx);
+        type_into(cx, panel, "integration");
+        let title = bounds(cx, panel, "fp-preview-title");
+        let line = TextStyle::Title3.line_height() * crate::ui::ds::text_size_points(size)
+            / TEXT_SIZE_STANDARD;
+        let lines = f32::from(title.size.height) / line;
+        assert!((lines - 2.).abs() < 0.1, "{size:?}: {lines} lines of title");
+        let room = bounds(cx, panel, "fp-preview-cards");
+        let heights: Vec<f32> = [
+            "fp-preview-user",
+            "fp-preview-password",
+            "fp-preview-code",
+            "fp-preview-address",
+        ]
+        .map(|card| {
+            let card = bounds(cx, panel, card);
+            // The same room on both sides, for the focus ring.
+            assert!(card.left() - room.left() >= px(3.), "{size:?}");
+            assert_eq!(card.left() - room.left(), room.right() - card.right());
+            assert_eq!(card.left(), title.left(), "{size:?}: under the title");
+            f32::from(card.size.height)
         })
-    };
-    let before = second(cx);
-    assert_eq!(before.1, Some(tr!("quick.footer.other_vaults")));
-    assert_eq!(bounds(cx, panel, "fp-footer"), row, "with other vaults");
-    keys_at_once(cx, panel, "cmd-c");
-    assert_eq!(
-        app.copied().0,
-        0,
-        "the test needs a copy that came too early"
-    );
-    assert!(second(cx) == before, "no copy changed the second line");
-    keys(cx, panel, "cmd-c");
-    assert!(drawn(cx, panel, "fp-footer-outcome"));
-    assert!(second(cx) == before, "the copy changed the second line");
-    assert_eq!(bounds(cx, panel, "fp-footer"), row, "both at once");
+        .to_vec();
+        let last = bounds(cx, panel, "fp-preview-address");
+        assert!(
+            last.bottom() <= room.bottom(),
+            "{size:?}: the address ends at {:?}, the room at {:?}",
+            last.bottom(),
+            room.bottom()
+        );
+        for height in &heights {
+            assert!((height - heights[0]).abs() < 0.1, "{size:?}: {heights:?}");
+        }
+    }
 }
 
-/// Without a match the button for a new entry stands right under the
-/// search, and an empty vault says that it is empty instead of nothing.
+/// The panel has one size, and what frames its content one place, whatever it
+/// shows: an empty search, results, a long title, no match, a copy, a failed
+/// copy, the open action list.
 #[gpui::test]
-fn no_match_and_an_empty_vault_speak_right_under_the_search(
-    cx: &mut TestAppContext,
-    empty: &mut TestAppContext,
-) {
+fn nothing_moves_whatever_the_panel_shows(cx: &mut TestAppContext) {
+    let mut entries = sample();
+    entries.push(sales());
+    entries.push(entry("Bare"));
+    let app = open_app(cx, &entries);
+    let panel = app.open_panel(cx);
+    look(cx, panel);
+    let frame = |cx: &mut TestAppContext| {
+        let size = panel
+            .update(cx, |_, window, _| window.viewport_size())
+            .expect("the panel");
+        let parts = [
+            "fp-search-line",
+            "fp-search-line-text",
+            "fp-search-line-edge",
+            "fp-action-bar",
+            "fp-action-bar-buttons-end",
+        ];
+        let places = parts.map(|part| match part {
+            "fp-action-bar-buttons-end" => {
+                let end = bounds(cx, panel, "fp-action-bar-buttons").right();
+                gpui::Bounds::new(gpui::point(end, px(0.)), gpui::size(px(0.), px(0.)))
+            }
+            part => bounds(cx, panel, part),
+        });
+        (size, places)
+    };
+    let before = frame(cx);
+    assert_eq!(before.0, panel_size(TEXT_SIZE_STANDARD));
+    let list = bounds(cx, panel, "fp-search-group-list");
+    for step in [
+        "n",
+        "h",
+        "q",
+        "escape",
+        "cmd-shift-c",
+        "cmd-k",
+        "down",
+        "escape",
+        "z",
+        "z",
+        "cmd-shift-c",
+        "escape",
+        "b",
+        "a",
+        "r",
+        "e",
+        "cmd-shift-c",
+    ] {
+        keys(cx, panel, step);
+        assert_eq!(frame(cx), before, "after {step}");
+        // Without a row the page takes the whole width.
+        if drawn(cx, panel, "fp-row") {
+            assert_eq!(
+                bounds(cx, panel, "fp-search-group-list"),
+                list,
+                "after {step}"
+            );
+        }
+    }
+}
+
+/// Without a match, and in a vault without entries, a page takes the place
+/// of the results: it says what is the matter and what helps, and nothing is
+/// left over of the list and the preview.
+#[gpui::test]
+fn no_match_and_an_empty_vault_say_what_helps(cx: &mut TestAppContext, empty: &mut TestAppContext) {
     let app = open_app(cx, &[sales()]);
     let panel = app.open_panel(cx);
     type_into(cx, panel, "zzz");
-    let field = bounds(cx, panel, "fp-text-field-input");
-    let said = bounds(cx, panel, "fp-panel-missing");
-    assert!(
-        said.top() - field.bottom() <= gpui::px(16.),
-        "{said:?} under {field:?}"
-    );
+    assert!(drawn(cx, panel, "fp-panel-page"));
+    assert!(!drawn(cx, panel, "fp-preview"), "a preview of nothing");
+    assert!(!drawn(cx, panel, "fp-row"));
+    let line = bounds(cx, panel, "fp-search-line");
+    let page = bounds(cx, panel, "fp-panel-page");
+    let bar = bounds(cx, panel, "fp-action-bar");
+    assert_eq!(page.top(), line.bottom());
+    assert_eq!(page.bottom(), bar.top());
+    assert_eq!(page.size.width, line.size.width, "over the whole width");
 
     let cx = empty;
     let app = open_app(cx, &[]);
     let panel = app.open_panel(cx);
     let vm = app.vm(cx);
     assert!(vm.read_with(cx, |vm, _| vm.nothing_saved() && !vm.no_match()));
-    assert!(drawn(cx, panel, "fp-panel-missing"));
-}
-
-/// The footer names the shortcut for the one-time code of an entry that has
-/// one.
-#[gpui::test]
-fn the_footer_offers_the_code_of_an_entry_that_has_one(cx: &mut TestAppContext) {
-    let app = open_app(cx, &[sales(), entry("Nordhafen VPN").password("sp-vpn")]);
-    let panel = app.open_panel(cx);
-    for (query, offered) in [("sales", true), ("vpn", false)] {
-        type_into(cx, panel, query);
-        let more = app.vm(cx).read_with(cx, |vm, _| vm.footer().more);
-        assert_eq!(
-            more.contains(&CommandId::ENTRY_COPY_CODE),
-            offered,
-            "{query}"
-        );
-        keys(cx, panel, "escape");
-    }
+    assert!(drawn(cx, panel, "fp-panel-page"));
+    let said = vm.read_with(cx, |vm, _| {
+        missing(vm, &"team-beratung".into()).map(|m| m.title)
+    });
+    assert_eq!(said, Some(tr!("quick.empty.text", vault = "team-beratung")));
 }
 
 // --------------------------------------------------------- the preview --
 
-/// The preview names the user and shows the password as twelve dots and the
-/// code as "••• •••": neither reaches the title, the user line or a node of
-/// the secret field or the ring, in any spelling, whether VoiceOver runs or
-/// not. Every part `preview` hands out is read by name, so a part added to
-/// `PreviewParts` does not compile until it is read here; the badge shows
-/// the vault and nothing of the entry.
-///
-/// The two copy buttons are read as the design system hands them to GPUI
-/// (`IconButton::into_base`): each is a button named for what it copies,
-/// and neither the texts of its node nor the whole node, with every
-/// property it carries, hold the secret or the code, with VoiceOver and
-/// without. That reads the buttons `preview` builds, not what a later step
-/// does to them, so the source of the panel's files, `src/ui/windows` and
-/// `src/ui/vm`, is read as well. Those build exactly two `IconButton`s,
-/// both in `preview`, each with a literal id and a name from `tr!` with a
-/// literal key. No
-/// function there whose signature names `IconButton`, a name it is brought
-/// in under, or a struct, enum or alias there that holds one, such as
-/// `PreviewParts`, and no `impl` block for one of those, has a description,
-/// an accessibility id, a tooltip or an `aria_` property in its body;
-/// `preview` and `assemble_preview` are among them. `render_open` hands
-/// what `preview` builds straight to `assemble_preview`.
+/// The preview names the user and shows the password and the code as dots:
+/// neither reaches a part of it, in any spelling. `preview` gets neither. It
+/// is handed the model, which only says that there is one, and the time the
+/// code has left; the source holds that `code_time` turns the code into
+/// that time right after it read it, and that the panel's files read
+/// a password only to copy it or to sign in.
 #[gpui::test]
 fn the_preview_shows_the_user_and_hides_the_secret_and_the_code(cx: &mut TestAppContext) {
     let app = open_app(cx, &[sales()]);
@@ -574,278 +487,164 @@ fn the_preview_shows_the_user_and_hides_the_secret_and_the_code(cx: &mut TestApp
     let model = app
         .vm(cx)
         .read_with(cx, |vm, _| vm.preview())
-        .expect("a preview once something is typed");
+        .expect("a preview");
     assert_eq!(model.user.as_deref(), Some("petra.engel@example.com"));
     assert!(model.has_password && model.has_code);
-    for (assistive, waits) in [(false, false), (true, false), (false, true), (true, true)] {
+    for waits in [false, true] {
         let state = app.state.clone();
         let mut model = model.clone();
         model.waits_for_code = waits;
-        let (texts, buttons, user, code) = probe::in_frame(cx, move |window, cx| {
-            let (password, otp) = {
-                let now = crate::app::services::one_time_code::now(cx);
-                let state = state.read(cx);
-                (
-                    state.password_for_entry(&model.entry_id),
-                    state.totp_for_entry(&model.entry_id, now),
-                )
-            };
-            let mut otp = otp.expect("a code");
+        let (texts, names, code) = probe::in_frame(cx, move |window, cx| {
+            let now = crate::app::services::one_time_code::now(cx);
+            let mut otp = state
+                .read(cx)
+                .totp_for_entry(&model.entry_id, now)
+                .expect("a code");
             if waits {
                 otp.remaining = Duration::from_millis(2_400);
             }
             let code: String = otp.code.chars().filter(|c| c.is_ascii_digit()).collect();
-            let values = PreviewValues {
-                password,
-                otp: Some(otp),
-            };
+            let on_copy: CopyHandler = Rc::new(|_, _, _, _| {});
             let PreviewParts {
                 title,
-                user,
-                password,
-                code: shown,
+                about,
+                vault,
+                cards,
+                nothing,
             } = preview(
                 &model,
-                values,
-                assistive,
+                Some(CodeTime::of(&otp)),
                 |_| CopyState::Idle,
-                Rc::new(|_, _, _| {}),
+                &on_copy,
             );
-            let mut texts = vec![format!("title: {title}")];
-            let mut read = |parts: Vec<probe::ComponentPart>| {
-                for part in parts {
-                    for (name, text) in part.texts() {
-                        if let Some(text) = text {
-                            texts.push(format!("{} {name}: {text}", part.name));
-                        }
-                    }
-                }
-            };
-            read(password.expect("the secret field").parts(window, cx));
-            let (shown, copy_code) = shown.expect("the ring or the countdown");
-            let countdown = match shown {
-                CodeShown::Ring(ring) => {
-                    read(ring.parts(window, cx));
-                    None
-                }
-                CodeShown::NextIn(text) => Some(text),
-            };
-            assert_eq!(
-                countdown,
-                waits.then(|| tr!("quick.preview.code_next_in", seconds = 3)),
-                "the countdown stands there only while a copy waits"
-            );
-            let (user, copy_user) = user.expect("the user line");
-            // The copy buttons as the design system hands them to GPUI: the
-            // texts of their nodes by name, and the whole node, which shows
-            // every property it carries, keys and numbers included.
-            let mut buttons = Vec::new();
-            let mut nodes = Vec::new();
-            for (name, button) in [("copy user", copy_user), ("copy code", copy_code)] {
-                let base = button.into_base(window, cx);
-                let part = probe::part(name, RenderOnce::render(base, window, cx));
-                buttons.push((part.role, part.node.label().map(str::to_string)));
-                nodes.push(format!("{name} node: {:?}", part.node));
-                read(vec![part]);
+            let mut texts = [title, about, vault].map(|text| text.to_string()).to_vec();
+            texts.push(format!("{:?}", probe::part("nothing", nothing).node));
+            let mut names = Vec::new();
+            for (value, card) in cards {
+                let node = card.node(window, cx);
+                names.push((value, node.label().map(str::to_string)));
+                // The whole node with every property it carries.
+                texts.push(format!("{value:?}: {node:?}"));
             }
-            texts.extend(nodes);
-            texts.push(format!("user line: {user}"));
-            texts.extend(countdown.map(|text| format!("countdown: {text}")));
-            (texts, buttons, user.to_string(), code)
+            (texts, names, code)
         });
-        assert_eq!(user, "petra.engel@example.com");
-        assert!(!texts.is_empty(), "the parts were read");
-        assert_eq!(
-            buttons,
-            [
-                (
-                    Some(Role::Button),
-                    Some(tr!("action.copy_username.label").to_string())
-                ),
-                (
-                    Some(Role::Button),
-                    Some(tr!("action.copy_code.label").to_string())
-                ),
-            ],
-            "assistive {assistive}: the copy buttons, read as GPUI draws them"
+        let expected = [
+            (Value::User, tr!("action.copy_username.label")),
+            (Value::Password, tr!("action.copy_password.label")),
+            (Value::Code, tr!("action.copy_code.label")),
+            (Value::Address, tr!("action.copy_url.label")),
+        ]
+        .map(|(value, name)| (value, Some(name.to_string())));
+        assert_eq!(names, expected, "the cards in their order");
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.contains("petra.engel@example.com"))
         );
         let mut forbidden = spellings(&code);
         forbidden.push(SENTINEL.to_string());
-        forbidden.push("sp-p w-7Q x".to_string());
         for text in &texts {
             for sentinel in &forbidden {
-                assert!(
-                    !text.contains(sentinel.as_str()),
-                    "assistive {assistive}: {sentinel} in {text}"
-                );
+                assert!(!text.contains(sentinel.as_str()), "{sentinel} in {text}");
             }
         }
     }
 
-    // The copy buttons, in the source as well.
-    let sources = panel_sources();
-    let carriers = button_carriers(&sources);
-    let way = on_the_buttons_way(&sources, &carriers);
-    let read: Vec<&str> = way.iter().map(|(label, _)| label.as_str()).collect();
-    for start in ["view.rs: fn preview(", "view.rs: fn assemble_preview("] {
-        assert!(
-            read.iter().any(|label| label.ends_with(start)),
-            "the scan reads {start}: {read:?}"
-        );
-    }
-    let mut handed = Vec::new();
-    for (label, body) in &way {
-        for call in [
-            ".description(",
-            "accessibility_",
-            "tooltip",
-            "aria_",
-            "a11y_",
-        ] {
-            if body.contains(call) {
-                handed.push(format!("{label} hands a button {call}"));
-            }
+    let view = squeezed(&source_of("src/ui/windows/panel/view.rs"));
+    let time = function(&view, "fncode_time(");
+    assert!(
+        time.contains(
+            "letotp=self.state.read(cx).totp_for_entry(entry_id,now)?;Some(CodeTime::of(&otp))"
+        ),
+        "the code goes further than the statement after it: {time}"
+    );
+    assert_eq!(
+        time.matches("otp").count(),
+        "otp totp otp".split(' ').count()
+    );
+    let render = function(&view, "fnrender_open(");
+    assert!(!render.contains("totp_for_entry"), "{render}");
+    for (file, code) in panel_sources() {
+        for reader in ["password_for_entry", "totp_for_entry"] {
+            let allowed = file.ends_with("panel/view.rs");
+            assert!(allowed || !code.contains(reader), "{file} calls {reader}");
         }
     }
-    assert!(handed.is_empty(), "{handed:#?}");
-    let built: usize = sources
-        .iter()
-        .flat_map(|(_, code)| {
-            carriers
-                .iter()
-                .map(move |carrier| code.matches(&format!("{carrier}::new(")).count())
-        })
-        .sum();
-    let view = source_of("src/ui/windows/panel/view.rs");
-    let body = function(&view, "fn preview(");
-    let buttons: Vec<Vec<&str>> = body
-        .match_indices("IconButton::new(")
-        .map(|(at, call)| probe::call_arguments(body, at + call.len() - 1))
-        .collect();
-    assert_eq!(
-        (built, buttons.len()),
-        (2, 2),
-        "the two copy buttons, both built in preview: {buttons:?}"
-    );
-    let literal = |text: &str, prefix: &str, suffix: &str, allowed: &str| {
-        text.strip_prefix(prefix)
-            .and_then(|text| text.strip_suffix(suffix))
-            .is_some_and(|inner| {
-                !inner.is_empty()
-                    && inner
-                        .chars()
-                        .all(|c| c.is_ascii_lowercase() || allowed.contains(c))
-            })
-    };
-    for arguments in &buttons {
-        let &[id, _glyph, name] = arguments.as_slice() else {
-            panic!("a copy button built otherwise: {arguments:?}");
-        };
-        assert!(
-            literal(id, "\"", "\"", "-"),
-            "a copy button's id is no literal: {id}"
-        );
-        assert!(
-            literal(name, "tr!(\"", "\")", "._"),
-            "a copy button is named otherwise than from tr! with a literal key: {name}"
-        );
-    }
-    let render = squeezed(function(&view, "fn render_open("));
-    let (_, after) = render
-        .split_once("letparts=preview(")
-        .expect("render_open builds the preview");
-    assert!(
-        after.matches("parts").count() == 1 && after.contains(".child(assemble_preview(parts,"),
-        "render_open changes what preview builds before it is put in place: {after}"
-    );
+    assert!(!render.contains("password_for_entry"), "{render}");
 }
 
-/// The flags the preview hands its secret field and its ring, read where
-/// the panel builds them: `assistive` exactly as VoiceOver runs, read when
-/// the panel opens and when it becomes key; never revealed, always masked.
-/// The source holds the rest: the panel never sets `revealed`, never clears
-/// `masked`, and passes the flags on as they are.
+/// A value the entry does not have has no card and leaves no gap, and an
+/// entry with none of the four says so.
 #[gpui::test]
-fn the_preview_passes_the_flags_the_field_and_the_ring_need(cx: &mut TestAppContext) {
-    let app = open_app(cx, &[sales()]);
-    let _panel = app.open_panel(cx);
-    cx.update(close);
-    cx.run_until_parked();
-    let vm = app.vm(cx);
-    for voiceover in [false, true] {
-        set_voiceover(voiceover);
-        vm.update(cx, |vm, _| vm.forget());
-        let panel = app.open_panel(cx);
-        preview_flags();
-        type_into(cx, panel, "sales");
-        assert_eq!(
-            preview_flags(),
-            Some(PreviewFlags {
-                assistive: voiceover,
-                revealed: false,
-                masked: true,
-            }),
-            "VoiceOver {voiceover}"
-        );
-        cx.update(close);
-        cx.run_until_parked();
-    }
-
-    // VoiceOver started while the panel was open: the panel hears it when
-    // it becomes key.
-    set_voiceover(false);
-    vm.update(cx, |vm, _| vm.forget());
+fn a_value_the_entry_lacks_leaves_no_gap(cx: &mut TestAppContext) {
+    let app = open_app(
+        cx,
+        &[
+            entry("Portal").user("nora").url("https://portal.example"),
+            entry("Notiz").notes("only a note"),
+        ],
+    );
     let panel = app.open_panel(cx);
-    type_into(cx, panel, "sales");
-    set_voiceover(true);
-    activate(cx, panel);
-    app.vm(cx).update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
-    assert_eq!(preview_flags().map(|flags| flags.assistive), Some(true));
+    type_into(cx, panel, "portal");
+    let user = bounds(cx, panel, "fp-preview-user");
+    let address = bounds(cx, panel, "fp-preview-address");
+    assert_eq!(address.top() - user.bottom(), px(8.), "one gap");
+    for card in ["fp-preview-password", "fp-preview-code"] {
+        assert!(!drawn(cx, panel, card), "{card}");
+    }
+    assert!(!drawn(cx, panel, "fp-preview-nothing"));
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "notiz");
+    assert!(drawn(cx, panel, "fp-preview-nothing"));
+    assert!(!drawn(cx, panel, "fp-preview-user"));
 
-    let view = source_of("src/ui/windows/panel/view.rs");
-    for forbidden in [".revealed(", ".masked(false)", ".on_toggle_reveal("] {
-        assert!(!view.contains(forbidden), "the panel calls {forbidden}");
-    }
-    for (call, argument) in [(".assistive(", "assistive"), (".masked(", "masked")] {
-        let calls: Vec<usize> = view.match_indices(call).map(|(at, _)| at).collect();
-        assert!(!calls.is_empty(), "{call} is called");
-        for at in calls {
-            let open = at + call.len() - 1;
-            assert_eq!(
-                probe::call_arguments(&view, open),
-                [argument],
-                "{call} gets another value than the flag"
-            );
+    // VoiceOver finds the sentence that stands there.
+    let model = app.vm(cx).read_with(cx, |vm, _| vm.preview());
+    let said = probe::in_frame(cx, move |_, _| {
+        let model = model.clone().expect("a preview");
+        let on_copy: CopyHandler = Rc::new(|_, _, _, _| {});
+        let parts = preview(&model, None, |_| CopyState::Idle, &on_copy);
+        let nothing = probe::part("nothing", parts.nothing);
+        let mut texts = nothing.texts().into_iter();
+        texts.find_map(|(_, text)| text.map(|text| text.to_string()))
+    });
+    assert_eq!(said.as_deref(), Some(tr!("quick.preview.note").as_ref()));
+}
+
+/// The page keeps its title and its buttons in reach where it is higher or
+/// wider than its room: it starts at the top and scrolls, and its buttons go
+/// under each other.
+#[gpui::test]
+fn a_page_without_room_scrolls_and_loses_nothing(cx: &mut TestAppContext) {
+    for (width, height) in [(684., 380.), (684., 90.), (400., 380.)] {
+        let cx = probe::window(cx, move |_, cx| {
+            let buttons =
+                ["one", "two"].map(|id| Button::secondary(id, "Switch in the main window").edged());
+            let page = page(None, "No match", "A hint", buttons.into(), cx.ds().colors);
+            gpui::div()
+                .w(px(width))
+                .h(px(height))
+                .child(page)
+                .into_any_element()
+        });
+        let what = format!("{width} x {height}");
+        let page = cx.debug_bounds("fp-panel-page").expect("the page");
+        let title = cx.debug_bounds("fp-panel-page-title").expect("the title");
+        assert!(title.top() >= page.top(), "{what}: the title is cut");
+        let low = height < 100.;
+        if low {
+            cx.simulate_event(gpui::ScrollWheelEvent {
+                position: page.center(),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-2000.))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
         }
+        let buttons = cx
+            .debug_bounds("fp-panel-page-buttons")
+            .expect("the buttons");
+        assert_eq!(buttons.intersect(&page), buttons, "{what}: out of reach");
     }
-    let squeezed_view = squeezed(&view);
-    assert_eq!(
-        squeezed_view.matches("self.assistive=").count(),
-        0,
-        "the flag is set outside the two places that ask VoiceOver"
-    );
-    assert_eq!(
-        squeezed_view
-            .matches("assistive:voiceover_running(),")
-            .count(),
-        1,
-        "the panel asks when it opens"
-    );
-    assert_eq!(
-        squeezed_view
-            .matches("view.assistive=voiceover_running();")
-            .count(),
-        1,
-        "the panel asks when it becomes key"
-    );
-    let render = function(&squeezed_view, "fnrender_open(");
-    assert!(
-        render.contains("self.assistive,"),
-        "the preview gets another flag than the one VoiceOver set: {render}"
-    );
-    let asked = function(&view, "fn voiceover_running(");
-    assert!(asked.contains("a11y_prefs::read().voiceover"), "{asked}");
 }
 
 /// The preview shows the entry the panel selected, never the main window's
@@ -870,7 +669,7 @@ fn the_preview_reads_the_entry_of_the_hit_not_the_main_selection(cx: &mut TestAp
     type_into(cx, panel, "bravo");
     let shown = app.vm(cx).read_with(cx, |vm, _| vm.preview());
     assert_eq!(shown.map(|preview| preview.entry_id), Some(bravo));
-    click(cx, panel, "fp-secret-value");
+    click(cx, panel, "fp-preview-password");
     assert_eq!(app.copied(), (1, Some("sp-panel-B".to_string())));
     let main_selection = app.state.read_with(cx, |state, _| {
         state
@@ -880,20 +679,19 @@ fn the_preview_reads_the_entry_of_the_hit_not_the_main_selection(cx: &mut TestAp
     assert_eq!(main_selection, Some(alpha), "the main window's selection");
 }
 
-/// Each copy button of the preview copies through the clipboard service
-/// with its clear timer, and the panel stays open; the footer says what was
-/// copied, and the button shows the copy: a flash after a click, then the
-/// tick, then nothing.
+/// Each card of the preview copies through the clipboard service with its
+/// clear timer, and the panel stays open; the bar says what was copied, and
+/// the card shows the copy: a flash after a click, then the tick, then
+/// nothing.
 #[gpui::test]
 fn preview_copies_go_through_the_service_and_keep_the_panel_open(cx: &mut TestAppContext) {
     let app = open_app(cx, &[sales()]);
     let panel = app.open_panel(cx);
     activate(cx, panel);
     type_into(cx, panel, "sales");
-    let vm = app.vm(cx);
-    let note = |cx: &mut TestAppContext| vm.read_with(cx, |vm, _| vm.footer().confirmed);
+    let note = status;
 
-    click(cx, panel, "fp-secret-value");
+    click(cx, panel, "fp-preview-password");
     assert_eq!(app.copied(), (1, Some(SENTINEL.to_string())));
     assert!(panel_is_open(cx), "a copy keeps the panel open");
     assert_eq!(note(cx), Some(tr!("quick.footer.copied.password")));
@@ -915,14 +713,14 @@ fn preview_copies_go_through_the_service_and_keep_the_panel_open(cx: &mut TestAp
     cx.run_until_parked();
     assert_eq!(state(cx), None);
 
-    click(cx, panel, "fp-preview-copy-user");
+    click(cx, panel, "fp-preview-user");
     assert_eq!(
         app.copied(),
         (2, Some("petra.engel@example.com".to_string()))
     );
     assert_eq!(note(cx), Some(tr!("quick.footer.copied.user")));
 
-    click(cx, panel, "fp-preview-copy-code");
+    click(cx, panel, "fp-preview-code");
     let (writes, code) = app.copied();
     assert_eq!(writes, 3);
     let code = code.expect("a code");
@@ -931,10 +729,16 @@ fn preview_copies_go_through_the_service_and_keep_the_panel_open(cx: &mut TestAp
         "the code, without the space: {code:?}"
     );
     assert_eq!(note(cx), Some(tr!("quick.footer.copied.one_time_code")));
+    click(cx, panel, "fp-preview-address");
+    assert_eq!(
+        app.copied(),
+        (4, Some("https://login.salesforce.com".to_string()))
+    );
+    assert_eq!(note(cx), Some(tr!("quick.footer.copied.address")));
     assert!(panel_is_open(cx));
 }
 
-/// A copy changes the color of the entry's row and of the value for 120 ms
+/// A copy changes the color of the entry's row and of the card for 120 ms
 /// at most and nothing else, whether a key or a click made it and with
 /// Reduce Motion too: it is the one sign of the copy next to the entry.
 #[gpui::test]
@@ -957,7 +761,7 @@ fn a_copy_flashes_after_a_key_and_with_reduce_motion_too(cx: &mut TestAppContext
             if by_key {
                 keys(cx, panel, "cmd-c");
             } else {
-                click(cx, panel, "fp-secret-value");
+                click(cx, panel, "fp-preview-password");
             }
             assert_eq!(app.copied().0, copies + 1, "{what}");
             assert_eq!(state(cx), (Some(CopyState::Flash), Some(0)), "{what}");
@@ -1024,11 +828,145 @@ fn the_thread_shows_the_copy_under_the_search_field(cx: &mut TestAppContext) {
     assert!(!drawn(cx, panel, "fp-copy-thread-line"), "the copy is gone");
 }
 
+/// "Clear now", the thread, the seconds in words and the clipboard itself
+/// always say the same: all of them are there from a copy, by key or from
+/// the main window, until it is cleared, by itself, with a click on "Clear
+/// now", or because another app put something else there, and none after. A
+/// click on "Clear now" leaves the panel open with the keyboard in the
+/// search.
+#[gpui::test]
+fn clear_now_and_the_thread_go_together(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales()]);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    type_into(cx, panel, "sales");
+    let shows = |cx: &mut TestAppContext, expected: bool, what: &str| {
+        // Before macOS or a timer has told the panel anything.
+        for _ in 0..2 {
+            let held = app.copied().1.is_some_and(|text| text != "theirs");
+            let words = status(cx).unwrap_or_default();
+            let all = (
+                held,
+                bar(cx).clear,
+                drawn(cx, panel, "fp-copy-thread-strip"),
+                drawn(cx, panel, "fp-action-bar-clears"),
+                words.contains("copied"),
+            );
+            let expected = (expected, expected, expected, expected, expected);
+            assert_eq!(all, expected, "{what}: {words}");
+            cx.run_until_parked();
+        }
+    };
+    let clear_now = |cx: &mut TestAppContext| {
+        let buttons = bounds(cx, panel, "fp-action-bar-buttons");
+        let at = gpui::point(buttons.left() + px(20.), buttons.center().y);
+        let mut window = VisualTestContext::from_window(panel, cx);
+        window.simulate_click(at, gpui::Modifiers::none());
+        window.run_until_parked();
+    };
+    shows(cx, false, "nothing copied");
+    for (copy, value) in [
+        ("cmd-shift-c", SENTINEL),
+        ("cmd-c", "petra.engel@example.com"),
+    ] {
+        for end in ["Clear now", "the time", "another app"] {
+            let what = format!("{copy}, then {end}");
+            keys(cx, panel, copy);
+            assert_eq!(app.copied().1.as_deref(), Some(value), "{what}");
+            shows(cx, true, &what);
+            cx.executor().advance_clock(Duration::from_secs(5));
+            shows(cx, true, &what);
+            match end {
+                "Clear now" => clear_now(cx),
+                "the time" => cx.executor().advance_clock(Duration::from_secs(5)),
+                _ => {
+                    app.pasteboard.foreign_write("theirs");
+                    // The panel sees it the next time it draws the thread.
+                    cx.executor().advance_clock(Duration::from_millis(200));
+                }
+            }
+            cx.run_until_parked();
+            shows(cx, false, &what);
+            if end == "another app" {
+                assert_eq!(app.copied().1.as_deref(), Some("theirs"), "{what}");
+                assert_eq!(status(cx), None, "{what}");
+            } else {
+                assert_eq!(status(cx), Some(tr!("quick.footer.cleared")), "{what}");
+            }
+            assert!(panel_is_open(cx), "{what}");
+        }
+    }
+    type_into(cx, panel, "f");
+    assert_eq!(app.query(cx), "salesf", "the search kept the keyboard");
+}
+
+/// A click on a row of the results picks it, as an arrow key does, and runs
+/// nothing.
+#[gpui::test]
+fn a_click_on_a_result_picks_it(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales(), entry("Webmail").password("sp-mail")]);
+    let panel = app.open_panel(cx);
+    look(cx, panel);
+    let first = app.selected_title(cx);
+    // The last row drawn is the second one.
+    click(cx, panel, "fp-row");
+    assert_ne!(app.selected_title(cx), first);
+    assert!(app.vm(cx).read_with(cx, |vm, _| vm.is_explicit()));
+    assert_eq!(app.copied().0, 0);
+    assert_eq!(cx.opened_url(), None);
+    assert!(panel_is_open(cx));
+    type_into(cx, panel, "w");
+    assert_eq!(app.query(cx), "w", "the search kept the keyboard");
+}
+
+/// All nine rows are equally high, however many there are, and the last one
+/// comes into view with its number.
+#[gpui::test]
+fn every_row_is_48_points_high(cx: &mut TestAppContext) {
+    let titles = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10"];
+    let entries: Vec<Fixture> = titles
+        .into_iter()
+        .map(|title| entry(title).user("nora").password("x"))
+        .collect();
+    let app = open_app(cx, &[]);
+    for count in [1, 2, 5, 9, 10] {
+        app.state.update(cx, |state, cx| {
+            state.open_for_test(PathBuf::from(VAULT), document(&entries[..count]));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let panel = app.open_panel(cx);
+        if !app.query(cx).is_empty() {
+            keys(cx, panel, "escape");
+        }
+        type_into(cx, panel, "a");
+        let shown = count.min(9);
+        assert_eq!(app.vm(cx).read_with(cx, |vm, _| vm.results().len()), shown);
+        let row = bounds(cx, panel, "fp-row");
+        assert_eq!(row.size.height, px(48.), "{count} rows");
+        keys(cx, panel, &format!("cmd-{shown}"));
+        let list = bounds(cx, panel, "fp-search-group-list");
+        let last = bounds(cx, panel, "fp-row");
+        assert_eq!(last.size.height, px(48.), "{count} rows");
+        assert!(last.bottom() <= list.bottom(), "{count}: the last is cut");
+        cx.update(close);
+        cx.run_until_parked();
+    }
+}
+
 /// The ring is drawn again ten times a second while it shows, and the
-/// clock stops when the preview has no code or shows no entry.
+/// clock stops when the preview has no code, one with a secret nobody can
+/// read, or shows no entry.
 #[gpui::test]
 fn the_ring_ticks_only_while_a_code_is_shown(cx: &mut TestAppContext) {
-    let app = open_app(cx, &[sales(), entry("Webmail").password("sp-mail")]);
+    let app = open_app(
+        cx,
+        &[
+            sales(),
+            entry("Webmail").password("sp-mail"),
+            entry("Broken").field("otp", "otpauth://totp/X?secret=!!!"),
+        ],
+    );
     let ticks_in_a_second = |cx: &mut TestAppContext| {
         OTP_TICKS.set(0);
         cx.executor().advance_clock(Duration::from_secs(1));
@@ -1037,18 +975,407 @@ fn the_ring_ticks_only_while_a_code_is_shown(cx: &mut TestAppContext) {
     };
     let panel = app.open_panel(cx);
     activate(cx, panel);
-    assert_eq!(ticks_in_a_second(cx), 0, "no preview from an empty search");
     type_into(cx, panel, "sales");
     let ticks = ticks_in_a_second(cx);
     assert!((9..=11).contains(&ticks), "{ticks} ticks in a second");
     keys(cx, panel, "escape");
     type_into(cx, panel, "webmail");
     assert_eq!(ticks_in_a_second(cx), 0, "an entry without a code");
-    keys(cx, panel, "escape");
+    type_into(cx, panel, "zzz");
     assert_eq!(ticks_in_a_second(cx), 0, "no preview");
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "broken");
+    assert_eq!(app.selected_title(cx).as_deref(), Some("Broken"));
+    assert!(!drawn(cx, panel, "fp-preview-code"));
+    assert_eq!(ticks_in_a_second(cx), 0, "a code nobody can read");
 }
 
-// ------------------------------------------- no match and the error line --
+/// Under the title stands what the entry is, when something says so: only one
+/// with a website is a login, and the address of a remote desktop is remote
+/// access. A door code and a password without a website are not called
+/// anything. The cards of all of them begin at the same height.
+#[gpui::test]
+fn the_preview_calls_only_a_website_a_login(cx: &mut TestAppContext) {
+    let app = open_app(
+        cx,
+        &[
+            entry("Webmail").user("nora").url("mail.example.com/login"),
+            entry("Door").user("4711").notes("side entrance"),
+            entry("Files").user("nora").url("ftp://files.example"),
+            entry("Home").user("engel").password("x"),
+            entry("Terminal")
+                .user("nweiss")
+                .url("rdp://ts1.nordhafen.example"),
+        ],
+    );
+    let panel = app.open_panel(cx);
+    let mut tops = Vec::new();
+    for (search, about) in [
+        ("webmail", tr!("glossary.type.web_login")),
+        ("door", SharedString::default()),
+        ("files", SharedString::default()),
+        ("home", SharedString::default()),
+        ("terminal", tr!("glossary.type.remote_access")),
+    ] {
+        type_into(cx, panel, search);
+        let shown = app
+            .vm(cx)
+            .read_with(cx, |vm, _| vm.preview().expect(search));
+        assert_eq!(shown.about, about, "{search}");
+        tops.push(bounds(cx, panel, "fp-preview-user").top());
+        keys(cx, panel, "escape");
+    }
+    assert!(tops.iter().all(|top| *top == tops[0]), "{tops:?}");
+}
+
+/// An entry with a text and nothing else is a note, on the row, for VoiceOver
+/// and in the preview, and gets the glyph of one. Anything else in it, also a
+/// protected field, and it is no longer called that. Of the text itself
+/// nothing is shown.
+#[gpui::test]
+fn only_an_entry_with_nothing_but_a_text_is_a_note(cx: &mut TestAppContext) {
+    const TEXT: &str = "frame number WTU 204 K";
+    let app = open_app(
+        cx,
+        &[
+            entry("A plain one").notes(TEXT),
+            entry("B user").notes(TEXT).user("nora"),
+            entry("C password").notes(TEXT).password("x"),
+            entry("D website").notes(TEXT).url("https://shop.example"),
+            entry("E code").notes(TEXT).field("otp", OTP),
+            entry("F field").notes(TEXT).field("Number", "4711"),
+            entry("G protected").notes(TEXT).protected("PIN", "4711"),
+            entry("H title only"),
+        ],
+    );
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "");
+    let vm = app.vm(cx);
+    let hits = vm.read_with(cx, |vm, _| vm.results().to_vec());
+    assert_eq!(hits.len(), 8);
+    for hit in hits {
+        let name = hit.parts.accessible_name();
+        let note = hit.title.as_ref() == "A plain one";
+        let word = tr!("glossary.type.secure_note");
+        assert_eq!(hit.note, note, "{name}");
+        assert_eq!(name.contains(word.as_ref()), note, "{name}");
+        assert_eq!(hit.about == word, note, "{name}");
+        for text in [&name, &hit.about] {
+            assert!(!text.contains("WTU"), "{text}");
+        }
+        let glyph = match hit.title.as_ref() {
+            "A plain one" => FpIcon::TypeNote,
+            "D website" => FpIcon::TypeWeb,
+            _ => FpIcon::Key,
+        };
+        assert_eq!(super::super::parts::glyph(&hit), glyph, "{name}");
+    }
+}
+
+/// A user name that is an address loses letters before its `@` and keeps the
+/// domain whole, on the row, on the card and in the bar. The title in the
+/// bar gives way before it, but never the system and the client.
+#[gpui::test]
+fn an_address_keeps_its_domain_on_the_row_the_card_and_in_the_bar(cx: &mut TestAppContext) {
+    const DOMAIN: &str = "@nordhafen.example";
+    let address = "technischer.benutzer.integration.logistik.europa@nordhafen.example";
+    let system = |title| {
+        entry(title)
+            .user(address)
+            .password("sp-nhq")
+            .field("SAP_HOST", "nhq.example")
+            .field("SAP_INSTANCE", "00")
+            .field("SAP_CLIENT", "100")
+    };
+    let app = open_app(
+        cx,
+        &[
+            entry("Portal").user(address).url("https://portal.example"),
+            system("NHQ 100 Nordhafen Logistik Gruppe Bremerhaven"),
+            system("NHQ 100 Nordhafen Logistik Gruppe Rostock"),
+        ],
+    );
+    let panel = app.open_panel(cx);
+    let mut texts = |search: &str| {
+        drawn_texts();
+        type_into(cx, panel, search);
+        let texts = drawn_texts();
+        keys(cx, panel, "escape");
+        texts
+    };
+    let shortened = |text: &str| {
+        let before = text
+            .strip_suffix(DOMAIN)
+            .and_then(|text| text.strip_suffix('…'));
+        before.is_some_and(|before| before.starts_with("te"))
+    };
+    let portal = texts("portal");
+    // The card has less room than the row, so it shows less of the name.
+    let shown: Vec<&String> = portal.iter().filter(|text| shortened(text)).collect();
+    let shorter = shown.iter().any(|text| text.len() < shown[0].len());
+    let longer = shown.iter().any(|text| text.len() > shown[0].len());
+    assert!(shorter || longer, "on the row and on the card: {portal:?}");
+    let name = portal.iter().filter(|text| text.starts_with("tech"));
+    let cut: Vec<&String> = name.filter(|text| text.contains('…')).collect();
+    assert_eq!(cut, shown, "nothing is shortened in another place");
+    let bar = texts("nhq 100");
+    let bar = bar.iter().rfind(|text| text.contains("NHQ 100"));
+    let bar = bar.expect("the sentence of the bar");
+    assert!(bar.contains(&format!("…{DOMAIN}")), "{bar}");
+    assert!(!bar.contains("Bremerhaven"), "{bar}");
+}
+
+/// Where a system stands is a word on its row, never letters, and a system
+/// that nothing tells it of has none.
+#[gpui::test]
+fn a_row_says_the_role_of_a_system_in_a_word(cx: &mut TestAppContext) {
+    let system = |title| {
+        entry(title)
+            .user("N.WEISS")
+            .field("SAP_HOST", "nh.example")
+            .field("SAP_INSTANCE", "00")
+    };
+    let titles = ["NHP 100", "NHQ 100", "NHD 100", "NHS 100", "NH1 100"];
+    let app = open_app(cx, &titles.map(system));
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "nh");
+    let hits = app.vm(cx).read_with(cx, |vm, _| vm.results().to_vec());
+    let role = |title: &str| {
+        let hit = hits.iter().find(|hit| hit.title.as_ref() == title);
+        hit.expect(title).role.clone()
+    };
+    let words = titles.map(|title| role(title).map(|word| word.to_string()));
+    let expected = ["Production", "Quality", "Development", "Sandbox"].map(String::from);
+    assert_eq!(words[..4], expected.map(Some));
+    assert_eq!(words[4], None);
+    let german = crate::i18n::shown_in::with(crate::i18n::Language::German, || {
+        [
+            tr!("glossary.role_in_a_list.production"),
+            tr!("glossary.role_in_a_list.quality"),
+            tr!("glossary.role_in_a_list.development"),
+            tr!("glossary.role_in_a_list.sandbox"),
+        ]
+    });
+    assert_eq!(german, ["Produktion", "Qualität", "Entwicklung", "Sandbox"]);
+}
+
+/// Rows that would read the same say what tells them apart, on the row and
+/// under the preview's title: the folder, all the folders on the way where
+/// the last one is the same, or the host. A row like no other says nothing
+/// more than it did.
+#[gpui::test]
+fn rows_that_read_the_same_say_what_tells_them_apart(cx: &mut TestAppContext) {
+    let system = |title, folders| {
+        entry(title)
+            .user("N.WEISS")
+            .password("sp-nhp")
+            .field("SAP_HOST", "nhp.example")
+            .field("SAP_INSTANCE", "00")
+            .field("SAP_CLIENT", "100")
+            .in_folder(folders)
+    };
+    let app = open_app(
+        cx,
+        &[
+            system("NHP 100", &["Nordhafen", "Basis"]),
+            system("NHP 100", &["Nordhafen", "Rollout"]),
+            system("BRP 200", &["Brenner", "Basis"]),
+            system("BRP 200", &["Falkenried", "Basis"]),
+            entry("Portal").user("nora").url("https://a.portal.example"),
+            entry("Portal").user("nora").url("https://b.portal.example"),
+            // Folders whose names differ in spaces alone read the same.
+            entry("Archive")
+                .user("nora")
+                .url("https://a.archive.example")
+                .in_folder(&["Nordhafen", "Basis"]),
+            entry("Archive")
+                .user("nora")
+                .url("https://b.archive.example")
+                .in_folder(&["Nordhafen", " Basis "]),
+            system("NHQ 100", &["Nordhafen", "Basis"]),
+        ],
+    );
+    let panel = app.open_panel(cx);
+    let mut told = |search: &str| {
+        type_into(cx, panel, search);
+        let vm = app.vm(cx);
+        let names: Vec<String> = vm.read_with(cx, |vm, _| {
+            let hits = vm.results().iter();
+            hits.map(|hit| hit.parts.accessible_name().to_string())
+                .collect()
+        });
+        let mut abouts = Vec::new();
+        for _ in &names {
+            abouts.push(vm.read_with(cx, |vm, _| vm.preview().expect("a row").about.to_string()));
+            keys(cx, panel, "down");
+        }
+        keys(cx, panel, "escape");
+        (names, abouts)
+    };
+    for (search, words) in [
+        ("nhp", ["Basis", "Rollout"]),
+        ("brp", ["Brenner / Basis", "Falkenried / Basis"]),
+        ("portal", ["a.portal.example", "b.portal.example"]),
+        ("archive", ["a.archive.example", "b.archive.example"]),
+    ] {
+        let (names, abouts) = told(search);
+        assert_eq!(names.len(), 2, "{search}");
+        for word in words {
+            for said in [&names, &abouts] {
+                let count = said.iter().filter(|said| said.contains(word)).count();
+                assert_eq!(count, 1, "{search}: {word} in {said:?}");
+            }
+        }
+    }
+    let (names, abouts) = told("nhq");
+    assert_eq!(names.len(), 1);
+    for folder in ["Nordhafen", "Basis"] {
+        assert!(!names[0].contains(folder), "{names:?}");
+        assert!(!abouts[0].contains(folder), "{abouts:?}");
+    }
+}
+
+/// What just happened, and what failed, stands in the bar to its last
+/// letter: in both languages, at both text sizes, on a system with a long
+/// user name, and with "Clear now" there for an earlier copy. The action
+/// gives way instead.
+#[gpui::test]
+fn what_just_happened_is_never_cut(cx: &mut TestAppContext, large: &mut TestAppContext) {
+    use crate::i18n::{Language, shown_in};
+    for (cx, size) in [(cx, TextSize::Standard), (large, TextSize::Large)] {
+        let app = open_app(
+            cx,
+            &[
+                entry("S4Q 100")
+                    .user("TECHN_BENUTZER_ROLLOUT")
+                    .password("sp-s4q")
+                    .field("SAP_HOST", "s4q.example")
+                    .field("SAP_INSTANCE", "00")
+                    .field("SAP_CLIENT", "100")
+                    .field("otp", OTP),
+                production().starred(),
+            ],
+        );
+        cx.update(|cx| crate::ui::ds::init(ThemeChoice::Light, size, cx));
+        let panel = app.open_panel(cx);
+        activate(cx, panel);
+        let mut seen = Vec::new();
+        for language in Language::ALL {
+            shown_in::with(language, || {
+                let mut note = |cx: &mut TestAppContext, what: &str, clear: bool| {
+                    let model = bar(cx);
+                    assert_eq!(model.clear, clear, "{language:?}, {what}");
+                    let part = |cx: &mut TestAppContext, name| {
+                        drawn(cx, panel, name).then(|| bounds(cx, panel, name))
+                    };
+                    let parts = [
+                        part(cx, "fp-action-bar-lead"),
+                        part(cx, "fp-action-bar-status"),
+                        part(cx, "fp-action-bar-said"),
+                        part(cx, "fp-action-bar-clears"),
+                    ];
+                    let what = format!("{size:?}, {language:?}, {what}");
+                    seen.push((what, language, model, parts));
+                };
+                if !app.query(cx).is_empty() {
+                    keys(cx, panel, "escape");
+                }
+                type_into(cx, panel, "s4q");
+                keys_at_once(cx, panel, "cmd-shift-c");
+                note(cx, "too early", false);
+                keys(cx, panel, "cmd-shift-c");
+                note(cx, "a copied password", true);
+                keys(cx, panel, "cmd-c");
+                note(cx, "a copied user name", true);
+                keys_at_once(cx, panel, "escape");
+                type_into(cx, panel, "s4q");
+                keys_at_once(cx, panel, "cmd-shift-c");
+                note(cx, "too early, after a copy", true);
+                keys_at_once(cx, panel, "escape");
+                let vm = app.vm(cx);
+                for error in errors() {
+                    vm.update(cx, |vm, cx| {
+                        vm.fail(error);
+                        cx.notify();
+                    });
+                    cx.run_until_parked();
+                    note(cx, &format!("{error:?}"), true);
+                }
+                cx.executor().advance_clock(Duration::from_secs(10));
+                cx.run_until_parked();
+            });
+        }
+        // The same bar with all the room there could be.
+        for (what, language, model, [lead, status, said, clears]) in seen {
+            let failed = matches!(model.notice, Some(BarNotice::Failed(_)));
+            let room = shown_in::with(language, || {
+                let model = model.clone();
+                let cx = probe::window(cx, move |_, _| {
+                    gpui::div()
+                        .w(px(4000.))
+                        .child(action_bar(&model))
+                        .into_any_element()
+                });
+                [
+                    "fp-action-bar-lead",
+                    "fp-action-bar-said",
+                    "fp-action-bar-clears",
+                ]
+                .map(|name| cx.debug_bounds(name).map(|bounds| bounds.size.width))
+            });
+            let same =
+                |shown: Option<gpui::Bounds<gpui::Pixels>>, whole: Option<gpui::Pixels>| match (
+                    shown, whole,
+                ) {
+                    (Some(shown), Some(whole)) => shown.size.width + px(0.6) >= whole,
+                    (None, None) => true,
+                    _ => false,
+                };
+            if failed {
+                assert!(same(lead, room[0]), "{what}: {lead:?} of {:?}", room[0]);
+                continue;
+            }
+            assert!(model.news, "{what}: {said:?}");
+            assert!(same(said, room[1]), "{what}: {said:?} of {:?}", room[1]);
+            assert!(same(clears, room[2]), "{what}: {clears:?} of {:?}", room[2]);
+            let status = status.expect("a status");
+            for part in [said, clears].into_iter().flatten() {
+                assert!(part.right() <= status.right() + px(0.6), "{what}: cut");
+                assert!(part.left() + px(0.6) >= status.left(), "{what}: cut");
+                assert!(
+                    part.bottom() <= status.bottom() + px(0.6),
+                    "{what}: wrapped"
+                );
+            }
+        }
+    }
+}
+
+/// Everything the bar can say failed.
+fn errors() -> Vec<PanelError> {
+    let mut errors = vec![
+        PanelError::WebsiteFailed,
+        PanelError::SignInFailed,
+        PanelError::PasswordRefused,
+    ];
+    for value in [Value::Password, Value::User, Value::Code, Value::Address] {
+        errors.push(PanelError::CopyFailed(value));
+        errors.push(PanelError::NothingToCopy(value));
+    }
+    errors
+}
+
+/// A production system, for the bar of one that nobody picked.
+fn production() -> Fixture {
+    entry("NHP 100")
+        .user("N.WEISS")
+        .password("sp-prd")
+        .field("SAP_HOST", "nhp.example")
+        .field("SAP_INSTANCE", "00")
+        .field("SAP_CLIENT", "100")
+}
+
+// ---------------------------------------- no match and what has failed --
 
 /// A search without a match names the vault searched and offers a new entry
 /// with its keys; Unlock only while another vault is unlocked besides the
@@ -1063,16 +1390,22 @@ fn no_match_names_the_vault_and_offers_unlock_only_with_a_parked_vault(cx: &mut 
     assert!(vm.read_with(cx, |vm, _| vm.no_match()));
     let parts = |cx: &mut TestAppContext| {
         vm.read_with(cx, |vm, _| {
-            let parts = no_match(vm, &"team-beratung".into());
-            (parts.text, parts.unlock.is_some())
+            let parts = missing(vm, &"team-beratung".into()).expect("a page");
+            (parts.title, parts.text, parts.unlock.is_some())
         })
     };
     assert_eq!(
         parts(cx),
-        (tr!("quick.no_match.text", vault = "team-beratung"), false)
+        (
+            tr!("quick.no_match.text", vault = "team-beratung"),
+            tr!("quick.no_match.hint"),
+            false
+        )
     );
     vm.update(cx, |vm, _| vm.assume_parked_vaults(1));
-    assert!(parts(cx).1, "Unlock with a parked vault");
+    let (_, text, unlock) = parts(cx);
+    assert!(unlock, "Unlock with a parked vault");
+    assert_eq!(text, tr!("quick.no_match.open_vault_only"));
 
     keys(cx, panel, "cmd-n");
     assert!(!panel_is_open(cx), "Cmd+N closes the panel");
@@ -1083,11 +1416,11 @@ fn no_match_names_the_vault_and_offers_unlock_only_with_a_parked_vault(cx: &mut 
     );
 }
 
-/// A website that does not open says so in one line above the search: an
-/// alert, in the words of `quick.error.website_failed`, without the entry's
-/// title or its host. The panel stays open.
+/// A website that does not open says so in the bar: an alert, in the words
+/// of `quick.error.website_failed`, without the entry's title or its host.
+/// The panel stays open.
 #[gpui::test]
-fn a_failed_website_shows_a_carmine_line_without_the_title(cx: &mut TestAppContext) {
+fn a_failed_website_is_said_in_the_bar_without_the_title(cx: &mut TestAppContext) {
     let app = open_app(
         cx,
         &[entry("Nordhafen Portal").url("file://intranet.example/portal")],
@@ -1097,27 +1430,23 @@ fn a_failed_website_shows_a_carmine_line_without_the_title(cx: &mut TestAppConte
     open_address(cx, panel);
     assert_eq!(cx.opened_url(), None);
     assert!(panel_is_open(cx));
-    let error = error_of(&app, cx).expect("the line says what failed");
-    assert_eq!(error, PanelError::WebsiteFailed);
-    let (role, node) = probe::node(error_line(error));
-    assert_eq!(role, Some(Role::Alert));
-    assert_eq!(
-        node.label(),
-        Some(tr!("quick.error.website_failed").as_ref())
-    );
-    let texts = [node.label(), node.value(), node.description()];
-    for text in texts.into_iter().flatten() {
-        for word in ["Nordhafen", "Portal", "intranet.example"] {
-            assert!(!text.contains(word), "{word} in {text}");
-        }
+    assert_eq!(error_of(&app, cx), Some(PanelError::WebsiteFailed));
+    let said = failed(cx).expect("the bar says what failed");
+    assert_eq!(said, tr!("quick.error.website_failed"));
+    for word in ["Nordhafen", "Portal", "intranet.example"] {
+        assert!(!said.contains(word), "{word} in {said}");
     }
-    assert!(
-        drawn(cx, panel, "fp-panel-error"),
-        "the panel draws the line"
-    );
 }
 
-/// Runs `command` as a click on its row of the footer's menu does, a moment
+/// What the bar says failed.
+fn failed(cx: &mut TestAppContext) -> Option<SharedString> {
+    match bar(cx).notice {
+        Some(BarNotice::Failed(text)) => Some(text),
+        _ => None,
+    }
+}
+
+/// Runs `command` as Return on its row of the action list does, a moment
 /// after the entry came into view.
 pub(super) fn run_command(cx: &mut TestAppContext, panel: AnyWindowHandle, command: CommandId) {
     look(cx, panel);
@@ -1133,7 +1462,9 @@ pub(super) fn run_command_at_once(
     let view = cx.update(|cx| view_for_test(cx)).expect("the view");
     panel
         .update(cx, |_, window, cx| {
-            view.update(cx, |view, cx| view.run_menu_command(command, window, cx));
+            view.update(cx, |view, cx| {
+                view.run_row(command, PressedBy::Return, window, cx);
+            });
         })
         .expect("the panel");
     cx.run_until_parked();
@@ -1222,15 +1553,14 @@ fn a_failed_copy_names_its_value(cx: &mut TestAppContext) {
 
 /// What failed and what was copied never stand next to each other: the
 /// later one takes the earlier one away, also after a click, which unlike a
-/// key does not clear the line above the search.
+/// key does not take away what failed.
 #[gpui::test]
 fn a_failure_and_a_confirmation_replace_each_other(cx: &mut TestAppContext) {
     let app = open_app(cx, &[sales()]);
     let panel = app.open_panel(cx);
     activate(cx, panel);
     type_into(cx, panel, "sales");
-    let vm = app.vm(cx);
-    let note = |cx: &mut TestAppContext| vm.read_with(cx, |vm, _| vm.footer().confirmed);
+    let note = status;
 
     app.pasteboard.fail_writes(true);
     keys(cx, panel, "cmd-shift-c");
@@ -1239,12 +1569,12 @@ fn a_failure_and_a_confirmation_replace_each_other(cx: &mut TestAppContext) {
         Some(PanelError::CopyFailed(Value::Password))
     );
     app.pasteboard.fail_writes(false);
-    click(cx, panel, "fp-preview-copy-user");
+    click(cx, panel, "fp-preview-user");
     assert_eq!(note(cx), Some(tr!("quick.footer.copied.user")));
     assert_eq!(error_of(&app, cx), None, "the old failure stayed");
 
     app.pasteboard.fail_writes(true);
-    click(cx, panel, "fp-preview-copy-code");
+    click(cx, panel, "fp-preview-code");
     assert_eq!(
         error_of(&app, cx),
         Some(PanelError::CopyFailed(Value::Code))
@@ -1254,12 +1584,12 @@ fn a_failure_and_a_confirmation_replace_each_other(cx: &mut TestAppContext) {
         .update(|cx| view_for_test(cx))
         .expect("the view")
         .read_with(cx, |view, _| view.copied_for_test());
-    assert_eq!(copied, None, "a copy button still shows its tick");
+    assert_eq!(copied, None, "a card still shows its tick");
 }
 
-/// The line goes with the next key, whatever it is.
+/// What failed goes with the next key, whatever it is.
 #[gpui::test]
-fn the_carmine_line_clears_on_the_next_key(cx: &mut TestAppContext) {
+fn what_failed_goes_with_the_next_key(cx: &mut TestAppContext) {
     let app = open_app(cx, &[entry("Script portal").url("javascript:alert(1)")]);
     let panel = app.open_panel(cx);
     for next in ["down", "x"] {
@@ -1268,21 +1598,19 @@ fn the_carmine_line_clears_on_the_next_key(cx: &mut TestAppContext) {
         }
         type_into(cx, panel, "script portal");
         open_address(cx, panel);
-        assert!(error_of(&app, cx).is_some(), "the line shows");
-        assert!(drawn(cx, panel, "fp-panel-error"));
+        assert!(failed(cx).is_some(), "the bar says it");
         keys(cx, panel, next);
-        assert_eq!(error_of(&app, cx), None, "{next} took the line away");
-        assert!(!drawn(cx, panel, "fp-panel-error"), "{next}");
+        assert_eq!(error_of(&app, cx), None, "{next} took it away");
+        assert_eq!(failed(cx), None, "{next}");
     }
 }
 
 /// SAP GUI cannot take a password with `&`: Return does not start it, the
-/// line above the search says so without the character, the title or the
-/// password, the panel stays open and the entry does not count as used. A
-/// user name with `&` keeps SAP GUI from starting as well, and the line says
-/// just that.
+/// bar says so without the character, the title or the password, the panel
+/// stays open and the entry does not count as used. A user name with `&`
+/// keeps SAP GUI from starting as well, and the bar says just that.
 #[gpui::test]
-fn a_refused_sign_in_shows_a_carmine_line_and_keeps_the_panel_open(cx: &mut TestAppContext) {
+fn a_refused_sign_in_is_said_in_the_bar_and_keeps_the_panel_open(cx: &mut TestAppContext) {
     const REFUSED: &str = "sp&pw-7Qx";
     let app = open_app(
         cx,
@@ -1302,7 +1630,7 @@ fn a_refused_sign_in_shows_a_carmine_line_and_keeps_the_panel_open(cx: &mut Test
         ],
     );
     let panel = app.open_panel(cx);
-    for (query, failed, said) in [
+    for (query, error, said) in [
         (
             "nhq 100",
             PanelError::PasswordRefused,
@@ -1321,19 +1649,11 @@ fn a_refused_sign_in_shows_a_carmine_line_and_keeps_the_panel_open(cx: &mut Test
         keys(cx, panel, "enter");
         assert!(launches().is_empty(), "{query}: SAP GUI started");
         assert!(panel_is_open(cx), "{query}: the panel closed");
-        assert_eq!(error_of(&app, cx), Some(failed), "{query}");
-        let (role, node) = probe::node(error_line(failed));
-        assert_eq!(role, Some(Role::Alert));
-        assert_eq!(node.label(), Some(said.as_ref()));
-        for text in [node.label(), node.value(), node.description()]
-            .into_iter()
-            .flatten()
-        {
-            for word in [REFUSED, "&", "NHQ", "NHS", "WEISS", "nhq.example"] {
-                assert!(!text.contains(word), "{query}: {word} in {text}");
-            }
+        assert_eq!(error_of(&app, cx), Some(error), "{query}");
+        assert_eq!(failed(cx).as_ref(), Some(&said));
+        for word in [REFUSED, "&", "NHQ", "NHS", "WEISS", "nhq.example"] {
+            assert!(!said.contains(word), "{query}: {word} in {said}");
         }
-        assert!(drawn(cx, panel, "fp-panel-error"), "{query}");
         assert!(app.recently_used(cx).is_empty(), "{query}: counted as used");
     }
 }
@@ -1374,10 +1694,10 @@ fn a_short_client_shows_and_ranks_as_the_launch_writes_it(cx: &mut TestAppContex
     assert!(!name.contains(&format!("{} 1,", tr!("glossary.sap_client"))));
 }
 
-/// The footer names the client the launch writes, 001 for a `SAP_CLIENT` of
-/// 1, so signing in uses what the footer says.
+/// The bar names the client the launch writes, 001 for a `SAP_CLIENT` of
+/// 1, so signing in uses what the bar says.
 #[gpui::test]
-fn the_footer_names_the_client_the_launch_writes(cx: &mut TestAppContext) {
+fn the_bar_names_the_client_the_launch_writes(cx: &mut TestAppContext) {
     let app = open_app(
         cx,
         &[entry("Nordhafen ERP")
@@ -1390,11 +1710,8 @@ fn the_footer_names_the_client_the_launch_writes(cx: &mut TestAppContext) {
     );
     let panel = app.open_panel(cx);
     type_into(cx, panel, "nordhafen");
-    let words = app
-        .vm(cx)
-        .read_with(cx, |vm, _| vm.footer().main.map(|(_, words)| words));
     assert_eq!(
-        words,
+        words(cx),
         Some(tr!(
             "quick.footer.sap_login",
             target = tr!("quick.footer.sap_system", sid = "NHP", client = "001"),
@@ -1404,7 +1721,7 @@ fn the_footer_names_the_client_the_launch_writes(cx: &mut TestAppContext) {
 }
 
 /// Two entries for NHP, one with `SAP_CLIENT` 1 and one with 001, stand
-/// for the same system, and the footer counts them.
+/// for the same system, and the bar counts them.
 #[gpui::test]
 fn one_and_001_are_twins(cx: &mut TestAppContext) {
     let app = open_app(
@@ -1434,91 +1751,14 @@ fn one_and_001_are_twins(cx: &mut TestAppContext) {
     assert_eq!(twins, [2, 2]);
 }
 
-// ------------------------------------------------------- the footer menu --
+// ------------------------------------------------------ the action list --
 
-/// The menu of a web login lists its main action, its copies, showing it in
-/// FerrisPass and the app's commands, in the order of the command table;
-/// with nothing selected only the app's commands, and while locked only the
-/// settings and closing. While a production system waits to be picked, the
-/// main action and the copies of what it signs in with are left out. Open
-/// address is not listed next to Open website, which does the same.
-#[gpui::test]
-fn the_more_menu_lists_the_panel_commands_enabled_for_the_selection(cx: &mut TestAppContext) {
-    let mut entries = sample();
-    entries[1].starred = true;
-    entries[2].starred = false;
-    let app = open_app(cx, &entries);
-    let panel = app.open_panel(cx);
-    let menu = |cx: &mut TestAppContext| app.vm(cx).read_with(cx, |vm, _| vm.menu());
-    let app_commands = [
-        CommandId::APP_LOCK_ALL,
-        CommandId::APP_SETTINGS,
-        CommandId::PANEL_CLOSE,
-    ];
-
-    // The empty search starts on NHP 100, a production system.
-    assert_eq!(app.selected_title(cx).as_deref(), Some("NHP 100"));
-    let mut waiting = vec![CommandId::ENTRY_SHOW_IN_APP];
-    waiting.extend(app_commands);
-    assert_eq!(menu(cx), waiting);
-    keys(cx, panel, "down");
-    assert_eq!(app.selected_title(cx).as_deref(), Some("NHP 100"));
-    let mut picked = vec![
-        CommandId::ENTRY_SAP_LOGIN,
-        CommandId::ENTRY_COPY_USERNAME,
-        CommandId::ENTRY_COPY_PASSWORD,
-        CommandId::ENTRY_SHOW_IN_APP,
-    ];
-    picked.extend(app_commands);
-    assert_eq!(menu(cx), picked);
-
-    type_into(cx, panel, "webmail");
-    let mut expected = vec![
-        CommandId::ENTRY_OPEN_WEBSITE,
-        CommandId::ENTRY_COPY_USERNAME,
-        CommandId::ENTRY_COPY_PASSWORD,
-        CommandId::ENTRY_COPY_URL,
-        CommandId::ENTRY_SHOW_IN_APP,
-    ];
-    expected.extend(app_commands);
-    assert_eq!(menu(cx), expected);
-
-    keys(cx, panel, "escape");
-    type_into(cx, panel, "zzz");
-    assert_eq!(menu(cx), app_commands, "nothing selected");
-
-    // Locked, nothing can be locked and no entry is offered.
-    assert_eq!(
-        PanelVm::default().menu(),
-        [CommandId::APP_SETTINGS, CommandId::PANEL_CLOSE],
-        "the locked panel"
-    );
-}
-
-/// Where Return does something else, opening the address keeps its row.
-#[gpui::test]
-fn a_system_with_a_website_lists_open_address(cx: &mut TestAppContext) {
-    let app = open_app(
-        cx,
-        &[entry("NHQ 100")
-            .password("sp-nhq")
-            .url("https://nhq.example")],
-    );
-    let panel = app.open_panel(cx);
-    type_into(cx, panel, "nhq");
-    let listed = app.vm(cx).read_with(cx, |vm, _| vm.menu());
-    assert!(listed.contains(&CommandId::ENTRY_OPEN_URL), "{listed:?}");
-    assert!(
-        !listed.contains(&CommandId::ENTRY_OPEN_WEBSITE),
-        "{listed:?}"
-    );
-}
-
-/// The keys the menu shows next to its rows work in the panel: Shift+Cmd+L
+/// The keys the action list shows next to its rows work in the panel, with
+/// the list closed as with it open: Shift+Cmd+L
 /// copies the address, Option+Return opens it, Cmd+, shows the settings and
 /// Cmd+L locks.
 #[gpui::test]
-fn the_keys_in_the_menu_work_in_the_panel(cx: &mut TestAppContext) {
+fn the_keys_in_the_action_list_work_in_the_panel(cx: &mut TestAppContext) {
     let app = open_app(cx, &[sales(), entry("Files").url("ftp://files.example")]);
     let panel = app.open_panel(cx);
     activate(cx, panel);
@@ -1620,7 +1860,7 @@ fn the_locked_panel_answers_only_the_keys_it_has(cx: &mut TestAppContext) {
     let writes = app.copied().0;
     let panel = app.open_panel(cx);
     activate(cx, panel);
-    for key in ["cmd-shift-l", "alt-enter", "cmd-l"] {
+    for key in ["cmd-shift-l", "alt-enter", "cmd-l", "cmd-n", "alt-cmd-g"] {
         keys(cx, panel, key);
         assert!(panel_is_open(cx), "{key} closed the locked panel");
         assert_eq!(app.copied().0, writes, "{key}");
@@ -1633,109 +1873,4 @@ fn the_locked_panel_answers_only_the_keys_it_has(cx: &mut TestAppContext) {
         app.state.read_with(cx, |state, _| state.overlay().clone()),
         Overlay::Settings
     );
-}
-
-/// Every row of the menu takes its keys and its word from the command table.
-/// Signing in and opening the website have no keys of their own: Return runs
-/// them, so their row shows Return's. No row is written by hand.
-#[gpui::test]
-fn every_menu_row_is_a_shortcut_pair_from_the_command_table(cx: &mut TestAppContext) {
-    let app = open_app(cx, &[sales()]);
-    let panel = app.open_panel(cx);
-    type_into(cx, panel, "sales");
-    let commands = app.vm(cx).read_with(cx, |vm, _| vm.menu());
-    assert!(commands.len() > 3, "{commands:?}");
-    for command in commands {
-        let spec = crate::app::registry::command(command).expect("a row in the table");
-        let row = crate::ui::windows::panel::view::menu_row(command);
-        let table = if spec.keys.is_empty() {
-            Shortcut::for_command(CommandId::ENTRY_PRIMARY)
-        } else {
-            Shortcut::for_command(command)
-        };
-        assert!(!row.keys_text().is_empty(), "{}", command.as_str());
-        assert_eq!(row.label(), &(spec.label)(), "{}", command.as_str());
-        assert_eq!(row.keys_text(), table.keys_text(), "{}", command.as_str());
-    }
-    let view = squeezed(&source_of("src/ui/windows/panel/view.rs"));
-    let row = function(&view, "fnmenu_row(");
-    assert!(row.contains("Shortcut::for_command(command)"), "{row}");
-    assert!(!row.contains('"'), "a key or a word by hand: {row}");
-    let menu = function(&view, "fnfooter_menu(");
-    assert!(menu.contains("letpair=menu_row(command);"), "{menu}");
-    assert!(menu.contains(".child(pair)"), "{menu}");
-    assert!(!menu.contains("from_keystroke"), "{menu}");
-}
-
-/// The footer's menu button opens a popover over the footer and says that
-/// the menu is open; the search keeps the keyboard. A click on a row runs
-/// its command, Escape closes the menu before it clears the search.
-#[gpui::test]
-fn menu_open_is_set_while_the_popover_shows(cx: &mut TestAppContext) {
-    let app = open_app(cx, &[sales()]);
-    let panel = app.open_panel(cx);
-    type_into(cx, panel, "sales");
-    let vm = app.vm(cx);
-    assert!(!drawn(cx, panel, "fp-panel-menu"));
-    cx.update(super::super::toggle_menu);
-    cx.run_until_parked();
-    assert!(vm.read_with(cx, |vm, _| vm.menu_open()));
-    assert!(drawn(cx, panel, "fp-panel-menu"), "the popover shows");
-    let expanded = probe::in_frame(cx, {
-        let vm = vm.clone();
-        move |window, cx| {
-            let model = vm.read(cx).footer();
-            let parts = crate::ui::ds::components::PanelFooter::parts(
-                || footer(&model).menu_open(true),
-                window,
-                cx,
-            );
-            parts
-                .into_iter()
-                .find(|part| part.name == "menu")
-                .and_then(|part| part.node.is_expanded())
-        }
-    });
-    assert_eq!(expanded, Some(true));
-    let view = squeezed(&source_of("src/ui/windows/panel/view.rs"));
-    let render = function(&view, "fnrender(&mutself");
-    assert!(
-        render.contains("(error,menu_open,commands)=")
-            && render.contains("vm.menu_open()")
-            && render.contains(".child(footer.menu_open(menu_open))"),
-        "render does not tell the footer that the menu is open: {render}"
-    );
-    let search_focused = panel
-        .update(cx, |_, window, cx| {
-            let view = view_for_test(cx).expect("the view");
-            let search = view.read(cx).search.clone();
-            search.read(cx).focus_handle(cx).is_focused(window)
-        })
-        .expect("the panel");
-    assert!(search_focused, "the search keeps the keyboard");
-
-    keys(cx, panel, "escape");
-    assert!(
-        !vm.read_with(cx, |vm, _| vm.menu_open()),
-        "Escape closes it"
-    );
-    assert_eq!(app.query(cx), "sales", "and leaves the search");
-    assert!(!drawn(cx, panel, "fp-panel-menu"));
-
-    // A row runs its command: copy the user name.
-    cx.update(super::super::toggle_menu);
-    cx.run_until_parked();
-    let rows = vm.read_with(cx, |vm, _| vm.menu());
-    let index = rows
-        .iter()
-        .position(|command| *command == CommandId::ENTRY_COPY_USERNAME)
-        .expect("copy the user name");
-    let selector: &'static str = Box::leak(format!("fp-panel-menu-row-{index}").into_boxed_str());
-    click(cx, panel, selector);
-    assert_eq!(
-        app.copied(),
-        (1, Some("petra.engel@example.com".to_string()))
-    );
-    assert!(!vm.read_with(cx, |vm, _| vm.menu_open()), "the menu closed");
-    assert!(panel_is_open(cx));
 }

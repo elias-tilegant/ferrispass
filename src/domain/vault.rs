@@ -177,8 +177,8 @@ pub struct Favicon {
     /// renderer prefers this over the synthesized letter when present.
     pub image: Option<FaviconImage>,
     /// Whether the entry has a custom icon at all. It can have one without
-    /// an `image`: `crate::custom_icon` takes PNG only, within limits. The
-    /// icon download leaves such an entry alone, since the icon is the
+    /// an `image`: `crate::custom_icon` takes PNG and ICO only, within limits.
+    /// The icon download leaves such an entry alone, since the icon is the
     /// user's choice and other KeePass clients may well show it.
     pub has_custom_icon: bool,
 }

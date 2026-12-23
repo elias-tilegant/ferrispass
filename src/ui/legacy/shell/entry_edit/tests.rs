@@ -5,7 +5,7 @@
 use super::*;
 use crate::app::VaultStatus;
 use crate::domain::{CustomField, VaultGroup, VaultSnapshot};
-use crate::keepass::VaultDocument;
+use crate::keepass::{DecodedDatabase, VaultDocument};
 use crate::ui::screens::entry_question::value_on_screen;
 use gpui::TestAppContext;
 use gpui_component::Root;
@@ -25,6 +25,11 @@ fn field(key: &str, value: &str, protected: bool) -> CustomField {
         value: value.into(),
         protected,
     }
+}
+
+/// Puts another content into the open vault, as a merge does.
+fn replace_database(document: &mut VaultDocument, database: ::keepass::db::Database) {
+    document.replace_database(DecodedDatabase::new(database, document.known_icons()));
 }
 
 /// The main window over a vault with two folders and one entry, which is
@@ -574,7 +579,7 @@ fn a_folder_dialog_knows_what_was_typed_and_what_is_there(cx: &mut TestAppContex
             } else {
                 folder.name = " Work ".into();
             }
-            document.replace_database(database);
+            replace_database(document, database);
         });
         cx.run_until_parked();
     };
@@ -656,7 +661,7 @@ impl Bench {
                 entry.fields.remove(key);
             }
             entry.set_unprotected(" Code ", "1");
-            document.replace_database(database);
+            replace_database(document, database);
         });
         cx.run_until_parked();
     }
@@ -986,7 +991,7 @@ fn the_folder_in_the_editor_is_the_one_it_opened_with(cx: &mut TestAppContext) {
         let work = crate::keepass::repository::find_group_id(&database, &app.work);
         let folder = database.group_mut(work.expect("the folder"));
         folder.expect("the folder").remove();
-        document.replace_database(database);
+        replace_database(document, database);
     });
     cx.run_until_parked();
     assert_eq!(shown(&app, cx), Some(app.personal.clone()), "it is gone");

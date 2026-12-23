@@ -37,7 +37,6 @@ msg.delete_permanently               the trash
 msg.security_model                   security settings and help
 
 glossary.type.server                 entry kinds in lists, labels and accessible names
-glossary.type.secure_note            entry kinds in lists, labels and accessible names
 glossary.vault.personal              vault kinds in the sidebar and in labels
 glossary.vault.team                  vault kinds in the sidebar and in labels
 glossary.vault.other_vault           vault kinds in the sidebar and in labels

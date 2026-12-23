@@ -2,22 +2,23 @@
 //! palette and the main window's list.
 //!
 //! A row shows the type tile, the title with at most one chip, a second
-//! line with the customer, the client and the user, and the vault badge at
-//! its end. In the panel it also shows the keys that select it, ⌘1 to ⌘9,
-//! and a ghost button with its verb while it is selected or under the
-//! pointer.
+//! line with the customer, the client and the user, and at its end the role
+//! of an SAP system as a word and the vault badge. In the panel it also shows
+//! the keys that select it, ⌘1 to ⌘9, and a ghost button with its verb while
+//! it is selected or under the pointer.
 //!
 //! For VoiceOver a row is one node, an option in a list box, with its place
 //! in the list, whether it is selected, and a name that puts what the row
 //! shows into words: [`RowParts::accessible_name`]. The tile, the chip, the
-//! badge and the texts write no node of their own: none of them gets an
+//! role, the badge and the texts write no node of their own: none of them gets an
 //! element id or a role, and the texts are plain strings, not GPUI text
 //! with an id. The tests render the parts and read the source for the
 //! calls that would give one of them a node; only a device session shows
 //! the tree VoiceOver gets. The ghost button is a button inside the option.
 //!
 //! The row draws the selection it is given and never changes it. The
-//! pointer over a row changes its color and shows its verb, nothing else.
+//! pointer over a row changes its color and shows its verb, nothing else; a
+//! click goes to the handler the list gives it.
 //!
 //! The selection is a surface and has no outline: soft copper while the list
 //! has the keyboard, neutral while it does not. The focus ring belongs to the
@@ -30,18 +31,24 @@
 //! nothing moves, so it is shown after a key press and with Reduce Motion
 //! too. The caller keeps the time, `motion::HOLD_COPY_FLASH`.
 //!
-//! The selected row tells GPUI that it is the active descendant, the
-//! element VoiceOver treats as focused while keyboard focus stays where it
-//! is. GPUI honours that only while an ancestor of the row holds focus,
-//! which is what the search group around the search field and the result
-//! list is for (`search_group.rs`); without one the claim has no effect.
+//! The selected row of the list that has the keys tells GPUI that it is the
+//! active descendant, the element VoiceOver treats as focused while keyboard
+//! focus stays where it is. GPUI honours that only while an ancestor of the
+//! row holds focus, which is what the search group around the search field
+//! and the result list is for (`search_group.rs`); without one the claim has
+//! no effect. While another list has the keys, as the action list does over
+//! the results, the row makes no claim, so that never two elements do.
+
+use std::rc::Rc;
 
 use gpui::{
-    App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px, relative,
+    App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, accesskit, div, prelude::FluentBuilder as _, px, relative,
 };
 
+use super::button::{ClickHandler, voiceover_press};
+use super::fitted_text::{FittedText, GivesWay};
 use super::keycap::{keys_text, parse_keys};
 use super::{AccessibilityId, Button, Chip, Tile, VaultBadge};
 use crate::ui::ds::ActiveTokens as _;
@@ -72,6 +79,7 @@ pub struct RowParts {
     kind_word: SharedString,
     title: SharedString,
     role_word: Option<SharedString>,
+    apart: Option<SharedString>,
     customer: Option<SharedString>,
     client: Option<SharedString>,
     user: Option<SharedString>,
@@ -114,6 +122,14 @@ impl RowParts {
         self
     }
 
+    /// What tells the entry from another one whose row would read the same,
+    /// such as the folder it is in. It begins the second line, where a long
+    /// user name cannot push it out of the row.
+    pub fn apart(mut self, apart: impl Into<SharedString>) -> Self {
+        self.apart = Some(apart.into());
+        self
+    }
+
     /// The vault's name, such as "Team Beratung".
     pub fn vault(mut self, vault: impl Into<SharedString>) -> Self {
         self.vault = Some(vault.into());
@@ -121,9 +137,10 @@ impl RowParts {
     }
 
     /// The name VoiceOver reads for the entry: the kind and the title, then
-    /// the role, the customer, the client, the user and the vault, each
-    /// after a comma, as in "SAP system NHP 100, Production system,
-    /// Nordhafen AG, Client 100, N.WEISS, Team Beratung". A part that is
+    /// the role, what tells it from a row like it, the customer, the client,
+    /// the user and the vault, each after a comma, as in "SAP system NHP 100,
+    /// Production system, Nordhafen AG, Client 100, N.WEISS, Team Beratung".
+    /// A part that is
     /// missing or empty is left out, without a placeholder and without an
     /// empty comma.
     ///
@@ -133,6 +150,7 @@ impl RowParts {
         let head = words([&self.kind_word, &self.title]).join(" ");
         let rest = [
             &self.role_word,
+            &self.apart,
             &self.customer,
             &self.client,
             &self.user,
@@ -147,15 +165,21 @@ impl RowParts {
 
     /// The second line, the customer, the client and the user between
     /// middle dots; a row of one line has room for the customer and the
-    /// user. `None` when there is nothing to show.
-    fn second_line(&self, density: RowDensity) -> Option<SharedString> {
-        let parts = if density.two_lines() {
-            vec![&self.customer, &self.client, &self.user]
+    /// user. What tells the entry from one like it begins either. A user
+    /// name that is an address gives way before its `@`. `None` when there is
+    /// nothing to show.
+    fn second_line(&self, density: RowDensity) -> Option<FittedText> {
+        let before = if density.two_lines() {
+            vec![&self.apart, &self.customer, &self.client]
         } else {
-            vec![&self.customer, &self.user]
+            vec![&self.apart, &self.customer]
         };
-        let line = words(parts.into_iter().flatten()).join(LINE_SEPARATOR);
-        (!line.is_empty()).then(|| line.into())
+        let mut line = words(before.into_iter().flatten());
+        let user = words(&self.user).pop();
+        line.extend(user.clone());
+        let line = line.join(LINE_SEPARATOR);
+        let address = user.and_then(|user| GivesWay::user(&user, line.len() - user.len()));
+        (!line.is_empty()).then(|| FittedText::new(line, address))
     }
 }
 
@@ -209,6 +233,7 @@ pub struct Row {
     parts: RowParts,
     tile: Tile,
     chip: Option<Chip>,
+    role: Option<(SharedString, bool)>,
     badge: Option<VaultBadge>,
     selected: bool,
     focused: bool,
@@ -218,6 +243,7 @@ pub struct Row {
     density: RowDensity,
     discreet: bool,
     verb: Option<Button>,
+    on_click: Option<ClickHandler>,
     accessibility_id: Option<AccessibilityId>,
 }
 
@@ -242,6 +268,7 @@ impl Row {
             parts,
             tile,
             chip: None,
+            role: None,
             badge: badge.into(),
             selected: false,
             focused: true,
@@ -251,6 +278,7 @@ impl Row {
             density: RowDensity::default(),
             discreet: false,
             verb: None,
+            on_click: None,
             accessibility_id: None,
         }
     }
@@ -258,6 +286,15 @@ impl Row {
     /// The chip after the title, at most one per row.
     pub fn chip(mut self, chip: Chip) -> Self {
         self.chip = Some(chip);
+        self
+    }
+
+    /// The role of an SAP system as a word, such as "Quality", at the end of
+    /// the row before its keys, where the words of all rows stand under one
+    /// another. It is in ochre for a `production` system and quiet for any
+    /// other.
+    pub fn role_mark(mut self, word: impl Into<SharedString>, production: bool) -> Self {
+        self.role = Some((word.into(), production));
         self
     }
 
@@ -291,7 +328,7 @@ impl Row {
         self
     }
 
-    /// What VoiceOver reads after the name, such as the panel footer's
+    /// What VoiceOver reads after the name, such as the action bar's
     /// sentence on the selected row.
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
@@ -317,6 +354,16 @@ impl Row {
         self
     }
 
+    /// Runs for a click on the row and for VoiceOver's press. The result
+    /// list sets it, [`super::ResultList::on_pick`].
+    pub(super) fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+
     pub fn accessibility_id(mut self, id: AccessibilityId) -> Self {
         self.accessibility_id = Some(id);
         self
@@ -335,10 +382,9 @@ impl Row {
     }
 
     /// Whether the row tells GPUI that it is the active descendant: the
-    /// selected row always does, with or without focus on its list, since
-    /// GPUI ignores the claim while no ancestor of the row has focus.
+    /// selected row does while its list has the keys.
     pub(super) fn claims_active_descendant(&self) -> bool {
-        self.selected
+        self.selected && self.focused
     }
 }
 
@@ -359,8 +405,8 @@ fn title(text: SharedString, selected: bool, colors: &ColorSet) -> Div {
 }
 
 /// The second line, in `Callout`: `text_primary` on the selected row and
-/// `text_secondary` on the others, cut off in the middle.
-fn second_line(text: SharedString, selected: bool, colors: &ColorSet) -> Div {
+/// `text_secondary` on the others.
+fn second_line(text: FittedText, selected: bool, colors: &ColorSet) -> Div {
     let color = if selected {
         colors.text_primary
     } else {
@@ -369,12 +415,28 @@ fn second_line(text: SharedString, selected: bool, colors: &ColorSet) -> Div {
     div()
         .debug_selector(|| "fp-row-second-line".into())
         .min_w(px(0.))
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .text_ellipsis_middle()
         .text_style(TextStyle::Callout)
         .text_color(color.hsla)
         .child(text)
+}
+
+/// The role of a system, in the `Callout` of the second line. That it is a
+/// production system says the word, not the color alone.
+fn role_mark(word: SharedString, production: bool, selected: bool, colors: &ColorSet) -> Div {
+    let color = if production {
+        colors.prd_chip_text
+    } else if selected {
+        colors.text_primary
+    } else {
+        colors.text_secondary
+    };
+    div()
+        .debug_selector(|| "fp-row-role".into())
+        .flex_none()
+        .whitespace_nowrap()
+        .text_style(TextStyle::Callout)
+        .text_color(color.hsla)
+        .child(word)
 }
 
 /// The surface of a row: none, `flash_copy_bg` right after a copy,
@@ -407,8 +469,8 @@ fn keys_hint(keys: SharedString, colors: &ColorSet) -> Div {
 }
 
 /// What a row draws inside its node, each part as the row builds it: the
-/// tile, the title, the chip, the second line, the vault badge, the keys that
-/// select the row, and the verb while it shows. None of them but the verb has
+/// tile, the title, the chip, the second line, the role, the vault badge, the
+/// keys that select the row, and the verb while it shows. None of them but the verb has
 /// an element id or a role, so GPUI writes no node for them and the row's
 /// name says what they show; the verb is a button inside the option. The
 /// title, the second line and the keys are plain `Div`s: GPUI gives a role
@@ -420,6 +482,7 @@ struct Inside {
     tile: Tile,
     title: Div,
     chip: Option<Chip>,
+    role: Option<Div>,
     second_line: Option<Div>,
     badge: Option<VaultBadge>,
     keys: Option<Div>,
@@ -446,7 +509,10 @@ impl Row {
         Inside {
             tile: self.tile.selected(selected).bare(!self.density.two_lines()),
             title: title(self.parts.title, selected, colors),
-            chip: self.chip,
+            chip: self.chip.map(|chip| chip.on_selection(selected)),
+            role: self
+                .role
+                .map(|(word, production)| role_mark(word, production, selected, colors)),
             second_line: second,
             badge: self.badge,
             keys,
@@ -457,7 +523,7 @@ impl Row {
 
 /// Puts what a row draws inside its node in its place: the tile, then the
 /// title with the chip and the second line, on two lines or on one, then
-/// the badge, the keys and the verb.
+/// the role, the badge, the keys and the verb.
 fn lay_out(row: Stateful<Div>, inside: Inside, density: RowDensity) -> Stateful<Div> {
     let title_line = div()
         .flex()
@@ -502,6 +568,7 @@ fn lay_out(row: Stateful<Div>, inside: Inside, density: RowDensity) -> Stateful<
     };
     row.child(inside.tile)
         .child(text)
+        .children(inside.role)
         .children(inside.badge)
         .children(inside.keys)
         .children(inside.verb.map(|verb| {
@@ -534,6 +601,10 @@ impl RenderOnce for Row {
             .when_some(self.keys(), |this, keys| this.aria_keyshortcuts(keys))
             .when(self.claims_active_descendant(), |this| {
                 this.aria_active_descendant()
+            })
+            .when_some(self.on_click.clone(), |this, handler| {
+                this.on_a11y_action(accesskit::Action::Click, voiceover_press(handler.clone()))
+                    .on_click(move |event, window, cx| handler(event, window, cx))
             })
             .on_hover(move |over, _, cx| {
                 hovered.update(cx, |state, cx| {
@@ -608,6 +679,39 @@ mod tests {
             .client(text("Client 100"))
             .user(text("N.WEISS"))
             .vault(text("Team Beratung"))
+    }
+
+    /// A neutral chip has the surface of the tile on a selected row, and its
+    /// own on any other: the row tells it which of the two it is on.
+    #[gpui::test]
+    fn the_chip_knows_whether_its_row_is_selected(cx: &mut TestAppContext) {
+        for selected in [false, true] {
+            let cx = probe::window(cx, move |_, _| {
+                Row::new("row", 0, 1, nhp(), Tile::new(IconName::Globe), None)
+                    .chip(Chip::new(ChipTone::Neutral, text("QAS")))
+                    .selected(selected)
+                    .into_any_element()
+            });
+            let chip = cx.debug_bounds("fp-chip").expect("the chip");
+            let (painted, own, on_selection) = cx.update(|window, cx| {
+                let scale = window.scale_factor();
+                let painted: Vec<_> = window
+                    .painted_quads()
+                    .into_iter()
+                    .filter(|quad| quad.bounds.map(|side| gpui::px(side.0 / scale)) == chip)
+                    .filter_map(|quad| quad.background.as_solid())
+                    .collect();
+                let colors = cx.ds().colors;
+                (
+                    painted,
+                    colors.chip_neutral_bg.hsla,
+                    colors.tile_selected_bg.hsla,
+                )
+            });
+            assert_ne!(own, on_selection, "the test needs two surfaces");
+            let expected = if selected { on_selection } else { own };
+            assert!(painted.contains(&expected), "{selected}: {painted:?}");
+        }
     }
 
     const NHP_NAME: &str =
@@ -1013,9 +1117,9 @@ mod tests {
         }
     }
 
-    /// The selected row tells GPUI that it is the active descendant, with
-    /// or without focus on its list, and a row that is not selected does
-    /// not. GPUI keeps the claim inside the element and acts on it only
+    /// The selected row tells GPUI that it is the active descendant while
+    /// its list has the keys. Without them, while the action list over it has
+    /// them, it does not, and neither does a row that is not selected. GPUI keeps the claim inside the element and acts on it only
     /// while accessibility is on, which the test platform never turns on,
     /// so the test reads the decision, `claims_active_descendant`, and the
     /// source: `row.rs` makes the claim once, on the row's own node, under
@@ -1028,7 +1132,7 @@ mod tests {
                 let row = row(0, 2).selected(selected).focused(focused);
                 assert_eq!(
                     row.claims_active_descendant(),
-                    selected,
+                    selected && focused,
                     "selected: {selected}, focused: {focused}"
                 );
             }
@@ -1050,13 +1154,13 @@ mod tests {
         );
     }
 
-    /// The footer's sentence reaches VoiceOver as the row's description;
+    /// The bar's sentence reaches VoiceOver as the row's description;
     /// without one the row has none.
     #[gpui::test]
-    fn a_row_description_carries_the_footer_text(cx: &mut TestAppContext) {
-        const FOOTER: &str = "Return: sign in to NHP, client 100, as N.WEISS. Command C: password.";
-        let (_, node, _) = row_node(cx, || row(0, 2).selected(true).description(text(FOOTER)));
-        assert_eq!(node.description(), Some(FOOTER));
+    fn a_row_description_carries_the_bars_text(cx: &mut TestAppContext) {
+        const BAR: &str = "Return: sign in to NHP, client 100, as N.WEISS. Command C: password.";
+        let (_, node, _) = row_node(cx, || row(0, 2).selected(true).description(text(BAR)));
+        assert_eq!(node.description(), Some(BAR));
         let (_, node, _) = row_node(cx, || row(1, 2));
         assert_eq!(node.description(), None);
     }
@@ -1119,7 +1223,8 @@ mod tests {
                 Some(AbsoluteLength::Rems(u(style.size()))),
                 "selected: {selected}"
             );
-            let mut second = second_line(text("Nordhafen AG"), selected, colors);
+            let line_of = FittedText::new(text("Nordhafen AG"), None);
+            let mut second = second_line(line_of, selected, colors);
             let second = Styled::text_style(&mut second).clone();
             assert_eq!(second.color, Some(line), "selected: {selected}");
         }
@@ -1219,19 +1324,80 @@ mod tests {
             .into_any_element()
         });
         assert_eq!(cx.debug_bounds("fp-row-second-line"), None);
+        let line = |parts: RowParts, density| {
+            parts
+                .second_line(density)
+                .map(|line| line.text().to_string())
+        };
+        let note = RowParts::new(text("Note"), text("Door codes"));
+        assert_eq!(line(note, RowDensity::Panel48), None);
         assert_eq!(
-            RowParts::new(text("Note"), text("Door codes")).second_line(RowDensity::Panel48),
-            None
-        );
-        assert_eq!(
-            nhp().second_line(RowDensity::Panel48).as_deref(),
+            line(nhp(), RowDensity::Panel48).as_deref(),
             Some("Nordhafen AG · Client 100 · N.WEISS")
         );
         assert_eq!(
-            nhp().second_line(RowDensity::Compact28).as_deref(),
+            line(nhp(), RowDensity::Compact28).as_deref(),
             Some("Nordhafen AG · N.WEISS"),
             "one line has room for the customer and the user"
         );
+    }
+
+    /// A user name that is an address gives way before its `@`, wherever it
+    /// stands in the second line. Any other user name does not.
+    #[test]
+    fn an_address_in_the_second_line_gives_way_before_its_domain() {
+        for (density, start) in [
+            (RowDensity::Panel48, "Nordhafen AG · Client 100 · "),
+            (RowDensity::Compact28, "Nordhafen AG · "),
+        ] {
+            let address = "petra.engel@nordhafen.example";
+            let line = nhp().user(address).second_line(density).expect("a line");
+            assert_eq!(line.text().as_ref(), format!("{start}{address}"));
+            let gives = GivesWay::user(address, start.len()).expect("an address");
+            assert_eq!(line.gives(), [gives], "{density:?}");
+            let line = nhp().second_line(density).expect("a line");
+            assert_eq!(line.gives(), [], "{density:?}");
+        }
+    }
+
+    /// The role of a system stands at the end of the row, next to its keys
+    /// and at their height, and under the one of the row above, whatever the
+    /// titles are. A long title ends before it. It is in ochre for a
+    /// production system only.
+    #[gpui::test]
+    fn the_role_is_a_word_at_the_end_of_the_row(cx: &mut TestAppContext) {
+        const LONG: &str = "NHP 100 Nordhafen Logistik Gruppe Europa Lagerverwaltung";
+        let mut ends = Vec::new();
+        for (title, number) in [("NHQ 100", 1), (LONG, 9)] {
+            let cx = probe::window(cx, move |_, _| {
+                let parts = RowParts::new(text("SAP system"), text(title)).user(text("N.WEISS"));
+                let row = Row::new("row", 0, 1, parts, Tile::new(IconName::Globe), None)
+                    .density(RowDensity::Panel48)
+                    .role_mark(text("Production"), true)
+                    .shortcut_index(number);
+                div().w(px(404.)).child(row).into_any_element()
+            });
+            let mut part = |name| cx.debug_bounds(name).expect(name);
+            let (heading, role) = (part("fp-row-title"), part("fp-row-role"));
+            assert!(heading.right() < role.left(), "{title}: the title is cut");
+            let keys = part("fp-row-keys");
+            assert!(role.right() < keys.left(), "{title}");
+            let apart = role.center().y - keys.center().y;
+            assert!(apart.abs() < px(1.), "{title}: {apart:?} off the keys");
+            ends.push(role.right());
+        }
+        assert_eq!(ends[0], ends[1], "the words stand under one another");
+
+        let colors = &crate::ui::ds::tokens::LIGHT;
+        for (production, selected, color) in [
+            (true, true, colors.prd_chip_text),
+            (true, false, colors.prd_chip_text),
+            (false, true, colors.text_primary),
+            (false, false, colors.text_secondary),
+        ] {
+            let mut word = role_mark(text("Quality"), production, selected, colors);
+            assert_eq!(word.style().text.color, Some(color.hsla));
+        }
     }
 
     /// Rows are 44 points high in the main window's list and 28 in its

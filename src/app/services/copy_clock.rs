@@ -15,10 +15,10 @@
 //! end color, since FerrisPass did not clear anything. The clock only looks:
 //! what is cleared and when is the service's to decide.
 //!
-//! "Clear now" does not wait for that second. [`CopyClock::has_copy`] asks
-//! the service each time, so a view that is drawn, as the panel is when it
-//! opens or comes to the front, shows the button only for a copy that is
-//! still there, also for one that is kept.
+//! A view that is drawn does not wait for that second. [`CopyClock::shown`]
+//! asks the service each time, and answers for the thread and for "Clear
+//! now" at once, so the two never disagree: when a copy is no longer ours,
+//! both are gone with the same frame, also for a copy that is kept.
 
 use std::time::{Duration, Instant};
 
@@ -59,6 +59,25 @@ impl Phase {
     }
 }
 
+/// What a view shows of the copy, read once for a frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CopyShown {
+    /// Whether a copy of ours is on the clipboard now, for "Clear now".
+    pub held: bool,
+    /// The thread. It runs only while `held`.
+    pub thread: ThreadState,
+}
+
+impl CopyShown {
+    /// The seconds until the copy is cleared, if it will be.
+    pub fn seconds(self) -> Option<u64> {
+        match self.thread {
+            ThreadState::Running { seconds, .. } => Some(seconds),
+            ThreadState::Idle | ThreadState::Cleared => None,
+        }
+    }
+}
+
 impl CopyClock {
     /// A clock that starts with the copy the service holds now, if any.
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -78,23 +97,20 @@ impl CopyClock {
         clock
     }
 
-    /// What the thread shows now.
-    pub fn thread(&self, cx: &App) -> ThreadState {
+    /// What to show of the copy now. It asks the clipboard for its change
+    /// count and never for what is on it.
+    pub fn shown(&self, cx: &App) -> CopyShown {
         let now = cx.background_executor().now();
-        match self.phase {
-            Phase::Idle | Phase::Kept => ThreadState::Idle,
-            Phase::Running(countdown) => ThreadState::Running {
+        let held = self.phase.holds_a_copy() && self.service.read(cx).copy_is_current();
+        let thread = match self.phase {
+            Phase::Running(countdown) if held => ThreadState::Running {
                 share: countdown.share_left(now),
                 seconds: whole_seconds(&countdown, now),
             },
+            Phase::Idle | Phase::Kept | Phase::Running(_) => ThreadState::Idle,
             Phase::Cleared => ThreadState::Cleared,
-        }
-    }
-
-    /// Whether a copy of ours is on the clipboard now, for "Clear now". It
-    /// asks the clipboard for its change count and never for what is on it.
-    pub fn has_copy(&self, cx: &App) -> bool {
-        self.phase.holds_a_copy() && self.service.read(cx).copy_is_current()
+        };
+        CopyShown { held, thread }
     }
 
     /// Clears the copy now, if it is still ours.
@@ -214,12 +230,16 @@ mod tests {
             cx.run_until_parked();
         }
 
+        fn shown(&self, cx: &mut TestAppContext) -> CopyShown {
+            self.clock.read_with(cx, |clock, cx| clock.shown(cx))
+        }
+
         fn thread(&self, cx: &mut TestAppContext) -> ThreadState {
-            self.clock.read_with(cx, |clock, cx| clock.thread(cx))
+            self.shown(cx).thread
         }
 
         fn has_copy(&self, cx: &mut TestAppContext) -> bool {
-            self.clock.read_with(cx, |clock, cx| clock.has_copy(cx))
+            self.shown(cx).held
         }
 
         /// How often the clock asked to be drawn again while `time` passed.
@@ -327,6 +347,21 @@ mod tests {
         assert_eq!(bench.pasteboard.ledger().content_reads, 0);
     }
 
+    /// The thread and "Clear now" say the same in every frame: from the
+    /// moment something else is copied, before the clock has looked again,
+    /// neither is there.
+    #[gpui::test]
+    fn the_thread_and_clear_now_go_with_the_same_frame(cx: &mut TestAppContext) {
+        let bench = bench(cx);
+        bench.copy(cx, Some(TEN_SECONDS));
+        let shown = bench.shown(cx);
+        assert!(shown.held);
+        assert_eq!(shown.seconds(), Some(10));
+        bench.pasteboard.foreign_write("a note");
+        assert_eq!(bench.shown(cx), CopyShown::default());
+        assert_eq!(bench.shown(cx).seconds(), None);
+    }
+
     /// "Clear now" goes with a copy that is kept as well, though no timer
     /// looks after it: whether it is still ours is asked when it is drawn.
     #[gpui::test]
@@ -348,7 +383,7 @@ mod tests {
         cx.executor().advance_clock(TEN_SECONDS / 2);
         let second = cx.update(|cx| cx.new(CopyClock::new));
         let ThreadState::Running { share, seconds } =
-            second.read_with(cx, |clock, cx| clock.thread(cx))
+            second.read_with(cx, |clock, cx| clock.shown(cx).thread)
         else {
             panic!("the copy still counts down");
         };
