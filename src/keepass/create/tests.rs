@@ -5,16 +5,12 @@ use crate::keepass::limits;
 
 const PASSWORD: &str = "regen tuba blechdach sieben";
 
-fn cheap() -> KdfConfig {
-    kdf(1024 * 1024, 1, 1)
-}
-
 fn password() -> Zeroizing<String> {
     Zeroizing::new(PASSWORD.to_owned())
 }
 
 fn make(path: &Path) -> Result<VaultDocument, CreateError> {
-    create_with(path, "Persönlich", password(), cheap(), read_back)
+    create_with(path, "Persönlich", password(), cost(), read_back)
 }
 
 fn names_in(folder: &Path) -> Vec<String> {
@@ -55,7 +51,7 @@ fn the_file_says_what_every_keepass_program_goes_by() {
         database.config.version,
         keepass::config::DatabaseVersion::KDB4(_)
     ));
-    assert_eq!(database.config.kdf_config, cheap());
+    assert_eq!(database.config.kdf_config, cost());
     let meta = &database.meta;
     assert_eq!(meta.database_name.as_deref(), Some("Persönlich"));
     assert_eq!(database.root().name, "Persönlich");
@@ -181,19 +177,19 @@ fn a_write_that_fails_takes_its_folder_back() {
 
 #[test]
 fn a_file_that_cannot_be_read_back_is_deleted_again() {
-    let fails = |_: &Path, _| Err(io::Error::other("a bad disk").into());
+    let fails = |_: &Path, _| Err(CreateError::NotReadable);
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("FerrisPass/a.kdbx");
-    let made = create_with(&path, "a", password(), cheap(), fails);
+    let made = create_with(&path, "a", password(), cost(), fails);
     assert_eq!(made.err(), Some(CreateError::NotReadable));
     assert!(names_in(home.path()).is_empty());
 
     // By then somebody else has put another file there.
     let replaced = |path: &Path, _| {
         fs::write(path, "somebody's").unwrap();
-        Err(io::Error::other("a bad disk").into())
+        Err(CreateError::NotReadable)
     };
-    let made = create_with(&path, "a", password(), cheap(), replaced);
+    let made = create_with(&path, "a", password(), cost(), replaced);
     assert_eq!(made.err(), Some(CreateError::NotReadable));
     assert_eq!(fs::read(&path).unwrap(), b"somebody's");
 }
@@ -225,6 +221,7 @@ fn every_failed_save_has_a_name_here() {
 fn a_vault_for_keepassxc() {
     let path = std::env::var_os("FERRISPASS_NEW_VAULT").expect("a path");
     let begun = std::time::Instant::now();
-    create_vault(Path::new(&path), "Persönlich", password()).unwrap();
+    let real = kdf(MEMORY, PASSES, LANES);
+    create_with(Path::new(&path), "Persönlich", password(), real, read_back).unwrap();
     println!("written and read back in {:?}", begun.elapsed());
 }

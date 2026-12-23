@@ -8,3 +8,4 @@ pub mod lock;
 pub mod panel;
 pub mod question;
 pub mod save;
+pub mod start;

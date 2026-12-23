@@ -14,7 +14,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use keepass::config::{DatabaseConfig, KdfConfig};
-use keepass::db::{DatabaseOpenError, MemoryProtection, Times};
+use keepass::db::{MemoryProtection, Times};
 use keepass::{Database, DatabaseKey};
 use zeroize::Zeroizing;
 
@@ -79,6 +79,12 @@ impl From<SaveTrouble> for CreateError {
     }
 }
 
+impl From<&io::Error> for CreateError {
+    fn from(error: &io::Error) -> Self {
+        SaveTrouble::of_io(error).into()
+    }
+}
+
 /// Makes a vault called `name` in the new file `path` and unlocks it. If the
 /// last folder of the path is missing, it is made as well.
 ///
@@ -90,12 +96,38 @@ pub fn create_vault(
     name: &str,
     password: Zeroizing<String>,
 ) -> Result<VaultDocument, CreateError> {
-    let kdf_config = kdf(MEMORY, PASSES, LANES);
-    create_with(path, name, password, kdf_config, read_back)
+    create_vault_and(path, name, password, |_| Ok(()))
 }
 
-fn read_back(path: &Path, password: Zeroizing<String>) -> Result<VaultDocument, DatabaseOpenError> {
-    KeePassRepository::open(path, password, None)
+/// The same, with one more step once the file was read back, such as handing
+/// it to iCloud Drive. If that one fails, there is no vault either.
+pub fn create_vault_and(
+    path: &Path,
+    name: &str,
+    password: Zeroizing<String>,
+    publish: impl FnOnce(&Path) -> Result<(), CreateError>,
+) -> Result<VaultDocument, CreateError> {
+    create_with(path, name, password, cost(), |path, password| {
+        let vault = read_back(path, password)?;
+        publish(path)?;
+        Ok(vault)
+    })
+}
+
+fn read_back(path: &Path, password: Zeroizing<String>) -> Result<VaultDocument, CreateError> {
+    KeePassRepository::open(path, password, None).map_err(|_| CreateError::NotReadable)
+}
+
+#[cfg(not(test))]
+fn cost() -> KdfConfig {
+    kdf(MEMORY, PASSES, LANES)
+}
+
+/// Half a minute for each vault is too much without optimization. The tests
+/// that are about the cost ask for the real one.
+#[cfg(test)]
+fn cost() -> KdfConfig {
+    kdf(1024 * 1024, 1, 1)
 }
 
 fn kdf(memory: u64, iterations: u64, parallelism: u32) -> KdfConfig {
@@ -119,7 +151,7 @@ fn create_with(
     name: &str,
     password: Zeroizing<String>,
     kdf_config: KdfConfig,
-    read_back: fn(&Path, Zeroizing<String>) -> Result<VaultDocument, DatabaseOpenError>,
+    finish: impl FnOnce(&Path, Zeroizing<String>) -> Result<VaultDocument, CreateError>,
 ) -> Result<VaultDocument, CreateError> {
     if is_taken(path) {
         return Err(CreateError::NameTaken);
@@ -130,7 +162,7 @@ fn create_with(
             Ok(()) => {}
             // Somebody else made it in the meantime, which is as good.
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(SaveTrouble::of_io(&error).into()),
+            Err(error) => return Err((&error).into()),
         }
     }
 
@@ -150,18 +182,14 @@ fn create_with(
             });
         }
     };
-    match read_back(path, password) {
-        Ok(vault) => Ok(vault),
-        Err(_) => {
-            // Only the bytes from above. Whatever else is there by now
-            // belongs to somebody.
-            if fs::read(path).is_ok_and(|bytes| bytes == *receipt.bytes()) {
-                let _ = fs::remove_file(path);
-            }
-            undo.leave_nothing();
-            Err(CreateError::NotReadable)
+    finish(path, password).inspect_err(|_| {
+        // Only the bytes from above. Whatever else is there by now belongs to
+        // somebody.
+        if fs::read(path).is_ok_and(|bytes| bytes == *receipt.bytes()) {
+            let _ = fs::remove_file(path);
         }
-    }
+        undo.leave_nothing();
+    })
 }
 
 /// Whether the name is in use. A link that leads nowhere uses it as well, and

@@ -112,6 +112,7 @@ The crate denies `unsafe_code`. The places below opt in, each for a system API t
 | | |
 |---|---|
 | Password held in memory while vault is unlocked | its SHA-256, which is what KDBX uses; the password itself is dropped at unlock, before the key is derived. If you ticked "Enable Touch ID", one copy is kept until the vault is open or a lock comes |
+| Password of a vault that is being made in the first start | the five words that were rolled, those rolled before, an own password and what was typed to repeat it stay in memory until the page with the emergency sheet is left, because that page can show the password once more to copy it down. Then they are wiped. A lock, closing the window and quitting wipe them earlier. An own password is judged while it is typed, and the copies `zxcvbn` makes for that are freed and not wiped |
 | Password persisted to disk | **never** |
 | Password sent over the network | **never** - the cloud provider only sees ciphertext |
 | Password stored in Keychain | **only if you enable Touch ID for that vault** - see below |

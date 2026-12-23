@@ -7,7 +7,11 @@
 
 #![forbid(unsafe_code)]
 
+pub mod flow;
+pub mod made_here;
+pub mod make;
 mod place;
+pub mod recall;
 pub mod sheet;
 
 #[cfg(test)]

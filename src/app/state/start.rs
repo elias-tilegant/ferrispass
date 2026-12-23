@@ -1,0 +1,196 @@
+//! What the first start needs from the state: a vault that was just made
+//! comes in unlocked, and the count of typed unlocks behind the offer of
+//! Touch ID.
+
+use super::*;
+
+impl AppState {
+    /// Shows the vault that was just made at `path`, unlocked. False if a
+    /// lock still waits for a save. Then it is among the vaults to choose
+    /// from and nothing more.
+    pub(crate) fn show_new_vault(
+        &mut self,
+        path: PathBuf,
+        document: VaultDocument,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.begin_open(path.clone(), cx);
+        let shown = self.finish_open_attempt(path.clone(), Ok(document), cx);
+        self.remember_new_vault(path, cx);
+        shown
+    }
+
+    /// The vault at `path` was just made on this Mac, and it is locked.
+    pub(crate) fn remember_new_vault(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.current_vault_path().as_ref() != Some(&path) {
+            self.push_recent(path.clone(), cx);
+        }
+        self.made_here.add(path);
+        self.save_made_here(cx);
+        cx.notify();
+    }
+
+    /// Somebody typed the master password of `vault`, and it was right.
+    pub(super) fn count_typed_unlock(&mut self, vault: &Path, cx: &mut Context<Self>) {
+        if self.made_here.typed(vault) {
+            self.save_made_here(cx);
+        }
+    }
+
+    /// Whether the lock screen of `vault` offers Touch ID: at once for a file
+    /// somebody brought along, on the fifth typed unlock for one that was
+    /// made here.
+    pub fn may_offer_touch_id(&self, vault: &Path) -> bool {
+        self.made_here.offers_touch_id(vault)
+    }
+
+    /// Whether the hint stands next to the first entry of the vault on
+    /// screen. It comes once for each vault that was made here.
+    pub fn shows_first_entry_hint(&self) -> bool {
+        match &self.vault {
+            VaultStatus::Open { path, document, .. } => {
+                self.made_here.first_entry_hint(path)
+                    && Contents::of(document.snapshot()).entries == 1
+            }
+            _ => false,
+        }
+    }
+
+    /// The hint was read.
+    pub fn drop_first_entry_hint(&mut self, cx: &mut Context<Self>) {
+        let Some(vault) = self.current_vault_path() else {
+            return;
+        };
+        if self.made_here.drop_first_entry_hint(&vault) {
+            self.save_made_here(cx);
+            cx.notify();
+        }
+    }
+
+    fn save_made_here(&self, cx: &mut Context<Self>) {
+        let made_here = self.made_here.clone();
+        cx.background_spawn(async move {
+            let _ = made_here.save();
+        })
+        .detach();
+    }
+
+    /// Opens a vault file that somebody has chosen, dropped on the window or
+    /// opened in the Finder, and says which file the lock screen is for.
+    ///
+    /// One in iCloud Drive is opened through a copy on this Mac, in the folder
+    /// `copies`. Opened directly there, two Macs would write over each other
+    /// instead of bringing their changes together. A file that is on the list
+    /// of recent vaults keeps the way it was opened before.
+    pub(crate) fn open_vault_file(
+        &mut self,
+        file: PathBuf,
+        copies: &Path,
+        cx: &mut Context<Self>,
+    ) -> PathBuf {
+        let known = self.recents.iter().any(|recent| recent.path == file);
+        if known || !crate::sync::icloud::is_icloud_item(&file) {
+            self.request_password(file.clone(), cx);
+            return file;
+        }
+        if let Some(copy) = crate::sync::config::copy_of_icloud_file(&file) {
+            self.request_password(copy.clone(), cx);
+            return copy;
+        }
+        let copy = crate::app::start::make::free_name(copies, &file);
+        // The download fails without it, and says so.
+        let _ = std::fs::create_dir_all(copies);
+        self.overlay = Overlay::Connect;
+        self.connect_icloud_existing(file, copy.clone(), cx);
+        copy
+    }
+
+    /// Somebody went back from the lock screen of a file they had chosen. What
+    /// was unlocked before is on screen again.
+    pub(crate) fn leave_lock_screen(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.overlay, Overlay::Connect) {
+            self.close_overlay(cx);
+        }
+        if matches!(
+            self.vault,
+            VaultStatus::AwaitingPassword { .. } | VaultStatus::Opening { .. }
+        ) && !self.rehydrate_most_recent_park(cx)
+        {
+            self.rotate_auto_type_context();
+            self.vault = VaultStatus::Empty;
+            self.pending_biometric_enrollment = false;
+            self.clear_biometric_attempt();
+            cx.notify();
+        }
+    }
+
+    /// The file could not be fetched from iCloud Drive.
+    pub(crate) fn fetching_failed(&self) -> bool {
+        matches!(self.connect_flow, Some(ConnectFlow::Failed(_)))
+    }
+
+    /// What is in the vault at `path`, if it is unlocked and on screen.
+    pub(crate) fn contents_of(&self, path: &Path) -> Option<Contents> {
+        match &self.vault {
+            VaultStatus::Open {
+                path: open,
+                document,
+                ..
+            } if open == path => Some(Contents {
+                read_only: !document.can_be_written(),
+                ..Contents::of(document.snapshot())
+            }),
+            _ => None,
+        }
+    }
+
+    /// The first start holds a master password that a lock has to wipe.
+    pub(crate) fn set_first_start_has_secret(&mut self, has: bool, cx: &mut Context<Self>) {
+        if self.first_start_has_secret != has {
+            self.first_start_has_secret = has;
+            cx.notify();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::domain::VaultSnapshot;
+
+    fn document() -> VaultDocument {
+        let snapshot = VaultSnapshot::new(crate::domain::VaultGroup::default());
+        VaultDocument::new(keepass::Database::new(), snapshot, "pw".into(), None)
+    }
+
+    #[gpui::test]
+    fn only_a_typed_unlock_counts_for_the_offer_of_touch_id(cx: &mut TestAppContext) {
+        let vault = PathBuf::from("/a/Persönlich.kdbx");
+        let state = cx.new(|_| AppState::default());
+        let unlock = |by_finger: bool, cx: &mut TestAppContext| {
+            state.update(cx, |state, cx| {
+                state.vault = VaultStatus::Empty;
+                state.begin_open(vault.clone(), cx);
+                if by_finger {
+                    state.biometric_attempt = BiometricAttempt::InFlight {
+                        path: vault.clone(),
+                        generation: 1,
+                    };
+                }
+                assert!(state.finish_open_attempt(vault.clone(), Ok(document()), cx));
+                state.may_offer_touch_id(&vault)
+            })
+        };
+        state.update(cx, |state, cx| {
+            assert!(state.show_new_vault(vault.clone(), document(), cx));
+            assert!(!state.may_offer_touch_id(&vault), "making it is no unlock");
+        });
+        for _ in 0..6 {
+            assert!(!unlock(true, cx));
+        }
+        let typed: Vec<bool> = (0..4).map(|_| unlock(false, cx)).collect();
+        assert_eq!(typed, [false, false, false, true]);
+    }
+}

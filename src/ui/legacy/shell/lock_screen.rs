@@ -211,6 +211,8 @@ impl AppShell {
             },
             file_missing: self.visit.file == Some(VaultFile::Missing),
             enrolled: enrolment.is_some(),
+            password_is_new: (state.pending_unlock_path())
+                .is_some_and(|vault| !state.may_offer_touch_id(&vault)),
             // Two questions, because the answers differ: whether the sensor
             // can be reached right now, and whether the Mac has one. With
             // the lid closed it has one that cannot be reached.

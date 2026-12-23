@@ -241,6 +241,15 @@ impl VaultDocument {
         &self.snapshot
     }
 
+    /// False for a vault in an older KeePass format. It can be read, and only
+    /// KDBX 4 is written ([`SaveError::UnwritableFormat`]).
+    pub fn can_be_written(&self) -> bool {
+        matches!(
+            self.database.config.version,
+            keepass::config::DatabaseVersion::KDB4(_)
+        )
+    }
+
     /// Optional keyfile path - same reason as `password()`. `None` for
     /// password-only vaults.
     pub fn keyfile_path(&self) -> Option<&Path> {
@@ -2225,6 +2234,17 @@ mod tests {
     /// over and over, with nothing in it about the format or the way out.
     #[test]
     fn an_older_format_is_told_apart_from_a_failed_write() {
+        let mut database = Database::new();
+        for (version, written) in [
+            (keepass::config::DatabaseVersion::KDB3(1), false),
+            (keepass::config::DatabaseVersion::KDB4(0), true),
+        ] {
+            database.config.version = version;
+            let snapshot = VaultSnapshot::new(VaultGroup::default());
+            let document = VaultDocument::new(database.clone(), snapshot, "pw".into(), None);
+            assert_eq!(document.can_be_written(), written);
+        }
+
         let old = encode_error(keepass::error::DatabaseSaveError::UnsupportedVersion);
         assert!(matches!(old, SaveError::UnwritableFormat));
         let told = old.to_string();

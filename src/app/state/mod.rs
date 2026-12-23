@@ -2,6 +2,8 @@
 //! are defined here; the methods are split by concern into the submodules.
 
 use crate::app::recents::{self, RecentEntry};
+use crate::app::start::flow::Contents;
+use crate::app::start::made_here::MadeHere;
 use crate::app::sync_history::{self, SyncHistoryEntry};
 use crate::app::unlock::failure::UnlockFailure;
 use crate::autotype::CancellationToken;
@@ -46,6 +48,7 @@ mod routing;
 mod save;
 mod select;
 mod session;
+mod start;
 mod sync;
 mod sync_all;
 mod updates;
@@ -308,6 +311,10 @@ pub struct AppState {
     /// construction (`with_resume`), prepended on every successful unlock,
     /// persisted async. Most-recent first.
     recents: Vec<RecentEntry>,
+    /// The vaults that were made on this Mac.
+    made_here: MadeHere,
+    /// See `set_first_start_has_secret`.
+    first_start_has_secret: bool,
     /// Favicon-download progress. Driven by `start_favicon_download`;
     /// the UI reads it to render a live "X/Y downloaded" label and
     /// disable the trigger button while a run is in flight.
@@ -720,6 +727,8 @@ impl Default for AppState {
             favicon_status: FaviconDownloadStatus::default(),
             update_status: UpdateStatus::default(),
             whats_new_info: None,
+            made_here: MadeHere::default(),
+            first_start_has_secret: false,
             parked: HashMap::new(),
             parked_order: Vec::new(),
             unpersisted_vault_sessions: HashSet::new(),
