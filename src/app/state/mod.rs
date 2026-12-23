@@ -50,7 +50,7 @@ mod sync;
 mod sync_all;
 mod updates;
 
-pub use editor::{EditorSave, EditorState, PreviousCopy};
+pub use editor::{EditorDiscard, EditorSave, EditorState, PreviousCopy};
 pub(crate) use failed_saves::UnsavedVault;
 pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
 

@@ -22,13 +22,14 @@ mod files;
 mod open_steps;
 mod previous;
 
-pub use editing::Editing;
+use editing::Unsaved;
+pub use editing::{Editing, GivenUp};
 pub use entry_edit::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryField, FieldQuestion, FieldValue, FieldWrite,
     OpenedEntry, merge_edit,
 };
 pub use files::{EntryFile, FileTrouble};
-pub(crate) use open_steps::OpenSince;
+use open_steps::OpenSince;
 
 /// Tag we use to mark favourites. Compared case-insensitively on read so
 /// vaults that already use "favorite" / "FAVORITE" / etc. just work.
@@ -91,10 +92,8 @@ pub struct VaultDocument {
     in_file: u64,
     /// See [`Self::has_open_step`].
     open_steps: HashMap<String, OpenSince>,
-    /// How often a merged database took the place of this one or an entry was
-    /// removed for good. An entry from before cannot be put back after that:
-    /// the files and icons it refers to may have other numbers or be gone.
-    replaced: u64,
+    /// The entries with an edit that the file does not have yet, by their ids.
+    unsaved: HashMap<String, Unsaved>,
     /// Canonical write target plus the exact bytes revision that was opened or
     /// last saved. Shared with background save payloads so a completed save
     /// advances the baseline before a queued save snapshots again.
@@ -189,8 +188,8 @@ impl VaultDocument {
             database_key,
             generation: 0,
             in_file: 0,
-            replaced: 0,
             open_steps: HashMap::new(),
+            unsaved: HashMap::new(),
             storage: Arc::new(Mutex::new(None)),
         }
     }
@@ -218,8 +217,8 @@ impl VaultDocument {
             database_key,
             generation: 0,
             in_file: 0,
-            replaced: 0,
             open_steps: HashMap::new(),
+            unsaved: HashMap::new(),
             storage: Arc::new(Mutex::new(Some(StorageState {
                 path: storage_path,
                 revision,
@@ -370,8 +369,13 @@ impl VaultDocument {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        let mut database = self.database.clone();
+        if !self.unsaved.is_empty() {
+            // What waits for an edit to be given up is not for the file.
+            database.prune_unused_custom_icons();
+        }
         SavePayload {
-            database: self.database.clone(),
+            database,
             database_key: self.database_key.clone(),
             storage: Arc::clone(&self.storage),
             expected_storage,
@@ -404,9 +408,8 @@ impl VaultDocument {
     /// document's credentials or shared storage revision.
     pub(crate) fn replace_database(&mut self, merged: DecodedDatabase) {
         let DecodedDatabase { database, icons } = merged;
-        self.database = database;
+        self.replacing(|document| document.database = database);
         self.icons = icons;
-        self.replaced = self.replaced.wrapping_add(1);
         self.refresh_snapshot();
     }
 
@@ -775,18 +778,14 @@ impl VaultDocument {
     pub fn delete_entry_permanent(&mut self, entry_id_str: &str) -> Result<(), MutationError> {
         let entry_id =
             find_entry_id(&self.database, entry_id_str).ok_or(MutationError::EntryNotFound)?;
-        let mut entry = self
-            .database
-            .entry_mut(entry_id)
-            .ok_or(MutationError::EntryNotFound)?;
-        let deleted_at = next_change_time(
-            entry
-                .times
-                .last_modification
-                .max(entry.times.location_changed),
-        );
-        entry.track_changes().remove();
-        self.replaced = self.replaced.wrapping_add(1);
+        let deleted_at = self.replacing(|document| {
+            let mut entry = document.database.entry_mut(entry_id)?;
+            let times = &entry.times;
+            let deleted_at = next_change_time(times.last_modification.max(times.location_changed));
+            entry.track_changes().remove();
+            Some(deleted_at)
+        });
+        let deleted_at = deleted_at.ok_or(MutationError::EntryNotFound)?;
         // `EntryTrack::remove` uses wall-clock seconds directly. A rapid edit
         // may already have advanced the entry timestamp to preserve ordering,
         // so make the tombstone monotonic as well or native merge can mistake
@@ -1078,8 +1077,11 @@ impl VaultDocument {
         enforce_history_limits(&mut self.database);
         // Right after the trim, and after every tracked edit has closed: an
         // image whose last history version was just trimmed away is now
-        // unreferenced, and every mutation path ends here.
-        self.database.prune_unused_custom_icons();
+        // unreferenced, and every mutation path ends here. An edit that can
+        // still be given up brings that version back, so the image waits.
+        if self.unsaved.is_empty() {
+            self.database.prune_unused_custom_icons();
+        }
         self.generation = self.generation.wrapping_add(1);
         self.snapshot = Arc::new(snapshot_with_icons(&self.database, &mut self.icons));
     }

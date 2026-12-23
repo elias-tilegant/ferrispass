@@ -6,7 +6,7 @@ use crate::{
 use chrono::{NaiveDateTime, Utc};
 use keepass::{
     Database, DatabaseKey,
-    db::{DatabaseOpenError, EntryId, EntryRef, GroupId, GroupRef, fields},
+    db::{DatabaseOpenError, EntryId, EntryRef, GroupId, GroupRef, Value, fields},
 };
 
 /// The six KeePass-standard string fields. Anything stored on `Entry.fields`
@@ -21,7 +21,7 @@ pub(crate) const STANDARD_FIELDS: &[&str] = &[
     fields::OTP,
 ];
 use std::{
-    collections::hash_map::DefaultHasher,
+    collections::{HashMap, hash_map::DefaultHasher},
     fs::{self, File},
     hash::{Hash, Hasher},
     io::Read,
@@ -349,7 +349,7 @@ fn entry_from_ref(
         favicon.image = icons.image(custom.id().uuid(), &custom.data);
     }
 
-    let custom_fields = collect_custom_fields(entry);
+    let custom_fields = collect_custom_fields(&entry.fields);
 
     // KeePass semantics: absent AutoType settings mean "enabled, no
     // associations", and the inherited group flag combines with the
@@ -398,9 +398,8 @@ fn entry_from_ref(
 /// Snapshot all non-standard string fields off the entry, sorted by key
 /// for stable rendering - KeePass's XML doesn't pin field order, so we
 /// can't trust whatever order the parser hands us.
-pub(crate) fn collect_custom_fields(entry: &EntryRef<'_>) -> Vec<CustomField> {
-    let mut fields_out: Vec<CustomField> = entry
-        .fields
+pub(crate) fn collect_custom_fields(fields: &HashMap<String, Value<String>>) -> Vec<CustomField> {
+    let mut fields_out: Vec<CustomField> = fields
         .iter()
         .filter(|(k, _)| !STANDARD_FIELDS.contains(&k.as_str()))
         .map(|(k, v)| CustomField {

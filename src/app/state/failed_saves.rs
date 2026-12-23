@@ -131,11 +131,15 @@ impl AppState {
         if self.unpersisted_vault_sessions.contains(&session_id) {
             let before = self.failed_saves.get(&session_id);
             let (tries, failures) = before.map_or((0, 0), |it| (it.tries, it.failures));
+            // The file may still have an older state that waits for that word.
+            // If this was the question itself, the next try writes all again.
+            let now = self.document_generation_for_session(target, session_id);
+            let unconfirmed = before.and_then(|it| it.unconfirmed);
             let failed = FailedSave {
                 trouble,
                 tries: tries.saturating_add(1),
                 failures: failures.wrapping_add(1),
-                unconfirmed: None,
+                unconfirmed: unconfirmed.filter(|written| Some(*written) != now),
             };
             self.failed_saves.insert(session_id, failed);
             if sync_after {
@@ -175,6 +179,23 @@ impl AppState {
         let written = self.failed_saves.get(&session_id);
         let written = written.and_then(|failed| failed.unconfirmed);
         written.is_some() && written == self.document_generation_for_session(target, session_id)
+    }
+
+    /// The changes since the last state in the file were given up, so
+    /// `generation` is that state again. Returns whether macOS has yet to
+    /// confirm it, which the next save asks for then.
+    pub(super) fn still_waits_for_confirmation(
+        &mut self,
+        session_id: VaultSessionId,
+        generation: u64,
+    ) -> bool {
+        let failed = self.failed_saves.get_mut(&session_id);
+        let Some(failed) = failed.filter(|failed| failed.unconfirmed.is_some()) else {
+            return false;
+        };
+        failed.unconfirmed = Some(generation);
+        failed.trouble = SaveTrouble::Unconfirmed;
+        true
     }
 
     /// A save is in the file for good, so whatever failed before it is over,
