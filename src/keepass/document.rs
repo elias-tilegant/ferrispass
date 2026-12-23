@@ -81,6 +81,19 @@ struct StorageState {
     revision: DiskRevision,
 }
 
+impl StorageState {
+    /// The bytes of the file, as long as nobody else has written it.
+    fn read_unchanged(&self) -> Result<Vec<u8>, SaveError> {
+        let _sidecar_lock = acquire_save_lock(&self.path)?;
+        let _target_lock = acquire_target_lock(&self.path)?;
+        let bytes = read_bounded_file(&self.path)?;
+        if DiskRevision::from_bytes(&bytes) != self.revision {
+            return Err(SaveError::ExternalModification(self.path.clone()));
+        }
+        Ok(bytes)
+    }
+}
+
 fn database_key_from_sources(
     password: &str,
     keyfile_path: Option<&Path>,
@@ -357,13 +370,41 @@ impl VaultDocument {
         move || {
             let storage = storage.lock().map_err(|_| SaveError::StorageState)?;
             let state = storage.as_ref().ok_or(SaveError::StorageUnbound)?;
-            let _sidecar_lock = acquire_save_lock(&state.path)?;
-            let _target_lock = acquire_target_lock(&state.path)?;
-            let bytes = read_bounded_file(&state.path)?;
-            if DiskRevision::from_bytes(&bytes) != state.revision {
-                return Err(SaveError::ExternalModification(state.path.clone()));
+            state.read_unchanged().map(Arc::new)
+        }
+    }
+
+    /// Asks macOS once more to confirm the last save of this document, which
+    /// has replaced the file without that word. The file is only read: writing
+    /// it again would give it other bytes, and send them to every other
+    /// device, each time it is tried.
+    pub fn confirm_last_save(
+        &self,
+        target_path: &Path,
+    ) -> impl FnOnce() -> Result<SaveReceipt, SaveError> + Send + 'static {
+        let storage = Arc::clone(&self.storage);
+        let target_path = target_path.to_path_buf();
+        move || {
+            let storage = storage.lock().map_err(|_| SaveError::StorageState)?;
+            let state = storage.as_ref().ok_or(SaveError::StorageUnbound)?;
+            let actual = fs::canonicalize(target_path).map_err(SaveError::ResolveTarget)?;
+            if actual != state.path {
+                return Err(SaveError::TargetChanged {
+                    expected: state.path.clone(),
+                    actual,
+                });
             }
-            Ok(Arc::new(bytes))
+            let bytes = state.read_unchanged()?;
+            // Left behind when the name the file was written under could not
+            // be removed. The next save would stop at it.
+            reject_hardlinked_target(&state.path)?;
+            Ok(SaveReceipt {
+                bytes: Arc::new(bytes),
+                durability: match sync_parent_directory(&state.path) {
+                    Ok(()) => SaveDurability::Durable,
+                    Err(error) => SaveDurability::DirectorySyncFailed(error.to_string()),
+                },
+            })
         }
     }
 
@@ -375,6 +416,7 @@ impl VaultDocument {
         group_id_str: &str,
         draft: &EntryDraft,
     ) -> Result<String, MutationError> {
+        entry_edit::check_names(&draft.custom_fields, &[])?;
         let group_id =
             find_group_id(&self.database, group_id_str).ok_or(MutationError::GroupNotFound)?;
         let mut group = self
@@ -1078,6 +1120,9 @@ const _: fn(&EntryDraft) = |draft| {
     // The OTP field is the seed that generates every future code, not one
     // code, so it is the same kind of secret.
     wipes_on_drop(&draft.otp);
+    // An extra field can hold a password as well.
+    fn wipes_itself(_: &[impl zeroize::ZeroizeOnDrop]) {}
+    wipes_itself(&draft.custom_fields);
 };
 
 /// The read paths that hand a secret out of the database. Each returns an
@@ -1239,6 +1284,12 @@ pub enum MutationError {
     EntryInRecycleBin,
     #[error("the group is in the Recycle Bin")]
     GroupInRecycleBin,
+    /// It would replace that field, whatever is in it. Names a field every
+    /// entry has, never one of the person's own.
+    #[error("'{0}' is a built-in field, so no custom field can have this name")]
+    BuiltInFieldName(&'static str),
+    #[error("two custom fields have the same name")]
+    FieldNameTwice,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2732,11 +2783,22 @@ mod tests {
             moved.times.last_modification > old_modification,
             "a pure move must advance the modification clock used by native merge",
         );
-        let merged = merge_clean(base, doc.database());
+        let merged = merge_clean(base.clone(), doc.database());
         assert_eq!(
             merged.entry(entry_id).expect("merged entry").parent().id(),
             find_group_id(&merged, &target_id).expect("target id"),
         );
+
+        // With the location clock alone the merge of a vault that still has
+        // the entry in its old folder is refused, all of it.
+        let mut one_clock = doc.database().clone();
+        one_clock
+            .entry_mut(entry_id)
+            .expect("the entry")
+            .times
+            .last_modification = old_modification;
+        assert!(one_clock.merge(&base).is_err());
+        assert!(doc.database().clone().merge(&base).is_ok());
     }
 
     #[test]

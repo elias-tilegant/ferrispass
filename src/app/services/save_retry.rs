@@ -9,7 +9,10 @@
 //! 2. The first try comes after [`FIRST_PAUSE`], and each pause is twice the
 //!    one before, up to [`LONGEST_PAUSE`]. Where trying alone cannot help, as
 //!    with a folder nobody may write to, every pause is the longest one, and
-//!    the screen says what to do instead of promising something.
+//!    the screen says what to do instead of promising something. Where the
+//!    same save can never work, as with a file that another program changed,
+//!    there is no timer at all: only a change or somebody who asks starts one
+//!    more try.
 //! 3. When the Mac wakes up, at a lock, and when somebody asks for a save,
 //!    the next try comes at once and the pauses start small again.
 //! 4. A try is an ordinary save: one writer for each file, the check whether
@@ -24,9 +27,9 @@ use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 
-use crate::app::state::{UnsavedVault, has_unpersisted_vault_saves};
-use crate::app::{AppState, actions};
-use crate::keepass::SaveTrouble;
+use crate::app::AppState;
+use crate::app::state::UnsavedVault;
+use crate::keepass::{Remedy, SaveTrouble};
 
 pub(crate) const FIRST_PAUSE: Duration = Duration::from_secs(5);
 pub(crate) const LONGEST_PAUSE: Duration = Duration::from_secs(5 * 60);
@@ -71,15 +74,18 @@ pub(crate) fn try_now(cx: &mut App) {
     state.update(cx, |state, cx| state.retry_unpersisted_vault_saves(cx));
 }
 
-/// How long a vault waits after `tries` failed saves in a row.
-fn pause_after(tries: u32, trouble: SaveTrouble) -> Duration {
-    if !trouble.can_pass() {
-        return LONGEST_PAUSE;
+/// How long a vault waits after `tries` failed saves in a row, and `None` if
+/// there is no use in another one.
+fn pause_after(tries: u32, trouble: SaveTrouble) -> Option<Duration> {
+    match trouble.remedy() {
+        Remedy::NoSave => None,
+        Remedy::AHand => Some(LONGEST_PAUSE),
+        Remedy::Time => {
+            let doublings = tries.saturating_sub(1).min(16);
+            let pause = FIRST_PAUSE.saturating_mul(1 << doublings);
+            Some(pause.min(LONGEST_PAUSE))
+        }
     }
-    let doublings = tries.saturating_sub(1).min(16);
-    FIRST_PAUSE
-        .saturating_mul(1 << doublings)
-        .min(LONGEST_PAUSE)
 }
 
 impl SaveRetry {
@@ -89,17 +95,16 @@ impl SaveRetry {
         let unsaved = self.state.read(cx).unsaved_vaults();
         self.waiting.retain(|(vault, _)| unsaved.contains(vault));
         for vault in unsaved {
-            if self.waiting.iter().all(|(waits, _)| *waits != vault) {
-                self.waiting.push((vault, Self::try_later(vault, cx)));
+            if self.waiting.iter().all(|(waits, _)| *waits != vault)
+                && let Some(pause) = pause_after(vault.tries, vault.trouble)
+            {
+                self.waiting
+                    .push((vault, Self::try_later(vault, pause, cx)));
             }
-        }
-        if !has_unpersisted_vault_saves() {
-            actions::forget_the_quit_over_a_failed_save();
         }
     }
 
-    fn try_later(vault: UnsavedVault, cx: &mut Context<Self>) -> Task<()> {
-        let pause = pause_after(vault.tries, vault.trouble);
+    fn try_later(vault: UnsavedVault, pause: Duration, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |service, cx| {
             cx.background_executor().timer(pause).await;
             let _ = service.update(cx, |service, cx| {

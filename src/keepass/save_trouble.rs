@@ -34,18 +34,26 @@ pub enum SaveTrouble {
     OldFormat,
 }
 
+/// What it takes for the save of a vault to work again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Remedy {
+    /// The next try can work although nobody has done anything.
+    Time,
+    /// Somebody has to change something in Finder first. FerrisPass can't see
+    /// that they did, so it looks now and then.
+    AHand,
+    /// The same save never works, however often it is tried: FerrisPass does
+    /// not replace this file, or not with this vault.
+    NoSave,
+}
+
 impl SaveTrouble {
-    /// Whether the next try can work although nobody has done anything. The
-    /// others need a hand, and FerrisPass doesn't promise anything there.
-    pub fn can_pass(self) -> bool {
+    /// What it takes for a save to work again.
+    pub fn remedy(self) -> Remedy {
         match self {
-            Self::NoRoom | Self::InUse | Self::Unconfirmed | Self::Other => true,
-            Self::NotAllowed
-            | Self::Missing
-            | Self::ChangedElsewhere
-            | Self::TooLarge
-            | Self::SecondName
-            | Self::OldFormat => false,
+            Self::NoRoom | Self::InUse | Self::Unconfirmed | Self::Other => Remedy::Time,
+            Self::NotAllowed | Self::Missing | Self::SecondName => Remedy::AHand,
+            Self::ChangedElsewhere | Self::TooLarge | Self::OldFormat => Remedy::NoSave,
         }
     }
 

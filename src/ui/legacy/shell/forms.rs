@@ -252,16 +252,14 @@ impl AppShell {
     /// and why a missing title arrived as a toast rather than as a message
     /// next to the field it is about.
     pub(crate) fn submit_entry_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let draft = self.collect_entry_draft(cx);
-        if draft.title.trim().is_empty() {
-            self.entry_form_error = Some("A title is required.".into());
-            cx.notify();
-            return;
-        }
         if matches!(self.state.read(cx).overlay(), Overlay::EditEntry { .. }) {
             self.submit_entry_edit(window, cx);
             return;
         }
+        if self.title_is_missing(cx) {
+            return;
+        }
+        let draft = self.collect_entry_draft(cx);
         let target_group_id = self.new_entry_target_group_id.clone().or_else(|| {
             self.state
                 .read(cx)
@@ -290,10 +288,25 @@ impl AppShell {
                 window.push_notification("Entry saved.", cx);
             }
             Err(error) => {
-                self.entry_form_error = Some(errors::mutation_message(&error));
+                self.entry_form_error = Some(self.draft_refused(&error, cx));
                 cx.notify();
             }
         }
+    }
+
+    /// Says so next to the form if it is.
+    pub(super) fn title_is_missing(&mut self, cx: &mut Context<Self>) -> bool {
+        let missing = self
+            .new_entry_title_input
+            .read(cx)
+            .value()
+            .trim()
+            .is_empty();
+        if missing {
+            self.entry_form_error = Some("A title is required.".into());
+            cx.notify();
+        }
+        missing
     }
 
     pub fn entry_form_error(&self) -> Option<&str> {

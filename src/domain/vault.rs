@@ -149,7 +149,9 @@ pub struct TagRow {
     pub entry_count: usize,
 }
 
-#[derive(Clone, Default, PartialEq, Eq)]
+/// An extra field of an entry. It can hold a password, so it wipes itself, in
+/// every list and every draft it is part of.
+#[derive(Clone, Default, PartialEq, Eq, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
 pub struct CustomField {
     pub key: String,
     pub value: String,

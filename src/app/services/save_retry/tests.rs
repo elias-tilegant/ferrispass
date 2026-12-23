@@ -11,9 +11,10 @@ use keepass::db::{Database, fields};
 use tempfile::TempDir;
 
 use super::*;
+use crate::app::actions;
 use crate::app::services::lock::fake_session_lock::FakeSessionLock;
 use crate::app::services::lock::{LockReason, lock_all};
-use crate::app::state::stalled_save_vault;
+use crate::app::state::stalled_save_vaults;
 use crate::app::{SaveStatus, VaultStatus, share_state_for_test};
 use crate::keepass::{KeePassRepository, VaultDocument};
 use crate::ui::windows::panel::tests::run_in_own_home;
@@ -246,6 +247,9 @@ fn a_save_that_cannot_work_alone_is_tried_rarely(cx: &mut TestAppContext) {
     assert_eq!(file.saved_username(), "new");
 }
 
+/// Another program changed the file, so the same save never works there. It
+/// is not tried by itself, not over and over and not with a wake-up or a lock.
+/// Somebody who asks gets a try all the same.
 #[gpui::test]
 fn a_file_changed_elsewhere_is_never_written_over(cx: &mut TestAppContext) {
     let app = bench(cx);
@@ -254,13 +258,62 @@ fn a_file_changed_elsewhere_is_never_written_over(cx: &mut TestAppContext) {
     fs::write(&file.path, &theirs).expect("the other program writes");
     app.edit(&file, "mine", cx);
     assert_eq!(app.trouble(cx), Some(SaveTrouble::ChangedElsewhere));
-    for _ in 0..3 {
-        after(LONGEST_PAUSE, cx);
-    }
+    let failed_once = app.unsaved(cx);
+    assert_eq!(waiting(cx), 0, "a timer that can't help");
+    after(LONGEST_PAUSE * 2, cx);
+    cx.update(try_now);
+    cx.run_until_parked();
+    let trouble_is_the_same = |cx: &mut TestAppContext| {
+        let now = app.unsaved(cx);
+        assert_eq!(now.len(), 1, "the changes are still waiting");
+        now[0].is_the_same_failure(&failed_once[0])
+    };
+    assert!(trouble_is_the_same(cx), "tried without anybody asking");
     app.state.update(cx, |state, cx| state.save_on_request(cx));
     cx.run_until_parked();
+    assert!(!trouble_is_the_same(cx), "somebody asked");
     assert_eq!(fs::read(&file.path).expect("the file"), theirs);
-    assert_eq!(app.tries(cx), 1, "the changes are still waiting");
+
+    let asked = app.unsaved(cx);
+    cx.update(|cx| lock_all(LockReason::Key, cx));
+    cx.run_until_parked();
+    assert!(app.unsaved(cx)[0].is_the_same_failure(&asked[0]));
+    app.state.read_with(cx, |state, _| {
+        assert!(!state.saving_again_can_help(), "a button that can't help");
+        assert!(state.can_discard_deferred_saves(), "and no way out");
+    });
+    app.state.update(cx, |state, cx| state.save_on_request(cx));
+    cx.run_until_parked();
+    assert!(!app.unsaved(cx)[0].is_the_same_failure(&asked[0]));
+    assert_eq!(fs::read(&file.path).expect("the file"), theirs);
+}
+
+/// The reason and the buttons behind the lock stay the same while a try runs.
+/// Otherwise the button under the pointer could become another one.
+#[gpui::test]
+fn the_screen_behind_the_lock_stays_the_same_while_a_try_runs(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("work.kdbx", cx);
+    file.break_it();
+    app.edit(&file, "new", cx);
+    cx.update(|cx| lock_all(LockReason::Key, cx));
+    cx.run_until_parked();
+    let screen = |state: &AppState| {
+        (
+            state.save_trouble(),
+            state.saving_again_can_help(),
+            state.deferred_discard_is_offered(),
+            state.failed_save_behind_the_lock(),
+        )
+    };
+    app.state.update(cx, |state, cx| {
+        let before = screen(state);
+        let name = Some("work.kdbx".to_string());
+        assert_eq!(before, (Some(SaveTrouble::Other), true, true, name));
+        state.retry_unpersisted_vault_saves(cx);
+        assert_eq!(state.save_status(), &SaveStatus::Saving, "a try is running");
+        assert_eq!(screen(state), before);
+    });
 }
 
 /// The Mac woke up and the user is back in FerrisPass, so nothing is locked.
@@ -408,12 +461,16 @@ fn a_running_try_leaves_the_ways_out_open(cx: &mut TestAppContext) {
     let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     app.start_edit(&file, "new", cx);
-    assert_eq!(stalled_save_vault(), None, "the first save only has to end");
+    assert_eq!(
+        stalled_save_vaults(),
+        [""; 0],
+        "the first save only has to end"
+    );
     cx.run_until_parked();
 
     file.break_it();
     app.edit(&file, "given up", cx);
-    assert_eq!(stalled_save_vault().as_deref(), Some("work.kdbx"));
+    assert_eq!(stalled_save_vaults(), ["work.kdbx"]);
     cx.update(|cx| lock_all(LockReason::Key, cx));
     cx.run_until_parked();
     file.mend();
@@ -421,7 +478,7 @@ fn a_running_try_leaves_the_ways_out_open(cx: &mut TestAppContext) {
     app.state.update(cx, |state, cx| {
         state.retry_unpersisted_vault_saves(cx);
         assert!(state.unsaved_vaults().is_empty(), "a try is running");
-        assert_eq!(stalled_save_vault().as_deref(), Some("work.kdbx"));
+        assert_eq!(stalled_save_vaults(), ["work.kdbx"]);
         assert!(state.can_discard_deferred_saves());
         state.discard_deferred_saves_and_lock(cx);
         assert!(matches!(state.vault_status(), VaultStatus::Empty));
@@ -459,5 +516,57 @@ fn quitting_asks_again_after_every_new_failure(cx: &mut TestAppContext) {
     file.break_it();
     app.edit(&file, "newer", cx);
     assert!(held_back(cx), "nobody was told about this one");
+    // Trying the same once more changes nothing about what is lost.
+    after(FIRST_PAUSE, cx);
+    assert_eq!(app.tries(cx), 2);
     assert!(!held_back(cx), "told once, asked again");
+}
+
+/// The file is written, and only macOS's word about its folder is missing.
+/// Asking for that again must not write the file again, which would send it
+/// to every other device each time, and must not take the own file for one
+/// that somebody else wrote.
+#[gpui::test]
+fn a_file_that_waits_for_its_confirmation_is_not_written_again(cx: &mut TestAppContext) {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+    let app = bench(cx);
+    let file = app.open("work.kdbx", cx);
+    app.edit(&file, "first", cx);
+    let folder = |mode: u32| {
+        fs::set_permissions(app.folder.path(), fs::Permissions::from_mode(mode))
+            .expect("the folder's permissions");
+    };
+    let inode = || fs::metadata(&file.path).expect("the file").ino();
+    // Files can be made and renamed in it, and it can't be opened.
+    folder(0o300);
+    app.edit(&file, "second", cx);
+    let written = inode();
+    assert_eq!(app.trouble(cx), Some(SaveTrouble::Unconfirmed));
+    for failed in 1..5 {
+        assert_eq!(app.tries(cx), failed);
+        after(FIRST_PAUSE * (1 << (failed - 1)), cx);
+        assert_eq!(app.trouble(cx), Some(SaveTrouble::Unconfirmed));
+        assert_eq!(inode(), written, "written again");
+    }
+    // A change makes it an ordinary save again.
+    app.edit(&file, "third", cx);
+    let changed = inode();
+    assert_ne!(changed, written);
+    assert_eq!(app.trouble(cx), Some(SaveTrouble::Unconfirmed));
+
+    folder(0o700);
+    after(LONGEST_PAUSE, cx);
+    assert_eq!(waiting(cx), 0);
+    assert_eq!(inode(), changed);
+    assert_eq!(file.saved_username(), "third");
+
+    // Somebody else writes the file before macOS has confirmed ours.
+    folder(0o300);
+    app.edit(&file, "fourth", cx);
+    assert_eq!(app.trouble(cx), Some(SaveTrouble::Unconfirmed));
+    fs::write(&file.path, b"another program wrote this").expect("the file");
+    folder(0o700);
+    after(FIRST_PAUSE, cx);
+    assert_eq!(app.trouble(cx), Some(SaveTrouble::ChangedElsewhere));
 }

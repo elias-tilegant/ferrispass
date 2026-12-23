@@ -17,15 +17,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use chrono::NaiveDateTime;
 use keepass::db::{EntryId, GroupId, fields};
-use zeroize::{Zeroize as _, Zeroizing};
+use zeroize::Zeroizing;
 
 use super::{
     EntryDraft, MutationError, VaultDocument, find_entry_id, find_group_id, group_is_within,
     next_change_time,
 };
 use crate::domain::CustomField;
-use crate::keepass::repository::collect_custom_fields;
+use crate::keepass::repository::{STANDARD_FIELDS, collect_custom_fields};
 
 #[cfg(test)]
 mod tests;
@@ -44,6 +45,22 @@ pub enum EntryField {
     Extra(String),
     /// The folder the entry is in.
     Folder,
+}
+
+impl EntryField {
+    /// The key KeePass knows the field by. The folder has none.
+    fn key(&self) -> Option<&str> {
+        Some(match self {
+            Self::Title => fields::TITLE,
+            Self::Username => fields::USERNAME,
+            Self::Password => fields::PASSWORD,
+            Self::Url => fields::URL,
+            Self::Notes => fields::NOTES,
+            Self::OneTimeCode => fields::OTP,
+            Self::Extra(key) => key,
+            Self::Folder => return None,
+        })
+    }
 }
 
 /// The key of an extra field is the person's own text, so only its length is
@@ -79,16 +96,12 @@ impl FieldValue {
     }
 }
 
-/// The value must stay in a zeroizing container, and the held fields must wipe
-/// what a draft does not. Checked at compile time, as for `EntryDraft`: reading
-/// the freed memory to prove it is undefined behavior.
+/// The value must stay in a zeroizing container. Checked at compile time, as
+/// for `EntryDraft`: reading the freed memory to prove it is undefined
+/// behavior.
 const _: fn(&FieldValue) = |value| {
     fn wipes_on_drop(_: &Zeroizing<String>) {}
     wipes_on_drop(&value.text);
-};
-const _: fn(HeldFields) = |held| {
-    fn wipes_on_drop(_: impl zeroize::ZeroizeOnDrop) {}
-    wipes_on_drop(held);
 };
 
 impl std::fmt::Debug for FieldValue {
@@ -116,28 +129,13 @@ pub struct FieldQuestion {
     pub secret: bool,
 }
 
-/// The fields of an entry, taken out of the vault for a while. A draft wipes
-/// its password and its one-time code by itself; this wipes the extra fields
-/// too, which can hold a password as well.
-struct HeldFields(EntryDraft);
-
-impl Drop for HeldFields {
-    fn drop(&mut self) {
-        for field in &mut self.0.custom_fields {
-            field.value.zeroize();
-        }
-    }
-}
-
-impl zeroize::ZeroizeOnDrop for HeldFields {}
-
 /// What an entry held when an editor opened it. The editor keeps this next to
 /// what the person types and hands both to [`VaultDocument::save_edit`].
 pub struct OpenedEntry {
     entry_id: String,
     group_id: String,
     in_trash: bool,
-    fields: HeldFields,
+    fields: EntryDraft,
 }
 
 impl std::fmt::Debug for OpenedEntry {
@@ -145,7 +143,7 @@ impl std::fmt::Debug for OpenedEntry {
         formatter
             .debug_struct("OpenedEntry")
             .field("in_trash", &self.in_trash)
-            .field("fields", &self.fields.0)
+            .field("fields", &self.fields)
             .finish_non_exhaustive()
     }
 }
@@ -160,16 +158,17 @@ impl OpenedEntry {
     }
 
     pub fn fields(&self) -> &EntryDraft {
-        &self.fields.0
+        &self.fields
     }
 
-    /// The person has answered `question`. From here on the other value counts
-    /// as the one the editor opened with: a field kept as it was typed differs
-    /// from it and is written, and a field that took the other value does not
-    /// and stays. If the entry changed once more after the question, the new
-    /// value differs from it too, and the next save asks again.
-    pub fn answered(&mut self, question: &FieldQuestion) {
-        let opened = &mut self.fields.0;
+    /// The person has answered `question`, and `took_other` says how. From
+    /// here on the other value counts as the one the editor opened with: a
+    /// field kept as it was typed differs from it and is written, and a field
+    /// that took the other value does not and stays. If the entry changed once
+    /// more after the question, the new value differs from it too, and the
+    /// next save asks again.
+    pub fn answered(&mut self, question: &FieldQuestion, took_other: bool) {
+        let opened = &mut self.fields;
         let text = || {
             question
                 .theirs
@@ -190,27 +189,21 @@ impl OpenedEntry {
                     .custom_fields
                     .iter()
                     .position(|field| field.key == *key);
-                match (at, &question.theirs) {
-                    // The question was about the text. Whether the field is
-                    // protected is compared by itself, so that a change of
-                    // that elsewhere is not lost here.
-                    (Some(at), Some(theirs)) if !question.removed_here => {
-                        let field = &mut opened.custom_fields[at];
-                        field.value.zeroize();
-                        field.value = theirs.text.to_string();
-                    }
-                    (at, theirs) => {
-                        if let Some(at) = at {
-                            opened.custom_fields.remove(at).value.zeroize();
-                        }
-                        if let Some(theirs) = theirs {
-                            opened.custom_fields.push(CustomField {
-                                key: key.clone(),
-                                value: theirs.text.to_string(),
-                                protected: theirs.protected,
-                            });
-                        }
-                    }
+                let was = at.map(|at| opened.custom_fields.remove(at));
+                if let Some(theirs) = &question.theirs {
+                    // Whether the field is protected is compared by itself. An
+                    // editor that keeps its own text also keeps the protection
+                    // it opened with, so a change of that elsewhere has to go
+                    // on counting as one.
+                    let protected = match was {
+                        Some(was) if !took_other && !question.removed_here => was.protected,
+                        _ => theirs.protected,
+                    };
+                    opened.custom_fields.push(CustomField {
+                        key: key.clone(),
+                        value: theirs.text.to_string(),
+                        protected,
+                    });
                 }
             }
         }
@@ -220,8 +213,9 @@ impl OpenedEntry {
 /// How an entry went away while its editor was open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Deleted {
-    /// It is in the Trash.
-    InTrash,
+    /// It is in the Trash, put there at this time. An answer counts for that
+    /// one: an entry that was restored and deleted again is asked about again.
+    InTrash(Option<NaiveDateTime>),
     /// It is not in the vault any more.
     ForGood,
 }
@@ -247,6 +241,8 @@ pub struct EditDone {
     /// The folder the entry is in because it was moved elsewhere while the
     /// editor was open, and the editor left the folder alone.
     pub found_in: Option<String>,
+    /// The entry was in the Trash and is in `moved_to` now.
+    pub brought_back: bool,
     /// The entry had been deleted for good and is a new one now, with this
     /// id.
     pub new_entry: Option<String>,
@@ -268,11 +264,23 @@ pub struct FieldWrite {
 
 /// What [`merge_edit`] decided. While there are questions, nothing of it is
 /// written.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Default, PartialEq, Eq)]
 pub struct EditMerge {
     pub writes: Vec<FieldWrite>,
     pub tags: Option<Vec<String>>,
     pub questions: Vec<FieldQuestion>,
+}
+
+/// Tags are the person's own text, so only their number is printed.
+impl std::fmt::Debug for EditMerge {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EditMerge")
+            .field("writes", &self.writes)
+            .field("tag_count", &self.tags.as_ref().map(Vec::len))
+            .field("questions", &self.questions)
+            .finish()
+    }
 }
 
 impl EditMerge {
@@ -400,6 +408,39 @@ fn extras(fields: &[CustomField]) -> BTreeMap<&str, Extra<'_>> {
         .collect()
 }
 
+/// The name an extra field is saved under. Blanks around it are dropped,
+/// except where the entry has a field with them: that is the same field.
+fn saved_name(key: &str, entry_has: impl Fn(&str) -> bool) -> &str {
+    if entry_has(key) { key } else { key.trim() }
+}
+
+/// An extra field needs a name of its own. One called "Password" would replace
+/// the password, past every question, and of two with one name only the last
+/// would be left. `held` is what the entry has.
+pub(super) fn check_names(
+    mine: &[CustomField],
+    held: &[&[CustomField]],
+) -> Result<(), MutationError> {
+    let entry_has = |key: &str| {
+        held.iter()
+            .any(|fields| fields.iter().any(|it| it.key == key))
+    };
+    let mut names = BTreeSet::new();
+    for field in mine {
+        let name = saved_name(&field.key, entry_has);
+        if name.trim().is_empty() {
+            continue;
+        }
+        if let Some(built_in) = STANDARD_FIELDS.iter().find(|built_in| **built_in == name) {
+            return Err(MutationError::BuiltInFieldName(built_in));
+        }
+        if !names.insert(name) {
+            return Err(MutationError::FieldNameTwice);
+        }
+    }
+    Ok(())
+}
+
 fn merge_extras(
     opened: &[CustomField],
     mine: &[CustomField],
@@ -408,14 +449,10 @@ fn merge_extras(
 ) {
     let opened = extras(opened);
     let current = extras(current);
-    // A key is saved without the blanks around it, except for one the entry
-    // has with them: that is the same field.
+    let entry_has = |key: &str| opened.contains_key(key) || current.contains_key(key);
     let mine: BTreeMap<&str, Extra<'_>> = extras(mine)
         .into_iter()
-        .map(|(key, extra)| {
-            let known = opened.contains_key(key) || current.contains_key(key);
-            (if known { key } else { key.trim() }, extra)
-        })
+        .map(|(key, extra)| (saved_name(key, entry_has), extra))
         .collect();
 
     let keys: BTreeSet<&str> = opened
@@ -572,21 +609,31 @@ impl VaultDocument {
                 ..EditDone::default()
             }));
         };
-        let parent = self
+        let entry = self
             .database
             .entry(entry_id)
-            .ok_or(MutationError::EntryNotFound)?
-            .parent()
-            .id();
+            .ok_or(MutationError::EntryNotFound)?;
+        let parent = entry.parent().id();
         let deleted = !opened.in_trash && self.is_in_trash(parent);
-        if deleted && bring_back != Some(Deleted::InTrash) {
-            return Ok(EditOutcome::Deleted(Deleted::InTrash));
+        let in_trash = Deleted::InTrash(entry.times.location_changed);
+        if deleted && bring_back != Some(in_trash) {
+            return Ok(EditOutcome::Deleted(in_trash));
         }
 
         let current = self
             .held_fields(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
-        let mut merge = merge_edit(opened.fields(), mine, &current.0);
+        check_names(
+            &mine.custom_fields,
+            &[&opened.fields.custom_fields, &current.custom_fields],
+        )?;
+        let mut merge = merge_edit(opened.fields(), mine, &current);
+        for question in &mut merge.questions {
+            // Another client can protect any field. A question is no place to
+            // show it then, whatever the field is called.
+            let value = question.field.key().and_then(|key| entry.fields.get(key));
+            question.secret |= value.is_some_and(|value| value.is_protected());
+        }
         let moved_elsewhere = parent.to_string() != opened.group_id;
         let target = if deleted {
             Some(picked.unwrap_or_else(|| self.home_for(opened)))
@@ -608,7 +655,8 @@ impl VaultDocument {
         let done = EditDone {
             fields_changed: !merge.is_empty(),
             moved_to: target.map(|target| target.to_string()),
-            found_in: (moved_elsewhere && !deleted && target.is_none()).then(|| parent.to_string()),
+            found_in: (moved_elsewhere && !deleted && picked.is_none()).then(|| parent.to_string()),
+            brought_back: deleted,
             new_entry: None,
         };
         self.write_edit(entry_id, &merge, target)?;
@@ -625,9 +673,10 @@ impl VaultDocument {
     ) -> Result<(), MutationError> {
         let id = find_entry_id(&self.database, entry_id).ok_or(MutationError::EntryNotFound)?;
         let current = self.held_fields(id).ok_or(MutationError::EntryNotFound)?;
-        let mut changed = HeldFields(current.0.clone());
-        change(&mut changed.0);
-        let merge = merge_edit(&current.0, &changed.0, &current.0);
+        let mut changed = current.clone();
+        change(&mut changed);
+        check_names(&changed.custom_fields, &[&current.custom_fields])?;
+        let merge = merge_edit(&current, &changed, &current);
         self.write_edit(id, &merge, None)
     }
 
@@ -695,36 +744,25 @@ impl VaultDocument {
             entry.times.location_changed = Some(changed_at);
         }
         for write in &merge.writes {
-            let (key, value) = match (&write.field, &write.value) {
-                (EntryField::Extra(key), Some(value)) => {
-                    if value.protected {
-                        entry.set_protected(key, value.text.as_str());
-                    } else {
-                        entry.set_unprotected(key, value.text.as_str());
-                    }
-                    continue;
-                }
-                (EntryField::Extra(key), None) => {
-                    entry.as_mut().fields.remove(key);
-                    continue;
-                }
-                (EntryField::Title, value) => (fields::TITLE, value),
-                (EntryField::Username, value) => (fields::USERNAME, value),
-                (EntryField::Password, value) => (fields::PASSWORD, value),
-                (EntryField::Url, value) => (fields::URL, value),
-                (EntryField::Notes, value) => (fields::NOTES, value),
-                (EntryField::OneTimeCode, value) => (fields::OTP, value),
-                // The folder is not a field of the entry; it is `target`.
-                (EntryField::Folder, _) => continue,
+            // The folder is not a field of the entry; it is `target`.
+            let Some(key) = write.field.key() else {
+                continue;
             };
-            let Some(value) = value else { continue };
-            // A field another client marked as protected stays protected.
-            let protected = value.protected
-                || entry
+            let extra = matches!(write.field, EntryField::Extra(_));
+            let Some(value) = &write.value else {
+                if extra {
+                    entry.as_mut().fields.remove(key);
+                }
+                continue;
+            };
+            // Another client can protect any field. The editor doesn't show
+            // that for a built-in one, so it stays.
+            let stays_protected = !extra
+                && entry
                     .fields
                     .get(key)
                     .is_some_and(|current| current.is_protected());
-            if protected {
+            if value.protected || stays_protected {
                 entry.set_protected(key, value.text.as_str());
             } else {
                 entry.set_unprotected(key, value.text.as_str());
@@ -741,10 +779,10 @@ impl VaultDocument {
 
     /// The fields as the entry holds them. The title is the real one, not the
     /// "Untitled" the list shows for an entry without one.
-    fn held_fields(&self, entry_id: EntryId) -> Option<HeldFields> {
+    fn held_fields(&self, entry_id: EntryId) -> Option<EntryDraft> {
         let entry = self.database.entry(entry_id)?;
         let text = |key: &str| entry.get(key).unwrap_or_default().to_string();
-        Some(HeldFields(EntryDraft {
+        Some(EntryDraft {
             title: text(fields::TITLE),
             username: text(fields::USERNAME),
             password: Zeroizing::new(text(fields::PASSWORD)),
@@ -753,7 +791,7 @@ impl VaultDocument {
             tags: entry.tags.clone(),
             otp: Zeroizing::new(text(fields::OTP)),
             custom_fields: collect_custom_fields(&entry),
-        }))
+        })
     }
 
     fn is_in_trash(&self, group: GroupId) -> bool {

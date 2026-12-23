@@ -250,7 +250,7 @@ fn sync_session_of(vault: VaultSessionId) -> SyncSession {
     SyncSession { vault, binding: 0 }
 }
 
-fn fake_binding_for(email: &str, local_path: PathBuf, item_id: &str) -> SyncBinding {
+pub(super) fn fake_binding_for(email: &str, local_path: PathBuf, item_id: &str) -> SyncBinding {
     SyncBinding {
         config: SyncConfig {
             schema_version: 2,
@@ -1343,9 +1343,14 @@ fn a_settled_save_failure_is_published_for_the_quit_handler() {
     fresh_open(&mut state, path.clone(), "pw");
     let session_id = state.active_vault_session_id.expect("session");
 
+    state.mark_vault_session_unpersisted(session_id);
     state.set_save_status_for_session(&path, session_id, SaveStatus::Saving);
     state.publish_stalled_save();
-    assert_eq!(stalled_save_vault(), None, "a running save is not stalled");
+    assert_eq!(
+        stalled_save_vaults(),
+        [""; 0],
+        "a running save is not stalled"
+    );
 
     state.set_save_status_for_session(
         &path,
@@ -1353,14 +1358,14 @@ fn a_settled_save_failure_is_published_for_the_quit_handler() {
         SaveStatus::Failed("volume disappeared".into()),
     );
     state.publish_stalled_save();
-    assert_eq!(stalled_save_vault().as_deref(), Some("stalled.kdbx"));
+    assert_eq!(stalled_save_vaults(), ["stalled.kdbx"]);
 
     // A writer picking the work back up clears it again.
     state
         .saves_in_flight
         .insert(path.clone(), QueuedSave::new(session_id));
     state.publish_stalled_save();
-    assert_eq!(stalled_save_vault(), None);
+    assert_eq!(stalled_save_vaults(), [""; 0]);
 }
 
 #[test]
@@ -1545,7 +1550,7 @@ fn mixed_discard_keeps_all_state_when_one_writer_is_publishing() {
             .save_payload_for_session(&publishing_path, publishing_session)
             .is_some()
     );
-    assert!(has_unpersisted_vault_saves());
+    assert_ne!(save_signals().unpersisted.load(Ordering::Acquire), 0);
 
     assert!(writing_abort.try_abort(), "the writing sibling was aborted");
     assert!(!writing_abort.publication_started());
@@ -1598,66 +1603,46 @@ fn deferred_lock_quarantines_all_dirty_sessions_and_drops_clean_ones() {
     assert!(!state.deferred_lock_sessions.contains_key(&clean_session));
 }
 
-#[test]
-fn failed_merge_never_overwrites_newer_quarantined_mutations() {
-    let mut state = AppState::default();
-    let path = PathBuf::from("/tmp/merged-retry.kdbx");
-    fresh_open(&mut state, path.clone(), "pw");
-    let session_id = state.active_vault_session_id.expect("session id");
-    state.mark_vault_session_unpersisted(session_id);
-    state.lock_requested_after_save = true;
-    state.quarantine_sessions_for_deferred_lock();
-    let base_generation = state
-        .document_generation_for_session(&path, session_id)
-        .expect("quarantined generation");
+/// The person may have settled a conflict in it, so it stays with the vault,
+/// wherever that is by now. A change made since then is newer.
+#[gpui::test]
+fn an_unsaved_merge_stays_unless_the_vault_was_changed(cx: &mut gpui::TestAppContext) {
+    for place in ["in front", "behind another one", "behind the lock"] {
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            let path = PathBuf::from("/tmp/merged-retry.kdbx");
+            fresh_open(state, path.clone(), "pw");
+            let session_id = state.active_vault_session_id.expect("session id");
+            state.mark_vault_session_unpersisted(session_id);
+            match place {
+                "in front" => {}
+                "behind another one" => state.park_active(),
+                _ => {
+                    state.lock_requested_after_save = true;
+                    state.quarantine_sessions_for_deferred_lock();
+                }
+            }
+            let base = state.document_generation_for_session(&path, session_id);
+            let base = base.expect("the vault");
+            let session = sync_session_of(session_id);
+            let mut merged = Database::new();
+            merged.root_mut().add_entry();
 
-    assert!(!state.install_failed_merge_for_deferred_retry(
-        &path,
-        sync_session_of(session_id),
-        base_generation,
-        Some(session_id),
-        Database::new(),
-    ));
-    assert_eq!(
-        state.document_generation_for_session(&path, session_id),
-        Some(base_generation)
-    );
+            assert!(!state.install_unsaved_merge(&path, session, base + 1, merged.clone(), cx));
+            assert_eq!(
+                state.document_generation_for_session(&path, session_id),
+                Some(base),
+                "{place}: the older merge went over a newer change"
+            );
+            let other = sync_session_of(VaultSessionId(u64::MAX));
+            assert!(!state.install_unsaved_merge(&path, other, base, merged.clone(), cx));
 
-    state
-        .deferred_lock_sessions
-        .get_mut(&session_id)
-        .expect("quarantined session")
-        .document
-        .replace_database(Database::new());
-    let newer_generation = state
-        .document_generation_for_session(&path, session_id)
-        .expect("newer quarantined generation");
-    assert!(newer_generation > base_generation);
-    assert!(!state.install_failed_merge_for_deferred_retry(
-        &path,
-        sync_session_of(session_id),
-        base_generation,
-        None,
-        Database::new(),
-    ));
-    assert_eq!(
-        state.document_generation_for_session(&path, session_id),
-        Some(newer_generation)
-    );
-
-    assert!(state.install_failed_merge_for_deferred_retry(
-        &path,
-        sync_session_of(session_id),
-        newer_generation,
-        None,
-        Database::new(),
-    ));
-    assert!(
-        state
-            .document_generation_for_session(&path, session_id)
-            .is_some_and(|updated| updated > newer_generation)
-    );
-    assert!(state.save_payload_for_session(&path, session_id).is_some());
+            assert!(state.install_unsaved_merge(&path, session, base, merged, cx));
+            let document = state.document_for_session(&path, session_id);
+            let entries = document.expect("the vault").snapshot().entry_count;
+            assert_eq!(entries, 1, "{place}: the merge is gone");
+        });
+    }
 }
 
 #[test]

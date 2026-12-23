@@ -832,7 +832,7 @@ impl AppState {
     /// state - the resulting 412 re-runs the whole download → diff →
     /// merge cycle against that state, so neither side's changes are lost.
     #[allow(clippy::too_many_arguments)]
-    fn commit_merged_for(
+    pub(super) fn commit_merged_for(
         &mut self,
         target: &Path,
         session: SyncSession,
@@ -878,10 +878,12 @@ impl AppState {
         // Hold the per-path save slot for the whole of phase 1 so ordinary
         // saves queue behind the merge write instead of racing it on disk.
         self.mark_vault_session_unpersisted(session.vault);
-        self.apply_save_status_for_session(target, session.vault, SaveStatus::Saving, cx);
         let queued_save = QueuedSave::new(session.vault);
         let abort = queued_save.abort.clone();
         self.saves_in_flight.insert(local_path.clone(), queued_save);
+        self.apply_save_status_for_session(target, session.vault, SaveStatus::Saving, cx);
+        // The merge is something new, also after a warning before quitting.
+        forget_the_warning_before_quitting();
 
         let if_match = remote_etag;
 
@@ -925,19 +927,16 @@ impl AppState {
                             let error = "merge save failed before publication";
                             (SaveTrouble::Other, error.to_string())
                         });
-                        // Access may have been revoked while the merge save was
-                        // running. Preserve the user's resolved merge inside the
-                        // save-only quarantine so a retry cannot write the older
-                        // pre-merge document back to disk.
-                        let _ = state.install_failed_merge_for_deferred_retry(
+                        let installed = state.install_unsaved_merge(
                             &callback_path,
                             session,
                             base_generation,
-                            queued.pending_session,
                             merged_for_document,
+                            cx,
                         );
-                        // The next try writes the vault without the merge if
-                        // it is still open, and its sync merges again.
+                        if installed && let Some(entries) = history_slot.take() {
+                            state.append_sync_history_for(&callback_path, entries);
+                        }
                         state.save_failed(
                             &callback_path,
                             session.vault,
@@ -1007,10 +1006,17 @@ impl AppState {
                     if let Some(error) = receipt.durability_error() {
                         let message =
                             format!("Merge was written, but directory sync failed: {error}");
-                        state.save_failed(
+                        // As it is with the merge in it, which is what the
+                        // file has.
+                        let generation = installed
+                            .then(|| {
+                                state.document_generation_for_session(&callback_path, session.vault)
+                            })
+                            .flatten();
+                        state.save_unconfirmed(
                             &callback_path,
                             session.vault,
-                            SaveTrouble::Unconfirmed,
+                            generation,
                             true,
                             message.clone(),
                             cx,
@@ -1022,6 +1028,9 @@ impl AppState {
                             cx,
                         );
                     } else if installed {
+                        if state.save_worked(session.vault) {
+                            cx.notify();
+                        }
                         state.apply_save_status_for_session(
                             &callback_path,
                             session.vault,

@@ -1,9 +1,9 @@
 use gpui::{AnyWindowHandle, App, KeyBinding, Menu, MenuItem, SharedString, Window, actions};
 use gpui_component::WindowExt as _;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::services::lock::{self, LockReason};
 use super::services::settings::SettingsStore;
+use super::state::QuitWaits;
 use crate::tr;
 
 pub const APP_CONTEXT: &str = "FerrisPass";
@@ -219,34 +219,19 @@ pub struct DeleteGroup {
 const SAVE_IN_PROGRESS_MESSAGE: &str =
     "FerrisPass is still saving vault changes. Wait for the save to finish.";
 
-/// Set by the first refused quit against a failed save. FerrisPass tries such
-/// a save again, but it may never work, so vetoing forever left the user with
-/// no way to quit short of killing the process. The second attempt goes
+/// Changes that are not in their file hold quitting back. FerrisPass tries a
+/// failed save again, but it may never work, so refusing forever left the user
+/// with no way to quit short of killing the process. The second attempt goes
 /// through and loses those changes, which is the user's call to make once they
 /// have been told.
-static QUIT_ARMED_OVER_STALLED_SAVE: AtomicBool = AtomicBool::new(false);
-
-/// Everything is saved again. The next failure has to be told anew.
-pub(crate) fn forget_the_quit_over_a_failed_save() {
-    QUIT_ARMED_OVER_STALLED_SAVE.store(false, Ordering::Release);
-}
-
 fn block_lifecycle_action_while_saving(window: Option<&mut Window>, cx: &mut App) -> bool {
-    if !super::state::has_unpersisted_vault_saves() {
-        QUIT_ARMED_OVER_STALLED_SAVE.store(false, Ordering::Release);
-        return false;
-    }
-
-    let message = match super::state::stalled_save_vault() {
-        Some(vault) => {
-            if QUIT_ARMED_OVER_STALLED_SAVE.swap(true, Ordering::AcqRel) {
-                // Told once, asked again: let them out.
-                QUIT_ARMED_OVER_STALLED_SAVE.store(false, Ordering::Release);
-                return false;
-            }
-            tr!("save.quit_loses", vault = vault).to_string()
-        }
-        None => SAVE_IN_PROGRESS_MESSAGE.to_string(),
+    let message = match super::state::quit_waits_for() {
+        None => return false,
+        Some(QuitWaits::ForASave) => SAVE_IN_PROGRESS_MESSAGE.to_string(),
+        Some(QuitWaits::WithAWarning(vaults)) => match vaults.as_slice() {
+            [vault] => tr!("save.quit_loses", vault = vault).to_string(),
+            vaults => tr!("save.quit_loses_several", vaults = vaults.join(", ")).to_string(),
+        },
     };
 
     notify_main_window(window, message, cx);

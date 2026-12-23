@@ -81,7 +81,7 @@ fn sentence(text: SharedString) -> gpui::Div {
 
 fn deleted_question(deleted: Deleted, cx: &mut Context<AppShell>) -> AnyElement {
     let (text, button) = match deleted {
-        Deleted::InTrash => (
+        Deleted::InTrash(_) => (
             tr!("editor.deleted.in_trash"),
             tr!("editor.deleted.put_back"),
         ),
@@ -205,7 +205,10 @@ fn other_value(
     }
     let covered = is_covered(asked);
     let value: SharedString = if asked.question.field == EntryField::Folder {
-        shell.folder_name(&theirs.text, cx).into()
+        shell
+            .folder_name(&theirs.text, cx)
+            .unwrap_or_default()
+            .into()
     } else {
         value_on_screen(asked)
     };

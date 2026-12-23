@@ -49,9 +49,13 @@ impl AppState {
             return;
         }
         self.save_status = self
-            .failed_session_behind_the_lock()
-            .and_then(|session| self.deferred_lock_sessions.get(&session))
-            .map_or(SaveStatus::Saving, |session| session.save_status.clone());
+            .deferred_lock_sessions
+            .iter()
+            .filter(|(_, session)| matches!(session.save_status, SaveStatus::Failed(_)))
+            .min_by_key(|(id, _)| id.0)
+            .map_or(SaveStatus::Saving, |(_, session)| {
+                session.save_status.clone()
+            });
     }
 
     /// Revoke all user access immediately while retaining only documents that
@@ -170,6 +174,7 @@ impl AppState {
         self.parked_order.clear();
         self.deferred_lock_sessions.clear();
         self.failed_saves.clear();
+        self.owed_pushes.clear();
         self.lock_requested_after_save = false;
         // Touch ID UI bits are session-scoped; drop them so the next
         // unlock screen starts clean rather than re-showing a stale
@@ -192,7 +197,10 @@ impl AppState {
         if !matches!(self.vault, VaultStatus::LockedPendingSave) {
             return None;
         }
-        self.failed_save_paths().next().map(file_name)
+        // The one whose reason the lock screen gives.
+        self.failed_session_behind_the_lock()
+            .and_then(|session| self.path_for_vault_session(session))
+            .map(|path| file_name(&path))
     }
 
     /// `true` when every open vault comes from an unlock that was started
@@ -221,10 +229,11 @@ impl AppState {
     /// a worker has claimed publication because those bytes can no longer be
     /// truthfully described as discarded.
     pub fn can_discard_deferred_saves(&self) -> bool {
-        self.deferred_discard_gate_open() && !self.deferred_save_is_publishing()
+        self.deferred_discard_is_offered() && !self.deferred_save_is_publishing()
     }
 
-    fn deferred_discard_gate_open(&self) -> bool {
+    /// The same, also while a save publishes and nobody can press it.
+    pub fn deferred_discard_is_offered(&self) -> bool {
         if !matches!(self.vault, VaultStatus::LockedPendingSave) {
             return false;
         }
@@ -280,7 +289,7 @@ impl AppState {
         // Use the time/status gate directly rather than `can_discard`: the UI
         // may have rendered the action while all writers were still abortable
         // and then lose the CAS race to a publisher before this callback.
-        if !self.deferred_discard_gate_open() {
+        if !self.deferred_discard_is_offered() {
             return false;
         }
         // Arbitrate every writer before mutating AppState. This can partially

@@ -18,7 +18,7 @@ use crate::app::{
     },
 };
 use crate::domain::{FaviconImage, VaultEntry, VaultGroup, VaultSnapshot};
-use crate::keepass::{OtpDisplay, SaveTrouble};
+use crate::keepass::{OtpDisplay, Remedy, SaveTrouble};
 use crate::tr;
 use crate::ui::app_shell::AppShell;
 use crate::ui::ds::components::CustomIcon;
@@ -863,24 +863,21 @@ fn workspace(
         .into_any_element();
 
     let content: AnyElement = if is_lock_pending {
-        let (trouble, can_discard, discard_armed, is_publishing) = {
+        let (trouble, ways_out) = {
             let state = shell.state().read(cx);
-            (
-                state.save_trouble(),
-                state.can_discard_deferred_saves(),
-                state.discard_deferred_armed(),
-                state.deferred_save_is_publishing(),
-            )
+            let trouble = state.save_trouble();
+            let ways_out = LockedWaysOut {
+                save_again: (trouble.is_some() && state.saving_again_can_help())
+                    .then(|| matches!(state.save_status(), SaveStatus::Failed(_))),
+                discard: state
+                    .deferred_discard_is_offered()
+                    .then(|| state.can_discard_deferred_saves()),
+                discard_armed: state.discard_deferred_armed(),
+                is_publishing: state.deferred_save_is_publishing(),
+            };
+            (trouble, ways_out)
         };
-        locked_pending_panel(
-            summary,
-            trouble,
-            can_discard,
-            discard_armed,
-            is_publishing,
-            cx,
-        )
-        .into_any_element()
+        locked_pending_panel(summary, trouble, ways_out, cx).into_any_element()
     } else if let Some(browser) = browser {
         vault_split(browser, shell, cx).into_any_element()
     } else if is_busy {
@@ -1009,6 +1006,7 @@ fn toolbar_button(
 
     h_flex()
         .id(id)
+        .debug_selector(move || id.to_string())
         .h(px(26.))
         .px(px(10.))
         .gap_1p5()
@@ -2717,24 +2715,41 @@ fn empty_panel(summary: &VaultSummary, cx: &mut Context<AppShell>) -> impl gpui:
         ))
 }
 
+/// What the screen of a lock that waits for a save offers.
+struct LockedWaysOut {
+    /// "Save again", unless that can't help, and whether it can be pressed. It
+    /// can't while a try is running.
+    save_again: Option<bool>,
+    /// The same for giving the changes up.
+    discard: Option<bool>,
+    discard_armed: bool,
+    is_publishing: bool,
+}
+
+/// FerrisPass tries again by itself while somebody looks at this, so nothing a
+/// try changes may move a button: the text stands above the middle and the
+/// buttons below it, and a button that can't be pressed for the moment stays
+/// where it is.
 fn locked_pending_panel(
     summary: &VaultSummary,
     trouble: Option<SaveTrouble>,
-    can_discard: bool,
-    discard_armed: bool,
-    is_publishing: bool,
+    ways_out: LockedWaysOut,
     cx: &mut Context<AppShell>,
 ) -> impl gpui::IntoElement {
     let explanation = match trouble {
         Some(trouble) => vm::save::not_saved(trouble, true).in_full(),
         None => summary.subtitle.clone().into(),
     };
-    v_flex()
-        .flex_1()
-        .items_center()
-        .justify_center()
-        .gap_3()
-        .p_6()
+    let half = || {
+        v_flex()
+            .flex_1()
+            .flex_basis(px(0.))
+            .w_full()
+            .items_center()
+            .gap_3()
+    };
+    let text = half()
+        .justify_end()
         .child(
             div()
                 .text_xl()
@@ -2749,25 +2764,15 @@ fn locked_pending_panel(
                 .text_center()
                 .text_color(palette::text_muted())
                 .child(explanation),
-        )
-        .when(is_publishing, |this| {
-            this.child(
-                div()
-                    .max_w(px(560.))
-                    .text_sm()
-                    .text_color(palette::red())
-                    .child(
-                        "The save has started publishing and cannot be interrupted safely. If storage remains unresponsive, macOS Force Quit is the only escape; the file may already contain these changes.",
-                    ),
-            )
-        })
-        .when(trouble.is_some(), |this| {
+        );
+    let buttons = half()
+        .when_some(ways_out.save_again, |this, enabled| {
             this.child(toolbar_button(
                 "locked-retry-save",
                 tr!("save.again"),
                 Some(AppIcon::Sync),
                 true,
-                true,
+                enabled,
                 cx.listener(|_: &mut AppShell, _: &ClickEvent, window, cx| {
                     window.dispatch_action(Box::new(SaveVault), cx);
                 }),
@@ -2775,49 +2780,18 @@ fn locked_pending_panel(
         })
         // Escape hatch: when every remaining save has failed for good
         // (volume unmounted, disk full), retry alone would wedge the app -
-        // unlock is refused and quit is vetoed while saves are pending.
-        .when(can_discard, |this| {
-            if discard_armed {
-                this.child(
-                    v_flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(palette::red())
-                                .child("The unsaved changes will be lost permanently."),
-                        )
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .child(footer_button(
-                                    "locked-discard-confirm",
-                                    "Discard and lock",
-                                    FooterStyle::Danger,
-                                    cx.listener(|shell: &mut AppShell, _: &ClickEvent, _, cx| {
-                                        shell.state().update(cx, |state, cx| {
-                                            state.discard_deferred_saves_and_lock(cx);
-                                        });
-                                    }),
-                                ))
-                                .child(footer_button(
-                                    "locked-discard-cancel",
-                                    "Cancel",
-                                    FooterStyle::Default,
-                                    cx.listener(|shell: &mut AppShell, _: &ClickEvent, _, cx| {
-                                        shell.state().update(cx, |state, cx| {
-                                            state.arm_discard_deferred(false, cx);
-                                        });
-                                    }),
-                                )),
-                        ),
-                )
+        // unlock is refused and quit is vetoed while saves are pending. Where
+        // no save can ever work it is the way out, and the main button.
+        .when_some(ways_out.discard, |this, enabled| {
+            if ways_out.discard_armed {
+                this.child(confirm_discard(cx))
             } else {
-                this.child(footer_button(
+                this.child(toolbar_button(
                     "locked-discard-arm",
                     "Discard changes and lock…",
-                    FooterStyle::Default,
+                    None,
+                    ways_out.save_again.is_none(),
+                    enabled,
                     cx.listener(|shell: &mut AppShell, _: &ClickEvent, _, cx| {
                         shell.state().update(cx, |state, cx| {
                             state.arm_discard_deferred(true, cx);
@@ -2826,6 +2800,55 @@ fn locked_pending_panel(
                 ))
             }
         })
+        .when(ways_out.is_publishing, |this| {
+            this.child(
+                div()
+                    .max_w(px(560.))
+                    .text_sm()
+                    .text_center()
+                    .text_color(palette::red())
+                    .child(
+                        "The save has started publishing and cannot be interrupted safely. If storage remains unresponsive, macOS Force Quit is the only escape; the file may already contain these changes.",
+                    ),
+            )
+        });
+    v_flex().flex_1().gap_3().p_6().child(text).child(buttons)
+}
+
+fn confirm_discard(cx: &mut Context<AppShell>) -> impl gpui::IntoElement {
+    v_flex()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .text_sm()
+                .text_color(palette::red())
+                .child("The unsaved changes will be lost permanently."),
+        )
+        .child(
+            h_flex()
+                .gap_2()
+                .child(footer_button(
+                    "locked-discard-confirm",
+                    "Discard and lock",
+                    FooterStyle::Danger,
+                    cx.listener(|shell: &mut AppShell, _: &ClickEvent, _, cx| {
+                        shell.state().update(cx, |state, cx| {
+                            state.discard_deferred_saves_and_lock(cx);
+                        });
+                    }),
+                ))
+                .child(footer_button(
+                    "locked-discard-cancel",
+                    "Cancel",
+                    FooterStyle::Default,
+                    cx.listener(|shell: &mut AppShell, _: &ClickEvent, _, cx| {
+                        shell.state().update(cx, |state, cx| {
+                            state.arm_discard_deferred(false, cx);
+                        });
+                    }),
+                )),
+        )
 }
 
 fn opening_panel(summary: &VaultSummary) -> impl gpui::IntoElement {
@@ -2911,7 +2934,8 @@ fn status_bar(
 ///   this state is usually visible only for the ~500 ms Argon2 KDF window.
 /// * **Failed** → red dot + what went wrong + what happens next, cut off where
 ///   the window ends and in full on hover, and a "Save again" chip, which
-///   re-fires the same `SaveVault` action that `cmd-s` triggers.
+///   re-fires the same `SaveVault` action that `cmd-s` triggers. Where the
+///   same save can never work there is no chip.
 fn save_status_pill(
     status: &SaveStatus,
     trouble: Option<SaveTrouble>,
@@ -2959,26 +2983,33 @@ fn save_status_pill(
                         )
                         .child(div().min_w_0().truncate().child(text.next)),
                 )
-                .child(
-                    div()
-                        .id("status-save-retry")
-                        .flex_shrink_0()
-                        .h(px(18.))
-                        .px(px(8.))
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(palette::border_strong())
-                        .bg(palette::panel())
-                        .text_color(palette::text())
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .hover_press(palette::border())
-                        .child(tr!("save.again"))
-                        .on_click(cx.listener(|_: &mut AppShell, _: &ClickEvent, window, cx| {
-                            window.dispatch_action(Box::new(crate::app::actions::SaveVault), cx);
-                        })),
-                )
+                .when(trouble.remedy() != Remedy::NoSave, |this| {
+                    this.child(
+                        div()
+                            .id("status-save-retry")
+                            .flex_shrink_0()
+                            .h(px(18.))
+                            .px(px(8.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(palette::border_strong())
+                            .bg(palette::panel())
+                            .text_color(palette::text())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .hover_press(palette::border())
+                            .child(tr!("save.again"))
+                            .on_click(cx.listener(
+                                |_: &mut AppShell, _: &ClickEvent, window, cx| {
+                                    window.dispatch_action(
+                                        Box::new(crate::app::actions::SaveVault),
+                                        cx,
+                                    );
+                                },
+                            )),
+                    )
+                })
                 .into_any_element()
         }
     }

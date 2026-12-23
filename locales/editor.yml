@@ -88,11 +88,19 @@ editor:
       en: Saved. The entry was moved elsewhere and is in '%{folder}' now.
       de: Gesichert. Der Eintrag wurde woanders verschoben und liegt jetzt in '%{folder}'.
     back:
-      en: Saved. The entry is back in '%{folder}'.
-      de: Gesichert. Der Eintrag liegt wieder in '%{folder}'.
+      en: Saved. The entry is out of the Trash and in '%{folder}'.
+      de: Gesichert. Der Eintrag ist nicht mehr im Papierkorb und liegt in '%{folder}'.
     as_new:
       en: Saved as a new entry in '%{folder}'.
       de: Als neuer Eintrag in '%{folder}' gesichert.
+  # The name of an extra field, at the foot of the form.
+  field_name:
+    built_in:
+      en: Every entry already has a field called '%{field}'. Give the extra one another name.
+      de: Ein Feld namens '%{field}' hat jeder Eintrag schon. Gib dem eigenen einen anderen Namen.
+    twice:
+      en: Two extra fields are called '%{field}'. Give one of them another name.
+      de: Zwei eigene Felder heißen '%{field}'. Gib einem davon einen anderen Namen.
   # In the dialog that renames a folder.
   folder_renamed:
     en: This folder is called '%{folder}' by now. Save again to use your name.

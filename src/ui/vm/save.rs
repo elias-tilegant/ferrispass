@@ -4,13 +4,14 @@
 //!   or of a library is in it.
 //! - "FerrisPass keeps trying" stands only where trying can help. Elsewhere
 //!   stands what to do: a folder nobody may write to doesn't open by waiting.
+//! - "Save again" is offered only where the same save can ever work.
 //! - Behind the lock nobody can look at an entry or delete one, so nothing
 //!   there tells the person to.
 //! - That the changes are only in FerrisPass is said wherever they are.
 
 use gpui::SharedString;
 
-use crate::keepass::SaveTrouble;
+use crate::keepass::{Remedy, SaveTrouble};
 use crate::tr;
 
 /// The sentences about a failed save, for a window to place.
@@ -59,11 +60,8 @@ pub fn not_saved(trouble: SaveTrouble, locked: bool) -> NotSaved {
         SaveTrouble::SecondName => (tr!("save.why.second_name"), tr!("save.next.second_name")),
         SaveTrouble::OldFormat => (tr!("save.why.old_format"), tr!("save.next.old_format")),
     };
-    let needs_the_vault = matches!(
-        trouble,
-        SaveTrouble::ChangedElsewhere | SaveTrouble::TooLarge | SaveTrouble::OldFormat
-    );
-    let next = if locked && needs_the_vault {
+    // What helps there is something to do in the unlocked vault.
+    let next = if locked && trouble.remedy() == Remedy::NoSave {
         tr!("save.next.only_discard")
     } else {
         next
@@ -99,7 +97,11 @@ mod tests {
             let promise = [tr!("save.next.keeps_trying"), tr!("save.next.no_room")]
                 .iter()
                 .any(|promise| shown.contains(&**promise));
-            assert_eq!(promise, trouble.can_pass(), "{trouble:?}: {shown}");
+            let passes = trouble.remedy() == Remedy::Time;
+            assert_eq!(promise, passes, "{trouble:?}: {shown}");
+            // Nobody is sent to a button that is not there, or that can't help.
+            let again = shown.contains("save again");
+            assert_eq!(again, trouble.remedy() == Remedy::AHand, "{shown}");
         }
     }
 

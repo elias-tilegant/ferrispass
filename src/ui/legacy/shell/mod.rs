@@ -234,7 +234,7 @@ pub struct AppShell {
     /// The entry the editor was opened on, and the questions about it.
     entry_edit: entry_edit::EntryEdit,
     /// The name a folder had when its rename dialog opened.
-    renaming_from: String,
+    renaming: Option<entry_edit::Renaming>,
     /// Monotonic source for `CustomFieldDraftInputs.id`. Wraps to 0
     /// on overflow, but at one increment per editor row that's never
     /// going to happen in practice.
@@ -423,6 +423,13 @@ impl AppShell {
                     shell.clear_entry_form(window, cx);
                 } else if editor_closed {
                     shell.clear_entry_form(window, cx);
+                }
+                let naming_a_folder = matches!(
+                    state.read(cx).overlay(),
+                    Overlay::AddGroup { .. } | Overlay::RenameGroup { .. }
+                );
+                if !naming_a_folder {
+                    shell.forget_folder_dialog(window, cx);
                 }
                 if shell.revealed_entry_id.is_some() && shell.revealed_entry_id != current_id {
                     shell.revealed_entry_id = None;
@@ -613,7 +620,7 @@ impl AppShell {
             new_entry_picker_open: false,
             new_entry_custom_fields: Vec::new(),
             entry_edit: Default::default(),
-            renaming_from: String::new(),
+            renaming: None,
             next_custom_field_id: 0,
             auto_type_sequence_error: None,
             automatic_biometric_attempted_for: None,

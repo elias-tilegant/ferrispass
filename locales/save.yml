@@ -43,6 +43,8 @@ save:
     en: Your changes are still in FerrisPass, but not in the file.
     de: Deine Änderungen sind noch in FerrisPass, aber nicht in der Datei.
   # What happens next, or what to do where trying again cannot help alone.
+  # With changed_elsewhere, too_large and old_format the same save never works,
+  # and there is no "Save again" next to them.
   next:
     keeps_trying:
       en: FerrisPass keeps trying while it is running.
@@ -66,8 +68,8 @@ save:
       en: Delete the other name in Finder, then save again.
       de: Lösche den anderen Namen im Finder, dann sichere erneut.
     old_format:
-      en: KeePassXC can convert the file. Unlock it again after that and repeat your change.
-      de: KeePassXC kann die Datei umwandeln. Entsperr sie danach neu und wiederhole deine Änderung.
+      en: "Your change can't get into this file: note it, lock the vault and discard it there. KeePassXC can convert the file, and after that you can repeat the change."
+      de: "In diese Datei kommt deine Änderung nicht: Notier sie dir, sperr den Tresor und verwirf sie dort. KeePassXC kann die Datei umwandeln, danach kannst du die Änderung wiederholen."
     # Behind the lock, where the three above cannot be followed.
     only_discard:
       en: "While the vault is locked there is only one way: discard the changes, then unlock it again."
@@ -80,3 +82,7 @@ save:
   quit_loses:
     en: The last changes to %{vault} are not in its file yet. If you quit again now, they are lost.
     de: Die letzten Änderungen an %{vault} stehen noch nicht in der Datei. Beendest du noch einmal, gehen sie verloren.
+  # The same for more than one, with their file names one after the other.
+  quit_loses_several:
+    en: "These vaults have changes that are not in their files yet: %{vaults}. If you quit again now, the changes are lost."
+    de: "Diese Tresore haben Änderungen, die noch nicht in ihren Dateien stehen: %{vaults}. Beendest du noch einmal, gehen die Änderungen verloren."

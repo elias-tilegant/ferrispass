@@ -9,6 +9,7 @@
 //! it are the lock screen's, in `ui::vm::lock`.
 
 use crate::keepass::MutationError;
+use crate::tr;
 
 /// What went wrong with a vault mutation, phrased for a toast.
 pub fn mutation_message(error: &MutationError) -> String {
@@ -26,6 +27,12 @@ pub fn mutation_message(error: &MutationError) -> String {
         MutationError::WouldCreateCycle => "A group cannot be moved inside itself.".into(),
         MutationError::EntryInRecycleBin => "That entry is in the Trash. Restore it first.".into(),
         MutationError::GroupInRecycleBin => "That group is in the Trash. Pick another one.".into(),
+        MutationError::BuiltInFieldName(field) => {
+            tr!("editor.field_name.built_in", field = field).to_string()
+        }
+        MutationError::FieldNameTwice => {
+            "Two extra fields have the same name. Give one of them another one.".into()
+        }
     }
 }
 
@@ -49,6 +56,8 @@ mod tests {
             MutationError::WouldCreateCycle,
             MutationError::EntryInRecycleBin,
             MutationError::GroupInRecycleBin,
+            MutationError::BuiltInFieldName("Password"),
+            MutationError::FieldNameTwice,
         ] {
             let message = mutation_message(&error);
             assert!(message.ends_with('.'), "{error:?} is not a sentence");

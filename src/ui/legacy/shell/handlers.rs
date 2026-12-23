@@ -631,10 +631,7 @@ impl AppShell {
         if self.entry_draft_blocks_close(cx) {
             return;
         }
-        let current_name = self.folder_name(&action.group_id, cx);
-        self.new_group_name_input
-            .update(cx, |s, cx| s.set_value(&current_name, window, cx));
-        self.renaming_from = current_name;
+        self.begin_folder_rename(&action.group_id, window, cx);
         let group_id = action.group_id.clone();
         self.state.clone().update(cx, |state, cx| {
             state.open_overlay(Overlay::RenameGroup { group_id }, cx)

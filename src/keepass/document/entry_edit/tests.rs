@@ -369,7 +369,7 @@ fn opened_with(fields: &EntryDraft) -> OpenedEntry {
         entry_id: String::new(),
         group_id: String::new(),
         in_trash: false,
-        fields: HeldFields(fields.clone()),
+        fields: fields.clone(),
     }
 }
 
@@ -449,7 +449,7 @@ proptest::proptest! {
         let mut held = opened_with(&opened);
         let mut mine = mine;
         for question in &merge.questions {
-            held.answered(question);
+            held.answered(question, !keep_mine);
             if keep_mine {
                 continue;
             }
@@ -459,11 +459,11 @@ proptest::proptest! {
                     mine.custom_fields.retain(|field| field.key != *key);
                 }
                 (EntryField::Extra(key), Some(theirs)) => {
-                    let known = row(&opened, key).is_some() && !question.removed_here;
+                    let was = row(&opened, key).map(|row| row.1);
                     match mine.custom_fields.iter_mut().find(|field| field.key == *key) {
                         Some(field) => {
                             field.value = theirs.text.to_string();
-                            if !known {
+                            if was.is_none_or(|was| was == field.protected) {
                                 field.protected = theirs.protected;
                             }
                         }
@@ -503,6 +503,17 @@ proptest::proptest! {
             let changed_again = of(&later) != of(&current);
             if changed_again && !again.questions.iter().any(|q| q.field == *field) {
                 proptest::prop_assert_eq!(of(&result), of(&later));
+            }
+            // Whoever took the other field over as it was has no say in its
+            // protection either.
+            if let EntryField::Extra(key) = field
+                && let (Some(now), Some(there), Some(was)) =
+                    (row(&mine, key), row(&current, key), row(&later, key))
+                && !keep_mine
+                && now == there
+                && !again.questions.iter().any(|q| q.field == *field)
+            {
+                proptest::prop_assert_eq!(row(&result, key), Some(was));
             }
         }
     }
@@ -627,7 +638,7 @@ fn a_question_writes_nothing_and_its_answer_writes_that_field() {
             "not even the user name is written before the answer"
         );
 
-        opened.answered(&questions[0]);
+        opened.answered(&questions[0], !keep_mine);
         if !keep_mine {
             mine.password = questions[0].theirs.clone().expect("the other value").text;
         }
@@ -655,7 +666,7 @@ fn a_change_between_the_answer_and_the_write_is_asked_about_again() {
     };
 
     bench.elsewhere(|entry| entry.password = Zeroizing::new("third".into()));
-    opened.answered(&questions[0]);
+    opened.answered(&questions[0], false);
     let Ok(EditOutcome::Ask(questions)) = bench.doc.save_edit(&opened, &mine, None, None) else {
         panic!("the answer was about another password");
     };
@@ -755,13 +766,126 @@ fn an_entry_moved_elsewhere_stays_there_unless_it_was_moved_here_too() {
         "nothing moves before the answer"
     );
 
-    opened.answered(&questions[0]);
+    opened.answered(&questions[0], false);
     let outcome = bench.doc.save_edit(&opened, &mine, Some(&third), None);
     assert_eq!(
         done(outcome.expect("saved")).moved_to.as_ref(),
         Some(&third)
     );
     assert_eq!(bench.folder(), third);
+
+    // Moved on both sides to the same folder: that is where the person put it.
+    let opened = bench.doc.open_entry(&bench.entry).expect("the entry");
+    bench
+        .doc
+        .move_entry(&bench.entry, &bench.work)
+        .expect("moved elsewhere");
+    mine.title = "Mail, newer".into();
+    let outcome = bench.doc.save_edit(&opened, &mine, Some(&bench.work), None);
+    let saved = done(outcome.expect("saved"));
+    assert!(saved.fields_changed);
+    assert_eq!((saved.moved_to, saved.found_in), (None, None));
+}
+
+/// An extra field called like a built-in one would replace it, and a second
+/// one of a name would replace the first, both past every question.
+#[test]
+fn an_extra_field_with_a_name_that_is_taken_is_refused() {
+    let mut bench = bench();
+    let id = find_entry_id(&bench.doc.database, &bench.entry).expect("the entry");
+    {
+        // As another client writes it.
+        let mut entry = bench.doc.database.entry_mut(id).expect("the entry");
+        entry.set_unprotected(" Code ", "1");
+    }
+    let opened = bench.doc.open_entry(&bench.entry).expect("the entry");
+    let before = (bench.fields(), bench.doc.generation());
+    let with = |added: &[CustomField]| {
+        let mut mine = opened.fields().clone();
+        mine.custom_fields.extend_from_slice(added);
+        mine
+    };
+    for name in STANDARD_FIELDS {
+        for key in [name.to_string(), format!(" {name} ")] {
+            let mine = with(&[extra(&key, "typed", false)]);
+            let refused = |result: Result<(), MutationError>| matches!(result, Err(MutationError::BuiltInFieldName(it)) if it == *name);
+            let saved = bench.doc.save_edit(&opened, &mine, None, None);
+            assert!(refused(saved.map(drop)), "{key:?} in the editor");
+            let fields = mine.custom_fields.clone();
+            let changed = bench
+                .doc
+                .change_entry(&bench.entry, |entry| entry.custom_fields = fields);
+            assert!(refused(changed), "{key:?} on the command line");
+            let created = bench.doc.create_entry(&bench.work, &mine);
+            assert!(refused(created.map(drop)), "{key:?} in a new entry");
+        }
+    }
+    let twice = with(&[extra("PIN", "1", false), extra(" PIN", "2", false)]);
+    let saved = bench.doc.save_edit(&opened, &twice, None, None);
+    assert!(matches!(saved, Err(MutationError::FieldNameTwice)));
+    assert!(before == (bench.fields(), bench.doc.generation()));
+
+    // Two names in the vault that differ by blanks are two fields, a name in
+    // other letters is another one, and a row without a name is none.
+    let mine = with(&[
+        extra("Code", "2", false),
+        extra("password", "3", false),
+        extra(" ", "", false),
+        extra("", "", false),
+    ]);
+    let saved = bench.doc.save_edit(&opened, &mine, None, None);
+    done(saved.expect("saved"));
+    let saved = bench.fields();
+    for (key, value) in [(" Code ", "1"), ("Code", "2"), ("password", "3")] {
+        let kept = row(&saved, key).map(|row| row.0);
+        assert_eq!(kept.as_deref(), Some(value), "{key:?}");
+    }
+}
+
+/// The question is about the text. The editor doesn't say that the field is
+/// protected elsewhere by now, so keeping the own text must not undo that.
+#[test]
+fn keeping_mine_takes_no_protection_away() {
+    let mut bench = bench();
+    bench.elsewhere(|entry| entry.custom_fields = vec![extra("PIN", "1", false)]);
+    let mut opened = bench.doc.open_entry(&bench.entry).expect("the entry");
+    let mut mine = opened.fields().clone();
+    mine.custom_fields = vec![extra("PIN", "2", false)];
+    bench.elsewhere(|entry| entry.custom_fields = vec![extra("PIN", "3", true)]);
+    let outcome = bench.doc.save_edit(&opened, &mine, None, None);
+    let Ok(EditOutcome::Ask(questions)) = outcome else {
+        panic!("a question: {outcome:?}");
+    };
+    opened.answered(&questions[0], false);
+    let outcome = bench.doc.save_edit(&opened, &mine, None, None);
+    done(outcome.expect("saved"));
+    assert_eq!(row(&bench.fields(), "PIN"), Some(("2".into(), true)));
+}
+
+/// Another client can protect the user name or the notes. The question about
+/// such a field covers the other value like that of a password.
+#[test]
+fn a_field_another_client_protects_is_covered_in_its_question() {
+    let mut bench = bench();
+    let id = find_entry_id(&bench.doc.database, &bench.entry).expect("the entry");
+    let opened = bench.doc.open_entry(&bench.entry).expect("the entry");
+    let mut mine = opened.fields().clone();
+    mine.username = "bob".into();
+    mine.notes = "typed here".into();
+    {
+        let mut entry = bench.doc.database.entry_mut(id).expect("the entry");
+        entry.set_protected(fields::USERNAME, "carol");
+        entry.set_unprotected(fields::NOTES, "from elsewhere");
+    }
+    let outcome = bench.doc.save_edit(&opened, &mine, None, None);
+    let Ok(EditOutcome::Ask(questions)) = outcome else {
+        panic!("two questions: {outcome:?}");
+    };
+    let secret: Vec<_> = questions.iter().map(|it| (&it.field, it.secret)).collect();
+    assert_eq!(
+        secret,
+        [(&EntryField::Username, true), (&EntryField::Notes, false)]
+    );
 }
 
 #[test]
@@ -776,27 +900,45 @@ fn a_deleted_entry_comes_back_only_when_asked_to() {
         .expect("deleted elsewhere");
 
     let before = bench.doc.generation();
+    let mut asked = Vec::new();
     for answer in [None, Some(Deleted::ForGood)] {
-        assert_eq!(
-            bench
-                .doc
-                .save_edit(&opened, &mine, None, answer)
-                .expect("a question"),
-            EditOutcome::Deleted(Deleted::InTrash)
-        );
+        let outcome = bench.doc.save_edit(&opened, &mine, None, answer);
+        let Ok(EditOutcome::Deleted(deleted @ Deleted::InTrash(_))) = outcome else {
+            panic!("{outcome:?}");
+        };
+        asked.push(deleted);
     }
     assert_eq!(bench.doc.generation(), before, "nothing was written");
 
-    let outcome = bench
-        .doc
-        .save_edit(&opened, &mine, None, Some(Deleted::InTrash));
+    // Restored and deleted again before the answer: that one is not about
+    // this deletion.
+    bench.doc.restore_entry(&bench.entry).expect("restored");
+    bench.doc.delete_entry(&bench.entry).expect("deleted again");
+    let outcome = bench.doc.save_edit(&opened, &mine, None, Some(asked[0]));
+    let Ok(EditOutcome::Deleted(again)) = outcome else {
+        panic!("it came back although somebody has deleted it since: {outcome:?}");
+    };
+    assert_ne!(again, asked[0]);
+
+    let outcome = bench.doc.save_edit(&opened, &mine, None, Some(again));
+    let saved = done(outcome.expect("brought back"));
+    assert!(saved.brought_back);
     assert_eq!(
-        done(outcome.expect("brought back")).moved_to.as_ref(),
+        saved.moved_to.as_ref(),
         Some(&bench.work),
         "back in its folder"
     );
     assert_eq!(bench.folder(), bench.work);
     assert_eq!(bench.fields().username, "bob");
+
+    // Restored before the answer: nothing to bring back any more.
+    mine.username = "carol".into();
+    let opened = bench.doc.open_entry(&bench.entry).expect("the entry");
+    let outcome = bench
+        .doc
+        .save_edit(&opened, &mine, Some(&bench.personal), Some(again));
+    let saved = done(outcome.expect("saved"));
+    assert!(!saved.brought_back && saved.moved_to.is_some());
 }
 
 #[test]
@@ -811,7 +953,7 @@ fn an_entry_deleted_for_good_is_saved_as_a_new_one_only_when_asked_to() {
         .expect("deleted elsewhere");
 
     // The answer to "it is in the Trash" is not one to "it is gone".
-    for answer in [None, Some(Deleted::InTrash)] {
+    for answer in [None, Some(Deleted::InTrash(None))] {
         assert_eq!(
             bench
                 .doc
@@ -886,6 +1028,7 @@ fn nothing_here_prints_a_value() {
     let mut mine = secret.clone();
     mine.password = Zeroizing::new("S3NTINEL-2".into());
     mine.custom_fields[0].value = "S3NTINEL-2".into();
+    mine.tags.push("S3NTINEL-tag".into());
     let mut other = secret.clone();
     other.password = Zeroizing::new("S3NTINEL-3".into());
     other.custom_fields[0].value = "S3NTINEL-3".into();
