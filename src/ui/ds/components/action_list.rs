@@ -413,8 +413,8 @@ mod tests {
             labels(&system),
             [
                 "Sign in",
-                "Copy password",
                 "Copy user name",
+                "Copy password",
                 "Copy code",
                 "Show in FerrisPass",
                 "Lock everything",
@@ -506,7 +506,7 @@ mod tests {
         assert_eq!(actions.selected(), Some(1));
         assert_eq!(
             actions.press(&key("enter")),
-            ActionKey::Run(CommandId::ENTRY_COPY_PASSWORD)
+            ActionKey::Run(CommandId::ENTRY_COPY_USERNAME)
         );
         for _ in 0..20 {
             actions.press(&key("down"));
@@ -596,7 +596,7 @@ mod tests {
             first.description(),
             Some("not available: Production system: first select it in the results")
         );
-        assert_eq!(options[1].1.label(), Some("Copy password"));
+        assert_eq!(options[1].1.label(), Some("Copy user name"));
         assert_eq!(options[1].1.keyboard_shortcut(), Some("\u{2318}C"));
     }
 
@@ -647,11 +647,19 @@ mod tests {
             )
             .into_any_element()
         });
-        for index in ["fp-action-0", "fp-action-1"] {
+        // Signing in and the three copies wait until the system is picked.
+        // Showing the entry touches nothing secret.
+        for index in [
+            "fp-action-0",
+            "fp-action-1",
+            "fp-action-2",
+            "fp-action-3",
+            "fp-action-4",
+        ] {
             let row = cx.debug_bounds(index).expect("the row");
             cx.simulate_click(row.center(), Modifiers::none());
         }
-        assert_eq!(*runs.borrow(), [CommandId::ENTRY_COPY_PASSWORD]);
+        assert_eq!(*runs.borrow(), [CommandId::ENTRY_SHOW_IN_APP]);
         assert!(cx.debug_bounds("fp-action-reason").is_some());
         assert!(cx.debug_bounds("fp-action-line").is_some());
     }
