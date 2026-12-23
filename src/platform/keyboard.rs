@@ -9,7 +9,12 @@
 //!   under an input method (Japanese, Chinese) it is the layout below it.
 //!   A dead key is asked a second time with Space, which gives its accent.
 //! - [`system_shortcuts`] reads `CopySymbolicHotKeys`, the shortcuts in System
-//!   Settings that are switched on.
+//!   Settings that are switched on. Its modifier keys are Carbon's bits, not
+//!   the ones AppKit uses and the settings file of macOS stores. Measured on
+//!   macOS 27.2, next to `com.apple.symbolichotkeys`: ⌘Space is `0x100` (stored
+//!   as `0x100000`), ⇧⌘3 `0x300` (`0x120000`), ⌥⌘D `0x900` (`0x180000`) and
+//!   ⌃↑ `0x21000` (`0x40000`). The `0x20000` there is 🌐, which comes with F1
+//!   to F20 and the arrows whether or not it is held; 🌐Q is `0x20000` too.
 //! - [`pressed`] reads the event AppKit is handing out. GPUI tells the
 //!   character of a key and not its place.
 //!
@@ -62,6 +67,35 @@ pub fn system_shortcuts() -> Vec<SystemShortcut> {
     system::system_shortcuts()
 }
 
+/// An entry of `CopySymbolicHotKeys`, see the top of this file. `None` for one
+/// with 🌐, such as 🌐Q or 🌐⌃F: without 🌐 those keys are free.
+#[cfg(any(test, target_os = "macos"))]
+fn decode(code: i64, modifiers: i64) -> Option<SystemShortcut> {
+    // `cmdKey` to `controlKey`, and `kEventKeyModifierFnMask`.
+    const COMMAND: i64 = 1 << 8;
+    const SHIFT: i64 = 1 << 9;
+    const OPTION: i64 = 1 << 11;
+    const CONTROL: i64 = 1 << 12;
+    const GLOBE: i64 = 1 << 17;
+
+    let code = KeyCode::try_from(code).ok()?;
+    // The letters, the digits and the number pad end below 0x60, with F17 to
+    // F20 between them.
+    let comes_with_globe = code >= 0x60 || matches!(code, 0x40 | 0x4f | 0x50 | 0x5a);
+    if modifiers & GLOBE != 0 && !comes_with_globe {
+        return None;
+    }
+    Some(SystemShortcut {
+        code,
+        held: Held {
+            control: modifiers & CONTROL != 0,
+            option: modifiers & OPTION != 0,
+            shift: modifiers & SHIFT != 0,
+            command: modifiers & COMMAND != 0,
+        },
+    })
+}
+
 /// The key AppKit reports right now, inside the handling of a key press.
 pub fn pressed() -> Option<Pressed> {
     system::pressed()
@@ -81,7 +115,7 @@ mod system {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSEventType};
 
-    use super::{Held, KeyCode, Pressed, SystemShortcut};
+    use super::{Held, KeyCode, Pressed, SystemShortcut, decode};
 
     #[link(name = "Carbon", kind = "framework")]
     unsafe extern "C" {
@@ -105,12 +139,6 @@ mod system {
     }
 
     const SPACE: KeyCode = 49;
-
-    /// Carbon's bits for the modifier keys, `cmdKey` to `controlKey`.
-    const COMMAND: i64 = 1 << 8;
-    const SHIFT: i64 = 1 << 9;
-    const OPTION: i64 = 1 << 11;
-    const CONTROL: i64 = 1 << 12;
 
     /// The `uchr` table of the layout in use.
     fn layout() -> Option<CFData> {
@@ -203,16 +231,10 @@ mod system {
         if !on {
             return None;
         }
-        let modifiers = number("kHISymbolicHotKeyModifiers")?;
-        Some(SystemShortcut {
-            code: KeyCode::try_from(number("kHISymbolicHotKeyCode")?).ok()?,
-            held: Held {
-                control: modifiers & CONTROL != 0,
-                option: modifiers & OPTION != 0,
-                shift: modifiers & SHIFT != 0,
-                command: modifiers & COMMAND != 0,
-            },
-        })
+        decode(
+            number("kHISymbolicHotKeyCode")?,
+            number("kHISymbolicHotKeyModifiers")?,
+        )
     }
 
     pub(super) fn pressed() -> Option<Pressed> {
@@ -368,5 +390,46 @@ pub(crate) mod fake {
         } else {
             plain.to_string()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Entries as macOS 27.2 gave them, all of them switched on.
+    #[test]
+    fn the_shortcuts_of_macos_are_read_with_carbons_bits() {
+        let read = |code, modifiers| {
+            decode(code, modifiers).map(|SystemShortcut { code, held }| {
+                let held = [held.control, held.option, held.shift, held.command];
+                let glyphs = ["⌃", "⌥", "⇧", "⌘"].into_iter().zip(held);
+                let text: String = glyphs
+                    .filter(|(_, on)| *on)
+                    .map(|(glyph, _)| glyph)
+                    .collect();
+                (code, text)
+            })
+        };
+        for (code, modifiers, held) in [
+            (0x31, 0x100, "⌘"),    // ⌘Space, Spotlight
+            (0x31, 0x900, "⌥⌘"),   // ⌥⌘Space
+            (0x14, 0x300, "⇧⌘"),   // ⇧⌘3, a picture of the screen
+            (0x14, 0x1300, "⌃⇧⌘"), // the same to the clipboard
+            (0x31, 0x1100, "⌃⌘"),  // ⌃⌘Space, emoji
+            (0x7e, 0x21000, "⌃"),  // ⌃↑, Mission Control
+            (0x7b, 0x21200, "⌃⇧"), // ⌃⇧←
+            (0x67, 0x20000, ""),   // F11, the desktop
+        ] {
+            assert_eq!(read(code, modifiers), Some((code as KeyCode, held.into())));
+        }
+        for (code, modifiers) in [
+            (0x0c, 0x20000), // 🌐Q, a quick note
+            (0x03, 0x20000), // 🌐F, full screen
+            (0x03, 0x21000), // 🌐⌃F, the window fills the screen
+            (0x00, 0x20200), // 🌐⇧A
+        ] {
+            assert_eq!(read(code, modifiers), None, "{code:#x} {modifiers:#x}");
+        }
     }
 }
