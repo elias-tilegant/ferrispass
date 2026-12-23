@@ -130,7 +130,7 @@ Reference implementation: `try_restore_sync_binding` in `app/state/binding.rs`, 
 
 `AppShell` (in `src/ui/legacy/shell/`, split the same way) holds UI-local state (input fields, scroll positions, focus handles, debounce tasks) and subscribes to `AppState` via `cx.observe`. AppShell never mutates AppState directly - it dispatches actions or calls public methods on the `Entity<AppState>`.
 
-What has to work without a window lives in `src/app/services/`, one global for each: the clipboard, the settings, the lock with its idle check, the launch files, the global shortcuts and the menu bar item. `services::lock::lock_all` is the only way to lock.
+What has to work without a window lives in `src/app/services/`, one global for each: the clipboard, the settings, the lock with its idle check, the launch files, the global shortcuts, what macOS has allowed (the login item) and the menu bar item. `services::lock::lock_all` is the only way to lock.
 
 ## Trust boundaries
 
