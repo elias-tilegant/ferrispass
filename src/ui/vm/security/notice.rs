@@ -80,13 +80,20 @@ pub enum MainAction {
     GoOn(EntryInVault),
 }
 
-/// The notice of an entry that needs care. `was_saved` says that it got a new
-/// password on this visit and needs care all the same.
+/// Whether the entry has a password and nothing but its date is wrong, which
+/// a new password does not change.
+pub(super) fn is_only_a_date(health: &VaultHealth<'_>, finding: &Finding) -> bool {
+    let dated = matches!(finding.reason(), Reason::Expired | Reason::ExpiresSoon);
+    dated && finding.reasons.len() == 1 && health.entry(finding.at).has_password
+}
+
+/// The notice of an entry that needs care. `is_done` says that it got a new
+/// password on this visit, which is in the file and not easy to guess.
 pub(super) fn of(
     health: &VaultHealth<'_>,
     finding: &Finding,
     around: &Around,
-    was_saved: bool,
+    is_done: bool,
 ) -> Notice {
     let entry = health.entry(finding.at);
     let vault = health.vault_of(finding.at);
@@ -104,8 +111,8 @@ pub(super) fn of(
 
     // Only the date is left: the entry has no password, or a new one that
     // needs nothing else, and still the old date.
-    let only_the_date = finding.reasons.len() == 1;
-    if dated && (!entry.has_password || (was_saved && only_the_date)) {
+    let only_the_date = is_done && is_only_a_date(health, finding);
+    if (dated && !entry.has_password) || only_the_date {
         let (headline, why) = if entry.has_password {
             (name(reason), why(reason))
         } else {
