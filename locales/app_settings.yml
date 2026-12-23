@@ -1,0 +1,7 @@
+_version: 2
+# The words of the settings that belong to the app and not to a vault.
+app_settings:
+  shortcut:
+    space:
+      en: Space
+      de: Leertaste

@@ -818,7 +818,8 @@ pub struct BarModel {
 /// Guidance for this opening only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hint {
-    MenuBarOverflow,
+    /// With the keys that open the panel.
+    MenuBarOverflow(crate::app::shortcuts::Combo),
 }
 
 /// The panel's search, results and selection. Its `Debug` output gives the
@@ -1744,26 +1745,11 @@ impl Hint {
     /// The one line the bar has for it, in the open and in the locked panel.
     pub fn text(self) -> SharedString {
         match self {
-            Self::MenuBarOverflow => {
-                tr!("menubar.notch.maybe_hidden", shortcut = quick_access_keys())
+            Self::MenuBarOverflow(keys) => {
+                tr!("menubar.notch.maybe_hidden", shortcut = keys.text())
             }
         }
     }
-}
-
-/// The keys of the global shortcut as the bar prints them. The shortcut uses
-/// physical key names and '+' where GPUI expects a key and '-' separators.
-fn quick_access_keys() -> SharedString {
-    let keys = crate::app::services::hotkeys::QUICK_ACCESS_HOTKEY
-        .split('+')
-        .map(|part| match part {
-            "super" => "cmd",
-            key => key.strip_prefix("Key").unwrap_or(key),
-        })
-        .collect::<Vec<_>>()
-        .join("-")
-        .to_ascii_lowercase();
-    Shortcut::from_keystroke(&keys, tr!("action.quick_access.label")).keys_text()
 }
 
 /// What Return does for `hit`, in words: signing in names the system, the

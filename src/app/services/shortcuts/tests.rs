@@ -1,0 +1,521 @@
+//! The rules in the module docs, one by one, and then all of them at once
+//! under a random run of whatever a person, macOS and another app can do.
+
+use std::time::Duration;
+
+use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
+use gpui::{Keystroke, Modifiers, TestAppContext, VisualTestContext};
+use proptest::prelude::*;
+
+use super::*;
+use crate::app::services::settings::{change_in_memory, keep_in_memory};
+use crate::app::shortcuts::combo;
+use crate::autotype::hotkey::fake as os;
+use crate::platform::keyboard::fake as keys;
+use crate::ui::windows::panel;
+
+const QUICK: Shortcut = Shortcut::QuickAccess;
+const TYPING: Shortcut = Shortcut::AutoType;
+
+/// An app with an open vault, an empty window in front and both shortcuts
+/// switched on.
+fn start(cx: &mut TestAppContext) -> &mut VisualTestContext {
+    keys::reset();
+    cx.update(keep_in_memory);
+    let _ = panel::tests::open_app_without_a_window(cx, &[panel::tests::entry("Salesforce")]);
+    cx.update(|cx| {
+        change_in_memory(cx, |settings| settings.auto_type_enabled = true);
+        hotkeys::follow_the_settings(cx);
+    });
+    let cx = cx.add_empty_window();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    cx
+}
+
+fn listen_to(field: Shortcut, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| listen(field, window, cx));
+}
+
+fn shows(field: Shortcut, cx: &mut VisualTestContext) -> Field {
+    cx.update(|_, cx| super::field(field, cx))
+}
+
+/// The key goes down in the window, unless macOS keeps the shortcut for
+/// itself because FerrisPass has registered it.
+fn press(combo: Combo, cx: &mut VisualTestContext) {
+    let registered = cx.update(|_, cx| hotkeys::registered(cx));
+    if [registered.quick_access, registered.auto_type].contains(&Some(combo.id())) {
+        press_anywhere(combo, cx);
+    } else {
+        press_in_window(combo, false, cx);
+    }
+}
+
+fn press_in_window(combo: Combo, repeats: bool, cx: &mut VisualTestContext) {
+    let held = combo.held();
+    keys::press(Pressed {
+        code: combo.code().expect("a key of the table"),
+        held,
+        repeats,
+    });
+    let keystroke = Keystroke {
+        modifiers: Modifiers {
+            control: held.control,
+            alt: held.option,
+            shift: held.shift,
+            platform: held.command,
+            function: false,
+        },
+        key: combo
+            .keys()
+            .last()
+            .expect("a key")
+            .to_lowercase()
+            .replace("esc", "escape"),
+        key_char: None,
+    };
+    cx.update(|window, cx| window.dispatch_keystroke(keystroke, cx));
+    cx.run_until_parked();
+}
+
+/// What macOS reports for a registered shortcut, whatever is in front.
+fn press_anywhere(combo: Combo, cx: &mut VisualTestContext) {
+    os::send(GlobalHotKeyEvent {
+        id: combo.id(),
+        state: HotKeyState::Pressed,
+    });
+    cx.executor().advance_clock(Duration::from_millis(40));
+    cx.run_until_parked();
+}
+
+fn set_in_settings(cx: &mut VisualTestContext) -> (Option<String>, String) {
+    cx.update(|_, cx| {
+        let settings = SettingsStore::handle(cx).read(cx).get();
+        (
+            settings
+                .quick_access_hotkey_enabled
+                .then(|| settings.quick_access_hotkey.clone()),
+            settings.auto_type_hotkey.clone(),
+        )
+    })
+}
+
+fn listening(still: &str, refused: Option<(&str, Refusal)>) -> Field {
+    Field::Listening {
+        still: Some(combo(still)),
+        refused: refused.map(|(keys, why)| Refused {
+            combo: Some(combo(keys)),
+            why,
+        }),
+    }
+}
+
+#[gpui::test]
+fn a_new_shortcut_applies_at_once_and_says_when_it_worked(cx: &mut TestAppContext) {
+    let cx = start(cx);
+    assert_eq!(shows(QUICK, cx), Field::Set(combo("⌃⌥⌘P")));
+
+    listen_to(QUICK, cx);
+    assert_eq!(shows(QUICK, cx), listening("⌃⌥⌘P", None));
+    assert_eq!(shows(TYPING, cx), Field::Set(combo("⌃⌥⌘V")));
+
+    press(combo("⌥⌘K"), cx);
+    assert_eq!(shows(QUICK, cx), Field::Fresh(combo("⌥⌘K")));
+    assert_eq!(set_in_settings(cx).0.as_deref(), Some("alt+super+KeyK"));
+    let calls = os::calls();
+    assert_eq!(calls.registered.last(), Some(&combo("⌥⌘K").id()));
+    assert_eq!(calls.unregistered, [combo("⌃⌥⌘P").id()]);
+
+    press_anywhere(combo("⌥⌘K"), cx);
+    assert_eq!(shows(QUICK, cx), Field::Worked(combo("⌥⌘K")));
+    cx.update(|_, cx| page_closed(cx));
+    assert_eq!(shows(QUICK, cx), Field::Set(combo("⌥⌘K")));
+}
+
+#[gpui::test]
+fn a_refused_shortcut_changes_nothing_and_the_field_goes_on(cx: &mut TestAppContext) {
+    let cx = start(cx);
+    let before = set_in_settings(cx);
+    let calls = os::calls();
+    listen_to(QUICK, cx);
+    for (keys, why) in [
+        ("⌘C", Refusal::Copies),
+        ("⇧⌘S", Refusal::ManyApps),
+        ("⌥V", Refusal::Types("√".into())),
+        (
+            "K",
+            Refusal::TooFew {
+                one_is_enough: false,
+            },
+        ),
+    ] {
+        press(combo(keys), cx);
+        assert_eq!(shows(QUICK, cx), listening("⌃⌥⌘P", Some((keys, why))));
+    }
+    press(combo("Esc"), cx);
+    assert_eq!(shows(QUICK, cx), Field::Set(combo("⌃⌥⌘P")));
+    assert_eq!(set_in_settings(cx), before);
+    assert_eq!(os::calls(), calls, "macOS was asked for something");
+}
+
+/// The key left of Y on a German keyboard, which `global-hotkey` lacks.
+#[gpui::test]
+fn a_key_that_no_shortcut_can_have_is_refused_too(cx: &mut TestAppContext) {
+    let cx = start(cx);
+    listen_to(QUICK, cx);
+    keys::press(Pressed {
+        code: 0x0a,
+        held: combo("⌃⌥⌘P").held(),
+        repeats: false,
+    });
+    cx.update(|window, cx| {
+        window.dispatch_keystroke(Keystroke::parse("ctrl-alt-cmd-<").unwrap(), cx)
+    });
+    assert_eq!(
+        shows(QUICK, cx),
+        Field::Listening {
+            still: Some(combo("⌃⌥⌘P")),
+            refused: Some(Refused {
+                combo: None,
+                why: Refusal::NoSuchKey
+            })
+        }
+    );
+}
+
+/// macOS refuses after every rule of ours was content. The old shortcut is
+/// still registered, and at no moment was there none.
+#[gpui::test]
+fn the_old_shortcut_stays_when_macos_refuses_the_new_one(cx: &mut TestAppContext) {
+    let cx = start(cx);
+    os::refuse("alt+super+KeyK");
+    let before = set_in_settings(cx);
+    listen_to(QUICK, cx);
+    press(combo("⌥⌘K"), cx);
+    assert_eq!(
+        shows(QUICK, cx),
+        listening("⌃⌥⌘P", Some(("⌥⌘K", Refusal::NotRegistered)))
+    );
+    assert_eq!(set_in_settings(cx), before);
+    assert!(os::calls().unregistered.is_empty());
+    press(combo("Esc"), cx);
+    press_anywhere(combo("⌃⌥⌘P"), cx);
+    assert!(cx.update(|_, cx| panel::is_open(cx)));
+}
+
+/// Both shortcuts of FerrisPass come past the window. Pressed while a field
+/// listens they are keys like any other: nothing opens, nothing is typed.
+#[gpui::test]
+fn our_own_shortcuts_are_only_keys_while_a_field_listens(cx: &mut TestAppContext) {
+    let cx = start(cx);
+    listen_to(QUICK, cx);
+    press(combo("⌃⌥⌘V"), cx);
+    assert_eq!(
+        shows(QUICK, cx),
+        listening("⌃⌥⌘P", Some(("⌃⌥⌘V", Refusal::Other)))
+    );
+    press(combo("⌃⌥⌘P"), cx);
+    assert_eq!(
+        shows(QUICK, cx),
+        Field::Set(combo("⌃⌥⌘P")),
+        "the one it has is no new one"
+    );
+    assert!(!cx.update(|_, cx| panel::is_open(cx)));
+    press(combo("⌃⌥⌘P"), cx);
+    assert!(cx.update(|_, cx| panel::is_open(cx)));
+}
+
+/// ⌘W is bound in the app. While the field listens it closes nothing, and a
+/// shortcut FerrisPass uses in its window is refused.
+#[gpui::test]
+fn every_key_of_the_window_goes_to_the_field(cx: &mut TestAppContext) {
+    let cx = start(cx);
+    cx.update(|_, cx| {
+        cx.bind_keys([gpui::KeyBinding::new(
+            "ctrl-shift-j",
+            crate::app::actions::Quit,
+            None,
+        )]);
+    });
+    let ran = std::rc::Rc::new(std::cell::Cell::new(0));
+    cx.update(|_, cx| {
+        let count = ran.clone();
+        cx.on_action(move |_: &crate::app::actions::CloseWindow, _| count.set(count.get() + 1));
+        let count = ran.clone();
+        cx.on_action(move |_: &crate::app::actions::Quit, _| count.set(count.get() + 1));
+    });
+    listen_to(QUICK, cx);
+    press(combo("⌘W"), cx);
+    press(combo("⌃⇧J"), cx);
+    assert_eq!(ran.get(), 0, "a key ran a command");
+    assert_eq!(
+        shows(QUICK, cx),
+        listening("⌃⌥⌘P", Some(("⌃⇧J", Refusal::InFerrisPass)))
+    );
+    press(combo("Esc"), cx);
+    press(combo("⌘W"), cx);
+    assert_eq!(ran.get(), 1, "the test needs ⌘W to do something otherwise");
+}
+
+/// The finger is still on ⌥⌘K when the field has stopped listening.
+#[gpui::test]
+fn a_key_held_down_after_it_was_taken_does_nothing_else(cx: &mut TestAppContext) {
+    let cx = start(cx);
+    cx.update(|_, cx| {
+        cx.bind_keys([gpui::KeyBinding::new(
+            "escape",
+            crate::app::actions::CloseWindow,
+            None,
+        )]);
+    });
+    let ran = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = ran.clone();
+    cx.update(|_, cx| {
+        cx.on_action(move |_: &crate::app::actions::CloseWindow, _| count.set(count.get() + 1));
+    });
+    listen_to(QUICK, cx);
+    press_in_window(combo("Esc"), false, cx);
+    assert_eq!(shows(QUICK, cx), Field::Set(combo("⌃⌥⌘P")));
+    press_in_window(combo("Esc"), true, cx);
+    assert_eq!(ran.get(), 0, "the held Escape closed something");
+    press_in_window(combo("Esc"), false, cx);
+    assert_eq!(ran.get(), 1);
+}
+
+#[gpui::test]
+fn listening_ends_when_another_window_comes_to_the_front(cx: &mut TestAppContext) {
+    let cx = start(cx);
+    listen_to(QUICK, cx);
+    cx.deactivate_window();
+    assert_eq!(shows(QUICK, cx), Field::Set(combo("⌃⌥⌘P")));
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    press(combo("⌥⌘K"), cx);
+    assert_eq!(shows(QUICK, cx), Field::Set(combo("⌃⌥⌘P")));
+}
+
+#[gpui::test]
+fn the_quick_access_shortcut_can_go_and_come_back(cx: &mut TestAppContext) {
+    let cx = start(cx);
+    cx.update(|_, cx| remove_quick_access(cx));
+    assert_eq!(shows(QUICK, cx), Field::Off);
+    assert_eq!(set_in_settings(cx).0, None);
+    press_anywhere(combo("⌃⌥⌘P"), cx);
+    assert!(!cx.update(|_, cx| panel::is_open(cx)));
+
+    listen_to(QUICK, cx);
+    assert_eq!(
+        shows(QUICK, cx),
+        Field::Listening {
+            still: None,
+            refused: None
+        }
+    );
+    press(combo("⌃⌥⌘P"), cx);
+    assert_eq!(shows(QUICK, cx), Field::Fresh(combo("⌃⌥⌘P")));
+    press_anywhere(combo("⌃⌥⌘P"), cx);
+    assert_eq!(shows(QUICK, cx), Field::Worked(combo("⌃⌥⌘P")));
+}
+
+/// ⌃⌥⌘V is free while typing in is switched off. Switched on again, it finds
+/// its keys gone and says who has them.
+#[gpui::test]
+fn typing_in_that_comes_back_late_says_who_has_its_keys(cx: &mut TestAppContext) {
+    let cx = start(cx);
+    let typing = |on: bool, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            change_in_memory(cx, |settings| settings.auto_type_enabled = on);
+            hotkeys::follow_the_settings(cx);
+        });
+    };
+    typing(false, cx);
+    listen_to(QUICK, cx);
+    press(combo("⌃⌥⌘V"), cx);
+    assert_eq!(shows(QUICK, cx), Field::Fresh(combo("⌃⌥⌘V")));
+    typing(true, cx);
+    assert_eq!(shows(TYPING, cx), Field::SameAsOther(combo("⌃⌥⌘V")));
+    assert_eq!(shows(QUICK, cx), Field::Fresh(combo("⌃⌥⌘V")));
+
+    listen_to(TYPING, cx);
+    press(combo("⌃⌥⌘T"), cx);
+    assert_eq!(shows(TYPING, cx), Field::Fresh(combo("⌃⌥⌘T")));
+}
+
+/// The first start asks people to try the shortcut that is there already.
+#[gpui::test]
+fn a_shortcut_nobody_changed_can_be_tried_as_well(cx: &mut TestAppContext) {
+    let cx = start(cx);
+    cx.update(|_, cx| ask_to_try(QUICK, cx));
+    assert_eq!(shows(QUICK, cx), Field::Fresh(combo("⌃⌥⌘P")));
+    cx.update(|_, cx| page_closed(cx));
+    assert_eq!(shows(QUICK, cx), Field::Fresh(combo("⌃⌥⌘P")));
+    press_anywhere(combo("⌃⌥⌘P"), cx);
+    assert_eq!(shows(QUICK, cx), Field::Worked(combo("⌃⌥⌘P")));
+}
+
+#[gpui::test]
+fn a_shortcut_that_could_not_be_registered_at_the_start_says_so(cx: &mut TestAppContext) {
+    let cx = start(cx);
+    os::refuse("ctrl+shift+KeyJ");
+    cx.update(|_, cx| {
+        change_in_memory(cx, |settings| {
+            settings.quick_access_hotkey = "ctrl+shift+KeyJ".into();
+        });
+        hotkeys::follow_the_settings(cx);
+    });
+    assert_eq!(shows(QUICK, cx), Field::NotSetUp(combo("⌃⇧J")));
+    listen_to(QUICK, cx);
+    press(combo("⌥⌘J"), cx);
+    assert_eq!(shows(QUICK, cx), Field::Fresh(combo("⌥⌘J")));
+}
+
+#[derive(Clone, Debug)]
+enum Step {
+    Listen(bool),
+    Press(usize),
+    PressAnywhere(usize),
+    Escape,
+    Remove,
+    Typing(bool),
+    /// From here on another app has these keys for itself.
+    Taken(usize),
+    LookAway,
+    Close,
+}
+
+/// A few of each sort: good ones, refused ones, and the two of FerrisPass.
+const SOME: [&str; 10] = [
+    "⌃⌥⌘P",
+    "⌃⌥⌘V",
+    "⌥⌘K",
+    "⌃⇧J",
+    "⇧⌘Space",
+    "⌃F1",
+    "⌘C",
+    "⇧⌘S",
+    "⌥L",
+    "K",
+];
+
+fn steps() -> impl Strategy<Value = Vec<Step>> {
+    let step = prop_oneof![
+        4 => any::<bool>().prop_map(Step::Listen),
+        6 => (0..SOME.len()).prop_map(Step::Press),
+        3 => (0..SOME.len()).prop_map(Step::PressAnywhere),
+        1 => Just(Step::Escape),
+        1 => Just(Step::Remove),
+        2 => any::<bool>().prop_map(Step::Typing),
+        1 => (2..SOME.len()).prop_map(Step::Taken),
+        1 => Just(Step::LookAway),
+        1 => Just(Step::Close),
+    ];
+    proptest::collection::vec(step, 1..40)
+}
+
+/// Whatever happens in whatever order:
+/// - what macOS has registered is what the settings say, never more, and less
+///   only for a field that says so;
+/// - a shortcut that worked once in a field is registered in every later
+///   state until somebody changes it;
+/// - at most one field listens, and while it does no panel opens;
+/// - neither field ever gets keys that the rules refuse.
+fn holds_under(steps: &[Step], cx: &mut TestAppContext) -> Result<(), TestCaseError> {
+    let cx = start(cx);
+    for step in steps {
+        let listened = [QUICK, TYPING]
+            .into_iter()
+            .any(|field| matches!(shows(field, cx), Field::Listening { .. }));
+        let open = cx.update(|_, cx| panel::is_open(cx));
+        let before = set_in_settings(cx);
+        match step {
+            Step::Listen(quick) => listen_to(if *quick { QUICK } else { TYPING }, cx),
+            Step::Press(at) => press(combo(SOME[*at]), cx),
+            Step::PressAnywhere(at) => press_anywhere(combo(SOME[*at]), cx),
+            Step::Escape => press(combo("Esc"), cx),
+            Step::Remove => cx.update(|_, cx| remove_quick_access(cx)),
+            Step::Typing(on) => cx.update(|_, cx| {
+                change_in_memory(cx, |settings| settings.auto_type_enabled = *on);
+                hotkeys::follow_the_settings(cx);
+            }),
+            Step::Taken(at) => os::refuse(&combo(SOME[*at]).to_setting()),
+            Step::LookAway => cx.deactivate_window(),
+            Step::Close => cx.update(|_, cx| page_closed(cx)),
+        }
+        cx.run_until_parked();
+
+        if listened {
+            prop_assert_eq!(
+                cx.update(|_, cx| panel::is_open(cx)),
+                open,
+                "the panel moved while a field listened"
+            );
+        }
+        if cx.update(|_, cx| panel::is_open(cx)) {
+            cx.update(|_, cx| panel::close(cx));
+            cx.update(|window, _| window.activate_window());
+            cx.run_until_parked();
+        }
+
+        let after = set_in_settings(cx);
+        let may_change = listened && matches!(step, Step::Press(_) | Step::PressAnywhere(_));
+        prop_assert!(
+            before == after || may_change || matches!(step, Step::Remove),
+            "{step:?} changed {before:?} to {after:?}"
+        );
+
+        let (registered, typing_is_on) = cx.update(|_, cx| {
+            let on = SettingsStore::handle(cx).read(cx).get().auto_type_enabled;
+            (hotkeys::registered(cx), on)
+        });
+        let quick = after.0.as_deref().and_then(Combo::from_setting);
+        let typing = Combo::from_setting(&after.1).filter(|_| typing_is_on);
+        let mut listening = 0;
+        for (field, wanted, id) in [
+            (QUICK, quick, registered.quick_access),
+            (TYPING, typing, registered.auto_type),
+        ] {
+            let state = shows(field, cx);
+            listening += usize::from(matches!(state, Field::Listening { .. }));
+            match id {
+                Some(id) => {
+                    prop_assert_eq!(Some(id), wanted.map(Combo::id), "{:?} {:?}", field, step);
+                    prop_assert!(!matches!(
+                        state,
+                        Field::NotSetUp(_) | Field::SameAsOther(_) | Field::Off
+                    ));
+                }
+                None => prop_assert!(
+                    wanted.is_none()
+                        || matches!(
+                            state,
+                            Field::NotSetUp(_) | Field::SameAsOther(_) | Field::Listening { .. }
+                        ),
+                    "{field:?} says {state:?} and is not registered after {step:?}"
+                ),
+            }
+            if let Some(combo) = wanted {
+                prop_assert_eq!(check(combo, None), Ok(()), "{:?} has {:?}", field, combo);
+            }
+        }
+        prop_assert!(listening <= 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn the_fields_the_settings_and_macos_never_disagree() {
+    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig {
+        cases: 96,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    });
+    runner
+        .run(&steps(), |steps| {
+            let mut cx = TestAppContext::single();
+            let outcome = holds_under(&steps, &mut cx);
+            cx.quit();
+            outcome
+        })
+        .unwrap_or_else(|failure| panic!("{failure}"));
+}

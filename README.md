@@ -17,7 +17,8 @@ For headless and agent-oriented workflows, see the [FerrisPass CLI](docs/cli.md)
 - **QOL**: click-on-field to copy, password reveal toggle, click-on-URL to open in browser, copy-toast notifications
 - **Auto-lock**: idle-timeout configurable in Settings (default 4 min, "Never" supported)
 - **Clipboard auto-clear**: configurable wipe after copy (default 10 s, "Never" supported); also wipes on lock, and a one-time code when it ends
-- **Auto-Type**: global hotkey (default ⌃⌥⌘V) types `{USERNAME}{TAB}{PASSWORD}{ENTER}` into the previously-focused window; foreground app is matched to a vault entry by URL hostname. Off by default - enable in Settings → Auto-Type. Requires the macOS Accessibility permission.
+- **Quick access**: ⌃⌥⌘P, or the shortcut you choose, opens a search over the app in front of you
+- **Auto-Type**: global hotkey (⌃⌥⌘V, or the one you choose) types `{USERNAME}{TAB}{PASSWORD}{ENTER}` into the previously-focused window; foreground app is matched to a vault entry by URL hostname. Off by default - enable in Settings → Auto-Type. Requires the macOS Accessibility permission.
 - **Resume**: most-recently-opened vault auto-loads at startup; Recents list on the welcome screen
 - **Cloud sync**: SharePoint via Microsoft Graph (device-code OAuth, ETag-based conflict detection, merge on conflict) and iCloud Drive - see [Getting Started: SharePoint Sync](./docs/getting-started-sharepoint.md) and [Getting Started: iCloud Drive](./docs/getting-started-icloud.md)
 - **Appearance**: light, dark, or follow macOS (⌘⇧D cycles); the window remembers where you left it
@@ -190,6 +191,7 @@ If you'd rather keep signing material off GitHub, leave the secrets unset and ru
 | Copy one-time code | ⌘⌥C |
 | Copy URL | ⌘⇧L |
 | Auto-Type selected entry (3 s countdown) | ⌘⇧T |
+| Quick access from any app | ⌃⌥⌘P (configurable) |
 | Auto-Type matching entry into focused window | ⌃⌥⌘V (configurable, off by default) |
 | Minimize window | ⌘M |
 | Lock and close the window, leaving the app running | ⌘W |

@@ -72,14 +72,22 @@ pub struct AppSettings {
     /// a bad combo leaves the feature off with a Settings-tab error.
     #[serde(default = "default_auto_type_hotkey")]
     pub auto_type_hotkey: String,
-    /// Whether ⌃⌥⌘P opens the quick access panel from any app. On by
-    /// default: the panel is the quick way to a password, and the shortcut
-    /// does nothing until it is pressed.
+    /// Whether `quick_access_hotkey` opens the quick access panel from any
+    /// app. On by default: the panel is the quick way to a password, and the
+    /// shortcut does nothing until it is pressed.
     ///
     /// `#[serde(default = "default_true")]` so a settings.json written
     /// before the switch existed reads it as on. Older builds ignore it.
     #[serde(default = "default_true")]
     pub quick_access_hotkey_enabled: bool,
+    /// The shortcut itself, in the format of `auto_type_hotkey`. It stays in
+    /// the file while the shortcut is switched off. A settings.json without
+    /// the field means ⌃⌥⌘P, the only one there was.
+    #[serde(default = "default_quick_access_hotkey")]
+    pub quick_access_hotkey: String,
+    /// Whether FerrisPass has its item in the menu bar.
+    #[serde(default = "default_true")]
+    pub menu_bar_item: bool,
     /// The shortcut hint has been painted on a display with a camera cutout.
     #[serde(default)]
     pub notch_hint_shown: bool,
@@ -146,6 +154,10 @@ pub struct AppSettings {
     /// standard. Older builds ignore it.
     #[serde(default)]
     pub text_size: TextSize,
+    /// How much room an entry gets in the list. A value this build does not
+    /// know reads as the default and leaves the rest of the file readable.
+    #[serde(default, deserialize_with = "known_or_default")]
+    pub list_density: ListDensity,
     /// Last window geometry, restored on the next launch. Every start used to
     /// centre a fixed 1120x760 window, which is a poor fit for anyone with a
     /// large display or a tiling habit.
@@ -196,6 +208,28 @@ pub enum TextSize {
     #[default]
     Standard,
     Large,
+}
+
+/// How much room an entry gets in the list.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ListDensity {
+    /// The title and a second line below it.
+    #[default]
+    TwoLines,
+    /// One line, so that more entries fit.
+    Compact,
+}
+
+/// Reads a value this build knows, and the default for any other. One field a
+/// newer build wrote must not cost the user the rest of the settings.
+fn known_or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 /// Window geometry in logical pixels. Stored flat so a hand-edited or
@@ -273,6 +307,10 @@ fn default_auto_type_hotkey() -> String {
     crate::autotype::hotkey::DEFAULT_HOTKEY.to_string()
 }
 
+fn default_quick_access_hotkey() -> String {
+    crate::app::shortcuts::QUICK_ACCESS_DEFAULT.to_string()
+}
+
 fn default_auto_type_sequence() -> String {
     crate::autotype::sequence::DEFAULT_SEQUENCE.to_string()
 }
@@ -324,12 +362,15 @@ impl Default for AppSettings {
             auto_type_enabled: false,
             auto_type_hotkey: default_auto_type_hotkey(),
             quick_access_hotkey_enabled: true,
+            quick_access_hotkey: default_quick_access_hotkey(),
+            menu_bar_item: true,
             notch_hint_shown: false,
             auto_type_sequence: default_auto_type_sequence(),
             biometric_allow_passcode_fallback: true,
             auto_sync_secs: default_auto_sync_secs(),
             theme: ThemeChoice::System,
             text_size: TextSize::Standard,
+            list_density: ListDensity::TwoLines,
             window: None,
             confirmed_kdf_costs: Vec::new(),
         }

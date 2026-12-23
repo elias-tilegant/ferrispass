@@ -11,6 +11,7 @@ use gpui_component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex, v_f
 
 use crate::app::actions::{DownloadFavicons, InstallUpdate, OpenWhatsNew, RestartToUpdate};
 use crate::app::settings::ThemeChoice;
+use crate::app::shortcuts::Combo;
 use crate::app::{AppSettings, FaviconDownloadStatus, VaultStatus};
 use crate::ui::app_shell::{AppShell, SettingsTab};
 use crate::ui::icons::AppIcon;
@@ -785,8 +786,8 @@ fn auto_type_tab_body(shell: &AppShell, cx: &mut Context<AppShell>) -> impl Into
         .child(auto_type_permission_section(trusted, cx))
 }
 
-/// The switch for ⌃⌥⌘P. The shortcut itself is fixed; the panel it opens
-/// searches the open vault from any app.
+/// The switch for the quick access shortcut. The panel it opens searches the
+/// open vault from any app.
 fn quick_access_section(
     settings: &AppSettings,
     error: Option<String>,
@@ -811,9 +812,11 @@ fn quick_access_section(
                 .child(format!("Shortcut registration failed: {err}")),
         )
     });
+    let keys = Combo::from_setting(&settings.quick_access_hotkey)
+        .map_or_else(|| settings.quick_access_hotkey.clone().into(), Combo::text);
     section_card(
         "Quick Access",
-        "Open Quick Access with ⌃⌥⌘P from any app.",
+        format!("Open Quick Access with {keys} from any app."),
         body,
     )
 }

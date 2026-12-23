@@ -7,6 +7,7 @@ pub mod registry;
 mod search;
 pub mod services;
 pub mod settings;
+pub mod shortcuts;
 mod state;
 pub mod sync_history;
 pub(crate) mod time;

@@ -88,6 +88,10 @@ impl SettingsStore {
         if !self.change(change, cx) {
             return;
         }
+        #[cfg(test)]
+        if cx.has_global::<MemoryOnly>() {
+            return;
+        }
         self.not_the_users = false;
         self.put_up_for_writing();
         let unwritten = self.unwritten.clone();
@@ -163,6 +167,25 @@ impl SettingsStore {
             .unwrap_or_else(PoisonError::into_inner) = Some(self.value.clone());
     }
 }
+
+/// From here on the settings of this test are the defaults and never reach
+/// the file, which tests that run side by side share.
+#[cfg(test)]
+pub(crate) fn keep_in_memory(cx: &mut App) {
+    let store = cx.new(|_| SettingsStore {
+        value: AppSettings::default(),
+        not_the_users: false,
+        unwritten: Arc::default(),
+    });
+    cx.set_global(SharedSettings(store));
+    cx.set_global(MemoryOnly);
+}
+
+#[cfg(test)]
+struct MemoryOnly;
+
+#[cfg(test)]
+impl Global for MemoryOnly {}
 
 /// Changes the settings in memory and writes nothing, for tests: those that
 /// run side by side share the file.
