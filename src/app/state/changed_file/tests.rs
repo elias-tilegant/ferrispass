@@ -384,6 +384,8 @@ fn what_only_one_side_has_stays(cx: &mut TestAppContext) {
         let mut inside = folder.add_entry();
         inside.set_unprotected(fields::TITLE, "Inside elsewhere");
         let mut gone = theirs.entry_mut(file.old_entry).expect("the entry");
+        // The way of another program, not of the app.
+        #[allow(clippy::disallowed_methods)]
         gone.track_changes().remove();
         let old = theirs.group_mut(file.old_folder).expect("the folder");
         old.remove();
