@@ -1572,11 +1572,6 @@ fn the_lock_screen_takes_the_focus_from_what_was_there_before(cx: &mut TestAppCo
         cx.simulate_keystrokes(lock.handle(), "cmd-f");
         cx.simulate_keystrokes(lock.handle(), "cmd-l");
         cx.run_until_parked();
-        lock.state.update(cx, |state, cx| {
-            state.request_password(lock.path.clone(), cx);
-            state.require_biometric_confirmation();
-        });
-        cx.run_until_parked();
         if touch_id == TouchId::Ready {
             assert_eq!(lock.ask(cx).password, None);
             lock.store.fail_next_retrieve(BiometricError::UserCancelled);
@@ -2047,5 +2042,618 @@ fn why_the_password_was_not_stored_is_written_down(cx: &mut TestAppContext) {
     assert!(note.contains("-34018"), "{note}");
     for secret in ["nordhafen", ".kdbx", "/", "pw"] {
         assert!(!note.contains(secret), "{secret} in {note}");
+    }
+}
+
+/// The way back to sleep: after a click on the lock button Ferris rides the
+/// lid of the chest down, on top of a lock screen that is there already.
+mod good_night {
+    use super::*;
+    use crate::ui::ds::components::ferris::drawings::{asleep, eyes_open};
+
+    /// Runs the test `good_night::test` with a home of its own.
+    fn own_home(test: &str) -> bool {
+        in_a_home_of_its_own(&format!("good_night::{test}"))
+    }
+
+    /// An open vault, with a key pressed last.
+    fn open(cx: &mut TestAppContext, touch_id: TouchId) -> Lock {
+        let lock = lock(cx, touch_id, true);
+        lock.send(cx, "pw", Input::Keyboard);
+        assert!(lock.is_open(cx));
+        drawings::take();
+        lock
+    }
+
+    /// Locks an open vault with a click on the lock button.
+    fn riding(cx: &mut TestAppContext, touch_id: TouchId) -> Lock {
+        let lock = open(cx, touch_id);
+        lock.click(cx, "toolbar-lock");
+        cx.run_until_parked();
+        assert!(eyes_open(), "{touch_id:?}: he rides");
+        lock
+    }
+
+    fn point_somewhere(lock: &Lock, cx: &mut TestAppContext) {
+        let somewhere = gpui::point(gpui::px(200.), gpui::px(200.));
+        lock.view(cx)
+            .simulate_mouse_move(somewhere, None, Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    fn unlocked(lock: &Lock, cx: &TestAppContext) -> bool {
+        lock.state
+            .read_with(cx, |state, _| state.has_any_unlocked())
+    }
+
+    fn waits(lock: &Lock, cx: &TestAppContext) -> bool {
+        lock.state.read_with(cx, |state, _| {
+            matches!(
+                state.vault_status(),
+                VaultStatus::AwaitingPassword { path, .. } if *path == lock.path
+            )
+        })
+    }
+
+    /// The vault is gone from memory, and only then something is drawn.
+    #[gpui::test]
+    fn the_vault_is_locked_before_ferris_rides(cx: &mut TestAppContext) {
+        if !own_home("the_vault_is_locked_before_ferris_rides") {
+            return;
+        }
+        app(cx);
+        let lock = open(cx, TouchId::Ready);
+        point_somewhere(&lock, cx);
+        drawings::take();
+        lock.in_window(cx, |shell, window, cx| {
+            shell.click_lock_vault(&ClickEvent::Mouse(<_>::default()), window, cx);
+            assert!(!shell.state.read(cx).has_any_unlocked());
+            assert_eq!(drawings::take(), 0, "a frame before the vault is gone");
+        });
+        cx.run_until_parked();
+        assert!(eyes_open(), "and then he rides");
+        assert!(!unlocked(&lock, cx));
+    }
+
+    /// Return, Touch ID and the password field work in the first frame of
+    /// the ride, and the first key ends it.
+    #[gpui::test]
+    fn the_lock_screen_never_waits_for_ferris(cx: &mut TestAppContext) {
+        if !own_home("the_lock_screen_never_waits_for_ferris") {
+            return;
+        }
+        app(cx);
+        let lock = riding(cx, TouchId::Ready);
+        assert!(waits(&lock, cx));
+        assert_eq!(lock.ask(cx).password, None, "Touch ID is the way in");
+        let asked = lock.store.retrieve_calls().len();
+        assert_eq!(asked, 0, "a lock is no wish to unlock");
+        lock.key(cx, "enter");
+        assert_eq!(lock.store.retrieve_calls().len(), 1);
+        assert!(lock.is_open(cx));
+        lock.view(cx).deactivate_window();
+        cx.run_until_parked();
+
+        // With a click as well, and he is still on his way then.
+        let lock = riding(cx, TouchId::Ready);
+        lock.click(cx, "unlock-submit");
+        cx.run_until_parked();
+        assert_eq!(lock.store.retrieve_calls().len(), 1);
+        assert!(lock.is_open(cx));
+        lock.view(cx).deactivate_window();
+        cx.run_until_parked();
+
+        let lock = riding(cx, TouchId::NoSensor);
+        assert!(lock.password_has_focus(cx));
+        lock.type_and_return(cx, "pw");
+        assert!(lock.is_open(cx));
+    }
+
+    /// He moves in every frame for 640 ms, then he sleeps and breathes, and
+    /// nothing asks for frames any more.
+    #[gpui::test]
+    fn the_ride_ends_asleep(cx: &mut TestAppContext) {
+        if !own_home("the_ride_ends_asleep") {
+            return;
+        }
+        app(cx);
+        let lock = riding(cx, TouchId::Ready);
+        for _ in 0..63 {
+            assert!(!asleep());
+            assert!(lock.next_frame(cx, Duration::from_millis(10)) > 0);
+        }
+        lock.next_frame(cx, Duration::from_millis(10));
+        assert!(asleep());
+        lock.next_frame(cx, Duration::from_millis(1));
+        assert_eq!(lock.next_frame(cx, Duration::from_millis(1)), 0);
+        let drawn = drawn_in(cx, &lock, 5);
+        assert!((40..=60).contains(&drawn), "{drawn} drawings in 5 s");
+        assert!(!eyes_open());
+    }
+
+    /// After a key, after a lock that nobody asked for and with Reduce
+    /// Motion he sleeps from the first frame on.
+    #[gpui::test]
+    fn without_a_click_ferris_is_asleep_at_once(cx: &mut TestAppContext) {
+        if !own_home("without_a_click_ferris_is_asleep_at_once") {
+            return;
+        }
+        type Lockup = fn(&Lock, &mut TestAppContext);
+        let ways: [(&str, Lockup); 5] = [
+            ("the shortcut", |lock, cx| {
+                cx.simulate_keystrokes(lock.handle(), "cmd-l");
+            }),
+            ("the shortcut, the pointer just moved", |lock, cx| {
+                point_somewhere(lock, cx);
+                cx.dispatch_action(lock.handle(), LockVault);
+            }),
+            ("the idle clock or macOS", |lock, cx| {
+                lock.click(cx, "toolbar-sync");
+                lock.in_window(cx, |shell, window, cx| {
+                    shell.lock_vault_automatically(window, cx);
+                });
+            }),
+            ("a key on the button", |lock, cx| {
+                point_somewhere(lock, cx);
+                lock.in_window(cx, |shell, window, cx| {
+                    let key = ClickEvent::Keyboard(<_>::default());
+                    shell.click_lock_vault(&key, window, cx);
+                });
+            }),
+            ("Reduce Motion", |lock, cx| {
+                cx.update(|cx| cx.set_reduce_motion(true));
+                lock.click(cx, "toolbar-lock");
+            }),
+        ];
+        app(cx);
+        for (way, lock_it) in ways {
+            let lock = open(cx, TouchId::Ready);
+            lock_it(&lock, cx);
+            cx.run_until_parked();
+            assert!(waits(&lock, cx), "{way}");
+            assert!(drawings::take() > 0, "{way}");
+            assert!(asleep(), "{way}: he rides");
+            lock.next_frame(cx, Duration::from_millis(10));
+            assert!(!eyes_open(), "{way}: he rides later");
+            assert!(lock.store.retrieve_calls().is_empty(), "{way}: a prompt");
+            lock.view(cx).deactivate_window();
+            cx.run_until_parked();
+        }
+    }
+
+    /// Whatever comes in between ends the ride with the sleeping picture,
+    /// and it does not go on afterwards.
+    #[gpui::test]
+    fn whatever_comes_in_between_ends_the_ride(cx: &mut TestAppContext) {
+        if !own_home("whatever_comes_in_between_ends_the_ride") {
+            return;
+        }
+        type Between = fn(&Lock, &mut TestAppContext);
+        let cases: [(&str, Between, Between); 4] = [
+            (
+                "a key",
+                |lock, cx| cx.simulate_keystrokes(lock.handle(), "shift-a"),
+                point_somewhere,
+            ),
+            (
+                "another window in front",
+                |lock, cx| lock.view(cx).deactivate_window(),
+                |lock, cx| lock.activate(cx),
+            ),
+            (
+                "a dialog",
+                |lock, cx| {
+                    lock.state
+                        .update(cx, |state, cx| state.open_overlay(Overlay::AddVault, cx));
+                },
+                |lock, cx| {
+                    lock.state.update(cx, |state, cx| state.close_overlay(cx));
+                },
+            ),
+            (
+                "Reduce Motion",
+                |_, cx| cx.update(|cx| cx.set_reduce_motion(true)),
+                |_, cx| cx.update(|cx| cx.set_reduce_motion(false)),
+            ),
+        ];
+        app(cx);
+        for (what, comes, goes) in cases {
+            let lock = riding(cx, TouchId::Ready);
+            lock.next_frame(cx, Duration::from_millis(100));
+            assert!(eyes_open(), "{what}: he is on his way");
+            comes(&lock, cx);
+            cx.run_until_parked();
+            lock.next_frame(cx, Duration::from_millis(1));
+            assert!(asleep(), "{what} leaves him on his way");
+            goes(&lock, cx);
+            cx.run_until_parked();
+            lock.next_frame(cx, Duration::from_millis(1));
+            assert!(!eyes_open(), "after {what} the ride goes on");
+            lock.view(cx).deactivate_window();
+            cx.run_until_parked();
+        }
+    }
+
+    /// A lock that waits for a save says so first. When the lock screen
+    /// follows, the click is over, and he sleeps.
+    #[gpui::test]
+    fn after_a_late_save_ferris_is_asleep(cx: &mut TestAppContext) {
+        if !own_home("after_a_late_save_ferris_is_asleep") {
+            return;
+        }
+        app(cx);
+        let lock = open(cx, TouchId::Ready);
+        point_somewhere(&lock, cx);
+        lock.in_window(cx, |shell, window, cx| {
+            shell.state.update(cx, |state, cx| {
+                let browser = state.vault_browser().expect("an open vault");
+                state
+                    .create_group(&browser.snapshot.root.id, "Later", cx)
+                    .expect("a new group, which is saved");
+            });
+            shell.click_lock_vault(&ClickEvent::Mouse(<_>::default()), window, cx);
+            let state = shell.state.read(cx);
+            assert!(matches!(
+                state.vault_status(),
+                VaultStatus::LockedPendingSave
+            ));
+            assert!(!state.has_any_unlocked());
+        });
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if waits(&lock, cx) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(waits(&lock, cx), "and then its lock screen");
+        assert!(!eyes_open());
+    }
+
+    /// A dialog that opened with the lock stays, and the lock screen is there
+    /// once it is closed.
+    #[gpui::test]
+    fn a_dialog_that_is_open_already_stays(cx: &mut TestAppContext) {
+        if !own_home("a_dialog_that_is_open_already_stays") {
+            return;
+        }
+        app(cx);
+        let lock = open(cx, TouchId::Ready);
+        lock.state.update(cx, |state, cx| {
+            let _ = state.lock_vault(cx);
+            state.open_overlay(crate::app::Overlay::Settings, cx);
+        });
+        cx.run_until_parked();
+        lock.state.update(cx, |state, cx| {
+            assert!(matches!(state.overlay(), crate::app::Overlay::Settings));
+            state.close_overlay(cx);
+        });
+        cx.run_until_parked();
+        assert!(waits(&lock, cx));
+        assert_eq!(lock.store.retrieve_calls().len(), 0, "Touch ID waits");
+    }
+
+    /// Escape leaves the lock screen for the list of vaults, as before, and
+    /// a lock there does not lead back.
+    #[gpui::test]
+    fn escape_leads_on_to_the_other_vaults(cx: &mut TestAppContext) {
+        if !own_home("escape_leads_on_to_the_other_vaults") {
+            return;
+        }
+        app(cx);
+        let lock = riding(cx, TouchId::Ready);
+        cx.simulate_keystrokes(lock.handle(), "cmd-l");
+        cx.run_until_parked();
+        assert!(waits(&lock, cx));
+        for key in ["escape", "cmd-l"] {
+            lock.key(cx, key);
+            lock.state.read_with(cx, |state, _| {
+                assert!(matches!(state.vault_status(), VaultStatus::Empty), "{key}");
+            });
+            assert_eq!(lock.stage(cx), None, "{key}");
+        }
+    }
+}
+
+/// What locks an app that is locked already: the person again, macOS, or the
+/// window that closes. The lock screen stays, and what was typed goes.
+mod locked_again {
+    use super::*;
+    use crate::ui::ds::components::ferris::drawings::{asleep, eyes_open};
+    use crate::ui::legacy::shell::tasks::fake_session_lock::FakeSessionLock;
+
+    /// Runs the test `locked_again::test` with a home of its own.
+    fn own_home(test: &str) -> bool {
+        in_a_home_of_its_own(&format!("locked_again::{test}"))
+    }
+
+    fn on_lock_screen(state: &Entity<AppState>, path: &std::path::Path, cx: &TestAppContext) {
+        state.read_with(cx, |state, _| {
+            assert!(!state.has_any_unlocked());
+            let VaultStatus::AwaitingPassword { path: waits, .. } = state.vault_status() else {
+                panic!("another screen than the lock screen");
+            };
+            assert_eq!(waits, path);
+        });
+    }
+
+    fn password_is_protected(lock: &Lock, cx: &mut TestAppContext) -> bool {
+        lock.password_has_focus(cx)
+            && lock.in_window(cx, |shell, _, cx| {
+                shell.secure_input.is_some() && secure_input::held(cx)
+            })
+    }
+
+    type Again = fn(&Lock, &FakeSessionLock, &mut TestAppContext);
+
+    const WAYS: [(&str, Again); 3] = [
+        ("the shortcut", |lock, _, cx| {
+            cx.simulate_keystrokes(lock.handle(), "cmd-l");
+        }),
+        ("macOS", |_, macos, _| macos.lock()),
+        ("the window closes", |lock, _, cx| {
+            // What `request_window_close` does, without hiding the app, which
+            // the test platform cannot do. Then a click in the Dock.
+            lock.state
+                .update(cx, |state, cx| assert!(state.lock_vault(cx)));
+            lock.view(cx).deactivate_window();
+            cx.run_until_parked();
+            lock.activate(cx);
+        }),
+    ];
+
+    /// The lock screen in a window that listens to a macOS of its own.
+    fn lock_and_macos(cx: &mut TestAppContext, touch_id: TouchId) -> (Lock, FakeSessionLock) {
+        let macos = cx.update(FakeSessionLock::install);
+        (lock(cx, touch_id, true), macos)
+    }
+
+    #[gpui::test]
+    fn during_the_ride_the_lock_screen_stays(cx: &mut TestAppContext) {
+        if !own_home("during_the_ride_the_lock_screen_stays") {
+            return;
+        }
+        app(cx);
+        for (way, again) in WAYS {
+            let (lock, macos) = lock_and_macos(cx, TouchId::Ready);
+            lock.send(cx, "pw", Input::Keyboard);
+            lock.click(cx, "toolbar-lock");
+            cx.run_until_parked();
+            lock.next_frame(cx, Duration::from_millis(100));
+            assert!(eyes_open(), "{way}: he is on his way");
+
+            again(&lock, &macos, cx);
+            cx.run_until_parked();
+            on_lock_screen(&lock.state, &lock.path, cx);
+            lock.next_frame(cx, Duration::from_millis(1));
+            assert!(asleep(), "{way}: he goes on");
+            assert!(lock.store.retrieve_calls().is_empty(), "{way}: a prompt");
+            lock.view(cx).deactivate_window();
+            cx.run_until_parked();
+        }
+    }
+
+    /// The caret is back in the empty field, and secure input holds for what
+    /// is typed next.
+    #[gpui::test]
+    fn what_was_typed_goes_and_the_field_stays_protected(cx: &mut TestAppContext) {
+        if !own_home("what_was_typed_goes_and_the_field_stays_protected") {
+            return;
+        }
+        app(cx);
+        for (way, again) in WAYS {
+            let (lock, macos) = lock_and_macos(cx, TouchId::NoSensor);
+            cx.simulate_input(lock.handle(), "p");
+            assert!(password_is_protected(&lock, cx), "{way}: before");
+
+            again(&lock, &macos, cx);
+            cx.run_until_parked();
+            on_lock_screen(&lock.state, &lock.path, cx);
+            assert_eq!(lock.typed(cx), 0, "{way}");
+            assert!(password_is_protected(&lock, cx), "{way}: after");
+            lock.type_and_return(cx, "pw");
+            assert!(lock.is_open(cx), "{way}");
+            lock.view(cx).deactivate_window();
+            cx.run_until_parked();
+        }
+    }
+
+    /// GPUI finds out about the caret by comparing frames, and a hidden
+    /// window draws none. When the lock came meanwhile, the field is
+    /// protected from the first key on all the same.
+    #[gpui::test]
+    fn a_window_that_was_hidden_protects_the_field(cx: &mut TestAppContext) {
+        if !own_home("a_window_that_was_hidden_protects_the_field") {
+            return;
+        }
+        app(cx);
+        let (lock, macos) = lock_and_macos(cx, TouchId::NoSensor);
+        assert!(password_is_protected(&lock, cx));
+        lock.view(cx).deactivate_window();
+        cx.skip_drawing();
+        macos.lock();
+        cx.run_until_parked();
+        assert!(!cx.update(|cx| secure_input::held(cx)), "behind others");
+        lock.activate(cx);
+        assert!(password_is_protected(&lock, cx));
+    }
+
+    /// Nothing is left of the visit before the lock: Touch ID is the way in
+    /// again, and no sentence speaks of a password that is gone.
+    #[gpui::test]
+    fn the_lock_screen_begins_anew(cx: &mut TestAppContext) {
+        if !own_home("the_lock_screen_begins_anew") {
+            return;
+        }
+        app(cx);
+        for (way, again) in WAYS {
+            let (lock, macos) = lock_and_macos(cx, TouchId::Ready);
+            lock.send(cx, "wrong", Input::Keyboard);
+            assert!(lock.ask(cx).password.expect("the field").wrong);
+
+            again(&lock, &macos, cx);
+            cx.run_until_parked();
+            on_lock_screen(&lock.state, &lock.path, cx);
+            let ask = lock.ask(cx);
+            assert_eq!((ask.password, ask.error), (None, None), "{way}");
+            assert_eq!(ask.way, Way::TouchId, "{way}");
+            lock.view(cx).deactivate_window();
+            cx.run_until_parked();
+        }
+    }
+
+    /// The Mac wakes up a few seconds after the person is back, and there is
+    /// nothing left to lock. What they typed since stays, and so does an
+    /// unlock that is under way.
+    #[gpui::test]
+    fn the_mac_that_wakes_up_takes_nothing_away(cx: &mut TestAppContext) {
+        if !own_home("the_mac_that_wakes_up_takes_nothing_away") {
+            return;
+        }
+        app(cx);
+        let (lock, macos) = lock_and_macos(cx, TouchId::NoSensor);
+        lock.send(cx, "pw", Input::Keyboard);
+        assert!(lock.is_open(cx));
+        macos.lock();
+        cx.run_until_parked();
+        on_lock_screen(&lock.state, &lock.path, cx);
+        lock.state
+            .update(cx, |state, _| state.assume_unlocked_long_ago());
+
+        cx.simulate_input(lock.handle(), "p");
+        macos.wake();
+        cx.run_until_parked();
+        on_lock_screen(&lock.state, &lock.path, cx);
+        assert_eq!(lock.typed(cx), 1, "the password is typed on");
+        assert!(password_is_protected(&lock, cx));
+
+        lock.state
+            .update(cx, |state, cx| state.begin_open(lock.path.clone(), cx));
+        macos.wake();
+        cx.run_until_parked();
+        lock.state.read_with(cx, |state, _| {
+            assert!(matches!(state.vault_status(), VaultStatus::Opening { .. }));
+        });
+    }
+
+    /// A lock in the middle of an unlock ends it, and the vault that opens
+    /// too late stays shut.
+    #[gpui::test]
+    fn a_lock_during_an_unlock_leaves_the_vault_locked(cx: &mut TestAppContext) {
+        if !own_home("a_lock_during_an_unlock_leaves_the_vault_locked") {
+            return;
+        }
+        app(cx);
+        for touch_id in [TouchId::NoSensor, TouchId::Ready] {
+            let lock = lock(cx, touch_id, true);
+            lock.in_window(cx, |shell, window, cx| {
+                if touch_id == TouchId::Ready {
+                    shell.submit_biometric_unlock(window, cx);
+                } else {
+                    shell
+                        .password_input
+                        .update(cx, |input, cx| input.set_value("pw", window, cx));
+                    shell.submit_password(window, cx);
+                }
+                assert!(crate::app::unlock::touch_id::unlock_under_way(
+                    shell.state.read(cx)
+                ));
+                shell.lock_vault(window, cx);
+            });
+            cx.run_until_parked();
+            on_lock_screen(&lock.state, &lock.path, cx);
+            lock.view(cx).deactivate_window();
+            cx.run_until_parked();
+        }
+    }
+
+    /// While another vault waits for its password, the one that is still open
+    /// behind it is locked too, and the screen stays as it is.
+    #[gpui::test]
+    fn the_vault_that_waits_stays_on_the_screen(cx: &mut TestAppContext) {
+        if !own_home("the_vault_that_waits_stays_on_the_screen") {
+            return;
+        }
+        app(cx);
+        for (way, again) in WAYS {
+            let (lock, macos) = lock_and_macos(cx, TouchId::NoSensor);
+            lock.send(cx, "pw", Input::Keyboard);
+            let other = lock.path.with_file_name("other.kdbx");
+            write_vault(&other);
+            lock.state
+                .update(cx, |state, cx| state.request_password(other.clone(), cx));
+            cx.run_until_parked();
+            assert!(
+                lock.state
+                    .read_with(cx, |state, _| state.has_any_unlocked()),
+                "{way}: the first vault is open behind it"
+            );
+
+            again(&lock, &macos, cx);
+            cx.run_until_parked();
+            on_lock_screen(&lock.state, &other, cx);
+            lock.view(cx).deactivate_window();
+            cx.run_until_parked();
+        }
+    }
+
+    /// The vault may lie on a share that is gone. The lock does not ask the
+    /// disk for its key file, and the answer comes in later. A password that
+    /// is sent before that opens the vault all the same.
+    #[gpui::test]
+    fn the_key_file_is_looked_for_after_the_lock(cx: &mut TestAppContext) {
+        if !own_home("the_key_file_is_looked_for_after_the_lock") {
+            return;
+        }
+        app(cx);
+        let lock = lock(cx, TouchId::NoSensor, false);
+        let key_file = lock.path.with_extension("key");
+        std::fs::write(&key_file, [7u8; 32]).expect("write the key file");
+        let database = Database::with_config(DatabaseConfig {
+            kdf_config: KdfConfig::Aes { rounds: 1_000 },
+            ..DatabaseConfig::default()
+        });
+        let key = DatabaseKey::new()
+            .with_password("pw")
+            .with_keyfile(&mut std::fs::File::open(&key_file).expect("open the key file"))
+            .expect("a key");
+        let mut file = std::fs::File::create(&lock.path).expect("create the vault file");
+        database.save(&mut file, key).expect("write the vault file");
+        lock.state.update(cx, |state, cx| {
+            state.request_password(lock.path.clone(), cx);
+        });
+        cx.run_until_parked();
+        let pending = |cx: &TestAppContext| {
+            lock.state
+                .read_with(cx, |state, _| state.pending_unlock_keyfile())
+        };
+        assert_eq!(pending(cx), Some(key_file.clone()));
+        lock.send(cx, "pw", Input::Keyboard);
+        assert!(lock.is_open(cx));
+
+        let locks = |shell: &mut AppShell, window: &mut Window, cx: &mut Context<AppShell>| {
+            shell.lock_vault(window, cx);
+            let prompt = shell.state.read(cx).unlock_prompt().expect("locked");
+            assert_eq!(prompt.keyfile, None, "the disk was asked");
+        };
+        lock.in_window(cx, locks);
+        cx.run_until_parked();
+        assert_eq!(pending(cx), Some(key_file));
+        assert_eq!(
+            lock.ask(cx).password.expect("the way in").key_file,
+            KeyFile::Field
+        );
+        lock.type_and_return(cx, "pw");
+        assert!(lock.is_open(cx));
+
+        lock.in_window(cx, |shell, window, cx| {
+            locks(shell, window, cx);
+            shell
+                .password_input
+                .update(cx, |input, cx| input.set_value("pw", window, cx));
+            shell.submit_password(window, cx);
+        });
+        cx.run_until_parked();
+        assert!(lock.is_open(cx), "sent before the disk has answered");
     }
 }

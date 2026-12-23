@@ -1073,6 +1073,8 @@ pub struct ColorSet {
     pub brand_ferris_eye: Color,
     /// Ferris, glint in the eyes
     pub brand_ferris_glint: Color,
+    /// Inside of the chest, where its lid stands open
+    pub brand_ferris_hollow: Color,
     /// Ferris, key
     pub brand_ferris_key: Color,
     /// Bands, fittings and lock plate of the chest
@@ -1262,6 +1264,7 @@ pub static LIGHT: ColorSet = ColorSet {
     brand_ferris_claw: primitive::COPPER_553,
     brand_ferris_eye: primitive::SAND_272,
     brand_ferris_glint: primitive::SAND_1000,
+    brand_ferris_hollow: primitive::PATINA_401,
     brand_ferris_key: primitive::PATINA_576,
     brand_ferris_metal: primitive::SAND_893,
     brand_ferris_shell: primitive::BRAND_653,
@@ -1535,6 +1538,7 @@ pub static DARK: ColorSet = ColorSet {
     brand_ferris_claw: primitive::COPPER_553,
     brand_ferris_eye: primitive::SAND_197,
     brand_ferris_glint: primitive::SAND_1000,
+    brand_ferris_hollow: primitive::PATINA_401,
     brand_ferris_key: primitive::PATINA_576,
     brand_ferris_metal: primitive::SAND_893,
     brand_ferris_shell: primitive::BRAND_653,
@@ -1808,6 +1812,7 @@ pub static LIGHT_HC: ColorSet = ColorSet {
     brand_ferris_claw: primitive::COPPER_553,
     brand_ferris_eye: primitive::SAND_272,
     brand_ferris_glint: primitive::SAND_1000,
+    brand_ferris_hollow: primitive::PATINA_401,
     brand_ferris_key: primitive::PATINA_576,
     brand_ferris_metal: primitive::SAND_893,
     brand_ferris_shell: primitive::BRAND_653,
@@ -2049,6 +2054,7 @@ pub static DARK_HC: ColorSet = ColorSet {
     brand_ferris_claw: primitive::COPPER_553,
     brand_ferris_eye: primitive::SAND_197,
     brand_ferris_glint: primitive::SAND_1000,
+    brand_ferris_hollow: primitive::PATINA_401,
     brand_ferris_key: primitive::PATINA_576,
     brand_ferris_metal: primitive::SAND_893,
     brand_ferris_shell: primitive::BRAND_653,
@@ -2293,6 +2299,7 @@ impl ColorSet {
             "brand.ferris.claw" => self.brand_ferris_claw,
             "brand.ferris.eye" => self.brand_ferris_eye,
             "brand.ferris.glint" => self.brand_ferris_glint,
+            "brand.ferris.hollow" => self.brand_ferris_hollow,
             "brand.ferris.key" => self.brand_ferris_key,
             "brand.ferris.metal" => self.brand_ferris_metal,
             "brand.ferris.shell" => self.brand_ferris_shell,

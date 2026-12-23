@@ -82,6 +82,7 @@ pub fn render(
         Ferris::asleep()
     }
     .noting(shell.breath())
+    .after(shell.ride())
     .width(place.figure);
     let footer = footer(&screen, shell, cx);
     let heading = heading(&screen.vault, Some(&screen.path), cx);

@@ -80,7 +80,12 @@ fn lock_clears_clipboard_ownership(cx: &mut TestAppContext) {
         .unwrap();
     cx.run_until_parked();
     state.read_with(cx, |state, _| {
-        assert!(matches!(state.vault_status(), VaultStatus::Empty));
+        assert!(!state.has_any_unlocked());
+        // A lock leads to the lock screen of the vault that was open.
+        assert!(matches!(
+            state.vault_status(),
+            VaultStatus::AwaitingPassword { path: locked, .. } if *locked == path
+        ));
     });
     assert!(
         !service.read_with(cx, |service, _| service.has_pending()),

@@ -49,7 +49,7 @@ Each page has the component's name and its source file at the top, then the stat
 | action bar | One action, a web login, after a copy, after a copy with no room for the seconds, after a copy that is kept, cleared, a production system to choose first, a decision, a decision a day old, what failed, matches that look the same, offline, the list open, nothing selected, and a bar too narrow for everything. |
 | action list | A system, a production system that waits, a web login, nothing selected, and one that takes the arrow keys and Return once it was clicked and says what ran. |
 | panel footer | Each of the seven tones (normal, a production system to choose first, a decision, a decision a day old, offline, matches that look the same, an update ready), with three more shortcuts and with none; then the line about what to connect to first, the menu open, and nothing but the menu button. |
-| Ferris | Asleep, awake and breathing; the wake-up in steps of 40 ms; and asleep at a smaller size. |
+| Ferris | A small lock screen that a click on the chest locks and a button opens; the moments of the main window, each on a sheet of its own and set off as in the app; the lock button, and the roll button with and without its motion; then the still pictures, and every motion in steps. |
 | glyphs | Every glyph in `icons::all()` at 12, 16 and 20 points, with its name under it. |
 | status shapes | The four status glyphs side by side at 64 points in the text color, so the shape alone tells them apart, and at 20 points in the color of each status. |
 | Kit glyphs | Each Lucide glyph of the Kit that the app draws again under `assets/icons/`: the app's drawing, which every Kit control shows, next to the Kit's own, at 16 and 32 points. |
@@ -114,7 +114,7 @@ The two scans read every `.rs` file under `examples/design_gallery/` except `tes
 - The status shapes at 64 points are the glyph files scaled up, stroke included. They show the shape, not how the glyph looks at the sizes the app uses.
 - The gallery sets Reduce Motion and VoiceOver off in its appearance. It does not show the components with Reduce Motion on.
 - The `assistive` switch of the secret field and the one-time code ring changes only what VoiceOver reads, not what shows. The gallery leaves it off.
-- The pages show what each component draws, not what a screen does with it: selection does not move in the result list, and the footer's menu button opens nothing. Apart from the text fields and the switch and secret field that answer clicks, nothing on a page keeps a change from a click or a key.
+- The pages show what each component draws, not what a screen does with it: selection does not move in the result list, and the footer's menu button opens nothing. Apart from the text fields, the switch and secret field that answer clicks, and the page "Ferris", nothing on a page keeps a change from a click or a key.
 
 ## Not done
 

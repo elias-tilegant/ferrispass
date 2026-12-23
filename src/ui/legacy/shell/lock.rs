@@ -21,11 +21,18 @@ impl AppShell {
             .state
             .update(cx, |state, cx| state.rehydrate_most_recent_park(cx));
         if !rehydrated {
-            self.lock_vault(window, cx);
+            self.leave_lock_screen();
+            self.lock_and_wipe(window, cx);
         }
     }
 
     pub fn lock_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_vault_on_screen(cx);
+        self.lock_and_wipe(window, cx);
+        self.show_what_was_locked(cx);
+    }
+
+    fn lock_and_wipe(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Nothing typed after a lock is protected by an earlier hold, whoever
         // took it: the field's guard goes, and so does every other one.
         self.secure_input = None;

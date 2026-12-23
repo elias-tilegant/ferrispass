@@ -79,8 +79,12 @@ fn automatic_lock_discards_the_draft_and_says_so(cx: &mut TestAppContext) {
         assert_eq!(shell.new_entry_title_input.read(cx).value(), "");
     });
     state.read_with(cx, |state, _| {
-        assert!(matches!(state.vault_status(), VaultStatus::Empty));
         assert!(!state.has_any_unlocked());
+        // A lock leads to the lock screen of the vault that was open.
+        assert!(matches!(
+            state.vault_status(),
+            VaultStatus::AwaitingPassword { .. }
+        ));
     });
     let notice = take_error_notice().expect("the user has to be told the draft is gone");
     assert!(

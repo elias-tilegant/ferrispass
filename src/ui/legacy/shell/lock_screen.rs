@@ -19,7 +19,7 @@ use gpui::{App, ScrollHandle};
 use super::*;
 use crate::app::unlock::failure::UnlockFailure;
 use crate::app::{BiometricAttempt, VaultStatus};
-use crate::ui::ds::components::{BreathPhase, WakeUp};
+use crate::ui::ds::components::{BreathPhase, Ride, WakeUp};
 use crate::ui::ds::motion::{self, Input, Shake};
 use crate::ui::vm::lock::{Ask, CostOnScreen, Facts, Progress, Sensor, Stage, shown_name};
 use crate::ui::vm::panel::vault_name;
@@ -31,6 +31,11 @@ pub(super) struct LockParts {
     scroll: ScrollHandle,
     /// The breath as Ferris last showed it. He wakes up out of it.
     breath: BreathPhase,
+    /// The ride on the lid after a click on a lock button.
+    ride: Ride,
+    /// The vault this window shows, open or locked. While everything is
+    /// locked it is the one from before the lock.
+    on_screen: Option<PathBuf>,
     /// The key file its field names, until a path is typed there. The field
     /// is the same for every vault, so this is not part of a visit.
     key_file: Option<PathBuf>,
@@ -42,6 +47,8 @@ impl LockParts {
             switch: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             breath: BreathPhase::default(),
+            ride: Ride::default(),
+            on_screen: None,
             key_file: None,
         }
     }
@@ -257,6 +264,11 @@ impl AppShell {
             .any(|field| field.read(cx).focus_handle(cx).is_focused(window))
     }
 
+    fn password_has_caret(&self, window: &Window, cx: &App) -> bool {
+        let password = self.password_input.read(cx);
+        password.focus_handle(cx).is_focused(window)
+    }
+
     fn focus_password(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.password_input
             .update(cx, |input, cx| input.focus(window, cx));
@@ -272,6 +284,68 @@ impl AppShell {
 
     pub(crate) fn breath(&self) -> &BreathPhase {
         &self.lock_parts.breath
+    }
+
+    pub(crate) fn ride(&self) -> &Ride {
+        &self.lock_parts.ride
+    }
+
+    /// After a click on a lock button Ferris rides the lid of the chest down.
+    /// The vault is locked before this is called, and the screen is complete
+    /// under the ride. A lock that still waits for a save has another screen
+    /// first, and he is asleep when this one follows.
+    pub(super) fn ride_the_lid_down(&self, click: &ClickEvent, cx: &App) {
+        let waits = matches!(
+            self.state.read(cx).vault_status(),
+            VaultStatus::LockedPendingSave
+        );
+        if !waits {
+            self.lock_parts.ride.begin(motion::input_of(click), cx);
+        }
+    }
+
+    /// Remembers which vault this window is about. A lock leads back to it.
+    pub(super) fn note_vault_on_screen(&mut self, cx: &App) {
+        self.lock_parts.on_screen = match self.state.read(cx).vault_status() {
+            VaultStatus::Open { path, .. }
+            | VaultStatus::Opening { path }
+            | VaultStatus::AwaitingPassword { path, .. } => Some(path.clone()),
+            // Everything is locked, or will be after the last save.
+            VaultStatus::Empty | VaultStatus::LockedPendingSave => return,
+            VaultStatus::Error { .. } => None,
+        };
+    }
+
+    /// The person leaves the lock screen for the list of vaults, and nothing
+    /// brings it back.
+    pub(super) fn leave_lock_screen(&mut self) {
+        self.lock_parts.on_screen = None;
+    }
+
+    /// A lock leads to the lock screen of the vault that was on the screen,
+    /// whoever locked it and however long its last save took. That holds for
+    /// a vault that was open and for one that waited for its password: a
+    /// second lock changes nothing but what was typed. Touch ID waits there
+    /// until someone asks for it, since a lock is not a wish to unlock.
+    ///
+    /// Runs with every change of the state, and at the end of a lock of the
+    /// shell itself, so that whatever opens next, such as the settings from
+    /// the menu bar, finds the lock screen there.
+    pub(super) fn show_what_was_locked(&mut self, cx: &mut Context<Self>) {
+        self.note_vault_on_screen(cx);
+        let state = self.state.read(cx);
+        // A dialog that is open already would go with the request.
+        if !matches!(state.vault_status(), VaultStatus::Empty) || state.overlay().is_active() {
+            return;
+        }
+        let Some(path) = self.lock_parts.on_screen.take() else {
+            return;
+        };
+        self.visit = LockVisit::default();
+        // Only the click that begins a ride right after this has one.
+        self.lock_parts.ride.end();
+        self.state
+            .update(cx, |state, cx| state.ask_again_after_lock(path, cx));
     }
 
     /// Notes since when the screen asks about the cost. Under a dialog of the
@@ -318,6 +392,7 @@ impl AppShell {
     /// the caret. Runs on every change of the state and of what was asked
     /// for on the screen, not while drawing.
     pub(super) fn sync_lock_visit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_what_was_locked(cx);
         let (vault, open) = {
             let state = self.state.read(cx);
             let open = match state.vault_status() {
@@ -326,6 +401,7 @@ impl AppShell {
             };
             (locked_vault(state).cloned(), open)
         };
+        let had_caret = self.password_has_caret(window, cx);
         if self.visit.vault != vault {
             let left = std::mem::take(&mut self.visit);
             self.leaving = None;
@@ -372,6 +448,12 @@ impl AppShell {
             }
         }
         self.follow_focus(window, cx);
+        // A lock lets go of secure input. When it leads back to the field
+        // that had the caret, GPUI finds the focus where it was in the last
+        // frame and reports nothing.
+        if had_caret && self.secure_input.is_none() && self.password_has_caret(window, cx) {
+            self.hold_secure_input(window, cx);
+        }
     }
 
     fn shown(&self, window: &Window, cx: &App) -> Shown {
@@ -483,18 +565,23 @@ impl AppShell {
         });
     }
 
-    /// Looks whether the vault's file is where it was, off the foreground:
-    /// it may lie on a share that takes its time to answer. Nothing waits
-    /// for the answer: until it is in, the file counts as being there.
+    /// Looks whether the vault's file is where it was, and for a key file
+    /// next to it if none is known, off the foreground: it may lie on a share
+    /// that takes its time to answer. Nothing waits for the answer: until it
+    /// is in, the file counts as being there.
     fn look_for_vault_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.visit.vault.clone() else {
             return;
         };
-        let look = cx.background_spawn(async move { VaultFile::look(&path) });
+        let look = cx.background_spawn(async move {
+            let key_file = KeePassRepository::suggested_keyfile(&path);
+            (VaultFile::look(&path), key_file)
+        });
         // Kept with the visit: a look for another vault ends with it.
         self.visit.look = Some(cx.spawn_in(window, async move |shell, cx| {
-            let file = look.await;
+            let (file, key_file) = look.await;
             let _ = shell.update_in(cx, |shell, window, cx| {
+                shell.take_key_file(key_file, cx);
                 let before = shell.visit.file.replace(file);
                 if before == Some(file) {
                     return;
@@ -517,6 +604,29 @@ impl AppShell {
                 cx.notify();
             });
         }));
+    }
+
+    /// A key file was found next to the vault. It is the one to use unless
+    /// one was found before, which the person may have taken out of the field
+    /// since, or one is typed there.
+    fn take_key_file(&mut self, found: Option<PathBuf>, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        if found.is_none()
+            || self.visit.key_file_found.is_some()
+            || state.pending_unlock_path().is_none()
+            || state.pending_unlock_keyfile().is_some()
+        {
+            return;
+        }
+        self.visit.key_file_found = found.clone();
+        self.state
+            .update(cx, |state, cx| state.set_unlock_keyfile(found, cx));
+    }
+
+    /// Whether nobody knows yet if a key file lies next to the vault. After
+    /// a lock the screen is up before the disk was asked.
+    pub(super) fn key_file_is_unknown(&self) -> bool {
+        self.visit.file.is_none() && self.visit.key_file_found.is_none()
     }
 
     /// Brings up the password field with the caret in it, for the quiet

@@ -150,12 +150,16 @@ impl AppShell {
                         // SessionDidBecomeActive, …) are trailing fail-safes
                         // delivered seconds after the user is back. If they
                         // already unlocked the vault again, such an event
-                        // must not wipe that unlock mid-typing. Genuine Lock
-                        // events never get this grace.
+                        // must not wipe that unlock mid-typing. Nor must it
+                        // take the password they are typing, or the unlock
+                        // that is under way, when there is no vault in memory
+                        // to lock. Genuine Lock events never get this grace.
                         const POST_UNLOCK_GRACE: std::time::Duration =
                             std::time::Duration::from_secs(5);
+                        let state = shell.state.read(cx);
                         if strongest == crate::session_lock::SessionLockEvent::PostWake
-                            && shell.state.read(cx).unlocked_within(POST_UNLOCK_GRACE)
+                            && (state.unlocked_within(POST_UNLOCK_GRACE)
+                                || !state.holds_a_decrypted_vault())
                         {
                             return;
                         }
@@ -347,6 +351,11 @@ pub(super) mod fake_session_lock {
         pub(in crate::ui::legacy::shell) fn lock(&self) {
             self.lock_latch.store(true, Ordering::Release);
             let _ = self.sender.try_send(SessionLockEvent::Lock);
+        }
+
+        /// What it does when the Mac is back.
+        pub(in crate::ui::legacy::shell) fn wake(&self) {
+            let _ = self.sender.try_send(SessionLockEvent::PostWake);
         }
     }
 }

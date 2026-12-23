@@ -12,9 +12,8 @@ use crate::app::{
     AppState, CopyValueKind, SaveStatus, SyncTone, VaultBrowserModel, VaultStatus, VaultSummary,
     actions::{
         CopyCode, CopyPassword, CopyUrl, CopyUsername, DeleteEntry, DeleteGroup, DuplicateEntry,
-        EditEntry, LockVault, MoveEntryToGroup, NewEntry, NewGroup, NewSubgroup, OpenAddVault,
-        OpenSettings, OpenSyncSettings, OpenVault, OpenVaultSwitcher, RenameGroupOp, SaveVault,
-        SyncNow,
+        EditEntry, MoveEntryToGroup, NewEntry, NewGroup, NewSubgroup, OpenAddVault, OpenSettings,
+        OpenSyncSettings, OpenVault, OpenVaultSwitcher, RenameGroupOp, SaveVault, SyncNow,
     },
 };
 use crate::domain::{FaviconImage, VaultEntry, VaultGroup, VaultSnapshot};
@@ -969,13 +968,15 @@ fn workspace_toolbar(
             }),
             false,
             !is_lock_pending,
-            cx.listener(move |_: &mut AppShell, _: &ClickEvent, window, cx| {
-                if is_open {
-                    window.dispatch_action(Box::new(LockVault), cx);
-                } else {
-                    window.dispatch_action(Box::new(OpenVault), cx);
-                }
-            }),
+            cx.listener(
+                move |shell: &mut AppShell, click: &ClickEvent, window, cx| {
+                    if is_open {
+                        shell.click_lock_vault(click, window, cx);
+                    } else {
+                        window.dispatch_action(Box::new(OpenVault), cx);
+                    }
+                },
+            ),
         ))
 }
 
@@ -1005,6 +1006,7 @@ fn toolbar_button(
 
     h_flex()
         .id(id)
+        .debug_selector(|| id.into())
         .h(px(26.))
         .px(px(10.))
         .gap_1p5()

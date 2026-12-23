@@ -216,6 +216,13 @@ impl AppState {
         })
     }
 
+    /// The last unlock is no longer recent, for tests: the clock of this
+    /// check is the one of the system.
+    #[cfg(test)]
+    pub(crate) fn assume_unlocked_long_ago(&mut self) {
+        self.last_unlock_at = None;
+    }
+
     /// Whether the deferred-lock screen may offer "Discard changes and
     /// lock": every remaining save has actually failed, or the deferred
     /// lock has been waiting long past any realistic save duration - the

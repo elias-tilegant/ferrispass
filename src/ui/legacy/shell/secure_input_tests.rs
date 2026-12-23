@@ -213,14 +213,20 @@ fn lock_releases_secure_input(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!shell_holds(cx, &harness));
     harness.state.read_with(cx, |state, _| {
-        assert!(matches!(state.vault_status(), VaultStatus::Empty));
+        assert!(matches!(
+            state.vault_status(),
+            VaultStatus::AwaitingPassword { .. }
+        ));
     });
-    assert_eq!(harness.fake.api.disables(), 1);
+    // The lock screen stays, and its field took a hold of its own until the
+    // disk said that the vault's file is not there and the field went.
+    assert_eq!(harness.fake.api.enables(), 2);
+    assert_eq!(harness.fake.api.disables(), 2);
 
     drop(other);
     assert_eq!(
         harness.fake.api.disables(),
-        1,
+        2,
         "a guard from before the lock disabled again"
     );
     assert!(!harness.fake.held());

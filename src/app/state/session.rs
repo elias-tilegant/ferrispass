@@ -231,6 +231,29 @@ impl AppState {
         if self.switch_to_unlocked(&path, cx) {
             return;
         }
+        let keyfile = crate::keepass::KeePassRepository::suggested_keyfile(&path);
+        self.wait_for_password(path, keyfile, cx);
+    }
+
+    /// Asks again for the vault at `path`, which was on the screen when
+    /// everything was locked. Touch ID waits until someone asks for it.
+    ///
+    /// This does not look for a key file next to the vault. The vault can lie
+    /// on a share that no longer answers, and the frame that takes its
+    /// contents off the screen must not wait for that.
+    pub(crate) fn ask_again_after_lock(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        debug_assert!(matches!(self.vault, VaultStatus::Empty));
+        self.wait_for_password(path, None, cx);
+        // Before anything reads the new request.
+        self.require_biometric_confirmation();
+    }
+
+    fn wait_for_password(
+        &mut self,
+        path: PathBuf,
+        keyfile: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
         self.rotate_auto_type_context();
         self.vault_selection_error = None;
         self.clear_pending_sync_unless(&path);
@@ -241,7 +264,6 @@ impl AppState {
         // user switches to it again (or hits Esc, which rehydrates the
         // most-recently parked one).
         self.park_active();
-        let keyfile = crate::keepass::KeePassRepository::suggested_keyfile(&path);
         self.vault = VaultStatus::AwaitingPassword {
             path,
             keyfile,
@@ -333,5 +355,11 @@ impl AppState {
     /// parked vaults are still decrypted in memory.
     pub fn has_any_unlocked(&self) -> bool {
         matches!(self.vault, VaultStatus::Open { .. }) || !self.parked.is_empty()
+    }
+
+    /// Whether a decrypted vault is in memory for any reason: unlocked, or
+    /// locked and kept until its last save is done.
+    pub fn holds_a_decrypted_vault(&self) -> bool {
+        self.has_any_unlocked() || matches!(self.vault, VaultStatus::LockedPendingSave)
     }
 }

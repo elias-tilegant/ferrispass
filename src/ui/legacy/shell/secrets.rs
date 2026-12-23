@@ -384,7 +384,7 @@ impl AppShell {
 
     pub fn click_lock_vault(
         &mut self,
-        _: &ClickEvent,
+        click: &ClickEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -394,5 +394,6 @@ impl AppShell {
             return;
         }
         self.lock_vault(window, cx);
+        self.ride_the_lid_down(click, cx);
     }
 }
