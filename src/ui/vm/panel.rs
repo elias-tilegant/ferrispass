@@ -16,19 +16,25 @@
 //!   has not picked with ↓ or ⌘1 to ⌘9. The footer says so instead of naming
 //!   an action, and [`FooterModel::primary`] is `None`. The rule itself is
 //!   the registry's, the availability of `entry.primary`; this model asks it.
+//!   The first ↓ picks the highlighted production system and stays on it.
 //! - When the selected row stands for the same system as other rows, the
 //!   same SID and client at two customers, say, the footer counts them
-//!   ("2 identical matches"). While Return waits for a production system to
+//!   ("2 identical matches"), and its sentence names the row's title where
+//!   the titles differ. While Return waits for a production system to
 //!   be picked, the footer says that instead.
 //! - A row is named after its entry: kind and title, the role in words, the
 //!   client, the user and the vault. The letters of a role, such as PRD,
 //!   stand on the row's chip and never in its name.
 //! - The panel shows an entry without its notes and its protected custom
-//!   fields ([`shown_fields`]): neither reaches a row or the footer. Two
+//!   fields ([`shown_fields`]): neither reaches a row or the footer. Three
 //!   answers also read the whole entry, each a yes or no: whether it is a
 //!   production system, which it is when the fields the row shows say so
-//!   or the whole entry does, and whether signing in uses the client and
-//!   the user the row shows. The footer names them only then.
+//!   or the whole entry does, whether SAP GUI has a host and an instance to
+//!   sign in to, and whether signing in uses the client and the user the
+//!   row shows. The footer names them only then.
+//! - What Return does follows from what the entry has, in one place
+//!   (`registry::primary_command`): the footer, the menu and Return never
+//!   disagree, and none promises an action that has to fail.
 //! - The vault's name comes from its file and is shown through
 //!   [`display_untrusted`], as the locked panel shows a file name.
 //! - Return counts only once the results have been drawn for 300 ms and no
@@ -59,10 +65,12 @@ use crate::app::registry::{
 use crate::app::unlock::locked_panel::{ReturnGate, exact_hit_takes_return_at_once};
 use crate::app::{AppState, VaultStatus};
 use crate::domain::VaultEntry;
-use crate::launch::sap::{KEY_CLIENT, KEY_USER, normalize_client};
+use crate::launch::{
+    self,
+    sap::{KEY_CLIENT, KEY_USER, normalize_client},
+};
 use crate::ui::ds::components::{
-    ChipTone, FooterTone, ListSelection, ResultsDrawn, RowParts, VaultBadge, move_selection,
-    select_by_number,
+    ChipTone, FooterTone, ListSelection, ResultsDrawn, RowParts, move_selection, select_by_number,
 };
 use crate::{tp, tr};
 
@@ -87,7 +95,6 @@ pub struct Hit {
     pub kind: EntryKind,
     /// The chip after the title: the letters of an SAP system's role.
     pub chip: Option<(ChipTone, SharedString)>,
-    pub badge: VaultBadge,
     /// The entry is a production system: the fields the row shows say so,
     /// or the whole entry does (see `Hit::new`).
     pub production: bool,
@@ -95,6 +102,8 @@ pub struct Hit {
     pub has_username: bool,
     pub has_password: bool,
     pub has_otp: bool,
+    /// SAP GUI has the host and the instance it needs to sign in.
+    sap_connection: bool,
     /// How many listed rows stand for the same system as this one, this one
     /// included: 1 for a row without a twin.
     pub twins: usize,
@@ -107,7 +116,7 @@ pub struct Hit {
 
 impl Hit {
     /// The row for `entry`, read from [`shown_fields`]: its notes and its
-    /// protected custom fields reach neither the row nor the footer. Two
+    /// protected custom fields reach neither the row nor the footer. Three
     /// answers also read the whole entry, protected fields included, each a
     /// yes or no that keeps no value of such a field:
     ///
@@ -121,6 +130,9 @@ impl Hit {
     ///   protected `SAP_ROLE` of QAS leaves NHP 100, whose SID says
     ///   production, a production system, so an empty search does not sign
     ///   in to it.
+    /// - Whether the entry has the host and the instance SAP GUI needs. The
+    ///   launch reads protected fields too, so an entry the row shows as an
+    ///   SAP system still signs in when it protects these two.
     /// - Whether signing in puts exactly the client and the user the row
     ///   shows into SAP GUI's launch file, which reads protected fields too
     ///   ([`signs_in_as`]). The footer names them only then, so it never
@@ -156,13 +168,11 @@ impl Hit {
             parts: row_parts(&shown, &kind, vault),
             production,
             chip,
-            // Vaults carry no kind yet, so every row shows the badge of the
-            // user's own vault; the row's name says which vault it is.
-            badge: VaultBadge::Personal,
             url: UrlKind::of(&shown.url),
             has_username: !shown.username.trim().is_empty(),
             has_password: shown.has_password,
             has_otp: shown.has_otp,
+            sap_connection: launch::primary_launcher_for(entry).is_some(),
             twins,
             exact,
             login_as_shown,
@@ -179,6 +189,26 @@ impl Hit {
             EntryKind::Remote(_) => SelectedKind::Remote,
             EntryKind::Web(_) => SelectedKind::Web,
         }
+    }
+
+    /// The entry as the command table's rules read it, `explicit` when the
+    /// user picked its row.
+    fn selection(&self, explicit: bool) -> Selection {
+        Selection {
+            kind: self.selected_kind(),
+            explicit,
+            url: self.url,
+            has_password: self.has_password,
+            sap_connection: self.sap_connection,
+            has_otp: self.has_otp,
+            has_username: self.has_username,
+        }
+    }
+
+    /// What Return does for the entry, once it may. The footer, the menu and
+    /// Return all ask here.
+    fn main_action(&self) -> CommandId {
+        registry::primary_command(&self.selection(true))
     }
 
     /// The kind the registry's rule for production systems is asked about.
@@ -316,7 +346,7 @@ pub fn row_parts(entry: &VaultEntry, kind: &EntryKind, vault: &SharedString) -> 
 /// What the panel shows of an entry: everything but its notes and its
 /// protected custom fields. A protected `SAP_USER` or `SAP_SID` therefore
 /// counts as not set, as it does for the search, and never reaches a row's
-/// name or the footer. `Hit::new` reads the whole entry for two answers
+/// name or the footer. `Hit::new` reads the whole entry for three answers
 /// only, each a yes or no.
 ///
 /// Built field by field, so neither is copied, and so a field added to
@@ -377,26 +407,46 @@ pub enum FooterNote {
     CopiedUser,
     CopiedCode,
     CopiedAddress,
+    /// What was typed while locked did not become the search.
+    TypedDropped,
 }
 
 impl FooterNote {
+    /// Whether this says that something worked, which stands with a tick.
+    fn confirms(self) -> bool {
+        !matches!(self, Self::TypedDropped)
+    }
+
     fn text(self) -> SharedString {
         match self {
             Self::CopiedPassword => tr!("quick.footer.copied.password"),
             Self::CopiedUser => tr!("quick.footer.copied.user"),
             Self::CopiedCode => tr!("quick.footer.copied.one_time_code"),
             Self::CopiedAddress => tr!("quick.footer.copied.address"),
+            Self::TypedDropped => tr!("quick.footer.typed_dropped"),
         }
     }
 }
 
-/// What failed, as the line above the search says it. None of the texts
-/// names an entry, a host or a value.
+/// What the panel copies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Value {
+    Password,
+    User,
+    Code,
+    Address,
+}
+
+/// What failed, as the line above the search says it. A failed copy says
+/// which value it was about; none of the texts names an entry, a host or
+/// what a value holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelError {
-    /// The password could not be copied, or the entry has none.
-    CopyFailed,
-    /// The website did not open: its address is not http or https.
+    /// The entry has the value, but it could not be copied.
+    CopyFailed(Value),
+    /// The entry does not have the value.
+    NothingToCopy(Value),
+    /// The website did not open: the entry has no http or https address.
     WebsiteFailed,
     /// SAP GUI did not start for the entry.
     SignInFailed,
@@ -408,7 +458,18 @@ pub enum PanelError {
 impl PanelError {
     pub fn text(self) -> SharedString {
         match self {
-            Self::CopyFailed => tr!("quick.error.copy_failed"),
+            Self::CopyFailed(value) => match value {
+                Value::Password => tr!("quick.error.copy_failed.password"),
+                Value::User => tr!("quick.error.copy_failed.user"),
+                Value::Code => tr!("quick.error.copy_failed.one_time_code"),
+                Value::Address => tr!("quick.error.copy_failed.address"),
+            },
+            Self::NothingToCopy(value) => match value {
+                Value::Password => tr!("quick.error.nothing_to_copy.password"),
+                Value::User => tr!("quick.error.nothing_to_copy.user"),
+                Value::Code => tr!("quick.error.nothing_to_copy.one_time_code"),
+                Value::Address => tr!("quick.error.nothing_to_copy.address"),
+            },
             Self::WebsiteFailed => tr!("quick.error.website_failed"),
             Self::SignInFailed => tr!("quick.error.sign_in_failed"),
             Self::PasswordRefused => tr!("quick.error.password_refused"),
@@ -424,20 +485,19 @@ impl PanelError {
 pub struct PreviewModel {
     pub entry_id: String,
     pub title: SharedString,
-    pub badge: VaultBadge,
-    /// The user name, shortened in the middle to [`USER_SHOWN`] characters.
+    /// The user name in full; the view shortens it to the room it has.
     pub user: Option<SharedString>,
     pub has_password: bool,
     pub has_code: bool,
 }
 
-/// The most characters of a user name the preview shows.
-pub const USER_SHOWN: usize = 28;
+/// The most characters of a title the footer's sentence shows, so that the
+/// user after it stays in view.
+const TITLE_SHOWN: usize = 40;
 
 /// `text` with its middle taken out once it is longer than `max`
-/// characters, so that its start and its end both show: a long e-mail
-/// address keeps its name and its domain.
-pub fn shortened_in_the_middle(text: &str, max: usize) -> SharedString {
+/// characters, so that its start and its end both show.
+fn shortened_in_the_middle(text: &str, max: usize) -> SharedString {
     let count = text.chars().count();
     if count <= max || max < 3 {
         return text.to_string().into();
@@ -465,9 +525,11 @@ pub struct FooterModel {
     pub tone: FooterTone,
     /// The shortcuts on the second line.
     pub more: Vec<CommandId>,
-    /// A sentence at the end of the second line: what an action did, or
-    /// that other vaults are switched to in the main window.
+    /// A sentence at the end of the second line, such as that other vaults
+    /// are switched to in the main window.
     pub note: Option<SharedString>,
+    /// What was just copied, at the end of the first line with a tick.
+    pub confirmed: Option<SharedString>,
 }
 
 /// Guidance for this opening only. The view supplies the localized text.
@@ -672,12 +734,17 @@ impl PanelVm {
     }
 
     /// ↑ (`-1`) or ↓ (`1`). The selection stops at the first and the last
-    /// row, and the row it lands on counts as picked.
+    /// row, and the row it lands on counts as picked. While Return waits for
+    /// the highlighted production system to be picked, ↓ picks that one and
+    /// stays, as the footer says it does; the next ↓ moves on.
     pub fn move_selection(&mut self, delta: isize) {
         if self.results.is_empty() {
             return;
         }
-        self.selection = move_selection(self.selection, delta);
+        let picks_in_place = delta > 0 && matches!(self.returns(), Enablement::Disabled(_));
+        if !picks_in_place {
+            self.selection = move_selection(self.selection, delta);
+        }
         self.explicit = true;
         self.footer_note = None;
         self.menu_open = false;
@@ -704,13 +771,17 @@ impl PanelVm {
     }
 
     /// Shows `note` in the footer until the selection or the query changes.
+    /// An earlier failure is over then.
     pub fn note(&mut self, note: FooterNote) {
         self.footer_note = Some(note);
+        self.error = None;
     }
 
-    /// Shows `error` in the line above the search until the next key.
+    /// Shows `error` in the line above the search until the next key. What
+    /// the footer confirmed before is no longer the latest news and goes.
     pub fn fail(&mut self, error: PanelError) {
         self.error = Some(error);
+        self.footer_note = None;
     }
 
     /// What the line above the search says, if anything failed.
@@ -739,6 +810,11 @@ impl PanelVm {
         self.vault_name.is_some() && !self.query.trim().is_empty() && self.results.is_empty()
     }
 
+    /// The open vault has no entry to list, and nothing is typed.
+    pub fn nothing_saved(&self) -> bool {
+        self.vault_name.is_some() && self.query.trim().is_empty() && self.results.is_empty()
+    }
+
     /// The preview of the selected entry, once something is typed or the
     /// row was picked; `None` from an empty search with a row that only
     /// came first.
@@ -750,9 +826,7 @@ impl PanelVm {
         Some(PreviewModel {
             entry_id: hit.entry_id.clone(),
             title: hit.title.clone(),
-            badge: hit.badge.clone(),
-            user: (!hit.user.trim().is_empty())
-                .then(|| shortened_in_the_middle(hit.user.trim(), USER_SHOWN)),
+            user: (!hit.user.trim().is_empty()).then(|| hit.user.trim().to_string().into()),
             has_password: hit.has_password,
             has_code: hit.has_otp,
         })
@@ -762,8 +836,9 @@ impl PanelVm {
     /// the panel offers and that are available for the selected row, in the
     /// table's order. Return's row names the entry's main action, as the
     /// footer does; while Return waits for a production system to be picked,
-    /// that row is left out. A remote access entry's main action, copying
-    /// its password, is listed once.
+    /// that row is left out. A main action with a row of its own, copying
+    /// the password or showing the entry, is listed once, and so is opening
+    /// the website, which Open address would do again.
     pub fn menu(&self) -> Vec<CommandId> {
         let ctx = self.command_ctx();
         let mut rows = Vec::new();
@@ -773,7 +848,7 @@ impl PanelVm {
             }
             let id = if spec.id == CommandId::ENTRY_PRIMARY {
                 match self.selected() {
-                    Some(hit) => registry::primary_command(&hit.selected_kind()),
+                    Some(hit) => hit.main_action(),
                     None => continue,
                 }
             } else {
@@ -783,7 +858,19 @@ impl PanelVm {
                 rows.push(id);
             }
         }
+        if rows.contains(&CommandId::ENTRY_OPEN_WEBSITE) {
+            rows.retain(|id| *id != CommandId::ENTRY_OPEN_URL);
+        }
         rows
+    }
+
+    /// Whether Return may run the selected row's main action now, as the
+    /// command table says: `Disabled` while a production system waits to be
+    /// picked.
+    fn returns(&self) -> Enablement {
+        registry::command(CommandId::ENTRY_PRIMARY).map_or(Enablement::Hidden, |spec| {
+            (spec.enabled)(&self.command_ctx())
+        })
     }
 
     /// What the command table's availability rules need to know about the
@@ -794,10 +881,7 @@ impl PanelVm {
             query_empty: self.query.trim().is_empty(),
             selection: self.selected().map(|hit| Selection {
                 kind: hit.kind_for_the_production_rule(),
-                explicit: self.explicit,
-                url: hit.url,
-                has_otp: hit.has_otp,
-                has_username: hit.has_username,
+                ..hit.selection(self.explicit)
             }),
         }
     }
@@ -827,10 +911,29 @@ impl PanelVm {
         *self = Self::default();
     }
 
+    /// The other listed rows that show the same SID and client as `hit`.
+    /// Read from what the rows show, so a protected SID or client pairs with
+    /// nothing.
+    fn rows_of_the_same_system(&self, hit: &Hit) -> Vec<&Hit> {
+        let Some(system) = sid_and_client(&hit.kind) else {
+            return Vec::new();
+        };
+        self.results
+            .iter()
+            .filter(|other| other.entry_id != hit.entry_id)
+            .filter(|other| sid_and_client(&other.kind).as_ref() == Some(&system))
+            .collect()
+    }
+
     /// What the footer shows for the selected row.
     pub fn footer(&self) -> FooterModel {
+        let confirmed = self
+            .footer_note
+            .filter(|note| note.confirms())
+            .map(FooterNote::text);
         let note = self
             .footer_note
+            .filter(|note| !note.confirms())
             .map(FooterNote::text)
             .or_else(|| (self.parked_vaults > 0).then(|| tr!("quick.footer.other_vaults")));
         if self.vault_name.is_none() {
@@ -840,6 +943,7 @@ impl PanelVm {
                 tone: FooterTone::Normal,
                 more: Vec::new(),
                 note: None,
+                confirmed: None,
             };
         }
         let Some(hit) = self.selected() else {
@@ -849,17 +953,18 @@ impl PanelVm {
                 tone: FooterTone::Normal,
                 more: Vec::new(),
                 note,
+                confirmed,
             };
         };
-        let kind = hit.selected_kind();
-        let ctx = self.command_ctx();
-        let main_action = registry::primary_command(&kind);
-        let returns = registry::command(CommandId::ENTRY_PRIMARY)
-            .map_or(Enablement::Hidden, |spec| (spec.enabled)(&ctx));
-        let (primary, main, tone) = match returns {
+        let main_action = hit.main_action();
+        let same_system = self.rows_of_the_same_system(hit);
+        let titled = same_system
+            .iter()
+            .any(|other| other.title.trim() != hit.title.trim());
+        let (primary, main, tone) = match self.returns() {
             Enablement::Enabled => (
                 Some(main_action),
-                Some(("enter", main_words(hit))),
+                Some(("enter", main_words(hit, titled))),
                 FooterTone::Normal,
             ),
             Enablement::Disabled(_) => (
@@ -870,53 +975,66 @@ impl PanelVm {
             Enablement::Hidden => (None, None, FooterTone::Normal),
         };
         // A twin of the selected row is counted, unless the footer says
-        // that Return waits for a production system to be picked.
-        let tone = if tone == FooterTone::Normal && hit.twins > 1 {
-            FooterTone::Tie(tp!("quick.results.same_matches", hit.twins))
+        // that Return waits for a production system to be picked. The search
+        // counts no row whose title goes on after the client; next to
+        // another row that shows the same system it counts here.
+        let twins = hit.twins.max(same_system.len() + 1);
+        // News about what was just typed comes before the count.
+        let news = self.footer_note.is_some_and(|note| !note.confirms());
+        let tone = if tone == FooterTone::Normal && twins > 1 && !news {
+            FooterTone::Tie(tp!("quick.results.same_matches", twins))
         } else {
             tone
         };
         let mut more = Vec::new();
-        if main_action == CommandId::ENTRY_COPY_PASSWORD {
-            if hit.has_username {
-                more.push(CommandId::ENTRY_COPY_USERNAME);
-            }
-        } else {
+        if hit.has_password && primary != Some(CommandId::ENTRY_COPY_PASSWORD) {
             more.push(CommandId::ENTRY_COPY_PASSWORD);
+        } else if hit.has_username {
+            more.push(CommandId::ENTRY_COPY_USERNAME);
         }
-        more.push(CommandId::ENTRY_SHOW_IN_APP);
+        // The footer has room for three, or for two and a sentence.
+        if hit.has_otp && note.is_none() && !matches!(tone, FooterTone::Tie(_)) {
+            more.push(CommandId::ENTRY_COPY_CODE);
+        }
+        if primary != Some(CommandId::ENTRY_SHOW_IN_APP) {
+            more.push(CommandId::ENTRY_SHOW_IN_APP);
+        }
         FooterModel {
             primary,
             main,
             tone,
             more,
             note,
+            confirmed,
         }
     }
 }
 
 /// What Return does for `hit`, in words: signing in names the system, the
 /// client and the user, when the entry has all three and signing in uses
-/// exactly that client and user.
-fn main_words(hit: &Hit) -> SharedString {
-    match &hit.kind {
-        EntryKind::Sap(sap) => {
+/// exactly that client and user. `titled` says that another row shows the
+/// same system under another title; the entry's title stands for the system
+/// and the client then.
+fn main_words(hit: &Hit, titled: bool) -> SharedString {
+    match (hit.main_action(), &hit.kind) {
+        (CommandId::ENTRY_SAP_LOGIN, EntryKind::Sap(sap)) => {
             let sid = sap.sid.as_ref().map(|sid| sid.as_str().to_string());
             let login = shown_login(sap).filter(|_| hit.login_as_shown);
             match (sid, login) {
                 (Some(sid), Some((client, user))) => {
-                    tr!(
-                        "quick.footer.sap_login",
-                        sid = sid,
-                        client = client,
-                        user = user
-                    )
+                    let target = if titled {
+                        shortened_in_the_middle(hit.title.trim(), TITLE_SHOWN)
+                    } else {
+                        tr!("quick.footer.sap_system", sid = sid, client = client)
+                    };
+                    tr!("quick.footer.sap_login", target = target, user = user)
                 }
-                _ => registry::primary_label(&hit.selected_kind()),
+                _ => registry::primary_label(&hit.selection(true)),
             }
         }
-        EntryKind::Web(_) => tr!("quick.footer.open_website"),
-        EntryKind::Remote(_) => tr!("quick.footer.copy_password"),
+        (CommandId::ENTRY_OPEN_WEBSITE, _) => tr!("quick.footer.open_website"),
+        (CommandId::ENTRY_COPY_PASSWORD, _) => tr!("quick.footer.copy_password"),
+        _ => registry::primary_label(&hit.selection(true)),
     }
 }
 

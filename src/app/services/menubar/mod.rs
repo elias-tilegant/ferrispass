@@ -219,6 +219,14 @@ fn rows(locked: bool) -> Vec<(CommandId, MenuRow)> {
         .collect()
 }
 
+/// Locks everything and closes the quick access panel, whose Cmd+L and menu
+/// come here too. A lock that an unsaved entry or a running save holds back
+/// brings the main window forward, so nobody walks away from an open vault.
+/// Not from inside a window's update: the panel's window has to be free.
+pub(crate) fn lock_all(cx: &mut App) {
+    run(CommandId::APP_LOCK_ALL, cx);
+}
+
 fn run(command: CommandId, cx: &mut App) {
     if command == CommandId::APP_QUICK_ACCESS {
         panel::open(cx);

@@ -181,6 +181,10 @@ impl ResultList {
         self
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
     /// The row at `index` as the list draws it: placed in the list, and
     /// selected if it is the selected row.
     #[cfg(test)]

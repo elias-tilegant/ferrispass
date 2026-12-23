@@ -24,10 +24,13 @@ use gpui_component::input::{Input, InputState};
 use gpui_component::{FocusableExt as _, Icon, IconName};
 
 use super::AccessibilityId;
-use super::focus_ring::{Outline, keyboard_focus_ring};
+use super::focus_ring::{Outline, focus_ring, keyboard_focus_ring};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
+
+/// Between the edge of a Kit input and its text, in points.
+const FIELD_PADDING: f32 = 10.0;
 
 /// Size of the glyph before an error sentence, in points.
 const ERROR_GLYPH: f32 = 12.0;
@@ -41,6 +44,7 @@ pub struct TextField {
     label: SharedString,
     error: Option<SharedString>,
     disabled: bool,
+    always_ringed: bool,
     accessibility_id: Option<AccessibilityId>,
 }
 
@@ -60,6 +64,7 @@ impl TextField {
             label,
             error: None,
             disabled: false,
+            always_ringed: false,
             accessibility_id: None,
         }
     }
@@ -76,6 +81,13 @@ impl TextField {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Shows the focus ring whenever the field has focus, not only after a
+    /// key press. For a window that opens to be typed into.
+    pub fn ring_while_focused(mut self) -> Self {
+        self.always_ringed = true;
         self
     }
 
@@ -121,7 +133,11 @@ impl RenderOnce for TextField {
         let colors = cx.ds().colors;
         let input = self.input(cx);
         let focused = !self.disabled && self.state.focus_handle(cx).is_focused(window);
-        let ring = keyboard_focus_ring(focused, Outline::Rounded, window, cx);
+        let ring = if self.always_ringed {
+            focused.then(|| focus_ring(Outline::Rounded, cx))
+        } else {
+            keyboard_focus_ring(focused, Outline::Rounded, window, cx)
+        };
         div()
             .flex()
             .flex_col()
@@ -145,6 +161,30 @@ impl RenderOnce for TextField {
                 this.child(error_line(self.id, sentence, cx))
             })
     }
+}
+
+/// `content` in the box of a text field, with its ring while `ringed`: for
+/// the locked panel, which has no Kit input and draws its own dots.
+pub fn field_box(content: impl IntoElement, ringed: bool, cx: &App) -> Div {
+    let colors = cx.ds().colors;
+    div()
+        .debug_selector(|| "fp-field-box".into())
+        .relative()
+        .flex_none()
+        .w_full()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .h(u(dimension::HEIGHT_CONTROL))
+                .px(u(FIELD_PADDING))
+                .rounded(px(dimension::RADIUS_MD))
+                .border_1()
+                .border_color(colors.field_border.hsla)
+                .bg(colors.field_bg.hsla)
+                .child(content),
+        )
+        .children(ringed.then(|| focus_ring(Outline::Rounded, cx)))
 }
 
 /// The sentence under a field with an error. The Kit input takes no

@@ -44,14 +44,15 @@ use gpui_component::popover::Popover;
 use zeroize::Zeroizing;
 
 use crate::app::actions::{
-    ClosePanel, LockVault, NewEntry, OpenSettings, PANEL_CONTEXT, PanelCopyCode, PanelCopyPassword,
-    PanelCopyUsername, PanelMoveDown, PanelMoveUp, PanelNewEntry, PanelPrimary, PanelSelect,
-    PanelShowInApp,
+    ClosePanel, NewEntry, OpenSettings, PANEL_CONTEXT, PanelCopyAddress, PanelCopyCode,
+    PanelCopyPassword, PanelCopyUsername, PanelLockAll, PanelMoveDown, PanelMoveUp, PanelNewEntry,
+    PanelOpenAddress, PanelPrimary, PanelSelect, PanelSettings, PanelShowInApp,
 };
 use crate::app::kinds::EntryKind;
-use crate::app::registry::CommandId;
+use crate::app::registry::{self, CommandId};
 use crate::app::services::activity::{self, ActivitySource};
 use crate::app::services::clipboard::ClipboardService;
+use crate::app::services::menubar;
 use crate::app::unlock::{locked_panel, touch_id};
 use crate::app::{AppState, LibrarySelection};
 use crate::keepass::OtpDisplay;
@@ -60,14 +61,14 @@ use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::{
     AccessibilityId, Button, Chip, CopyState, IconButton, OtpRing, OtpSize, PanelFooter,
-    ResultList, Row, RowDensity, SearchGroup, SecretField, Shortcut, TextField, Tile, VaultBadge,
+    ResultList, Row, RowDensity, SearchGroup, SecretField, Shortcut, TextField, Tile,
 };
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::motion::{self, Input};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 use crate::ui::vm::panel::{
-    FooterModel, FooterNote, Hint, Hit, PanelError, PanelVm, PreviewModel, web_url,
+    FooterModel, FooterNote, Hint, Hit, PanelError, PanelVm, PreviewModel, Value, web_url,
 };
 
 use super::locked::Locked;
@@ -120,15 +121,6 @@ pub struct PanelView {
     /// The locked panel's clock, while it is locked.
     _tick: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
-}
-
-/// What the panel copies.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Value {
-    Password,
-    User,
-    Code,
-    Url,
 }
 
 /// Whether VoiceOver runs, as macOS says. The one source of the preview's
@@ -312,7 +304,10 @@ impl PanelView {
     }
 
     /// Says in the line above the search what failed, until the next key.
-    fn fail(&self, error: PanelError, cx: &mut Context<Self>) {
+    /// The tick of an earlier copy goes with its confirmation.
+    fn fail(&mut self, error: PanelError, cx: &mut Context<Self>) {
+        self.copied = None;
+        self._copy_flash = None;
         self.update_vm(cx, |vm| vm.fail(error));
     }
 
@@ -383,6 +378,31 @@ impl PanelView {
         self.show_in_app(None, window, cx);
     }
 
+    fn on_copy_address(&mut self, _: &PanelCopyAddress, _: &mut Window, cx: &mut Context<Self>) {
+        self.copy(Value::Address, Input::Keyboard, cx);
+    }
+
+    fn on_open_address(
+        &mut self,
+        _: &PanelOpenAddress,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_address(window, cx);
+    }
+
+    /// Cmd+L while a vault is open. The locked panel has nothing to lock.
+    fn on_lock_all(&mut self, _: &PanelLockAll, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_locked(cx) {
+            Self::lock_all(cx);
+        }
+    }
+
+    /// Cmd+, in the open and in the locked panel.
+    fn on_settings(&mut self, _: &PanelSettings, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_in_app(Some(Box::new(OpenSettings)), window, cx);
+    }
+
     /// Cmd+N and the New button: the main window, with a new entry.
     fn on_new_entry(&mut self, _: &PanelNewEntry, window: &mut Window, cx: &mut Context<Self>) {
         self.show_in_app(Some(Box::new(NewEntry)), window, cx);
@@ -405,7 +425,7 @@ impl PanelView {
     /// Return: the main action of the selected entry, when Return may run
     /// one, and in the locked panel Touch ID. A copy keeps the panel open;
     /// signing in and opening a website hand over to another app and close
-    /// it.
+    /// it, and showing the entry hands over to the main window.
     fn on_primary(&mut self, _: &PanelPrimary, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_locked(cx) {
             self.on_return(window, cx);
@@ -431,6 +451,8 @@ impl PanelView {
             self.sign_in(&entry_id, window, cx);
         } else if command == CommandId::ENTRY_OPEN_WEBSITE {
             self.open_website(&entry_id, window, cx);
+        } else if command == CommandId::ENTRY_SHOW_IN_APP {
+            self.show_in_app(None, window, cx);
         }
     }
 
@@ -444,10 +466,11 @@ impl PanelView {
 
     /// Copies a value of the entry with `entry_id` through the clipboard
     /// service, which clears it after the time the settings give, and says
-    /// so in the footer; a password that cannot be copied is said in the
-    /// line above the search. The panel stays open. A password or a user
-    /// name copied counts as using the entry. The preview's buttons copy
-    /// through here with the id of the entry they show.
+    /// so in the footer. The line above the search says when the entry has
+    /// no such value or the copy failed, and names which value it was. The
+    /// panel stays open. A password or a user name copied counts as using
+    /// the entry. The preview's buttons copy through here with the id of the
+    /// entry they show.
     fn copy_entry(&mut self, entry_id: &str, what: Value, input: Input, cx: &mut Context<Self>) {
         let value = {
             let state = self.state.read(cx);
@@ -458,16 +481,18 @@ impl PanelView {
                     .filter(|user| !user.trim().is_empty())
                     .map(Zeroizing::new),
                 Value::Code => state.totp_for_entry(entry_id).map(|otp| digits_of(&otp)),
-                Value::Url => entry_of(state, entry_id)
+                Value::Address => entry_of(state, entry_id)
                     .map(|entry| entry.url)
                     .filter(|url| !url.trim().is_empty())
                     .map(Zeroizing::new),
             }
         };
         let Some(value) = value else {
-            if matches!(what, Value::Password) {
-                self.fail(PanelError::CopyFailed, cx);
-            }
+            let error = match entry_of(self.state.read(cx), entry_id) {
+                Some(entry) if !has_value(&entry, what) => PanelError::NothingToCopy(what),
+                _ => PanelError::CopyFailed(what),
+            };
+            self.fail(error, cx);
             return;
         };
         let clear_after =
@@ -478,14 +503,14 @@ impl PanelView {
             service.write_secret(value, clear_after, cx)
         });
         if written.is_err() {
-            self.fail(PanelError::CopyFailed, cx);
+            self.fail(PanelError::CopyFailed(what), cx);
             return;
         }
         let note = match what {
             Value::Password => FooterNote::CopiedPassword,
             Value::User => FooterNote::CopiedUser,
             Value::Code => FooterNote::CopiedCode,
-            Value::Url => FooterNote::CopiedAddress,
+            Value::Address => FooterNote::CopiedAddress,
         };
         if matches!(what, Value::Password | Value::User) {
             self.state
@@ -493,6 +518,11 @@ impl PanelView {
         }
         self.update_vm(cx, |vm| vm.note(note));
         self.flash_copy(entry_id, what, input, cx);
+    }
+
+    /// Says in the footer that what was typed while locked is gone.
+    pub(super) fn note_typed_dropped(&mut self, cx: &mut Context<Self>) {
+        self.update_vm(cx, |vm| vm.note(FooterNote::TypedDropped));
     }
 
     /// The copy shows on its button: the value flashes, then the button
@@ -568,6 +598,20 @@ impl PanelView {
         }
     }
 
+    /// Opens the address of the selected entry: Option+Return, and the menu.
+    fn open_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(entry_id) = self.vm.read(cx).selected().map(|hit| hit.entry_id.clone()) {
+            self.open_website(&entry_id, window, cx);
+        }
+    }
+
+    /// Locks as Lock all in the menu bar does, once this window's update is
+    /// over: the panel closes, and a lock that has to wait shows why in the
+    /// main window.
+    fn lock_all(cx: &mut Context<Self>) {
+        cx.defer(menubar::lock_all);
+    }
+
     /// Opens the selected web login's website, if its address is http or
     /// https, then closes the panel. Any other address is refused, and the
     /// line above the search says that the website did not open.
@@ -620,14 +664,13 @@ impl PanelView {
     }
 
     /// A row of the footer's menu: runs its command, as its keys would.
-    fn run_menu_command(
+    pub(super) fn run_menu_command(
         &mut self,
         command: CommandId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.update_vm(cx, |vm| vm.set_menu_open(false));
-        let entry_id = self.vm.read(cx).selected().map(|hit| hit.entry_id.clone());
         match command {
             CommandId::ENTRY_SAP_LOGIN | CommandId::ENTRY_OPEN_WEBSITE => {
                 self.on_primary(&PanelPrimary, window, cx);
@@ -635,21 +678,11 @@ impl PanelView {
             CommandId::ENTRY_COPY_PASSWORD => self.copy(Value::Password, Input::Pointer, cx),
             CommandId::ENTRY_COPY_USERNAME => self.copy(Value::User, Input::Pointer, cx),
             CommandId::ENTRY_COPY_CODE => self.copy(Value::Code, Input::Pointer, cx),
-            CommandId::ENTRY_COPY_URL => self.copy(Value::Url, Input::Pointer, cx),
-            CommandId::ENTRY_OPEN_URL => {
-                if let Some(entry_id) = entry_id {
-                    self.open_website(&entry_id, window, cx);
-                }
-            }
+            CommandId::ENTRY_COPY_URL => self.copy(Value::Address, Input::Pointer, cx),
+            CommandId::ENTRY_OPEN_URL => self.open_address(window, cx),
             CommandId::ENTRY_SHOW_IN_APP => self.show_in_app(None, window, cx),
             CommandId::APP_SETTINGS => self.show_in_app(Some(Box::new(OpenSettings)), window, cx),
-            CommandId::APP_LOCK_ALL => {
-                if let Some(main) = crate::app::actions::main_window(cx) {
-                    let _ = main.update(cx, |_, window, cx| {
-                        window.dispatch_action(Box::new(LockVault), cx);
-                    });
-                }
-            }
+            CommandId::APP_LOCK_ALL => Self::lock_all(cx),
             CommandId::PANEL_CLOSE => self.close(window, cx),
             _ => {}
         }
@@ -659,6 +692,16 @@ impl PanelView {
 /// The digits of a one-time code, without the space the display puts in.
 fn digits_of(otp: &OtpDisplay) -> Zeroizing<String> {
     Zeroizing::new(otp.code.chars().filter(|c| !c.is_whitespace()).collect())
+}
+
+/// Whether the entry has this value at all.
+fn has_value(entry: &crate::domain::VaultEntry, what: Value) -> bool {
+    match what {
+        Value::Password => entry.has_password,
+        Value::User => !entry.username.trim().is_empty(),
+        Value::Code => entry.has_otp,
+        Value::Address => !entry.url.trim().is_empty(),
+    }
 }
 
 /// The entry with this id in the open vault, as the snapshot holds it.
@@ -713,7 +756,10 @@ pub(super) fn footer(model: &FooterModel) -> PanelFooter {
         footer = footer.more(Shortcut::for_command(*command));
     }
     if let Some(note) = &model.note {
-        footer = footer.more(Shortcut::from_keystroke("", note.clone()));
+        footer = footer.sentence(note.clone());
+    }
+    if let Some(confirmed) = &model.confirmed {
+        footer = footer.confirmed(confirmed.clone());
     }
     footer
 }
@@ -739,7 +785,8 @@ pub(super) fn row(
         count,
         hit.parts.clone(),
         Tile::new(tile_icon(&hit.kind)),
-        hit.badge.clone(),
+        // Vaults carry no kind yet: the same mark on every row says nothing.
+        None,
     )
     .density(density)
     .selected(selected)
@@ -791,6 +838,7 @@ pub(super) fn search_group(
         search,
         tr!("quick.header.searching_vault", vault = vault),
     )
+    .ring_while_focused()
     .accessibility_id(AccessibilityId::new("panel", "search", 0));
     let group = SearchGroup::new("panel-search-group", tr!("a11y.search"), field, list);
     if count == 0 && !description.is_empty() {
@@ -809,13 +857,12 @@ pub(super) struct PreviewValues {
     pub(super) otp: Option<OtpDisplay>,
 }
 
-/// Every element of the preview, before they are put in place: the title
-/// with the vault's badge, the user name with its copy button, the password
+/// Every element of the preview, before they are put in place: the title,
+/// the user name with its copy button, the password
 /// as a secret field with its own copy button, and the one-time code as a
 /// ring with a copy button.
 pub(super) struct PreviewParts {
     pub(super) title: SharedString,
-    pub(super) badge: VaultBadge,
     pub(super) user: Option<(SharedString, IconButton)>,
     pub(super) password: Option<SecretField>,
     pub(super) code: Option<(OtpRing, IconButton)>,
@@ -864,6 +911,7 @@ pub(super) fn preview(
     let password = model.has_password.then(|| {
         let field = SecretField::new("panel-preview-password", tr!("quick.preview.password"))
             .assistive(assistive)
+            .fill()
             .copied(copied(Value::Password))
             .on_copy(copy(Value::Password));
         match values.password {
@@ -891,7 +939,6 @@ pub(super) fn preview(
     });
     PreviewParts {
         title: model.title.clone(),
-        badge: model.badge.clone(),
         user,
         password,
         code,
@@ -902,7 +949,6 @@ pub(super) fn preview(
 fn assemble_preview(parts: PreviewParts, primary: Hsla, secondary: Hsla, rule: Hsla) -> Div {
     let PreviewParts {
         title,
-        badge,
         user,
         password,
         code,
@@ -911,6 +957,7 @@ fn assemble_preview(parts: PreviewParts, primary: Hsla, secondary: Hsla, rule: H
         div()
             .w(u(PREVIEW_LABEL_WIDTH))
             .flex_none()
+            .whitespace_nowrap()
             .text_style(TextStyle::Callout)
             .text_color(secondary)
             .child(text)
@@ -923,18 +970,13 @@ fn assemble_preview(parts: PreviewParts, primary: Hsla, secondary: Hsla, rule: H
             .min_h(u(dimension::HEIGHT_CONTROL))
     };
     let heading = div()
-        .flex()
-        .items_center()
-        .gap(u(dimension::SPACE_6))
-        .child(
-            div()
-                .min_w(px(0.))
-                .text_style(TextStyle::Headline)
-                .text_color(primary)
-                .text_ellipsis()
-                .child(title),
-        )
-        .child(badge);
+        .debug_selector(|| "fp-preview-title".into())
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_style(TextStyle::Headline)
+        .text_color(primary)
+        .text_ellipsis()
+        .child(title);
     div()
         .w(u(PREVIEW_WIDTH))
         .flex_none()
@@ -950,8 +992,12 @@ fn assemble_preview(parts: PreviewParts, primary: Hsla, secondary: Hsla, rule: H
                 .child(label(tr!("quick.preview.user")))
                 .child(
                     div()
+                        .debug_selector(|| "fp-preview-user".into())
                         .flex_1()
                         .min_w(px(0.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis_middle()
                         .text_style(TextStyle::Body)
                         .text_color(primary)
                         .child(user),
@@ -965,12 +1011,22 @@ fn assemble_preview(parts: PreviewParts, primary: Hsla, secondary: Hsla, rule: H
         .children(password.map(|field| {
             line()
                 .child(label(tr!("quick.preview.password")))
-                .child(field)
+                // The value is a button with room around its dots; without
+                // that room they line up with the user name above.
+                .child(
+                    div()
+                        .debug_selector(|| "fp-preview-password".into())
+                        .flex()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .ml(-u(dimension::SPACE_6))
+                        .child(field),
+                )
         }))
         .children(code.map(|(ring, button)| {
             line()
-                .child(label(tr!("glossary.one_time_code")))
-                .child(ring)
+                .child(label(tr!("quick.preview.code")))
+                .child(div().flex().flex_1().min_w(px(0.)).child(ring))
                 .child(
                     div()
                         .debug_selector(|| "fp-preview-copy-code".into())
@@ -999,6 +1055,17 @@ pub(super) fn no_match(vm: &PanelVm, vault: &SharedString) -> NoMatchParts {
     }
 }
 
+/// What the panel shows for a vault without an entry: the sentence that
+/// names the vault, and the button for a new entry.
+pub(super) fn nothing_saved(vault: &SharedString) -> NoMatchParts {
+    NoMatchParts {
+        text: tr!("quick.empty.text", vault = vault),
+        unlock: None,
+        new_entry: Button::secondary("panel-empty-new", tr!("quick.no_match.new_entry"))
+            .shortcut(NEW_ENTRY_KEYS),
+    }
+}
+
 /// The line above the search that says what failed: an alert, in carmine.
 /// Its text is one of the panel's fixed sentences and names no entry.
 pub(super) fn error_line(error: PanelError) -> Stateful<Div> {
@@ -1013,9 +1080,17 @@ pub(super) fn error_line(error: PanelError) -> Stateful<Div> {
 }
 
 /// A row of the footer's menu: the command's keys and its word, both from
-/// the command table.
+/// the command table. Signing in and opening the website have no keys there,
+/// because Return runs them as the main action: their row shows Return's.
 pub(super) fn menu_row(command: CommandId) -> Shortcut {
-    Shortcut::for_command(command)
+    let pair = Shortcut::for_command(command);
+    if !pair.keys_text().is_empty() {
+        return pair;
+    }
+    let keys = registry::command(CommandId::ENTRY_PRIMARY)
+        .and_then(|spec| spec.keys.first().copied())
+        .unwrap_or_default();
+    Shortcut::from_keystroke(keys, pair.label().clone())
 }
 
 /// The footer's menu: a GPUI Kit popover over the end of the footer, with
@@ -1083,7 +1158,12 @@ impl PanelView {
         let colors = cx.ds().colors;
         let (missing, shown) = {
             let vm = self.vm.read(cx);
-            (vm.no_match().then(|| no_match(vm, vault)), vm.preview())
+            let missing = if vm.no_match() {
+                Some(no_match(vm, vault))
+            } else {
+                vm.nothing_saved().then(|| nothing_saved(vault))
+            };
+            (missing, vm.preview())
         };
         let missing = missing.map(|parts| {
             let NoMatchParts {
@@ -1100,6 +1180,7 @@ impl PanelView {
                 view.show_in_app(Some(Box::new(NewEntry)), window, cx);
             }));
             div()
+                .debug_selector(|| "fp-panel-missing".into())
                 .flex()
                 .flex_col()
                 .gap(u(dimension::SPACE_8))
@@ -1252,7 +1333,7 @@ impl Render for PanelView {
             &keyboard,
             cx.entity().downgrade(),
             self.vm.clone(),
-            colors.bg_hover.hsla,
+            colors.bg_selected_unfocused.hsla,
         );
         div()
             .id("panel")
@@ -1269,7 +1350,11 @@ impl Render for PanelView {
             .on_action(cx.listener(Self::on_copy_password))
             .on_action(cx.listener(Self::on_copy_username))
             .on_action(cx.listener(Self::on_copy_code))
+            .on_action(cx.listener(Self::on_copy_address))
+            .on_action(cx.listener(Self::on_open_address))
             .on_action(cx.listener(Self::on_show_in_app))
+            .on_action(cx.listener(Self::on_lock_all))
+            .on_action(cx.listener(Self::on_settings))
             .on_action(cx.listener(Self::on_new_entry))
             .relative()
             .size_full()
@@ -1278,7 +1363,7 @@ impl Render for PanelView {
             .gap(u(dimension::SPACE_8))
             .p(u(dimension::SPACE_12))
             .rounded(px(dimension::RADIUS_LG))
-            .bg(colors.bg_elevated.hsla)
+            .bg(colors.bg_surface.hsla)
             .child(input_activity())
             .children(self.vm.read(cx).hint.map(|hint| {
                 hint_line(hint, self.hint_painted.clone()).text_color(colors.text_secondary.hsla)

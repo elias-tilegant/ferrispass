@@ -6,10 +6,12 @@
 //! 1. The panel never activates the app. It is a `PopUp` window, which macOS
 //!    makes a non-activating panel: it takes the keyboard (`focus: true`)
 //!    while the app the user works in stays in front, and closing it removes
-//!    the window and activates nothing, so the keys go back to that app. The
-//!    one way out of the panel that brings FerrisPass forward is
-//!    `show_in_app` in `view.rs` (⌘O and the commands that need the main
-//!    window, such as ⌘N or Settings), on the user's word.
+//!    the window and activates nothing, so the keys go back to that app. Two
+//!    ways out of the panel bring FerrisPass forward, on the user's word:
+//!    a lock that an unsaved entry or a running save holds back
+//!    (`menubar::lock_all`), and `show_in_app` in `view.rs` (⌘O and the commands that need the main
+//!    window, such as ⌘N or Settings, and Return on an entry with nothing
+//!    to open or copy).
 //! 2. Every copy goes through `ClipboardService::write_secret`, with the
 //!    clear timer from the settings. The panel knows no other way to the
 //!    pasteboard. A copy keeps the panel open; an action that hands over to
@@ -378,7 +380,8 @@ fn start(target: LaunchTarget, context: LaunchContext<'_>) -> Result<LaunchHandl
 #[cfg(test)]
 fn start(target: LaunchTarget, context: LaunchContext<'_>) -> Result<LaunchHandle, LaunchError> {
     let password = context.password.ok_or(LaunchError::NoPassword)?;
-    crate::launch::sap::render_sapc_body("host", "3200", "", "", "", password, true)?;
+    let user = &context.entry.username;
+    crate::launch::sap::render_sapc_body("host", "3200", user, "", "", password, true)?;
     tests::note_launch(context.entry.id.clone(), context.password.is_some());
     Ok(LaunchHandle {
         temp_file: None,

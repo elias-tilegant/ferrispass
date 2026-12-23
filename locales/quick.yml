@@ -10,10 +10,15 @@ quick:
       en: Search...
       de: Suchen ...
   footer:
-    # The main action for the selected entry, always with the user name.
+    # The main action for the selected entry. Signing in names the user.
+    # The target is sap_system, or the entry's title when two listed systems
+    # share SID and client and only the titles tell the customers apart.
     sap_login:
-      en: Sign in to %{sid}, client %{client} as %{user}
-      de: In %{sid}, Mandant %{client} als %{user} anmelden
+      en: Sign in to %{target} as %{user}
+      de: In %{target} als %{user} anmelden
+    sap_system:
+      en: "%{sid}, client %{client}"
+      de: "%{sid}, Mandant %{client}"
     open_website:
       en: Open website
       de: Website öffnen
@@ -38,10 +43,14 @@ quick:
       address:
         en: Address copied
         de: Adresse kopiert
+    # What was typed while locked had expired or looked like a password.
+    typed_dropped:
+      en: What you typed was discarded.
+      de: Deine Eingabe wurde verworfen.
     # When other vaults are parked, the panel only searches the open one.
     other_vaults:
       en: You switch to other vaults in the main window.
-      de: Andere Tresore wechselst du im Hauptfenster.
+      de: Zu anderen Tresoren wechselst du im Hauptfenster.
   results:
     same_matches:
       one:
@@ -50,33 +59,50 @@ quick:
       other:
         en: "%{count} identical matches"
         de: "%{count} gleiche Treffer"
-  # The preview of the selected entry. The one-time code is
-  # glossary.one_time_code.
+  # The preview of the selected entry. One word each: the labels stand in a
+  # narrow column. VoiceOver gets the full names from the values.
   preview:
+    code:
+      en: Code
+      de: Code
     user:
       en: User name
       de: Benutzer
     password:
       en: Password
       de: Passwort
+  empty:
+    text:
+      en: Nothing is saved in %{vault} yet.
+      de: In %{vault} ist noch nichts gespeichert.
   no_match:
     text:
       en: No match in %{vault}.
       de: Kein Treffer in %{vault}.
+    # The panel cannot unlock another vault; the main window switches to it.
     unlock:
-      en: Unlock
-      de: Entsperren
+      en: Switch in main window
+      de: Im Hauptfenster wechseln
     new_entry:
       en: New
       de: Neu
   locked:
     # Typed ahead while locked, with Touch ID set up.
     search_pending:
-      en: Search saved
+      en: Search waiting
       de: Suche vorgemerkt
     typed_ahead:
-      en: Your vaults are locked. Your search runs right after.
-      de: Deine Tresore sind gesperrt. Deine Suche läuft gleich danach.
+      en: Your vaults are locked. You can already type your search.
+      de: Deine Tresore sind gesperrt. Du kannst deine Suche schon eintippen.
+    search_waits:
+      en: Your search starts once the vaults are unlocked.
+      de: Deine Suche startet nach dem Entsperren.
+    failed:
+      en: Unlocking didn't work. Try again, or open FerrisPass (⌘O).
+      de: Entsperren hat nicht geklappt. Versuch es noch einmal oder öffne FerrisPass (⌘O).
+    expired:
+      en: After 30 seconds, what you typed was discarded. You can type it again.
+      de: Nach 30 Sekunden wurde deine Eingabe verworfen. Du kannst sie noch einmal eintippen.
     unlock_touch_id:
       en: Unlock with Touch ID
       de: Mit Touch ID entsperren
@@ -85,8 +111,11 @@ quick:
       de: "%{vault} wird noch entsperrt ..."
     # The special cases while locked.
     needs_main_window:
-      en: Needs the main window
-      de: Braucht das Hauptfenster
+      en: Unlock your vaults in the main window.
+      de: Entsperre deine Tresore im Hauptfenster.
+    open_app:
+      en: Open FerrisPass
+      de: FerrisPass öffnen
     unlock_mac_password:
       en: Unlock with Mac password
       de: Mit Mac-Passwort entsperren
@@ -97,26 +126,50 @@ quick:
       en: Set up
       de: Einrichten
     file_missing:
-      en: "%{vault} is no longer where it was."
-      de: "%{vault} liegt nicht mehr dort, wo es war."
+      en: The file %{vault} is no longer where it was.
+      de: Die Datei %{vault} liegt nicht mehr dort, wo sie war.
   # Errors from the background stand as one carmine line at the top.
   error:
     website_failed:
-      en: The website didn't open.
-      de: Die Website ließ sich nicht öffnen.
+      en: This entry has no web address that can be opened.
+      de: Dieser Eintrag hat keine Webadresse, die sich öffnen lässt.
     copy_failed:
-      en: The password couldn't be copied.
-      de: Das Passwort ließ sich nicht kopieren.
+      password:
+        en: The password couldn't be copied.
+        de: Das Passwort ließ sich nicht kopieren.
+      user:
+        en: The user name couldn't be copied.
+        de: Der Benutzer ließ sich nicht kopieren.
+      one_time_code:
+        en: The one-time code couldn't be copied.
+        de: Der Einmalcode ließ sich nicht kopieren.
+      address:
+        en: The address couldn't be copied.
+        de: Die Adresse ließ sich nicht kopieren.
+    # The key for a copy was pressed, and the entry has no such value.
+    nothing_to_copy:
+      password:
+        en: No password is saved in this entry.
+        de: Dieser Eintrag hat kein Passwort.
+      user:
+        en: No user name is saved in this entry.
+        de: In diesem Eintrag steht kein Benutzer.
+      one_time_code:
+        en: No one-time code is set up in this entry.
+        de: Für diesen Eintrag ist kein Einmalcode eingerichtet.
+      address:
+        en: No address is saved in this entry.
+        de: In diesem Eintrag ist keine Adresse gespeichert.
     sign_in_failed:
       en: SAP GUI didn't start.
       de: SAP GUI ließ sich nicht starten.
     # A character of the password can't go into SAP GUI's launch file.
     # The sentence never says which one.
     password_refused:
-      en: SAP GUI doesn't take this password.
-      de: SAP GUI nimmt dieses Passwort nicht an.
+      en: This password can't be passed to SAP GUI. Copy it instead.
+      de: Dieses Passwort lässt sich nicht an SAP GUI übergeben. Kopiere es stattdessen.
   # Above the search field: the vault the panel searches.
   header:
     searching_vault:
-      en: Searching %{vault}
-      de: "%{vault} wird durchsucht"
+      en: Search in %{vault}
+      de: Suche in %{vault}

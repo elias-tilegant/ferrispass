@@ -14,7 +14,7 @@ use crate::app::Overlay;
 use crate::platform::activation::fake as shown;
 use crate::ui::ds::components::CopyState;
 use crate::ui::ds::components::Shortcut;
-use crate::ui::vm::panel::PanelError;
+use crate::ui::vm::panel::{PanelError, Value};
 use crate::ui::windows::panel::view::{
     PreviewFlags, PreviewParts, PreviewValues, error_line, no_match, preview, preview_flags,
 };
@@ -380,6 +380,135 @@ fn no_code_orders_windows_or_unhides_the_app() {
     assert!(probe::code_only(&activation).contains("#![forbid(unsafe_code)]"));
 }
 
+// --------------------------------------------------------- the layout --
+
+/// Where the panel's last frame drew the element marked `selector`.
+fn bounds(
+    cx: &mut TestAppContext,
+    panel: AnyWindowHandle,
+    selector: &'static str,
+) -> gpui::Bounds<gpui::Pixels> {
+    let mut window = VisualTestContext::from_window(panel, cx);
+    window.run_until_parked();
+    window
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"))
+}
+
+/// The copy buttons of the preview stand under one another, and a long user
+/// name takes one line and leaves them there. The model keeps the name
+/// whole; only the drawing shortens it.
+#[gpui::test]
+fn the_copy_buttons_of_the_preview_stand_in_one_column(
+    short: &mut TestAppContext,
+    long: &mut TestAppContext,
+) {
+    const LONG: &str = "petra.engel-from-the-finance-department@subsidiary.example.com";
+    let mut heights = Vec::new();
+    for (cx, user) in [(short, "petra"), (long, LONG)] {
+        let app = open_app(cx, &[sales().user(user)]);
+        let panel = app.open_panel(cx);
+        type_into(cx, panel, "sales");
+        let model = app.vm(cx).read_with(cx, |vm, _| vm.preview());
+        assert_eq!(model.expect("a preview").user.as_deref(), Some(user));
+        let name = bounds(cx, panel, "fp-preview-copy-user");
+        let password = bounds(cx, panel, "fp-preview-password");
+        let code = bounds(cx, panel, "fp-preview-copy-code");
+        assert_eq!(name.right(), password.right(), "{user}");
+        assert_eq!(name.right(), code.right(), "{user}");
+        heights.push(bounds(cx, panel, "fp-preview-user").size.height);
+    }
+    assert_eq!(heights[0], heights[1], "a long name takes one line");
+}
+
+/// The rule over the footer stays in place, whatever the footer says: with
+/// a row, after a copy, and without a match.
+#[gpui::test]
+fn the_footer_keeps_its_height(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales()]);
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "sales");
+    let row = bounds(cx, panel, "fp-footer");
+    keys(cx, panel, "cmd-c");
+    assert!(drawn(cx, panel, "fp-footer-confirmed"));
+    assert_eq!(bounds(cx, panel, "fp-footer"), row, "after a copy");
+    type_into(cx, panel, "zzz");
+    assert_eq!(bounds(cx, panel, "fp-footer"), row, "without a match");
+}
+
+/// Other unlocked vaults put their sentence on the footer's second line. A
+/// copy leaves that line as it is, and the footer keeps its height.
+#[gpui::test]
+fn a_copy_leaves_the_second_line_of_the_footer(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales()]);
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "sales");
+    let row = bounds(cx, panel, "fp-footer");
+    let vm = cx
+        .update(|cx| super::super::for_test(cx).1)
+        .expect("the model");
+    vm.update(cx, |vm, cx| {
+        vm.assume_parked_vaults(2);
+        cx.notify();
+    });
+    let second = |cx: &mut TestAppContext| {
+        vm.read_with(cx, |vm, _| {
+            let footer = vm.footer();
+            (footer.more, footer.note)
+        })
+    };
+    let before = second(cx);
+    assert_eq!(before.1, Some(tr!("quick.footer.other_vaults")));
+    assert_eq!(bounds(cx, panel, "fp-footer"), row, "with other vaults");
+    keys(cx, panel, "cmd-c");
+    assert!(drawn(cx, panel, "fp-footer-confirmed"));
+    assert!(second(cx) == before, "the copy changed the second line");
+    assert_eq!(bounds(cx, panel, "fp-footer"), row, "both at once");
+}
+
+/// Without a match the button for a new entry stands right under the
+/// search, and an empty vault says that it is empty instead of nothing.
+#[gpui::test]
+fn no_match_and_an_empty_vault_speak_right_under_the_search(
+    cx: &mut TestAppContext,
+    empty: &mut TestAppContext,
+) {
+    let app = open_app(cx, &[sales()]);
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "zzz");
+    let field = bounds(cx, panel, "fp-text-field-input");
+    let said = bounds(cx, panel, "fp-panel-missing");
+    assert!(
+        said.top() - field.bottom() <= gpui::px(16.),
+        "{said:?} under {field:?}"
+    );
+
+    let cx = empty;
+    let app = open_app(cx, &[]);
+    let panel = app.open_panel(cx);
+    let vm = app.vm(cx);
+    assert!(vm.read_with(cx, |vm, _| vm.nothing_saved() && !vm.no_match()));
+    assert!(drawn(cx, panel, "fp-panel-missing"));
+}
+
+/// The footer names the shortcut for the one-time code of an entry that has
+/// one.
+#[gpui::test]
+fn the_footer_offers_the_code_of_an_entry_that_has_one(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales(), entry("Nordhafen VPN").password("sp-vpn")]);
+    let panel = app.open_panel(cx);
+    for (query, offered) in [("sales", true), ("vpn", false)] {
+        type_into(cx, panel, query);
+        let more = app.vm(cx).read_with(cx, |vm, _| vm.footer().more);
+        assert_eq!(
+            more.contains(&CommandId::ENTRY_COPY_CODE),
+            offered,
+            "{query}"
+        );
+        keys(cx, panel, "escape");
+    }
+}
+
 // --------------------------------------------------------- the preview --
 
 /// The preview names the user and shows the password as twelve dots and the
@@ -434,7 +563,6 @@ fn the_preview_shows_the_user_and_hides_the_secret_and_the_code(cx: &mut TestApp
             };
             let PreviewParts {
                 title,
-                badge: _,
                 user,
                 password,
                 code: ring,
@@ -713,7 +841,7 @@ fn preview_copies_go_through_the_service_and_keep_the_panel_open(cx: &mut TestAp
     activate(cx, panel);
     type_into(cx, panel, "sales");
     let vm = app.vm(cx);
-    let note = |cx: &mut TestAppContext| vm.read_with(cx, |vm, _| vm.footer().note);
+    let note = |cx: &mut TestAppContext| vm.read_with(cx, |vm, _| vm.footer().confirmed);
 
     click(cx, panel, "fp-secret-value");
     assert_eq!(app.copied(), (1, Some(SENTINEL.to_string())));
@@ -826,7 +954,7 @@ fn a_failed_website_shows_a_carmine_line_without_the_title(cx: &mut TestAppConte
     );
     let panel = app.open_panel(cx);
     type_into(cx, panel, "nordhafen portal");
-    keys(cx, panel, "enter");
+    open_address(cx, panel);
     assert_eq!(cx.opened_url(), None);
     assert!(panel_is_open(cx));
     let error = error_of(&app, cx).expect("the line says what failed");
@@ -849,6 +977,135 @@ fn a_failed_website_shows_a_carmine_line_without_the_title(cx: &mut TestAppConte
     );
 }
 
+/// Runs `command` as a click on its row of the footer's menu does.
+fn run_command(cx: &mut TestAppContext, panel: AnyWindowHandle, command: CommandId) {
+    let view = cx.update(|cx| view_for_test(cx)).expect("the view");
+    panel
+        .update(cx, |_, window, cx| {
+            view.update(cx, |view, cx| view.run_menu_command(command, window, cx));
+        })
+        .expect("the panel");
+    cx.run_until_parked();
+}
+
+/// A copy that does not work says which value it was about: one the entry
+/// does not have, and one the pasteboard refused. No value fails in
+/// silence, and no sentence names the entry or the value itself.
+#[gpui::test]
+fn a_failed_copy_names_its_value(cx: &mut TestAppContext) {
+    let app = open_app(
+        cx,
+        &[
+            sales(),
+            entry("Bare entry"),
+            entry("Broken code").field("otp", "otpauth://totp/X?secret=!"),
+        ],
+    );
+    let values = [
+        (CommandId::ENTRY_COPY_PASSWORD, Value::Password),
+        (CommandId::ENTRY_COPY_USERNAME, Value::User),
+        (CommandId::ENTRY_COPY_CODE, Value::Code),
+        (CommandId::ENTRY_COPY_URL, Value::Address),
+    ];
+    let panel = app.open_panel(cx);
+    let vm = app.vm(cx);
+    app.pasteboard.fail_writes(true);
+    let mut said = Vec::new();
+    for (title, failed) in [
+        (
+            "bare entry",
+            PanelError::NothingToCopy as fn(Value) -> PanelError,
+        ),
+        ("salesforce", PanelError::CopyFailed),
+    ] {
+        if !app.query(cx).is_empty() {
+            keys(cx, panel, "escape");
+        }
+        type_into(cx, panel, title);
+        for (command, value) in values {
+            vm.update(cx, |vm, _| vm.clear_error());
+            run_command(cx, panel, command);
+            let error = error_of(&app, cx);
+            assert_eq!(error, Some(failed(value)), "{title}, {value:?}");
+            said.push(error.expect("an error").text().to_string());
+        }
+    }
+    assert_eq!(app.copied().0, 0);
+    let mut different = said.clone();
+    different.sort();
+    different.dedup();
+    assert_eq!(different.len(), 8, "a sentence for each: {said:#?}");
+    for text in &said {
+        for word in ["Salesforce", "Bare", "petra", SENTINEL, "login."] {
+            assert!(!text.contains(word), "{word} in {text}");
+        }
+    }
+
+    // A code is set up, but no digits come of it: it is there and cannot be
+    // copied.
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "broken code");
+    run_command(cx, panel, CommandId::ENTRY_COPY_CODE);
+    assert_eq!(
+        error_of(&app, cx),
+        Some(PanelError::CopyFailed(Value::Code))
+    );
+
+    // The keys say it too.
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "bare entry");
+    for (key, value) in [
+        ("cmd-c", Value::Password),
+        ("cmd-shift-c", Value::User),
+        ("alt-cmd-c", Value::Code),
+        ("cmd-shift-l", Value::Address),
+    ] {
+        keys(cx, panel, key);
+        assert_eq!(
+            error_of(&app, cx),
+            Some(PanelError::NothingToCopy(value)),
+            "{key}"
+        );
+    }
+}
+
+/// What failed and what was copied never stand next to each other: the
+/// later one takes the earlier one away, also after a click, which unlike a
+/// key does not clear the line above the search.
+#[gpui::test]
+fn a_failure_and_a_confirmation_replace_each_other(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales()]);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    type_into(cx, panel, "sales");
+    let vm = app.vm(cx);
+    let note = |cx: &mut TestAppContext| vm.read_with(cx, |vm, _| vm.footer().confirmed);
+
+    app.pasteboard.fail_writes(true);
+    keys(cx, panel, "cmd-c");
+    assert_eq!(
+        error_of(&app, cx),
+        Some(PanelError::CopyFailed(Value::Password))
+    );
+    app.pasteboard.fail_writes(false);
+    click(cx, panel, "fp-preview-copy-user");
+    assert_eq!(note(cx), Some(tr!("quick.footer.copied.user")));
+    assert_eq!(error_of(&app, cx), None, "the old failure stayed");
+
+    app.pasteboard.fail_writes(true);
+    click(cx, panel, "fp-preview-copy-code");
+    assert_eq!(
+        error_of(&app, cx),
+        Some(PanelError::CopyFailed(Value::Code))
+    );
+    assert_eq!(note(cx), None, "the old confirmation stayed");
+    let copied = cx
+        .update(|cx| view_for_test(cx))
+        .expect("the view")
+        .read_with(cx, |view, _| view.copied_for_test());
+    assert_eq!(copied, None, "a copy button still shows its tick");
+}
+
 /// The line goes with the next key, whatever it is.
 #[gpui::test]
 fn the_carmine_line_clears_on_the_next_key(cx: &mut TestAppContext) {
@@ -859,7 +1116,7 @@ fn the_carmine_line_clears_on_the_next_key(cx: &mut TestAppContext) {
             keys(cx, panel, "escape");
         }
         type_into(cx, panel, "script portal");
-        keys(cx, panel, "enter");
+        open_address(cx, panel);
         assert!(error_of(&app, cx).is_some(), "the line shows");
         assert!(drawn(cx, panel, "fp-panel-error"));
         keys(cx, panel, next);
@@ -870,9 +1127,9 @@ fn the_carmine_line_clears_on_the_next_key(cx: &mut TestAppContext) {
 
 /// SAP GUI cannot take a password with `&`: Return does not start it, the
 /// line above the search says so without the character, the title or the
-/// password, the panel stays open and the entry does not count as used. An
-/// entry without a password does not start either, and the line says SAP
-/// GUI did not start.
+/// password, the panel stays open and the entry does not count as used. A
+/// user name with `&` keeps SAP GUI from starting as well, and the line says
+/// just that.
 #[gpui::test]
 fn a_refused_sign_in_shows_a_carmine_line_and_keeps_the_panel_open(cx: &mut TestAppContext) {
     const REFUSED: &str = "sp&pw-7Qx";
@@ -886,7 +1143,8 @@ fn a_refused_sign_in_shows_a_carmine_line_and_keeps_the_panel_open(cx: &mut Test
                 .field("SAP_INSTANCE", "00")
                 .field("SAP_CLIENT", "100"),
             entry("NHS 200")
-                .user("N.WEISS")
+                .user("N&WEISS")
+                .password("sp-nhs")
                 .field("SAP_HOST", "nhs.example")
                 .field("SAP_INSTANCE", "00")
                 .field("SAP_CLIENT", "200"),
@@ -920,7 +1178,7 @@ fn a_refused_sign_in_shows_a_carmine_line_and_keeps_the_panel_open(cx: &mut Test
             .into_iter()
             .flatten()
         {
-            for word in [REFUSED, "&", "NHQ", "NHS", "N.WEISS", "nhq.example"] {
+            for word in [REFUSED, "&", "NHQ", "NHS", "WEISS", "nhq.example"] {
                 assert!(!text.contains(word), "{query}: {word} in {text}");
             }
         }
@@ -988,8 +1246,7 @@ fn the_footer_names_the_client_the_launch_writes(cx: &mut TestAppContext) {
         words,
         Some(tr!(
             "quick.footer.sap_login",
-            sid = "NHP",
-            client = "001",
+            target = tr!("quick.footer.sap_system", sid = "NHP", client = "001"),
             user = "N.WEISS"
         ))
     );
@@ -1032,7 +1289,8 @@ fn one_and_001_are_twins(cx: &mut TestAppContext) {
 /// FerrisPass and the app's commands, in the order of the command table;
 /// with nothing selected only the app's commands, and while locked only the
 /// settings and closing. While Return waits for a production system to be
-/// picked, the main action is left out.
+/// picked, the main action is left out. Open address is not listed next to
+/// Open website, which does the same.
 #[gpui::test]
 fn the_more_menu_lists_the_panel_commands_enabled_for_the_selection(cx: &mut TestAppContext) {
     let mut entries = sample();
@@ -1062,7 +1320,6 @@ fn the_more_menu_lists_the_panel_commands_enabled_for_the_selection(cx: &mut Tes
         CommandId::ENTRY_COPY_PASSWORD,
         CommandId::ENTRY_COPY_USERNAME,
         CommandId::ENTRY_COPY_URL,
-        CommandId::ENTRY_OPEN_URL,
         CommandId::ENTRY_SHOW_IN_APP,
     ];
     expected.extend(app_commands);
@@ -1080,9 +1337,131 @@ fn the_more_menu_lists_the_panel_commands_enabled_for_the_selection(cx: &mut Tes
     );
 }
 
-/// Every row of the menu is the pair `Shortcut::for_command` makes from the
-/// command table: the command's first keys and its word. No row is written
-/// by hand.
+/// Where Return does something else, opening the address keeps its row.
+#[gpui::test]
+fn a_system_with_a_website_lists_open_address(cx: &mut TestAppContext) {
+    let app = open_app(
+        cx,
+        &[entry("NHQ 100")
+            .password("sp-nhq")
+            .url("https://nhq.example")],
+    );
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "nhq");
+    let listed = app.vm(cx).read_with(cx, |vm, _| vm.menu());
+    assert!(listed.contains(&CommandId::ENTRY_OPEN_URL), "{listed:?}");
+    assert!(
+        !listed.contains(&CommandId::ENTRY_OPEN_WEBSITE),
+        "{listed:?}"
+    );
+}
+
+/// The keys the menu shows next to its rows work in the panel: Shift+Cmd+L
+/// copies the address, Option+Return opens it, Cmd+, shows the settings and
+/// Cmd+L locks.
+#[gpui::test]
+fn the_keys_in_the_menu_work_in_the_panel(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales(), entry("Files").url("ftp://files.example")]);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+
+    // With nothing selected, a key for an entry has nothing to act on.
+    type_into(cx, panel, "zzz");
+    keys(cx, panel, "cmd-shift-l alt-enter");
+    assert_eq!(app.copied().0, 0);
+    assert_eq!(error_of(&app, cx), None);
+
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "files");
+    keys(cx, panel, "cmd-shift-l");
+    assert_eq!(
+        app.copied(),
+        (1, Some("ftp://files.example".to_string())),
+        "Shift+Cmd+L"
+    );
+    keys(cx, panel, "alt-enter");
+    assert_eq!(cx.opened_url(), None, "only http and https open");
+    assert_eq!(error_of(&app, cx), Some(PanelError::WebsiteFailed));
+    assert!(panel_is_open(cx));
+
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "sales");
+    keys(cx, panel, "alt-enter");
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://login.salesforce.com"),
+        "Option+Return"
+    );
+    assert!(!panel_is_open(cx), "the website takes over");
+
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    keys(cx, panel, "cmd-,");
+    assert!(!panel_is_open(cx), "Cmd+, hands over");
+    assert_eq!(
+        app.state.read_with(cx, |state, _| state.overlay().clone()),
+        Overlay::Settings
+    );
+
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    keys(cx, panel, "cmd-l");
+    assert!(!app.vault_is_open(cx), "Cmd+L locks");
+    assert!(!panel_is_open(cx), "and the panel is gone");
+    assert_eq!(app.copied().0, 1);
+}
+
+/// A lock that an unsaved entry holds back is seen: Cmd+L brings the main
+/// window with the entry forward, as Lock all in the menu bar does.
+#[gpui::test]
+fn a_lock_held_back_by_a_draft_is_seen(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales()]);
+    cx.dispatch_action(app.main, actions::NewEntry);
+    cx.run_until_parked();
+    cx.simulate_input(app.main, "Bank");
+    cx.run_until_parked();
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    keys(cx, panel, "cmd-l");
+    assert!(app.vault_is_open(cx), "the draft was dropped");
+    assert!(!panel_is_open(cx));
+    let main_is_key = app
+        .main
+        .update(cx, |_, window, _| window.is_window_active())
+        .expect("the main window");
+    assert!(main_is_key, "nothing shows why it is still open");
+}
+
+/// In the locked panel the keys for an entry and for locking do nothing,
+/// and the settings open.
+#[gpui::test]
+fn the_locked_panel_answers_only_the_keys_it_has(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales()]);
+    app.state.update(cx, |state, cx| {
+        let _ = state.lock_vault(cx);
+    });
+    cx.run_until_parked();
+    let writes = app.copied().0;
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    for key in ["cmd-shift-l", "alt-enter", "cmd-l"] {
+        keys(cx, panel, key);
+        assert!(panel_is_open(cx), "{key} closed the locked panel");
+        assert_eq!(app.copied().0, writes, "{key}");
+        assert_eq!(cx.opened_url(), None, "{key}");
+        assert_eq!(error_of(&app, cx), None, "{key}");
+    }
+    keys(cx, panel, "cmd-,");
+    assert!(!panel_is_open(cx), "Cmd+, hands over");
+    assert_eq!(
+        app.state.read_with(cx, |state, _| state.overlay().clone()),
+        Overlay::Settings
+    );
+}
+
+/// Every row of the menu takes its keys and its word from the command table.
+/// Signing in and opening the website have no keys of their own: Return runs
+/// them, so their row shows Return's. No row is written by hand.
 #[gpui::test]
 fn every_menu_row_is_a_shortcut_pair_from_the_command_table(cx: &mut TestAppContext) {
     let app = open_app(cx, &[sales()]);
@@ -1093,13 +1472,19 @@ fn every_menu_row_is_a_shortcut_pair_from_the_command_table(cx: &mut TestAppCont
     for command in commands {
         let spec = crate::app::registry::command(command).expect("a row in the table");
         let row = crate::ui::windows::panel::view::menu_row(command);
-        let table = Shortcut::for_command(command);
+        let table = if spec.keys.is_empty() {
+            Shortcut::for_command(CommandId::ENTRY_PRIMARY)
+        } else {
+            Shortcut::for_command(command)
+        };
+        assert!(!row.keys_text().is_empty(), "{}", command.as_str());
         assert_eq!(row.label(), &(spec.label)(), "{}", command.as_str());
         assert_eq!(row.keys_text(), table.keys_text(), "{}", command.as_str());
     }
     let view = squeezed(&source_of("src/ui/windows/panel/view.rs"));
     let row = function(&view, "fnmenu_row(");
-    assert_eq!(row, "{Shortcut::for_command(command)}");
+    assert!(row.contains("Shortcut::for_command(command)"), "{row}");
+    assert!(!row.contains('"'), "a key or a word by hand: {row}");
     let menu = function(&view, "fnfooter_menu(");
     assert!(menu.contains("letpair=menu_row(command);"), "{menu}");
     assert!(menu.contains(".child(pair)"), "{menu}");

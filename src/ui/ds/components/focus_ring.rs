@@ -31,8 +31,12 @@ pub(super) fn keyboard_focus_ring(
     window: &Window,
     cx: &App,
 ) -> Option<Div> {
-    (focused && window.last_input_was_keyboard())
-        .then(|| ring(cx.ds().colors.focus_ring.hsla, outline))
+    (focused && window.last_input_was_keyboard()).then(|| focus_ring(outline, cx))
+}
+
+/// The ring itself, for a control that shows it however it got its focus.
+pub(super) fn focus_ring(outline: Outline, cx: &App) -> Div {
+    ring(cx.ds().colors.focus_ring.hsla, outline)
 }
 
 fn ring(color: Hsla, outline: Outline) -> Div {

@@ -232,6 +232,12 @@ impl AppState {
         }
     }
 
+    /// The header pre-check has not come back yet, for tests.
+    #[cfg(test)]
+    pub(crate) fn assume_kdf_check_running(&mut self) {
+        self.kdf_check = None;
+    }
+
     /// The remote cost waiting for confirmation on the active vault's sync.
     pub fn remote_kdf_confirmation_for_active(&self) -> Option<KdfCost> {
         let active = self.current_vault_path()?;

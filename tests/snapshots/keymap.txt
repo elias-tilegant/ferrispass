@@ -162,7 +162,11 @@ cmd-w	Panel > Input	ferrispass::ClosePanel
 enter	Panel	ferrispass::PanelPrimary
 cmd-shift-c	Panel	ferrispass::PanelCopyUsername
 alt-cmd-c	Panel	ferrispass::PanelCopyCode
+cmd-shift-l	Panel	ferrispass::PanelCopyAddress
+alt-enter	Panel	ferrispass::PanelOpenAddress
 cmd-o	Panel	ferrispass::PanelShowInApp
+cmd-l	Panel	ferrispass::PanelLockAll
+cmd-,	Panel	ferrispass::PanelSettings
 up	Panel > Input	ferrispass::PanelMoveUp
 down	Panel > Input	ferrispass::PanelMoveDown
 cmd-c	Panel > Input	ferrispass::PanelCopyPassword

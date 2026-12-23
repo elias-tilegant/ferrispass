@@ -32,7 +32,6 @@ use gpui::{
     ParentElement as _, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _,
     Styled as _, StyledText, Window, accesskit, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::IconName;
 use zeroize::Zeroizing;
 
 use super::button::{ClickHandler, voiceover_press};
@@ -40,6 +39,7 @@ use super::focus_ring::{Outline, keyboard_focus_ring};
 use super::{AccessibilityId, IconButton, counted};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 
@@ -78,6 +78,7 @@ pub struct SecretField {
     revealed: bool,
     assistive: bool,
     copied: CopyState,
+    fills: bool,
     on_copy: Option<ClickHandler>,
     on_toggle_reveal: Option<ClickHandler>,
     accessibility_id: Option<AccessibilityId>,
@@ -97,6 +98,7 @@ impl SecretField {
             revealed: false,
             assistive: false,
             copied: CopyState::Idle,
+            fills: false,
             on_copy: None,
             on_toggle_reveal: None,
             accessibility_id: None,
@@ -126,6 +128,13 @@ impl SecretField {
 
     pub fn copied(mut self, copied: CopyState) -> Self {
         self.copied = copied;
+        self
+    }
+
+    /// The field takes the room its row has left, with the buttons at the
+    /// end, so that they stand under those of the rows above and below.
+    pub fn fill(mut self) -> Self {
+        self.fills = true;
         self
     }
 
@@ -271,6 +280,8 @@ impl SecretField {
             .relative()
             .flex()
             .flex_none()
+            // The buttons stay together at the end.
+            .when(self.fills, |this| this.mr_auto())
             .items_center()
             .h(u(dimension::HEIGHT_CONTROL))
             .px(u(dimension::SPACE_6))
@@ -303,9 +314,9 @@ impl SecretField {
 
         let reveal = self.on_toggle_reveal.clone().map(|handler| {
             let glyph = if self.revealed {
-                IconName::EyeOff
+                FpIcon::EyeOff
             } else {
-                IconName::Eye
+                FpIcon::Eye
             };
             IconButton::new("reveal", glyph, tr!("a11y.reveal_password"))
                 .toggled(self.revealed)
@@ -326,9 +337,15 @@ impl SecretField {
                 this.aria_description(tr!("a11y.hidden"))
             })
             .flex()
-            .flex_none()
             .items_center()
-            .gap(u(dimension::SPACE_4));
+            .gap(u(dimension::SPACE_4))
+            .map(|group| {
+                if self.fills {
+                    group.flex_1().min_w(px(0.))
+                } else {
+                    group.flex_none()
+                }
+            });
         let group = match &self.accessibility_id {
             Some(id) => id.apply(group),
             None => group,
@@ -389,10 +406,10 @@ impl SecretField {
 }
 
 /// The glyph of the copy button: a tick right after a copy.
-fn copy_glyph(copied: CopyState) -> IconName {
+fn copy_glyph(copied: CopyState) -> FpIcon {
     match copied {
-        CopyState::Idle => IconName::Copy,
-        CopyState::Flash | CopyState::Check => IconName::Check,
+        CopyState::Idle => FpIcon::Copy,
+        CopyState::Flash | CopyState::Check => FpIcon::Check,
     }
 }
 
@@ -726,7 +743,7 @@ mod tests {
             assert_eq!(value_surface(cx), flash, "{copied:?}");
             let tick = copied != CopyState::Idle;
             assert_eq!(
-                copy_glyph(copied).path() == IconName::Check.path(),
+                copy_glyph(copied).path() == FpIcon::Check.path(),
                 tick,
                 "{copied:?}"
             );

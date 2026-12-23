@@ -139,6 +139,10 @@ impl OtpRing {
     }
 }
 
+/// Room for two digits and the unit, in points, so that the ring and what
+/// follows it stay in place when the last ten seconds begin.
+const SECONDS_WIDTH: f32 = 28.0;
+
 /// The whole seconds left, as the ring shows them: 17.3 seconds is 18.
 pub fn shown_seconds(remaining: Duration) -> u64 {
     remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0)
@@ -274,10 +278,17 @@ impl OtpRing {
         let seconds = (
             counted(div(), "otp-seconds")
                 .debug_selector(|| "fp-otp-seconds".into())
+                .flex()
                 .flex_none()
+                .justify_end()
+                .min_w(u(SECONDS_WIDTH))
                 .text_style(TextStyle::Callout)
                 .font_features(tabular_figures())
-                .text_color(colors.text_secondary.hsla),
+                .text_color(if in_last_seconds(self.remaining) {
+                    colors.otp_ring_warn.hsla
+                } else {
+                    colors.text_secondary.hsla
+                }),
             format!("{} {SECONDS}", shown_seconds(self.remaining)).into(),
         );
         let (remaining, period) = (self.remaining, self.period);
