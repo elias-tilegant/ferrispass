@@ -240,6 +240,8 @@ fn an_existing_file_is_counted_and_the_old_format_named() {
         start.unlocked(Contents {
             entries,
             folders,
+            sap_systems: 0,
+            remote: 0,
             read_only,
         });
         german(|| ready_page(&start, true)).unwrap()
@@ -266,6 +268,42 @@ fn an_existing_file_is_counted_and_the_old_format_named() {
         "Im Ordner Dokumente. Sie bleibt dort."
     );
     assert!(german(|| stays_there(file, &folders, true)).contains("Kopie kommt auf diesen Mac"));
+}
+
+#[test]
+fn a_shared_vault_says_what_is_in_it_and_who_sees_it() {
+    let page = |sap_systems, remote, read_only| {
+        let mut start = start();
+        start.join();
+        start.joined(Path::new("/Users/anna/FerrisPass/Team.kdbx"));
+        start.unlocked(Contents {
+            entries: 214,
+            folders: 9,
+            sap_systems,
+            remote,
+            read_only,
+        });
+        german(|| ready_page(&start, true)).unwrap()
+    };
+    let all = page(23, 6, false);
+    assert_eq!(
+        all.text,
+        "214 Einträge, darunter 23 SAP-Systeme und 6 Fernzugänge."
+    );
+    let second = "Was du änderst, sehen alle, die diesen Tresor benutzen.";
+    assert_eq!(all.second.unwrap(), second);
+    assert_eq!(
+        page(1, 0, false).text,
+        "214 Einträge, darunter 1 SAP-System."
+    );
+    assert_eq!(
+        page(0, 1, false).text,
+        "214 Einträge, darunter 1 Fernzugang."
+    );
+    // A family has neither, and the page does not speak of them.
+    let none = page(0, 0, true);
+    assert_eq!(none.text, "214 Einträge in 9 Ordnern.");
+    assert!(none.second.unwrap().starts_with("Ansehen geht."));
 }
 
 #[test]

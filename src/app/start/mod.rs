@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod flow;
+pub mod join;
 pub mod made_here;
 pub mod make;
 mod place;

@@ -15,8 +15,6 @@ common.why                           the "Why?" links next to settings and hints
 
 msg.offline                          sync status
 msg.signin_expired                   sync status
-msg.consent_missing                  sync status and team onboarding
-msg.no_access_read                   sync status
 msg.no_access_write                  sync status
 msg.decision_needed                  sync status
 msg.concurrent_change                sync decisions
@@ -53,7 +51,6 @@ start.welcome.text                   the first start, its welcome page
 start.welcome.create.title           the first start, its welcome page
 start.welcome.create.text            the first start, its welcome page
 start.welcome.existing.text          the first start, its welcome page
-start.welcome.join                   the first start, its welcome page
 start.let_go                         the first start, its window, while a file is held over it
 start.place.title                    the first start, its page for the place
 start.place.text                     the first start, its page for the place
@@ -104,3 +101,54 @@ start.reach.login.title              the first start, its last page
 start.reach.login.text               the first start, its last page
 start.reach.to_my_vault              the first start, its last page
 start.first_entry.got_it             the first start, the first entry of a new vault
+join.link.title                      the pages for joining a shared vault
+join.link.text                       the pages for joining a shared vault
+join.link.second_vault               the pages for joining a shared vault
+join.link.none                       the pages for joining a shared vault
+join.sign_in.title                   the pages for joining a shared vault
+join.sign_in.password.title          the pages for joining a shared vault
+join.sign_in.password.text           the pages for joining a shared vault
+join.sign_in.permission.title        the pages for joining a shared vault
+join.sign_in.permission.text         the pages for joining a shared vault
+join.sign_in.afterwards.title        the pages for joining a shared vault
+join.sign_in.afterwards.text         the pages for joining a shared vault
+join.sign_in.button                  the pages for joining a shared vault
+join.code.title                      the pages for joining a shared vault
+join.code.waiting                    the pages for joining a shared vault
+join.code.copy                       the pages for joining a shared vault
+join.code.copied                     the pages for joining a shared vault
+join.code.open_again                 the pages for joining a shared vault
+join.code.says_no                    the pages for joining a shared vault
+join.code.new                        the pages for joining a shared vault
+join.blocked.title                   the pages for joining a shared vault
+join.blocked.letter.title            the pages for joining a shared vault
+join.blocked.letter.copy             the pages for joining a shared vault
+join.blocked.then                    the pages for joining a shared vault
+join.blocked.sign_in_again           the pages for joining a shared vault
+join.no_access.title                 the pages for joining a shared vault
+join.no_access.other_account         the pages for joining a shared vault
+join.no_access.again                 the pages for joining a shared vault
+join.no_access.use_another           the pages for joining a shared vault
+join.which.title                     the pages for joining a shared vault
+join.which.text                      the pages for joining a shared vault
+join.which.search                    the pages for joining a shared vault
+join.which.nothing_fits              the pages for joining a shared vault
+join.which.none.title                the pages for joining a shared vault
+join.which.none.text                 the pages for joining a shared vault
+join.which.none.link.title           the pages for joining a shared vault
+join.which.none.link.text            the pages for joining a shared vault
+join.which.none.new.title            the pages for joining a shared vault
+join.which.none.new.text             the pages for joining a shared vault
+join.which.none.again                the pages for joining a shared vault
+join.which.none.account              the pages for joining a shared vault
+join.which.paste_link                the pages for joining a shared vault
+join.found.title                     the pages for joining a shared vault
+join.found.text                      the pages for joining a shared vault
+join.found.kept_in                   the pages for joining a shared vault
+join.found.saved                     the pages for joining a shared vault
+join.found.account                   the pages for joining a shared vault
+join.found.copy_kept                 the pages for joining a shared vault
+join.found.take                      the pages for joining a shared vault
+join.found.fetching                  the pages for joining a shared vault
+join.found.not_this                  the pages for joining a shared vault
+join.its_password                    the pages for joining a shared vault

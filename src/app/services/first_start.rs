@@ -22,12 +22,14 @@ use std::rc::Rc;
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription};
 
 use super::emergency_sheet;
+use super::join::{JoinService, Joined};
 use super::lock::{self, Locked};
 use crate::app::AppState;
 use crate::app::start::flow::{Contents, Create, FirstStart, Step, Vault};
 use crate::app::start::make::{Made, make};
 use crate::app::start::sheet::EmergencySheet;
 use crate::app::start::{Folders, Place};
+use crate::app::state::Held;
 use crate::keepass::create::is_taken;
 use crate::keepass::password_rule::WordLanguage;
 use crate::platform::person;
@@ -71,6 +73,8 @@ pub struct FirstStartService {
     /// The vault behind the chosen file. For one in iCloud Drive this is the
     /// copy on this Mac.
     opened: Option<PathBuf>,
+    /// The pages of a shared vault, while they are needed.
+    join: Option<(Entity<JoinService>, Subscription)>,
     _subscriptions: [Subscription; 3],
 }
 
@@ -132,6 +136,7 @@ impl FirstStartService {
             flow: FirstStart::new(folders, word_language(), name, person::names()),
             last_page,
             opened: None,
+            join: None,
             _subscriptions: [
                 cx.subscribe(&locks, |service, _, _: &Locked, cx| service.locked(cx)),
                 cx.observe(&state, Self::state_changed),
@@ -156,9 +161,12 @@ impl FirstStartService {
         if (before == Step::Reach) != (now == Step::Reach) {
             self.last_page.on_page(now == Step::Reach, cx);
         }
+        if !self.flow.is_joining() {
+            self.join = None;
+        }
         let has_secret = self.flow.holds_a_secret();
         self.state.update(cx, |state, cx| {
-            state.set_first_start_has_secret(has_secret, cx);
+            state.set_held(Held::NewPassword, has_secret, cx);
         });
         cx.notify();
         answer
@@ -172,6 +180,12 @@ impl FirstStartService {
 
     /// One page back.
     pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.flow.step() == Step::Join
+            && let Some((join, _)) = &self.join
+            && join.update(cx, |join, cx| join.back(cx))
+        {
+            return true;
+        }
         let leaves_lock_screen = self.flow.step() == Step::Unlock;
         let went = self.act(cx, FirstStart::back);
         if went && leaves_lock_screen {
@@ -286,6 +300,28 @@ impl FirstStartService {
             .update(cx, |state, cx| state.open_vault_file(file, &copies, cx));
         self.opened = Some(opened);
         true
+    }
+
+    // A shared vault.
+
+    /// "Join a shared vault". The window shows the pages of what this
+    /// returns.
+    pub fn join(&mut self, cx: &mut Context<Self>) -> Option<Entity<JoinService>> {
+        self.act(cx, FirstStart::join);
+        if self.flow.step() == Step::Join && self.join.is_none() {
+            let state = self.state.clone();
+            let join = cx.new(|cx| JoinService::new(state, cx));
+            let joined = cx.subscribe(&join, |service, _, Joined(copy), cx| {
+                service.opened = Some(copy.clone());
+                service.act(cx, |flow| flow.joined(copy));
+            });
+            self.join = Some((join, joined));
+        }
+        self.joining()
+    }
+
+    pub fn joining(&self) -> Option<Entity<JoinService>> {
+        self.join.as_ref().map(|(join, _)| join.clone())
     }
 
     /// Where the vault on the lock screen is.

@@ -25,9 +25,6 @@ start:
       text:
         en: KeePass or KeePassXC.
         de: KeePass oder KeePassXC.
-    join:
-      en: Join a shared vault
-      de: Einem geteilten Tresor beitreten
   # Over the window while a file is held there.
   let_go:
     en: Let go to open
@@ -501,6 +498,33 @@ start:
       other:
         en: "%{count} folders"
         de: "%{count} Ordnern"
+    sap:
+      one:
+        en: "%{count} SAP system"
+        de: "%{count} SAP-System"
+      other:
+        en: "%{count} SAP systems"
+        de: "%{count} SAP-Systeme"
+    remote:
+      one:
+        en: "%{count} remote access entry"
+        de: "%{count} Fernzugang"
+      other:
+        en: "%{count} remote access entries"
+        de: "%{count} Fernzugänge"
+    including:
+      en: "%{entries}, including %{kind}"
+      de: "%{entries}, darunter %{kind}"
+    including_both:
+      en: "%{entries}, including %{sap} and %{remote}"
+      de: "%{entries}, darunter %{sap} und %{remote}"
+    # Of a vault that others use too.
+    shared:
+      en: "%{what}."
+      de: "%{what}."
+    all_see_it:
+      en: Everybody who uses this vault sees what you change.
+      de: Was du änderst, sehen alle, die diesen Tresor benutzen.
     unchanged:
       en: "%{what}. The file is unchanged."
       de: "%{what}. Die Datei ist unverändert."

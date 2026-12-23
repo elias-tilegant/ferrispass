@@ -259,6 +259,8 @@ fn a_file_can_be_taken_until_there_is_a_vault() {
     let contents = Contents {
         entries: 214,
         folders: 9,
+        sap_systems: 0,
+        remote: 0,
         read_only: false,
     };
     start.unlocked(contents);
@@ -304,6 +306,39 @@ fn a_file_that_does_not_come_out_of_icloud_can_be_chosen_again() {
 }
 
 /// Everything a window can ask for.
+#[test]
+fn a_shared_vault_goes_through_the_same_lock_screen() {
+    let copy = Path::new("/Users/anna/FerrisPass/Team.kdbx");
+    let mut start = start();
+    start.joined(copy);
+    assert_eq!(start.step(), Step::Welcome, "nobody asked for one");
+    start.join();
+    start.joined(copy);
+    assert_eq!((start.step(), start.chosen()), (Step::Unlock, Some(copy)));
+    assert!(start.is_joining());
+    assert!(start.back());
+    assert_eq!(start.step(), Step::Join, "not to the files on this Mac");
+    start.joined(copy);
+    start.unlocked(CONTENTS);
+    assert!(matches!(
+        start.vault(),
+        Some(Vault::Existing { shared: true, .. })
+    ));
+    assert!(!start.is_joining());
+
+    // A file from this Mac afterwards is no shared one.
+    let mut start = with_a_link();
+    assert!(start.take_file(Path::new("/a/b.kdbx")));
+    assert!(!start.is_joining());
+}
+
+fn with_a_link() -> FirstStart {
+    let mut start = start();
+    start.join();
+    start.joined(Path::new("/a/shared.kdbx"));
+    start
+}
+
 #[derive(Clone, Debug)]
 enum Do {
     NewVault,
@@ -332,6 +367,8 @@ enum Do {
     NotHere,
     TakeFile(&'static str),
     NotFetched,
+    Join,
+    Joined,
     Unlocked,
     ReadyDone,
     Switch(bool),
@@ -356,6 +393,8 @@ fn anything() -> impl Strategy<Value = Do> {
         Just(Do::Finish),
         Just(Do::Unlocked),
         Just(Do::NotFetched),
+        Just(Do::Join),
+        Just(Do::Joined),
         Just(Do::Lock),
     ];
     let typing = prop_oneof![
@@ -410,6 +449,8 @@ struct World {
 const CONTENTS: Contents = Contents {
     entries: 3,
     folders: 1,
+    sap_systems: 0,
+    remote: 0,
     read_only: false,
 };
 
@@ -479,6 +520,8 @@ fn act(start: &mut FirstStart, world: &mut World, action: Do) {
         }
         Do::Unlocked => return start.unlocked(CONTENTS),
         Do::NotFetched => return start.not_fetched(),
+        Do::Join => return start.join(),
+        Do::Joined => return start.joined(Path::new("/a/shared.kdbx")),
         Do::ReadyDone => return start.ready_done(),
         Do::Switch(on) => return start.set_opens_at_login(on),
         Do::Finish => {
@@ -504,6 +547,7 @@ fn on(step: Step) -> Vec<Do> {
         Step::Confirm => vec![Do::TypeRight, Do::Check],
         Step::Sheet => vec![Do::SheetDone],
         Step::Elsewhere | Step::Open => vec![Do::TakeFile("/a/b.kdbx")],
+        Step::Join => vec![Do::Joined],
         Step::Unlock => vec![Do::Unlocked],
         Step::Ready => vec![Do::ReadyDone],
         Step::Reach | Step::Over => vec![Do::Finish],
@@ -560,6 +604,8 @@ proptest! {
                 prop_assert!(create.path.is_absolute());
             }
             prop_assert_eq!(start.chosen().is_some(), step == Step::Unlock);
+            let shared = start.chosen() == Some(Path::new("/a/shared.kdbx"));
+            prop_assert_eq!(start.is_joining(), step == Step::Join || shared);
         }
 
         // There is a way on from wherever this ended.

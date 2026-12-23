@@ -21,6 +21,7 @@ use zeroize::Zeroizing;
 
 use super::place::{FileName, Folders, Place, Start};
 use super::recall::Recall;
+use crate::app::kinds::{EntryKind, classify};
 use crate::domain::{VaultGroup, VaultSnapshot};
 use crate::keepass::create::CreateError;
 use crate::keepass::master_password::{RolledWords, TooEasy, judge_master_password};
@@ -44,6 +45,8 @@ pub enum Step {
     Open,
     /// How to get at a file that is on another Mac or in a cloud.
     Elsewhere,
+    /// Joining a shared vault. [`super::join::Join`] has its pages.
+    Join,
     /// The lock screen, for the file that was chosen.
     Unlock,
     /// The vault is there and unlocked.
@@ -100,6 +103,8 @@ pub enum FileTrouble {
 pub struct Contents {
     pub entries: usize,
     pub folders: usize,
+    pub sap_systems: usize,
+    pub remote: usize,
     /// An older format, which FerrisPass reads and does not write.
     pub read_only: bool,
 }
@@ -110,6 +115,13 @@ impl Contents {
     pub fn of(snapshot: &VaultSnapshot) -> Self {
         fn add(group: &VaultGroup, contents: &mut Contents) {
             contents.entries += group.entries.len();
+            for entry in &group.entries {
+                match classify(entry, None) {
+                    EntryKind::Sap(_) => contents.sap_systems += 1,
+                    EntryKind::Remote(_) => contents.remote += 1,
+                    _ => {}
+                }
+            }
             for folder in group.groups.iter().filter(|it| !it.in_recycle_bin) {
                 contents.folders += 1;
                 add(folder, contents);
@@ -118,6 +130,8 @@ impl Contents {
         let mut contents = Self {
             entries: 0,
             folders: 0,
+            sap_systems: 0,
+            remote: 0,
             read_only: false,
         };
         add(&snapshot.root, &mut contents);
@@ -128,8 +142,15 @@ impl Contents {
 /// The vault at the end of the way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Vault {
-    New { file: PathBuf },
-    Existing { file: PathBuf, contents: Contents },
+    New {
+        file: PathBuf,
+    },
+    Existing {
+        file: PathBuf,
+        contents: Contents,
+        /// Other people use it too.
+        shared: bool,
+    },
 }
 
 impl Vault {
@@ -201,6 +222,8 @@ pub struct FirstStart {
 
     trouble: Option<FileTrouble>,
     chosen: Option<PathBuf>,
+    /// The chosen file came out of [`Step::Join`].
+    shared: bool,
     vault: Option<Vault>,
     open_at_login: bool,
 }
@@ -227,6 +250,7 @@ impl FirstStart {
             pdf_failed: false,
             trouble: None,
             chosen: None,
+            shared: false,
             vault: None,
             open_at_login: true,
         }
@@ -276,6 +300,12 @@ impl FirstStart {
         }
     }
 
+    pub fn join(&mut self) {
+        if self.is_on(Step::Welcome) || self.is_on(Step::Elsewhere) {
+            self.step = Step::Join;
+        }
+    }
+
     /// One page back, or false where there is none to go back to.
     pub fn back(&mut self) -> bool {
         if self.is_making() {
@@ -302,9 +332,10 @@ impl FirstStart {
                 Step::Welcome
             }
             Step::Elsewhere => Step::Open,
+            Step::Join => Step::Welcome,
             Step::Unlock => {
                 self.chosen = None;
-                Step::Open
+                if self.shared { Step::Join } else { Step::Open }
             }
             Step::Reach => Step::Ready,
         };
@@ -665,8 +696,23 @@ impl FirstStart {
         self.failure = None;
         self.trouble = None;
         self.chosen = Some(file.to_path_buf());
+        self.shared = false;
         self.step = Step::Unlock;
         true
+    }
+
+    /// The shared vault is on this Mac, as `copy`.
+    pub fn joined(&mut self, copy: &Path) {
+        if self.step == Step::Join {
+            self.chosen = Some(copy.to_path_buf());
+            self.shared = true;
+            self.step = Step::Unlock;
+        }
+    }
+
+    /// Whether the pages of [`Step::Join`] are still needed.
+    pub fn is_joining(&self) -> bool {
+        self.step == Step::Join || self.step == Step::Unlock && self.shared
     }
 
     /// Why the last file did not get to the lock screen.
@@ -678,8 +724,12 @@ impl FirstStart {
     pub fn not_fetched(&mut self) {
         if self.step == Step::Unlock {
             self.chosen = None;
-            self.trouble = Some(FileTrouble::NotFetched);
-            self.step = Step::Open;
+            if self.shared {
+                self.step = Step::Join;
+            } else {
+                self.trouble = Some(FileTrouble::NotFetched);
+                self.step = Step::Open;
+            }
         }
     }
 
@@ -693,7 +743,11 @@ impl FirstStart {
         if self.step == Step::Unlock
             && let Some(file) = self.chosen.take()
         {
-            self.vault = Some(Vault::Existing { file, contents });
+            self.vault = Some(Vault::Existing {
+                file,
+                contents,
+                shared: self.shared,
+            });
             self.step = Step::Ready;
         }
     }

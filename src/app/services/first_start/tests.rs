@@ -322,13 +322,16 @@ fn a_file_that_is_there_already_goes_to_the_lock_screen_and_in(cx: &mut TestAppC
         let contents = Contents {
             entries: 1,
             folders: 1,
+            sap_systems: 0,
+            remote: 0,
             read_only: false,
         };
         assert_eq!(
             flow.vault(),
             Some(&Vault::Existing {
                 file: path,
-                contents
+                contents,
+                shared: false,
             })
         );
     });
@@ -387,4 +390,30 @@ fn the_window_can_be_opened_again_where_it_was(cx: &mut TestAppContext) {
     app.up_to_the_button("Wieder", cx);
     let again = cx.update(|cx| begin(&app.state, app.settings.clone(), cx));
     assert_eq!(again, app.service);
+}
+
+#[gpui::test]
+fn the_pages_of_a_shared_vault_live_as_long_as_they_are_needed(cx: &mut TestAppContext) {
+    let copy = old_vault("Geteilt");
+    let app = bench(cx);
+    let join = app.act(cx, FirstStartService::join).unwrap();
+    assert_eq!(app.step(cx), Step::Join);
+    // Back within the pages first, and then out of them.
+    join.update(cx, |join, cx| {
+        join.act(cx, |join| {
+            join.no_link();
+            None
+        })
+    });
+    assert!(app.act(cx, FirstStartService::back));
+    assert_eq!(app.step(cx), Step::Join);
+    join.update(cx, |_, cx| cx.emit(Joined(copy.clone())));
+    cx.run_until_parked();
+    assert_eq!(app.step(cx), Step::Unlock);
+    assert!(app.act(cx, FirstStartService::back));
+    assert_eq!(app.step(cx), Step::Join);
+    assert!(app.act(cx, |service, _| service.joining()).is_some());
+    assert!(app.act(cx, FirstStartService::back));
+    assert_eq!(app.step(cx), Step::Welcome);
+    assert!(app.act(cx, |service, _| service.joining()).is_none());
 }

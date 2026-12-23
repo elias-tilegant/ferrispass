@@ -4,6 +4,15 @@
 
 use super::*;
 
+/// A secret that is not in the state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Held {
+    /// The master password of a vault that is being made.
+    NewPassword,
+    /// The token of the sign-in for a shared vault.
+    SignIn,
+}
+
 impl AppState {
     /// Shows the vault that was just made at `path`, unlocked. False if a
     /// lock still waits for a save. Then it is among the vaults to choose
@@ -144,10 +153,15 @@ impl AppState {
         }
     }
 
-    /// The first start holds a master password that a lock has to wipe.
-    pub(crate) fn set_first_start_has_secret(&mut self, has: bool, cx: &mut Context<Self>) {
-        if self.first_start_has_secret != has {
-            self.first_start_has_secret = has;
+    /// Something outside the state holds a secret that a lock has to wipe, or
+    /// no longer does.
+    pub(crate) fn set_held(&mut self, what: Held, held: bool, cx: &mut Context<Self>) {
+        if self.held_elsewhere.contains(&what) != held {
+            if held {
+                self.held_elsewhere.push(what);
+            } else {
+                self.held_elsewhere.retain(|other| *other != what);
+            }
             cx.notify();
         }
     }

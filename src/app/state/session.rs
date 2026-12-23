@@ -340,13 +340,13 @@ impl AppState {
 
     /// Whether a lock would take anything away: a vault that is open, parked,
     /// being opened or waiting for its password or its save, a sign-in to
-    /// SharePoint under way, or a master password in the first start.
+    /// SharePoint under way, or a secret outside the state.
     pub(crate) fn has_anything_to_lock(&self) -> bool {
         !matches!(self.vault, VaultStatus::Empty)
             || !self.parked.is_empty()
             || self.connect_flow.is_some()
             || self.pending_sync.is_some()
-            || self.first_start_has_secret
+            || !self.held_elsewhere.is_empty()
     }
 
     /// `true` whenever any vault is unlocked in memory (active or parked).

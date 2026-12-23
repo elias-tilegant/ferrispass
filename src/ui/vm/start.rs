@@ -398,13 +398,18 @@ pub fn ready_page(start: &FirstStart, has_sensor: bool) -> Option<ReadyPage> {
                 second: has_sensor.then(|| tr!("start.ready.touch_id_later")),
             }
         }
-        Vault::Existing { contents, .. } => ReadyPage {
+        Vault::Existing {
+            contents, shared, ..
+        } => ReadyPage {
             title: tr!("start.ready.here"),
-            text: tr!("start.ready.unchanged", what = what_is_in_it(*contents)),
-            second: Some(if contents.read_only {
-                tr!("start.ready.read_only")
-            } else {
-                tr!("start.ready.not_at_once")
+            text: match shared {
+                true => tr!("start.ready.shared", what = what_is_shared(*contents)),
+                false => tr!("start.ready.unchanged", what = what_is_in_it(*contents)),
+            },
+            second: Some(match (contents.read_only, shared) {
+                (true, _) => tr!("start.ready.read_only"),
+                (false, true) => tr!("start.ready.all_see_it"),
+                (false, false) => tr!("start.ready.not_at_once"),
             }),
         },
     })
@@ -421,6 +426,25 @@ fn what_is_in_it(contents: Contents) -> SharedString {
         entries = entries,
         folders = folders
     )
+}
+
+/// "214 entries, including 23 SAP systems and 6 remote access entries". Only a
+/// vault that has them speaks of them.
+fn what_is_shared(contents: Contents) -> SharedString {
+    let entries = tp!("start.ready.entries", contents.entries);
+    let sap = tp!("start.ready.sap", contents.sap_systems);
+    let remote = tp!("start.ready.remote", contents.remote);
+    match (contents.sap_systems, contents.remote) {
+        (0, 0) => what_is_in_it(contents),
+        (_, 0) => tr!("start.ready.including", entries = entries, kind = sap),
+        (0, _) => tr!("start.ready.including", entries = entries, kind = remote),
+        _ => tr!(
+            "start.ready.including_both",
+            entries = entries,
+            sap = sap,
+            remote = remote
+        ),
+    }
 }
 
 /// The sentence above the large keys.
