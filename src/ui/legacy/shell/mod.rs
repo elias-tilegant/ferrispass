@@ -8,9 +8,9 @@ use crate::{
         actions::{
             APP_CONTEXT, AddSharePointVault, CancelUnlock, CopyCode, CopyPassword, CopyUrl,
             CopyUsername, CopyUsernameFormerKey, CreateVault, DeleteEntry, DeleteGroup,
-            DownloadFavicons, DuplicateEntry, EditEntry, FocusSearch, InstallUpdate, LockVault,
-            MoveEntryToGroup, NewEntry, NewGroup, NewSubgroup, OpenAbout, OpenAddVault,
-            OpenConnect, OpenReconnect, OpenSettings, OpenSyncSettings, OpenVault,
+            DownloadFavicons, DuplicateEntry, EditEntry, FocusSearch, GeneratePassword,
+            InstallUpdate, LockVault, MoveEntryToGroup, NewEntry, NewGroup, NewSubgroup, OpenAbout,
+            OpenAddVault, OpenConnect, OpenReconnect, OpenSettings, OpenSyncSettings, OpenVault,
             OpenVaultSwitcher, OpenWhatsNew, PerformAutoType, PerformAutoTypeForSelected,
             RenameGroupOp, SaveVault, SubmitPassword, SyncNow, ToggleTheme,
         },
@@ -103,6 +103,9 @@ pub struct AppShell {
     /// The vault in its new shape, while the switch for it is on.
     main_view: Option<Entity<MainView>>,
     password_input: Entity<InputState>,
+    /// The password that was sent, while its vault opens and "Enable Touch ID"
+    /// was ticked, with the number of the attempt. A lock drops it.
+    password_to_enroll: Option<(u64, Zeroizing<String>)>,
     /// Keeps secure event input on while the master password field has
     /// focus, so other programs on this Mac don't see what is typed there.
     /// Dropped when the field loses focus, when the window stops being the
@@ -591,6 +594,7 @@ impl AppShell {
             state,
             main_view: None,
             password_input,
+            password_to_enroll: None,
             secure_input: None,
             keyfile_input,
             search_input,

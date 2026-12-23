@@ -10,7 +10,8 @@ quick:
       en: Search...
       de: Suchen ...
   footer:
-    # The main action for the selected entry. Signing in names the user.
+    # The bar at the bottom of the panel, one line of text. It starts with what
+    # Return does for the selected entry. Signing in names the user.
     # The target is sap_system, or the entry's title when two listed systems
     # share SID and client and only the titles tell the customers apart.
     sap_login:
@@ -25,26 +26,21 @@ quick:
     copy_password:
       en: Copy password
       de: Passwort kopieren
-    # With an empty search, neither ⏎ nor a copy acts on a production system.
-    prd_select_first:
-      en: "Production system: select it first (↓ or ⌘1)"
-      de: "Produktivsystem: erst wählen (↓ oder ⌘1)"
-    # In the place of the confirmation, when the clipboard is as it was.
+    # A key or a click came too early. The next one works. For a copy, in the
+    # place of the confirmation: the clipboard is as it was.
     nothing_copied:
-      # A copy key or a click came too early. The next one works.
       again:
         en: Nothing copied. Press again.
         de: Nichts kopiert. Erneut drücken.
-      # On a production system nobody picked. prd_select_first stands at the
-      # start of the same line and says what to do.
-      pick_first:
-        en: Nothing copied
-        de: Nichts kopiert
+    # The same for ⏎ on anything else.
+    press_again:
+      en: Too early. Press ⏎ again.
+      de: Zu früh. Drück noch einmal ⏎.
     # In the last five seconds of a one-time code. The preview counts down.
     waiting_for_code:
       en: The new code will be copied. Esc cancels.
       de: Der neue Code wird kopiert. Esc bricht ab.
-    # Copies keep the panel open; the footer confirms them.
+    # Copies keep the panel open; the bar confirms them.
     copied:
       password:
         en: Password copied
@@ -69,7 +65,7 @@ quick:
     cleared:
       en: Clipboard cleared
       de: Zwischenablage geleert
-    # The two buttons at the end of the footer.
+    # The two buttons at the end of the bar.
     clear_now:
       en: Clear now
       de: Jetzt leeren
@@ -82,14 +78,30 @@ quick:
       de: Deine Eingabe wurde verworfen.
     # When other vaults are parked, the panel only searches the open one.
     other_vaults:
-      en: You switch to other vaults in the main window.
-      de: Zu anderen Tresoren wechselst du im Hauptfenster.
-  # The action list opens over the panel. While it is open the arrow keys and
-  # ⏎ are its own, so a reason in it names no keys.
-  action_list:
-    prd_select_first:
-      en: "Production system: first select it in the results"
-      de: "Produktivsystem: erst in der Trefferliste wählen"
+      en: Other vaults aren't searched
+      de: Andere Tresore werden nicht durchsucht
+  # In the place of what ⏎ does, before anything happens to a production
+  # system: the same key once more is the answer. What it is about follows in
+  # the same line, quieter, as in "NHP 100 as N.WEISS".
+  question:
+    sign_in:
+      en: "Production: press %{keys} again to sign in"
+      de: "Produktion: noch einmal %{keys} zum Anmelden"
+    copy:
+      en: "Production: to copy, press %{keys} again"
+      de: "Produktion: zum Kopieren noch einmal %{keys}"
+    open:
+      en: "Production: to open, press %{keys} again"
+      de: "Produktion: zum Öffnen noch einmal %{keys}"
+    # The click was on a card or on a row of the action list.
+    click:
+      en: "Production: click again to confirm"
+      de: "Produktion: zum Bestätigen noch einmal klicken"
+    # The target is the system with its client, "NHP 100", or a title that
+    # begins with it.
+    about:
+      en: "%{target} as %{user}"
+      de: "%{target} als %{user}"
   results:
     same_matches:
       one:
@@ -101,64 +113,83 @@ quick:
   # The preview of the selected entry. Each label stands over its value,
   # followed by the key that copies it: "Password · ⇧⌘C".
   preview:
-    code:
-      en: One-time code
-      de: Einmalcode
     # A copy waits for the next code.
     code_next_in:
       en: New code in %{seconds} s
       de: Neuer Code in %{seconds} s
-    user:
-      en: User name
-      de: Benutzer
     password:
       en: Password
       de: Passwort
-    # The labels of the field cards, which have room for the whole word.
     user_name:
       en: User name
       de: Benutzername
     address:
       en: Address
       de: Adresse
+    # In the place of the values, for an entry that has none of them.
+    nothing:
+      en: There is nothing to copy in this entry.
+      de: In diesem Eintrag gibt es nichts zu kopieren.
+    # The same place, for a note. The panel never shows its text.
+    note:
+      en: You read the note in FerrisPass.
+      de: Die Notiz liest du in FerrisPass.
+  # The page in the place of the results: a title, a sentence and buttons.
   empty:
     text:
-      en: Nothing is saved in %{vault} yet.
-      de: In %{vault} ist noch nichts gespeichert.
+      en: Nothing is saved in %{vault} yet
+      de: In %{vault} ist noch nichts gespeichert
+    hint:
+      en: Entries you save show up here.
+      de: Einträge, die du speicherst, erscheinen hier.
   no_match:
     text:
-      en: No match in %{vault}.
-      de: Kein Treffer in %{vault}.
+      en: No match in %{vault}
+      de: Kein Treffer in %{vault}
+    hint:
+      en: Esc clears the search.
+      de: Esc leert die Suche.
+    # In place of the hint while other vaults are unlocked.
+    open_vault_only:
+      en: You can search your other vaults in the main window.
+      de: Deine anderen Tresore durchsuchst du im Hauptfenster.
     # The panel cannot unlock another vault; the main window switches to it.
     unlock:
       en: Switch in main window
       de: Im Hauptfenster wechseln
-    new_entry:
-      en: New
-      de: Neu
   locked:
-    # Typed ahead while locked, with Touch ID set up.
-    search_pending:
-      en: Search waiting
-      de: Suche vorgemerkt
+    title:
+      en: Your vaults are locked
+      de: Deine Tresore sind gesperrt
     typed_ahead:
-      en: Your vaults are locked. You can already type your search.
-      de: Deine Tresore sind gesperrt. Du kannst deine Suche schon eintippen.
+      en: You can already type your search.
+      de: Du kannst deine Suche schon eintippen.
     search_waits:
       en: Your search starts once the vaults are unlocked.
       de: Deine Suche startet nach dem Entsperren.
     failed:
-      en: Unlocking didn't work. Try again, or open FerrisPass (⌘O).
-      de: Entsperren hat nicht geklappt. Versuch es noch einmal oder öffne FerrisPass (⌘O).
+      en: Unlocking didn't work. Try again, or open FerrisPass.
+      de: Entsperren hat nicht geklappt. Versuch es noch einmal oder öffne FerrisPass.
     expired:
       en: After 30 seconds, what you typed was discarded. You can type it again.
       de: Nach 30 Sekunden wurde deine Eingabe verworfen. Du kannst sie noch einmal eintippen.
     unlock_touch_id:
       en: Unlock with Touch ID
       de: Mit Touch ID entsperren
-    still_unlocking:
-      en: Still unlocking %{vault}...
-      de: "%{vault} wird noch entsperrt ..."
+    # In the place of the title, while an unlock is under way.
+    unlocking:
+      en: Unlocking your vault...
+      de: Dein Tresor wird entsperrt ...
+    # While macOS asks for Touch ID or the Mac password.
+    confirm:
+      en: Confirm it in the macOS dialog.
+      de: Bestätige es im Dialog von macOS.
+    # What macOS puts into its own sentence in the Touch ID dialog, "FerrisPass
+    # is trying to unlock your vaults." It has no capital and no full stop, and
+    # it names no vault.
+    touch_id_reason:
+      en: unlock your vaults
+      de: deine Tresore entsperren
     # The special cases while locked.
     needs_main_window:
       en: Unlock your vaults in the main window.
@@ -169,20 +200,26 @@ quick:
     unlock_mac_password:
       en: Unlock with Mac password
       de: Mit Mac-Passwort entsperren
+    # In the place of the title.
     not_set_up:
-      en: FerrisPass isn't set up yet.
-      de: FerrisPass ist noch nicht eingerichtet.
+      en: FerrisPass isn't set up yet
+      de: FerrisPass ist noch nicht eingerichtet
+    set_up_first:
+      en: Create or add your first vault in the main window.
+      de: Im Hauptfenster legst du einen Tresor an oder fügst einen hinzu.
     set_up:
       en: Set up
       de: Einrichten
+    # The panel names no vault while everything is locked. The main window
+    # says which file it is.
     file_missing:
-      en: The file %{vault} is no longer where it was.
-      de: Die Datei %{vault} liegt nicht mehr dort, wo sie war.
-  # Errors from the background stand as one carmine line at the top.
+      en: The file of your vault is no longer where it was.
+      de: Die Datei deines Tresors liegt nicht mehr dort, wo sie war.
+  # What failed stands in carmine at the start of the bar, until the next key.
   error:
     website_failed:
-      en: This entry has no web address that can be opened.
-      de: Dieser Eintrag hat keine Webadresse, die sich öffnen lässt.
+      en: This entry has no website that can be opened.
+      de: Dieser Eintrag hat keine Website zum Öffnen.
     copy_failed:
       password:
         en: The password couldn't be copied.
@@ -206,7 +243,7 @@ quick:
         de: In diesem Eintrag steht kein Benutzer.
       one_time_code:
         en: No one-time code is set up in this entry.
-        de: Für diesen Eintrag ist kein Einmalcode eingerichtet.
+        de: Dieser Eintrag hat keinen Einmalcode.
       address:
         en: No address is saved in this entry.
         de: In diesem Eintrag ist keine Adresse gespeichert.
@@ -216,9 +253,9 @@ quick:
     # A character of the password can't go into SAP GUI's launch file.
     # The sentence never says which one.
     password_refused:
-      en: This password can't be passed to SAP GUI. Copy it instead.
-      de: Dieses Passwort lässt sich nicht an SAP GUI übergeben. Kopiere es stattdessen.
-  # Above the search field: the vault the panel searches.
+      en: SAP GUI can't use this password. Copy it instead.
+      de: SAP GUI nimmt dieses Passwort nicht an. Kopiere es.
+  # The name of the search field for VoiceOver.
   header:
     searching_vault:
       en: Search in %{vault}

@@ -13,7 +13,7 @@ pub mod motion;
 pub mod tokens;
 pub mod typography;
 
-use gpui::{App, Window};
+use gpui::{App, Window, WindowAppearance};
 
 pub use a11y_prefs::A11yPrefs;
 pub use tokens::{ActiveTokens, Color, ColorSet, DsTokens, Mode};
@@ -83,6 +83,9 @@ pub fn apply_choice(
 }
 
 fn apply_in(appearance: Appearance, window: Option<&mut Window>, cx: &mut App) {
+    // Before the theme: with "System" the theme asks what macOS shows, and
+    // an appearance forced earlier would answer for it.
+    cx.set_window_appearance(window_appearance(appearance.choice));
     let mode = kit_theme::switch(
         appearance.choice,
         appearance.prefs.increase_contrast,
@@ -97,6 +100,18 @@ fn apply_in(appearance: Appearance, window: Option<&mut Window>, cx: &mut App) {
     // gpui-base reads the system setting once at startup and never again, so
     // it is set here on every change.
     cx.set_reduce_motion(appearance.prefs.reduce_motion);
+}
+
+/// The appearance macOS draws the edges of the app's windows in. Corners,
+/// hairline and shadow of the quick panel are its work, and so is the title
+/// bar of the main window; with a theme of the app's own choice they have to
+/// follow that choice and not the rest of the system. `None` is the system's.
+fn window_appearance(choice: ThemeChoice) -> Option<WindowAppearance> {
+    match choice {
+        ThemeChoice::System => None,
+        ThemeChoice::Light => Some(WindowAppearance::Light),
+        ThemeChoice::Dark => Some(WindowAppearance::Dark),
+    }
 }
 
 #[cfg(test)]
@@ -163,6 +178,34 @@ pub(crate) mod tests {
                 );
             }
         });
+    }
+
+    /// The windows' own edges follow the app's choice, and "System" gives
+    /// them back to macOS before the theme asks it for light or dark. The
+    /// test platform keeps no appearance, so the order is read in the source.
+    #[test]
+    fn the_windows_edges_follow_the_choice_before_the_theme_reads_the_system() {
+        assert_eq!(window_appearance(ThemeChoice::System), None);
+        assert_eq!(
+            window_appearance(ThemeChoice::Light),
+            Some(WindowAppearance::Light)
+        );
+        assert_eq!(
+            window_appearance(ThemeChoice::Dark),
+            Some(WindowAppearance::Dark)
+        );
+        let code = probe::code_only(include_str!("mod.rs"));
+        let body = &code[code.find("fn apply_in(").expect("apply_in")..];
+        let edges = body
+            .find("cx.set_window_appearance(window_appearance(appearance.choice))")
+            .expect("the edges follow the choice");
+        let theme = body.find("kit_theme::switch(").expect("the theme");
+        assert!(edges < theme, "the edges first");
+        let theme = probe::code_only(include_str!("kit_theme.rs"));
+        assert!(
+            theme.contains("ThemeChoice::System => Theme::sync_system_appearance(None, cx)"),
+            "the app is asked, not a window that may still hold a forced appearance"
+        );
     }
 
     /// Large text is 15 points, in the Kit theme and in the tokens alike,

@@ -7,8 +7,8 @@ menubar:
       en: The notch hides the FerrisPass icon in the menu bar. You can open Quick Access with %{shortcut} at any time.
       de: Die Notch verdeckt das FerrisPass-Symbol in der Menüleiste. Den Schnellzugriff öffnest du jederzeit mit %{shortcut}.
     maybe_hidden:
-      en: Menu bar full? Press %{shortcut} to open Quick Access without the icon.
-      de: Menüleiste voll? Mit %{shortcut} öffnest du den Schnellzugriff auch ohne Symbol.
+      en: "Menu bar full? Press %{shortcut}"
+      de: "Menüleiste voll? %{shortcut} drücken"
     practice:
       en: Practice the shortcut
       de: Kürzel üben

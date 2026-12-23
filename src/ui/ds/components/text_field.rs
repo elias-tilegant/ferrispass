@@ -20,10 +20,9 @@
 //! button inside and its sentences below, each a [`field_note`].
 
 use gpui::{
-    AnyElement, App, Div, ElementId, Entity, FocusHandle, Focusable as _, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, App, Div, ElementId, Entity, Focusable as _, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, RenderOnce, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{FocusableExt as _, Icon, IconName};
@@ -35,9 +34,6 @@ use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::motion::Shake;
 use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
-
-/// Between the edge of a Kit input and its text, in points.
-const FIELD_PADDING: f32 = 10.0;
 
 /// Size of the glyph before an error sentence, in points.
 const ERROR_GLYPH: f32 = 12.0;
@@ -103,12 +99,6 @@ impl TextField {
         self
     }
 
-    /// The focus handle of the Kit input, which holds keyboard focus while
-    /// someone types in the field.
-    pub(in crate::ui::ds) fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.state.focus_handle(cx)
-    }
-
     /// The Kit input, sized, named and colored for this field.
     pub(in crate::ui::ds) fn input(&self, cx: &App) -> Input {
         let colors = cx.ds().colors;
@@ -168,30 +158,6 @@ impl RenderOnce for TextField {
                 this.child(error_line(self.id, sentence, cx))
             })
     }
-}
-
-/// `content` in the box of a text field, with its ring while `ringed`: for
-/// the locked panel, which has no Kit input and draws its own dots.
-pub fn field_box(content: impl IntoElement, ringed: bool, cx: &App) -> Div {
-    let colors = cx.ds().colors;
-    div()
-        .debug_selector(|| "fp-field-box".into())
-        .relative()
-        .flex_none()
-        .w_full()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .h(u(dimension::HEIGHT_CONTROL))
-                .px(u(FIELD_PADDING))
-                .rounded(px(dimension::RADIUS_MD))
-                .border_1()
-                .border_color(colors.field_border.hsla)
-                .bg(colors.field_bg.hsla)
-                .child(content),
-        )
-        .children(ringed.then(|| focus_ring(Outline::Rounded, cx)))
 }
 
 /// Space around the button inside the capsule field, in points: the button's

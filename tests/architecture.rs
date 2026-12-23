@@ -1620,15 +1620,11 @@ const LOCK_CALL_SITES: &[(&str, &str, &str)] = &[
     ),
     ("src/ui/legacy/shell/lock.rs", "cancel_unlock", "lock_all"),
     // Lock everything in the menu bar item. The quick access panel's key and
-    // its menu row call the panel's function of the same name, and that one
-    // calls the menu bar item's.
+    // its row in the action list call the panel's function of the same name,
+    // and that one calls the menu bar item's.
     ("src/app/services/menubar/mod.rs", "run", "lock_all"),
     ("src/ui/windows/panel/view.rs", "on_lock_all", "lock_all"),
-    (
-        "src/ui/windows/panel/view.rs",
-        "run_menu_command",
-        "lock_all",
-    ),
+    ("src/ui/windows/panel/view.rs", "perform", "lock_all"),
     ("src/ui/windows/panel/view.rs", "lock_all", "lock_all"),
     // The one place for each part of it.
     ("src/app/services/lock.rs", "lock_all", "lock_vault"),

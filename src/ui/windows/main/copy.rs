@@ -83,14 +83,11 @@ impl MainView {
     /// The clock of the copy ticked. The thread draws itself; the seconds and
     /// the end are drawn here, when they change.
     pub(super) fn clock_ticked(&mut self, cx: &mut Context<Self>) {
-        let kept = self
-            .copied
-            .as_ref()
-            .is_some_and(|copied| copied.clears_after.is_none());
-        let face = match self.clock.read(cx).thread(cx) {
+        let shown = self.clock.read(cx).shown(cx);
+        let face = match shown.thread {
             ThreadState::Running { seconds, .. } => Face::Running(seconds),
             ThreadState::Cleared => Face::Cleared,
-            ThreadState::Idle if kept => Face::Kept,
+            ThreadState::Idle if shown.held => Face::Kept,
             ThreadState::Idle => Face::Nothing,
         };
         if face == Face::Nothing {

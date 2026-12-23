@@ -327,7 +327,7 @@ impl Facts {
     }
 
     fn file_missing_sentence(&self) -> SharedString {
-        tr!("quick.locked.file_missing", vault = &self.vault)
+        tr!("lock.error.file_missing", vault = &self.vault)
     }
 }
 
@@ -843,7 +843,7 @@ mod tests {
                 enrolled,
                 ..facts()
             };
-            let why = tr!("quick.locked.file_missing", vault = "Team");
+            let why = tr!("lock.error.file_missing", vault = "Team");
             let stage = Stage::Unusable {
                 why: why.clone(),
                 error: None,

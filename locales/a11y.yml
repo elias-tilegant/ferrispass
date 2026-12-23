@@ -26,10 +26,6 @@ a11y:
     other:
       en: The clipboard is cleared in %{count} seconds. Press to clear it now.
       de: Zwischenablage wird in %{count} Sekunden geleert. Drücken leert sofort.
-  # The button at the end of the panel footer that opens its menu.
-  more_actions:
-    en: More actions
-    de: Weitere Aktionen
   # The description of a disabled control. GPUI has no disabled flag for
   # assistive technology yet.
   not_available:

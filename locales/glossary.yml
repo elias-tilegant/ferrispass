@@ -11,6 +11,7 @@ glossary:
     remote_access:
       en: Remote access
       de: Fernzugang
+    # An entry with a website. One without is not called anything.
     web_login:
       en: Login
       de: Login
@@ -62,8 +63,7 @@ glossary:
   trash:
     en: Trash
     de: Papierkorb
-  # An SAP system's role, written out. A list names a system by its role in
-  # words; the letters PRD, QAS, DEV and SBX stand on a chip only.
+  # An SAP system's role, written out.
   role:
     production_system:
       en: Production system
@@ -77,3 +77,17 @@ glossary:
     sandbox_system:
       en: Sandbox system
       de: Sandbox-System
+  # The same roles at the end of a row, where the row says that it is a system.
+  role_in_a_list:
+    production:
+      en: Production
+      de: Produktion
+    quality:
+      en: Quality
+      de: Qualität
+    development:
+      en: Development
+      de: Entwicklung
+    sandbox:
+      en: Sandbox
+      de: Sandbox

@@ -20,6 +20,8 @@ use gpui::{
     Bounds, IntoElement, Pixels, Styled as _, UniformListScrollHandle, canvas, point, px, size,
 };
 
+use crate::ui::ds::typography::u;
+
 /// Half a point: the edges of a row that the list scrolled exactly to its
 /// own edge may differ by less than that.
 const TOLERANCE: Pixels = px(0.5);
@@ -83,6 +85,7 @@ impl RowInView {
         &self,
         selected: Option<usize>,
         count: usize,
+        inset: f32,
         scroll: &UniformListScrollHandle,
     ) -> impl IntoElement + use<> {
         let (this, scroll) = (self.clone(), scroll.clone());
@@ -90,7 +93,9 @@ impl RowInView {
             |_, _, _| {},
             move |_, _, window, cx| {
                 let clip = window.content_mask().bounds;
-                let in_view = selected.filter(|index| fully_in_view(*index, count, &scroll, clip));
+                let inset = u(inset).to_pixels(window.rem_size());
+                let in_view =
+                    selected.filter(|index| fully_in_view(*index, count, inset, &scroll, clip));
                 this.note(in_view, cx.background_executor().now());
             },
         )
@@ -101,10 +106,12 @@ impl RowInView {
 
 /// Whether the row at `index` of `count` is inside the list's window and
 /// inside `clip`, what the elements around the list let through, from its
-/// top to its bottom edge. All rows are as high as the first.
+/// top to its bottom edge. All rows are as high as the first. The first one
+/// starts `inset` under the list's edge, and the rows show up to that edge.
 fn fully_in_view(
     index: usize,
     count: usize,
+    inset: Pixels,
     scroll: &UniformListScrollHandle,
     clip: Bounds<Pixels>,
 ) -> bool {
@@ -115,14 +122,16 @@ fn fully_in_view(
     if index >= count {
         return false;
     }
+    // GPUI notes the room the rows have, without the inset around them.
     let list = Bounds {
         origin: state.base_handle.bounds().origin,
-        size: laid_out.item,
+        size: laid_out.item + size(inset * 2., inset * 2.),
     };
     let height = laid_out.contents.height / count as f32;
+    let first = list.origin + point(inset, inset + state.base_handle.offset().y);
     let row = Bounds::new(
-        list.origin + point(px(0.), state.base_handle.offset().y + height * index as f32),
-        size(list.size.width, height),
+        first + point(px(0.), height * index as f32),
+        size(laid_out.item.width, height),
     );
     let window = list.intersect(&clip);
     height > px(0.)
@@ -142,7 +151,6 @@ mod tests {
 
     use super::super::{ResultList, Row, RowParts, Tile, VaultBadge, probe};
     use super::*;
-    use crate::ui::ds::typography::u;
 
     const ROWS: usize = 40;
 

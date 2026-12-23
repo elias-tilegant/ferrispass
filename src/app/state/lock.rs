@@ -4,6 +4,16 @@
 
 use super::*;
 
+/// Whether `at` is less than `window` ago by the clock that goes on while the
+/// Mac sleeps. A clock that went backwards says no, which locks.
+fn is_within(at: Option<std::time::SystemTime>, window: std::time::Duration) -> bool {
+    at.is_some_and(|at| {
+        crate::app::time::wall_clock()
+            .duration_since(at)
+            .is_ok_and(|elapsed| elapsed < window)
+    })
+}
+
 impl AppState {
     pub fn fail_vault_selection(
         &mut self,
@@ -210,27 +220,27 @@ impl AppState {
         self.failed_save_paths().next().map(file_name)
     }
 
-    /// `true` when a vault finished unlocking less than `window` ago.
+    /// `true` when every open vault comes from an unlock that was started
+    /// less than `window` ago, sleep included.
     /// `NSWorkspaceDidWakeNotification` and friends routinely arrive
     /// seconds after the user is already back and re-authenticated; without
     /// this grace check the session-lock monitor would re-lock the vault
-    /// mid-typing on every wake.
+    /// mid-typing on every wake. The start counts and not the end: an unlock
+    /// can begin before the Mac sleeps and end after it woke up.
     pub fn unlocked_within(&self, window: std::time::Duration) -> bool {
-        is_within(self.last_unlock_at, window)
+        is_within(self.unlocked_since, window)
     }
 
-    /// `true` when the newest unlock began less than `window` ago, for the
-    /// same check: someone who has just sent a password is back.
-    pub(crate) fn began_to_open_within(&self, window: std::time::Duration) -> bool {
-        is_within(self.last_open_began_at, window)
+    /// `true` when the newest unlock was started less than `window` ago, for
+    /// the same check: someone who has just sent a password is back.
+    pub(crate) fn unlock_started_within(&self, window: std::time::Duration) -> bool {
+        is_within(self.unlock_started_at, window)
     }
 
-    /// The last unlock is no longer recent, neither its begin nor its end,
-    /// for tests: the clock of these checks is the one of the system.
-    #[cfg(test)]
-    pub(crate) fn assume_unlocked_long_ago(&mut self) {
-        self.last_unlock_at = None;
-        self.last_open_began_at = None;
+    /// `true` while a vault is being opened, also with the password Touch ID
+    /// gave. The vault is not `Opening` during that time.
+    pub(crate) fn is_opening(&self) -> bool {
+        matches!(self.vault, VaultStatus::Opening { .. }) || self.biometric_answer_is_in()
     }
 
     /// Whether the deferred-lock screen may offer "Discard changes and
@@ -362,14 +372,4 @@ impl AppState {
         cx.notify();
         true
     }
-}
-
-fn is_within(at: Option<std::time::SystemTime>, window: std::time::Duration) -> bool {
-    // A backwards clock jump makes `duration_since` fail - treat that as
-    // "grace expired": the fail-safe direction is locking.
-    at.is_some_and(|at| {
-        std::time::SystemTime::now()
-            .duration_since(at)
-            .is_ok_and(|elapsed| elapsed < window)
-    })
 }

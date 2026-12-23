@@ -78,9 +78,11 @@ fn handle(event: Event, choice: &mut Option<CommandId>, cx: &mut App) {
     }
     // Menu tracking can delay the timer. Check before any command can
     // show vault contents or accept fresh input, including after Escape.
+    let mut just_locked = false;
     if matches!(event, Event::Click(_) | Event::MenuClosed) {
         let was_open = panel::is_open(cx);
-        if lock::lock_if_overdue(cx) && matches!(event, Event::Click(_)) && was_open {
+        just_locked = lock::lock_if_overdue(cx);
+        if just_locked && matches!(event, Event::Click(_)) && was_open {
             return;
         }
     }
@@ -95,7 +97,7 @@ fn handle(event: Event, choice: &mut Option<CommandId>, cx: &mut App) {
         Event::MenuChoice(id) => *choice = menu::command_for(id),
         Event::MenuClosed => {
             if let Some(command) = choice.take() {
-                run(command, cx);
+                run(command, just_locked, cx);
             }
         }
     }
@@ -106,10 +108,12 @@ fn handle(event: Event, choice: &mut Option<CommandId>, cx: &mut App) {
 /// brings the main window forward, so nobody walks away from an open vault.
 /// Not from inside a window's update: the panel's window has to be free.
 pub(crate) fn lock_all(cx: &mut App) {
-    run(CommandId::APP_LOCK_ALL, cx);
+    run(CommandId::APP_LOCK_ALL, false, cx);
 }
 
-fn run(command: CommandId, cx: &mut App) {
+/// `just_locked`: the overdue lock came first, so Lock everything has nothing
+/// left to lock. If that lock waits for a save, the main window still says so.
+fn run(command: CommandId, just_locked: bool, cx: &mut App) {
     match command {
         CommandId::APP_QUICK_ACCESS => return panel::open(cx),
         CommandId::APP_SYNC_NOW => return sync_now(cx),
@@ -121,7 +125,7 @@ fn run(command: CommandId, cx: &mut App) {
     let needs_main = match command {
         CommandId::APP_OPEN | CommandId::APP_SETTINGS => true,
         CommandId::APP_LOCK_ALL => {
-            if !an_unsaved_entry_blocks_it(cx) {
+            if !just_locked && !an_unsaved_entry_blocks_it(cx) {
                 lock::lock_all(LockReason::Menu, cx);
             }
             crate::app::with_shared_state(cx, |state, _| {

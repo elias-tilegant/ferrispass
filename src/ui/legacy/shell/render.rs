@@ -177,6 +177,7 @@ impl Render for AppShell {
             .on_action(cx.listener(Self::on_action_sync_now))
             .on_action(cx.listener(Self::on_action_download_favicons))
             .on_action(cx.listener(Self::on_action_new_entry))
+            .on_action(cx.listener(Self::on_action_generate_password))
             .on_action(cx.listener(Self::on_action_create_vault))
             .on_action(cx.listener(Self::on_action_toggle_theme))
             .on_action(cx.listener(Self::on_action_save_vault))

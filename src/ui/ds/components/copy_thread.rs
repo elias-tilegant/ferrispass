@@ -4,19 +4,19 @@
 //! A line of 2 points under a search field. Its width is the share of the
 //! time that is left, from the left, in `clipboard_thread`. Once the copy is
 //! cleared the whole line stands in `clipboard_thread_end` for a moment, and
-//! without a copy there is nothing. The room for the line stays, so nothing
-//! under it moves.
+//! without a copy there is nothing. In the quick panel it lies on the line
+//! that closes the search off, so nothing under it moves.
 //!
 //! The thread only draws what it is told, [`ThreadState`]. The time comes
 //! from `CopyClock` in `src/app/services/copy_clock.rs`, which also keeps the
 //! number of redraws down. The end color switches and does not fade: a fade
 //! would draw at the rate of the display.
 //!
-//! The line never stands alone: the footer says the seconds in words and has
+//! The line never stands alone: the bar says the seconds in words and has
 //! the button that clears the copy. A click on the thread clears it too, in
 //! a strip a little higher than the line. For VoiceOver the running thread
 //! is a button named with the seconds left; it is no stop for Tab, since the
-//! button in the footer is.
+//! button in the bar is.
 
 use std::rc::Rc;
 

@@ -320,7 +320,7 @@ struct Thread {
 
 impl Render for Thread {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = self.clock.read(cx).thread(cx);
+        let state = self.clock.read(cx).shown(cx).thread;
         WindowThread::new("main-thread", state).on_clear(on(&self.main, |main, _, window, cx| {
             main.clear_copy(window, cx);
         }))

@@ -560,6 +560,22 @@ mod tests {
         assert!(lock(&unwritten).is_none());
     }
 
+    /// A write under way has taken the settings, so nothing is left to write.
+    /// The one at the end of the app waits for it all the same.
+    #[test]
+    fn a_write_with_nothing_left_waits_for_the_one_under_way() {
+        let dir = TempDir::new().unwrap();
+        let unwritten = Mutex::new(None);
+        std::thread::scope(|scope| {
+            let file = lock(&WRITE);
+            let last = scope.spawn(|| write_newest_in(dir.path(), &unwritten));
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            assert!(!last.is_finished(), "the app would end during the write");
+            drop(file);
+            last.join().unwrap().unwrap();
+        });
+    }
+
     #[test]
     fn save_then_load_roundtrips() {
         let dir = TempDir::new().unwrap();

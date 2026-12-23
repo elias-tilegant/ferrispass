@@ -42,18 +42,22 @@ impl KeePassRepository {
         Self::open(path, password, None)
     }
 
+    /// Opens the vault at `path`. A `password` handed over by value is dropped
+    /// as soon as it is hashed: the key derivation after that can take
+    /// seconds, cannot be stopped and needs the hash alone.
     pub fn open(
         path: impl AsRef<Path>,
-        password: &str,
+        password: impl AsRef<str>,
         keyfile: Option<&Path>,
     ) -> Result<VaultDocument, DatabaseOpenError> {
         let storage_path = fs::canonicalize(path.as_ref())?;
         let bytes = read_database_bytes(&storage_path)?;
         let revision = crate::keepass::document::DiskRevision::from_bytes(&bytes);
         let mut key = DatabaseKey::new();
-        if !password.is_empty() {
-            key = key.with_password(password);
+        if !password.as_ref().is_empty() {
+            key = key.with_password(password.as_ref());
         }
+        drop(password);
         if let Some(keyfile_path) = keyfile {
             let mut keyfile = File::open(keyfile_path)?;
             key = key.with_keyfile(&mut keyfile)?;
@@ -494,6 +498,50 @@ mod tests {
             result,
             Err(DatabaseOpenError::Io(error)) if error.kind() == ErrorKind::InvalidData
         ));
+    }
+
+    /// Says when it is dropped.
+    struct Password(std::sync::mpsc::Sender<()>);
+
+    impl AsRef<str> for Password {
+        fn as_ref(&self) -> &str {
+            "pw"
+        }
+    }
+
+    impl Drop for Password {
+        fn drop(&mut self) {
+            let _ = self.0.send(());
+        }
+    }
+
+    /// The key derivation can take a minute and cannot be stopped, so the
+    /// password is not there while it runs.
+    #[test]
+    fn the_password_is_gone_before_the_key_derivation() {
+        let folder = TempDir::new().expect("tempdir");
+        let path = folder.path().join("vault.kdbx");
+        let mut config = keepass::config::DatabaseConfig::default();
+        config.kdf_config = keepass::config::KdfConfig::Aes { rounds: 1_000 };
+        let mut file = File::create(&path).expect("create the vault");
+        Database::with_config(config)
+            .save(&mut file, DatabaseKey::new().with_password("pw"))
+            .expect("write the vault");
+
+        let (dropped, gone) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            // Nothing is derived while the test holds this.
+            let gate = KDF_GATE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let open = scope.spawn(|| KeePassRepository::open(&path, Password(dropped), None));
+            let gone = gone.recv_timeout(std::time::Duration::from_secs(5));
+            let open_was_waiting = !open.is_finished();
+            drop(gate);
+            assert!(open.join().expect("the open").is_ok());
+            assert!(open_was_waiting, "the test needs the derivation held");
+            assert!(gone.is_ok(), "the password waited for the derivation");
+        });
     }
 
     /// Adds a titled entry. The entry borrow ends when this returns, so the

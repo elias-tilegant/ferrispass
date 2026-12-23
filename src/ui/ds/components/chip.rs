@@ -9,7 +9,8 @@
 //! in as well.
 //!
 //! The chip of a production system has an edge in the ocher of its tile,
-//! since its surface nearly has the color of a selected row.
+//! since its surface nearly has the color of a selected row. A neutral chip
+//! takes the surface of the tile there, [`Chip::on_selection`].
 
 use gpui::{
     App, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
@@ -80,6 +81,7 @@ pub struct Chip {
     tone: ChipTone,
     text: SharedString,
     glyph: Option<Icon>,
+    on_selection: bool,
 }
 
 impl Chip {
@@ -92,7 +94,24 @@ impl Chip {
             tone,
             text,
             glyph: None,
+            on_selection: false,
         }
+    }
+
+    /// Whether the chip stands on a selected row. Its neutral surface is
+    /// next to that of the row and would be gone there.
+    pub(super) fn on_selection(mut self, on_selection: bool) -> Self {
+        self.on_selection = on_selection;
+        self
+    }
+
+    /// The surface, and the color of the text and the glyph.
+    fn colors(&self, colors: &ColorSet) -> (Hsla, Hsla) {
+        let (surface, text) = self.tone.colors(colors);
+        if self.on_selection && self.tone == ChipTone::Neutral {
+            return (colors.tile_selected_bg.hsla, text);
+        }
+        (surface, text)
     }
 
     /// A glyph before the text, such as the clock of a code that expires.
@@ -122,7 +141,7 @@ impl Chip {
 impl RenderOnce for Chip {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
-        let (surface, text) = self.tone.colors(colors);
+        let (surface, text) = self.colors(colors);
         div()
             .debug_selector(|| "fp-chip".into())
             .flex()
@@ -252,6 +271,30 @@ mod tests {
             heights.push(cx.debug_bounds("fp-chip").expect("the chip").size.height);
         }
         assert_eq!(heights[0], heights[1]);
+    }
+
+    /// On a selected row a neutral chip has the surface the tile has there,
+    /// which is not that of the row, so that it keeps its shape. Everywhere
+    /// else it has its own, and the other tones have one surface.
+    #[test]
+    fn a_neutral_chip_keeps_its_shape_on_a_selected_row() {
+        for mode in Mode::ALL {
+            let colors = mode.colors();
+            for tone in ChipTone::ALL {
+                let plain = tone.colors(colors);
+                assert_eq!(Chip::new(tone, text("QAS")).colors(colors), plain);
+                let selected = Chip::new(tone, text("QAS"))
+                    .on_selection(true)
+                    .colors(colors);
+                assert_eq!(selected.1, plain.1, "{mode:?}: {tone:?}, the text");
+                if tone == ChipTone::Neutral {
+                    assert_eq!(selected.0, colors.tile_selected_bg.hsla, "{mode:?}");
+                    assert_ne!(selected.0, colors.bg_selected.hsla, "{mode:?}");
+                } else {
+                    assert_eq!(selected.0, plain.0, "{mode:?}: {tone:?}");
+                }
+            }
+        }
     }
 
     /// In a row the chip writes no node, with or without a glyph: the

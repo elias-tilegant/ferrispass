@@ -44,9 +44,8 @@ use crate::ui::windows::panel;
 /// idle times, so the lock comes at most this much late.
 pub(crate) const IDLE_CHECK_SECS: u64 = 5;
 
-/// How long an unlock counts as a sign that the user is back, from its begin
-/// and again from its end. Wake-up reports from macOS trail in seconds after
-/// that, and lock nothing then.
+/// From the start of an unlock on, how long a wake-up report from macOS locks
+/// nothing. Such reports trail in seconds after the user is back.
 #[cfg(target_os = "macos")]
 const POST_UNLOCK_GRACE: Duration = Duration::from_secs(5);
 
@@ -226,8 +225,11 @@ impl LockService {
                 // Quit in the Dock, logging out and shutting down come here
                 // alone, and the tasks that own the launch files end with the
                 // process, so the files would stay.
+                // The settings come last: a disk that hangs must not hold up
+                // the rest.
                 cx.on_app_quit(|_, cx| {
                     wipe(cx);
+                    SettingsStore::flush(cx);
                     async {}
                 }),
             ],
@@ -325,13 +327,15 @@ impl LockService {
 /// that a lock would have closed. The report can come seconds after the user
 /// is back, and by then they may be typing a password on the lock screen or
 /// into the quick access panel, whose next keys would go to the app in front
-/// if a lock took it away.
+/// if a lock took it away. What was typed into the panel has its 30 seconds
+/// checked here, since the clock behind them stood still during the sleep.
 ///
 /// So there has to be a vault that is unlocked, or one that is being opened
-/// for longer than a user who is back would have been at it. A vault that is
-/// locked and only waits for its last save gets another try at that save, but
-/// not at the price of an open panel. And whoever has unlocked just now is
-/// back, whatever else is there.
+/// for longer than a user who is back would have been at it: an unlock from
+/// before the sleep, however late its vault opens. A vault that is locked and
+/// only waits for its last save gets another try at that save, but not at the
+/// price of an open panel. And whoever has just started the unlock of every
+/// vault that is open is back.
 #[cfg(target_os = "macos")]
 fn session_changed(event: SessionLockEvent, cx: &mut App) {
     let Some(shared) = cx.try_global::<SharedLock>() else {
@@ -339,13 +343,11 @@ fn session_changed(event: SessionLockEvent, cx: &mut App) {
     };
     let state = shared.0.read(cx).state.read(cx);
     let something_to_lock = state.has_any_unlocked()
-        || match state.vault_status() {
-            VaultStatus::Opening { .. } => !state.began_to_open_within(POST_UNLOCK_GRACE),
-            VaultStatus::LockedPendingSave => !panel::is_open(cx),
-            _ => false,
-        };
+        || state.is_opening() && !state.unlock_started_within(POST_UNLOCK_GRACE)
+        || matches!(state.vault_status(), VaultStatus::LockedPendingSave) && !panel::is_open(cx);
     let user_is_back = state.unlocked_within(POST_UNLOCK_GRACE);
     if event == SessionLockEvent::PostWake && (user_is_back || !something_to_lock) {
+        panel::locked::look_at_the_clock(cx);
         return;
     }
     lock_all(LockReason::Session, cx);
@@ -425,6 +427,12 @@ pub(crate) mod fake_session_lock {
             for (sender, _) in self.0.borrow().iter() {
                 let _ = sender.try_send(SessionLockEvent::PostWake);
             }
+        }
+
+        /// The same, handled before this returns, for a test that holds
+        /// other tasks midway.
+        pub(crate) fn wake_at_once(cx: &mut gpui::App) {
+            super::session_changed(SessionLockEvent::PostWake, cx);
         }
 
         /// How many watches were started, and how many of them still listen.

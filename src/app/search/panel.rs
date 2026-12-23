@@ -12,7 +12,7 @@
 //! shows no headings for them yet.
 //!
 //! Two rows can stand for the same system, the same SID and client at two
-//! customers, say. [`twins`] counts them for every row, so the footer can
+//! customers, say. [`twins`] counts them for every row, so the bar can
 //! say so for whichever row is selected.
 
 use std::collections::HashMap;

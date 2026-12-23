@@ -1,5 +1,5 @@
 //! The shortcut pair: keycaps next to the word for what they do, as in the
-//! panel footer ("⇧⌘C Password").
+//! action bar ("⇧⌘C Password").
 //!
 //! A pair cannot be built without its word, so a keycap never stands alone
 //! on a screen. A pair for a command takes both from the command table in
@@ -18,6 +18,7 @@ use gpui::{
     RenderOnce, SharedString, StyleRefinement, Styled, Window, div, px,
 };
 
+use super::fitted_text::{FittedText, GivesWay};
 use super::keycap::{Keycap, keys_text, parse_keys};
 use crate::app::registry::{self, CommandId};
 use crate::ui::ds::ActiveTokens as _;
@@ -26,11 +27,12 @@ use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 
 /// Keycaps and their word. The text is `Callout` in `text_secondary` unless
 /// the caller styles it otherwise, such as `Headline` for the main action in
-/// the footer.
+/// the action bar.
 #[derive(IntoElement)]
 pub struct Shortcut {
     keys: Vec<Keystroke>,
     label: SharedString,
+    gives: Vec<GivesWay>,
     style: StyleRefinement,
     layout: Layout,
 }
@@ -43,6 +45,8 @@ enum Layout {
     Pair,
     /// The same, and where the room ends the word is cut off.
     CutOff,
+    /// The same, and what gives way in the word does so first.
+    Fitted,
     /// The word first, the keycaps at the far end.
     Menu,
 }
@@ -58,6 +62,7 @@ impl Shortcut {
         Self {
             keys: parse_keys(keys),
             label,
+            gives: Vec::new(),
             style: StyleRefinement::default(),
             layout: Layout::Pair,
         }
@@ -91,6 +96,20 @@ impl Shortcut {
         self
     }
 
+    /// What in the word gives way where the room ends, in this order. The
+    /// rest of it is cut only once none of them can get any shorter.
+    pub fn gives_way(mut self, gives: Vec<GivesWay>) -> Self {
+        self.gives = gives;
+        self
+    }
+
+    /// The pair in a line with little room, which it takes from what gives
+    /// way in its word ([`Self::gives_way`]).
+    pub(super) fn fitted(mut self) -> Self {
+        self.layout = Layout::Fitted;
+        self
+    }
+
     /// The word next to the keycaps.
     pub fn label(&self) -> &SharedString {
         &self.label
@@ -112,9 +131,11 @@ impl Styled for Shortcut {
 impl RenderOnce for Shortcut {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let keycaps = self.keys.iter().map(Keycap::new);
-        let label = div()
-            .debug_selector(|| "fp-shortcut-label".into())
-            .child(self.label);
+        let label = div().debug_selector(|| "fp-shortcut-label".into());
+        let label = match self.layout {
+            Layout::Fitted => label.child(FittedText::new(self.label, self.gives)),
+            _ => label.child(self.label),
+        };
         let pair = div()
             .debug_selector(|| "fp-shortcut".into())
             .flex()
@@ -124,6 +145,10 @@ impl RenderOnce for Shortcut {
             .text_color(cx.ds().colors.text_secondary.hsla);
         let mut pair = match self.layout {
             Layout::Pair => pair.children(keycaps).child(label),
+            Layout::Fitted => pair
+                .min_w(px(0.))
+                .children(keycaps)
+                .child(label.min_w(px(0.))),
             Layout::CutOff => pair
                 .min_w(px(0.))
                 .children(keycaps)
