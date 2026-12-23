@@ -300,6 +300,162 @@ fn nobody_asks_for_the_password_of_a_removed_vault(cx: &mut TestAppContext) {
     });
 }
 
+/// A vault without a sync has nothing to clean up, and what was reserved for
+/// it is given back: a connection waits for that.
+#[gpui::test]
+fn removing_a_vault_without_a_sync_holds_up_no_connection(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "removing_a_vault_without_a_sync_holds_up_no_connection",
+    ) {
+        return;
+    }
+    let app = bench(&["one", "two", "three"], cx);
+    app.open("two", cx);
+    app.open("one", cx);
+    let gate = app
+        .state
+        .read_with(cx, |state, _| state.connect_operations.clone());
+    let waiting = || gate.inner.cleanup_pending.load(Ordering::Acquire);
+
+    // Another vault is being connected, and goes on.
+    let connection = app.state.update(cx, |state, _| {
+        state.connect_flow = Some(ConnectFlow::Downloading);
+        state.overlay = Overlay::Connect;
+        state.connect_operations.advance()
+    });
+    assert_eq!(app.remove("two", cx), Ok(()));
+    assert_eq!(app.remove("three", cx), Ok(()));
+    assert_eq!(waiting(), 0);
+    assert!(gate.is_current(connection));
+    app.state.read_with(cx, |state, _| {
+        assert!(matches!(state.connect_flow, Some(ConnectFlow::Downloading)));
+    });
+
+    // The one in front may be the one that is being connected.
+    assert_eq!(app.remove("one", cx), Ok(()));
+    assert_eq!(waiting(), 0);
+    assert!(!gate.is_current(connection));
+    app.state.read_with(cx, |state, _| {
+        assert!(state.connect_flow.is_none());
+        assert!(matches!(state.overlay, Overlay::None));
+    });
+    assert!(app.listed(cx).is_empty());
+}
+
+/// A connection that wrote its settings just before the vault went leaves
+/// none behind.
+#[gpui::test]
+fn a_connection_on_its_way_ends_with_its_vault(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "a_connection_on_its_way_ends_with_its_vault",
+    ) {
+        return;
+    }
+    let app = bench(&["one", "two"], cx);
+    app.open("one", cx);
+    app.state.update(cx, |state, _| {
+        state.sync_status = SyncStatus::Connecting;
+    });
+    app.open("two", cx);
+    let one = app.path("one");
+    app.state.update(cx, |state, cx| {
+        let connection = state.connect_operations.advance();
+        state.remove_vault(&one, cx).expect("it goes");
+        assert!(!state.connect_operations.is_current(connection));
+    });
+    // What it wrote after the look at what there is.
+    crate::sync::config::save(&icloud(&one)).expect("it is written");
+    cx.run_until_parked();
+    assert_eq!(app.stored("one", cx), NOTHING);
+    assert_eq!(app.listed(cx), ["two"]);
+}
+
+/// Ending the sync of one vault ends every connection on its way, so none may
+/// go on showing one.
+#[gpui::test]
+fn a_connection_that_was_ended_leaves_its_screen(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "a_connection_that_was_ended_leaves_its_screen",
+    ) {
+        return;
+    }
+    let app = bench(&["one", "two"], cx);
+    app.store_everything("one", cx);
+    app.open("two", cx);
+    app.state.update(cx, |state, _| {
+        state.connect_flow = Some(ConnectFlow::Downloading);
+        state.sync_status = SyncStatus::Connecting;
+        state.overlay = Overlay::Connect;
+    });
+    assert_eq!(app.remove("one", cx), Ok(()));
+    app.state.read_with(cx, |state, _| {
+        assert!(state.connect_flow.is_none());
+        assert!(matches!(state.overlay, Overlay::None));
+        assert!(matches!(state.sync_status, SyncStatus::Disconnected));
+    });
+}
+
+/// It goes while it is being opened. What comes of that opens nothing, puts
+/// nothing back into the list and nothing into the keychain.
+#[gpui::test]
+fn a_vault_that_is_being_opened_does_not_come_back(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "a_vault_that_is_being_opened_does_not_come_back",
+    ) {
+        return;
+    }
+    // Alone, and in front of one that is unlocked.
+    for behind in [false, true] {
+        let app = bench(&["one", "two"], cx);
+        if behind {
+            app.open("two", cx);
+        }
+        let one = app.path("one");
+        let attempt = app.state.update(cx, |state, cx| {
+            state.request_password(one.clone(), cx);
+            state.set_pending_biometric_enrollment(true, cx);
+            state.begin_open(one.clone(), cx);
+            state.open_attempt()
+        });
+        assert_eq!(app.remove("one", cx), Ok(()));
+        let database = Database::new();
+        let snapshot = crate::keepass::repository::snapshot_from_database(&database);
+        let document = VaultDocument::new(database, snapshot, PASSWORD.into(), None);
+        // The window asks this before it stores the password for Touch ID.
+        app.state.update(cx, |state, cx| {
+            assert!(!state.open_attempt_is_current(&one, attempt));
+            assert!(!state.finish_open_attempt(one.clone(), Ok(document), cx));
+        });
+        cx.run_until_parked();
+        assert!(!app.unlocked("one", cx));
+        assert_eq!(app.unlocked("two", cx), behind);
+        assert_eq!(app.listed(cx), ["two"]);
+        assert_eq!(app.stored("one", cx), NOTHING);
+        assert_eq!(app.keychain.entry_count(), 0);
+
+        // The same with a finger that is asked for.
+        app.store_everything("two", cx);
+        app.state.update(cx, |state, cx| {
+            let _ = state.lock_vault(cx);
+            state.request_password(app.path("two"), cx);
+        });
+        let finger = app.state.update(cx, |state, cx| {
+            let launch = state.begin_biometric_unlock(cx);
+            launch.expect("it asks").generation
+        });
+        assert_eq!(app.remove("two", cx), Ok(()));
+        app.state.read_with(cx, |state, _| {
+            assert!(!state.biometric_unlock_is_current(finger));
+        });
+        assert_eq!(app.keychain.entry_count(), 0);
+        assert!(app.listed(cx).is_empty());
+    }
+}
+
 #[gpui::test]
 fn nothing_unsaved_is_removed(cx: &mut TestAppContext) {
     if !run_in_own_home(module_path!(), "nothing_unsaved_is_removed") {

@@ -167,24 +167,44 @@ impl ConnectOperationGate {
 
     /// Reserve cleanup before returning to the event loop. Newer publication
     /// waits until the matching cleanup has finished.
-    fn reserve_cleanup(&self) {
+    fn reserve_cleanup(&self) -> ReservedCleanup {
         self.advance();
         self.inner.cleanup_pending.fetch_add(1, Ordering::AcqRel);
+        ReservedCleanup(self.clone())
     }
+}
 
-    fn run_reserved_cleanup<T>(&self, operation: impl FnOnce() -> T) -> T {
+/// The place of a cleanup that newer publications wait for. It is given back
+/// when this goes, so a task that is dropped before it ran holds up nobody.
+#[must_use]
+struct ReservedCleanup(ConnectOperationGate);
+
+impl ReservedCleanup {
+    fn run<T>(self, operation: impl FnOnce() -> T) -> T {
         let _commit = self
+            .0
             .inner
             .commit
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let result = operation();
-        let previous = self.inner.cleanup_pending.fetch_sub(1, Ordering::AcqRel);
-        debug_assert!(previous > 0, "cleanup must be reserved before it runs");
-        if previous == 1 {
-            self.inner.cleanup_finished.notify_all();
-        }
-        result
+        operation()
+        // The lock goes first and the place after it, which takes the lock
+        // again. No publication comes in between, since the place still
+        // counts.
+    }
+}
+
+impl Drop for ReservedCleanup {
+    fn drop(&mut self) {
+        let inner = &self.0.inner;
+        // With the lock, or a publication that is just about to wait would
+        // miss the call.
+        let _commit = inner
+            .commit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.cleanup_pending.fetch_sub(1, Ordering::AcqRel);
+        inner.cleanup_finished.notify_all();
     }
 }
 

@@ -213,7 +213,7 @@ impl AppState {
     /// flow had pushed. Without this the next "Connect SharePoint" click
     /// would also re-open into whichever sub-step the user left it on
     /// (e.g. a stale "Failed" message).
-    fn unwind_connect_flow(&mut self) {
+    pub(super) fn unwind_connect_flow(&mut self) {
         self.connect_operations.advance();
         self.connect_flow = None;
         // A reconnect that's abandoned (Cancel / Esc / overlay switch) must

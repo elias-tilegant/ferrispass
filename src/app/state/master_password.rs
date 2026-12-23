@@ -273,7 +273,7 @@ impl AppState {
     }
 
     /// Whether there is, or may be, a copy of the vault in a cloud.
-    fn has_cloud_copy(&self, target: &Path) -> bool {
+    pub(super) fn has_cloud_copy(&self, target: &Path) -> bool {
         let status = if self.is_active_vault(target) {
             Some(&self.sync_status)
         } else {

@@ -70,6 +70,14 @@ impl AppState {
             self.sync_history.clear();
             bound
         } else {
+            if self.connect_flow.is_some() {
+                // Every connection on its way ends with this, also that of
+                // another vault. Its screen must not go on waiting for it.
+                self.unwind_connect_flow();
+                if matches!(self.overlay, Overlay::Connect) {
+                    self.overlay = Overlay::None;
+                }
+            }
             self.forget_sync_relationship(target);
             self.parked.get_mut(target).and_then(|parked| {
                 parked.sync_status = SyncStatus::Disconnected;
@@ -88,8 +96,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> gpui::Task<Option<String>> {
         use crate::sync::{config, lock, service};
-        self.connect_operations.reserve_cleanup();
-        let operation_gate = self.connect_operations.clone();
+        let cleanup = self.connect_operations.reserve_cleanup();
         let delete = move || -> Result<(), service::ServiceError> {
             let config = match (bound, &target) {
                 (Some(config), _) => config,
@@ -110,13 +117,9 @@ impl AppState {
                 service::ServiceError::is_busy,
             )
         };
-        cx.background_spawn(async move {
-            let mut failure = None;
-            operation_gate.run_reserved_cleanup(|| {
-                failure = delete().err().map(|error| error.to_string());
-            });
-            failure
-        })
+        cx.background_spawn(
+            async move { cleanup.run(|| delete().err().map(|error| error.to_string())) },
+        )
     }
 
     /// User-driven *reconnect* for the active vault whose refresh token

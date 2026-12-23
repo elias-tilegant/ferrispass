@@ -96,11 +96,21 @@ impl AppState {
             return Err(RemovalRefused::TouchIdStays);
         }
         let syncs = self.stored_for(target).sync;
-        let sync_data_is_gone = self.end_sync_of(target, cx);
+        // One without a sync may be about to get one. Otherwise there is
+        // nothing to end, and a connection of another vault goes on.
+        let may_connect = self.is_active_vault(target) || self.has_cloud_copy(target);
+        let sync_data_is_gone = (syncs || may_connect).then(|| self.end_sync_of(target, cx));
         self.close_vault(target);
         self.password_changes.remove(target);
         cx.notify();
+        let Some(sync_data_is_gone) = sync_data_is_gone else {
+            self.remove_recent(target, cx);
+            return Ok(());
+        };
         if !syncs {
+            // It looks for what a connection may have left a moment ago.
+            // Nobody knows of a sync here, so nobody waits for it.
+            sync_data_is_gone.detach();
             self.remove_recent(target, cx);
             return Ok(());
         }

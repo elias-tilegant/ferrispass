@@ -62,8 +62,8 @@ fn connect_operation_gate_rejects_stale_publication() {
 #[test]
 fn connect_operation_gate_orders_cleanup_before_new_publication() {
     let gate = ConnectOperationGate::default();
-    gate.reserve_cleanup();
-    gate.reserve_cleanup();
+    let first = gate.reserve_cleanup();
+    let second = gate.reserve_cleanup();
     let current = gate.advance();
     let worker_gate = gate.clone();
     let events = Arc::new(Mutex::new(Vec::new()));
@@ -80,10 +80,10 @@ fn connect_operation_gate_orders_cleanup_before_new_publication() {
     });
 
     started_rx.recv().expect("worker started");
-    gate.run_reserved_cleanup(|| {
+    first.run(|| {
         events.lock().expect("events").push("cleanup-1");
     });
-    gate.run_reserved_cleanup(|| {
+    second.run(|| {
         events.lock().expect("events").push("cleanup-2");
     });
 
@@ -98,6 +98,25 @@ fn connect_operation_gate_orders_cleanup_before_new_publication() {
         *events.lock().expect("events"),
         ["cleanup-1", "cleanup-2", "publication"]
     );
+}
+
+/// A task can be dropped before it ran. What it had reserved would otherwise
+/// hold up every connection until the next launch.
+#[test]
+fn a_cleanup_that_never_runs_holds_up_no_publication() {
+    let gate = ConnectOperationGate::default();
+    let cleanup = gate.reserve_cleanup();
+    let current = gate.advance();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let publisher = gate.clone();
+    std::thread::spawn(move || {
+        let _ = done_tx.send(publisher.commit_if_current(current, || "published"));
+    });
+    let waits = done_rx.recv_timeout(std::time::Duration::from_millis(50));
+    assert!(waits.is_err(), "it waits for the cleanup");
+    drop(cleanup);
+    let published = done_rx.recv_timeout(std::time::Duration::from_secs(5));
+    assert_eq!(published.expect("it goes on"), Some("published"));
 }
 
 #[test]
