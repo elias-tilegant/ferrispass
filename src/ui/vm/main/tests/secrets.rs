@@ -97,7 +97,7 @@ impl Texts {
                 choice,
                 sap_gui: _,
                 typing: _,
-                not_saved: _,
+                unsaved: _,
                 question: _,
                 several_vaults: _,
                 used: _,

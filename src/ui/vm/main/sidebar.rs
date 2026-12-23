@@ -17,8 +17,8 @@ use gpui::SharedString;
 
 use super::Place;
 use super::index::Index;
+use crate::app::SyncStatus;
 use crate::app::read::{KnownVault, VaultStanding};
-use crate::app::{SaveStatus, SyncStatus};
 use crate::i18n::fmt;
 use crate::tr;
 use crate::ui::vm::lock::shown_name;
@@ -121,8 +121,8 @@ pub enum SyncState {
 }
 
 impl SyncState {
-    pub fn of(save: &SaveStatus, sync: &SyncStatus) -> Self {
-        if matches!(save, SaveStatus::Failed(_)) {
+    pub fn of(save_failed: bool, sync: &SyncStatus) -> Self {
+        if save_failed {
             return Self::NotSaved;
         }
         match sync {

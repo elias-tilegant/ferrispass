@@ -242,3 +242,34 @@ impl OldWindow {
         VisualTestContext::from_window(self.0, cx)
     }
 }
+
+/// The page says why the last save failed and has the button for another try.
+/// The keyboard is back in the list after a click on it, and what stands
+/// under the notice stays where it is.
+#[gpui::test]
+fn a_failed_save_is_tried_again_from_the_page(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let key = app.pick(cx, "Ticket portal");
+    assert_eq!(app.at(cx, "fp-notice"), None);
+    // The folder of the vault does not exist.
+    app.edit(cx, &key, |draft| draft.username = "n.weiss2".into());
+    let failure = |cx: &mut TestAppContext| {
+        let unsaved = app.state.read_with(cx, |state, _| state.unsaved_vaults());
+        *unsaved.first().expect("a vault that waits")
+    };
+    let first = failure(cx);
+    let places = |cx: &mut TestAppContext| {
+        ["fp-notice", "fp-main-action"].map(|part| app.at(cx, part).expect(part))
+    };
+    let [notice, action] = places(cx);
+    // The button stands beside the first line of the notice.
+    let verb = point(notice.right() - px(16.), notice.top() + px(14.));
+    app.click(cx, verb);
+    assert!(
+        !failure(cx).is_the_same_failure(&first),
+        "nothing was tried"
+    );
+    assert_eq!(places(cx), [notice, action]);
+    let listens = app.with(cx, |view, window, _| view.list_focus.is_focused(window));
+    assert!(listens, "the keyboard went with the button");
+}

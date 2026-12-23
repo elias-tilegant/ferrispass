@@ -332,9 +332,6 @@ main:
     change_password:
       en: Change password
       de: Passwort wechseln
-    not_saved:
-      en: Not saved. FerrisPass keeps trying while it is running.
-      de: Nicht gesichert. FerrisPass versucht es weiter, solange es offen ist.
     new_password:
       en: New password, taken over at %{time}
       de: Neues Passwort, übernommen um %{time}

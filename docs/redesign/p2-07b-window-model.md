@@ -90,7 +90,7 @@ A vault has one name, in the sidebar, under a search, on the page, in the questi
 
 An SAP system whose `SAP_USER` differs from the user of the entry has both, "SAP user" and "User". Each field has the id its value is read by, so a copy gives what the line shows.
 
-There is room for one notice, the worst first: a failed save, a password that has expired, one that expires within 14 days.
+There is room for one notice, the worst first: a failed save, a password that has expired, one that expires within 14 days. The failed save says what every window says about it (`ui::vm::save`): what stands in the way, where the changes are, and what helps. "Save again" is there where the same save can ever work. The notice stays while FerrisPass tries again by itself, so that the button under it does not jump with every try.
 
 ## What the keys mean
 

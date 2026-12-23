@@ -31,6 +31,19 @@ pub(crate) struct UnsavedVault {
 
 #[cfg(test)]
 impl AppState {
+    /// The last save of the open vault failed for `trouble`.
+    pub(crate) fn fail_save_for_test(&mut self, trouble: SaveTrouble) {
+        let session = self.active_vault_session_id.expect("an open vault");
+        let failed = FailedSave {
+            trouble,
+            tries: 1,
+            failures: 1,
+            unconfirmed: None,
+        };
+        self.failed_saves.insert(session, failed);
+        self.save_status = SaveStatus::Failed("/geheim".into());
+    }
+
     /// Gives every failed save another reason, for a screen that shows it.
     pub(crate) fn pretend_the_reason_is(&mut self, trouble: SaveTrouble, cx: &mut Context<Self>) {
         for failed in self.failed_saves.values_mut() {
@@ -236,21 +249,18 @@ impl AppState {
 
     /// Why the save the window shows as failed did not work: that of the open
     /// vault, or one the lock waits for. `None` while nothing has failed.
-    /// Behind the lock the reason stays while a repeat runs, so that nothing
-    /// there jumps with every try.
+    /// The reason stays while a repeat runs, so that nothing in the window
+    /// jumps with every try. [`Self::save_status`] says whether one does.
     pub fn save_trouble(&self) -> Option<SaveTrouble> {
         let session = match &self.vault {
-            VaultStatus::LockedPendingSave => Some(self.failed_session_behind_the_lock()?),
-            _ if !matches!(self.save_status, SaveStatus::Failed(_)) => return None,
-            VaultStatus::Open { .. } => self.active_vault_session_id,
+            VaultStatus::LockedPendingSave => self.failed_session_behind_the_lock(),
+            VaultStatus::Open { .. } => self
+                .active_vault_session_id
+                .filter(|session| self.save_is_stalled(*session)),
             _ => None,
-        };
-        Some(
-            session
-                .and_then(|session| self.failed_saves.get(&session))
-                .map(|failed| failed.trouble)
-                .unwrap_or_default(),
-        )
+        }?;
+        let failed = self.failed_saves.get(&session);
+        Some(failed.map(|failed| failed.trouble).unwrap_or_default())
     }
 
     /// The failed save the screen behind the lock speaks of, in its text and
