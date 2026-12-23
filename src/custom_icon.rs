@@ -1606,8 +1606,8 @@ pub(crate) mod tests {
             let mut root = database.root_mut();
             let mut entry = root.add_entry();
             entry.set_icon_custom_new(icon(10 + at));
-            let mut entry = entry.track_changes();
-            entry.as_mut().set_icon_custom_new(icon(at));
+            crate::keepass::archive(&mut entry);
+            entry.set_icon_custom_new(icon(at));
         }
         assert_eq!(database.num_custom_icons(), 6);
         let two = 2 * cost(icon(0).len(), (32, 32));

@@ -1,8 +1,12 @@
 use crate::custom_icon::CustomIcons;
 use crate::domain::{CustomField, VaultSnapshot};
+use crate::keepass::history::{self, archive};
 use crate::keepass::merge::GENERATED_CUSTOM_DATA;
 use crate::keepass::repository::{find_entry_id, find_group_id, snapshot_with_icons};
-use keepass::{Database, DatabaseKey, db::fields};
+use keepass::{
+    Database, DatabaseKey,
+    db::{EntryMut, GroupId, fields},
+};
 use sha2::{Digest as _, Sha256};
 use std::{
     fmt, fs,
@@ -583,7 +587,7 @@ impl VaultDocument {
             .iter()
             .any(|t| t.eq_ignore_ascii_case(FAVORITE_TAG));
         let changed_at = next_change_time(entry.times.last_modification);
-        let mut entry = entry.track_changes();
+        archive(&mut entry);
         entry.edit(|entry| {
             if was_starred {
                 entry
@@ -594,7 +598,6 @@ impl VaultDocument {
             }
         });
         entry.times.last_modification = Some(changed_at);
-        drop(entry);
         self.refresh_snapshot();
         Ok(!was_starred)
     }
@@ -651,19 +654,16 @@ impl VaultDocument {
             return Ok(());
         }
         let changed_at = next_change_time(entry.times.last_modification);
-        let mut entry = entry.track_changes();
+        archive(&mut entry);
         // `set_icon_custom_new` registers a fresh `CustomIconId` and leaves
         // the previous image in the table. Re-fetching favicons for a whole
         // vault would otherwise grow it on every run and push its icon table
         // away from every other copy, so the prune below collects it.
-        let mut current = entry.as_mut();
-        let mut icon = current.set_icon_custom_new(bytes);
+        let mut icon = entry.set_icon_custom_new(bytes);
         icon.last_modification_time = Some(changed_at);
         entry.times.last_modification = Some(changed_at);
-        drop(entry);
-        // `refresh_snapshot` collects the replaced image. It has to run after
-        // this `drop`: `track_changes` writes its archived version there, and
-        // pruning earlier would delete an image that version still needs.
+        // `refresh_snapshot` collects the replaced image, unless the version
+        // archived above still needs it.
         self.refresh_snapshot();
         Ok(())
     }
@@ -688,22 +688,18 @@ impl VaultDocument {
         if entry.as_ref().parent().id() == target_id {
             return Ok(());
         }
-        // The native merge compares the parent as part of entry divergence,
-        // but only applies relocation when the moving side is newer. Advance
-        // both clocks so a pure move cannot wedge on equal modification times.
+        // Both clocks, although the merge is content with the one for the
+        // place: FerrisPass up to 0.9.5 on another device refuses to merge a
+        // move that left the other clock alone.
         let changed_at = next_change_time(
             entry
                 .times
                 .last_modification
                 .max(entry.times.location_changed),
         );
-        let mut entry = entry.track_changes();
-        entry
-            .move_to(target_id)
-            .map_err(|_| MutationError::GroupNotFound)?;
+        archive_and_move(&mut entry, target_id)?;
         entry.times.last_modification = Some(changed_at);
         entry.times.location_changed = Some(changed_at);
-        drop(entry);
         self.refresh_snapshot();
         Ok(())
     }
@@ -733,14 +729,11 @@ impl VaultDocument {
             .database
             .entry_mut(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
-        let mut entry = entry.track_changes();
-        entry.previous_parent_group = Some(previous_parent);
-        entry
-            .move_to(recycle_bin_id)
+        archive_and_move(&mut entry, recycle_bin_id)
             .map_err(|_| MutationError::RecycleBinUnavailable)?;
+        entry.previous_parent_group = Some(previous_parent);
         entry.times.last_modification = Some(changed_at);
         entry.times.location_changed = Some(changed_at);
-        drop(entry);
         self.refresh_snapshot();
         Ok(())
     }
@@ -751,7 +744,7 @@ impl VaultDocument {
     pub fn delete_entry_permanent(&mut self, entry_id_str: &str) -> Result<(), MutationError> {
         let entry_id =
             find_entry_id(&self.database, entry_id_str).ok_or(MutationError::EntryNotFound)?;
-        let mut entry = self
+        let entry = self
             .database
             .entry_mut(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
@@ -761,7 +754,7 @@ impl VaultDocument {
                 .last_modification
                 .max(entry.times.location_changed),
         );
-        entry.track_changes().remove();
+        history::delete(entry);
         // `EntryTrack::remove` uses wall-clock seconds directly. A rapid edit
         // may already have advanced the entry timestamp to preserve ordering,
         // so make the tombstone monotonic as well or native merge can mistake
@@ -813,14 +806,11 @@ impl VaultDocument {
             .database
             .entry_mut(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
-        let mut entry = entry.track_changes();
-        entry.previous_parent_group = None;
-        entry
-            .move_to(target_id)
+        archive_and_move(&mut entry, target_id)
             .map_err(|_| MutationError::RecycleBinUnavailable)?;
+        entry.previous_parent_group = None;
         entry.times.last_modification = Some(changed_at);
         entry.times.location_changed = Some(changed_at);
-        drop(entry);
         self.refresh_snapshot();
         Ok(())
     }
@@ -1050,10 +1040,8 @@ impl VaultDocument {
     }
 
     fn refresh_snapshot(&mut self) {
-        enforce_history_limits(&mut self.database);
-        // Right after the trim, and after every tracked edit has closed: an
-        // image whose last history version was just trimmed away is now
-        // unreferenced, and every mutation path ends here.
+        // After every edit: an image whose last history version was just
+        // trimmed away is now unreferenced, and every mutation path ends here.
         self.database.prune_unused_custom_icons();
         self.generation = self.generation.wrapping_add(1);
         self.snapshot = Arc::new(snapshot_with_icons(&self.database, &mut self.icons));
@@ -1082,6 +1070,18 @@ pub(crate) fn history_size_cap(db: &Database) -> Option<usize> {
     }
 }
 
+/// Archive what an entry holds and move it. A move that fails has archived
+/// nothing: with a full history that would cost the oldest version.
+fn archive_and_move(entry: &mut EntryMut<'_>, target: GroupId) -> Result<(), MutationError> {
+    if entry.as_ref().database().group(target).is_none() {
+        return Err(MutationError::GroupNotFound);
+    }
+    archive(entry);
+    entry
+        .move_to(target)
+        .map_err(|_| MutationError::GroupNotFound)
+}
+
 /// The per-entry history cap the vault asks for: absent → KeePass default,
 /// negative → unlimited (KeePass's -1 convention).
 pub(crate) fn history_cap(db: &Database) -> Option<usize> {
@@ -1090,35 +1090,6 @@ pub(crate) fn history_cap(db: &Database) -> Option<usize> {
         Some(n) if n < 0 => None,
         Some(n) => Some(n as usize),
     }
-}
-
-/// Trim every entry's history to the vault's `HistoryMaxItems`. The pinned
-/// fork appends a full pre-mutation snapshot per tracked change (even a
-/// favorite-star toggle) but never trims, so a frequently-edited entry would
-/// grow the vault without bound - until the 250 MB save limit refuses to
-/// write it at all. Runs after every mutation (cheap length check per entry)
-/// and after merges.
-// ponytail: HistoryMaxSize (byte cap) is not enforced, only the item count;
-// add it if vaults with huge notes/attachment history show up in practice.
-pub(crate) fn enforce_history_limits(db: &mut Database) {
-    let Some(cap) = history_cap(db) else {
-        return;
-    };
-    db.foreach_entry_mut(|mut entry| {
-        let Some(history) = entry.history.as_ref() else {
-            return;
-        };
-        if history.get_entries().len() <= cap {
-            return;
-        }
-        // Rebuild through the public API: `add_entry` prepends, so feeding
-        // the surviving newest `cap` snapshots oldest-first preserves order.
-        let mut trimmed = keepass::db::History::default();
-        for version in history.get_entries()[..cap].iter().rev() {
-            trimmed.add_entry(version.clone());
-        }
-        entry.history = Some(trimmed);
-    });
 }
 
 /// The fields of an entry, for `create_entry` and for an edit. An existing
@@ -1398,8 +1369,15 @@ fn parse_otp_value(raw: &str) -> Option<keepass::db::TOTP> {
         let sep = if base.contains('?') { '&' } else { '?' };
         format!("{base}{sep}digits=6")
     };
-    url.parse().ok()
+    let key: keepass::db::TOTP = url.parse().ok()?;
+    // The crate divides by the one and by a power of the other. An entry in a
+    // shared vault can say anything here, and must not end the app.
+    let gives_codes = key.period > 0 && (1..=LONGEST_CODE).contains(&key.digits);
+    gives_codes.then_some(key)
 }
+
+/// A code is a number below 2^31, which has ten digits.
+const LONGEST_CODE: u32 = 10;
 
 /// Cheap "is `key=` set in this URL's query string?" check. Avoids
 /// pulling in a full URL parser just to inspect one parameter - we
@@ -2128,7 +2106,9 @@ impl fmt::Debug for VaultDocument {
 mod tests {
     use super::*;
     use crate::domain::VaultGroup;
+    use crate::keepass::history::put_in_order;
     use crate::keepass::repository::snapshot_from_database;
+    use keepass::db::{Entry, History};
     use keepass::{Database, db::fields};
     use tempfile::TempDir;
 
@@ -2790,8 +2770,8 @@ mod tests {
         );
         let history = changed.history.as_ref().expect("history");
         assert_eq!(history.get_entries().len(), 2);
-        assert_eq!(history.get_entries()[0].get_title(), Some("After"));
-        assert_eq!(history.get_entries()[1].get_title(), Some("Before"));
+        assert_eq!(history.get_entries()[0].get_title(), Some("Before"));
+        assert_eq!(history.get_entries()[1].get_title(), Some("After"));
 
         let merged = merge_clean(base, doc.database());
         let merged_entry = merged.entry(entry_id).expect("merged entry");
@@ -2837,16 +2817,25 @@ mod tests {
             find_group_id(&merged, &target_id).expect("target id"),
         );
 
-        // With the location clock alone the merge of a vault that still has
-        // the entry in its old folder is refused, all of it.
+        // Another program can set the location clock alone. The entry stays
+        // where it was moved to, whichever side merges.
         let mut one_clock = doc.database().clone();
         one_clock
             .entry_mut(entry_id)
             .expect("the entry")
             .times
             .last_modification = old_modification;
-        assert!(one_clock.merge(&base).is_err());
-        assert!(doc.database().clone().merge(&base).is_ok());
+        for (into, from) in [
+            (doc.database(), &base),
+            (&one_clock, &base),
+            (&base, &one_clock),
+        ] {
+            let merged = merge_clean(into.clone(), from);
+            assert_eq!(
+                merged.entry(entry_id).expect("merged entry").parent().id(),
+                find_group_id(&merged, &target_id).expect("target id"),
+            );
+        }
     }
 
     #[test]
@@ -4274,6 +4263,33 @@ mod tests {
         assert!(otp.remaining <= otp.period);
     }
 
+    /// A link can say anything. The crate divides by its period and by a power
+    /// of its number of digits, so either could end the app.
+    #[test]
+    fn a_link_with_impossible_numbers_gives_no_code() {
+        let snapshot = VaultSnapshot::new(VaultGroup::default());
+        let mut doc = VaultDocument::new(Database::new(), snapshot, "pw".into(), None);
+        let root_id = doc.database.root().id().to_string();
+        for (numbers, works) in [
+            ("digits=6&period=30", true),
+            ("digits=10", true),
+            ("period=0", false),
+            ("digits=0", false),
+            ("digits=11", false),
+            ("digits=20", false),
+            ("digits=64", false),
+        ] {
+            let link = format!("otpauth://totp/Mail?secret=JBSWY3DPEHPK3PXP&{numbers}");
+            let draft = EntryDraft {
+                otp: Zeroizing::new(link),
+                ..EntryDraft::default()
+            };
+            let id = doc.create_entry(&root_id, &draft).expect("an entry");
+            let code = doc.totp_for_entry(&id);
+            assert_eq!(code.is_some(), works, "{numbers}");
+        }
+    }
+
     /// A user pasting just the base32 secret (e.g. "JBSWY3DPEHPK3PXP"),
     /// which most authenticator apps and many setup pages hand out, must
     /// produce a working live code. Before the bare-secret
@@ -4464,5 +4480,445 @@ mod tests {
         assert!(crate::keepass::KeePassRepository::open(&path, "wrong", None).is_err());
         // Correct password → open succeeds.
         assert!(crate::keepass::KeePassRepository::open(&path, "secret", None).is_ok());
+    }
+
+    /// An earlier version by the day it was made and its password.
+    type Version = (i64, &'static str);
+
+    const DAY_1: Version = (1, "pw-1");
+    const DAY_2: Version = (2, "pw-2");
+    const DAY_3: Version = (3, "pw-3");
+    const DAY_4: Version = (4, "pw-4");
+    /// Made while a clock was ahead by a lifetime.
+    const AHEAD: Version = (40_000, "ahead");
+    /// The time a merge gives a version that has none.
+    const EPOCH: i64 = -1;
+
+    /// KeePass and KeePassXC write the oldest version first, FerrisPass wrote
+    /// the newest first up to 0.9.5, and a file both have written is mixed.
+    const FILE_ORDERS: [[Version; 3]; 3] = [
+        [DAY_1, DAY_2, DAY_3],
+        [DAY_3, DAY_2, DAY_1],
+        [DAY_3, DAY_1, DAY_2],
+    ];
+
+    /// An entry as another program left it: its earlier versions in the order
+    /// of the file, then the one of today. Day 0 is a version without a time.
+    fn db_with_history(earlier: &[Version], today: Version) -> (Database, String) {
+        let first = chrono::NaiveDate::from_ymd_opt(2025, 12, 1).expect("a day");
+        let first = first.and_hms_opt(9, 0, 0).expect("an hour");
+        let at = |day: i64| match day {
+            0 => None,
+            EPOCH => Some(keepass::db::Times::epoch()),
+            _ => Some(first + chrono::TimeDelta::days(day)),
+        };
+        let mut db = Database::new();
+        let mut root = db.root_mut();
+        let mut entry = root.add_entry();
+        entry.set_unprotected(fields::TITLE, "NHP 100");
+        let mut history = History::default();
+        // `add_entry` puts a version at the front.
+        for (day, password) in earlier.iter().rev() {
+            entry.set_protected(fields::PASSWORD, *password);
+            entry.times.last_modification = at(*day);
+            history.add_entry(entry.clone());
+        }
+        entry.set_protected(fields::PASSWORD, today.1);
+        entry.times.last_modification = at(today.0);
+        entry.history = Some(history);
+        let id = entry.id().to_string();
+        (db, id)
+    }
+
+    /// The passwords of the earlier versions in the order of the file.
+    fn earlier_passwords(db: &Database, id: &str) -> Vec<String> {
+        let entry = db.entry(find_entry_id(db, id).expect("id")).expect("entry");
+        let history = entry.history.as_ref().expect("a history");
+        history
+            .get_entries()
+            .iter()
+            .map(|version| version.get_password().unwrap_or_default().to_string())
+            .collect()
+    }
+
+    /// The earlier passwords as the app has them once it has read the file.
+    fn read(earlier: &[Version], today: Version) -> Vec<String> {
+        let (mut db, id) = db_with_history(earlier, today);
+        put_in_order(&mut db);
+        earlier_passwords(&db, &id)
+    }
+
+    /// A file another program wrote, and a way to open it.
+    fn written(db: &Database) -> (TempDir, PathBuf) {
+        let tmp = TempDir::new().expect("tempdir");
+        let path = tmp.path().join("order.kdbx");
+        let key = DatabaseKey::new().with_password("pw");
+        db.save(&mut fs::File::create(&path).expect("file"), key)
+            .expect("written by another program");
+        (tmp, path)
+    }
+
+    fn open(path: &Path) -> VaultDocument {
+        crate::keepass::KeePassRepository::open(path, "pw", None).expect("open")
+    }
+
+    /// The file as another program sees it.
+    fn read_raw(path: &Path) -> Database {
+        let key = DatabaseKey::new().with_password("pw");
+        Database::parse(&fs::read(path).expect("file"), key).expect("readable")
+    }
+
+    /// A version over the limit is gone for good, so it has to be the oldest
+    /// one, whichever program wrote the file, and never the one the change
+    /// replaces, whatever the clocks said. Every change opens and saves the
+    /// file, as the command line does.
+    #[test]
+    fn a_change_archives_at_the_back_and_drops_from_the_front() {
+        let (a, b) = ((2, "a"), (2, "b"));
+        type Case<'a> = (&'a str, &'a [Version], Version, isize, &'a [&'a str]);
+        let cases: [Case<'_>; 14] = [
+            (
+                "oldest first",
+                &FILE_ORDERS[0],
+                DAY_4,
+                3,
+                &["pw-3", "pw-4", "new-1"],
+            ),
+            (
+                "newest first",
+                &FILE_ORDERS[1],
+                DAY_4,
+                3,
+                &["pw-3", "pw-4", "new-1"],
+            ),
+            (
+                "mixed",
+                &FILE_ORDERS[2],
+                DAY_4,
+                3,
+                &["pw-3", "pw-4", "new-1"],
+            ),
+            (
+                "newest first, room left",
+                &FILE_ORDERS[1],
+                DAY_4,
+                5,
+                &["pw-1", "pw-2", "pw-3", "pw-4", "new-1"],
+            ),
+            (
+                "no limit",
+                &FILE_ORDERS[0],
+                DAY_4,
+                -1,
+                &["pw-1", "pw-2", "pw-3", "pw-4", "new-1"],
+            ),
+            ("none wanted", &FILE_ORDERS[0], DAY_4, 0, &[]),
+            (
+                "one second",
+                &[DAY_1, a, b],
+                DAY_4,
+                3,
+                &["b", "pw-4", "new-1"],
+            ),
+            ("replaced in the same second", &[a], b, 2, &["b", "new-1"]),
+            (
+                "one version dated ahead",
+                &[DAY_1, DAY_2, AHEAD],
+                DAY_4,
+                3,
+                &["ahead", "pw-4", "new-1"],
+            ),
+            (
+                "it has come to the front",
+                &[AHEAD, DAY_1, DAY_2],
+                DAY_4,
+                3,
+                &["pw-2", "pw-4", "new-1"],
+            ),
+            (
+                "all dated ahead",
+                &[AHEAD, AHEAD, AHEAD],
+                DAY_4,
+                3,
+                &["ahead", "pw-4", "new-1"],
+            ),
+            (
+                "the replaced one dated ahead",
+                &[DAY_1, DAY_2],
+                AHEAD,
+                2,
+                &["ahead", "new-1"],
+            ),
+            (
+                "the clock set back",
+                &[DAY_2, DAY_4],
+                DAY_1,
+                3,
+                &["pw-4", "pw-1", "new-1"],
+            ),
+            (
+                "the replaced one without a time",
+                &[DAY_1, DAY_2],
+                (0, "none"),
+                2,
+                &["none", "new-1"],
+            ),
+        ];
+        for (case, earlier, today, limit, left) in cases {
+            let (mut db, id) = db_with_history(earlier, today);
+            db.meta.history_max_items = Some(limit);
+            let (_tmp, path) = written(&db);
+            for password in ["new-1", "new-2"] {
+                let mut doc = open(&path);
+                doc.change_entry(&id, |entry| {
+                    entry.password = Zeroizing::new(password.into())
+                })
+                .expect("change");
+                doc.save_payload().save_to(&path).expect("save");
+            }
+            assert_eq!(earlier_passwords(&read_raw(&path), &id), left, "{case}");
+        }
+    }
+
+    /// Merges up to 0.9.5 put versions in twice. A second copy must not cost
+    /// the vault a version it holds only once.
+    #[test]
+    fn a_second_copy_of_a_version_goes_before_the_oldest_one() {
+        for (earlier, left) in [
+            ([DAY_1, DAY_2, DAY_3, DAY_3], ["pw-2", "pw-3", "pw-4"]),
+            ([DAY_3, DAY_3, DAY_2, DAY_1], ["pw-2", "pw-3", "pw-4"]),
+            ([DAY_2, DAY_2, DAY_3, DAY_3], ["pw-2", "pw-3", "pw-4"]),
+            ([DAY_1, DAY_3, DAY_2, DAY_3], ["pw-2", "pw-3", "pw-4"]),
+        ] {
+            let (mut db, id) = db_with_history(&earlier, DAY_4);
+            db.meta.history_max_items = Some(3);
+            put_in_order(&mut db);
+            let snapshot = snapshot_from_database(&db);
+            let mut doc = VaultDocument::new(db, snapshot, "pw".into(), None);
+            doc.toggle_starred(&id).expect("star");
+            assert_eq!(earlier_passwords(&doc.database, &id), left, "{earlier:?}");
+        }
+    }
+
+    /// The group can be gone, and nothing may have happened to the entry then.
+    #[test]
+    fn a_move_that_fails_archives_nothing() {
+        let (mut db, id) = db_with_history(&FILE_ORDERS[0], DAY_4);
+        db.meta.history_max_items = Some(3);
+        let before = db.clone();
+        let gone = Database::new().root().id();
+        let entry_id = find_entry_id(&db, &id).expect("entry");
+        let mut entry = db.entry_mut(entry_id).expect("entry");
+        let moved = archive_and_move(&mut entry, gone);
+        assert!(matches!(moved, Err(MutationError::GroupNotFound)));
+        assert!(db == before);
+    }
+
+    /// Reading a vault puts its versions in order, and that is no change: the
+    /// file stays as it is, nothing is waiting to be saved, and nothing looks
+    /// as if another program had written. The next save writes the order.
+    #[test]
+    fn opening_a_vault_puts_its_versions_in_order_and_changes_nothing() {
+        for order in FILE_ORDERS {
+            let (db, id) = db_with_history(&order, DAY_4);
+            let (_tmp, path) = written(&db);
+            let bytes = fs::read(&path).expect("file");
+
+            let mut doc = open(&path);
+            let in_order = ["pw-1", "pw-2", "pw-3"];
+            assert_eq!(
+                earlier_passwords(doc.database(), &id),
+                in_order,
+                "{order:?}"
+            );
+            assert_eq!(doc.generation(), 0);
+            // Refused when the file is not the one that was opened.
+            assert_eq!(*doc.read_current_bytes().expect("unchanged"), bytes);
+            assert_eq!(fs::read(&path).expect("file"), bytes);
+
+            // A sync that meets the same file finds nothing to write or send.
+            let theirs = open(&path);
+            let report = crate::keepass::merge::diff(doc.database(), theirs.database());
+            assert!(report.is_clean() && !report.has_local_contribution());
+            let merged = crate::keepass::merge::apply_picks(
+                doc.database(),
+                theirs.database(),
+                &crate::keepass::merge::Resolutions::default(),
+                &report,
+            );
+            assert!(merged.expect("merges") == *doc.database());
+
+            // The save drops nothing, also when more is held than allowed.
+            doc.database.meta.history_max_items = Some(2);
+            doc.save_payload().save_to(&path).expect("save");
+            assert_eq!(
+                earlier_passwords(&read_raw(&path), &id),
+                in_order,
+                "{order:?} in the file"
+            );
+        }
+    }
+
+    /// The order FerrisPass wrote is known by where it begins: newer versions
+    /// in front of older ones. Only then do the times decide.
+    #[test]
+    fn a_list_written_newest_first_is_turned_round() {
+        let (a, b, none) = ((2, "a"), (2, "b"), (0, "none"));
+        let cases: [(&str, &[Version], &[&str]); 8] = [
+            (
+                "one second",
+                &[DAY_3, b, a, DAY_1],
+                &["pw-1", "a", "b", "pw-3"],
+            ),
+            ("one second first", &[b, a, DAY_1], &["pw-1", "a", "b"]),
+            ("one second last", &[DAY_3, b, a], &["a", "b", "pw-3"]),
+            (
+                "one put in front of a file in order",
+                &[b, DAY_1, a, DAY_3],
+                &["pw-1", "a", "b", "pw-3"],
+            ),
+            (
+                "one dated ahead",
+                &[DAY_3, AHEAD, DAY_2, DAY_1],
+                &["pw-1", "pw-2", "ahead", "pw-3"],
+            ),
+            (
+                "the newest dated ahead",
+                &[AHEAD, DAY_2, DAY_1],
+                &["pw-1", "pw-2", "ahead"],
+            ),
+            (
+                "one without a time",
+                &[DAY_3, none, DAY_1],
+                &["pw-1", "none", "pw-3"],
+            ),
+            (
+                "one dated ahead in front of a file in order",
+                &[DAY_3, AHEAD, DAY_1, DAY_2],
+                &["pw-1", "pw-2", "ahead", "pw-3"],
+            ),
+        ];
+        for (case, earlier, in_order) in cases {
+            assert_eq!(read(earlier, DAY_4), in_order, "{case}");
+        }
+    }
+
+    /// Another program puts the newest version last whatever its clock says,
+    /// so a time that goes back is no reason to move anything.
+    #[test]
+    fn a_list_that_begins_with_older_versions_stays_as_it_is() {
+        let (a, b, none) = ((2, "a"), (2, "b"), (0, "none"));
+        let cases: [(&str, &[Version]); 11] = [
+            ("in order", &FILE_ORDERS[0]),
+            ("one second", &[DAY_1, b, a, DAY_3]),
+            ("one second only", &[b, a]),
+            ("a clock set back", &[DAY_1, DAY_3, DAY_2]),
+            ("set back for long", &[DAY_1, DAY_4, DAY_3, DAY_2]),
+            ("an old one last", &[a, b, DAY_3, DAY_1]),
+            ("dated ahead", &[AHEAD, DAY_1, DAY_2, DAY_3]),
+            ("two dated ahead", &[(50_000, "more"), AHEAD, DAY_1, DAY_2]),
+            ("no time", &[DAY_1, none, DAY_2]),
+            ("no time last", &[DAY_1, DAY_2, none]),
+            ("the epoch for no time", &[DAY_1, (EPOCH, "none"), DAY_2]),
+        ];
+        for (case, earlier) in cases {
+            let as_it_is: Vec<&str> = earlier.iter().map(|version| version.1).collect();
+            assert_eq!(read(earlier, DAY_4), as_it_is, "{case}");
+        }
+    }
+
+    /// Everything an earlier version holds, written by another program with
+    /// the versions the wrong way round, comes out of a save as it went in.
+    #[test]
+    fn putting_versions_in_order_changes_nothing_in_them() {
+        use keepass::db::{AutoType, AutoTypeAssociation, Color, CustomDataItem, CustomDataValue};
+        use keepass::db::{Times, Value};
+
+        let tmp = TempDir::new().expect("tempdir");
+        let path = tmp.path().join("contents.kdbx");
+        let mut db = Database::new();
+        let former = [(); 3].map(|()| db.root_mut().add_group().id());
+        let mut root = db.root_mut();
+        let mut entry = root.add_entry();
+        let mut history = History::default();
+        for n in 1..=3_u8 {
+            let at = |minute: i64| {
+                Some(Times::epoch() + chrono::TimeDelta::minutes(i64::from(n) * 100 + minute))
+            };
+            entry.set_unprotected(fields::TITLE, format!("Title {n}"));
+            entry.set_protected(fields::PASSWORD, format!("pässwörd <{n}> "));
+            entry.set_protected("Hidden", format!("line\n{n}"));
+            entry.set_unprotected("Shown", "");
+            entry.tags = vec![format!("tag {n}"), "Zeta".into(), "alpha".into()];
+            entry.times.creation = at(0);
+            entry.times.last_modification = at(1);
+            entry.times.last_access = at(2);
+            entry.times.expiry = at(3);
+            entry.times.location_changed = at(4);
+            entry.times.expires = Some(n % 2 == 0);
+            entry.times.usage_count = Some(usize::from(n));
+            let item = CustomDataItem {
+                value: Some(CustomDataValue::String(format!("value, {n}"))),
+                last_modification_time: at(5),
+            };
+            entry.custom_data.insert(format!("Plugin {n}"), item);
+            entry.autotype = Some(AutoType {
+                enabled: n % 2 == 0,
+                default_sequence: Some(format!("{{USERNAME}}{n}")),
+                data_transfer_obfuscation: Some(true),
+                associations: vec![AutoTypeAssociation {
+                    window: format!("Window {n} *"),
+                    sequence: "{PASSWORD}".into(),
+                }],
+            });
+            entry.foreground_color = Some(Color { r: n, g: 2, b: 3 });
+            entry.background_color = Some(Color { r: 4, g: n, b: 6 });
+            entry.override_url = Some(format!("cmd://{n}"));
+            entry.quality_check = Some(n % 2 == 1);
+            entry.previous_parent_group = Some(former[usize::from(n) - 1]);
+            let bytes = vec![n; 40];
+            let data = if n % 2 == 0 {
+                Value::protected(bytes)
+            } else {
+                Value::unprotected(bytes)
+            };
+            entry.add_attachment(format!("file {n}.bin"), data);
+            if n == 2 {
+                entry.set_icon_builtin(12);
+            } else {
+                entry.set_icon_custom_new(vec![0x89, b'P', b'N', b'G', n]);
+            }
+            history.add_entry(entry.clone());
+        }
+        entry.history = Some(history);
+        let id = entry.id();
+        let key = DatabaseKey::new().with_password("pw");
+        db.save(&mut fs::File::create(&path).expect("file"), key)
+            .expect("written by another program");
+
+        // The version itself, and what only the database can tell about it:
+        // its attachments by name, protection and bytes, and its picture.
+        let versions = |db: &Database| {
+            let entry = db.entry(id).expect("entry");
+            (0..)
+                .map_while(|at| entry.historical(at))
+                .map(|version| {
+                    let mut files: Vec<_> = version
+                        .named_attachments()
+                        .map(|(name, file)| (name.to_string(), file.data.clone()))
+                        .collect();
+                    files.sort_by(|a, b| a.0.cmp(&b.0));
+                    let picture = version.custom_icon().map(|icon| icon.data.clone());
+                    (Entry::clone(&version), files, picture)
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut expected = versions(&read_raw(&path));
+        assert_eq!(expected.len(), 3);
+        assert_eq!(expected[0].1.len(), 3, "the newest one stands first");
+        assert!(expected[0].2.is_some());
+        open(&path).save_payload().save_to(&path).expect("save");
+        expected.reverse();
+        assert!(versions(open(&path).database()) == expected);
     }
 }

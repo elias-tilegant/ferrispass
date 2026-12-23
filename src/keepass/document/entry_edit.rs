@@ -22,10 +22,11 @@ use keepass::db::{EntryId, GroupId, fields};
 use zeroize::Zeroizing;
 
 use super::{
-    EntryDraft, MutationError, VaultDocument, find_entry_id, find_group_id, group_is_within,
-    next_change_time,
+    EntryDraft, MutationError, VaultDocument, archive_and_move, find_entry_id, find_group_id,
+    group_is_within, next_change_time,
 };
 use crate::domain::CustomField;
+use crate::keepass::history::archive;
 use crate::keepass::repository::{STANDARD_FIELDS, collect_custom_fields};
 
 #[cfg(test)]
@@ -733,11 +734,11 @@ impl VaultDocument {
             None => entry.times.last_modification,
         };
         let changed_at = next_change_time(last_change);
-        let mut entry = entry.track_changes();
-        if let Some(target) = target {
-            entry
-                .move_to(target)
-                .map_err(|_| MutationError::GroupNotFound)?;
+        match target {
+            Some(target) => archive_and_move(&mut entry, target)?,
+            None => archive(&mut entry),
+        }
+        if target.is_some() {
             if from_trash {
                 entry.previous_parent_group = None;
             }
@@ -751,7 +752,7 @@ impl VaultDocument {
             let extra = matches!(write.field, EntryField::Extra(_));
             let Some(value) = &write.value else {
                 if extra {
-                    entry.as_mut().fields.remove(key);
+                    entry.fields.remove(key);
                 }
                 continue;
             };
@@ -769,10 +770,9 @@ impl VaultDocument {
             }
         }
         if let Some(tags) = &merge.tags {
-            entry.as_mut().tags = tags.clone();
+            entry.tags = tags.clone();
         }
         entry.times.last_modification = Some(changed_at);
-        drop(entry);
         self.refresh_snapshot();
         Ok(())
     }
