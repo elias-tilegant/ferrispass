@@ -467,7 +467,7 @@ fn nothing_secret_happens_while_a_vault_is_being_unlocked(cx: &mut TestAppContex
     let panel = app.open_panel(cx);
     activate(cx, panel);
     let vm = app.vm(cx);
-    let secret: Vec<CommandId> = commands()
+    let guarded: Vec<CommandId> = commands()
         .iter()
         .map(|spec| spec.id)
         .filter(|id| id.waits_for_the_row())
@@ -487,7 +487,7 @@ fn nothing_secret_happens_while_a_vault_is_being_unlocked(cx: &mut TestAppContex
             assert_eq!(vm.footer().primary, Some(main_action));
             assert_eq!(vm.return_runs(true, now), None, "Return on {search}");
             assert_eq!(vm.return_runs(false, now), Some(main_action));
-            for command in &secret {
+            for command in &guarded {
                 if vm.permit(*command, false, now) == Permit::Granted {
                     offered.push(*command);
                     assert_eq!(
@@ -515,7 +515,7 @@ fn nothing_secret_happens_while_a_vault_is_being_unlocked(cx: &mut TestAppContex
             assert_eq!(cx.opened_url(), None, "{way:?} on {search}");
         }
     }
-    for command in secret {
+    for command in guarded {
         assert!(offered.contains(&command), "{command:?} was never asked");
     }
 
