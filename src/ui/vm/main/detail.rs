@@ -19,7 +19,7 @@ use super::index::{Index, Indexed, ListKind, SignInField, opens_as_website};
 use super::landscape::{self, System, SystemRole};
 use super::rows::{Expiry, expiry};
 use super::sidebar::SyncState;
-use super::{EntryKey, Hold, names, words};
+use super::{EntryKey, names, words};
 use crate::app::kinds::{KEY_REMOTE_CLIENT, Sid};
 use crate::domain::{CustomField, FaviconImage, VaultEntry};
 use crate::i18n::fmt;
@@ -71,9 +71,7 @@ pub struct MainAction {
     pub label: SharedString,
     /// The button cannot act at all.
     pub lacks: Option<Lacks>,
-    /// The button acts when it is clicked, but Return does not reach it yet.
-    pub hold: Option<Hold>,
-    /// The line under the button that says why, when it is one of the two.
+    /// The line under the button that says why.
     pub reason: Option<SharedString>,
 }
 
@@ -81,7 +79,7 @@ impl MainAction {
     /// Copper, with the Return key on it. Otherwise the button is neutral,
     /// never grayed out, and the line under it says why.
     pub fn takes_return(&self) -> bool {
-        self.lacks.is_none() && self.hold.is_none()
+        self.lacks.is_none()
     }
 }
 
@@ -288,7 +286,6 @@ pub(super) struct Around {
     pub now: DateTime<Local>,
     pub sap_gui: SapGui,
     pub typing: bool,
-    pub hold: Option<Hold>,
     pub sync: SyncState,
     /// The name of the vault, see `sidebar::named`.
     pub vault: SharedString,
@@ -369,8 +366,7 @@ fn actions(
                 does: Does::Restore,
                 label: tr!("main.action.restore"),
                 lacks: None,
-                hold: around.hold,
-                reason: around.hold.map(Hold::reason),
+                reason: None,
             }),
             Some(second(Does::DeleteForever)),
         );
@@ -401,18 +397,12 @@ fn actions(
         (None, Does::TypeIntoProgram) => whole.has_password.then(|| second(Does::CopyPassword)),
         (None, _) => types_in.then(|| second(Does::TypeIn)),
     };
-    let hold = around.hold.filter(|_| lacks.is_none());
-    let reason = match (&lacks, hold) {
-        (Some(lacks), _) => Some(lacks.reason()),
-        (None, Some(hold)) => Some(hold.reason()),
-        (None, None) => None,
-    };
+    let reason = lacks.as_ref().map(Lacks::reason);
     (
         Some(MainAction {
             does,
             label,
             lacks,
-            hold,
             reason,
         }),
         next,
@@ -849,7 +839,6 @@ impl std::fmt::Debug for MainAction {
             .debug_struct("MainAction")
             .field("does", &self.does)
             .field("lacks", &self.lacks)
-            .field("hold", &self.hold)
             .finish()
     }
 }

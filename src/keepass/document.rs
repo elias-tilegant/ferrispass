@@ -365,6 +365,13 @@ impl VaultDocument {
         self.totp_for_entry_at(entry_id, now)
     }
 
+    /// Whether somebody has switched the recycle bin of this vault off. A
+    /// vault that says nothing about it has not been asked yet, and gets one
+    /// with the first entry that is deleted.
+    pub fn trash_is_off(&self) -> bool {
+        self.database.meta.recyclebin_enabled == Some(false)
+    }
+
     /// How long a one-time code of this entry holds, usually 30 seconds.
     /// `None` when it has none, or a seed nobody can read.
     pub fn code_period(&self, entry_id: &str) -> Option<Duration> {

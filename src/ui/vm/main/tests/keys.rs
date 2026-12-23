@@ -13,46 +13,32 @@ fn nothing_is_selected_when_a_vault_opens() {
     assert!(matches!(window.page(), Page::NothingSelected(_)));
 }
 
-/// Trap 4: the hand that is about to copy meant the entry that was there. A
-/// row that moves up into its place must not hand out its own password.
+/// Who deletes an entry goes on with the one next to it. One that a sync puts
+/// there is another matter, and the view has to know which it was.
 #[test]
-fn a_deleted_entry_gives_way_to_its_neighbor_and_the_keys_wait() {
+fn a_deleted_entry_gives_way_to_its_neighbor() {
     let mut window = open(consultant());
+    let now = Instant::now();
     window.go_to_folder("Nordhafen AG");
-    window.pick("Nordhafen AG/NHQ 100");
-    assert_eq!(window.vm.hold(), None);
+    window.pick("Nordhafen AG/NHD 100");
+    let key = window.key("Nordhafen AG/NHD 100");
+    window.vm.was_deleted(&key, now);
+    window.delete("Nordhafen AG/NHD 100");
+    assert_eq!(window.selected_title().as_deref(), Some("NHQ 100"));
+    assert!(window.vm.is_picked() && !window.vm.came_by_itself());
+    let action = window.entry().action.clone().expect("an action");
+    assert!(action.takes_return());
+    assert!(window.vm.reveal(FieldId::Password, RevealBy::Key, now));
 
     window.delete("Nordhafen AG/NHQ 100");
     assert_eq!(window.selected_title().as_deref(), Some("NHP 100"));
-    assert!(!window.vm.is_picked());
-    assert_eq!(window.vm.hold(), Some(Hold::Neighbor));
-    let action = window.entry().action.clone().expect("an action");
-    assert!(!action.takes_return());
-    assert_eq!(
-        action.reason.as_deref(),
-        Some("Select this entry with ↓ first, then ⏎.")
-    );
-    let now = Instant::now();
-    assert_eq!(window.vm.press(PressedBy::Return, now), Press::Nothing);
-    assert!(!window.vm.reveal(FieldId::Password, RevealBy::Key, now));
-
-    // The neighbor waits whatever it is, not only in production.
-    window.pick("Nordhafen AG/Ticketportal");
-    window.delete("Nordhafen AG/Ticketportal");
-    assert_eq!(window.selected_title().as_deref(), Some("mw-db02"));
-    assert_eq!(window.vm.hold(), Some(Hold::Neighbor));
-
-    // ↓ takes it as it is, the next one moves on.
+    assert!(!window.vm.is_picked() && window.vm.came_by_itself());
     window.vm.step(1);
     window.refresh();
-    assert_eq!(window.selected_title().as_deref(), Some("mw-db02"));
-    assert_eq!(window.vm.hold(), None);
-    window.vm.step(1);
-    window.refresh();
-    assert_eq!(window.selected_title().as_deref(), Some("Wartungsfenster"));
+    assert!(window.vm.is_picked() && !window.vm.came_by_itself());
 }
 
-/// The button says that it waits wherever Return does, in the trash too.
+/// The button has the Return key on it wherever Return acts, in the trash too.
 #[test]
 fn a_button_takes_return_exactly_when_return_acts() {
     let mut window = open(consultant());
@@ -78,9 +64,6 @@ fn a_button_takes_return_exactly_when_return_acts() {
         .expect("deleted");
     window.refresh();
     assert_eq!(window.selected_title().as_deref(), Some("Postfach"));
-    assert!(!agree(&mut window), "the neighbor waits");
-    window.vm.step(1);
-    window.refresh();
     assert!(agree(&mut window));
 }
 
@@ -139,7 +122,6 @@ fn an_entry_that_moves_stays_selected_and_picked() {
     window.refresh();
     assert_eq!(window.vm.selected(), Some(&key));
     assert!(window.vm.is_picked());
-    assert_eq!(window.vm.hold(), None);
     assert_eq!(window.list().row(&key), None);
     assert_eq!(window.entry().folder.as_deref(), Some("Brenner GmbH"));
 }
@@ -385,7 +367,6 @@ fn return_after_a_search_asks_in_production() {
         window.search("nhp");
         assert_eq!(window.selected_title().as_deref(), Some("NHP 100"));
         assert!(!window.vm.is_picked());
-        assert_eq!(window.vm.hold(), None);
         let action = window.entry().action.clone().expect("an action");
         assert!(action.takes_return());
         assert_eq!(action.reason, None);
@@ -454,7 +435,6 @@ fn return_after_a_search_acts_at_once_outside_production() {
     window.search("nhd");
     let key = window.key("Nordhafen AG/NHD 100");
     assert!(!window.vm.is_picked());
-    assert_eq!(window.vm.hold(), None);
     assert_eq!(
         window.vm.press(PressedBy::Return, Instant::now()),
         Press::Run(key, Does::SignIn)
@@ -794,6 +774,61 @@ fn an_entry_can_be_taken_back_for_8_seconds() {
     assert_eq!(window.vm.next_end(), Some(end));
     assert_eq!(window.vm.undoable(last), Some(&key));
     assert_eq!(window.vm.undoable(end), None);
+}
+
+/// Three in a row come back one after another, the last one first, and each
+/// that comes back leaves as much time for the one before it.
+#[test]
+fn entries_are_taken_back_one_after_another() {
+    let mut window = open(consultant());
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    let paths = [
+        "Postfach",
+        "Nordhafen AG/mw-db02",
+        "Nordhafen AG/Ticketportal",
+    ];
+    let keys = paths.map(|path| window.key(path));
+    for (path, second) in paths.into_iter().zip([0, 7, 14]) {
+        window.vm.was_deleted(&window.key(path), at(second));
+        window.delete(path);
+    }
+    let mut back = |key: &EntryKey, second| {
+        window
+            .change(|document| document.restore_entry(key.as_str()))
+            .expect("restored");
+        window.vm.was_taken_back(key, at(second));
+        window.refresh();
+        window.vm.undoable(at(second + 7)).cloned()
+    };
+    assert_eq!(back(&keys[2], 21).as_ref(), Some(&keys[1]));
+    assert_eq!(back(&keys[1], 28).as_ref(), Some(&keys[0]));
+    assert_eq!(back(&keys[0], 35), None);
+
+    // One that was deleted long after the others stands alone.
+    window.vm.was_deleted(&keys[0], at(40));
+    window.delete("Postfach");
+    window.vm.was_deleted(&keys[1], at(48));
+    window.delete("Nordhafen AG/mw-db02");
+    window
+        .change(|document| document.restore_entry(keys[1].as_str()))
+        .expect("restored");
+    window.refresh();
+    assert_eq!(window.vm.undoable(at(49)), None);
+}
+
+/// Only a vault that says so has its trash switched off. One that says nothing
+/// gets a trash with its first deletion.
+#[test]
+fn the_vault_says_whether_its_trash_is_off() {
+    for (enabled, off) in [(None, false), (Some(true), false), (Some(false), true)] {
+        let mut database = keepass::Database::new();
+        new("Postfach").login("nora").add(&mut database.root_mut());
+        database.meta.recyclebin_enabled = enabled;
+        let snapshot = snapshot_from_database(&database);
+        let window = open(VaultDocument::new(database, snapshot, "pw".into(), None));
+        assert_eq!(window.vm.trash_is_off(), off, "{enabled:?}");
+    }
 }
 
 #[test]

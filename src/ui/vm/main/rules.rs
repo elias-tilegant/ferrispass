@@ -1,26 +1,4 @@
-//! What the keys may do.
-
-use gpui::SharedString;
-
-use crate::tr;
-
-/// Why a key does not act on the selected entry yet. It holds for every key
-/// that signs in, copies, shows a secret or removes the entry. A click is
-/// not held: it is on the thing it means.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Hold {
-    /// The entry that was selected is gone, and this is the one next to it.
-    /// The hand that was about to press meant the other one.
-    Neighbor,
-}
-
-impl Hold {
-    pub fn reason(self) -> SharedString {
-        match self {
-            Self::Neighbor => tr!("main.action.pick_neighbor"),
-        }
-    }
-}
+//! What Esc does, and where a copy is said.
 
 /// What is open in the window when Esc is pressed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

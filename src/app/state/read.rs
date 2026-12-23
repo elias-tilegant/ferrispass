@@ -65,6 +65,11 @@ impl<'a> OpenVault<'a> {
         self.document.snapshot()
     }
 
+    /// Whether the settings of the vault say that nothing goes to the trash.
+    pub fn trash_is_off(&self) -> bool {
+        self.document.trash_is_off()
+    }
+
     /// How long a one-time code of this entry holds, and `None` for one
     /// without a code that can be made.
     pub fn code_period(&self, entry_id: &str) -> Option<Duration> {

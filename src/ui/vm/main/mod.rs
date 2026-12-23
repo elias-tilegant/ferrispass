@@ -29,8 +29,10 @@
 //! # Whose selection it is
 //!
 //! An entry is selected because somebody picked it, because a search put it
-//! first, or because the one that was selected is gone. [`Hold`] keeps the
-//! keys away from the last one until somebody picks it.
+//! first, or because the one that was selected is gone. Who takes an entry
+//! away here goes on with the one next to it, as in a list of mail. When it
+//! went by itself, by a sync, the view waits a moment before a press means the
+//! one that stands in its place ([`MainWindowVm::came_by_itself`]).
 
 mod clock;
 mod detail;
@@ -58,7 +60,7 @@ pub use rows::{
     Density, EXPIRES_SOON_DAYS, EntryRow, Expiry, KindCount, ListHead, ListItem, ListVm, RowState,
     expiry,
 };
-pub use rules::{CopyShown, EscState, EscStep, Hold, esc};
+pub use rules::{CopyShown, EscState, EscStep, esc};
 pub use sidebar::{EndSign, SidebarItem, SidebarRow, SidebarVm, SyncState, Zone};
 
 /// A place of the window: everything, the favorites, a folder. The same type
@@ -145,12 +147,13 @@ pub struct Builds {
 /// How the selected entry came to be selected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum How {
-    /// By a click, an arrow key or a link.
+    /// By a click, an arrow key or a link, or by taking away the one next to
+    /// it.
     Picked,
     /// It is the first match of a search.
     Suggested,
-    /// It is next to the entry that was selected and is gone, or the first
-    /// match when a search has none next to it.
+    /// The entry that was selected went away by itself, and this one is next
+    /// to it, or the first match when a search has none next to it.
     Neighbor,
 }
 
@@ -236,8 +239,7 @@ pub enum Press {
 /// What pressed the main button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PressedBy {
-    /// Return, in the list or on the button itself. It waits when the entry
-    /// has not been picked.
+    /// Return, in the list or on the button itself.
     Return,
     /// The mouse, or VoiceOver.
     Click,
@@ -258,6 +260,8 @@ pub struct MainWindowVm {
     filter: Option<ListKind>,
     choice: Option<Choice>,
     follow: Follow,
+    /// The entry somebody has just taken out of the list here.
+    leaving: Option<EntryKey>,
     /// What was selected when the search began.
     before_search: Option<Choice>,
 
@@ -290,6 +294,7 @@ impl Default for MainWindowVm {
             filter: None,
             choice: None,
             follow: Follow::default(),
+            leaving: None,
             before_search: None,
             vault: None,
             places: HashMap::new(),
@@ -443,17 +448,8 @@ impl MainWindowVm {
     }
 
     /// ↑ (`-1`) or ↓ (`1`) through the rows, past the heads. It stops at both
-    /// ends, and the row it lands on counts as picked. While the keys wait
-    /// for the selected entry to be picked, ↓ picks that one and stays, as
-    /// the line under the button says; the next ↓ moves on.
+    /// ends, and the row it lands on counts as picked.
     pub fn step(&mut self, delta: isize) {
-        if delta > 0
-            && self.hold().is_some()
-            && let Some(key) = self.selected().cloned()
-        {
-            self.pick(&key);
-            return;
-        }
         let Some(list) = self.list() else {
             return;
         };
@@ -508,18 +504,13 @@ impl MainWindowVm {
 
     // ------------------------------------------------------- the keys --
 
-    /// Why the keys do not act on the selected entry yet, or `None` when
-    /// they do. It holds for Return, for the keys that copy or show a secret
-    /// and for the one that removes the entry: when the selected entry goes
-    /// away, the one next to it is shown, and a copy that was on its way must
-    /// not take the neighbor's password.
-    ///
-    /// The first match of a search does not wait. When it is a production
-    /// system, the question before the sign-in is what stands between "nhp"
-    /// and the wrong customer's production ([`Self::press`]).
-    pub fn hold(&self) -> Option<Hold> {
-        let choice = self.choice.as_ref()?;
-        (choice.how == How::Neighbor).then_some(Hold::Neighbor)
+    /// Whether the selected entry stands where another one was that went away
+    /// by itself. Nobody has seen that coming, so a press right after it can
+    /// still mean the other one, and the view lets a moment pass.
+    pub fn came_by_itself(&self) -> bool {
+        self.choice
+            .as_ref()
+            .is_some_and(|choice| choice.how == How::Neighbor)
     }
 
     /// The main button was pressed, at `now`: when the key or the button of
@@ -547,9 +538,6 @@ impl MainWindowVm {
             return Press::Nothing;
         }
         let (key, does, production) = (page.key.clone(), action.does, page.production);
-        if by == PressedBy::Return && self.hold().is_some() {
-            return Press::Nothing;
-        }
         if by == PressedBy::Click {
             self.pick(&key);
         }
@@ -641,12 +629,9 @@ impl MainWindowVm {
     // -------------------------------------------------- what ends itself --
 
     /// Shows a secret of the selected entry, for 60 seconds by the button
-    /// and for 6 by the key. The key is held like a copy is; it never cuts
-    /// short what the button started. Returns whether the secret is shown.
+    /// and for 6 by the key. The key never cuts short what the button
+    /// started. Returns whether the secret is shown.
     pub fn reveal(&mut self, field: FieldId, by: RevealBy, now: Instant) -> bool {
-        if by == RevealBy::Key && self.hold().is_some() {
-            return false;
-        }
         let Some(page) = self.page().and_then(Page::entry) else {
             return false;
         };
@@ -683,23 +668,62 @@ impl MainWindowVm {
         self.reveal = None;
     }
 
-    /// An entry was put into the trash at `now`.
+    /// Somebody has just taken the entry `key` out of the list here: to the
+    /// trash, out of it, or for good. The view says so before it refreshes.
+    /// The entry next to it is the one they go on with.
+    pub fn takes_away(&mut self, key: &EntryKey) {
+        self.leaving = Some(key.clone());
+    }
+
+    /// An entry was put into the trash at `now`. Those that went there right
+    /// before it can still be taken back after it.
     pub fn was_deleted(&mut self, key: &EntryKey, now: Instant) {
+        self.takes_away(key);
+        let mut keys = match self.undo.take() {
+            Some(undo) if now < undo.until => undo.keys,
+            _ => Vec::new(),
+        };
+        keys.retain(|other| other != key);
+        keys.push(key.clone());
         self.undo = Some(Undo {
-            key: key.clone(),
+            keys,
             until: now + UNDO,
         });
     }
 
-    /// The entry ⌘Z takes back at `now`. The offer is over when the time is,
-    /// or when the entry is out of the trash, and not before that works.
+    /// An entry came back out of the trash at `now`. There is as much time
+    /// again for the one that went there before it.
+    pub fn was_taken_back(&mut self, key: &EntryKey, now: Instant) {
+        self.takes_away(key);
+        if let Some(undo) = &mut self.undo {
+            undo.keys.retain(|other| other != key);
+            undo.until = undo.until.max(now + UNDO);
+        }
+        self.undo.take_if(|undo| undo.keys.is_empty());
+    }
+
+    /// The entry ⌘Z takes back at `now`: of those that went to the trash in a
+    /// row, the last one that is still there. The offer is over when the time
+    /// is.
     pub fn undoable(&self, now: Instant) -> Option<&EntryKey> {
         let undo = self.undo.as_ref().filter(|undo| now < undo.until)?;
-        // Somebody can have put it back already, here or by a sync, and a
-        // vault without a trash has nothing to take it from.
-        self.indexed(&undo.key)
-            .is_some_and(|entry| entry.in_trash)
-            .then_some(&undo.key)
+        // Somebody can have put one back already, here or by a sync.
+        undo.keys
+            .iter()
+            .rev()
+            .find(|key| self.indexed(key).is_some_and(|entry| entry.in_trash))
+    }
+
+    /// The name of the entry ⌘Z takes back.
+    pub fn undoable_title(&self, now: Instant) -> Option<SharedString> {
+        let entry = self.indexed(self.undoable(now)?)?;
+        Some(entry.title())
+    }
+
+    /// Whether the vault says that nothing goes to the trash: an entry is
+    /// deleted for good then, and somebody has to be asked before.
+    pub fn trash_is_off(&self) -> bool {
+        self.index.as_ref().is_some_and(|index| index.trash_is_off)
     }
 
     /// When the next of the two ends, for the view's timer.
@@ -892,6 +916,7 @@ impl MainWindowVm {
     /// is the list it was in, when that was another one.
     fn settle(&mut self, index: &Index, before: Option<&ListVm>) {
         let follow = std::mem::take(&mut self.follow);
+        let leaving = self.leaving.take();
         let Some(list) = self.list.as_ref().map(|(_, list)| list) else {
             return;
         };
@@ -913,9 +938,10 @@ impl MainWindowVm {
                     })
                     .and_then(|key| {
                         let in_trash = index.get(&key)?.in_trash;
+                        let by_hand = leaving.as_ref() == Some(&choice.key);
                         Some(Choice {
                             key,
-                            how: How::Neighbor,
+                            how: if by_hand { How::Picked } else { How::Neighbor },
                             in_trash,
                         })
                     }),
@@ -1058,7 +1084,6 @@ impl MainWindowVm {
                 now: around.now,
                 sap_gui: around.sap_gui,
                 typing: around.typing,
-                hold: self.hold(),
                 sync,
                 vault: key.list.vault.clone(),
                 code_period: vault
@@ -1102,7 +1127,6 @@ impl std::fmt::Debug for MainWindowVm {
             .field("query_chars", &self.query.chars().count())
             .field("filter", &self.filter)
             .field("choice", &self.choice)
-            .field("hold", &self.hold())
             .field("sidebar", &self.sidebar())
             .field("list", &self.list())
             .field("page", &self.page())

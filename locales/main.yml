@@ -406,10 +406,11 @@ main:
     no_sap_gui:
       en: SAP GUI is not installed on this Mac.
       de: SAP GUI ist auf diesem Mac nicht installiert.
-    # The entry that was selected is gone and this is the one next to it.
-    pick_neighbor:
-      en: Select this entry with ↓ first, then ⏎.
-      de: Diesen Eintrag erst mit ↓ auswählen, dann ⏎.
+    # Before the question whether to delete an entry for good, in a vault
+    # whose recycle bin is switched off.
+    trash_is_off:
+      en: The trash of this vault is switched off.
+      de: In diesem Tresor ist der Papierkorb ausgeschaltet.
     # Said for a key that copies, shows, changes or types an entry in the
     # trash. The buttons on its page work.
     restore_first:

@@ -93,14 +93,15 @@ impl MainView {
                     count: None,
                     chosen: None,
                 };
+                let goes = if self.vm.trash_is_off() {
+                    tr!("main.action.delete_forever")
+                } else {
+                    tr!("main.menu.to_trash")
+                };
                 vec![
                     row(tr!("main.menu.duplicate"), Runs::Duplicate, None),
                     row(tr!("main.menu.move"), Runs::Move, None),
-                    row(
-                        tr!("main.menu.to_trash"),
-                        Runs::ToTrash,
-                        Some("cmd-backspace"),
-                    ),
+                    row(goes, Runs::ToTrash, Some("cmd-backspace")),
                 ]
             }
         }

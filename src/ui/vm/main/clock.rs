@@ -15,7 +15,8 @@ pub const SHOWN_BY_BUTTON: Duration = Duration::from_secs(60);
 /// How long ⌘Y shows the password: a look, not a state.
 pub const SHOWN_BY_KEY: Duration = Duration::from_secs(6);
 
-/// How long an entry can be taken back out of the trash with ⌘Z.
+/// How long ⌘Z takes entries back out of the trash, from the last one that
+/// went there or came back.
 pub const UNDO: Duration = Duration::from_secs(8);
 
 /// What asked for a secret.
@@ -43,9 +44,10 @@ pub struct Reveal {
     pub until: Instant,
 }
 
-/// An entry that was just put into the trash.
+/// The entries that went to the trash in a row. ⌘Z brings them back one after
+/// another, the last one first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Undo {
-    pub key: EntryKey,
+    pub keys: Vec<EntryKey>,
     pub until: Instant,
 }

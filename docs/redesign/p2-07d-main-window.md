@@ -56,7 +56,7 @@ Both questions take an answer only once they have been in view for 300 ms. The l
 
 ### One press does one thing
 
-A click arrives when the key or the mouse button comes up, and what counts is what was there when it went down. `ui::windows::press` notes that for quick access and for this window: when the press began, whether it was a key, and which menu was open. A key on a button of the page is a Return like the one in the list, so it waits as long after a question, and it waits when the entry that is shown has not been picked. VoiceOver's press is a click. The arrows go on while they are held. No other key does anything more until it comes up, and a Return that opened a form does not save it as well.
+A click arrives when the key or the mouse button comes up, and what counts is what was there when it went down. `ui::windows::press` notes that for quick access and for this window: when the press began, whether it was a key, and which menu was open. A key on a button of the page is a Return like the one in the list, so it waits as long after a question and counts from when it went down. VoiceOver's press is a click. The arrows go on while they are held. No other key does anything more until it comes up, and a Return that opened a form does not save it as well.
 
 ### What is drawn when
 
@@ -83,6 +83,10 @@ Tab stays in a dialog that lies over the window, whatever has the focus when it 
 | ⌘N, ⌘E, ⌘D | New entry, edit, star |
 | ⌘⌫, ⌘Z | To the trash, and back |
 | ⌘R, ⌘L, ⌃⌘S | Sync, lock, sidebar |
+
+⌘⌫ again takes the entry that is shown next, and ⌘Z brings them back one after another, the last one first. A press on an entry counts only when that entry was there as it began. When a sync took another one away and put it there, a press counts after 300 ms.
+
+A vault can have its trash switched off. FerrisPass leaves that setting alone: ⌘⌫ asks on the page whether to delete the entry for good and says why, and the answer is a button, as in the trash. In the old window deleting still switches the trash on again.
 
 ⌘⌫ in the search field deletes what was typed and never an entry, as in every text field of macOS. "To the trash" in the menu works from there as well. ⌘Z after that takes the entry back, unless something was typed since: then it is the undo of the field.
 

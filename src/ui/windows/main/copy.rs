@@ -137,9 +137,8 @@ impl MainView {
 
     // ------------------------------------------------------------ copying --
 
-    /// A key copies `field` of the entry that is shown. It is held back like
-    /// Return is, when nobody has picked the entry yet, and does nothing in
-    /// the trash.
+    /// A key copies `field` of the entry that is shown. It does nothing in the
+    /// trash.
     pub(super) fn copy_by_key(
         &mut self,
         field: FieldId,
@@ -149,10 +148,6 @@ impl MainView {
         let Some(key) = self.live_or_say(cx) else {
             return;
         };
-        if let Some(hold) = self.vm.hold() {
-            self.say(hold.reason(), cx);
-            return;
-        }
         // An SAP system can have its user in a field of its own only.
         let sap_user = FieldId::Custom(KEY_USER.into());
         let shows = |id: &FieldId| {
@@ -443,10 +438,6 @@ impl MainView {
     /// ⌘Y: a look at the password.
     pub(super) fn show_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.live_or_say(cx).is_none() {
-            return;
-        }
-        if let Some(hold) = self.vm.hold() {
-            self.say(hold.reason(), cx);
             return;
         }
         let now = cx.background_executor().now();

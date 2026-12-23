@@ -900,9 +900,8 @@ fn a_chosen_kind_never_makes_a_place_or_a_search_look_empty() {
     window.delete("NH Portal");
     assert_eq!(window.titles(), ["NHP 100"]);
     assert_eq!(window.entry().title, "NHP 100", "the first match");
-    assert_eq!(
-        window.vm.hold(),
-        Some(Hold::Neighbor),
+    assert!(
+        window.vm.came_by_itself(),
         "the hand meant the one that is gone"
     );
 

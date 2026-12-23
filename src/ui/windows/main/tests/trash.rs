@@ -113,21 +113,10 @@ fn a_click_copies_in_the_trash_and_uses_nothing(cx: &mut TestAppContext) {
     assert_eq!(app.used(cx), ["Mailbox"]);
 }
 
-/// The menu hangs on the entry it is about, so choosing there is no press of
-/// a hand that meant another one.
+/// The first match of a search, which nobody has picked.
 #[gpui::test]
-fn to_the_trash_in_the_menu_of_an_entry_does_not_wait(cx: &mut TestAppContext) {
+fn the_menu_of_a_suggested_entry_takes_it_to_the_trash(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
-    app.pick(cx, "NHQ 100");
-    app.keys(cx, "cmd-backspace");
-    let neighbor = app.shown(cx).expect("the next one");
-    app.keys(cx, "cmd-backspace");
-    assert_eq!(app.in_trash(cx, &neighbor), Some(false), "the key waits");
-    app.open_menu(cx, MenuKind::Entry);
-    app.click_on(cx, "fp-main-menu-row-2");
-    assert_eq!(app.in_trash(cx, &neighbor), Some(true));
-
-    // The first match of a search, by the menu as well.
     app.keys(cx, "cmd-f n h d");
     let found = app.shown(cx).expect("the test system");
     app.open_menu(cx, MenuKind::Entry);
@@ -135,14 +124,112 @@ fn to_the_trash_in_the_menu_of_an_entry_does_not_wait(cx: &mut TestAppContext) {
     assert_eq!(app.in_trash(cx, &found), Some(true));
 }
 
+/// As in a list of mail: each ⌘⌫ takes the entry that is shown then, and ⌘Z
+/// brings them back, the last one first. One that is held down takes one.
 #[gpui::test]
-fn the_undo_stays_when_a_second_key_is_refused(cx: &mut TestAppContext) {
+fn undo_brings_back_what_went_in_a_row(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
-    app.pick(cx, "NHQ 100");
-    app.keys(cx, "cmd-backspace");
-    assert!(app.offers_undo(cx), "it offers to take it back");
-    app.keys(cx, "cmd-backspace");
-    assert!(app.offers_undo(cx), "and still does");
+    app.pick(cx, "NHD 200");
+    let mut gone = Vec::new();
+    for _ in 0..3 {
+        gone.extend(app.shown(cx));
+        app.hold(cx, "cmd-backspace", 3);
+        assert!(app.offers_undo(cx));
+        assert_eq!(app.in_trash(cx, &gone[gone.len() - 1]), Some(true));
+        let next = app.shown(cx).expect("the next one");
+        assert_eq!(app.in_trash(cx, &next), Some(false), "a held key takes one");
+    }
+    while let Some(last) = gone.pop() {
+        assert!(app.offers_undo(cx));
+        app.keys(cx, "cmd-z");
+        assert_eq!(app.in_trash(cx, &last), Some(false));
+        assert_eq!(app.shown(cx).as_ref(), Some(&last), "and it is shown");
+        for other in &gone {
+            assert_eq!(app.in_trash(cx, other), Some(true), "one at a time");
+        }
+    }
+    assert!(!app.offers_undo(cx), "all of them are back");
+}
+
+// ------------------------------------------------- the trash is off --
+
+fn without_a_trash() -> VaultDocument {
+    let mut database = consultant().database().clone();
+    new("Door")
+        .notes("It sticks.")
+        .add(&mut database.root_mut());
+    database.meta.recyclebin_enabled = Some(false);
+    let snapshot = snapshot_from_database(&database);
+    VaultDocument::new(database, snapshot, "pw".to_string(), None)
+}
+
+impl App {
+    fn trash_is_off(&self, cx: &mut TestAppContext) -> bool {
+        self.state.read_with(cx, |state, _| {
+            state.open_vault().expect("a vault").trash_is_off()
+        })
+    }
+
+    fn asks_for_good(&self, cx: &mut TestAppContext, key: &EntryKey) -> bool {
+        self.view.read_with(cx, |view, _| view.asks_to_delete(key))
+    }
+}
+
+/// Whoever keeps the vault has switched its trash off. Deleting asks first and
+/// leaves that setting alone, also for a note, which has no button else.
+#[gpui::test]
+fn without_a_trash_the_page_asks_first(cx: &mut TestAppContext) {
+    let app = open(cx, without_a_trash());
+    for title in ["NHP 100", "Door"] {
+        let key = app.pick(cx, title);
+        app.keys(cx, "cmd-backspace");
+        assert!(app.asks_for_good(cx, &key), "{title}");
+        assert_eq!(app.in_trash(cx, &key), Some(false));
+
+        // Neither the same key nor Return in the list is an answer.
+        app.wait(cx, Duration::from_secs(1));
+        app.keys(cx, "cmd-backspace enter");
+        assert_eq!(app.in_trash(cx, &key), Some(false), "{title} is there");
+        app.keys(cx, "escape");
+        assert!(!app.asks_for_good(cx, &key), "Escape takes it back");
+
+        app.keys(cx, "cmd-backspace");
+        app.click_on(cx, "fp-main-action");
+        assert_eq!(app.in_trash(cx, &key), Some(false), "nobody has read it");
+        app.wait(cx, Duration::from_millis(300));
+        app.click_on(cx, "fp-main-action");
+        assert_eq!(app.in_trash(cx, &key), None, "{title} is gone for good");
+        assert!(!app.offers_undo(cx));
+    }
+    assert!(app.trash_is_off(cx), "the setting is as it was");
+}
+
+/// The menu says what the row does in such a vault, and a trash that a sync
+/// switches on takes the question with it.
+#[gpui::test]
+fn the_menu_says_that_there_is_no_trash(cx: &mut TestAppContext) {
+    let app = open(cx, without_a_trash());
+    let key = app.pick(cx, "NHQ 100");
+    let row = app.view.read_with(cx, |view, _| {
+        let rows = view.menu_rows(MenuKind::Entry);
+        rows.last().expect("a row").label.clone()
+    });
+    assert_eq!(row, tr!("main.action.delete_forever"));
+    app.open_menu(cx, MenuKind::Entry);
+    app.click_on(cx, "fp-main-menu-row-2");
+    assert!(app.asks_for_good(cx, &key));
+
+    app.state.update(cx, |state, cx| {
+        let document = state.document_for_test();
+        let mut database = document.database().clone();
+        database.meta.recyclebin_enabled = Some(true);
+        let snapshot = snapshot_from_database(&database);
+        *document = VaultDocument::new(database, snapshot, "pw".to_string(), None);
+        state.toggle_starred(key.as_str(), cx).expect("a change");
+    });
+    cx.run_until_parked();
+    assert_eq!(app.shown(cx).as_ref(), Some(&key));
+    assert!(!app.asks_for_good(cx, &key));
 }
 
 /// Taking back does not work: the head says so, and offers it again.

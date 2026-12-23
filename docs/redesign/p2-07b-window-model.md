@@ -90,15 +90,15 @@ An SAP system whose `SAP_USER` differs from the user of the entry has both, "SAP
 
 There is room for one notice, the worst first: a failed save, a password that has expired, one that expires within 14 days.
 
-## Which keys have to wait
+## What the keys mean
 
-An entry is selected because somebody picked it, because a search put it first, or because the one that was selected is gone. `hold` keeps the keys that sign in, copy, show a secret or remove an entry away from the last one. The neighbor of an entry that was deleted, here or by a sync, waits until somebody picks it: a copy that was on its way must not take the neighbor's password. An entry that only moved is still the same entry and stays picked.
+An entry is selected because somebody picked it, because a search put it first, or because the one that was selected is gone. Who deletes or restores an entry goes on with the one next to it, and the next press means that one, as in a list of mail. When the entry went away by itself, by a sync, nobody has seen that coming: `came_by_itself` tells the view, and a press that began before, or in the first 300 ms after, does nothing. An entry that only moved is still the same entry and stays picked.
 
 The first match of a search behaves like any other entry, also when it is a production system. Return always does something there: it asks, as everywhere, and the next one signs in.
 
-When a search has nothing left next to the entry that is gone, because it was the last one of the chosen kind, its first match is selected. It waits like a neighbor.
+When a search has nothing left next to the entry that is gone, because it was the last one of the chosen kind, its first match is selected, like a neighbor.
 
-A click is not held, since it is on the thing it means, and a click on the main button picks the entry: Return can then answer the question.
+A click on the main button picks the entry.
 
 Before the first sign-in to a production system since the vault was unlocked the page asks, once for each system. The question and the list of what was confirmed are the ones of quick access (`src/ui/vm/question.rs`, `src/app/confirmed.rs`): a yes there counts here and the other way round, and closes the question that still stands in the other window. It belongs to what the sign-in goes to and not to the entry. A second press is the answer only when the question has been on the screen for 300 ms, so that neither a Return that was on its way nor a slow frame answers it. A key that is held down repeats for longer than that, and the model cannot tell a repeat from a press. The view can, and lets no repeat through. The model cannot see the screen, so the view says when it has drawn the question (`question_drawn`). Without that call no press signs in to a production system.
 
@@ -106,7 +106,7 @@ The question is about the entry as it was when the button was pressed. Any chang
 
 An `EntryKey` names the vault it is from for as long as that is unlocked, besides the id. A copy of a vault has the same ids, and a key left over from the one matches nothing in the other.
 
-A secret is shown for 60 seconds by the button and 6 by the key; the key never cuts short what the button started. It ends with another selection, a new search, a lock and when the view says so (`hide_secret`: another app in front, a dialog). An entry can be taken back for 8 seconds, once, and only while it is in the trash. Times are passed in, so the view owns the one timer, and `revealed` and `undoable` compare the time themselves: a late timer shows nothing for longer.
+A secret is shown for 60 seconds by the button and 6 by the key; the key never cuts short what the button started. It ends with another selection, a new search, a lock and when the view says so (`hide_secret`: another app in front, a dialog). An entry can be taken back for 8 seconds, and only while it is in the trash. Several that went there in a row come back one after another, the last one first, and each deletion and each one that comes back starts the 8 seconds anew. Times are passed in, so the view owns the one timer, and `revealed` and `undoable` compare the time themselves: a late timer shows nothing for longer.
 
 ## No secret
 
@@ -192,7 +192,7 @@ Each rule was taken out once on 2026-12-23, and at least one test failed each ti
 | The fields of an SAP system are read whatever they hold | `no_form_of_a_password_or_a_seed_is_shown_in_any_field` |
 | What is hidden out of caution cannot be reached any more | `what_is_hidden_out_of_caution_is_as_easy_to_use_as_a_password` |
 | `Debug` prints a title | `debug_names_no_secret_and_nobodys_data`, `debug_of_a_button_names_no_system_and_no_program` |
-| The neighbor of an entry that is gone counts as picked | `a_deleted_entry_gives_way_to_its_neighbor_and_the_keys_wait` |
+| An entry that a sync put there counts as picked | `a_deleted_entry_gives_way_to_its_neighbor` |
 | A production system a search put first signs in without a question | `return_after_a_search_asks_in_production` |
 | The question stays while somebody types on | `typing_on_closes_the_question` |
 | Production is not asked about | `the_first_sign_in_to_a_production_system_is_asked_about` |

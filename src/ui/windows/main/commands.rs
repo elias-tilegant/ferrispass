@@ -156,11 +156,6 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
         main.hand_over(cx)
     });
     let root = on(root, view, |main, _: &PerformAutoTypeForSelected, _, cx| {
-        // It types the password, so it waits like every key that uses one.
-        if let Some(hold) = main.vm.hold() {
-            main.say(hold.reason(), cx);
-            return Then::Done;
-        }
         main.hand_over(cx)
     });
     let starts = view.clone();
@@ -330,6 +325,9 @@ impl MainView {
     /// that is in the trash no such key does anything, and the head of the
     /// list says why. The buttons on its page do what they say.
     pub(super) fn live_or_say(&mut self, cx: &mut Context<Self>) -> Option<EntryKey> {
+        if !self.means_this_page(cx.background_executor().now()) {
+            return None;
+        }
         let page = self.vm.page().and_then(Page::entry)?;
         if page.in_trash {
             self.say(tr!("main.action.restore_first"), cx);

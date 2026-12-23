@@ -396,19 +396,19 @@ fn the_keys_leave_an_entry_in_the_trash_alone(cx: &mut TestAppContext) {
     assert!(!starred(&app, cx, &key), "or starred");
 }
 
-/// The entry next to one that was deleted is shown, and the keys wait until
-/// somebody has picked it: a second ⌘⌫ must not take it as well.
+/// The entry next to one that was deleted is shown, and the keys mean it at
+/// once.
 #[gpui::test]
-fn the_neighbor_of_a_deleted_entry_waits_to_be_picked(cx: &mut TestAppContext) {
+fn the_keys_mean_the_neighbor_of_a_deleted_entry(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     let key = app.pick(cx, "NHQ 100");
     app.keys(cx, "cmd-backspace");
-    let neighbor = app.shown(cx).expect("the entry next to it");
-    assert_ne!(neighbor, key);
-    app.keys(cx, "cmd-backspace");
-    assert_eq!(app.in_trash(cx, &neighbor), Some(false), "it stays");
+    let neighbor = app.id(cx, "NHP 100");
+    assert_eq!(app.shown(cx).as_ref(), Some(&neighbor));
     app.keys(cx, "cmd-shift-c");
-    assert_eq!(app.copied(), None, "nothing of it is copied");
+    assert_eq!(app.copied().as_deref(), Some("pw-nhp"));
+    app.keys(cx, "enter");
+    assert!(app.asks(cx), "it asks before production, as always");
     app.keys(cx, "cmd-z");
     assert_eq!(app.in_trash(cx, &key), Some(false), "taken back");
     assert_eq!(app.shown(cx).as_ref(), Some(&key), "and shown again");

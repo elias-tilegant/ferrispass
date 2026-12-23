@@ -211,6 +211,8 @@ impl Folder {
 
 pub(super) struct Index {
     pub id: SnapshotId,
+    /// See `MainWindowVm::trash_is_off`.
+    pub trash_is_off: bool,
     /// The entries in the order of the list, then the ones in the trash in
     /// the order of the vault.
     pub entries: Vec<Indexed>,
@@ -227,6 +229,7 @@ impl Index {
         let times = vault.entry_times();
         let mut index = Self {
             id: vault.id(),
+            trash_is_off: vault.trash_is_off(),
             entries: Vec::new(),
             live: 0,
             folders: Vec::new(),

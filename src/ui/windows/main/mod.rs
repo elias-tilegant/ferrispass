@@ -59,7 +59,7 @@ pub use title::{LEAST_SIZE, STRIP, moves_the_window, titlebar};
 
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable as _,
@@ -76,8 +76,10 @@ use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{ListHead, ListZone, WindowGround, list_width};
 use crate::ui::ds::typography::u;
-use crate::ui::vm::main::{EntryKey, MainWindowVm, Page, Place, Refreshed, SapGui, Surroundings};
-use crate::ui::vm::question::Question;
+use crate::ui::vm::main::{
+    DetailVm, EntryKey, MainWindowVm, Page, Place, Refreshed, SapGui, Surroundings,
+};
+use crate::ui::vm::question::{QUESTION_RESTS, Question};
 
 use super::press::{Began, Presses};
 use copy::{Copied, Face, WaitingCode};
@@ -162,6 +164,8 @@ pub struct MainView {
     /// The entry that was shown and the one that was selected when the view
     /// was last brought up to date. The model moves on its own in between.
     settled: Settled,
+    /// From when on a press means the entry that is shown.
+    presses_from: Option<Instant>,
     /// The vault that is shown, from its unlocking on. `None` while none is
     /// open.
     session: Option<SnapshotId>,
@@ -280,6 +284,7 @@ impl MainView {
             news: None,
             typed_since_deleting: false,
             settled: Settled::default(),
+            presses_from: None,
             session: None,
             covered: false,
             rested: true,
@@ -417,6 +422,12 @@ impl MainView {
         let before = std::mem::replace(&mut self.settled, now);
         let moved = before.selected != self.settled.selected;
         if before.page != self.settled.page {
+            let rests = if self.vm.came_by_itself() {
+                QUESTION_RESTS
+            } else {
+                Duration::ZERO
+            };
+            self.presses_from = Some(cx.background_executor().now() + rests);
             self.deleting = None;
             // The menu was about it as well.
             if self.menu_is_open(menu::MenuKind::Entry) {
@@ -424,6 +435,12 @@ impl MainView {
             }
             self.stop_waiting(cx);
             self.page_pane.update(cx, |pane, _| pane.begin_again());
+        }
+        // The question whether to delete a live entry for good is there only
+        // because the trash is switched off. A sync can switch it on.
+        let live = |page: &DetailVm| !page.in_trash;
+        if !self.vm.trash_is_off() && self.vm.page().and_then(Page::entry).is_some_and(live) {
+            self.deleting = None;
         }
         let Refreshed {
             sidebar,

@@ -1,6 +1,6 @@
 //! One press does one thing: to what was on the screen when it began.
 
-use gpui::{MouseButton, MouseDownEvent, MouseUpEvent};
+use gpui::{MouseButton, MouseClickEvent, MouseDownEvent, MouseUpEvent};
 
 use super::menu::MenuKind;
 use super::sign_in::Button;
@@ -45,6 +45,16 @@ impl App {
             }
         }
         panic!("Tab does not come to the entry");
+    }
+
+    fn sync_removes_the_entry(&self, cx: &mut TestAppContext) {
+        let key = self.shown(cx).expect("an entry");
+        self.state.update(cx, |state, cx| {
+            state
+                .delete_entry_permanent(key.as_str(), cx)
+                .expect("the sync removes it");
+        });
+        cx.run_until_parked();
     }
 
     /// One click of the mouse, the `count`th in a row on the same place.
@@ -146,28 +156,34 @@ fn return_on_the_button_waits_until_the_question_was_read(cx: &mut TestAppContex
     assert_eq!(launches().len(), 1, "that was the answer");
 }
 
-/// The keyboard is on the large button, the entry goes, and the next one is
-/// there. Return waits as it does in the list, and VoiceOver's press, which
-/// is on the button it reads out, does not.
+/// A sync takes the entry away under the hand. A press that began before, or
+/// so soon after that nobody can have seen the next one, does nothing.
 #[gpui::test]
-fn return_on_the_button_waits_for_the_neighbor_to_be_picked(cx: &mut TestAppContext) {
+fn a_press_means_nothing_right_after_a_sync(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
-    let key = app.pick(cx, "NHP 100");
+    app.pick(cx, "NHP 100");
     app.tab_to_the_button(cx);
-    app.state.update(cx, |state, cx| {
-        state
-            .delete_entry_permanent(key.as_str(), cx)
-            .expect("the sync removes it");
-    });
-    cx.run_until_parked();
-    let neighbor = app.shown(cx).expect("the next one");
+    app.down(cx, "enter");
+    app.sync_removes_the_entry(cx);
+    app.wait(cx, Duration::from_secs(1));
+    app.up(cx, "enter");
+    assert_eq!(launches().len(), 0, "it went down on the one that is gone");
     app.tap(cx, "enter");
-    assert_eq!(launches().len(), 0);
-    app.with(cx, |view, window, cx| {
-        let click = ClickEvent::default();
-        view.pressed_with(&click, &neighbor, Button::Main, window, cx);
-    });
+    assert_eq!(launches().len(), 1, "the next press means what is there");
+
+    // The keys of the list, and ⌘⌫ above all.
+    app.pick(cx, "NHQ 100");
+    app.with(cx, |view, window, cx| view.take_focus(window, cx));
+    app.sync_removes_the_entry(cx);
+    let next = app.shown(cx).expect("the next one");
+    app.wait(cx, Duration::from_millis(299));
+    app.keys(cx, "cmd-shift-c cmd-y cmd-d enter cmd-backspace");
+    assert_eq!(app.copied(), None);
     assert_eq!(launches().len(), 1);
+    assert_eq!(app.in_trash(cx, &next), Some(false));
+    app.wait(cx, Duration::from_millis(1));
+    app.keys(cx, "cmd-backspace");
+    assert_eq!(app.in_trash(cx, &next), Some(true));
 }
 
 // ------------------------------------------------ a question out of sight --
@@ -278,60 +294,53 @@ fn no_button_means_an_entry_it_was_not_drawn_for(cx: &mut TestAppContext) {
     let first = app.pick(cx, "NHQ 100");
     let other = app.id(cx, "Mailbox");
     app.with(cx, |view, window, cx| {
+        let click = ClickEvent::default();
         view.vm.pick(&other);
-        view.hand_on_for(&first, &EditEntry, window, cx);
+        assert!(!view.means_what_shows(&click, &first, window, cx));
+        assert!(view.means_what_shows(&click, &other, window, cx));
     });
-    assert_eq!(app.overlay(cx), Overlay::None, "the editor stays shut");
-    app.with(cx, |view, window, cx| {
-        view.hand_on_for(&other, &EditEntry, window, cx);
-    });
-    assert!(
-        matches!(app.overlay(cx), Overlay::EditEntry { entry_id } if entry_id == other.as_str())
-    );
 }
 
 // ---------------------------------- the keyboard on a line of the entry --
 
-/// The keyboard is on the line of the password, and `goes` takes the entry
-/// away. The next one is shown, and Return must not copy its password. The
-/// keys wait until somebody has picked it.
-fn return_waits_on_the_line(cx: &mut TestAppContext, goes: fn(&App, &mut TestAppContext)) {
+/// The keyboard is on the line of the password when the entry goes. Return
+/// must not copy the password of the next one before anybody has seen it.
+#[gpui::test]
+fn the_line_of_the_neighbor_is_not_copied_after_a_sync(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     let key = app.pick(cx, "NHQ 100");
     app.focus_line(cx, FieldId::Password);
-    goes(&app, cx);
-    let neighbor = app.shown(cx).expect("a neighbor");
-    assert_ne!(neighbor, key);
+    app.sync_removes_the_entry(cx);
+    assert_ne!(app.shown(cx).expect("the next one"), key);
     app.focus_line(cx, FieldId::Password);
     app.tap(cx, "enter");
     assert_eq!(app.copied(), None);
-    let says = app.view.read_with(cx, |view, _| view.news.clone());
-    assert!(says.is_some(), "and it says why");
-    app.pick(cx, "Ticket portal");
-    app.focus_line(cx, FieldId::Password);
+    app.wait(cx, Duration::from_millis(300));
     app.tap(cx, "enter");
-    assert_eq!(app.copied().as_deref(), Some("pw-tickets"));
+    assert_eq!(app.copied().as_deref(), Some("pw-nhp"));
 }
 
+/// The mouse went down on the sign of one entry and comes up on that of the
+/// next, which stands in the same place.
 #[gpui::test]
-fn the_line_of_the_neighbor_is_not_copied(cx: &mut TestAppContext) {
-    return_waits_on_the_line(cx, |app, cx| {
-        app.keys(cx, "cmd-backspace");
-        assert!(app.with(cx, |view, window, _| view.list_focus.is_focused(window)));
+fn a_click_that_began_on_another_entry_copies_nothing(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.pick(cx, "NHP 100");
+    let click = ClickEvent::Mouse(MouseClickEvent::default());
+    app.with(cx, |view, _, cx| {
+        let down = MouseDownEvent {
+            click_count: 1,
+            ..MouseDownEvent::default()
+        };
+        view.presses
+            .mouse_down(&down, cx.background_executor().now(), None);
     });
-}
-
-#[gpui::test]
-fn the_line_of_the_neighbor_is_not_copied_after_a_sync(cx: &mut TestAppContext) {
-    return_waits_on_the_line(cx, |app, cx| {
-        let key = app.shown(cx).expect("an entry");
-        app.state.update(cx, |state, cx| {
-            state
-                .delete_entry_permanent(key.as_str(), cx)
-                .expect("the sync removes it");
-        });
-        cx.run_until_parked();
+    app.wait(cx, Duration::from_millis(50));
+    let next = app.pick(cx, "NHQ 100");
+    let means = app.with(cx, |view, window, cx| {
+        view.means_what_shows(&click, &next, window, cx)
     });
+    assert!(!means);
 }
 
 // ------------------------------------------------------ after an answer --

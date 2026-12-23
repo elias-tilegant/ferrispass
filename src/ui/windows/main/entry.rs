@@ -29,7 +29,8 @@ use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{
-    DetailVm, EntryKey, FieldId, FieldValue, FieldVm, LineVm, ListKind, Notice, Page, SystemRole,
+    DetailVm, EntryKey, FieldId, FieldValue, FieldVm, LineVm, ListKind, MainAction as EntryAction,
+    Notice, Page, SystemRole,
 };
 use crate::{tp, tr};
 
@@ -141,6 +142,9 @@ impl On<'_> {
                 .toggled(self.page.starred)
                 .keys("cmd-d")
                 .on_click(on(self.this, move |main, click, window, cx| {
+                    if !main.means_what_shows(click, &key, window, cx) {
+                        return;
+                    }
                     main.toggle_star(&key, window, cx);
                     main.back_to_the_list(click, window, cx);
                 }))
@@ -158,8 +162,10 @@ impl On<'_> {
     /// A press on a button of this page that opens the editor for its entry.
     fn edits(&self) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let key = self.page.key.clone();
-        on(self.this, move |main, _: &ClickEvent, window, cx| {
-            main.hand_on_for(&key, &EditEntry, window, cx);
+        on(self.this, move |main, click: &ClickEvent, window, cx| {
+            if main.means_what_shows(click, &key, window, cx) {
+                main.hand_on(&EditEntry, window, cx);
+            }
         })
     }
 
@@ -203,6 +209,7 @@ impl On<'_> {
     fn first_step(&self) -> Option<FirstStep> {
         let first = self.page.first_step.as_ref()?;
         let (to_open, to_copy) = (first.key.clone(), first.key.clone());
+        let key = self.page.key.clone();
         Some(
             FirstStep::new(
                 "main-first",
@@ -218,7 +225,7 @@ impl On<'_> {
                     tr!("main.first.copy_password", entry = first.name),
                 )
                 .on_click(on(self.this, move |main, click, window, cx| {
-                    if main.waits_to_be_picked(click, cx) {
+                    if !main.means_what_shows(click, &key, window, cx) {
                         return;
                     }
                     main.copy(&to_copy, FieldId::Password, window, cx);
@@ -234,12 +241,13 @@ impl On<'_> {
     /// The large button, what stands beside it, and the line under it.
     fn action(&self) -> Option<MainAction> {
         let page = self.page;
-        let action = page.action.as_ref()?;
+        let action = page.action.as_ref();
         let asks = self.main.asks_to_delete(&page.key);
+        // A note has no button but this one.
         let label = if asks {
             tr!("main.action.delete_forever_confirmed")
         } else {
-            action.label.clone()
+            action?.label.clone()
         };
         let pressed = |button: Button| {
             on(self.this, {
@@ -256,7 +264,7 @@ impl On<'_> {
         };
         // Return in the list never deletes for good, so that answer is calm.
         let mut drawn = MainAction::new("main-action", self.shape, label)
-            .calm(asks || !action.takes_return())
+            .calm(asks || !action.is_some_and(EntryAction::takes_return))
             .on_click(pressed(main_button));
         let second = if asks {
             Some(tr!("common.cancel"))
@@ -280,7 +288,11 @@ impl On<'_> {
         };
         let state = if asks {
             let question = tr!("msg.delete_permanently", entry = page.title);
-            Some(asks_for(question))
+            Some(asks_for(if page.in_trash {
+                question
+            } else {
+                format!("{} {question}", tr!("main.action.trash_is_off")).into()
+            }))
         } else if let Some(question) = &page.question {
             Some(asks_for(question.clone()))
         } else {
@@ -288,8 +300,7 @@ impl On<'_> {
                 Some(Told::HandedOver(words)) => Some(StateLine::told("main-told", words.clone())),
                 Some(Told::Failed(words)) => Some(StateLine::asks("main-failed", words.clone())),
                 None => action
-                    .reason
-                    .clone()
+                    .and_then(|action| action.reason.clone())
                     .map(|reason| StateLine::needs("main-needs", reason)),
             }
         };
@@ -313,7 +324,7 @@ impl On<'_> {
             on(self.this, {
                 let (key, id) = (key.clone(), field.id.clone());
                 move |main, click, window, cx| {
-                    if main.waits_to_be_picked(click, cx) {
+                    if !main.means_what_shows(click, &key, window, cx) {
                         return;
                     }
                     main.copy(&key, id.clone(), window, cx);
@@ -386,7 +397,7 @@ impl On<'_> {
                     on(self.this, {
                         let (key, id) = (self.page.key.clone(), field.id.clone());
                         move |main, click, window, cx| {
-                            if main.waits_to_be_picked(click, cx) {
+                            if !main.means_what_shows(click, &key, window, cx) {
                                 return;
                             }
                             main.toggle_secret(&key, id.clone(), window, cx);

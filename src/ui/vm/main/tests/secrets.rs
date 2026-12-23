@@ -46,6 +46,7 @@ impl Texts {
             filter: _,
             choice,
             follow: _,
+            leaving,
             before_search,
             vault,
             places,
@@ -65,6 +66,7 @@ impl Texts {
         for choice in choice.iter().chain(before_search) {
             self.choice(choice);
         }
+        leaving.iter().for_each(|key| self.key(key));
         for path in vault.iter().chain(places.keys()) {
             self.say(path.to_string_lossy());
         }
@@ -116,8 +118,8 @@ impl Texts {
             self.key(key);
             self.field_id(field);
         }
-        if let Some(Undo { key, until: _ }) = undo {
-            self.key(key);
+        if let Some(Undo { keys, until: _ }) = undo {
+            keys.iter().for_each(|key| self.key(key));
         }
         if let Some(Asked { key, vault: _ }) = question.as_ref().map(Question::about) {
             self.key(key);
@@ -155,6 +157,7 @@ impl Texts {
     fn index(&mut self, index: &Rc<Index>) {
         let Index {
             id: _,
+            trash_is_off: _,
             entries,
             live: _,
             folders,
@@ -398,7 +401,6 @@ impl Texts {
             does: _,
             label,
             lacks: _,
-            hold: _,
             reason,
         }) = action
         {
