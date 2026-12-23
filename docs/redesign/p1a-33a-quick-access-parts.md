@@ -26,7 +26,7 @@ An icon in a vault is data some other program wrote, and in a shared vault someo
 - PNG only, by its signature and first chunk. JPEG, ICO, GIF, BMP, WebP and SVG are not read.
 - At most 256 KiB and 512 pixels on a side. Both are checked before anything is decoded, the size from the header, and the decoded picture has to have the size the header stated.
 - The decoder gets only the chunks the picture is made of: header, palette, transparent colors, pixels, end. A color profile, a text or an animation frame is packed data of its own. A profile that inflates to 63 MiB fits into 64 KB; before it was cut out, one such icon took 99 MiB of memory and 6 ms, and now it takes what any icon of its size does.
-- The icons of a vault share a budget (`MAX_COST`). An icon costs its bytes and one more for every 16 pixels, and together they may cost 16 MiB. Icons of 128 pixels and 8 KB fit 1,800 times; at the very worst the budget is about 0.8 seconds of decoding. An icon past it is not drawn, and the same ones show after every change. An icon many entries share counts once and is hashed once.
+- The icons of a vault share a budget (`MAX_COST`). An icon costs its bytes and one more for every 16 pixels, and together they may cost 16 MiB. Icons of 128 pixels and 8 KB fit 1,800 times; at the very worst the budget is about 0.8 seconds of decoding. An icon past it is not drawn, and the same ones show after every change. An icon many entries share counts once and is hashed once. No more than 64 MiB are hashed for a snapshot, which is built after every change, so a vault that holds one large icon under thousands of ids can't slow each change down.
 - The image that is drawn is written new from the decoded pixels, with at most 64 pixels on its longest side. The bytes of the vault do not reach the drawing code.
 - `CustomIcon` draws it as large as it is on the display or smaller, never larger, and it stands next to the title, never in its place. An icon whose shorter side would be under 12 points is not drawn, and neither is one without a visible pixel.
 
@@ -66,7 +66,7 @@ New in `design/tokens.json`: `prd.chip.border`, `tile.border`, `tile.sid.*`, `ti
 |---|---|
 | Too many bytes or pixels are refused before decoding | `an_oversized_icon_is_refused_before_it_is_decoded` |
 | Nothing but the picture reaches the decoder | `only_the_picture_reaches_the_decoder` |
-| The icons of a vault share a budget | `the_icons_of_a_vault_share_a_budget`, `an_icon_many_entries_share_is_looked_at_once` |
+| The icons of a vault share a budget | `the_icons_of_a_vault_share_a_budget`, `only_so_many_bytes_are_hashed_for_a_snapshot`, `an_icon_many_entries_share_is_looked_at_once` |
 | PNG only | `other_formats_are_not_read` |
 | Broken data and an empty picture give no image | `a_broken_png_is_refused`, `a_picture_without_a_visible_pixel_is_no_icon` |
 | One decoder | `no_other_code_builds_an_image_from_bytes` |
@@ -98,7 +98,7 @@ Each of these was made to fail once by taking its rule out:
 ## Limits
 
 - An icon with dark lines on a transparent ground is hard to see on the dark tile.
-- A password that starts with a port number and then a `/`, `?` or `#`, as in `https://nora:12/34@host.example`, stays in the address on the card: it reads as the port 12 of the host `nora`, as in `https://portal.example:8443/@team`.
+- An address with a port and an `@` behind it, as in `https://portal.example:8443/@team`, is cut off before the port on the card. A password that starts with a number and a `/` looks just the same (`https://nora:2026/34@host.example`). The copy is the whole address.
 - The thread's end color switches on and off. A fade would draw at the rate of the display.
 - The old main window has no thread; it keeps its countdown pill.
 - While the panel keeps its old footer, the seconds of the thread are in words only in its name for VoiceOver.
