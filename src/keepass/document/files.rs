@@ -5,7 +5,7 @@
 //! be gone.
 
 use std::fs;
-use std::io::Read as _;
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -61,7 +61,7 @@ impl EntryFile {
             return Err(FileTrouble::TooLarge(name.to_string()));
         }
         Ok(Self {
-            name: name.to_string(),
+            name: a_name(name),
             contents: Arc::new(contents),
         })
     }
@@ -69,21 +69,15 @@ impl EntryFile {
     /// Reads a file somebody chose. It can be on a slow disk or a server, so
     /// this belongs on a background thread.
     pub fn read(path: &Path) -> Result<Self, FileTrouble> {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        // The vault is XML, which has no way to write most of these.
-        let name = name.replace(char::is_control, "_");
+        let name = a_name(&path.file_name().unwrap_or_default().to_string_lossy());
         let unreadable = |_| FileTrouble::Unreadable(name.clone());
         // Asked before opening: opening a pipe waits for whoever writes to it.
         let about = fs::metadata(path).map_err(unreadable)?;
         if !about.is_file() {
             return Err(FileTrouble::NotAFile(name));
         }
-        let mut contents = Zeroizing::new(Vec::new());
-        // One byte more than fits is enough to know that it is too large.
-        fs::File::open(path)
-            .and_then(|file| file.take(MAX_NEW_FILE_BYTES + 1).read_to_end(&mut contents))
-            .map_err(unreadable)?;
-        Self::new(&name, contents)
+        let contents = fs::File::open(path).and_then(contents_of);
+        Self::new(&name, contents.map_err(unreadable)?)
     }
 
     pub fn name(&self) -> &str {
@@ -114,6 +108,31 @@ impl EntryFile {
     /// For the vault, which keeps it as unreadable in memory as a password.
     pub(super) fn value(&self) -> Value<Vec<u8>> {
         Value::protected(self.contents.to_vec())
+    }
+}
+
+/// The vault is XML, which has no way to write most of the signs replaced here.
+fn a_name(name: &str) -> String {
+    let is_none = |sign: char| sign.is_control() || matches!(sign, '\u{fffe}' | '\u{ffff}');
+    match name.replace(is_none, "_") {
+        name if name.is_empty() => "_".to_string(),
+        name => name,
+    }
+}
+
+/// Reads into memory that has room for all of it from the start. A list that
+/// grows is copied, and nobody wipes the memory it had before.
+fn contents_of(mut file: impl io::Read) -> io::Result<Zeroizing<Vec<u8>>> {
+    // One byte more than fits is enough to know that it is too large.
+    let mut room = Zeroizing::new(vec![0; MAX_NEW_FILE_BYTES as usize + 1]);
+    let mut size = 0;
+    loop {
+        match file.read(&mut room[size..]) {
+            Ok(0) => return Ok(Zeroizing::new(room[..size].to_vec())),
+            Ok(more) => size += more,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
     }
 }
 

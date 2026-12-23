@@ -1404,35 +1404,45 @@ impl fmt::Debug for OtpDisplay {
 /// it grouped: `JBSW Y3DP …`) is stripped, and the alphabet is
 /// upper-cased so lower-case input doesn't fail base32 decode.
 ///
+/// A link has to be one for codes by time. The other kind counts how often it
+/// was used, which the file has no place for. A key of nothing gives no codes
+/// either, although they could be worked out.
+///
 /// Also force `digits=6` when the URL doesn't pin a value: keepass-rs's
 /// missing-param default is 8, which contradicts RFC 6238 and every
 /// mainstream authenticator (Google, Authy, Microsoft) - leaving it on
 /// 8 produced codes that just don't match the server's expectation.
 fn parse_otp_value(raw: &str) -> Option<keepass::db::TOTP> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
+    const FROM_A_SECRET: &str = "otpauth://totp/?secret=";
+    const SIX_DIGITS: &str = "&digits=6";
+    let raw = raw.trim();
+    // It never grows, so no copy of the secret stays behind.
+    let room = FROM_A_SECRET.len() + raw.len() + SIX_DIGITS.len();
+    let mut url = Zeroizing::new(String::with_capacity(room));
+    if let Some((scheme, rest)) = raw.split_once("://") {
+        let kind = rest.split(['/', '?']).next().unwrap_or_default();
+        if !scheme.eq_ignore_ascii_case("otpauth") || !kind.eq_ignore_ascii_case("totp") {
+            return None;
+        }
+        // Behind a # nothing would read the number of digits.
+        url.push_str(raw.split('#').next().unwrap_or_default());
+    } else {
+        url.push_str(FROM_A_SECRET);
+        for sign in raw.chars().filter(|c| !c.is_whitespace() && *c != '-') {
+            if !sign.is_ascii_alphanumeric() && sign != '=' {
+                return None;
+            }
+            url.push(sign.to_ascii_uppercase());
+        }
     }
-    let base = if trimmed.starts_with("otpauth://") {
-        trimmed.to_string()
-    } else {
-        let normalized: String = trimmed
-            .chars()
-            .filter(|c| !c.is_whitespace() && *c != '-')
-            .flat_map(char::to_uppercase)
-            .collect();
-        format!("otpauth://totp/?secret={normalized}")
-    };
-    let url = if query_has_param(&base, "digits") {
-        base
-    } else {
-        let sep = if base.contains('?') { '&' } else { '?' };
-        format!("{base}{sep}digits=6")
-    };
+    if !query_has_param(&url, "digits") {
+        url.push_str(SIX_DIGITS);
+    }
     let key: keepass::db::TOTP = url.parse().ok()?;
     // The crate divides by the one and by a power of the other.
     let gives_codes = key.period > 0 && (1..=LONGEST_CODE).contains(&key.digits);
-    gives_codes.then_some(key)
+    let is_empty = Zeroizing::new(key.get_secret()).is_empty();
+    (gives_codes && !is_empty).then_some(key)
 }
 
 /// A code is a number below 2^31, which has ten digits.
@@ -1457,23 +1467,17 @@ const SHORTEST_KEY: usize = 16;
 /// `None` for nothing but blanks.
 pub fn check_one_time_key(raw: &str) -> Option<OneTimeKey> {
     let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
     let is_sign = |sign: &char| !sign.is_whitespace() && *sign != '-';
     let signs = raw.chars().filter(is_sign);
     let length = signs.clone().filter(|sign| *sign != '=').count();
-    if length == 0 {
-        return None;
-    }
     if matches!(length, 6 | 8) && signs.clone().all(|sign| sign.is_ascii_digit()) {
         return Some(OneTimeKey::IsACode);
     }
-    let is_link = raw.contains("://");
-    // The other kind of link counts how often it was used, which the file has
-    // no place for.
-    let by_time = !is_link || raw.starts_with("otpauth://totp");
-    let usable = by_time
-        && (is_link || length >= SHORTEST_KEY)
-        && parse_otp_value(raw).is_some_and(|key| !Zeroizing::new(key.get_secret()).is_empty());
-    Some(if usable {
+    let is_long_enough = raw.contains("://") || length >= SHORTEST_KEY;
+    Some(if is_long_enough && parse_otp_value(raw).is_some() {
         OneTimeKey::Usable
     } else {
         OneTimeKey::Unusable
@@ -4400,6 +4404,38 @@ mod tests {
             let id = doc.create_entry(&root_id, &draft).expect("an entry");
             let code = doc.totp_for_entry_at(&id, Duration::from_secs(59));
             assert_eq!(code.is_some(), works, "{numbers}");
+        }
+    }
+
+    /// What the editor calls no key gives no code either, or the entry would
+    /// show wrong ones.
+    #[test]
+    fn a_key_that_is_none_gives_no_code() {
+        let snapshot = VaultSnapshot::new(VaultGroup::default());
+        let mut doc = VaultDocument::new(Database::new(), snapshot, "pw".into(), None);
+        let root_id = doc.database.root().id().to_string();
+        for (key, digits) in [
+            ("otpauth://totp/Mail?secret=JBSWY3DPEHPK3PXP", 6),
+            ("OTPAUTH://TOTP/Mail?secret=JBSWY3DPEHPK3PXP", 6),
+            // What stands behind a # is no part of the numbers.
+            ("otpauth://totp/Mail?secret=JBSWY3DPEHPK3PXP#here", 6),
+            ("JBSW-Y3DP ehpk-3pxp", 6),
+            ("otpauth://totp/Mail?secret=", 0),
+            ("otpauth://totp/Mail?secret=====", 0),
+            ("====", 0),
+            // Counts how often it was used instead of the time.
+            ("otpauth://hotp/Mail?secret=JBSWY3DPEHPK3PXP&counter=1", 0),
+            ("JBSWY3DPEHPK3PXP#here", 0),
+        ] {
+            let draft = EntryDraft {
+                otp: Zeroizing::new(key.into()),
+                ..EntryDraft::default()
+            };
+            let id = doc.create_entry(&root_id, &draft).expect("an entry");
+            let code = doc.totp_for_entry_at(&id, Duration::from_secs(59));
+            let code = code.map(|code| code.code).unwrap_or_default();
+            let found = code.chars().filter(char::is_ascii_digit).count();
+            assert_eq!(found, digits, "{key}");
         }
     }
 
