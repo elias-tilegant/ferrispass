@@ -1,0 +1,884 @@
+//! The page of an entry: what it is, what it can do, and what is written
+//! down about it.
+//!
+//! The page says that there is a password, a one-time code or a protected
+//! field, and never what it is. The view reads a value by the entry's key
+//! while it draws or copies it ([`FieldId`] says which), and drops it. Notes
+//! are kept here: they are what the page is for.
+//!
+//! What has no source in the data is not here: who else can read the entry,
+//! what a program's window was remembered as, or that a colleague changed
+//! the password.
+
+use chrono::{DateTime, Days, Local, TimeZone};
+use gpui::SharedString;
+
+use super::index::{Index, Indexed, ListKind, SignInField, opens_as_website};
+use super::landscape::{self, System, SystemRole};
+use super::rows::{Expiry, expiry};
+use super::sidebar::SyncState;
+use super::{EntryKey, Hold, names, words};
+use crate::app::kinds::{KEY_LINE, KEY_REMOTE_CLIENT, KEY_ROLE, KEY_SID, Sid};
+use crate::domain::{FaviconImage, VaultEntry};
+use crate::i18n::fmt;
+use crate::launch;
+use crate::launch::sap::{
+    KEY_CLIENT, KEY_EXPERT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER, normalize_client,
+};
+use crate::ui::vm::panel::shown_fields;
+use crate::{tp, tr};
+
+/// Whether SAP GUI is on this Mac. Nothing in the app looks for it yet, so
+/// the caller says what it knows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SapGui {
+    #[default]
+    Unknown,
+    Installed,
+    Missing,
+}
+
+/// What a button of the page does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Does {
+    /// Signs in to the SAP system through SAP GUI.
+    SignIn,
+    OpenWebsite,
+    /// Types user and password into the program of a remote access.
+    TypeIntoProgram,
+    /// Types into another app that is chosen first.
+    TypeIn,
+    CopyPassword,
+    /// Opens the editor at what is missing.
+    Complete,
+    /// Puts an entry in the trash back where it was.
+    Restore,
+    DeleteForever,
+    /// Takes the question before a production system back.
+    Cancel,
+}
+
+/// Why a button does not do what it says when it is pressed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Lacks {
+    Fields(Vec<SignInField>),
+    SapGui,
+}
+
+/// The one large button of the page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MainAction {
+    pub does: Does,
+    pub label: SharedString,
+    /// The button cannot act at all.
+    pub lacks: Option<Lacks>,
+    /// The button acts when it is clicked, but Return does not reach it yet.
+    pub hold: Option<Hold>,
+    /// The line under the button that says why, when it is one of the two.
+    pub reason: Option<SharedString>,
+}
+
+impl MainAction {
+    /// Copper, with the Return key on it. Otherwise the button is neutral,
+    /// never grayed out, and the line under it says why.
+    pub fn takes_return(&self) -> bool {
+        self.lacks.is_none() && self.hold.is_none()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SecondAction {
+    pub does: Does,
+    pub label: SharedString,
+}
+
+/// The one notice the page has room for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// The last change is in memory only.
+    NotSaved,
+    Password(Expiry),
+}
+
+impl Notice {
+    /// Something is wrong, rather than about to be.
+    pub fn is_trouble(self) -> bool {
+        matches!(self, Self::NotSaved)
+    }
+
+    pub fn text(self) -> SharedString {
+        match self {
+            Self::NotSaved => tr!("main.notice.not_saved"),
+            Self::Password(Expiry::In(0)) => tr!("main.notice.expires_today"),
+            Self::Password(Expiry::In(days)) => tp!("main.notice.expires_in", days),
+            Self::Password(Expiry::Since(0)) => tr!("main.notice.expired_today"),
+            Self::Password(Expiry::Since(days)) => tp!("main.notice.expired_since", days),
+        }
+    }
+
+    /// The word of the notice's button, when it has one.
+    pub fn verb(self) -> Option<SharedString> {
+        match self {
+            Self::NotSaved => None,
+            Self::Password(_) => Some(tr!("main.notice.change_password")),
+        }
+    }
+}
+
+/// The remote access to sign in to first.
+#[derive(Clone, PartialEq, Eq)]
+pub struct FirstStep {
+    pub key: EntryKey,
+    pub name: SharedString,
+}
+
+/// Which value of an entry a field stands for, to read it by.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum FieldId {
+    User,
+    Password,
+    Code,
+    Address,
+    /// A field the entry has besides these, by its key in the vault.
+    Custom(SharedString),
+}
+
+/// What the model knows of a field's value.
+#[derive(Clone, PartialEq, Eq)]
+pub enum FieldValue {
+    Text(SharedString),
+    /// An address, without its login. `opens` when it opens as a website.
+    Address {
+        shown: SharedString,
+        opens: bool,
+    },
+    /// There is one. It is drawn as twelve dots, whatever its length.
+    Secret,
+    /// A one-time code, which has a clock of its own.
+    Code,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct FieldVm {
+    pub id: FieldId,
+    pub label: SharedString,
+    pub value: FieldValue,
+}
+
+impl FieldVm {
+    fn new(id: FieldId, label: SharedString, value: FieldValue) -> Self {
+        Self { id, label, value }
+    }
+
+    pub fn is_secret(&self) -> bool {
+        matches!(self.value, FieldValue::Secret | FieldValue::Code)
+    }
+
+    /// What VoiceOver reads for the line: "User, N.WEISS", and "Password,
+    /// hidden" for a value that is not shown.
+    pub fn accessible_name(&self) -> SharedString {
+        match &self.value {
+            FieldValue::Text(shown) | FieldValue::Address { shown, .. } => {
+                format!("{}, {shown}", self.label).into()
+            }
+            FieldValue::Secret | FieldValue::Code => {
+                tr!("main.field.hidden", field = self.label)
+            }
+        }
+    }
+}
+
+/// A system as one column of a line names it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LineSystem {
+    pub key: EntryKey,
+    /// "NHP 100", or the title when two in the line are the same system.
+    pub name: SharedString,
+    /// The one this page is about.
+    pub shown: bool,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct LineStop {
+    pub role: Option<SystemRole>,
+    pub word: SharedString,
+    /// Empty for a gap, which the view words with "missing".
+    pub systems: Vec<LineSystem>,
+}
+
+/// The systems that belong together, from development to production.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LineVm {
+    pub label: SharedString,
+    /// The line's name, when the vault says one.
+    pub name: Option<SharedString>,
+    pub stops: Vec<LineStop>,
+}
+
+/// A line of the facts.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Fact {
+    pub label: SharedString,
+    pub value: SharedString,
+    /// A host, a client or a number, which people compare sign by sign.
+    pub identifier: bool,
+}
+
+impl Fact {
+    fn text(label: SharedString, value: SharedString) -> Self {
+        Self {
+            label,
+            value,
+            identifier: false,
+        }
+    }
+
+    fn identifier(label: SharedString, value: SharedString) -> Self {
+        Self {
+            label,
+            value,
+            identifier: true,
+        }
+    }
+}
+
+/// The page of one entry.
+#[derive(Clone, PartialEq)]
+pub struct DetailVm {
+    pub key: EntryKey,
+    pub kind: ListKind,
+    pub title: SharedString,
+    pub sid: Option<Sid>,
+    pub icon: Option<FaviconImage>,
+    pub production: bool,
+    /// "Production system", "Web login". `None` when nothing says for
+    /// certain what the entry is.
+    pub what: Option<SharedString>,
+    /// Where it is, after `what`: "Nordhafen AG", and the folders below when
+    /// it lies deeper. The customer or the folder of the first level comes
+    /// first.
+    pub folder: Option<SharedString>,
+    /// The vault, which is all that is known of who can read the entry.
+    pub vault: SharedString,
+    pub starred: bool,
+    pub in_trash: bool,
+    pub notice: Option<Notice>,
+    pub first_step: Option<FirstStep>,
+    /// What the page asks before the first sign-in to a production system.
+    /// `action` is the yes and `second` the no for as long as it stands.
+    pub question: Option<SharedString>,
+    pub action: Option<MainAction>,
+    pub second: Option<SecondAction>,
+    pub fields: Vec<FieldVm>,
+    pub line: Option<LineVm>,
+    pub facts: Vec<Fact>,
+    /// Cleaned and whole, with its line breaks.
+    pub notes: Option<SharedString>,
+    /// When it was last changed, in words.
+    pub changed: Option<SharedString>,
+    /// "4 earlier versions", or `None` without any.
+    pub earlier_versions: Option<SharedString>,
+}
+
+/// What decides on the page besides the entry.
+pub(super) struct Around {
+    pub now: DateTime<Local>,
+    pub sap_gui: SapGui,
+    pub typing: bool,
+    pub hold: Option<Hold>,
+    pub sync: SyncState,
+}
+
+pub(super) fn build(
+    index: &Index,
+    entry: &Indexed,
+    whole: &VaultEntry,
+    around: &Around,
+) -> DetailVm {
+    let shown = shown_fields(whole);
+    let (action, second) = actions(entry, whole, around);
+    DetailVm {
+        key: entry.key.clone(),
+        kind: entry.kind,
+        title: entry.title(),
+        sid: entry.sid.clone(),
+        icon: entry.icon.clone(),
+        production: entry.production,
+        what: entry
+            .role
+            .map(words::system)
+            .or_else(|| words::kind(entry.kind)),
+        folder: index.folder_name(entry),
+        vault: index.vault.clone(),
+        starred: entry.starred,
+        in_trash: entry.in_trash,
+        notice: notice(entry, around),
+        first_step: index.first_step(entry).map(|first| FirstStep {
+            key: first.key.clone(),
+            name: first.title(),
+        }),
+        question: None,
+        action,
+        second,
+        fields: fields(entry, &shown, whole),
+        line: line(index, entry),
+        facts: facts(entry, &shown),
+        notes: names::notes(&whole.notes),
+        changed: entry.times.changed_at.map(|at| when(&at, &around.now)),
+        earlier_versions: (entry.times.earlier_versions > 0)
+            .then(|| tp!("main.facts.earlier_versions", entry.times.earlier_versions)),
+    }
+}
+
+/// At most one, the worst first. An entry without a password has a date and
+/// nothing to change, so its date stands in the facts alone.
+fn notice(entry: &Indexed, around: &Around) -> Option<Notice> {
+    if around.sync == SyncState::NotSaved {
+        return Some(Notice::NotSaved);
+    }
+    if entry.in_trash || !entry.has_password {
+        return None;
+    }
+    expiry(&entry.times, &around.now).map(Notice::Password)
+}
+
+/// The main action of an entry and the one next to it.
+///
+/// - The trash offers the way back and the way out. Nothing in it signs in.
+/// - An SAP system always says "Sign in to". When something is missing it says
+///   what, rather than turning into another button.
+/// - A remote access types into its program once FerrisPass can do that.
+///   Until then it copies its password, as Return does in quick access.
+/// - A website opens. Everything else copies its password.
+/// - An entry with nothing to do, a note above all, has no button.
+fn actions(
+    entry: &Indexed,
+    whole: &VaultEntry,
+    around: &Around,
+) -> (Option<MainAction>, Option<SecondAction>) {
+    if entry.in_trash {
+        return (
+            Some(MainAction {
+                does: Does::Restore,
+                label: tr!("main.action.restore"),
+                lacks: None,
+                hold: around.hold,
+                reason: around.hold.map(Hold::reason),
+            }),
+            Some(second(Does::DeleteForever)),
+        );
+    }
+    let types_in = around.typing && (whole.has_password || !whole.username.trim().is_empty());
+    let (does, label, lacks) = match entry.kind {
+        ListKind::Sap => {
+            let lacks = lacks(whole, around.sap_gui);
+            (Does::SignIn, sign_in_label(entry, whole), lacks)
+        }
+        ListKind::Remote if types_in && entry.program.is_some() => {
+            let program = entry.program.clone().unwrap_or_default();
+            (
+                Does::TypeIntoProgram,
+                tr!("main.action.type_into", program = program),
+                None,
+            )
+        }
+        ListKind::Web if opens_as_website(whole) => {
+            (Does::OpenWebsite, tr!("main.action.open_website"), None)
+        }
+        _ if whole.has_password => (Does::CopyPassword, tr!("main.action.copy_password"), None),
+        _ => return (None, None),
+    };
+    let next = match (&lacks, does) {
+        (Some(Lacks::Fields(_)), _) => Some(second(Does::Complete)),
+        (Some(Lacks::SapGui), _) => whole.has_password.then(|| second(Does::CopyPassword)),
+        (None, Does::TypeIntoProgram) => whole.has_password.then(|| second(Does::CopyPassword)),
+        (None, _) => types_in.then(|| second(Does::TypeIn)),
+    };
+    let hold = around.hold.filter(|_| lacks.is_none());
+    let reason = match (&lacks, hold) {
+        (Some(lacks), _) => Some(lacks.reason()),
+        (None, Some(hold)) => Some(hold.reason()),
+        (None, None) => None,
+    };
+    (
+        Some(MainAction {
+            does,
+            label,
+            lacks,
+            hold,
+            reason,
+        }),
+        next,
+    )
+}
+
+fn second(does: Does) -> SecondAction {
+    let label = match does {
+        Does::Complete => tr!("main.action.complete"),
+        Does::DeleteForever => tr!("main.action.delete_forever"),
+        Does::TypeIn => tr!("main.action.type_in"),
+        Does::Cancel => tr!("common.cancel"),
+        _ => tr!("main.action.copy_password"),
+    };
+    SecondAction { does, label }
+}
+
+/// Why this system cannot be signed in to. Without SAP GUI nothing else
+/// helps, so that is said first. The fields are read from the whole entry,
+/// as the launch reads them: a protected host is there, and only whether it
+/// is there gets out.
+fn lacks(whole: &VaultEntry, sap_gui: SapGui) -> Option<Lacks> {
+    if sap_gui == SapGui::Missing {
+        return Some(Lacks::SapGui);
+    }
+    let mut missing = Vec::new();
+    for (key, field) in [
+        (KEY_HOST, SignInField::Server),
+        (KEY_INSTANCE, SignInField::SystemNumber),
+    ] {
+        if raw_field(whole, key).is_none_or(|value| value.trim().is_empty()) {
+            missing.push(field);
+        }
+    }
+    if missing.is_empty() && launch::primary_launcher_for(whole).is_none() {
+        // All of it is there, and this computer has nothing to start it with.
+        return Some(Lacks::SapGui);
+    }
+    if !whole.has_password {
+        missing.push(SignInField::Password);
+    }
+    (!missing.is_empty()).then_some(Lacks::Fields(missing))
+}
+
+impl Lacks {
+    fn reason(&self) -> SharedString {
+        match self {
+            Self::SapGui => tr!("main.action.no_sap_gui"),
+            Self::Fields(fields) if fields[..] == [SignInField::SystemNumber] => {
+                tr!("msg.sap_missing_sysnr")
+            }
+            Self::Fields(fields) => {
+                let names: Vec<SharedString> = fields
+                    .iter()
+                    .map(|field| match field {
+                        SignInField::Server => tr!("main.facts.server"),
+                        SignInField::SystemNumber => tr!("glossary.system_number"),
+                        SignInField::Password => tr!("main.field.password"),
+                    })
+                    .collect();
+                tr!("main.action.missing", fields = names.join(", "))
+            }
+        }
+    }
+}
+
+/// Turns the page into the question before a production system: what it is
+/// that would be signed in to and whose it is, the yes and the no. Two
+/// customers can both run an NHP with a client 100.
+pub(super) fn ask(page: &mut DetailVm, entry: &Indexed, whole: &VaultEntry) {
+    let system = sign_in_target(entry, whole);
+    let client = entry
+        .client
+        .as_ref()
+        .filter(|client| signs_in_to(whole, client));
+    let with_folder = |name: &str| match &page.folder {
+        Some(folder) => format!("{folder}, {name}"),
+        None => name.to_string(),
+    };
+    page.question = Some(match (&entry.sid, client) {
+        (Some(sid), Some(client)) => tr!(
+            "entry.sap.production_question",
+            system = with_folder(sid.as_str()),
+            client = client
+        ),
+        _ => tr!(
+            "entry.sap.production_question_plain",
+            system = with_folder(&system)
+        ),
+    });
+    if let Some(action) = &mut page.action {
+        action.label = tr!("main.action.sign_in_confirmed", system = system);
+    }
+    page.second = Some(second(Does::Cancel));
+}
+
+/// "Sign in to NHP 100". The client is named only when the launch really
+/// signs in to it: a client that only the title says is not in the launch
+/// file, and SAP GUI then asks for one or takes its own.
+fn sign_in_label(entry: &Indexed, whole: &VaultEntry) -> SharedString {
+    tr!("main.action.sign_in", system = sign_in_target(entry, whole))
+}
+
+fn sign_in_target(entry: &Indexed, whole: &VaultEntry) -> SharedString {
+    let Some(sid) = &entry.sid else {
+        return entry.title();
+    };
+    match &entry.client {
+        Some(client) if signs_in_to(whole, client) => format!("{} {client}", sid.as_str()).into(),
+        _ => sid.as_str().to_string().into(),
+    }
+}
+
+/// Whether the launch file will hold this client. It compares, so nothing of
+/// a protected `SAP_CLIENT` leaves here.
+fn signs_in_to(whole: &VaultEntry, client: &str) -> bool {
+    raw_field(whole, KEY_CLIENT).is_some_and(|value| normalize_client(value.trim()) == client)
+}
+
+fn raw_field<'a>(entry: &'a VaultEntry, key: &str) -> Option<&'a str> {
+    entry
+        .custom_fields
+        .iter()
+        .find(|field| field.key == key)
+        .map(|field| field.value.as_str())
+}
+
+/// Whether the page of an entry of this kind has a fact, a tile, a line or a
+/// button for the field `key`. On the page of any other kind it is a field
+/// like the rest, so that nothing an entry says is left out.
+fn read_elsewhere(kind: ListKind, key: &str) -> bool {
+    match kind {
+        ListKind::Sap => [
+            KEY_HOST,
+            KEY_INSTANCE,
+            KEY_USER,
+            KEY_LANG,
+            KEY_CLIENT,
+            KEY_EXPERT,
+            KEY_SID,
+            KEY_ROLE,
+            KEY_LINE,
+        ]
+        .contains(&key),
+        ListKind::Remote => key == KEY_REMOTE_CLIENT,
+        ListKind::Web
+        | ListKind::Server
+        | ListKind::Password
+        | ListKind::Note
+        | ListKind::Other => false,
+    }
+}
+
+/// Fields other programs keep the seed of a one-time code in, by how their
+/// names start. KeePass does not mark them as protected, and whoever reads
+/// one can make every future code.
+const SEEDS: [&str; 4] = ["TimeOtp-Secret", "HmacOtp-Secret", "TOTP Seed", "otpauth"];
+
+fn holds_a_seed(key: &str, value: &str) -> bool {
+    SEEDS.iter().any(|seed| {
+        key.get(..seed.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(seed))
+    }) || value.trim_start().starts_with("otpauth://")
+}
+
+/// Whether a field somebody added has to stay hidden although the vault does
+/// not mark it as protected.
+fn holds_a_secret(key: &str, value: &str) -> bool {
+    holds_a_seed(key, value) || names::may_hold_a_login(value)
+}
+
+/// The user SAP GUI signs in with, where `SAP_USER` names another one than
+/// the entry. It has a line of its own under an id of its own: a copy reads
+/// the value by the id, and has to give what the line shows.
+fn sap_user(entry: &Indexed, whole: &VaultEntry) -> Option<FieldVm> {
+    let field = whole
+        .custom_fields
+        .iter()
+        .find(|field| field.key == KEY_USER)
+        .filter(|field| entry.kind == ListKind::Sap && !field.value.trim().is_empty())?;
+    let value = if field.protected {
+        FieldValue::Secret
+    } else if field.value.trim() == whole.username.trim() {
+        return None;
+    } else {
+        FieldValue::Text(names::some_name(&field.value)?)
+    };
+    Some(FieldVm::new(
+        FieldId::Custom(KEY_USER.into()),
+        tr!("main.field.sap_user"),
+        value,
+    ))
+}
+
+/// User, password, code and address, each where the entry has one, then the
+/// fields somebody added.
+fn fields(entry: &Indexed, shown: &VaultEntry, whole: &VaultEntry) -> Vec<FieldVm> {
+    let mut fields = Vec::from_iter(sap_user(entry, whole));
+    if let Some(user) = names::some_name(&shown.username) {
+        fields.push(FieldVm::new(
+            FieldId::User,
+            tr!("main.field.user"),
+            FieldValue::Text(user),
+        ));
+    }
+    if whole.has_password {
+        fields.push(FieldVm::new(
+            FieldId::Password,
+            tr!("main.field.password"),
+            FieldValue::Secret,
+        ));
+    }
+    if whole.has_otp {
+        fields.push(FieldVm::new(
+            FieldId::Code,
+            tr!("glossary.one_time_code"),
+            FieldValue::Code,
+        ));
+    }
+    // A remote access has its address among the facts, unless nobody can tell
+    // where the login in it ends. Then it is there and hidden, on any page.
+    let address = names::address(&shown.url);
+    if !shown.url.trim().is_empty() && (entry.kind != ListKind::Remote || address.is_none()) {
+        let opens = opens_as_website(shown);
+        fields.push(FieldVm::new(
+            FieldId::Address,
+            if opens {
+                tr!("main.field.website")
+            } else {
+                tr!("main.field.address")
+            },
+            address.map_or(FieldValue::Secret, |shown| FieldValue::Address {
+                shown,
+                opens,
+            }),
+        ));
+    }
+    for field in &whole.custom_fields {
+        if read_elsewhere(entry.kind, &field.key) || field.value.trim().is_empty() {
+            continue;
+        }
+        let value = if field.protected || holds_a_secret(&field.key, &field.value) {
+            FieldValue::Secret
+        } else {
+            match names::some_name(&field.value) {
+                Some(value) => FieldValue::Text(value),
+                None => continue,
+            }
+        };
+        fields.push(FieldVm::new(
+            FieldId::Custom(field.key.clone().into()),
+            names::name(&field.key),
+            value,
+        ));
+    }
+    fields
+}
+
+/// The system line of an SAP system, or the systems a remote access leads
+/// to. `None` where nothing belongs together.
+fn line(index: &Index, entry: &Indexed) -> Option<LineVm> {
+    match entry.kind {
+        ListKind::Sap => {
+            let around = index.systems_around(entry);
+            let systems: Vec<System> = around.iter().map(|entry| entry.system()).collect();
+            let line = landscape::lines(&systems)
+                .into_iter()
+                .find(|line| line.members.iter().any(|at| systems[*at].key == entry.key))?;
+            let stops = landscape::stops(&line, &systems, &index.systems_near(entry));
+            let members: Vec<&Indexed> = line.members.iter().map(|at| around[*at]).collect();
+            (!stops.is_empty()).then(|| LineVm {
+                label: tr!("main.line.label"),
+                name: line.name.as_ref().map(|name| names::name(name)),
+                stops: worded(index, stops, &members, Some(&entry.key)),
+            })
+        }
+        ListKind::Remote => {
+            let behind = index.behind(entry);
+            let mut stops: Vec<landscape::Stop> = Vec::new();
+            let mut roles: Vec<Option<SystemRole>> =
+                behind.iter().map(|system| system.role).collect();
+            // A system without a known role comes after the others.
+            roles.sort_by_key(|role| (role.is_none(), *role));
+            roles.dedup();
+            for role in roles {
+                stops.push(landscape::Stop {
+                    role,
+                    systems: behind
+                        .iter()
+                        .filter(|system| system.role == role)
+                        .map(|system| system.key.clone())
+                        .collect(),
+                });
+            }
+            (!stops.is_empty()).then(|| LineVm {
+                label: tr!("main.line.leads_to"),
+                name: None,
+                stops: worded(index, stops, &behind, None),
+            })
+        }
+        ListKind::Web
+        | ListKind::Server
+        | ListKind::Password
+        | ListKind::Note
+        | ListKind::Other => None,
+    }
+}
+
+fn worded(
+    index: &Index,
+    stops: Vec<landscape::Stop>,
+    members: &[&Indexed],
+    shown: Option<&EntryKey>,
+) -> Vec<LineStop> {
+    let short = |entry: &Indexed| entry.system_name().unwrap_or_else(|| entry.title());
+    let alone = |name: &SharedString, of: &dyn Fn(&Indexed) -> SharedString| {
+        members.iter().filter(|other| of(other) == *name).count() < 2
+    };
+    let name = |entry: &Indexed| {
+        let name = short(entry);
+        if alone(&name, &short) {
+            return name;
+        }
+        // Two entries for one system, two users of it say, need their titles
+        // to be told apart, and in two folders the folder as well.
+        let title = entry.title();
+        match &index.folders[entry.folder].name {
+            folder if !alone(&title, &Indexed::title) && !folder.is_empty() => {
+                format!("{title}, {folder}").into()
+            }
+            _ => title,
+        }
+    };
+    stops
+        .into_iter()
+        .map(|stop| LineStop {
+            role: stop.role,
+            word: match stop.role {
+                Some(role) => words::role(role),
+                None => tr!("main.role.unknown"),
+            },
+            systems: stop
+                .systems
+                .iter()
+                .filter_map(|key| members.iter().find(|entry| entry.key == *key))
+                .map(|entry| LineSystem {
+                    key: entry.key.clone(),
+                    name: name(entry),
+                    shown: shown == Some(&entry.key),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// What is written down besides the fields. A value in a protected field is
+/// left out: the page says neither what it is nor that it is protected here,
+/// since signing in works all the same.
+fn facts(entry: &Indexed, shown: &VaultEntry) -> Vec<Fact> {
+    let of = |key: &str| raw_field(shown, key).and_then(names::some_name);
+    let mut facts = Vec::new();
+    match entry.kind {
+        ListKind::Sap => {
+            if let Some(client) = &entry.client {
+                facts.push(Fact::identifier(tr!("glossary.sap_client"), client.clone()));
+            }
+            if let Some(host) = of(KEY_HOST) {
+                facts.push(Fact::identifier(tr!("main.facts.server"), host));
+            }
+            if let Some(number) = of(KEY_INSTANCE) {
+                facts.push(Fact::identifier(tr!("glossary.system_number"), number));
+            }
+        }
+        ListKind::Remote => {
+            if let Some(program) = &entry.program {
+                facts.push(Fact::text(tr!("main.facts.program"), program.clone()));
+            }
+            if let Some(portal) = names::address(&shown.url) {
+                facts.push(Fact::identifier(tr!("main.facts.portal"), portal));
+            }
+        }
+        ListKind::Web
+        | ListKind::Server
+        | ListKind::Password
+        | ListKind::Note
+        | ListKind::Other => {}
+    }
+    if let Some(at) = entry.times.expires_at {
+        facts.push(Fact::text(
+            tr!("main.facts.valid_until"),
+            fmt::date(&at.with_timezone(&Local)).into(),
+        ));
+    }
+    facts
+}
+
+/// A time as the page says it: "today, 10:39", "yesterday, 18:02", and the
+/// date for everything before.
+fn when<Tz: TimeZone>(at: &DateTime<chrono::Utc>, now: &DateTime<Tz>) -> SharedString
+where
+    Tz::Offset: Copy,
+{
+    let at = at.with_timezone(&now.timezone());
+    let (day, today) = (at.date_naive(), now.date_naive());
+    if day == today {
+        tr!("main.facts.today", time = fmt::time(&at))
+    } else if Some(day) == today.checked_sub_days(Days::new(1)) {
+        tr!("main.facts.yesterday", time = fmt::time(&at))
+    } else {
+        fmt::date(&at).into()
+    }
+}
+
+impl std::fmt::Debug for FirstStep {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "FirstStep({:?})", self.key)
+    }
+}
+
+impl std::fmt::Debug for FieldId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::User => "User",
+            Self::Password => "Password",
+            Self::Code => "Code",
+            Self::Address => "Address",
+            Self::Custom(_) => "Custom",
+        })
+    }
+}
+
+impl std::fmt::Debug for FieldVm {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FieldVm")
+            .field("id", &self.id)
+            .field("is_secret", &self.is_secret())
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for LineVm {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let stops: Vec<_> = self
+            .stops
+            .iter()
+            .map(|stop| (stop.role, stop.systems.len()))
+            .collect();
+        formatter
+            .debug_struct("LineVm")
+            .field("has_name", &self.name.is_some())
+            .field("stops", &stops)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for DetailVm {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("DetailVm")
+            .field("key", &self.key)
+            .field("kind", &self.kind)
+            .field("production", &self.production)
+            .field("in_trash", &self.in_trash)
+            .field("notice", &self.notice)
+            .field("first_step", &self.first_step)
+            .field("asks", &self.question.is_some())
+            .field("does", &self.action.as_ref().map(|action| action.does))
+            .field("fields", &self.fields)
+            .field("line", &self.line)
+            .field("fact_count", &self.facts.len())
+            .field("has_notes", &self.notes.is_some())
+            .field("has_versions", &self.earlier_versions.is_some())
+            .finish()
+    }
+}

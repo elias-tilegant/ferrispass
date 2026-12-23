@@ -1,0 +1,275 @@
+//! The sidebar: its places, its folders, its vaults and its foot.
+
+use super::*;
+
+/// The rows as they read: heads in brackets, folders set in, counts and
+/// signs behind the names.
+fn rows(window: &Window) -> Vec<String> {
+    window
+        .vm
+        .sidebar()
+        .expect("a sidebar")
+        .rows
+        .iter()
+        .map(|row| {
+            if row.item == SidebarItem::Head {
+                return format!("[{}]", row.name);
+            }
+            let mut said = format!("{}{}", "  ".repeat(row.indent), row.name);
+            if let Some(count) = row.count {
+                said += &format!(" {count}");
+            }
+            if let Some(end) = row.end {
+                said += &format!(" {end:?}");
+            }
+            if row.current {
+                said += " *";
+            }
+            said
+        })
+        .collect()
+}
+
+#[test]
+fn folders_stand_in_the_middle_between_the_places_and_the_vaults() {
+    in_german(|| {
+        let window = open(consultant());
+        assert_eq!(
+            rows(&window),
+            [
+                "Alle Einträge 11 *",
+                "Favoriten 1",
+                "Zuletzt benutzt",
+                "[Ordner]",
+                "Brenner GmbH 2",
+                "Nordhafen AG 8",
+                "[Tresore]",
+                "Beratung",
+                "Papierkorb 0",
+            ]
+        );
+        let sidebar = window.vm.sidebar().expect("a sidebar");
+        let zones: Vec<Zone> = sidebar.rows.iter().map(|row| row.zone).collect();
+        assert_eq!(zones[..3], [Zone::Top; 3]);
+        assert_eq!(zones[3..8], [Zone::Middle; 5]);
+        assert_eq!(zones[8..], [Zone::Foot]);
+        assert!(
+            sidebar.rows.iter().all(
+                |row| row.takes_entries == row.name.contains("GmbH") || row.name.contains("AG")
+            ),
+            "an entry can be dropped on a folder and on nothing else"
+        );
+    });
+}
+
+#[test]
+fn a_vault_without_folders_has_no_head_for_them() {
+    let window = open(vault(|root| {
+        new("Mail").login("nora").add(root);
+    }));
+    assert_eq!(
+        rows(&window),
+        [
+            "All entries 1 *",
+            "Favorites 0",
+            "Recently used",
+            "[Vaults]",
+            "Beratung",
+            "Trash 0",
+        ]
+    );
+}
+
+#[test]
+fn only_an_unfolded_folder_shows_what_is_in_it() {
+    let nested = |expanded: bool| {
+        vault(move |root| {
+            let mut travel = root.add_group();
+            travel.name = "Reisen".into();
+            travel.is_expanded = expanded;
+            new("Bahn").login("nora").add(&mut travel);
+            folder(&mut travel, "Alt", |old| {
+                new("Fähre").login("nora").add(old);
+            });
+        })
+    };
+    let mut window = open(nested(true));
+    assert_eq!(rows(&window)[4..6], ["Reisen 2 Unfolded", "  Alt 1"]);
+    window.go_to_folder("Alt");
+    assert_eq!(rows(&window)[5], "  Alt 1 *");
+
+    let window = open(nested(false));
+    assert_eq!(rows(&window)[4..6], ["Reisen 2 Folded", "[Vaults]"]);
+}
+
+/// Customers are what somebody called that. The word never comes from what
+/// the entries hold.
+#[test]
+fn customers_stand_under_their_own_head_only_when_a_folder_is_called_that() {
+    in_german(|| {
+        let with = |name: &'static str, loose: bool| {
+            open(vault(move |root| {
+                folder(root, "Familie", |family| {
+                    new("WLAN").password("pw").add(family);
+                });
+                folder(root, name, |customers| {
+                    if loose {
+                        new("Preisliste").notes("2027").add(customers);
+                    }
+                    folder(customers, "Nordhafen AG", |nordhafen| {
+                        new("NHP 100").login("N.WEISS").add(nordhafen);
+                        folder(nordhafen, "Archiv", |_| {});
+                    });
+                });
+            }))
+        };
+        for name in ["Kunden", "kunden", "Customers"] {
+            assert_eq!(
+                rows(&with(name, false))[3..8],
+                [
+                    "[Kunden]",
+                    "Nordhafen AG 1 Unfolded",
+                    "  Archiv 0",
+                    "[Ordner]",
+                    "Familie 1",
+                ],
+                "{name}"
+            );
+        }
+        assert_eq!(
+            rows(&with("Kunden", true))[3..6],
+            ["[Kunden]", "Alle Kunden 2", "Nordhafen AG 1 Unfolded"],
+            "the entry beside the customers can be reached"
+        );
+        assert_eq!(
+            rows(&with("Kunden alt", false))[3..7],
+            [
+                "[Ordner]",
+                "Familie 1",
+                "Kunden alt 1 Unfolded",
+                "  Nordhafen AG 1 Unfolded",
+            ]
+        );
+        assert!(!rows(&open(consultant())).contains(&"[Kunden]".to_string()));
+    });
+}
+
+#[test]
+fn a_locked_vault_carries_the_shut_chest() {
+    in_german(|| {
+        let mut state = AppState::default();
+        for path in [VAULT, LOCKED_VAULT, OTHER_VAULT] {
+            state.remember_for_test(path);
+        }
+        state.open_for_test(PathBuf::from(OTHER_VAULT), household());
+        state.park_for_test();
+        state.open_for_test(PathBuf::from(VAULT), consultant());
+        let mut window = open(consultant());
+        window.state = state;
+        window.refresh();
+        assert_eq!(
+            rows(&window)[6..10],
+            ["[Tresore]", "Archiv ShutChest", "Beratung", "Privat"],
+            "by name, so that switching moves no row"
+        );
+        let sidebar = window.vm.sidebar().expect("a sidebar");
+        assert_eq!(sidebar.rows[7].accessible_name(), "Archiv, gesperrt");
+        assert_eq!(
+            sidebar.rows[9].item,
+            SidebarItem::Vault {
+                path: PathBuf::from(OTHER_VAULT),
+                standing: crate::app::read::VaultStanding::Unlocked,
+            }
+        );
+    });
+}
+
+#[test]
+fn two_vaults_of_one_name_say_the_folder_they_are_in() {
+    let mut window = open(household());
+    for path in [
+        "/nonexistent/a/Beratung.kdbx",
+        "/nonexistent/b/Beratung.kdbx",
+    ] {
+        window.state.remember_for_test(path);
+    }
+    window.refresh();
+    let names: Vec<String> = rows(&window)
+        .into_iter()
+        .filter(|name| name.starts_with("Beratung"))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Beratung (a) ShutChest",
+            "Beratung (b) ShutChest",
+            "Beratung (ferrispass-window-tests)",
+        ]
+    );
+}
+
+#[test]
+fn the_foot_says_how_the_sync_stands_and_a_failed_save_comes_first() {
+    in_german(|| {
+        let at = Local::now();
+        let time = crate::i18n::fmt::time(&at);
+        let failed = || SyncStatus::Failed("https://x.example/?token=geheim".into());
+        for (save, sync, state, text) in [
+            (
+                SaveStatus::Idle,
+                SyncStatus::Disconnected,
+                SyncState::Silent,
+                None,
+            ),
+            (SaveStatus::Saved, SyncStatus::Idle, SyncState::Silent, None),
+            (
+                SaveStatus::Saved,
+                SyncStatus::Synced { at, auto_merged: 0 },
+                SyncState::UpToDate(at),
+                Some(format!("Aktuell, {time}")),
+            ),
+            (
+                SaveStatus::Saving,
+                SyncStatus::Syncing,
+                SyncState::Running,
+                Some("Gleicht ab ...".into()),
+            ),
+            (
+                SaveStatus::Idle,
+                SyncStatus::Reconnect {
+                    detail: Some("geheim".into()),
+                },
+                SyncState::SignInNeeded,
+                Some("Anmelden nötig".into()),
+            ),
+            (
+                SaveStatus::Idle,
+                failed(),
+                SyncState::Failed,
+                Some("Nicht abgeglichen".into()),
+            ),
+            (
+                SaveStatus::Failed("/Volumes/geheim".into()),
+                failed(),
+                SyncState::NotSaved,
+                Some("Nicht gesichert".into()),
+            ),
+        ] {
+            let mut window = open(household());
+            window.state.set_status_for_test(save, sync);
+            window.refresh();
+            let sidebar = window.vm.sidebar().expect("a sidebar");
+            assert_eq!(sidebar.sync, state);
+            assert_eq!(sidebar.sync_text.as_deref(), text.as_deref());
+            let vault = sidebar
+                .rows
+                .iter()
+                .find(|row| row.name == "Beratung")
+                .expect("the vault");
+            assert_eq!(
+                vault.end,
+                state.needs_somebody().then_some(EndSign::Attention)
+            );
+        }
+    });
+}

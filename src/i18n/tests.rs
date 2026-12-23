@@ -1618,6 +1618,17 @@ const STANDARD_MESSAGES: [&str; 24] = [
     "msg.security_model",
 ];
 
+/// Texts that open alike on purpose. Quick access and the main window name
+/// the same step, each with what its keys can do: the panel's bar has room for
+/// the user and offers ⌘1, the window's button and its line do not.
+const MEANT_ALIKE: [[&str; 2]; 2] = [
+    [
+        "main.action.pick_production",
+        "quick.footer.prd_select_first",
+    ],
+    ["main.action.sign_in", "quick.footer.sap_login"],
+];
+
 /// How many words two texts may share at their start before they count as
 /// the same message written twice.
 const SAME_OPENING: usize = 4;
@@ -1684,6 +1695,13 @@ fn msg_unique() {
     }
     for language in Language::ALL {
         for duplicate in near_duplicates(&catalogue(language)) {
+            // Only the pair alone: a third text that opens like them counts.
+            let meant = MEANT_ALIKE
+                .iter()
+                .any(|pair| duplicate.starts_with(&format!("{} start alike", pair.join(" and "))));
+            if meant {
+                continue;
+            }
             problems.push(format!("{}: {duplicate}", language.code()));
         }
     }

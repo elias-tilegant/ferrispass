@@ -1,0 +1,758 @@
+//! What is selected, what the keys may do with it, and what ends by itself.
+
+use std::time::{Duration, Instant};
+
+use super::*;
+
+// ------------------------------------------------------ what is selected --
+
+#[test]
+fn nothing_is_selected_when_a_vault_opens() {
+    let window = open(consultant());
+    assert_eq!(window.vm.selected(), None);
+    assert!(matches!(window.page(), Page::NothingSelected(_)));
+}
+
+/// Trap 4: the hand that is about to copy meant the entry that was there. A
+/// row that moves up into its place must not hand out its own password.
+#[test]
+fn a_deleted_entry_gives_way_to_its_neighbor_and_the_keys_wait() {
+    let mut window = open(consultant());
+    window.go_to_folder("Nordhafen AG");
+    window.pick("Nordhafen AG/NHQ 100");
+    assert_eq!(window.vm.hold(), None);
+
+    window.delete("Nordhafen AG/NHQ 100");
+    assert_eq!(window.selected_title().as_deref(), Some("NHP 100"));
+    assert!(!window.vm.is_picked());
+    assert_eq!(window.vm.hold(), Some(Hold::Neighbor));
+    let action = window.entry().action.clone().expect("an action");
+    assert!(!action.takes_return());
+    assert_eq!(
+        action.reason.as_deref(),
+        Some("Select this entry with ↓ first, then ⏎.")
+    );
+    let now = Instant::now();
+    assert_eq!(window.vm.press(PressedBy::Return, now), Press::Nothing);
+    assert!(!window.vm.reveal(FieldId::Password, RevealBy::Key, now));
+
+    // The neighbor waits whatever it is, not only in production.
+    window.pick("Nordhafen AG/Ticketportal");
+    window.delete("Nordhafen AG/Ticketportal");
+    assert_eq!(window.selected_title().as_deref(), Some("mw-db02"));
+    assert_eq!(window.vm.hold(), Some(Hold::Neighbor));
+
+    // ↓ takes it as it is, the next one moves on.
+    window.vm.step(1);
+    window.refresh();
+    assert_eq!(window.selected_title().as_deref(), Some("mw-db02"));
+    assert_eq!(window.vm.hold(), None);
+    window.vm.step(1);
+    window.refresh();
+    assert_eq!(window.selected_title().as_deref(), Some("Wartungsfenster"));
+}
+
+/// The button says that it waits wherever Return does, in the trash too.
+#[test]
+fn a_button_takes_return_exactly_when_return_acts() {
+    let mut window = open(consultant());
+    window.delete("Postfach");
+    window.delete("Nordhafen AG/mw-db02");
+    window.go_to(Place::Trash);
+    let key = window.key("trash/mw-db02");
+    window.vm.pick(&key);
+    window.refresh();
+    let agree = |window: &mut Window| {
+        let action = window.entry().action.clone().expect("an action");
+        let run = matches!(
+            window.vm.press(PressedBy::Return, Instant::now()),
+            Press::Run(..)
+        );
+        assert_eq!(action.takes_return(), run);
+        assert_eq!(action.reason.is_none(), run);
+        run
+    };
+    assert!(agree(&mut window));
+    window
+        .change(|document| document.delete_entry_permanent(key.as_str()))
+        .expect("deleted");
+    window.refresh();
+    assert_eq!(window.selected_title().as_deref(), Some("Postfach"));
+    assert!(!agree(&mut window), "the neighbor waits");
+    window.vm.step(1);
+    window.refresh();
+    assert!(agree(&mut window));
+}
+
+#[test]
+fn the_neighbor_of_the_last_row_is_the_one_above() {
+    let mut window = open(consultant());
+    window.go_to_folder("Nordhafen AG");
+    window.pick("Nordhafen AG/Wartungsfenster");
+    window.delete("Nordhafen AG/Wartungsfenster");
+    assert_eq!(window.selected_title().as_deref(), Some("mw-db02"));
+
+    window.go_to(Place::Favorites);
+    window.pick("Nordhafen AG/NHP 100");
+    window.delete("Nordhafen AG/NHP 100");
+    assert_eq!(
+        window.vm.selected(),
+        None,
+        "nothing is left to stand next to"
+    );
+    assert_eq!(*window.page(), Page::NoFavorites);
+}
+
+#[test]
+fn two_entries_that_go_at_once_leave_the_next_one_that_stays() {
+    let mut window = open(consultant());
+    window.go_to_folder("Nordhafen AG");
+    window.pick("Nordhafen AG/NHD 100");
+    let gone = [
+        window.key("Nordhafen AG/NHD 100"),
+        window.key("Nordhafen AG/NHQ 100"),
+    ];
+    window.change(|document| {
+        for key in &gone {
+            document.delete_entry(key.as_str()).expect("deleted");
+        }
+    });
+    window.refresh();
+    assert_eq!(window.selected_title().as_deref(), Some("NHP 100"));
+}
+
+/// A sync moved the entry to another folder, or somebody took its star. It
+/// is the same entry, so it stays on the page and stays picked, although
+/// the list has no row for it any more.
+#[test]
+fn an_entry_that_moves_stays_selected_and_picked() {
+    let mut window = open(consultant());
+    window.go_to_folder("Nordhafen AG");
+    window.pick("Nordhafen AG/NHP 100");
+    let key = window.key("Nordhafen AG/NHP 100");
+    let Place::Group(brenner) = window.folder("Brenner GmbH") else {
+        panic!("no folder");
+    };
+    window
+        .change(|document| document.move_entry(key.as_str(), &brenner))
+        .expect("moved");
+    window.refresh();
+    assert_eq!(window.vm.selected(), Some(&key));
+    assert!(window.vm.is_picked());
+    assert_eq!(window.vm.hold(), None);
+    assert_eq!(window.list().row(&key), None);
+    assert_eq!(window.entry().folder.as_deref(), Some("Brenner GmbH"));
+}
+
+#[test]
+fn an_edited_entry_stays_selected() {
+    let mut window = open(consultant());
+    window.pick("Nordhafen AG/NHP 100");
+    let key = window.key("Nordhafen AG/NHP 100");
+    window
+        .change(|document| document.toggle_starred(key.as_str()))
+        .expect("changed");
+    assert!(window.refresh().page);
+    assert_eq!(window.vm.selected(), Some(&key));
+    assert!(window.vm.is_picked());
+    assert!(!window.entry().starred);
+}
+
+#[test]
+fn another_place_keeps_the_selection_only_when_it_lists_it() {
+    let mut window = open(consultant());
+    window.pick("Nordhafen AG/NHP 100");
+    window.go_to(Place::Favorites);
+    assert_eq!(window.selected_title().as_deref(), Some("NHP 100"));
+    assert!(window.vm.is_picked());
+    window.go_to_folder("Brenner GmbH");
+    assert_eq!(window.vm.selected(), None);
+}
+
+#[test]
+fn a_folder_that_is_gone_gives_way_to_all_entries() {
+    let mut window = open(consultant());
+    window.go_to_folder("Brenner GmbH");
+    let Place::Group(id) = window.vm.place().clone() else {
+        panic!("no folder");
+    };
+    window
+        .change(|document| document.delete_group(&id))
+        .expect("deleted");
+    window.refresh();
+    assert_eq!(*window.vm.place(), Place::AllItems);
+}
+
+#[test]
+fn arrow_keys_walk_over_the_heads_and_stop_at_both_ends() {
+    let mut window = open(consultant());
+    let mut step = |delta| {
+        window.vm.step(delta);
+        window.refresh();
+        (
+            window.selected_title().expect("selected"),
+            window.vm.is_picked(),
+        )
+    };
+    assert_eq!(step(1), ("Postfach".into(), true));
+    assert_eq!(step(1), ("NHQ 100".into(), true));
+    assert_eq!(step(-1), ("Postfach".into(), true));
+    assert_eq!(step(-1), ("Postfach".into(), true));
+    window.vm.pick_last();
+    window.refresh();
+    assert_eq!(window.selected_title().as_deref(), Some("Wartungsfenster"));
+    window.vm.step(1);
+    assert_eq!(window.selected_title().as_deref(), Some("Wartungsfenster"));
+    window.vm.pick_first();
+    assert_eq!(window.selected_title().as_deref(), Some("Postfach"));
+}
+
+#[test]
+fn a_neighbor_in_the_system_line_opens_without_leaving_the_list() {
+    let mut window = open(consultant());
+    window.go_to(Place::Favorites);
+    window.pick("Nordhafen AG/NHP 100");
+    let quality = window.entry().line.as_ref().expect("a line").stops[1].systems[0]
+        .key
+        .clone();
+    window.vm.pick(&quality);
+    window.refresh();
+    assert_eq!(window.entry().title, "NHQ 100");
+    assert_eq!(*window.vm.place(), Place::Favorites);
+    assert_eq!(window.titles(), ["NHP 100"]);
+
+    window.vm.pick(&EntryKey::new("nobody"));
+    assert_eq!(window.vm.selected(), Some(&quality));
+}
+
+#[test]
+fn an_entry_shown_from_elsewhere_is_found_wherever_it_is() {
+    let mut window = open(consultant());
+    window.go_to_folder("Brenner GmbH");
+    window.search("vpn");
+    let key = window.key("Nordhafen AG/NHP 100");
+    window
+        .vm
+        .show_entry(&window.state, &window.around, key.as_str());
+    assert_eq!(*window.vm.place(), Place::AllItems);
+    assert_eq!(window.vm.query(), "");
+    assert_eq!(window.entry().key, key);
+    assert!(window.vm.is_picked());
+
+    let key = window.delete("Postfach");
+    window
+        .vm
+        .show_entry(&window.state, &window.around, key.as_str());
+    assert_eq!(*window.vm.place(), Place::Trash);
+
+    window
+        .vm
+        .show_entry(&window.state, &window.around, "nobody");
+    assert_eq!(window.vm.selected(), Some(&key), "nothing to show");
+}
+
+/// The last place comes back with its vault, and nothing else does.
+#[test]
+fn a_vault_comes_back_to_its_last_place_and_forgets_the_rest() {
+    let mut window = open(consultant());
+    window.go_to_folder("Brenner GmbH");
+    let place = window.vm.place().clone();
+    window.search("nhp");
+    window.pick("Brenner GmbH/NHP 100");
+    assert!(
+        window
+            .vm
+            .reveal(FieldId::Password, RevealBy::Button, Instant::now())
+    );
+    let document = window.state.document_for_test().database().clone();
+
+    window.state.park_for_test();
+    assert!(window.refresh().any());
+    assert!(window.vm.sidebar().is_none());
+    assert!(window.vm.list().is_none());
+    assert!(window.vm.page().is_none());
+    assert_eq!(window.vm.selected(), None);
+    assert_eq!(window.vm.query(), "");
+    assert_eq!(window.vm.revealed(Instant::now()), None);
+    assert!(!window.refresh().any(), "closed is closed");
+
+    let snapshot = snapshot_from_database(&document);
+    window.state.open_for_test(
+        PathBuf::from(VAULT),
+        VaultDocument::new(document, snapshot, "pw".into(), None),
+    );
+    window.refresh();
+    assert_eq!(*window.vm.place(), place);
+    assert_eq!(window.vm.selected(), None);
+
+    // Another vault straight after it, without a moment in between.
+    window
+        .state
+        .open_for_test(PathBuf::from(OTHER_VAULT), household());
+    window.refresh();
+    assert_eq!(*window.vm.place(), Place::AllItems);
+    assert_eq!(window.titles().len(), 7);
+}
+
+/// A copy of a vault has the same entries under the same ids. What somebody
+/// picked, saw and agreed to in the one says nothing about the other.
+#[test]
+fn another_copy_of_the_same_vault_starts_anew() {
+    let mut window = open(consultant());
+    let copy = window.state.document_for_test().database().clone();
+    let key = window.key("Nordhafen AG/NHP 100");
+    let start = Instant::now();
+    let later = start + Duration::from_secs(1);
+    window.pick("Nordhafen AG/NHP 100");
+    assert_eq!(window.vm.press(PressedBy::Return, start), Press::Asked);
+    let run = Press::Run(key.clone(), Does::SignIn);
+    assert_eq!(window.vm.press(PressedBy::Return, later), run);
+    assert_eq!(window.vm.press(PressedBy::Return, later), run, "once");
+    assert!(window.vm.reveal(FieldId::Password, RevealBy::Button, start));
+    window.vm.was_deleted(&key, start);
+
+    // No refresh in between: nobody sees the moment without a vault.
+    let snapshot = snapshot_from_database(&copy);
+    window.state.open_for_test(
+        PathBuf::from(OTHER_VAULT),
+        VaultDocument::new(copy, snapshot, "pw".into(), None),
+    );
+    window.refresh();
+    assert_eq!(window.vm.selected(), None);
+    assert_eq!(window.vm.revealed(start), None);
+    assert_eq!(window.vm.next_end(), None);
+    assert_eq!(window.vm.press(PressedBy::Return, later), Press::Nothing);
+    window.pick("Nordhafen AG/NHP 100");
+    assert_eq!(window.entry().key, key, "the same id");
+    assert_eq!(
+        window.vm.press(PressedBy::Return, later),
+        Press::Asked,
+        "this one is another production system"
+    );
+}
+
+// ------------------------------------------------- after a search --
+
+/// Nobody picks an entry by deleting it. After the search it is not there.
+#[test]
+fn an_entry_deleted_during_a_search_does_not_come_back_with_its_end() {
+    let mut window = open(consultant());
+    window.pick("Postfach");
+    window.search("ticket");
+    window.delete("Postfach");
+    window.vm.clear_search();
+    window.refresh();
+    assert_eq!(window.vm.selected(), None);
+    assert!(matches!(window.page(), Page::NothingSelected(_)));
+}
+
+#[test]
+fn a_search_starts_on_its_first_match_and_ends_where_it_began() {
+    let mut window = open(consultant());
+    window.pick("Postfach");
+    window.search("ticket");
+    assert_eq!(window.selected_title().as_deref(), Some("Ticketportal"));
+    assert!(!window.vm.is_picked());
+    window.search("vpn");
+    assert_eq!(window.selected_title().as_deref(), Some("Nordhafen VPN"));
+    window.search("no such thing");
+    assert_eq!(window.vm.selected(), None);
+    window.vm.clear_search();
+    window.refresh();
+    assert_eq!(window.selected_title().as_deref(), Some("Postfach"));
+    assert!(window.vm.is_picked());
+
+    // What was picked among the matches is what the search was for.
+    window.search("ticket");
+    window.vm.step(1);
+    window.pick("Nordhafen AG/Ticketportal");
+    window.vm.clear_search();
+    window.refresh();
+    assert_eq!(window.selected_title().as_deref(), Some("Ticketportal"));
+}
+
+/// "nhp" and Return must not end in a customer's production.
+#[test]
+fn return_after_a_search_waits_for_a_choice_in_production() {
+    in_german(|| {
+        let mut window = open(consultant());
+        window.search("nhp");
+        assert_eq!(window.selected_title().as_deref(), Some("NHP 100"));
+        assert_eq!(window.vm.hold(), Some(Hold::Production));
+        let action = window.entry().action.clone().expect("an action");
+        assert!(!action.takes_return());
+        assert_eq!(
+            action.reason.as_deref(),
+            Some("Produktivsystem: erst mit ↓ auswählen, dann ⏎.")
+        );
+        let now = Instant::now();
+        assert_eq!(window.vm.press(PressedBy::Return, now), Press::Nothing);
+        assert!(!window.vm.reveal(FieldId::Password, RevealBy::Key, now));
+
+        window.vm.step(1);
+        window.refresh();
+        assert_eq!(window.vm.hold(), None);
+        assert!(
+            window
+                .entry()
+                .action
+                .clone()
+                .expect("an action")
+                .takes_return()
+        );
+        assert_eq!(window.vm.press(PressedBy::Return, now), Press::Asked);
+    });
+}
+
+#[test]
+fn return_after_a_search_acts_at_once_outside_production() {
+    let mut window = open(consultant());
+    window.search("nhd");
+    let key = window.key("Nordhafen AG/NHD 100");
+    assert!(!window.vm.is_picked());
+    assert_eq!(window.vm.hold(), None);
+    assert_eq!(
+        window.vm.press(PressedBy::Return, Instant::now()),
+        Press::Run(key, Does::SignIn)
+    );
+}
+
+/// The production in a protected field holds as well.
+#[test]
+fn a_protected_production_role_holds_return_too() {
+    let mut window = open(vault(|root| {
+        new("NHD 100")
+            .login("N.WEISS")
+            .server("nhd.example")
+            .secret("SAP_ROLE", "PRD")
+            .add(root);
+    }));
+    window.search("nhd");
+    assert_eq!(window.vm.hold(), Some(Hold::Production));
+}
+
+// ------------------------------------------- the question in production --
+
+#[test]
+fn the_first_sign_in_to_a_production_system_is_asked_about() {
+    in_german(|| {
+        let mut window = open(consultant());
+        window.pick("Nordhafen AG/NHP 100");
+        let key = window.key("Nordhafen AG/NHP 100");
+        let start = Instant::now();
+        assert_eq!(window.vm.press(PressedBy::Return, start), Press::Asked);
+        assert!(window.refresh().page);
+        let page = window.entry();
+        assert_eq!(
+            page.question.as_deref(),
+            Some("Du meldest dich in einem Produktivsystem an: Nordhafen AG, NHP, Mandant 100.")
+        );
+        let action = page.action.as_ref().expect("an action");
+        assert_eq!(action.label, "Ja, in NHP 100 anmelden");
+        let second = page.second.as_ref().expect("a second action");
+        assert_eq!(
+            (second.does, second.label.as_ref()),
+            (Does::Cancel, "Abbrechen")
+        );
+
+        // A Return that was held down is no answer.
+        let soon = start + Duration::from_millis(299);
+        assert_eq!(window.vm.press(PressedBy::Return, soon), Press::Nothing);
+        assert!(window.vm.asks());
+        let later = start + Duration::from_millis(300);
+        let run = Press::Run(key, Does::SignIn);
+        assert_eq!(window.vm.press(PressedBy::Return, later), run);
+        window.refresh();
+        assert_eq!(window.entry().question, None);
+        assert_eq!(
+            window.vm.press(PressedBy::Click, later),
+            run,
+            "once per system for as long as the vault is unlocked"
+        );
+
+        // Each production system asks for itself.
+        window.pick("Nordhafen AG/BWP 200");
+        assert_eq!(window.vm.press(PressedBy::Click, later), Press::Asked);
+    });
+}
+
+/// A click on the button is on the thing it means, so it picks the entry a
+/// search only suggested. The page does not ask with the button and say under
+/// it that Return does not work.
+#[test]
+fn the_question_after_a_click_takes_return() {
+    let mut window = open(consultant());
+    window.search("nhp");
+    let key = window.vm.selected().expect("a suggestion").clone();
+    assert_eq!(window.vm.hold(), Some(Hold::Production));
+    let start = Instant::now();
+    assert_eq!(window.vm.press(PressedBy::Click, start), Press::Asked);
+    window.refresh();
+    let page = window.entry();
+    assert!(page.question.is_some());
+    let action = page.action.as_ref().expect("an action");
+    assert!(action.takes_return());
+    assert_eq!(action.reason, None);
+    assert_eq!(window.vm.hold(), None);
+    let later = start + Duration::from_millis(300);
+    assert_eq!(
+        window.vm.press(PressedBy::Return, later),
+        Press::Run(key, Does::SignIn)
+    );
+}
+
+/// A button that lacks something does nothing, so a click on it picks
+/// nothing either.
+#[test]
+fn a_click_that_does_nothing_picks_nothing() {
+    let mut window = open(vault(|root| {
+        new("NHP 100").user("N.WEISS").add(root);
+    }));
+    window.search("nhp");
+    let now = Instant::now();
+    assert_eq!(window.vm.press(PressedBy::Click, now), Press::Nothing);
+    assert_eq!(window.vm.hold(), Some(Hold::Production));
+}
+
+#[test]
+fn the_question_goes_with_the_entry_it_was_about() {
+    let mut window = open(consultant());
+    let now = Instant::now();
+    let ask = |window: &mut Window| {
+        window.pick("Nordhafen AG/NHP 100");
+        assert_eq!(window.vm.press(PressedBy::Click, now), Press::Asked);
+        window.refresh();
+        assert!(window.entry().question.is_some());
+    };
+    ask(&mut window);
+    window.vm.answer_no();
+    window.refresh();
+    assert_eq!(window.entry().question, None);
+
+    ask(&mut window);
+    window.pick("Postfach");
+    assert!(!window.vm.asks());
+    window.pick("Nordhafen AG/NHP 100");
+    assert_eq!(window.entry().question, None);
+
+    ask(&mut window);
+    window.search("nhp nordhafen");
+    assert!(!window.vm.asks(), "a search starts anew");
+
+    window.vm.clear_search();
+    ask(&mut window);
+    window.delete("Nordhafen AG/NHP 100");
+    assert!(!window.vm.asks());
+}
+
+#[test]
+fn a_button_that_lacks_something_does_nothing() {
+    let mut window = open(consultant());
+    window.pick("Brenner GmbH/NHQ 100");
+    let now = Instant::now();
+    assert_eq!(window.vm.press(PressedBy::Click, now), Press::Nothing);
+    window.pick("Nordhafen AG/Wartungsfenster");
+    assert_eq!(window.vm.press(PressedBy::Click, now), Press::Nothing);
+}
+
+/// The page is what the person saw. Between a change and the next drawing a
+/// press means nothing.
+#[test]
+fn a_press_acts_only_on_the_entry_the_page_shows() {
+    let mut window = open(consultant());
+    window.pick("Postfach");
+    let other = window.key("Nordhafen AG/NHD 100");
+    window.vm.pick(&other);
+    let now = Instant::now();
+    assert_eq!(window.vm.press(PressedBy::Return, now), Press::Nothing);
+    assert!(!window.vm.reveal(FieldId::Password, RevealBy::Button, now));
+    window.refresh();
+    assert_eq!(
+        window.vm.press(PressedBy::Return, now),
+        Press::Run(other, Does::SignIn)
+    );
+}
+
+// ----------------------------------------------------------------- esc --
+
+#[test]
+fn esc_takes_back_one_thing_at_a_time_in_this_order() {
+    let mut state = EscState {
+        waiting_for_code: true,
+        popover: true,
+        question: true,
+        editing: true,
+        changed: true,
+        searching: true,
+        in_list: false,
+    };
+    assert_eq!(esc(state), EscStep::StopWaiting);
+    state.waiting_for_code = false;
+    assert_eq!(esc(state), EscStep::ClosePopover);
+    state.popover = false;
+    assert_eq!(esc(state), EscStep::AnswerNo);
+    state.question = false;
+    assert_eq!(
+        esc(state),
+        EscStep::AskToSave,
+        "a change is never thrown away"
+    );
+    state.changed = false;
+    assert_eq!(esc(state), EscStep::LeaveEditor);
+    state.editing = false;
+    assert_eq!(esc(state), EscStep::ClearSearch);
+    state.searching = false;
+    assert_eq!(esc(state), EscStep::GoToList);
+    state.in_list = true;
+    assert_eq!(esc(state), EscStep::Nothing);
+}
+
+// ------------------------------------------------- what ends by itself --
+
+#[test]
+fn a_secret_is_shown_for_60_seconds_by_the_button_and_6_by_the_key() {
+    let mut window = open(consultant());
+    window.pick("Postfach");
+    let key = window.key("Postfach");
+    let start = Instant::now();
+    for (by, seconds) in [(RevealBy::Key, 6), (RevealBy::Button, 60)] {
+        window.vm.hide_secret();
+        assert!(window.vm.reveal(FieldId::Password, by, start));
+        let end = start + Duration::from_secs(seconds);
+        let last = end - Duration::from_millis(1);
+        assert_eq!(
+            window
+                .vm
+                .revealed(last)
+                .map(|shown| (&shown.key, &shown.field)),
+            Some((&key, &FieldId::Password))
+        );
+        assert_eq!(window.vm.next_end(), Some(end));
+        assert!(!window.vm.end(last));
+        assert_eq!(
+            window.vm.revealed(end),
+            None,
+            "also when the timer that should end it is late"
+        );
+        assert!(window.vm.end(end));
+        assert_eq!(window.vm.next_end(), None);
+    }
+}
+
+#[test]
+fn a_short_look_does_not_cut_short_what_the_button_shows() {
+    let mut window = open(consultant());
+    window.pick("Postfach");
+    let start = Instant::now();
+    assert!(window.vm.reveal(FieldId::Password, RevealBy::Button, start));
+    let later = start + Duration::from_secs(10);
+    assert!(window.vm.reveal(FieldId::Password, RevealBy::Key, later));
+    assert_eq!(window.vm.next_end(), Some(start + Duration::from_secs(60)));
+    let late = start + Duration::from_secs(58);
+    assert!(window.vm.reveal(FieldId::Password, RevealBy::Key, late));
+    assert_eq!(window.vm.next_end(), Some(late + Duration::from_secs(6)));
+}
+
+#[test]
+fn a_shown_secret_goes_with_its_entry() {
+    let now = Instant::now();
+    let shown = || {
+        let mut window = open(consultant());
+        window.pick("Postfach");
+        assert!(window.vm.reveal(FieldId::Password, RevealBy::Button, now));
+        window
+    };
+    let mut window = shown();
+    window.pick("Nordhafen AG/Ticketportal");
+    assert_eq!(window.vm.revealed(now), None);
+    window.pick("Postfach");
+    assert_eq!(window.vm.revealed(now), None, "and does not come back");
+
+    let mut window = shown();
+    window.search("postfach");
+    assert_eq!(window.vm.revealed(now), None, "a search starts anew");
+
+    let mut window = shown();
+    window.delete("Postfach");
+    assert_eq!(window.vm.revealed(now), None);
+
+    let mut window = shown();
+    window.state.park_for_test();
+    window.refresh();
+    assert_eq!(window.vm.revealed(now), None, "locked");
+}
+
+#[test]
+fn only_what_is_hidden_can_be_shown() {
+    let mut window = open(consultant());
+    let now = Instant::now();
+    window.pick("Nordhafen AG/Ticketportal");
+    let mut reveal = |field| window.vm.reveal(field, RevealBy::Button, now);
+    assert!(reveal(FieldId::Password));
+    assert!(reveal(FieldId::Code));
+    assert!(!reveal(FieldId::User));
+    assert!(!reveal(FieldId::Custom("nobody".into())));
+    window.pick("Nordhafen AG/Wartungsfenster");
+    assert!(!window.vm.reveal(FieldId::Password, RevealBy::Button, now));
+}
+
+#[test]
+fn an_entry_can_be_taken_back_for_8_seconds_and_once() {
+    let mut window = open(consultant());
+    window.pick("Postfach");
+    let start = Instant::now();
+    let key = window.key("Postfach");
+    let delete = |window: &mut Window| {
+        window.vm.was_deleted(&key, start);
+        window.delete("Postfach");
+    };
+    delete(&mut window);
+    let last = start + Duration::from_millis(7_999);
+    let end = start + Duration::from_secs(8);
+    assert_eq!(window.vm.next_end(), Some(end));
+    assert_eq!(window.vm.undoable(last).map(|undo| &undo.key), Some(&key));
+    assert_eq!(window.vm.undoable(end), None);
+    assert_eq!(window.vm.undo(end), None);
+    assert_eq!(window.vm.undo(last), Some(key.clone()));
+    assert_eq!(window.vm.undo(last), None, "once");
+}
+
+#[test]
+fn an_entry_that_is_not_in_the_trash_cannot_be_taken_back() {
+    let now = Instant::now();
+    let deleted = || {
+        let mut window = open(consultant());
+        let key = window.delete("Postfach");
+        window.vm.was_deleted(&key, now);
+        assert!(window.vm.undoable(now).is_some());
+        (window, key)
+    };
+    let (mut window, key) = deleted();
+    window
+        .change(|document| document.restore_entry(key.as_str()))
+        .expect("restored");
+    window.refresh();
+    assert_eq!(window.vm.undoable(now), None, "it is back already");
+
+    let (mut window, key) = deleted();
+    window
+        .change(|document| document.delete_entry_permanent(key.as_str()))
+        .expect("deleted");
+    window.refresh();
+    assert_eq!(window.vm.undoable(now), None, "it is gone for good");
+
+    let (mut window, _) = deleted();
+    window.state.park_for_test();
+    window.refresh();
+    assert_eq!(window.vm.undoable(now), None, "locked");
+}
+
+#[test]
+fn a_copy_is_said_in_one_place_only() {
+    let mut window = open(consultant());
+    window.pick("Postfach");
+    let key = window.key("Postfach");
+    assert_eq!(window.vm.copy_shown(&key), CopyShown::AtTheField);
+    window.pick("Nordhafen AG/NHP 100");
+    assert_eq!(window.vm.copy_shown(&key), CopyShown::InTheListHead);
+}
