@@ -5,8 +5,8 @@
 use super::*;
 
 impl AppState {
-    /// Try to rebuild a `SyncBinding` for the just-opened vault from the
-    /// on-disk sync config + the keychain refresh token. Runs in the
+    /// Try to rebuild a `SyncBinding` for the unlocked vault at `path` from
+    /// the on-disk sync config + the keychain refresh token. Runs in the
     /// background and is a no-op for local-only vaults. On
     /// `InvalidGrant` (refresh token revoked), surfaces
     /// `SyncStatus::Reconnect` so the user is prompted to re-authenticate
@@ -18,12 +18,18 @@ impl AppState {
         };
         // Defensive: if Connect just established a binding (during the
         // pick_kdbx_file → request_password → unlock flow), don't trash it.
-        if self.sync.is_some() {
+        if self.has_sync_binding_for(&path) {
             return;
         }
         // Bail on the common case, a local-only vault, without waiting for
         // anything.
         if known_to_have_no_sync_config(crate::sync::config::config_path_for(&path)) {
+            // What failed was a first connection, or the config has gone
+            // since. Either way no push can happen, and none is held.
+            if self.sync_activity_for(&path) == Some(SyncActivity::Failed) {
+                self.pushes_awaiting_restore.remove(&path);
+                self.apply_sync_status_for_session(&path, session, SyncStatus::Disconnected, cx);
+            }
             return;
         }
 
@@ -85,7 +91,9 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let outcome = self.apply_sync_binding_restore(path, session, result);
-        if outcome.repaint {
+        // A parked vault that got its binding back can be synced from the
+        // menu bar, though the window has nothing new to show.
+        if outcome.repaint || outcome.bound {
             cx.notify();
         }
         if outcome.bound {
@@ -139,11 +147,10 @@ impl AppState {
                 ),
             },
             Err(error) => {
-                // Transient (network, etc.) - park in Failed. Note that
-                // without a binding `sync_now` bails silently, so nothing
-                // retries on its own: the Retry button on the restore card
-                // (`retry_sync_restore`) is the way out short of relocking
-                // the vault.
+                // Transient (network, etc.) - park in Failed. Nothing
+                // retries on its own from here: the next save or "Sync now"
+                // does, and so does the Retry button on the restore card
+                // (`retry_sync_restore`).
                 RestoreOutcome {
                     bound: false,
                     repaint: self.route_sync_status_for_session(

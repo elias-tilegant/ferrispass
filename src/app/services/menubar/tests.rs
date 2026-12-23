@@ -1,10 +1,14 @@
+use super::menu::{self, row_id};
 use super::*;
+use crate::app::services::clipboard::ClipboardService;
+use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::platform::status_item::fake::{self, Step};
+use crate::tr;
 use crate::ui::windows::panel::tests::{Harness, entry, open_app};
 use gpui::{AnyWindowHandle, AppContext, TestAppContext};
 use std::time::{Duration, SystemTime};
 
-fn setup(cx: &mut TestAppContext) -> Harness {
+pub(super) fn setup(cx: &mut TestAppContext) -> Harness {
     let app = open_app(cx, &[entry("Work")]);
     fake::enable();
     cx.update(|cx| install(app.state.clone(), cx));
@@ -152,7 +156,7 @@ fn the_image_follows_lock_and_unlock(cx: &mut TestAppContext) {
     let images: Vec<_> = fake::steps()
         .into_iter()
         .filter_map(|s| match s {
-            Step::SetImage { locked } => Some(locked),
+            Step::SetImage { locked, .. } => Some(locked),
             _ => None,
         })
         .collect();
@@ -164,7 +168,7 @@ thread_local! {
     pub(super) static SHOWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn choose(cx: &mut TestAppContext, command: CommandId) {
+pub(super) fn choose(cx: &mut TestAppContext, command: CommandId) {
     fake::right_click();
     cx.run_until_parked();
     let index = fake::shown_menu()
@@ -174,43 +178,6 @@ fn choose(cx: &mut TestAppContext, command: CommandId) {
         .unwrap();
     fake::choose(index);
     cx.run_until_parked();
-}
-
-#[test]
-fn the_menu_lists_the_status_menu_commands_in_table_order() {
-    let context = CommandCtx {
-        locked: false,
-        selection: None,
-        query_empty: true,
-    };
-    let expected: Vec<_> = registry::for_surface(Surface::StatusMenu, &context)
-        .map(|(spec, _)| (spec.id, (spec.label)().to_string()))
-        .collect();
-    let items = rows(false);
-    assert_eq!(items.len(), 5);
-    assert_eq!(
-        items
-            .iter()
-            .map(|(cmd, row)| (*cmd, row.label.clone()))
-            .collect::<Vec<_>>(),
-        expected
-    );
-    assert_eq!(
-        items.iter().map(|(_, r)| r.key).collect::<Vec<_>>(),
-        [None, None, Some('l'), Some(','), Some('q')]
-    );
-    for (command, row) in items {
-        assert_eq!(command_for(row.id), Some(command));
-    }
-    assert_eq!(command_for(0), None);
-    assert_eq!(command_for(u32::MAX), None);
-}
-
-#[test]
-fn lock_everything_is_missing_while_everything_is_locked() {
-    let items = rows(true);
-    assert_eq!(items.len(), 4);
-    assert!(!items.iter().any(|(id, _)| *id == CommandId::APP_LOCK_ALL));
 }
 
 #[gpui::test]
@@ -277,7 +244,8 @@ fn only_clicks_on_the_item_count_as_activity(cx: &mut TestAppContext) {
     assert!(idle() >= IDLE);
     lock(&app, cx);
     assert!(idle() >= IDLE);
-    refresh(false);
+    app.state.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
     assert!(idle() >= IDLE);
 }
 
@@ -287,7 +255,11 @@ fn the_observer_leaves_the_clock_alone_on_unlock(cx: &mut TestAppContext) {
     // here so the only observer of the new vault is the menu bar item.
     let state = cx.new(|_| AppState::default());
     fake::enable();
-    cx.update(|cx| install(state.clone(), cx));
+    cx.update(|cx| {
+        let pasteboard = FakePasteboard::new(AccessBehavior::Default);
+        ClipboardService::install_for_test(cx, Box::new(pasteboard));
+        install(state.clone(), cx);
+    });
     activity::reset(SystemTime::now() - IDLE);
     unlock(&state, cx);
     assert_eq!(fake::configured_menu().len(), 5);
@@ -332,51 +304,18 @@ fn the_menu_rows_follow_lock_and_unlock(cx: &mut TestAppContext) {
     let changes = fake::steps()
         .into_iter()
         .filter_map(|s| match s {
-            Step::SetMenu { rows } => Some(rows),
+            Step::SetMenu(menu) => Some(menu),
             _ => None,
         })
         .collect::<Vec<_>>();
-    let expected = |locked| {
-        rows(locked)
-            .into_iter()
-            .map(|(_, row)| row)
-            .collect::<Vec<_>>()
+    let expected = |unlocked| {
+        let facts = menu::Facts {
+            unlocked,
+            ..Default::default()
+        };
+        menu::build(&facts, std::time::Instant::now(), chrono::Local::now())
     };
-    assert_eq!(changes, [expected(true), expected(false), expected(true)]);
-}
-
-#[gpui::test]
-fn nothing_from_a_vault_reaches_the_item(cx: &mut TestAppContext) {
-    let app = locked_start(cx);
-    unlock(&app.state, cx);
-    lock(&app, cx);
-    let labels = fake::labels();
-    let locked = tr!("menubar.state.locked").to_string();
-    assert_eq!(
-        labels,
-        [
-            locked.clone(),
-            tr!("menubar.state.unlocked").to_string(),
-            locked
-        ]
-    );
-    let mut texts = labels;
-    for step in fake::steps() {
-        if let Step::SetMenu { rows } = step {
-            texts.extend(rows.into_iter().map(|r| r.label));
-        }
-    }
-    assert_eq!(texts.len(), 3 + 4 + 5 + 4);
-    for text in texts {
-        for marker in [
-            "SENTINEL-TITLE-7Qx",
-            "SENTINEL-USER-7Qx",
-            "sentinel-7qx.invalid",
-            "SENTINEL-VAULT-7Qx",
-        ] {
-            assert!(!text.contains(marker));
-        }
-    }
+    assert_eq!(changes, [expected(0), expected(1), expected(0)]);
 }
 
 #[test]
@@ -388,7 +327,7 @@ fn the_menu_bar_item_writes_no_log_line() {
     probe::rust_files(&dir, &mut files);
     assert!(files.contains(&dir.join("mod.rs")) && files.contains(&dir.join("compose.rs")));
     for file in files {
-        if file == dir.join("tests.rs") {
+        if file == dir.join("tests.rs") || file == dir.join("status_tests.rs") {
             continue;
         }
         let source = probe::code_only(&std::fs::read_to_string(&file).unwrap());

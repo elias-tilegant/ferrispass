@@ -121,6 +121,19 @@ impl Countdown {
         }
         (self.left(now).as_secs_f32() / whole.as_secs_f32()).clamp(0., 1.)
     }
+
+    /// The time that is left at `now` in `steps` equal parts of the whole
+    /// time, counting the one that has begun: all of them at the start, 1 in
+    /// the last part and 0 once it is over.
+    pub fn steps_left(&self, now: Instant, steps: u8) -> u8 {
+        let whole = self.deadline.saturating_duration_since(self.started);
+        if whole.is_zero() {
+            return 0;
+        }
+        // Whole nanoseconds, so a step ends exactly where the next begins.
+        let left = self.left(now).min(whole).as_nanos() * u128::from(steps);
+        u8::try_from(left.div_ceil(whole.as_nanos())).unwrap_or(steps)
+    }
 }
 
 /// The state of the clipboard at one moment, to tell later whether anyone

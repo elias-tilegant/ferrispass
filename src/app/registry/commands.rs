@@ -19,6 +19,8 @@ impl CommandId {
     pub const ENTRY_SHOW_IN_APP: CommandId = CommandId("entry.show_in_app");
     pub const APP_QUICK_ACCESS: CommandId = CommandId("app.quick_access");
     pub const APP_OPEN: CommandId = CommandId("app.open");
+    pub const APP_SYNC_NOW: CommandId = CommandId("app.sync_now");
+    pub const APP_CLEAR_COPY: CommandId = CommandId("app.clear_copy");
     pub const APP_LOCK_ALL: CommandId = CommandId("app.lock_all");
     pub const APP_SETTINGS: CommandId = CommandId("app.settings");
     pub const APP_QUIT: CommandId = CommandId("app.quit");
@@ -126,7 +128,7 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         enabled: any_entry,
         touches_secret: false,
     },
-    // The menu bar item's menu will list the commands it offers in this order.
+    // The menu bar item's menu lists the commands it offers in this order.
     CommandSpec {
         id: CommandId::APP_QUICK_ACCESS,
         label_key: "action.quick_access.label",
@@ -141,6 +143,30 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         id: CommandId::APP_OPEN,
         label_key: "action.open.label",
         label: || tr!("action.open.label"),
+        keys: &[],
+        surfaces: &[Surface::StatusMenu],
+        target: TargetKind::None,
+        enabled: always,
+        touches_secret: false,
+    },
+    // Syncs every unlocked vault that can. The menu bar item shows it only
+    // where a vault syncs, which the situation here does not tell.
+    CommandSpec {
+        id: CommandId::APP_SYNC_NOW,
+        label_key: "action.sync_now.label",
+        label: || tr!("action.sync_now.label"),
+        keys: &[],
+        surfaces: &[Surface::StatusMenu],
+        target: TargetKind::None,
+        enabled: sync,
+        touches_secret: false,
+    },
+    // Takes our copy off the clipboard. The menu bar item shows it only while
+    // that copy is there. It reads no secret and hands none on.
+    CommandSpec {
+        id: CommandId::APP_CLEAR_COPY,
+        label_key: "action.clear_copy.label",
+        label: || tr!("action.clear_copy.label"),
         keys: &[],
         surfaces: &[Surface::StatusMenu],
         target: TargetKind::None,
@@ -221,6 +247,17 @@ fn once_picked(ctx: &CommandCtx, applies: impl FnOnce(&Selection) -> bool) -> En
 /// not: what Return does on a row nobody picked is never a surprise.
 fn primary(ctx: &CommandCtx) -> Enablement {
     once_picked(ctx, |_| true)
+}
+
+/// Why a sync waits. The menu bar item shows it for the greyed out command.
+const UNLOCK_FIRST: &str = "menubar.sync.unlock_first";
+
+fn sync(ctx: &CommandCtx) -> Enablement {
+    if ctx.locked {
+        Enablement::Disabled(UNLOCK_FIRST)
+    } else {
+        Enablement::Enabled
+    }
 }
 
 /// The selected entry, while the app is unlocked. Every command on an entry

@@ -29,6 +29,7 @@ impl AppState {
             self.deferred_conflicts.remove(target);
             self.remote_kdf_confirmations.remove(target);
             self.remote_merges_in_flight.remove(target);
+            self.last_synced.remove(target);
         }
         if let Some(target) = target {
             let generation = self
@@ -314,14 +315,18 @@ impl AppState {
     }
 
     /// Mirror of `apply_save_status` for the cloud-sync lifecycle. Notifies
-    /// only when the active vault was touched.
+    /// when the active vault was touched, and when any vault has been synced or
+    /// turns out not to sync at all.
     pub(super) fn apply_sync_status(
         &mut self,
         target: &Path,
         status: SyncStatus,
         cx: &mut Context<Self>,
     ) {
-        if self.route_sync_status(target, status) {
+        // The menu bar item says when every vault was last synced and offers
+        // a sync where one of them does, so a parked one counts too.
+        let told = matches!(status, SyncStatus::Synced { .. } | SyncStatus::Disconnected);
+        if self.route_sync_status(target, status) || told {
             cx.notify();
         }
     }
@@ -336,6 +341,9 @@ impl AppState {
         // sites is the only way it cannot be forgotten at one of them.
         if matches!(status, SyncStatus::Synced { .. } | SyncStatus::Idle) {
             self.clear_sync_backoff(target);
+        }
+        if let SyncStatus::Synced { at, .. } = &status {
+            self.last_synced.insert(target.to_path_buf(), *at);
         }
         // A cost question belongs to the remote it was asked about. Once the
         // sync is healthy again or the vault is no longer synced, it is

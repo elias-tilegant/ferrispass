@@ -49,6 +49,8 @@ The commands so far:
 | `entry.show_in_app` | Show in FerrisPass | In FerrisPass zeigen | `cmd-o` | Panel |
 | `app.quick_access` | Quick Access | Schnellzugriff | | menu bar item |
 | `app.open` | Open FerrisPass | FerrisPass öffnen | | menu bar item |
+| `app.sync_now` | Sync now | Jetzt abgleichen | | menu bar item |
+| `app.clear_copy` | Clear copy now | Kopie jetzt löschen | | menu bar item |
 | `app.lock_all` | Lock everything | Alles sperren | `cmd-l` | Panel, menu bar item |
 | `app.settings` | Settings | Einstellungen | `cmd-,` | Panel, menu bar item |
 | `app.quit` | Quit | Beenden | `cmd-q` | menu bar item |
@@ -74,9 +76,10 @@ Each row reads its word with `tr!("action.<verb>.label")` in a small function, s
 - Copy code needs a one-time code, Copy user name a user name, Copy address any address.
 - Open address opens only http and https. An address without a scheme, such as `github.com/login`, counts as https, because that is how the main window opens it. `ftp:`, `javascript:`, `file:` and other schemes can be copied but not opened.
 - Lock everything is hidden while everything is locked.
+- Sync now is disabled while everything is locked. Whether a vault syncs, and for Clear copy now whether a copy is there, the context does not say; the menu bar item leaves those rows out itself.
 - Quick Access, Open FerrisPass, Settings, Quit and Close are always there.
 
-`for_surface(surface, ctx)` lists what a surface shows, in table order, without the hidden commands. For the menu bar item that is Quick Access, Open FerrisPass, Lock everything, Settings and Quit.
+`for_surface(surface, ctx)` lists what a surface shows, in table order, without the hidden commands. For the menu bar item that is Quick Access, Open FerrisPass, Sync now, Clear copy now, Lock everything, Settings and Quit.
 
 ## Return and production systems
 
@@ -133,7 +136,7 @@ All five gates pass on every commit: `cargo fmt --all --check`, `cargo clippy --
 | `locked_hides_every_entry_command`, `no_selection_hides_every_entry_command` | a command on an entry is offered while the app is locked or nothing is selected |
 | `copy_code_needs_otp`, `copy_username_needs_a_user_name` | Copy code or Copy user name is offered in any situation other than an unlocked app with an entry selected that has one |
 | `open_url_needs_http_or_https` | an address other than http or https counts as one, Open address is offered in any situation other than an unlocked app with an http or https address selected, or Copy address in any situation other than an unlocked app with an address selected |
-| `status_menu_has_exactly_the_five_items` | the menu bar item's menu gains, loses or reorders an item |
+| `status_menu_has_exactly_the_seven_items` | the menu bar item's menu gains, loses or reorders an item |
 | `panel_more_lists_every_panel_command` | the panel's list of all commands misses one, or one is disabled that should not be |
 
 These rules were broken on purpose, one at a time, and each time the named test failed:
@@ -142,7 +145,7 @@ These rules were broken on purpose, one at a time, and each time the named test 
 - Commands on an entry while the app is locked, `locked_hides_every_entry_command`: the lock not looked at.
 - `label_key_matches_label`: a row whose `label_key` names another command's word.
 - Open address, `open_url_needs_http_or_https`: `ftp` let through, any address that is not empty opened, a few named schemes kept out instead of only http and https let through, and any address opened on a row the user picked.
-- `status_menu_has_exactly_the_five_items`: Copy password added to the menu bar item's menu.
+- `status_menu_has_exactly_the_seven_items`: Copy password added to the menu bar item's menu.
 - `only_entry_primary_takes_return`: Open address on Return.
 - `exactly_these_commands_touch_a_secret`: Copy password without the mark, and Open website with it.
 - `primary_label_names_the_main_action`: Return's word read from its own row.
