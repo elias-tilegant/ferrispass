@@ -2050,7 +2050,7 @@ fn why_the_password_was_not_stored_is_written_down(cx: &mut TestAppContext) {
         panic!("one line: {notes:?}");
     };
     assert!(note.contains("-34018"), "{note}");
-    for secret in ["nordhafen", ".kdbx", "/", "pw"] {
-        assert!(!note.contains(secret), "{secret} in {note}");
+    for sentinel in ["nordhafen", ".kdbx", "/", "pw"] {
+        assert!(!note.contains(sentinel), "{sentinel} in {note}");
     }
 }
