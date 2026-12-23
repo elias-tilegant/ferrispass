@@ -101,7 +101,8 @@ impl RenderOnce for BlankTitle {
 }
 
 /// The head of a page with somebody on it: he sits on the line under the
-/// head, where the labels are, and the words stand on the axis.
+/// head, where the labels are, and the words stand on the axis. Where the
+/// labels stand over their values, he stands over the words.
 #[derive(IntoElement)]
 pub struct Shelf {
     shape: EntryShape,
@@ -127,19 +128,27 @@ impl Shelf {
 impl RenderOnce for Shelf {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let shape = self.shape;
+        let shelf = div()
+            .debug_selector(|| "fp-shelf".into())
+            .flex()
+            .border_b_1()
+            .border_color(cx.ds().colors.entry_line.hsla);
+        if shape.stacked() {
+            return shelf
+                .flex_col()
+                .items_start()
+                .gap(u(dimension::SPACE_8))
+                .pb(u(14.))
+                .child(self.figure)
+                .child(div().w_full().child(self.title));
+        }
         // The figure is wider than a label. What it has more of stands out to
         // the left, and the words stay on the axis.
         let out = if shape.narrow() { 10. } else { 16. };
-        div()
-            .debug_selector(|| "fp-shelf".into())
-            .flex()
-            .when(shape.stacked(), |this| this.flex_col())
+        shelf
             .items_end()
-            .when(shape.stacked(), |this| this.items_start())
             .ml(u(-out))
-            .gap(u(if shape.stacked() { 0. } else { shape.gap() }))
-            .border_b_1()
-            .border_color(cx.ds().colors.entry_line.hsla)
+            .gap(u(shape.gap()))
             .child(
                 div()
                     .flex()
@@ -156,7 +165,6 @@ impl RenderOnce for Shelf {
                     .min_w(px(0.))
                     .pt(u(2.))
                     .pb(u(14.))
-                    .when(shape.stacked(), |this| this.pl(u(out)))
                     .child(self.title),
             )
     }
@@ -232,6 +240,9 @@ impl AxisLine {
 
 impl RenderOnce for AxisLine {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        // The first line under a shelf has the line of the shelf over it.
+        // Beside its value the label starts lower anyway, over it it does not.
+        let under_a_shelf = self.shape.stacked() && !self.lined && self.label.is_some();
         line(
             self.shape,
             self.label.map(|label| div().child(label)),
@@ -244,6 +255,7 @@ impl RenderOnce for AxisLine {
             },
             cx,
         )
+        .when(under_a_shelf, |this| this.pt(u(10.)))
     }
 }
 
@@ -315,5 +327,52 @@ impl RenderOnce for Welcome {
                         .children(self.others),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::super::super::probe;
+    use super::super::axis::EntryColumn;
+    use super::super::measure::EntryStep;
+    use super::*;
+
+    /// Whatever the shape, the words have their room beside or under the
+    /// figure, and what follows comes under them.
+    #[gpui::test]
+    fn nothing_lies_on_the_words_of_a_shelf(cx: &mut TestAppContext) {
+        for step in [EntryStep::Full, EntryStep::Narrow, EntryStep::Stacked] {
+            let shape = EntryShape::of(step);
+            let cx = probe::window(cx, move |_, _| {
+                let figure = div()
+                    .debug_selector(|| "figure".into())
+                    .w(u(Shelf::figure_width(shape)))
+                    .h(u(60.));
+                let title = BlankTitle::new("title", "Nothing found for \u{201c}harbor\u{201d}")
+                    .text("Names, users, addresses, folders and tags were searched.");
+                // In the column of a page, whose height is given: there a
+                // child without a size of its own gets none.
+                let page = EntryColumn::new("page", "Entry", shape)
+                    .child(Shelf::new(shape, figure, title))
+                    .child(div().debug_selector(|| "next".into()).h(px(10.)).w_full());
+                div()
+                    .flex()
+                    .w(px(400.))
+                    .h(px(500.))
+                    .child(page)
+                    .into_any_element()
+            });
+            let mut of = |name| cx.debug_bounds(name).expect(name);
+            let (figure, title) = (of("figure"), of("fp-blank-title"));
+            let (text, next) = (of("fp-blank-text"), of("next"));
+            assert!(!figure.intersects(&title), "{step:?}: {figure:?} {title:?}");
+            let over = figure.bottom() <= title.top();
+            assert_eq!(over, shape.stacked(), "{step:?}: {figure:?} {title:?}");
+            assert!(title.bottom() <= text.top(), "{step:?}");
+            assert!(text.bottom() <= next.top(), "{step:?}: {text:?} {next:?}");
+            assert!(figure.bottom() <= next.top() + px(1.), "{step:?}");
+        }
     }
 }

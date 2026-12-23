@@ -87,7 +87,7 @@ The view adds a key context, `MainWindow`, beside the one of the app while a vau
 
 ## What it does not do yet
 
-These still open in their old shape, over the new window or in its place: the editor, new folders, settings, a sync conflict, the vault switcher and the toasts of the editor. On those screens a strip as high as a title bar moves the window.
+These still have their old shape. The editor with its toasts, the dialog for a folder and the vault switcher lie over the new window. Settings, a sync conflict and connecting a team vault take its place, below a strip as high as a title bar that moves the window.
 
 Not there, and therefore not drawn:
 

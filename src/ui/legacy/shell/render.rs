@@ -59,8 +59,25 @@ impl Focusable for AppShell {
 }
 
 impl AppShell {
-    fn render_modal_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    /// What lies over the vault. The editor brings the old vault with it, so
+    /// it only comes from here while the new view is drawn.
+    fn render_modal_overlay(
+        &self,
+        over_new_view: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
         let overlay = self.state.read(cx).overlay();
+        if over_new_view {
+            match overlay {
+                Overlay::AddEntry | Overlay::EditEntry { .. } => {
+                    return Some(crate::ui::screens::add_entry::dialog(self, cx));
+                }
+                Overlay::AddGroup { .. } | Overlay::RenameGroup { .. } => {
+                    return Some(crate::ui::screens::add_group::dialog(self, cx));
+                }
+                _ => {}
+            }
+        }
         if matches!(overlay, Overlay::VaultSwitcher) {
             return Some(self.vault_switcher.clone().into_any_element());
         }
@@ -111,7 +128,7 @@ impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let new_view = self.drawn_main_view(window, cx);
         // The new view says itself how long a copy has left.
-        let says_it_itself = new_view.is_some();
+        let in_new_view = new_view.is_some();
         let body = match new_view {
             Some(view) => view.into_any_element(),
             None => AppShell::render_body(self, window, cx),
@@ -122,8 +139,8 @@ impl Render for AppShell {
         });
         let clipboard_deadline = ClipboardService::handle(cx).read(cx).deadline();
         let clipboard_pill =
-            Self::render_clipboard_pill(clipboard_deadline.filter(|_| !says_it_itself));
-        let modal_overlay = self.render_modal_overlay(cx);
+            Self::render_clipboard_pill(clipboard_deadline.filter(|_| !in_new_view));
+        let modal_overlay = self.render_modal_overlay(in_new_view, cx);
 
         // The commands of the new view come first, on the same element.
         let root = match self.shown_main_view(cx) {

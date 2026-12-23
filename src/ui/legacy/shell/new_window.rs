@@ -2,9 +2,10 @@
 //!
 //! While the switch for it is on (`ui::windows::main`), the shell draws
 //! [`MainView`] in the place of the old list and entry. Everything else is
-//! still drawn by the old screens: settings, the editor, the lock screen.
-//! They know nothing of a window without a title bar, so they stand below a
-//! strip that is as high as one.
+//! still drawn by the old screens. Dialogs, the editor among them, lie over
+//! the view. Settings, a conflict and the lock screen take its place. They
+//! know nothing of a window without a title bar, so they stand below a strip
+//! that is as high as one.
 
 use std::rc::Rc;
 
@@ -60,13 +61,7 @@ impl AppShell {
         let state = self.state.read(cx);
         let replaced = matches!(
             state.overlay(),
-            Overlay::Settings
-                | Overlay::Connect
-                | Overlay::Conflict
-                | Overlay::AddEntry
-                | Overlay::EditEntry { .. }
-                | Overlay::AddGroup { .. }
-                | Overlay::RenameGroup { .. }
+            Overlay::Settings | Overlay::Connect | Overlay::Conflict
         );
         let open = matches!(state.vault_status(), VaultStatus::Open { .. });
         (open && !replaced && self.lock_screen(window, cx).is_none()).then(|| view.clone())
