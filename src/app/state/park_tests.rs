@@ -1625,19 +1625,22 @@ fn an_unsaved_merge_stays_unless_the_vault_was_changed(cx: &mut gpui::TestAppCon
             let base = state.document_generation_for_session(&path, session_id);
             let base = base.expect("the vault");
             let session = sync_session_of(session_id);
-            let mut merged = Database::new();
-            merged.root_mut().add_entry();
+            let merged = || {
+                let mut merged = Database::new();
+                merged.root_mut().add_entry();
+                DecodedDatabase::new(merged, Default::default())
+            };
 
-            assert!(!state.install_unsaved_merge(&path, session, base + 1, merged.clone(), cx));
+            assert!(!state.install_unsaved_merge(&path, session, base + 1, merged(), cx));
             assert_eq!(
                 state.document_generation_for_session(&path, session_id),
                 Some(base),
                 "{place}: the older merge went over a newer change"
             );
             let other = sync_session_of(VaultSessionId(u64::MAX));
-            assert!(!state.install_unsaved_merge(&path, other, base, merged.clone(), cx));
+            assert!(!state.install_unsaved_merge(&path, other, base, merged(), cx));
 
-            assert!(state.install_unsaved_merge(&path, session, base, merged, cx));
+            assert!(state.install_unsaved_merge(&path, session, base, merged(), cx));
             let document = state.document_for_session(&path, session_id);
             let entries = document.expect("the vault").snapshot().entry_count;
             assert_eq!(entries, 1, "{place}: the merge is gone");
@@ -1816,7 +1819,7 @@ fn a_merge_copies_the_open_vault_after_the_decrypt(cx: &mut gpui::TestAppContext
         let VaultStatus::Open { document, .. } = &mut state.vault else {
             panic!("the vault is open");
         };
-        document.replace_database(local);
+        document.replace_database(DecodedDatabase::new(local, document.known_icons()));
         before
     });
     cx.run_until_parked();

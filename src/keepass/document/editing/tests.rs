@@ -5,7 +5,7 @@ use zeroize::Zeroizing;
 use super::*;
 use crate::domain::{VaultGroup, VaultSnapshot};
 use crate::keepass::KeePassRepository;
-use crate::keepass::document::{EntryField, EntryFile};
+use crate::keepass::document::{DecodedDatabase, EntryField, EntryFile};
 
 fn named(title: &str, password: &str) -> EntryDraft {
     EntryDraft {
@@ -212,7 +212,7 @@ fn nothing_is_put_back_into_a_merged_vault() {
     let mut bench = bench();
     let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
     bench.save(&mut editing, "first try");
-    let merged = bench.doc.database.clone();
+    let merged = DecodedDatabase::new(bench.doc.database.clone(), bench.doc.known_icons());
     bench.doc.replace_database(merged);
     bench.save(&mut editing, "second try");
     assert_eq!(bench.passwords().1.len(), 2);

@@ -13,8 +13,8 @@ use crate::domain::{VaultEntry, VaultSnapshot};
 use crate::keepass::limits::KdfCost;
 use crate::keepass::merge::{ConflictKind, ConflictReport, Side};
 use crate::keepass::{
-    Deleted, EditDone, EditOutcome, EntryDraft, MutationError, OpenedEntry, OtpDisplay,
-    SavePayload, StrengthReport, VaultDocument,
+    DecodedDatabase, Deleted, EditDone, EditOutcome, EntryDraft, MutationError, OpenedEntry,
+    OtpDisplay, SavePayload, StrengthReport, VaultDocument,
 };
 use crate::sync::auth::{AccessToken, DeviceCodeChallenge};
 use crate::sync::config::SyncConfig;
@@ -1379,6 +1379,9 @@ mod selection_tests;
 
 #[cfg(test)]
 mod search_tests;
+
+#[cfg(test)]
+mod merge_icon_tests;
 
 #[cfg(test)]
 mod characterization_tests;

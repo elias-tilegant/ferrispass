@@ -5,7 +5,7 @@
 use super::*;
 use crate::app::VaultStatus;
 use crate::domain::{CustomField, VaultGroup, VaultSnapshot};
-use crate::keepass::{EntryFile, VaultDocument};
+use crate::keepass::{DecodedDatabase, EntryFile, VaultDocument};
 use crate::ui::screens::entry_question::value_on_screen;
 use gpui::TestAppContext;
 use gpui_component::Root;
@@ -30,6 +30,11 @@ fn field(key: &str, value: &str, protected: bool) -> CustomField {
 fn key_file() -> EntryFile {
     let contents = Zeroizing::new(b"-----BEGIN-----".to_vec());
     EntryFile::new("key.pem", contents).expect("it is small")
+}
+
+/// Puts another content into the open vault, as a merge does.
+fn replace_database(document: &mut VaultDocument, database: ::keepass::db::Database) {
+    document.replace_database(DecodedDatabase::new(database, document.known_icons()));
 }
 
 /// The main window over a vault with two folders and one entry, which is
@@ -583,7 +588,7 @@ fn a_folder_dialog_knows_what_was_typed_and_what_is_there(cx: &mut TestAppContex
             } else {
                 folder.name = " Work ".into();
             }
-            document.replace_database(database);
+            replace_database(document, database);
         });
         cx.run_until_parked();
     };
@@ -665,7 +670,7 @@ impl Bench {
                 entry.fields.remove(key);
             }
             entry.set_unprotected(" Code ", "1");
-            document.replace_database(database);
+            replace_database(document, database);
         });
         cx.run_until_parked();
     }
@@ -900,6 +905,44 @@ fn a_secret_that_is_taken_over_stays_covered(cx: &mut TestAppContext) {
     );
 }
 
+/// The person took the protection away here, and a new protected value came
+/// from elsewhere. Taking that one takes its protection as well, in the field
+/// and in the vault.
+#[gpui::test]
+fn taking_the_other_value_takes_its_protection_back(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.typed(cx, EntryField::Password, "typed here");
+    app.typed_row(cx, "KEY_FILE", "KEY_FILE", "placeholder");
+    app.in_shell(cx, |shell, _, cx| {
+        let mut rows = shell.new_entry_custom_fields.iter();
+        let row = rows.find(|row| row.key_input.read(cx).value() == "KEY_FILE");
+        let row = row.expect("its row").id;
+        shell.toggle_custom_field_protected(row, cx);
+    });
+    app.fields_elsewhere(cx, |entry| {
+        entry.password = Zeroizing::new("from elsewhere".into());
+        entry.custom_fields = vec![field("KEY_FILE", "new secret", true)];
+    });
+    app.save(cx);
+    assert_eq!(app.asked(cx), [EntryField::Password, extra("KEY_FILE")]);
+    app.choose(cx, 1, Choice::Other);
+    app.save(cx);
+    assert_eq!(app.asked(cx), [EntryField::Password], "still open");
+    app.shell.read_with(cx, |shell, cx| {
+        let mut rows = shell.new_entry_custom_fields.iter();
+        let row = rows.find(|row| row.key_input.read(cx).value() == "KEY_FILE");
+        let row = row.expect("its row");
+        assert_eq!(row.value_input.read(cx).value(), "new secret");
+        assert!(row.protected && row.value_input.read(cx).presentation().is_masked());
+    });
+    app.choose(cx, 0, Choice::Mine);
+    assert!(!app.editor_is_open(cx));
+    assert_eq!(
+        app.fields(cx).custom_fields,
+        [field("KEY_FILE", "new secret", true)]
+    );
+}
+
 /// An extra field called like a built-in one used to replace it, past every
 /// question. Two extra fields of one name kept only the last.
 #[gpui::test]
@@ -957,7 +1000,7 @@ fn the_folder_in_the_editor_is_the_one_it_opened_with(cx: &mut TestAppContext) {
         let work = crate::keepass::repository::find_group_id(&database, &app.work);
         let folder = database.group_mut(work.expect("the folder"));
         folder.expect("the folder").remove();
-        document.replace_database(database);
+        replace_database(document, database);
     });
     cx.run_until_parked();
     assert_eq!(shown(&app, cx), Some(app.personal.clone()), "it is gone");

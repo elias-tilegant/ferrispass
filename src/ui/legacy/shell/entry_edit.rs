@@ -508,7 +508,8 @@ impl AppShell {
     }
 
     /// Puts another value into the row of the extra field `key`. Whether it is
-    /// protected comes along, unless the person has changed that here.
+    /// protected comes along, also where the person had changed that here:
+    /// otherwise a secret from elsewhere would stand there in clear text.
     fn fill_row(
         &mut self,
         id: usize,
@@ -518,21 +519,13 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let was_protected = self.entry_edit.opened.as_ref().and_then(|opened| {
-            let mut held = opened.fields().custom_fields.iter();
-            held.find(|field| field.key == key)
-                .map(|field| field.protected)
-        });
         let mut rows = self.new_entry_custom_fields.iter_mut();
         let Some(row) = rows.find(|row| row.id == id) else {
             return;
         };
-        if was_protected.is_none_or(|was| was == row.protected) {
-            row.protected = protected;
-        }
-        let masked = row.protected;
+        row.protected = protected;
         row.value_input.update(cx, |input, cx| {
-            input.set_masked(masked, window, cx);
+            input.set_masked(protected, window, cx);
             input.set_value(value, window, cx);
         });
         let filled = FilledRow {

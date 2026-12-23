@@ -869,11 +869,11 @@ impl AppState {
             return;
         }
         let merged_for_document = merged.clone();
-        let Some(payload) =
-            self.save_payload_for_database_for_session(target, session.vault, merged)
-        else {
+        let Some(document) = self.document_for_session(target, session.vault) else {
             return;
         };
+        let payload = document.save_payload_for_database(merged);
+        let known_icons = document.known_icons();
 
         // Hold the per-path save slot for the whole of phase 1 so ordinary
         // saves queue behind the merge write instead of racing it on disk.
@@ -896,9 +896,20 @@ impl AppState {
         // on the pre-merge in-memory state while the already-merged bytes
         // sat on disk - the next ordinary save would clobber the merge
         // with stale data.
+        //
+        // The icons the merge brought in are decoded here as well, which can
+        // take seconds. That comes before the save, so that nothing holds up
+        // installing the merged file once it is published. "Discard changes
+        // and lock" stops the decoding before the next icon. The save is not
+        // started then, so both copies of the merged database and the key go
+        // at once.
         let save_path = local_path.clone();
-        let local_save_task =
-            cx.background_spawn(async move { payload.save_to_with_abort(&save_path, &abort) });
+        let local_save_task = cx.background_spawn(async move {
+            match DecodedDatabase::with_abort(merged_for_document, known_icons, &abort) {
+                Some(merged) => (payload.save_to_with_abort(&save_path, &abort), Some(merged)),
+                None => (Err(crate::keepass::SaveError::Aborted), None),
+            }
+        });
 
         let callback_path = local_path;
 
@@ -908,7 +919,8 @@ impl AppState {
             // `move` (which would also consume `callback_path`, still
             // needed by phase 2 below).
             let mut history_slot = Some(history_entries);
-            let (save_receipt, save_error) = match local_save_task.await {
+            let (saved, merged) = local_save_task.await;
+            let (save_receipt, save_error) = match saved {
                 Ok(receipt) => (Some(receipt), None),
                 Err(error) => (None, Some((error.trouble(), error.to_string()))),
             };
@@ -927,13 +939,16 @@ impl AppState {
                             let error = "merge save failed before publication";
                             (SaveTrouble::Other, error.to_string())
                         });
-                        let installed = state.install_unsaved_merge(
-                            &callback_path,
-                            session,
-                            base_generation,
-                            merged_for_document,
-                            cx,
-                        );
+                        // There is none when its decoding was aborted.
+                        let installed = merged.is_some_and(|merged| {
+                            state.install_unsaved_merge(
+                                &callback_path,
+                                session,
+                                base_generation,
+                                merged,
+                                cx,
+                            )
+                        });
                         if installed && let Some(entries) = history_slot.take() {
                             state.append_sync_history_for(&callback_path, entries);
                         }
@@ -975,6 +990,12 @@ impl AppState {
                     if state.document_generation_for_session(&callback_path, session.vault)
                         != Some(base_generation)
                     {
+                        // What failed before is over all the same. The save
+                        // that follows is no repeat of it, and nobody may
+                        // quit over it.
+                        if receipt.is_durable() && state.save_worked(session.vault) {
+                            cx.notify();
+                        }
                         state.request_save_for_session(
                             callback_path.clone(),
                             session.vault,
@@ -993,12 +1014,14 @@ impl AppState {
                         }
                         return None;
                     }
-                    let installed = state.replace_database_for_session(
-                        &callback_path,
-                        session.vault,
-                        merged_for_document,
-                        cx,
-                    );
+                    let installed = merged.is_some_and(|merged| {
+                        state.replace_database_for_session(
+                            &callback_path,
+                            session.vault,
+                            merged,
+                            cx,
+                        )
+                    });
                     if installed && let Some(entries) = history_slot.take() {
                         state.append_sync_history_for(&callback_path, entries);
                     }

@@ -1,11 +1,10 @@
-//! The search group: a search field over a result list, under one node.
+//! The search group: a search line over a result list, under one node.
 //!
-//! The quick panel, the command palette and the main window each show a
-//! search field over a list of results. Keyboard focus stays in the field,
-//! so typing goes on while ↑ and ↓ move the selection, and the selected row
-//! tells GPUI that it is the active descendant, the element VoiceOver
-//! treats as focused. GPUI acts on that only while an ancestor of the row
-//! has focus, and the field stands next to the list, not around it.
+//! Keyboard focus stays in the search field, so typing goes on while ↑ and ↓
+//! move the selection, and the selected row tells GPUI that it is the active
+//! descendant, the element VoiceOver treats as focused. GPUI acts on that
+//! only while an ancestor of the row has focus, and the field stands next to
+//! the list, not around it.
 //!
 //! So the group is a node around both, a group with a name, and tracks the
 //! focus handle of the field's GPUI Kit input. While the field has focus,
@@ -20,9 +19,17 @@
 //! copy of the handle is no tab stop, so Tab and Shift-Tab reach the field
 //! once, as without the group.
 //!
-//! The copper thread hangs in the gap under the field. A group that can show
-//! it has a wider gap from the start, so that the thread keeps clear of the
-//! field's focus ring, which is copper too, and nothing moves when it shows.
+//! The group holds three more things, all handed in by the caller:
+//!
+//! - What stands beside the list, the preview, 316 points wide on a surface
+//!   of its own with a line between the two.
+//! - What stands in the place of an empty list, since a list of no rows
+//!   would leave most of the panel blank.
+//! - What lies over both, the action list, in the lower right corner. It has
+//!   to be in here: its selected row claims to be the active descendant like
+//!   a row of the results does, and that holds under the focused node only.
+//!   While it is there, the result list is not the one with the focus
+//!   ([`ResultList::focused`]), so that only one of the two claims.
 //!
 //! In the locked panel the field can hold a password typed ahead, which
 //! must not reach the group, the list or a row. Like the secret field, the
@@ -32,28 +39,27 @@
 //! same `build` that `render` uses.
 
 use gpui::{
-    App, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::{CopyThread, ResultList, TextField};
-use crate::ui::ds::tokens::dimension;
+use super::{ResultList, SearchLine};
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::u;
 
-/// How far under the field the thread stands, in points: in the middle
-/// between the field's focus ring, which takes 4, and the list, at 12.
-const THREAD_BELOW_FIELD: f32 = 7.0;
-
-/// A search field and its result list, under one node.
+/// A search line and its result list, under one node.
 #[derive(IntoElement)]
 pub struct SearchGroup {
     id: ElementId,
     name: SharedString,
     description: Option<SharedString>,
-    field: TextField,
-    thread: Option<CopyThread>,
+    line: SearchLine,
     list: ResultList,
+    beside: Option<AnyElement>,
+    instead: Option<AnyElement>,
+    over: Option<AnyElement>,
 }
 
 impl SearchGroup {
@@ -62,7 +68,7 @@ impl SearchGroup {
     pub fn new(
         id: impl Into<ElementId>,
         name: impl Into<SharedString>,
-        field: TextField,
+        line: SearchLine,
         list: ResultList,
     ) -> Self {
         let name = name.into();
@@ -71,73 +77,81 @@ impl SearchGroup {
             id: id.into(),
             name,
             description: None,
-            field,
-            thread: None,
+            line,
             list,
+            beside: None,
+            instead: None,
+            over: None,
         }
     }
 
-    /// The thread that shows how long a copy is still on the clipboard, in
-    /// the gap under the field.
-    pub fn thread(mut self, thread: CopyThread) -> Self {
-        self.thread = Some(thread);
+    /// What stands to the right of the list, such as the preview of the
+    /// selected entry.
+    pub fn beside(mut self, preview: impl IntoElement) -> Self {
+        self.beside = Some(preview.into_any_element());
         self
     }
 
-    /// What VoiceOver reads after the group's name, such as the panel
-    /// footer's sentence while the list is empty and no row can carry it.
+    /// What stands in the place of the list while it has no row. With rows
+    /// it is not drawn.
+    pub fn instead(mut self, content: impl IntoElement) -> Self {
+        self.instead = Some(content.into_any_element());
+        self
+    }
+
+    /// What lies over the list and the preview, in the lower right corner,
+    /// such as the action list, no higher than the room under the search
+    /// line. A click beside it is the caller's to catch.
+    pub fn over(mut self, content: impl IntoElement) -> Self {
+        self.over = Some(content.into_any_element());
+        self
+    }
+
+    /// What VoiceOver reads after the group's name, such as the action bar's
+    /// sentence while the list is empty and no row can carry it.
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
         self
     }
 
     /// The group's elements, before `assemble` puts them in place. The
-    /// field and the list go on as the caller made them.
+    /// line and the list go on as the caller made them.
     fn build(self, cx: &App) -> Built {
-        let focus = self.field.focus_handle(cx);
-        // Without a row the group is as high as its field, so that what the
-        // panel says instead follows right below it.
+        let colors = cx.ds().colors;
+        let focus = self.line.focus_handle(cx);
         let empty = self.list.is_empty();
-        let gap = if self.thread.is_some() {
-            dimension::SPACE_12
-        } else {
-            dimension::SPACE_8
-        };
-        let group = group(self.id, self.name, self.description, &focus)
-            .flex()
-            .flex_col();
         Built {
-            group: if empty {
-                group.w_full().flex_none()
-            } else {
-                group.gap(u(gap)).size_full()
-            },
-            above: div().relative().flex_none(),
-            field: self.field,
-            gap: div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .top_full()
-                .pt(u(THREAD_BELOW_FIELD)),
-            thread: self.thread,
-            frame: if empty {
-                div().h_0()
-            } else {
-                div().flex_1().min_h(px(0.))
-            },
+            group: group(self.id, self.name, self.description, &focus)
+                .relative()
+                .flex()
+                .flex_col()
+                .size_full(),
+            line: self.line,
+            body: div().flex().flex_1().min_h(px(0.)).w_full(),
+            frame: div()
+                .debug_selector(|| "fp-search-group-list".into())
+                .flex_1()
+                .min_w(px(0.))
+                .h_full()
+                .overflow_hidden(),
             list: self.list,
+            instead: self.instead.filter(|_| empty),
+            aside: self.beside.is_some().then(|| aside(colors)),
+            beside: self.beside,
+            corner: self.over.is_some().then(corner),
+            over: self.over,
         }
     }
 
     /// Every element `render` builds from the group `make` returns, each
     /// read as the tests read it: the group off the element `render`
-    /// returns, so whatever is set on it on the way counts too, the box
-    /// around the list, and the list box and every row of the list that
-    /// `build` hands to `assemble`. The field is left out: its node is the
-    /// Kit input's, which holds what is typed as its value unless the input
-    /// masks it. `make` builds the group once for its node and once for the
-    /// elements inside.
+    /// returns, so whatever is set on it on the way counts too, the boxes
+    /// around the list and beside it, and the list box and every row of the
+    /// list that `build` hands to `assemble`. The field is left out: its node
+    /// is the Kit input's, which holds what is typed as its value unless the
+    /// input masks it. What the caller handed in is left out too: the caller
+    /// built it and reads it. `make` builds the group once for its node and
+    /// once for the elements inside.
     #[cfg(test)]
     pub(crate) fn parts(
         make: impl Fn() -> Self,
@@ -150,40 +164,80 @@ impl SearchGroup {
         // compile until it is listed here. The group is read above.
         let Built {
             group: _,
-            above,
-            field: _,
-            gap,
-            thread,
+            line,
+            body,
             frame,
             list,
+            instead: _,
+            aside,
+            beside: _,
+            corner,
+            over: _,
         } = make().build(cx);
-        let mut parts = vec![
-            group,
-            part("above", above),
-            part("gap", gap),
-            part("frame", frame),
-        ];
-        parts.extend(
-            thread
-                .and_then(|thread| thread.strip())
-                .map(|strip| part("thread", strip)),
-        );
+        let mut parts = vec![group, part("body", body), part("frame", frame)];
+        parts.extend(line.strip().map(|strip| part("thread", strip)));
+        parts.extend(aside.map(|aside| part("aside", aside)));
+        parts.extend(corner.map(|corner| part("corner", corner)));
         parts.extend(list.parts(window, cx));
         parts
     }
 }
 
-/// Every element the group builds: its own node, the box of the field, the
-/// field, the box that hangs in the gap below it, the copper thread in that
-/// box, the box that gives the list the room below the field, and the list.
+/// Every element the group builds: its own node, the search line, the box
+/// under it, in that the box of the list with the list or what stands in its
+/// place, and the box beside it, and the corner for what lies over both.
 struct Built {
     group: Stateful<Div>,
-    above: Div,
-    field: TextField,
-    gap: Div,
-    thread: Option<CopyThread>,
+    line: SearchLine,
+    body: Div,
     frame: Div,
     list: ResultList,
+    instead: Option<AnyElement>,
+    aside: Option<Div>,
+    beside: Option<AnyElement>,
+    corner: Option<Div>,
+    over: Option<AnyElement>,
+}
+
+/// The box beside the list: its own surface, and a line towards the list,
+/// which alone tells the two apart with increased contrast. The line lies on
+/// the surface and takes no room, so that the content has the same margin on
+/// both sides.
+fn aside(colors: &ColorSet) -> Div {
+    div()
+        .debug_selector(|| "fp-search-group-aside".into())
+        .relative()
+        .flex_none()
+        .w(u(dimension::WIDTH_PANEL_PREVIEW))
+        .h_full()
+        .overflow_hidden()
+        .bg(colors.panel_preview_bg.hsla)
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .h_full()
+                .w(px(1.))
+                .bg(colors.border_separator.hsla),
+        )
+}
+
+/// Where what lies over the list stands: 8 points above the lower edge, its
+/// right edge where the field cards and the bar's last key end, and its top
+/// at least as far under the search line. The box is as high as that room
+/// and answers no click; what lies in it stands at its foot and gets lower
+/// when it is higher than that.
+fn corner() -> Div {
+    div()
+        .debug_selector(|| "fp-search-group-corner".into())
+        .absolute()
+        .right(u(dimension::SPACE_16))
+        .bottom(u(dimension::SPACE_8))
+        .top(u(dimension::HEIGHT_PANEL_SEARCH + dimension::SPACE_8))
+        .flex()
+        .flex_col()
+        .justify_end()
 }
 
 /// The group's own node: a group with its name and description that tracks
@@ -212,18 +266,33 @@ fn group(
     group
 }
 
-/// Puts what the group builds in place: the field with the thread in the gap
-/// under it, then the list in its box.
+/// Puts what the group builds in place: the search line, under it the list
+/// with what stands beside it, and over both what lies in the corner.
 fn assemble(built: Built) -> Stateful<Div> {
+    let content = match built.instead {
+        Some(instead) => instead,
+        None => built.list.into_any_element(),
+    };
+    let beside = built.beside;
+    let over = built.over;
     built
         .group
+        .child(built.line)
         .child(
             built
-                .above
-                .child(built.field)
-                .child(built.gap.children(built.thread)),
+                .body
+                .child(built.frame.child(content))
+                .children(built.aside.map(|aside| aside.children(beside))),
         )
-        .child(built.frame.child(built.list))
+        .children(built.corner.map(|corner| corner.children(over)))
+}
+
+#[cfg(test)]
+impl SearchGroup {
+    /// The rows that say they are the active descendant, by their place.
+    pub(crate) fn claiming_rows(&self, window: &mut Window, cx: &mut App) -> Vec<usize> {
+        self.list.claiming_rows(window, cx)
+    }
 }
 
 impl RenderOnce for SearchGroup {
@@ -244,8 +313,9 @@ mod tests {
     use gpui_component::IconName;
     use gpui_component::input::InputState;
 
-    use super::super::{Button, Row, RowParts, ThreadState, Tile, VaultBadge, probe};
+    use super::super::{Button, CopyThread, Row, RowParts, ThreadState, Tile, VaultBadge, probe};
     use super::*;
+    use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
 
     fn text(value: &'static str) -> SharedString {
         SharedString::new_static(value)
@@ -271,40 +341,62 @@ mod tests {
         })
     }
 
-    /// The thread stands between the field and the list, clear of the focus
-    /// ring around the field and of the first row, and a copy moves neither.
+    /// A copy on the thread, a preview beside the list and something over
+    /// both: the rows stand where they stood without any of them, and what
+    /// stands in the place of an empty list does not show next to rows.
     #[gpui::test]
-    fn the_thread_stands_clear_of_the_ring_and_moves_nothing(cx: &mut TestAppContext) {
+    fn nothing_moves_the_list_and_everything_has_its_place(cx: &mut TestAppContext) {
         let running = ThreadState::Running {
             share: 1.,
             seconds: 10,
         };
         let mut places = Vec::new();
-        for state in [ThreadState::Idle, running] {
+        for (state, over) in [
+            (ThreadState::Idle, false),
+            (running, false),
+            (running, true),
+        ] {
             let cx = probe::window(cx, move |window, cx| {
+                window.set_rem_size(px(TEXT_SIZE_STANDARD));
                 let input = cx.new(|cx| InputState::new(window, cx));
-                let field = TextField::new("query", &input, text("Search"));
+                let line = SearchLine::new("query", &input, text("Search"))
+                    .thread(CopyThread::new("thread", state).on_clear(|_, _, _| {}));
+                let list = results(1, false).inset(dimension::SPACE_8);
+                let group = SearchGroup::new("search", text("Search"), line, list)
+                    .beside(div().size_full())
+                    .instead(div().debug_selector(|| "instead".into()).size_full());
+                let group = if over {
+                    group.over(div().debug_selector(|| "over".into()).size(px(40.)))
+                } else {
+                    group
+                };
                 div()
-                    .w(px(400.))
-                    .h(px(240.))
-                    .child(
-                        SearchGroup::new("search", text("Search"), field, results(1, false))
-                            .thread(CopyThread::new("thread", state).on_clear(|_, _, _| {})),
-                    )
+                    .w(u(dimension::WIDTH_PANEL))
+                    .h(px(424.))
+                    .child(group)
                     .into_any_element()
             });
-            let thread = cx.debug_bounds("fp-copy-thread").expect("the thread");
+            let line = cx.debug_bounds("fp-search-line").expect("the line");
             let row = cx.debug_bounds("fp-row").expect("the row");
-            let field = cx.debug_bounds("fp-text-field-input").expect("the field");
-            let ring = px(dimension::FOCUS_GAP + dimension::FOCUS_WIDTH);
-            assert!(thread.top() - field.bottom() >= ring + px(2.), "{state:?}");
-            assert!(row.top() - thread.bottom() >= px(2.), "{state:?}");
-            places.push((thread, row));
+            let aside = cx.debug_bounds("fp-search-group-aside").expect("beside");
+            assert_eq!(aside.size.width, px(dimension::WIDTH_PANEL_PREVIEW));
+            assert_eq!(aside.top(), line.bottom(), "right under the line");
+            assert_eq!(aside.bottom(), px(424.), "down to the end");
+            assert_eq!(aside.right(), line.right());
+            assert!(row.right() < aside.left(), "the row ends before it");
+            assert!(row.top() >= line.bottom(), "and starts under the line");
+            assert!(cx.debug_bounds("instead").is_none(), "there is a row");
+            if let Some(over) = cx.debug_bounds("over") {
+                assert_eq!(line.right() - over.right(), px(dimension::SPACE_16));
+                assert_eq!(aside.bottom() - over.bottom(), px(dimension::SPACE_8));
+            }
             if let Some(strip) = cx.debug_bounds("fp-copy-thread-strip") {
                 assert!(strip.bottom() <= row.top(), "a click on the row is its own");
             }
+            places.push(row);
         }
         assert_eq!(places[0], places[1], "nothing moves");
+        assert_eq!(places[0], places[2], "nothing moves");
     }
 
     /// The group is a node of its own: a group with its name, which
@@ -313,13 +405,13 @@ mod tests {
     fn the_group_is_a_named_node_that_takes_focus(cx: &mut TestAppContext) {
         let read = probe::in_frame(cx, |window, cx| {
             let state = cx.new(|cx| InputState::new(window, cx));
-            let field = TextField::new("query", &state, text("Search"));
+            let field = SearchLine::new("query", &state, text("Search"));
             let plain = SearchGroup::new("search", text("Search"), field, results(2, false));
             let element = RenderOnce::render(plain, window, cx).into_element();
             let (role, node) = probe::node_of(&element);
             let id = probe::element_id(element);
 
-            let field = TextField::new("query", &state, text("Search"));
+            let field = SearchLine::new("query", &state, text("Search"));
             let described = SearchGroup::new("search", text("Search"), field, results(0, false))
                 .description(text("No matches. Return: search the web."));
             let (_, described) = probe::node(RenderOnce::render(described, window, cx));
@@ -350,7 +442,7 @@ mod tests {
     fn a_search_group_needs_a_name_in_every_build(cx: &mut TestAppContext) {
         probe::in_frame(cx, |window, cx| {
             let state = cx.new(|cx| InputState::new(window, cx));
-            let field = TextField::new("query", &state, text("Search"));
+            let field = SearchLine::new("query", &state, text("Search"));
             let _ = SearchGroup::new("search", SharedString::default(), field, results(1, false));
         });
     }
@@ -381,7 +473,7 @@ mod tests {
                 before: cx.focus_handle().tab_stop(true),
                 after: cx.focus_handle().tab_stop(true),
             });
-            let field = TextField::new("query", &parts.state, text("Search"));
+            let field = SearchLine::new("query", &parts.state, text("Search"));
             let list = results(3, verbs).selected(selected.get());
             let middle = if grouped {
                 SearchGroup::new("search", text("Search"), field, list).into_any_element()

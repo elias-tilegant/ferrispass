@@ -156,7 +156,7 @@ pub fn rank(input: RankInput<'_>) -> Vec<Ranked<'_>> {
 /// included: the same SID and client, read the way the exact identifier
 /// tier reads them and so never from a protected field, or the same title,
 /// compared the way identifiers are. 0 for no results, 1 when the first row
-/// is unique, so a footer can warn when the row Return would act on has a
+/// is unique, so a surface can warn when the row Return would act on has a
 /// twin.
 pub fn tie_count(ranked: &[Ranked<'_>]) -> usize {
     let Some(first) = ranked.first() else {

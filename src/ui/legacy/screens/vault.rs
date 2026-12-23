@@ -1054,6 +1054,18 @@ fn footer_button(
     style: FooterStyle,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
+    footer_button_if(true, id, text, style, on_click)
+}
+
+/// The same for a button that can't be pressed for the moment. It is dimmed
+/// and keeps its place.
+fn footer_button_if(
+    enabled: bool,
+    id: &'static str,
+    text: &'static str,
+    style: FooterStyle,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> AnyElement {
     let (bg, fg, bd, hover_bg) = match style {
         FooterStyle::Default => (
             palette::panel(),
@@ -1070,6 +1082,7 @@ fn footer_button(
     };
     div()
         .id(id)
+        .debug_selector(move || id.to_string())
         .h(px(28.))
         .px(px(12.))
         .rounded(px(6.))
@@ -1082,9 +1095,11 @@ fn footer_button(
         .flex()
         .items_center()
         .justify_center()
-        .hover_press(hover_bg)
         .child(text)
-        .on_click(on_click)
+        .when(enabled, |this| {
+            this.hover_press(hover_bg).on_click(on_click)
+        })
+        .when(!enabled, |this| this.opacity(0.45))
         .into_any_element()
 }
 
@@ -2784,7 +2799,7 @@ fn locked_pending_panel(
         // no save can ever work it is the way out, and the main button.
         .when_some(ways_out.discard, |this, enabled| {
             if ways_out.discard_armed {
-                this.child(confirm_discard(cx))
+                this.child(confirm_discard(enabled, cx))
             } else {
                 this.child(toolbar_button(
                     "locked-discard-arm",
@@ -2815,7 +2830,7 @@ fn locked_pending_panel(
     v_flex().flex_1().gap_3().p_6().child(text).child(buttons)
 }
 
-fn confirm_discard(cx: &mut Context<AppShell>) -> impl gpui::IntoElement {
+fn confirm_discard(enabled: bool, cx: &mut Context<AppShell>) -> impl gpui::IntoElement {
     v_flex()
         .items_center()
         .gap_2()
@@ -2828,7 +2843,8 @@ fn confirm_discard(cx: &mut Context<AppShell>) -> impl gpui::IntoElement {
         .child(
             h_flex()
                 .gap_2()
-                .child(footer_button(
+                .child(footer_button_if(
+                    enabled,
                     "locked-discard-confirm",
                     "Discard and lock",
                     FooterStyle::Danger,

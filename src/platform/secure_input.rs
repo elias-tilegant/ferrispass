@@ -542,6 +542,7 @@ pub(crate) mod fake {
         enables: AtomicUsize,
         disables: AtomicUsize,
         most_outstanding: AtomicUsize,
+        refuses_now: Mutex<Option<OsStatus>>,
         refuse_next_disable: Mutex<Option<OsStatus>>,
         during_disable: Mutex<Option<DisableHook>>,
     }
@@ -554,6 +555,7 @@ pub(crate) mod fake {
                 enables: AtomicUsize::new(0),
                 disables: AtomicUsize::new(0),
                 most_outstanding: AtomicUsize::new(0),
+                refuses_now: Mutex::new(None),
                 refuse_next_disable: Mutex::new(None),
                 during_disable: Mutex::new(None),
             }
@@ -569,6 +571,14 @@ pub(crate) mod fake {
 
         pub(crate) fn enables(&self) -> usize {
             self.enables.load(Ordering::SeqCst)
+        }
+
+        /// Every Enable from now on fails with `status`.
+        pub(crate) fn refuse_enables(&self, status: OsStatus) {
+            *self
+                .refuses_now
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(status);
         }
 
         /// Disables that succeeded.
@@ -603,6 +613,13 @@ pub(crate) mod fake {
         fn enable(&self) -> Result<(), HoldError> {
             if let Some(error) = self.refusal {
                 return Err(error);
+            }
+            let refuses = *self
+                .refuses_now
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(status) = refuses {
+                return Err(HoldError::Os(status));
             }
             let enables = self.enables.fetch_add(1, Ordering::SeqCst) + 1;
             self.most_outstanding

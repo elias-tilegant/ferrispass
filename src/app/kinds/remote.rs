@@ -67,13 +67,25 @@ impl RemoteAccess {
 }
 
 /// Remote access recognised by a word in the title, the URL or a tag: VPN or
-/// the name of a known program. VPN alone leaves the program open.
+/// the name of a known program, or by the address of a remote desktop. VPN
+/// and such an address leave the program open.
 pub(super) fn guess(entry: &VaultEntry) -> Option<RemoteAccess> {
     let program = named_program(entry);
-    let found = program.is_some() || words(entry).any(|word| word.eq_ignore_ascii_case("vpn"));
+    let found = program.is_some()
+        || words(entry).any(|word| word.eq_ignore_ascii_case("vpn"))
+        || leads_to_a_desktop(&entry.url);
     found.then_some(RemoteAccess {
         program,
         source: Source::Heuristic,
+    })
+}
+
+/// Whether `url` opens a remote desktop. No browser goes there.
+fn leads_to_a_desktop(url: &str) -> bool {
+    url.trim().split_once("://").is_some_and(|(scheme, _)| {
+        ["rdp", "vnc"]
+            .iter()
+            .any(|desktop| scheme.eq_ignore_ascii_case(desktop))
     })
 }
 

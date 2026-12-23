@@ -52,7 +52,7 @@ impl AppState {
             .deferred_lock_sessions
             .iter()
             .filter(|(_, session)| matches!(session.save_status, SaveStatus::Failed(_)))
-            .min_by_key(|(id, _)| id.0)
+            .min_by_key(|(id, _)| self.place_behind_the_lock(**id))
             .map_or(SaveStatus::Saving, |(_, session)| {
                 session.save_status.clone()
             });

@@ -6,7 +6,8 @@
 //!
 //! Why DuckDuckGo and not the site's own `/favicon.ico`:
 //! - One CDN, one TLS handshake - much faster for a batch
-//! - DDG normalises sizes / formats and serves a sensible default
+//! - Most sites have an icon there, though not all in a size and a format
+//!   that can be used (see `usable`)
 //! - No `<link rel="icon">` HTML scraping required
 //!
 //! Privacy note: every URL hostname in the user's vault gets sent to
@@ -39,15 +40,17 @@ pub enum FaviconError {
     Empty(usize),
     #[error("response too large ({0} bytes); aborted to keep DB lean")]
     Oversized(usize),
-    #[error("response is not a PNG FerrisPass can show")]
+    #[error("response is neither a PNG nor an ICO FerrisPass can show")]
     Unusable,
 }
 
 /// Fetch a favicon for the given entry URL via DuckDuckGo's icon service.
 /// Returns the image bytes only when `crate::custom_icon` takes them, the
-/// same check an icon passes every time the vault is read: PNG, within the
-/// limits. The service answers for many sites with an ICO, and storing one
-/// would grow the vault by an icon FerrisPass never shows.
+/// same check an icon passes every time the vault is read: a PNG or an ICO,
+/// within the limits. The service answers for most sites with an ICO, some of
+/// them in a few colors from a palette. Storing one of those would grow the
+/// vault by an icon FerrisPass never shows. An icon of 16 pixels is taken,
+/// although it is too small to be drawn on a Retina display.
 pub fn fetch_favicon(entry_url: &str) -> Result<Vec<u8>, FaviconError> {
     let host = host_from_url(entry_url).ok_or(FaviconError::NoHost)?;
     let target = format!("https://icons.duckduckgo.com/ip3/{host}.ico");
@@ -80,7 +83,7 @@ pub fn fetch_favicon(entry_url: &str) -> Result<Vec<u8>, FaviconError> {
     usable(bytes)
 }
 
-/// `bytes`, when they are an icon FerrisPass can show.
+/// `bytes`, when the decoder for the icons of a vault takes them.
 fn usable(bytes: Vec<u8>) -> Result<Vec<u8>, FaviconError> {
     if crate::custom_icon::decode(&bytes).is_none() {
         return Err(FaviconError::Unusable);
@@ -99,15 +102,21 @@ fn host_from_url(input: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::custom_icon::tests::png;
+    use crate::custom_icon::tests::{plain_ico, png};
 
-    /// What the vault could not show is not stored in it.
+    /// What the decoder refuses is not stored in the vault.
     #[test]
-    fn only_an_icon_the_vault_can_show_is_kept() {
+    fn only_an_icon_the_decoder_takes_is_kept() {
         let icon = png(32, 32);
         assert_eq!(usable(icon.clone()).expect("a PNG"), icon);
-        let ico = [&[0, 0, 1, 0, 1, 0][..], &[0; 200]].concat();
-        assert!(matches!(usable(ico), Err(FaviconError::Unusable)));
+        let ico = plain_ico(32);
+        assert_eq!(usable(ico.clone()).expect("an ICO"), ico, "as it came");
+        // The bits of a pixel: 8 of them are the number of a color.
+        let mut numbered = ico;
+        numbered[22 + 14] = 8;
+        assert!(matches!(usable(numbered), Err(FaviconError::Unusable)));
+        let broken = [&[0, 0, 1, 0, 1, 0][..], &[0; 200]].concat();
+        assert!(matches!(usable(broken), Err(FaviconError::Unusable)));
         assert!(matches!(usable(png(600, 600)), Err(FaviconError::Unusable)));
     }
 

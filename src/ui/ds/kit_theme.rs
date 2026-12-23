@@ -82,7 +82,9 @@ pub(super) fn switch(
     });
     // `change` loads the config of the mode even when the mode stays the same.
     match choice {
-        ThemeChoice::System => Theme::sync_system_appearance(window, cx),
+        // The app is asked, not the window: a window that was forced to
+        // light or dark says so until AppKit has told it otherwise.
+        ThemeChoice::System => Theme::sync_system_appearance(None, cx),
         ThemeChoice::Light => Theme::change(ThemeMode::Light, window, cx),
         ThemeChoice::Dark => Theme::change(ThemeMode::Dark, window, cx),
     }
