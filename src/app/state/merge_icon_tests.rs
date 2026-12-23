@@ -83,6 +83,7 @@ fn synced(cx: &mut TestAppContext) -> Synced {
             remote_url: "https://example.invalid/vault.kdbx".into(),
             authenticated_at: None,
             remote_bookmark: None,
+            tenant: None,
             uploaded_local_revision: None,
         },
         access_token: AccessToken {

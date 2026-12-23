@@ -18,6 +18,7 @@ use thiserror::Error;
 
 use crate::sync::auth::AccessToken;
 use crate::sync::http;
+use crate::sync::link::FileLink;
 
 const GRAPH_BASE: &str = "https://graph.microsoft.com/v1.0";
 
@@ -105,7 +106,7 @@ pub struct DriveItem {
 /// One `.kdbx` file the search endpoint returned. Carries everything the
 /// picker UI needs to display, plus the durable identifiers we need to wire
 /// up sync without re-resolving by URL.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DriveItemHit {
     pub item_id: String,
     pub site_id: String,
@@ -130,6 +131,8 @@ pub enum UploadOutcome {
 #[derive(Debug, Clone)]
 pub struct User {
     pub email: String,
+    /// Invited from outside to the organization the token is for.
+    pub is_guest: bool,
 }
 
 // ---------- public API ----------
@@ -173,13 +176,59 @@ pub fn me(token: &AccessToken) -> Result<User, GraphError> {
     let url = format!("{GRAPH_BASE}/me?$select=mail,userPrincipalName");
     let body = http_get(&url, token)?;
     let resp: MeResponse = parse_json(&body)?;
+    // The name of a guest is made from the address at home:
+    // `anna_example.com#EXT#@contoso.onmicrosoft.com`.
+    let is_guest = (resp.user_principal_name.as_deref()).is_some_and(|name| name.contains("#EXT#"));
     // `mail` can be null for some accounts (especially personal MS accounts);
     // userPrincipalName is the always-present fallback.
     let email = resp
         .mail
         .or(resp.user_principal_name)
         .ok_or(GraphError::MissingField("mail or userPrincipalName"))?;
-    Ok(User { email })
+    Ok(User { email, is_guest })
+}
+
+/// The file behind a link that somebody shared, or behind its address in the
+/// browser. `None` for a folder.
+///
+/// Built URL: `/shares/{link}/driveItem?$select=...`
+///
+/// As in the browser, whoever follows a sharing link has access to the file
+/// from then on. Without that only the link would open it, and the next sync
+/// asks for the file by its id.
+pub fn item_behind_link(
+    link: &FileLink,
+    token: &AccessToken,
+) -> Result<Option<DriveItemHit>, GraphError> {
+    let url = format!(
+        "{GRAPH_BASE}/shares/{link}/driveItem\
+         ?$select=id,name,webUrl,lastModifiedDateTime,parentReference,file",
+        link = link.sharing_token(),
+    );
+    let body = send_metadata(
+        http::metadata_client()
+            .map_err(network_error)?
+            .get(&url)
+            .bearer_auth(&token.access_token)
+            .header("Prefer", "redeemSharingLink")
+            .header(reqwest::header::ACCEPT, "application/json"),
+    )?;
+    let item: SharedItemResponse = parse_json(&body)?;
+    if item.file.is_none() {
+        return Ok(None);
+    }
+    let parent = item
+        .parent_reference
+        .ok_or(GraphError::MissingField("parentReference"))?;
+    Ok(Some(DriveItemHit {
+        item_id: item.id,
+        site_id: parent.site_id.unwrap_or_default(),
+        drive_id: parent.drive_id.ok_or(GraphError::MissingField("driveId"))?,
+        name: item.name.unwrap_or_default(),
+        web_url: item.web_url.unwrap_or_default(),
+        path: parent.path.unwrap_or_default(),
+        last_modified: item.last_modified_date_time.unwrap_or_default(),
+    }))
 }
 
 /// Resolve a SharePoint site by its hostname + server-relative site path.
@@ -287,6 +336,14 @@ pub fn download_content(
         .map_err(network_error)?
         .get(&url)
         .bearer_auth(&token.access_token);
+    #[cfg(test)]
+    let request = match http::fake::answer(request) {
+        Ok(answer) if answer.status == 200 => return Ok((answer.body.into(), "1".into())),
+        Ok(http::MetadataResponse { status, body, .. }) => {
+            return Err(GraphError::Status { status, body });
+        }
+        Err(request) => *request,
+    };
     http::run_transfer(async move {
         let response = request.send().await.map_err(map_reqwest_error)?;
         let response = reqwest_success(response).await?;
@@ -686,6 +743,26 @@ struct MeResponse {
     mail: Option<String>,
     #[serde(rename = "userPrincipalName")]
     user_principal_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SharedItemResponse {
+    id: String,
+    name: Option<String>,
+    web_url: Option<String>,
+    last_modified_date_time: Option<String>,
+    parent_reference: Option<SharedItemParent>,
+    /// Only a file has this one.
+    file: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SharedItemParent {
+    drive_id: Option<String>,
+    site_id: Option<String>,
+    path: Option<String>,
 }
 
 #[derive(Deserialize)]

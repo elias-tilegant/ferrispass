@@ -58,6 +58,10 @@ pub struct SyncConfig {
     /// ("Connected" with no date) instead of failing to load.
     #[serde(default)]
     pub authenticated_at: Option<u64>,
+    /// The organization to sign in to, if the vault was joined through a
+    /// link (see `auth::request_device_code`). Without it the account decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tenant: Option<String>,
     /// Ordinary (non security-scoped) NSURL bookmark for an iCloud Drive
     /// file chosen by the user. Empty for network providers and old configs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -133,6 +137,7 @@ impl SyncConfig {
             remote_url: remote_path.display().to_string(),
             authenticated_at: now_unix(),
             remote_bookmark: Some(bookmark),
+            tenant: None,
         }
     }
 
@@ -270,6 +275,14 @@ pub fn copy_of_icloud_file(file: &Path) -> Option<PathBuf> {
     })
 }
 
+/// The copy on this Mac of a vault in SharePoint or OneDrive, if there is one
+/// already.
+pub fn copy_of_remote_file(drive_id: &str, item_id: &str) -> Option<PathBuf> {
+    bindings_in(&sync_dir().ok()?)
+        .find(|config| config.drive_id == drive_id && config.item_id == item_id)
+        .map(|config| config.local_path)
+}
+
 /// Whether another vault still relies on the account-level refresh token.
 /// Disconnect uses this after deleting its own config so one vault cannot
 /// revoke every other vault connected to the same Microsoft account.
@@ -355,22 +368,23 @@ pub(crate) fn delete_in(dir: &Path, local_path: &Path) -> Result<(), ConfigError
     }
 }
 
+/// The bindings of all vaults that are still on this Mac. One that cannot be
+/// read is left out.
+fn bindings_in(dir: &Path) -> impl Iterator<Item = SyncConfig> + use<> {
+    (fs::read_dir(dir).into_iter().flatten().flatten())
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ending| ending == "json"))
+        .filter_map(|path| serde_json::from_slice::<SyncConfig>(&fs::read(path).ok()?).ok())
+        .filter(|config| config.local_path.exists())
+}
+
 fn copy_of_icloud_file_in(
     dir: &Path,
     file: &Path,
     resolve: impl Fn(&str) -> Option<PathBuf>,
 ) -> Option<PathBuf> {
-    // One that cannot be read says nothing about this file.
-    let configs = fs::read_dir(dir).ok()?.flatten().filter_map(|entry| {
-        let path = entry.path();
-        if path.extension()? != "json" {
-            return None;
-        }
-        serde_json::from_slice::<SyncConfig>(&fs::read(path).ok()?).ok()
-    });
-    configs
+    bindings_in(dir)
         .filter(|config| config.provider == SyncProvider::ICloudDrive)
-        .filter(|config| config.local_path.exists())
         .find(|config| {
             // The bookmark knows better than the path it was made for.
             let bookmark = config.remote_bookmark.as_deref();
@@ -553,6 +567,7 @@ mod tests {
                 .into(),
             authenticated_at: Some(1_700_000_000),
             remote_bookmark: None,
+            tenant: None,
             uploaded_local_revision: None,
         }
     }
@@ -575,6 +590,7 @@ mod tests {
             remote_url: "/iCloud/team.kdbx".into(),
             authenticated_at: None,
             remote_bookmark: Some("bookmark-a".into()),
+            tenant: None,
             uploaded_local_revision: None,
         };
 
