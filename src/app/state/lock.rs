@@ -68,6 +68,8 @@ impl AppState {
 
         self.rotate_auto_type_context();
         self.confirmed.forget();
+        // A request to show an entry is about the vault that goes away.
+        self.show_request = None;
         self.discard_deferred_armed = false;
         self.deferred_lock_since = Some(std::time::Instant::now());
         let previous_vault = std::mem::replace(&mut self.vault, VaultStatus::LockedPendingSave);
@@ -141,6 +143,8 @@ impl AppState {
         debug_assert!(!self.has_unpersisted_save_work());
         self.rotate_auto_type_context();
         self.confirmed.forget();
+        // A request to show an entry is about the vault that goes away.
+        self.show_request = None;
         self.discard_deferred_armed = false;
         // Nothing is waiting for an answer once there is nothing to answer
         // about: the next unlock starts from whatever the file says then.

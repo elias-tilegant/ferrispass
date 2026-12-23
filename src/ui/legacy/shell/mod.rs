@@ -56,6 +56,7 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 mod auto_type;
+mod commands;
 mod forms;
 mod handlers;
 mod inputs;
@@ -468,7 +469,7 @@ impl AppShell {
                 if let Some(target) = window.focus_lost_restore_target(cx) {
                     window.focus(&target, cx);
                     if target == shell.focus_handle
-                        && let Some(view) = shell.shown_main_view(cx).cloned()
+                        && let Some(view) = shell.shown_main_view(window, cx)
                     {
                         view.update(cx, |view, cx| view.take_focus(window, cx));
                     }
@@ -775,6 +776,8 @@ mod biometric_tests;
 mod characterization_tests;
 #[cfg(test)]
 mod clipboard_tests;
+#[cfg(test)]
+mod command_tests;
 #[cfg(test)]
 mod copy_key_tests;
 #[cfg(test)]

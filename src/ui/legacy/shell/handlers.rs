@@ -2,6 +2,7 @@
 //! notices.
 
 use super::*;
+use crate::platform::key_repeat;
 use crate::ui::vm::lock::Stage;
 
 impl AppShell {
@@ -69,15 +70,24 @@ impl AppShell {
         // With the vault in its new shape on the screen there is nothing to
         // unlock. Return came past the view because a button has the focus,
         // and goes on to it.
-        if self.shown_main_view(cx).is_some() {
+        if self.shown_main_view(window, cx).is_some() {
             cx.propagate();
             return;
         }
         // The Enter keybinding is global, but pressing Enter inside an
         // overlay (vault switcher, conflict picker, …) shouldn't also
         // submit the underlying unlock prompt. The overlay's own Input
-        // handles its `PressEnter` event; let it own the keystroke.
+        // handles its `PressEnter` event; let it own the keystroke. A button
+        // with the focus gets Return as a press, once for each time the key
+        // goes down.
         if self.state.read(cx).overlay().is_active() {
+            let in_a_field = window
+                .context_stack()
+                .iter()
+                .any(|context| context.contains("Input"));
+            if !in_a_field && !key_repeat::is_a_repeat() {
+                cx.propagate();
+            }
             return;
         }
         // The binding comes before the button with the focus, which takes
@@ -227,7 +237,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.copy_shown_value(CopyValueKind::Username, window, cx);
+        self.copy_selected_value(CopyValueKind::Username, window, cx);
     }
 
     /// Cmd+Shift+U, the key Copy Username had before.
@@ -237,7 +247,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.copy_shown_value(CopyValueKind::Username, window, cx);
+        self.copy_selected_value(CopyValueKind::Username, window, cx);
     }
 
     pub(super) fn on_action_copy_url(
@@ -246,7 +256,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.copy_shown_value(CopyValueKind::Url, window, cx);
+        self.copy_selected_value(CopyValueKind::Url, window, cx);
     }
 
     pub(super) fn on_action_copy_password(
@@ -255,7 +265,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.copy_shown_value(CopyValueKind::Password, window, cx);
+        self.copy_selected_value(CopyValueKind::Password, window, cx);
     }
 
     pub(super) fn on_action_copy_code(
@@ -264,36 +274,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.entry_is_covered(window, cx) {
-            return;
-        }
         self.copy_one_time_code(window, cx);
-    }
-
-    /// A copy by key or by the Edit menu, for the entry in the detail panel.
-    fn copy_shown_value(
-        &mut self,
-        kind: CopyValueKind,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.entry_is_covered(window, cx) {
-            return;
-        }
-        self.copy_selected_value(kind, window, cx);
-    }
-
-    /// Whether an overlay, such as the entry editor or the settings, lies
-    /// over the entry a copy key would act on. Cmd+Shift+C also comes from
-    /// inside the overlay's text fields, and there it would copy the password
-    /// of an entry the user does not see. Nothing is copied then, and the
-    /// user is told.
-    fn entry_is_covered(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let covered = self.state.read(cx).overlay().is_active();
-        if covered {
-            window.push_notification("Nothing copied. Close this dialog first.", cx);
-        }
-        covered
     }
 
     pub(super) fn on_action_open_connect(
@@ -561,10 +542,6 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Opening a different entry overwrites whatever is in the editor.
-        if self.entry_draft_blocks_close(cx) {
-            return;
-        }
         self.begin_edit_selected_entry(window, cx);
     }
 
@@ -583,11 +560,6 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // ⌘D reaches here from anywhere in the window; with a modal open the
-        // entry underneath is not what the user is looking at.
-        if self.state.read(cx).overlay().is_active() {
-            return;
-        }
         self.duplicate_selected_entry(window, cx);
     }
 
@@ -597,9 +569,6 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.entry_draft_blocks_close(cx) {
-            return;
-        }
         if self.selected_entry_in_trash(cx) {
             window.push_notification("Restore the entry before moving it.", cx);
             return;
@@ -910,6 +879,8 @@ impl AppShell {
     }
 
     pub(super) fn selected_entry_id(&self, cx: &gpui::App) -> Option<String> {
+        #[cfg(test)]
+        command_tests::note_the_entry_was_asked_for();
         self.state
             .read(cx)
             .vault_browser()

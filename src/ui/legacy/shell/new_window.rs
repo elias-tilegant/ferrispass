@@ -47,16 +47,9 @@ impl AppShell {
         view
     }
 
-    /// The view the window shows its vault in, while nothing covers it. The
-    /// commands of the window are the view's then.
-    pub(super) fn shown_main_view(&self, cx: &App) -> Option<&Entity<MainView>> {
-        self.main_view
-            .as_ref()
-            .filter(|view| view.read(cx).is_shown())
-    }
-
-    /// The same view, also while a dialog lies over it that shows it at its
-    /// sides. `None` while another screen stands in its place.
+    /// The view the window shows its vault in, also while a dialog lies over
+    /// it that shows it at its sides. `None` while another screen stands in
+    /// its place.
     pub(super) fn drawn_main_view(&self, window: &Window, cx: &App) -> Option<Entity<MainView>> {
         let view = self.main_view.as_ref()?;
         let state = self.state.read(cx);
@@ -66,6 +59,13 @@ impl AppShell {
         );
         let open = matches!(state.vault_status(), VaultStatus::Open { .. });
         (open && !replaced && self.lock_screen(window, cx).is_none()).then(|| view.clone())
+    }
+
+    /// The same view while nothing lies over it. The commands of the window
+    /// are the view's then.
+    pub(super) fn shown_main_view(&self, window: &Window, cx: &App) -> Option<Entity<MainView>> {
+        self.drawn_main_view(window, cx)
+            .filter(|_| !self.state.read(cx).overlay().is_active())
     }
 
     /// A dialog over the view. Tab stays in it: the view behind it can be

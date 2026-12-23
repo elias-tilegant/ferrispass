@@ -151,7 +151,7 @@ pub(super) fn folder(
 
 /// Three systems of a customer and what goes with them. Every value is said
 /// once in the whole vault, so that a copy tells which entry it came from.
-fn consultant() -> VaultDocument {
+pub(crate) fn consultant() -> VaultDocument {
     vault(|root| {
         new("Mailbox")
             .login("nora@example.org", "pw-mail")
@@ -185,7 +185,7 @@ fn consultant() -> VaultDocument {
 }
 
 /// The app with its main window in the new shape.
-pub(super) struct App {
+pub(crate) struct App {
     pub state: Entity<AppState>,
     pub view: Entity<MainView>,
     pub window: AnyWindowHandle,
@@ -196,14 +196,14 @@ fn path(name: &str) -> PathBuf {
     format!("{FOLDER}/{name}.kdbx").into()
 }
 
-pub(super) fn open(cx: &mut TestAppContext, document: VaultDocument) -> App {
+pub(crate) fn open(cx: &mut TestAppContext, document: VaultDocument) -> App {
     let app = open_locked(cx);
     app.unlock(cx, "Work", document);
     app
 }
 
 /// The window before a vault is open.
-pub(super) fn open_locked(cx: &mut TestAppContext) -> App {
+pub(crate) fn open_locked(cx: &mut TestAppContext) -> App {
     crate::autotype::hotkey::fake::reset();
     crate::platform::activation::fake::reset();
     crate::platform::status_item::fake::reset();

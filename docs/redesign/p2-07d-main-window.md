@@ -42,6 +42,8 @@ The old window keeps its selection in `AppState`, and its editor and Auto-Type a
 - What the old code still does (edit, move, type into another window) takes the entry over first: `hand_over` sets the old selection to the entry that is shown, and only then the command goes on. An entry in the trash is not handed over, and the command ends there.
 - A request from outside, "Show in FerrisPass" or an entry that was just made, arrives through `take_show_request`, once.
 
+Under a dialog the commands are the old window's again, and its selection is on an entry nobody sees. `src/ui/legacy/shell/commands.rs` puts every command on the root and says for each whether it is about an entry. Those that are end there with a word about the dialog. `no_command_acts_on_an_entry_under_a_dialog` runs whatever command the root has, so a new one has to follow the rule or give a reason in the test.
+
 `every_command_means_the_entry_that_is_shown` runs each command with the focus in five places while the old selection is on another entry.
 
 ### A question is about the entry that is shown

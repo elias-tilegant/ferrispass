@@ -50,7 +50,7 @@ mod sidebar;
 mod sign_in;
 mod switch;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod title;
 
 pub use commands::commands;
