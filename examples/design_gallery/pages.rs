@@ -52,6 +52,7 @@ use gpui_component::input::InputState;
 use zeroize::Zeroizing;
 
 use crate::main_window::{self, Scene};
+use crate::settings;
 
 /// The gallery's test secret. It looks like a password and is none.
 pub const SECRET: &str = "gallery-9Qz!2026";
@@ -104,6 +105,7 @@ pub enum Page {
     MainWindowNoFolders,
     MainWindowEditor,
     MainWindowHardCases,
+    Settings,
     Glyphs,
     StatusShapes,
     KitGlyphs,
@@ -137,6 +139,7 @@ impl Page {
         Page::MainWindowNoFolders,
         Page::MainWindowEditor,
         Page::MainWindowHardCases,
+        Page::Settings,
         Page::Glyphs,
         Page::StatusShapes,
         Page::KitGlyphs,
@@ -170,6 +173,7 @@ impl Page {
             Page::MainWindowNoFolders => "Main window, no folders",
             Page::MainWindowEditor => "Editor parts",
             Page::MainWindowHardCases => "Main window, long names",
+            Page::Settings => "Settings parts",
             Page::Glyphs => "glyphs",
             Page::StatusShapes => "status shapes",
             Page::KitGlyphs => "Kit glyphs",
@@ -204,6 +208,7 @@ impl Page {
             | Page::MainWindowNoFolders
             | Page::MainWindowEditor
             | Page::MainWindowHardCases => &["main_window"],
+            Page::Settings => &["settings"],
             Page::Glyphs | Page::StatusShapes | Page::KitGlyphs => &[],
         }
     }
@@ -252,6 +257,7 @@ impl Page {
             Page::MainWindowNoFolders => "gallery-main-window-no-folders",
             Page::MainWindowEditor => "gallery-main-window-editor",
             Page::MainWindowHardCases => "gallery-main-window-hard-cases",
+            Page::Settings => "gallery-settings",
             Page::Glyphs => "gallery-glyphs",
             Page::StatusShapes => "gallery-status-shapes",
             Page::KitGlyphs => "gallery-kit-glyphs",
@@ -289,6 +295,7 @@ pub struct Samples {
     /// window beside the first one does.
     pub window: main_window::Samples,
     pub small_window: main_window::Samples,
+    settings: settings::Samples,
     /// What the lock screen on the page "Ferris" shows, and how many vaults
     /// were made there.
     night: Night,
@@ -325,6 +332,7 @@ impl Samples {
             kit_glyphs: kit_glyphs(),
             window: main_window::Samples::new(false, window, cx),
             small_window: main_window::Samples::new(true, window, cx),
+            settings: settings::Samples::new(cx),
             night: Night::default(),
             new_vaults: Rc::default(),
         };
@@ -390,6 +398,7 @@ pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
             main_window::editor_parts::page(&samples.window, &samples.small_window, cx)
         }
         Page::MainWindowHardCases => main_window::hard_cases::page(&samples.window, cx),
+        Page::Settings => settings::page(&samples.settings, cx),
         Page::Glyphs => glyphs(cx),
         Page::StatusShapes => status_shapes(cx),
         Page::KitGlyphs => kit_glyph_page(samples, cx),

@@ -41,7 +41,7 @@ pub mod editor_parts;
 pub mod hard_cases;
 
 /// `de` while the gallery shows German, `en` otherwise.
-fn say(de: &'static str, en: &'static str) -> SharedString {
+pub fn say(de: &'static str, en: &'static str) -> SharedString {
     if &*rust_i18n::locale() == "de" {
         de
     } else {
