@@ -4,9 +4,11 @@
 //! the CLI prints them in. The UI needs whole sentences and its own
 //! vocabulary, and it needs both to be identical wherever the same failure
 //! surfaces, so the mapping lives here rather than at each call site.
+//!
+//! Why a vault would not open is `app::unlock::failure`, and the words for
+//! it are the lock screen's, in `ui::vm::lock`.
 
 use crate::keepass::MutationError;
-use keepass::db::DatabaseOpenError;
 
 /// What went wrong with a vault mutation, phrased for a toast.
 pub fn mutation_message(error: &MutationError) -> String {
@@ -27,102 +29,9 @@ pub fn mutation_message(error: &MutationError) -> String {
     }
 }
 
-/// Why a vault would not open, phrased for the unlock screen.
-///
-/// The unlock screen rendered `DatabaseOpenError`'s own `Display`, which is
-/// the upstream crate talking to a Rust developer. The overwhelmingly common
-/// case, a mistyped password, arrived as a cryptography or format error and
-/// read like a corrupt file.
-pub fn open_message(error: &DatabaseOpenError) -> String {
-    match error {
-        // A wrong password fails the HMAC before anything is parsed, so it
-        // surfaces as a key, cryptography or format error depending on where
-        // the mismatch lands. A user cannot tell those apart and does not
-        // need to: the action is the same.
-        DatabaseOpenError::Key(_)
-        | DatabaseOpenError::Cryptography(_)
-        | DatabaseOpenError::Format(_) => "Wrong master password or key file.".to_string(),
-        // Not "cannot open KDBX 3": it can, and does. What it cannot open
-        // is the pre-release KeePass 2 format, and a header whose version
-        // will not parse at all.
-        DatabaseOpenError::UnsupportedVersion | DatabaseOpenError::VersionParse(_) => {
-            "FerrisPass cannot read this KeePass format. Convert the database in KeePassXC."
-                .to_string()
-        }
-        DatabaseOpenError::UnexpectedEof => {
-            "This vault file is truncated. Restore it from a backup or from your cloud provider."
-                .to_string()
-        }
-        DatabaseOpenError::Io(io_error) => match io_error.kind() {
-            std::io::ErrorKind::NotFound => "That vault file no longer exists.".to_string(),
-            std::io::ErrorKind::PermissionDenied => {
-                "FerrisPass is not allowed to read that file.".to_string()
-            }
-            // The unlock screen shows the settings next to this, so the
-            // sentence only has to say what to do.
-            _ if crate::keepass::limits::confirmation_required(error).is_some() => {
-                "This vault needs more unlock time than usual. Review the note above and unlock again."
-                    .to_string()
-            }
-            // The size and KDF limits carry their own reason. Printing only
-            // the kind ("invalid data") left the user with nothing to act on.
-            std::io::ErrorKind::InvalidData => {
-                format!("FerrisPass cannot open this vault: {io_error}.")
-            }
-            _ => format!("Could not read the vault file: {}", io_error.kind()),
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The overwhelmingly common failure is a mistyped password, and it
-    /// arrives as whichever low-level error the mismatch happened to trip.
-    /// All of them have to read as "wrong password", not as "corrupt file".
-    #[test]
-    fn a_truncated_file_points_at_a_backup() {
-        assert!(
-            open_message(&DatabaseOpenError::UnexpectedEof).contains("truncated"),
-            "a short read is not a wrong password"
-        );
-    }
-
-    #[test]
-    fn an_old_format_says_which_format() {
-        assert!(open_message(&DatabaseOpenError::UnsupportedVersion).contains("KeePassXC"));
-    }
-
-    #[test]
-    fn a_missing_file_says_so() {
-        let missing = DatabaseOpenError::Io(std::io::Error::from(std::io::ErrorKind::NotFound));
-        assert_eq!(open_message(&missing), "That vault file no longer exists.");
-    }
-
-    #[test]
-    fn a_resource_limit_says_which_limit() {
-        let error = DatabaseOpenError::Io(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "Argon2 memory requirement exceeds the 1073741824-byte limit",
-        ));
-        assert!(open_message(&error).contains("Argon2 memory"));
-    }
-
-    #[test]
-    fn a_cost_question_is_not_a_failure_message() {
-        let cost = crate::keepass::limits::KdfCost {
-            variant: crate::keepass::limits::Argon2Variant::Argon2id,
-            memory: 1024 * 1024 * 1024,
-            iterations: 40,
-            parallelism: 4,
-        };
-        let error = DatabaseOpenError::Io(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            crate::keepass::limits::KdfConfirmationRequired(cost),
-        ));
-        assert!(open_message(&error).contains("unlock again"));
-    }
 
     /// Every message is a sentence, and none of them says "Recycle Bin":
     /// the UI calls it Trash everywhere, including in its errors.

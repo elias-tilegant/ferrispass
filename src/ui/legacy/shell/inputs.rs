@@ -278,7 +278,12 @@ impl AppShell {
         self.select_vault_path(path, window, cx);
     }
 
-    fn select_vault_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn select_vault_path(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !is_kdbx_path(&path) {
             self.state.update(cx, |state, cx| {
                 state.fail_vault_selection(
@@ -290,11 +295,10 @@ impl AppShell {
             return;
         }
 
-        self.password_input.update(cx, |input, cx| {
-            input.set_masked(true, window, cx);
-            input.set_value("", window, cx);
-            input.focus(window, cx);
-        });
+        self.clear_typed_password(window, cx);
+        // The lock screen puts the caret into the password field, if that is
+        // the way into this vault.
+        window.focus(&self.focus_handle, cx);
         let suggested = KeePassRepository::suggested_keyfile(&path);
         self.keyfile_input.update(cx, |input, cx| {
             let display = suggested
@@ -305,6 +309,9 @@ impl AppShell {
         });
         self.clear_search(window, cx);
 
+        // Choosing the vault that is on the lock screen already begins anew
+        // as well.
+        self.visit = LockVisit::default();
         self.state
             .update(cx, |state, cx| state.request_password(path, cx));
     }

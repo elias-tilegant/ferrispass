@@ -61,8 +61,9 @@ use gpui::{App, AppContext as _, Context, Entity};
 use crate::app::{AppState, BiometricAttempt, BiometricLaunch, VaultStatus};
 use crate::biometric::{BiometricError, BiometricResult, RetrieveOptions};
 use crate::keepass::KeePassRepository;
-use crate::ui::errors;
 use zeroize::Zeroizing;
+
+use super::failure::Refusal;
 
 /// How long the panel's gate waits, after Touch ID, for the app it is about
 /// to fill to come back to the front. GlobalProtect took up to 1.3 seconds
@@ -278,7 +279,8 @@ fn run(
         };
 
         let opened = cx.background_spawn(async move {
-            let result = KeePassRepository::open(&path, &password, keyfile.as_deref());
+            let result = KeePassRepository::open(&path, &password, keyfile.as_deref())
+                .map_err(|error| Refusal::of(&error, &path, keyfile.as_deref()));
             // `password` (Zeroizing) drops here, wiping the buffer.
             BiometricUnlockOutcome::Open {
                 path,
@@ -310,7 +312,10 @@ fn take_answer(
     cx: &mut Context<AppState>,
 ) -> Result<Zeroizing<String>, Answer> {
     match retrieved {
-        Ok(password) if state.biometric_unlock_is_current(generation) => Ok(password),
+        Ok(password) if state.biometric_unlock_is_current(generation) => {
+            state.note_biometric_answer(generation, cx);
+            Ok(password)
+        }
         // The password drops unused with `retrieved`, which wipes it.
         Ok(_) => {
             state.clear_biometric_attempt_public();
@@ -362,9 +367,9 @@ fn apply(
                 state.clear_biometric_attempt_public();
                 return Answer::Stale;
             }
-            let result = result.map_err(|error| {
-                note_kdf_confirmation(state, &path, &error, cx);
-                errors::open_message(&error)
+            let result = result.map_err(|refusal| {
+                note_kdf_confirmation(state, &path, refusal, cx);
+                refusal.failure
             });
             state.begin_open(path.clone(), cx);
             let _ = state.finish_open_attempt(path.clone(), result, cx);
@@ -403,10 +408,10 @@ fn apply(
 fn note_kdf_confirmation(
     state: &mut AppState,
     path: &Path,
-    error: &keepass::db::DatabaseOpenError,
+    refusal: Refusal,
     cx: &mut Context<AppState>,
 ) {
-    if let Some(cost) = crate::keepass::limits::confirmation_required(error) {
+    if let Some(cost) = refusal.cost {
         state.note_kdf_check(path.to_path_buf(), Some(cost), cx);
     }
 }
@@ -425,7 +430,7 @@ fn note_kdf_confirmation(
 enum BiometricUnlockOutcome {
     Open {
         path: PathBuf,
-        result: Result<crate::keepass::VaultDocument, keepass::db::DatabaseOpenError>,
+        result: Result<crate::keepass::VaultDocument, Refusal>,
         /// Generation of the launch that produced this outcome, so a
         /// stale resolution can be discarded.
         generation: u64,

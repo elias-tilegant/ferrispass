@@ -83,7 +83,7 @@ You're back in FerrisPass, on the Unlock screen. Notice the file metadata:
 - **`local-keepassfile.kdbx`** - the file name you picked in step 5
 - **`SharePoint · just now`** - confirms this vault is bound to a cloud source and was synced moments ago
 
-Enter your KeePass master password and click **Unlock vault**.
+Enter your KeePass master password and click **Unlock**.
 
 ### Optional: Touch ID / Keychain remember
 

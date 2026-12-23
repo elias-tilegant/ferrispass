@@ -137,4 +137,4 @@ What that means, precisely:
   removes the item. A vault without Touch ID enabled never has its password in
   the keychain.
 
-The enrolment checkbox says this in one line where you decide.
+The switch on the unlock screen says this in one line where you decide.

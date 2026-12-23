@@ -1,318 +1,603 @@
-use gpui::{
-    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
-};
-use gpui_component::{
-    ActiveTheme as _, Sizable as _, h_flex,
-    input::{Input, InputContentType, InputState},
-    v_flex,
-};
+//! The lock screen: Ferris asleep on the chest, one sentence, the vault's
+//! name and one button.
+//!
+//! What shows is decided in `ui::vm::lock`; this file only draws it. The
+//! figure, the title and the name keep their place in every state, and what
+//! a state adds grows downwards from there, so nothing jumps when the
+//! password field takes the button's place or an error appears. Their place
+//! follows from the height of the window alone: the middle where the largest
+//! state fits below it, else as far up as that state needs, and in a very
+//! low window the figure is smaller. With the fonts of the app every state
+//! fits into the smallest window at both text sizes. A state that needs more
+//! than that takes the space above the figure, and then the content scrolls.
+//!
+//! What is not about getting in stands in the strip at the bottom: the way
+//! back at the left, Touch ID for this vault at the right.
+//!
+//! While macOS asks, and while the vault opens, there is neither a field nor
+//! a button: the whole form leaves the focus order and the accessibility
+//! tree, and one line says what is going on.
 
-use crate::app::BiometricAttempt;
+use gpui::{
+    AnyElement, ClickEvent, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _,
+};
+use gpui_component::input::InputContentType;
+
 use crate::app::actions::{
-    CancelUnlock, ForgetBiometric, SubmitBiometricUnlock, SubmitPassword, ToggleBiometricEnrollment,
+    CancelUnlock, ForgetBiometric, OpenVaultSwitcher, SubmitBiometricUnlock,
+    ToggleBiometricEnrollment,
 };
 use crate::keepass::limits::{Argon2Variant, KdfCost};
-use crate::ui::app_shell::AppShell;
-use crate::ui::icons::AppIcon;
-use crate::ui::palette;
-use crate::ui::widgets::atoms::label;
-use crate::ui::widgets::interaction::Interaction as _;
+use crate::tr;
+use crate::ui::app_shell::{AppShell, LockScreen};
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::components::{
+    Button, CapsuleField, Ferris, LOCK_SCREEN_WIDTH, NoteTone, Switch, TextField, WakeUp,
+    field_note, field_with_notes,
+};
+use crate::ui::ds::icons::FpIcon;
+use crate::ui::ds::tokens::dimension;
+use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
+use crate::ui::vm::lock::{Ask, CostQuestion, KeyFile, PasswordField, Stage, Way};
+use crate::ui::widgets::interaction::Labelled as _;
 use crate::ui::widgets::secret_input::SecretInput;
 
-pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
-    if shell.unlock_form_paused(cx) {
-        // Keep the entire form, including the reveal and forget buttons,
-        // out of the focus order and the accessibility tree.
-        return div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(cx.theme().background)
-            .child(
-                v_flex()
-                    .debug_selector(|| "unlock-pending".into())
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        gpui_component::Icon::from(AppIcon::Lock)
-                            .with_size(gpui_component::Size::Size(px(24.)))
-                            .text_color(palette::blue()),
-                    )
-                    .child(
-                        div()
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child("Unlocking vault…"),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(palette::text_muted())
-                            .child("Manual entry is paused during unlock."),
-                    ),
-            )
-            .into_any_element();
+/// How wide the content is, in points at text size 13.
+const CONTENT_WIDTH: f32 = 440.0;
+/// The one button.
+const BUTTON_WIDTH: f32 = 320.0;
+/// The password field and everything that belongs to it.
+const FIELD_WIDTH: f32 = 360.0;
+/// Both of them while the button also allows a cost, which takes a longer
+/// label.
+const WIDTH_WITH_COST: f32 = CONTENT_WIDTH;
+/// The strip at the bottom of the window with the two quiet buttons.
+const FOOTER_HEIGHT: f32 = 64.0;
+/// The height of the figure, the title, the name, the button and the second
+/// way together: the content that stands in the middle of the window.
+const RESTING_HEIGHT: f32 = 294.0;
+/// The height of the largest state: the third wrong password with Caps Lock
+/// on, or with the key file field, and the space below it. Measured with the
+/// fonts of the app: 430, and 431 with large text, where lines are rounded.
+const TALLEST: f32 = 432.0;
+/// The least space above the figure.
+const LEAST_ABOVE: f32 = dimension::SPACE_16;
+/// The figure where the window is too low for the full one: two thirds.
+const SMALLEST_FIGURE: f32 = LOCK_SCREEN_WIDTH * 2.0 / 3.0;
+/// How wide the figure is, measured by its height.
+const FIGURE_RATIO: f32 = 1.25;
+
+pub fn render(
+    screen: LockScreen,
+    shell: &AppShell,
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
+) -> AnyElement {
+    let place = place(window);
+    let figure = if screen.uncovered {
+        Ferris::breathing("lock-ferris")
+    } else {
+        Ferris::asleep()
     }
-    let state = shell.state().read(cx);
-    let prompt = match state.unlock_prompt() {
-        Some(p) => p,
-        None => return div().into_any_element(),
+    .noting(shell.breath())
+    .width(place.figure);
+    let footer = footer(&screen, shell, cx);
+    let heading = heading(&screen.vault, Some(&screen.path), cx);
+    let action = match &screen.stage {
+        Stage::Confirm(way) => pending(
+            match way {
+                Way::TouchId => tr!("lock.confirm.touch_id"),
+                _ => tr!("lock.confirm.mac_password"),
+            },
+            cx,
+        ),
+        Stage::Opening => pending(tr!("lock.opening"), cx),
+        Stage::Unusable { why, error } => another_vault(why.clone(), error.clone(), cx),
+        Stage::Ask(ask) => match &ask.password {
+            Some(field) => password_way(ask, field, &screen, shell, cx),
+            None => one_button(ask, cx),
+        },
     };
-    let summary = state.summary();
-    let subtitle = match (&summary.provider, &summary.synced_at) {
-        (Some(provider), Some(synced)) => format!("{provider} · {synced}"),
-        (Some(provider), None) => provider.clone(),
-        _ => prompt.display_path.clone(),
-    };
-
-    // `available` = sensor reachable right now (Touch ID works this
-    // instant).
-    // `supported` = biometric hardware exists at all (drives the
-    // enrolment checkbox - enrolment writes to the keychain
-    // without touching the sensor, so a user in clamshell mode
-    // can still opt in for next time the lid opens).
-    let store = state.biometric_store();
-    let biometric_available = store.is_available();
-    let biometric_supported = store.is_supported();
-    let has_enrollment = state.biometric_for_pending().is_some();
-    // The passcode-fallback setting decides whether the OS prompt
-    // can also accept the macOS account password. When it's on, the
-    // unlock button is useful even with the sensor unreachable
-    // (clamshell mode) - the prompt falls back to the password
-    // field. So the button shows when biometry is reachable *or*
-    // the passcode fallback can carry the attempt.
-    let allow_passcode_fallback = shell.settings().biometric_allow_passcode_fallback;
-    let show_unlock_button = has_enrollment && (biometric_available || allow_passcode_fallback);
-    let attempt = state.biometric_attempt().clone();
-    let enrollment_pending = state.pending_biometric_enrollment();
-    let biometric_error = match &attempt {
-        BiometricAttempt::Error { message, .. } => Some(message.clone()),
-        _ => None,
-    };
-
-    div()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(cx.theme().background)
-        .child(
-            v_flex()
-                .w(px(420.))
-                .p_10()
-                .bg(palette::panel())
-                .border_1()
-                .border_color(palette::border())
-                .rounded(px(12.))
-                .gap_5()
-                .child(
-                    h_flex()
-                        .gap_3()
-                        .items_center()
-                        .child(
-                            div()
-                                .size(px(40.))
-                                .rounded(px(8.))
-                                .bg(palette::blue_soft())
-                                .border_1()
-                                .border_color(palette::blue_border())
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    gpui_component::Icon::from(AppIcon::Lock)
-                                        .with_size(gpui_component::Size::Size(px(18.)))
-                                        .text_color(palette::blue()),
-                                ),
-                        )
-                        .child(
-                            // `min_w_0` lets the column shrink to the card;
-                            // without it a long path set the width and ran
-                            // out of the card.
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_0p5()
-                                .child(
-                                    div()
-                                        .text_base()
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .truncate()
-                                        .child(prompt.file_name.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(palette::text_muted())
-                                        .font_family("JetBrains Mono")
-                                        // Middle, not end: the start says
-                                        // where, the end names the folder.
-                                        .truncate()
-                                        .text_ellipsis_middle()
-                                        .child(subtitle),
-                                ),
-                        ),
-                )
-                .when_some(prompt.kdf_confirmation, |this, cost| {
-                    this.child(kdf_cost_notice(&cost))
-                })
-                .child(
-                    v_flex()
-                        .gap_2()
-                        .child(label("Master password"))
-                        .child(SecretInput::new(
-                            shell.password_input(),
-                            true,
-                            Some(InputContentType::Password),
-                        )),
-                )
-                .child(
-                    v_flex()
-                        .gap_2()
-                        .child(
-                            h_flex().gap_1().child(label("Key file")).child(
-                                div()
-                                    .text_xs()
-                                    .text_color(palette::text_faint())
-                                    .child("(optional)"),
-                            ),
-                        )
-                        .child(input_box(shell.keyfile_input())),
-                )
-                // Conditional Touch-ID enrolment checkbox: shown
-                // for any vault that's not yet enrolled, as long
-                // as the device *has* Touch ID hardware - even if
-                // the sensor isn't reachable in the current
-                // physical setup (clamshell mode etc.). Enrolment
-                // writes to the keychain without a prompt, so the
-                // user can opt in here and the unlock button
-                // appears next time the sensor is reachable.
-                .when(biometric_supported && !has_enrollment, |this| {
-                    this.child(
-                        v_flex()
-                            .gap_1()
-                            .child(touch_id_enrollment_checkbox(enrollment_pending, cx))
-                            .child(touch_id_enrollment_caveat()),
-                    )
-                })
-                .when_some(prompt.error.clone(), |this, error| {
-                    this.child(div().text_sm().text_color(palette::red()).child(error))
-                })
-                .when_some(biometric_error, |this, error| {
-                    this.child(div().text_sm().text_color(palette::red()).child(error))
-                })
-                .child(
-                    div()
-                        .id("unlock-submit")
-                        .debug_selector(|| "unlock-submit".into())
-                        .pressable_dim()
-                        .on_click(cx.listener(|_: &mut AppShell, _: &ClickEvent, window, cx| {
-                            window.dispatch_action(Box::new(SubmitPassword), cx);
-                        }))
-                        .child(primary_button(
-                            // The notice above says unlocking accepts the
-                            // settings; the button says it too, so the
-                            // click that confirms is never a surprise.
-                            if prompt.kdf_confirmation.is_some() {
-                                "Allow and unlock"
-                            } else {
-                                "Unlock vault"
-                            },
-                            AppIcon::Unlock,
-                        )),
-                )
-                .when(show_unlock_button, |this| {
-                    this.child(touch_id_unlock_button(
-                        biometric_available,
-                        prompt.kdf_confirmation.is_some(),
-                        cx,
-                    ))
-                })
-                .child(
-                    div()
-                        .pt_4()
-                        .border_t_1()
-                        .border_color(palette::border())
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .justify_between()
-                                .text_xs()
-                                .text_color(palette::text_faint())
-                                .child(footer_left(biometric_supported, has_enrollment, cx))
-                                .child(
-                                    div()
-                                        .id("cancel-unlock")
-                                        .text_color(palette::blue())
-                                        .hover(|s| s.text_color(palette::blue_hover()))
-                                        .pressable()
-                                        .child("Cancel")
-                                        .on_click(cx.listener(
-                                            |_: &mut AppShell, _: &ClickEvent, window, cx| {
-                                                window.dispatch_action(Box::new(CancelUnlock), cx);
-                                            },
-                                        )),
-                                ),
-                        ),
-                ),
-        )
+    let content = content(&place, figure, heading)
+        .child(action)
+        // Room for the ring of a field that stands last.
+        .child(div().flex_none().h(u(dimension::SPACE_16)))
+        .id("lock-content")
+        .debug_selector(|| "lock-content".into())
+        .overflow_y_scroll()
+        .track_scroll(shell.lock_scroll());
+    frame()
+        .bg(cx.ds().colors.bg_window.hsla)
+        .child(content)
+        .child(footer)
         .into_any_element()
 }
 
-/// Shown before the password when the vault's Argon2 settings are above
-/// the default unlock budget. The budget exists so a tampered file from a
-/// sync cannot stall the app; a vault the user set up that way in KeePassXC
-/// is legitimate, so this explains the wait instead of refusing it.
-fn kdf_cost_notice(cost: &KdfCost) -> impl gpui::IntoElement {
-    let duration = unlock_duration(cost);
-    h_flex()
-        .items_start()
-        .gap_3()
-        .p_3()
-        .rounded(px(8.))
-        .bg(palette::orange_soft())
-        .border_1()
-        .border_color(palette::orange_border())
-        .child(
-            div().pt_0p5().child(
-                gpui_component::Icon::from(AppIcon::Clock)
-                    .with_size(gpui_component::Size::Size(px(14.)))
-                    .text_color(palette::orange_deep()),
-            ),
+/// The screen once the vault is open, for the moment in which it fades over
+/// the vault. A picture: it has no node, no button and no field.
+pub fn leaving(
+    wake_up: &WakeUp,
+    vault: &SharedString,
+    window: &Window,
+    cx: &Context<AppShell>,
+) -> AnyElement {
+    let place = place(window);
+    let heading = wake_up.text(heading(vault, None, cx), cx);
+    let scene = frame()
+        .child(content(&place, wake_up.figure(place.figure, cx), heading))
+        .child(strip());
+    wake_up.over(cx.ds().colors.bg_window.hsla, scene, window, cx)
+}
+
+/// The content above the strip.
+fn frame() -> Div {
+    div().size_full().flex().flex_col()
+}
+
+/// Where the figure stands, in points at text size 13.
+struct Place {
+    above: f32,
+    /// How wide the figure is.
+    figure: f32,
+}
+
+/// The place of the figure in this window, the same for every state.
+fn place(window: &Window) -> Place {
+    place_in(window.viewport_size().height / u(1.0).to_pixels(window.rem_size()))
+}
+
+/// The same for a window that is this high.
+fn place_in(height: f32) -> Place {
+    let middle = (height - RESTING_HEIGHT) / 2.0;
+    // What is left above the figure when the largest state stands below it.
+    let room = height - FOOTER_HEIGHT - TALLEST;
+    let saved =
+        (LEAST_ABOVE - room).clamp(0.0, (LOCK_SCREEN_WIDTH - SMALLEST_FIGURE) / FIGURE_RATIO);
+    Place {
+        above: middle.min(room + saved).max(LEAST_ABOVE),
+        figure: LOCK_SCREEN_WIDTH - saved * FIGURE_RATIO,
+    }
+}
+
+/// The figure and the heading in their place. What a state adds follows.
+fn content(place: &Place, figure: impl IntoElement, heading: Div) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .items_center()
+        // Gives way first when a state needs more room than the window has.
+        .child(div().h(u(place.above)).min_h(u(LEAST_ABOVE)))
+        .child(figure)
+        .child(heading)
+}
+
+/// The title and the vault's name. With a `path` they are nodes, and the
+/// name shows the path of its file to the pointer that rests on it.
+fn heading(vault: &SharedString, path: Option<&SharedString>, cx: &Context<AppShell>) -> Div {
+    let colors = cx.ds().colors;
+    let title = tr!("lock.title");
+    let title_text = div()
+        .text_style(TextStyle::Display)
+        .text_color(colors.text_primary.hsla)
+        .child(title.clone());
+    let name = div()
+        .max_w_full()
+        .truncate()
+        .text_style(TextStyle::Body)
+        .text_color(colors.text_secondary.hsla)
+        .child(vault.clone());
+    column(CONTENT_WIDTH)
+        .pt(u(dimension::SPACE_24))
+        .gap(u(dimension::SPACE_8))
+        .map(|this| match path {
+            Some(path) => this
+                .child(
+                    title_text
+                        .id("lock-title")
+                        .role(Role::Heading)
+                        .aria_label(title)
+                        .aria_level(1),
+                )
+                .child(
+                    name.id("lock-vault")
+                        .debug_selector(|| "lock-vault".into())
+                        .role(Role::Label)
+                        .aria_value(vault.clone())
+                        .labelled(path.clone()),
+                ),
+            None => this.child(title_text).child(name),
+        })
+}
+
+/// A centered column that never gives way to the space around it.
+fn column(width: f32) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .items_center()
+        .w(u(width))
+        .max_w_full()
+}
+
+/// What stands below the name.
+fn action() -> Div {
+    column(CONTENT_WIDTH).pt(u(dimension::SPACE_32))
+}
+
+/// One line where the button was.
+fn pending(sentence: SharedString, cx: &Context<AppShell>) -> Div {
+    action().child(
+        div()
+            .id("lock-pending")
+            .debug_selector(|| "unlock-pending".into())
+            .role(Role::Label)
+            .aria_value(sentence.clone())
+            .flex()
+            .items_center()
+            .h(u(dimension::HEIGHT_CAPSULE))
+            .text_style(TextStyle::Body)
+            .text_color(cx.ds().colors.text_primary.hsla)
+            .child(sentence),
+    )
+}
+
+/// The figure, the sentence and the one button, with the master password as
+/// the quiet second way.
+fn one_button(ask: &Ask, cx: &mut Context<AppShell>) -> Div {
+    let allows_cost = ask.cost.is_some();
+    action()
+        .children(ask.cost.as_ref().map(|cost| cost_question(cost, cx)))
+        .child(primary(
+            dialog_button(ask.way, allows_cost, cx),
+            if allows_cost {
+                WIDTH_WITH_COST
+            } else {
+                BUTTON_WIDTH
+            },
+        ))
+        .children(
+            ask.error
+                .clone()
+                .map(|error| errors_below([("lock-error", error)], cx)),
         )
-        .child(
-            // `min_w_0` so the text wraps inside the card instead of
-            // widening the column to one long line.
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_1()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(palette::text())
-                        .child(format!("Unlocking takes {duration}")),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(palette::text_muted())
-                        .child(format!(
-                            "This vault uses stronger key settings than FerrisPass \
-                             accepts on its own: {}.",
-                            kdf_settings(cost)
-                        )),
-                )
-                .child(div().text_xs().text_color(palette::text_faint()).child(
-                    "Unlocking allows these exact settings. If they go up, you are asked again.",
-                )),
+        .children(ask.second.map(|_| {
+            div().pt(u(dimension::SPACE_12)).child(
+                Button::quiet("lock-use-password", Way::MasterPassword.second(allows_cost))
+                    .on_click(cx.listener(|shell, _: &ClickEvent, window, cx| {
+                        shell.show_password_field(window, cx);
+                    })),
+            )
+        }))
+        .children(
+            ask.sensor_out_of_reach
+                .then(|| aside("lock-sensor", tr!("lock.sensor_out_of_reach"), cx)),
         )
 }
 
-/// The four values an allowed cost is remembered by, so the notice shows
-/// exactly what the click agrees to.
+/// The button for a way that goes through a dialog of macOS.
+fn dialog_button(way: Way, allows_cost: bool, cx: &mut Context<AppShell>) -> Button {
+    Button::large("biometric-unlock", way.button(allows_cost))
+        .when(way == Way::TouchId, |button| {
+            button.icon(FpIcon::Fingerprint)
+        })
+        .default_button()
+        .on_click(cx.listener(|_, _: &ClickEvent, window, cx| {
+            window.dispatch_action(Box::new(SubmitBiometricUnlock), cx);
+        }))
+}
+
+/// The one copper button, as wide as `width`.
+fn primary(button: Button, width: f32) -> Div {
+    div()
+        .debug_selector(|| "unlock-submit".into())
+        .flex()
+        .flex_col()
+        .w(u(width))
+        .child(button)
+}
+
+fn password_way(
+    ask: &Ask,
+    field: &PasswordField,
+    screen: &LockScreen,
+    shell: &AppShell,
+    cx: &mut Context<AppShell>,
+) -> Div {
+    let allows_cost = ask.cost.is_some();
+    let send = Button::large("unlock-submit", Way::MasterPassword.button(allows_cost))
+        .default_button()
+        .on_click(cx.listener(|shell, _: &ClickEvent, window, cx| {
+            shell.submit_password(window, cx);
+        }));
+    let width = if allows_cost {
+        WIDTH_WITH_COST
+    } else {
+        FIELD_WIDTH
+    };
+    let capsule = CapsuleField::new(
+        SecretInput::new(
+            shell.password_input(),
+            true,
+            Some(InputContentType::Password),
+        )
+        .name(tr!("glossary.password.master"))
+        .framed_elsewhere(),
+    )
+    .focused(screen.password_focused)
+    .error(field.wrong)
+    .shake(screen.shake)
+    .action(send);
+
+    action()
+        .children(ask.cost.as_ref().map(|cost| cost_question(cost, cx)))
+        .child(field_with_notes(
+            div()
+                .debug_selector(|| "unlock-submit".into())
+                .w(u(width))
+                .child(capsule),
+            notes(ask, field, width, cx),
+        ))
+        .when(field.key_file == KeyFile::Field, |this| {
+            this.child(
+                column(width)
+                    .debug_selector(|| "lock-key-file".into())
+                    .pt(u(dimension::SPACE_16))
+                    .child(
+                        TextField::new(
+                            "lock-key-file",
+                            shell.keyfile_input(),
+                            tr!("lock.key_file.label"),
+                        )
+                        .ring_while_focused()
+                        .map(|key_file| {
+                            match ask.error.clone().filter(|_| field.key_file_wrong) {
+                                Some(error) => key_file.error(error),
+                                None => key_file,
+                            }
+                        }),
+                    ),
+            )
+        })
+        .children(other_way(ask, field, cx))
+        .children(
+            ask.sensor_out_of_reach
+                .then(|| aside("lock-sensor", tr!("lock.sensor_out_of_reach"), cx)),
+        )
+}
+
+/// The sentences right below the password field, which is `width` wide. One
+/// about the key file stands at the field for that.
+fn notes(ask: &Ask, field: &PasswordField, width: f32, cx: &Context<AppShell>) -> Option<Div> {
+    let error = ask
+        .error
+        .clone()
+        .filter(|_| !field.key_file_wrong)
+        .map(|error| field_note("lock-error", NoteTone::Error, error, cx).into_any_element());
+    let written_down = field.written_down.then(|| {
+        field_note("lock-hint", NoteTone::Hint, tr!("lock.written_down"), cx).into_any_element()
+    });
+    let caps_lock = field.caps_lock.then(|| {
+        field_note("lock-caps", NoteTone::Attention, tr!("lock.caps_lock"), cx).into_any_element()
+    });
+    let notes: Vec<AnyElement> = [caps_lock, error, written_down]
+        .into_iter()
+        .flatten()
+        .collect();
+    (!notes.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(u(width))
+            .pt(u(dimension::SPACE_8))
+            // In line with the text in the field above.
+            .px(u(dimension::SPACE_16))
+            .gap(u(dimension::SPACE_8))
+            .children(notes)
+    })
+}
+
+/// The quiet button below the field: the other way in, or the way with a key
+/// file. Never both.
+fn other_way(ask: &Ask, field: &PasswordField, cx: &mut Context<AppShell>) -> Option<Div> {
+    let button = match (ask.second, field.key_file) {
+        (Some(way), _) => Button::quiet("biometric-unlock", way.second(ask.cost.is_some()))
+            .on_click(cx.listener(|_, _: &ClickEvent, window, cx| {
+                window.dispatch_action(Box::new(SubmitBiometricUnlock), cx);
+            })),
+        (None, KeyFile::Offered) => Button::quiet("lock-use-key-file", tr!("lock.key_file.use"))
+            .on_click(cx.listener(|shell, _: &ClickEvent, window, cx| {
+                shell.show_key_file_field(window, cx);
+            })),
+        (None, KeyFile::Hidden | KeyFile::Field) => return None,
+    };
+    Some(div().flex_none().pt(u(dimension::SPACE_12)).child(button))
+}
+
+/// Stores the password for Touch ID once it has opened the vault.
+///
+/// The honest version of what that does: the master password goes into the
+/// login keychain, and macOS guards it with the keychain's own access
+/// control, not with the Touch ID prompt, which runs inside FerrisPass.
+/// `security-framework` exposes no way to attach a `SecAccess` list to a
+/// generic password item, so tightening this needs hand-written Core
+/// Foundation FFI around the most sensitive secret in the app. Until that is
+/// written and reviewed on its own, the user gets to know the trade before
+/// they take it.
+fn touch_id_switch(on: bool, shell: &AppShell, cx: &mut Context<AppShell>) -> Switch {
+    Switch::new("biometric-enrol-toggle", tr!("lock.touch_id.enable"))
+        .checked(on)
+        .track_focus(shell.lock_switch())
+        .note(tr!("lock.touch_id.stores"))
+        .on_change(cx.listener(|_, _: &bool, window, cx| {
+            window.dispatch_action(Box::new(ToggleBiometricEnrollment), cx);
+        }))
+}
+
+/// What the button allows, before it is pressed. The limit exists so that a
+/// file changed by a sync cannot stall the app; a vault someone set up that
+/// way is fine, so this explains the wait instead of refusing it.
+fn cost_question(cost: &CostQuestion, cx: &Context<AppShell>) -> Div {
+    let colors = cx.ds().colors;
+    let line = |id: &'static str, text: &SharedString| {
+        div()
+            .id(id)
+            .role(Role::Label)
+            .aria_value(text.clone())
+            .text_center()
+            .child(text.clone())
+    };
+    column(FIELD_WIDTH)
+        .pb(u(dimension::SPACE_20))
+        .gap(u(dimension::SPACE_4))
+        .child(
+            line("lock-cost", &cost.sentence)
+                .debug_selector(|| "lock-cost".into())
+                .text_style(TextStyle::Headline)
+                .text_color(colors.text_primary.hsla),
+        )
+        .child(
+            line("lock-cost-exact", &cost.exact)
+                .text_style(TextStyle::Callout)
+                .text_color(colors.text_secondary.hsla),
+        )
+        .child(
+            line("lock-cost-settings", &cost.settings)
+                .text_style(TextStyle::Callout)
+                .text_color(colors.text_secondary.hsla),
+        )
+}
+
+/// The vault itself is what does not work: one button, and why.
+fn another_vault(
+    why: SharedString,
+    error: Option<SharedString>,
+    cx: &mut Context<AppShell>,
+) -> Div {
+    action()
+        .child(primary(
+            Button::large("lock-choose-vault", tr!("lock.choose_vault")).on_click(cx.listener(
+                |_, _: &ClickEvent, window, cx| {
+                    window.dispatch_action(Box::new(OpenVaultSwitcher), cx);
+                },
+            )),
+            BUTTON_WIDTH,
+        ))
+        .child(errors_below(
+            [
+                Some(("lock-unusable", why)),
+                error.map(|error| ("lock-error", error)),
+            ]
+            .into_iter()
+            .flatten(),
+            cx,
+        ))
+}
+
+/// What went wrong, in the middle below the button. Two sentences begin at
+/// the same edge.
+fn errors_below(
+    errors: impl IntoIterator<Item = (&'static str, SharedString)>,
+    cx: &Context<AppShell>,
+) -> Div {
+    column(FIELD_WIDTH).pt(u(dimension::SPACE_12)).child(
+        div()
+            .flex()
+            .flex_col()
+            .max_w_full()
+            .gap(u(dimension::SPACE_8))
+            .children(
+                errors
+                    .into_iter()
+                    .map(|(id, sentence)| field_note(id, NoteTone::Error, sentence, cx)),
+            ),
+    )
+}
+
+/// A quiet sentence that explains and asks for nothing.
+fn aside(id: &'static str, sentence: SharedString, cx: &Context<AppShell>) -> Div {
+    // Narrower than the field, so that it breaks in the middle.
+    column(BUTTON_WIDTH).pt(u(dimension::SPACE_24)).child(
+        div()
+            .id(id)
+            .role(Role::Label)
+            .aria_value(sentence.clone())
+            .text_center()
+            .text_style(TextStyle::Callout)
+            .text_color(cx.ds().colors.text_secondary.hsla)
+            .child(sentence),
+    )
+}
+
+/// The strip at the bottom of the window. It keeps its place while it is
+/// empty, so the content above it does not move either.
+fn strip() -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .w_full()
+        .h(u(FOOTER_HEIGHT))
+        .px(u(dimension::SPACE_16))
+}
+
+/// The way out at the left, and Touch ID for this vault at the right: the
+/// switch that stores the password for it, or the button that undoes that.
+/// An enrolment can go while the sensor cannot be reached, so the button is
+/// there then too. Empty while macOS asks and while the vault opens.
+fn footer(screen: &LockScreen, shell: &AppShell, cx: &mut Context<AppShell>) -> Div {
+    let offers_touch_id = match &screen.stage {
+        Stage::Ask(ask) => ask.password.is_some_and(|field| field.offers_touch_id),
+        Stage::Unusable { .. } => false,
+        Stage::Confirm(_) | Stage::Opening => return strip(),
+    };
+    // What Escape does: back to a vault that is still open, or to the list of
+    // vaults. A vault that can't be opened has that as its one button.
+    let leaves_for = if !shell.state().read(cx).unlocked_paths().is_empty() {
+        Some(tr!("common.back"))
+    } else if matches!(screen.stage, Stage::Unusable { .. }) {
+        None
+    } else {
+        Some(tr!("lock.choose_vault"))
+    };
+    strip()
+        .child(div().children(leaves_for.map(|label| {
+            Button::quiet("cancel-unlock", label).on_click(cx.listener(
+                |_, _: &ClickEvent, window, cx| {
+                    window.dispatch_action(Box::new(CancelUnlock), cx);
+                },
+            ))
+        })))
+        .when(screen.enrolled, |this| {
+            this.child(
+                Button::quiet("biometric-forget", tr!("lock.touch_id.forget")).on_click(
+                    cx.listener(|_, _: &ClickEvent, window, cx| {
+                        window.dispatch_action(Box::new(ForgetBiometric), cx);
+                    }),
+                ),
+            )
+        })
+        .when(offers_touch_id, |this| {
+            this.child(
+                div()
+                    // The label of a quiet button is this far from its edge.
+                    .pr(u(dimension::SPACE_12))
+                    // A click on it leaves the caret in the password field.
+                    .capture_any_mouse_down(|_, window, _| window.prevent_default())
+                    .child(touch_id_switch(screen.enrolment_pending, shell, cx)),
+            )
+        })
+}
+
+/// The four values an allowed cost is remembered by, for the notice in
+/// Settings, which is still English only. The lock screen has its own words.
 pub(crate) fn kdf_settings(cost: &KdfCost) -> String {
     let variant = match cost.variant {
         Argon2Variant::Argon2d => "Argon2d",
@@ -343,179 +628,11 @@ fn memory_label(bytes: u64) -> String {
     }
 }
 
-/// "about 7 seconds" / "over a minute", for the cost notices here and in
-/// Settings → Sync. Past a minute the exact figure is noise.
+/// "about 7 seconds" / "over a minute", for the same notice. Past a minute
+/// the exact figure is noise.
 pub(crate) fn unlock_duration(cost: &KdfCost) -> String {
     match cost.estimated_seconds() {
         seconds @ ..60 => format!("about {seconds} seconds"),
         _ => "over a minute".to_string(),
     }
-}
-
-fn touch_id_enrollment_checkbox(
-    checked: bool,
-    cx: &mut Context<AppShell>,
-) -> impl gpui::IntoElement {
-    h_flex()
-        .id("biometric-enrol-toggle")
-        .gap_2()
-        .items_center()
-        .text_xs()
-        .text_color(palette::text_muted())
-        .pressable()
-        .on_click(cx.listener(|_: &mut AppShell, _: &ClickEvent, window, cx| {
-            window.dispatch_action(Box::new(ToggleBiometricEnrollment), cx);
-        }))
-        .child(
-            div()
-                .size(px(14.))
-                .rounded(px(3.))
-                .border_1()
-                .border_color(palette::border_strong())
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(checked, |this| {
-                    this.bg(palette::blue())
-                        .border_color(palette::blue())
-                        .text_color(palette::panel())
-                        .text_xs()
-                        .child("✓")
-                }),
-        )
-        .child("Enable Touch ID for this vault")
-}
-
-/// The honest version of what enrolling does. The master password goes into
-/// the login keychain, and macOS guards it with the keychain's own access
-/// control, not with the Touch ID prompt: that prompt runs inside FerrisPass.
-/// `security-framework` exposes no way to attach a `SecAccess` list to a
-/// generic password item, so tightening this needs hand-written Core
-/// Foundation FFI around the most sensitive secret in the app. Until that is
-/// written and reviewed on its own, the user gets to know the trade before
-/// they take it.
-fn touch_id_enrollment_caveat() -> impl gpui::IntoElement {
-    div()
-        .text_xs()
-        .text_color(palette::text_faint())
-        .child("Stores the master password in your login keychain.")
-}
-
-fn touch_id_unlock_button(
-    sensor_available: bool,
-    allows_cost: bool,
-    cx: &mut Context<AppShell>,
-) -> impl gpui::IntoElement {
-    // Honest label: when the sensor is reachable the OS prompt leads
-    // with Touch ID, so "Unlock with Touch ID" is accurate. When it
-    // isn't (clamshell mode, or a Mac with no Touch ID hardware) the
-    // button is only shown because the passcode-fallback setting is
-    // on - the prompt will present the macOS account password - so we
-    // say that instead of mislabeling a password unlock as biometric.
-    // With a cost notice up, this click allows it just like the primary
-    // button does, so it says so too.
-    let label_text = match (sensor_available, allows_cost) {
-        (true, false) => "Unlock with Touch ID",
-        (true, true) => "Allow and unlock with Touch ID",
-        (false, false) => "Unlock with macOS password",
-        (false, true) => "Allow and unlock with macOS password",
-    };
-    let icon = if sensor_available {
-        AppIcon::Fingerprint
-    } else {
-        AppIcon::Unlock
-    };
-
-    div()
-        .id("biometric-unlock")
-        .pressable_dim()
-        .on_click(cx.listener(|_: &mut AppShell, _: &ClickEvent, window, cx| {
-            window.dispatch_action(Box::new(SubmitBiometricUnlock), cx);
-        }))
-        .child(secondary_button(label_text, icon))
-}
-
-/// Bottom-left status: hint text describing the current biometric
-/// state. Doubles as a "Forget" affordance when enrolled - keeps the
-/// footer compact (still one row) while exposing the un-enrol path
-/// without needing the Settings page (which lands in a later phase).
-///
-/// Note: `supported` is used (not `available`) so an enrolled user
-/// in clamshell mode still sees and can click "Forget Touch ID" -
-/// dropping an enrolment doesn't need the sensor to be reachable.
-fn footer_left(
-    supported: bool,
-    enrolled: bool,
-    cx: &mut Context<AppShell>,
-) -> impl gpui::IntoElement {
-    if enrolled {
-        return div()
-            .id("biometric-forget")
-            .text_color(palette::blue())
-            .hover(|s| s.text_color(palette::blue_hover()))
-            .pressable()
-            .child("Forget Touch ID")
-            .on_click(cx.listener(|_: &mut AppShell, _: &ClickEvent, window, cx| {
-                window.dispatch_action(Box::new(ForgetBiometric), cx);
-            }))
-            .into_any_element();
-    }
-    if !supported {
-        return div().child("Touch ID not available").into_any_element();
-    }
-    div().child("Touch ID available").into_any_element()
-}
-
-fn input_box(state: &gpui::Entity<InputState>) -> impl gpui::IntoElement {
-    Input::new(state).cleanable(false)
-}
-
-fn primary_button(label: &'static str, icon: AppIcon) -> impl gpui::IntoElement {
-    h_flex()
-        .h(px(38.))
-        .w_full()
-        .px_4()
-        .rounded(px(6.))
-        .gap_2()
-        .items_center()
-        .justify_center()
-        .bg(palette::blue())
-        .border_1()
-        .border_color(palette::blue_hover())
-        .text_color(palette::panel())
-        .text_sm()
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .child(
-            gpui_component::Icon::from(icon)
-                .with_size(gpui_component::Size::Size(px(14.)))
-                .text_color(palette::panel()),
-        )
-        .child(label)
-}
-
-/// Secondary, outlined variant of `primary_button` used for the
-/// Touch-ID action. Distinct visual weight signals that password
-/// remains the canonical path while Touch ID is the convenience
-/// shortcut.
-fn secondary_button(label: &'static str, icon: AppIcon) -> impl gpui::IntoElement {
-    h_flex()
-        .h(px(36.))
-        .w_full()
-        .px_4()
-        .rounded(px(6.))
-        .gap_2()
-        .items_center()
-        .justify_center()
-        .bg(palette::panel())
-        .border_1()
-        .border_color(palette::blue_border())
-        .text_color(palette::blue())
-        .text_sm()
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .child(
-            gpui_component::Icon::from(icon)
-                .with_size(gpui_component::Size::Size(px(14.)))
-                .text_color(palette::blue()),
-        )
-        .child(label)
 }

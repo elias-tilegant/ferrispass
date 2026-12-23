@@ -30,9 +30,19 @@ impl AppState {
         }
     }
 
-    pub fn set_unlock_error(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+    pub fn set_unlock_error(&mut self, failure: UnlockFailure, cx: &mut Context<Self>) {
         if let VaultStatus::AwaitingPassword { error, .. } = &mut self.vault {
-            *error = Some(message.into());
+            *error = Some(failure);
+            cx.notify();
+        }
+    }
+
+    /// What went wrong with the vault's file no longer holds: another
+    /// program has written it since.
+    pub(crate) fn clear_unlock_error(&mut self, cx: &mut Context<Self>) {
+        if let VaultStatus::AwaitingPassword { error, .. } = &mut self.vault
+            && error.take().is_some()
+        {
             cx.notify();
         }
     }
@@ -78,7 +88,7 @@ impl AppState {
     pub fn finish_open_attempt(
         &mut self,
         path: PathBuf,
-        result: Result<VaultDocument, String>,
+        result: Result<VaultDocument, UnlockFailure>,
         cx: &mut Context<Self>,
     ) -> bool {
         if !matches!(&self.vault, VaultStatus::Opening { path: active } if active == &path) {
@@ -120,10 +130,19 @@ impl AppState {
                     last_used: HashMap::new(),
                 }
             }
-            Err(message) => VaultStatus::AwaitingPassword {
+            Err(failure) => VaultStatus::AwaitingPassword {
                 path: path.clone(),
                 keyfile: crate::keepass::KeePassRepository::suggested_keyfile(&path),
-                error: Some(message),
+                // Nobody typed the password Touch ID keeps, so one that no
+                // longer fits is not a typing mistake.
+                error: Some(match failure {
+                    UnlockFailure::WrongPassword { .. }
+                        if matches!(self.biometric_attempt, BiometricAttempt::InFlight { .. }) =>
+                    {
+                        UnlockFailure::SavedPassword
+                    }
+                    failure => failure,
+                }),
             },
         };
         self.active_vault_session_id = opened_session_id;
@@ -205,7 +224,7 @@ impl AppState {
                 file_name: file_name(path),
                 display_path: path.display().to_string(),
                 keyfile: keyfile.clone(),
-                error: error.clone(),
+                error: *error,
                 kdf_confirmation: self.kdf_confirmation_for_pending(),
             }),
             _ => None,
@@ -484,7 +503,32 @@ impl AppState {
             path,
             message: error.to_string(),
         };
+        self.biometric_failure = Some(error);
         cx.notify();
+    }
+
+    /// Why the last Touch ID attempt failed, while the unlock screen shows
+    /// that it did.
+    pub fn biometric_failure(&self) -> Option<&BiometricError> {
+        matches!(self.biometric_attempt, BiometricAttempt::Error { .. })
+            .then_some(self.biometric_failure.as_ref())
+            .flatten()
+    }
+
+    /// macOS has answered the attempt with this generation; its vault opens
+    /// now.
+    pub(crate) fn note_biometric_answer(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if self.biometric_unlock_is_current(generation) {
+            self.biometric_answered = Some(generation);
+            cx.notify();
+        }
+    }
+
+    /// Whether the attempt in flight has its answer and waits for its vault,
+    /// rather than for a finger.
+    pub fn biometric_answer_is_in(&self) -> bool {
+        self.biometric_answered
+            .is_some_and(|generation| self.biometric_unlock_is_current(generation))
     }
 
     /// Reset to `Idle` once the unlock succeeded (or the user
@@ -549,7 +593,8 @@ impl AppState {
             self.biometric_registry.remove(&path);
             let _ = self.biometric.forget(&id);
             return Err(BiometricError::Backend(format!(
-                "could not persist Touch ID enrolment: {err}"
+                "the list of enrolments was not saved, {}",
+                err.cause()
             )));
         }
 
@@ -569,7 +614,8 @@ impl AppState {
         let Some(entry) = self.biometric_registry.get(path).cloned() else {
             return true; // nothing enrolled - already "forgotten"
         };
-        if self.biometric.forget(&entry.id).is_err() {
+        if let Err(error) = self.biometric.forget(&entry.id) {
+            crate::biometric::note_failure("Touch ID was not forgotten", &error);
             // Keychain item may still be present; keep the registry
             // pointer so the UI doesn't claim Touch ID is gone while
             // the password lingers in the keychain.

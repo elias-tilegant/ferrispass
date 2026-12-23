@@ -2,13 +2,9 @@
 //! secure event input for the master password field.
 
 use super::*;
+use crate::app::unlock::failure::{Refusal, UnlockFailure};
 use crate::app::unlock::touch_id::{self, Answer};
 use gpui::App;
-
-/// Shown when macOS refuses secure event input for the master password
-/// field. The field still works; the user has to know it is not shielded.
-pub(super) const SECURE_INPUT_REFUSED: &str =
-    "Secure typing is off for this password field. macOS refused secure event input.";
 
 impl AppShell {
     pub(crate) fn unlock_form_paused(&self, cx: &App) -> bool {
@@ -50,8 +46,8 @@ impl AppShell {
     }
 
     /// Turns secure event input on for the master password field, which has
-    /// focus. A refusal is shown, not swallowed: a field that only looks
-    /// protected is worse than one that says it isn't.
+    /// focus. A refusal is shown, not swallowed: the field still works, but
+    /// one that only looks protected is worse than one that says it isn't.
     pub(super) fn hold_secure_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.unlock_form_paused(cx) {
             return;
@@ -64,7 +60,7 @@ impl AppShell {
             // `hold` has already logged the OSStatus.
             Err(_) => {
                 self.secure_input = None;
-                Self::notify_error(window, SECURE_INPUT_REFUSED, cx);
+                Self::notify_error(window, crate::tr!("lock.secure_input_refused"), cx);
             }
         }
     }
@@ -84,10 +80,14 @@ impl AppShell {
         let password = Zeroizing::new(self.password_input.read(cx).value().to_string());
         if password.is_empty() && keyfile.is_none() {
             self.state.update(cx, |state, cx| {
-                state.set_unlock_error("Enter the master password or pick a key file.", cx)
+                state.set_unlock_error(UnlockFailure::NothingEntered, cx)
             });
             self.password_input
                 .update(cx, |input, cx| input.focus(window, cx));
+            return;
+        }
+        // The password stays in the field, and the question on the screen.
+        if !self.answers_cost_question(window, cx) {
             return;
         }
 
@@ -96,10 +96,17 @@ impl AppShell {
         // completes the input has been wiped, and the password we
         // need to enrol with is gone. Move it into the spawn closure
         // alongside the path.
-        let enroll_after_unlock = self.state.read(cx).pending_biometric_enrollment();
+        //
+        // Without the checkbox there is no second copy of it.
+        let password_for_enroll = self
+            .state
+            .read(cx)
+            .pending_biometric_enrollment()
+            .then(|| password.clone());
 
         self.confirm_pending_kdf_cost(cx);
         self.clear_unlock_form(window, cx);
+        self.note_password_sent(cx);
         let attempt = self.state.update(cx, |state, cx| {
             state.begin_open(path.clone(), cx);
             state.open_attempt()
@@ -108,28 +115,24 @@ impl AppShell {
         let state = self.state.downgrade();
         let path_for_task = path.clone();
         let keyfile_for_task = keyfile.clone();
-        let password_for_task = password.clone();
         let keyfile_for_enroll = keyfile.clone();
         let open_task = cx.background_spawn(async move {
-            let result = KeePassRepository::open(
-                &path_for_task,
-                &password_for_task,
-                keyfile_for_task.as_deref(),
-            );
+            // Why it failed is worked out here, off the foreground: telling
+            // a missing key file from a missing vault takes a look at the
+            // disk.
+            let result =
+                KeePassRepository::open(&path_for_task, &password, keyfile_for_task.as_deref())
+                    .map_err(|error| {
+                        Refusal::of(&error, &path_for_task, keyfile_for_task.as_deref())
+                    });
 
             (path_for_task, result)
         });
 
         cx.spawn(async move |this, cx| {
             let (path, result) = open_task.await;
-            // Mapped here, not rendered raw: the unlock screen used to show
-            // the upstream crate's own wording, so a mistyped password read
-            // like a corrupt file.
-            let kdf_cost = result
-                .as_ref()
-                .err()
-                .and_then(crate::keepass::limits::confirmation_required);
-            let result = result.map_err(|error| errors::open_message(&error));
+            let refusal = result.as_ref().err().copied();
+            let result = result.map_err(|refusal| refusal.failure);
             // Gate enrolment on whether the vault *actually* opened for
             // this path - not merely on a successful KDF. The user may
             // have cancelled or switched vaults between the KDF
@@ -137,37 +140,38 @@ impl AppShell {
             // `finish_open_attempt` no-ops and we must not write this
             // vault's master password to the keychain. The attempt number
             // covers A -> B -> A, which the path alone cannot tell apart.
-            let did_open = state
+            let (current, did_open) = state
                 .update(cx, |state, cx| {
                     if !state.open_attempt_is_current(&path, attempt) {
-                        return false;
+                        return (false, false);
                     }
-                    if let Some(cost) = kdf_cost {
+                    if let Some(cost) = refusal.and_then(|refusal| refusal.cost) {
                         state.note_kdf_check(path.clone(), Some(cost), cx);
                     }
-                    state.finish_open_attempt(path.clone(), result, cx)
+                    (true, state.finish_open_attempt(path.clone(), result, cx))
                 })
-                .unwrap_or(false);
-            if did_open && enroll_after_unlock {
+                .unwrap_or_default();
+            if current && refusal.is_some_and(|refusal| refusal.failure.is_wrong_password()) {
+                let _ = this.update(cx, |shell, cx| shell.note_wrong_password(cx));
+            }
+            if did_open && let Some(password) = password_for_enroll {
                 // Vault is `Open` now, so `set_unlock_error` would be a
                 // silent no-op; surface enrolment failure as an in-app
                 // notification instead.
                 let enroll_result = state.update(cx, |state, cx| {
                     state.complete_biometric_enrollment(path, keyfile_for_enroll, &password, cx)
                 });
-                if let Ok(Err(err)) = enroll_result {
+                if let Ok(Err(error)) = enroll_result {
+                    crate::biometric::note_failure(
+                        "the password was not stored for Touch ID",
+                        &error,
+                    );
                     let _ = this.update_in(cx, |_shell, window, cx| {
-                        window.push_notification(
-                            format!(
-                                "Touch ID enrolment failed: {err}. Vault is open; \
-                                 try enabling Touch ID again on the next unlock."
-                            ),
-                            cx,
-                        );
+                        window.push_notification(crate::tr!("lock.touch_id.enable_failed"), cx);
                     });
                 }
             }
-            // `password` (Zeroizing) is wiped here as the closure drops.
+            // `password_for_enroll` (Zeroizing) is wiped here at the latest.
         })
         .detach();
     }
@@ -183,12 +187,12 @@ impl AppShell {
     /// `KeePassRepository::open`. It does not round-trip through `AppState`
     /// as a bare value, and the opened `VaultDocument` keeps only the derived
     /// key, so nothing retains the password for the life of the session.
-    pub fn submit_biometric_unlock(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.unlock_form_paused(cx) {
+    pub fn submit_biometric_unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.unlock_form_paused(cx) || !self.answers_cost_question(window, cx) {
             return;
         }
-        // A click (or the shortcut) is the user's answer to a cost notice,
-        // like "Allow and unlock" is.
+        // The button is the user's answer to a cost notice, like "Allow and
+        // unlock" is, and so is Return, which presses it.
         self.confirm_pending_kdf_cost(cx);
         self.start_biometric_unlock(false, cx);
     }

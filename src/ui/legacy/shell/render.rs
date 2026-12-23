@@ -6,7 +6,7 @@ use crate::app::services::activity::{self, ActivitySource};
 use crate::ui::ds::motion;
 
 impl AppShell {
-    fn render_body(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_body(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let vault_status = self.state.read(cx).vault_status();
         let overlay = self.state.read(cx).overlay();
 
@@ -19,12 +19,14 @@ impl AppShell {
         if matches!(overlay, Overlay::Connect) {
             return crate::ui::screens::connect::render(self, cx);
         }
+        if let Some(screen) = self.lock_screen(window, cx) {
+            return crate::ui::screens::unlock::render(screen, self, window, cx);
+        }
         match vault_status {
             crate::app::VaultStatus::Empty => crate::ui::screens::welcome::render(self, cx),
-            crate::app::VaultStatus::AwaitingPassword { .. } => {
-                crate::ui::screens::unlock::render(self, cx)
-            }
-            crate::app::VaultStatus::Opening { .. } => crate::ui::screens::vault::render(self, cx),
+            // Both are the lock screen, above.
+            crate::app::VaultStatus::AwaitingPassword { .. }
+            | crate::app::VaultStatus::Opening { .. } => div().into_any_element(),
             crate::app::VaultStatus::Open { .. } => match overlay {
                 Overlay::Conflict => crate::ui::screens::conflict::render(self, cx),
                 Overlay::AddEntry | Overlay::EditEntry { .. } => {
@@ -101,8 +103,12 @@ impl AppShell {
 }
 
 impl Render for AppShell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
-        let body = AppShell::render_body(self, cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        let body = AppShell::render_body(self, window, cx);
+        // Over the vault, which is drawn and takes clicks and keys below it.
+        let leaving = self.leaving.as_ref().map(|leaving| {
+            crate::ui::screens::unlock::leaving(&leaving.wake_up, &leaving.vault, window, cx)
+        });
         let clipboard_deadline = ClipboardService::handle(cx).read(cx).deadline();
         let clipboard_pill = Self::render_clipboard_pill(clipboard_deadline);
         let modal_overlay = self.render_modal_overlay(cx);
@@ -154,8 +160,12 @@ impl Render for AppShell {
             .overflow_hidden()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            .on_modifiers_changed(cx.listener(|shell, _, window, cx| {
+                shell.note_modifiers(window, cx);
+            }))
             .child(Self::pointer_activity())
             .child(body)
+            .children(leaving)
             .children(modal_overlay)
             .children(clipboard_pill)
     }

@@ -34,6 +34,7 @@ struct Inner {
     entries: HashMap<EnrollmentId, String>,
     next_retrieve_error: Option<BiometricError>,
     next_enroll_error: Option<BiometricError>,
+    next_forget_error: Option<BiometricError>,
     enroll_calls: Vec<EnrollmentId>,
     retrieve_calls: Vec<(EnrollmentId, RetrieveOptions)>,
     forget_calls: Vec<EnrollmentId>,
@@ -72,6 +73,11 @@ impl InMemoryBiometricStore {
         }
     }
 
+    /// Opens or closes the lid.
+    pub fn set_available(&self, available: bool) {
+        self.inner.lock().unwrap().available = available;
+    }
+
     /// Force the next `retrieve` call to fail with `err`. Cleared after
     /// one call.
     pub fn fail_next_retrieve(&self, err: BiometricError) {
@@ -81,6 +87,11 @@ impl InMemoryBiometricStore {
     /// Force the next `enroll` call to fail with `err`.
     pub fn fail_next_enroll(&self, err: BiometricError) {
         self.inner.lock().unwrap().next_enroll_error = Some(err);
+    }
+
+    /// Force the next `forget` call to fail with `err` and keep the entry.
+    pub fn fail_next_forget(&self, err: BiometricError) {
+        self.inner.lock().unwrap().next_forget_error = Some(err);
     }
 
     pub fn enroll_calls(&self) -> Vec<EnrollmentId> {
@@ -141,6 +152,9 @@ impl BiometricStore for InMemoryBiometricStore {
     fn forget(&self, id: &EnrollmentId) -> BiometricResult<()> {
         let mut inner = self.inner.lock().unwrap();
         inner.forget_calls.push(id.clone());
+        if let Some(err) = inner.next_forget_error.take() {
+            return Err(err);
+        }
         inner.entries.remove(id);
         Ok(())
     }

@@ -20,13 +20,15 @@
 //! handle of its own, which is never a tab stop. Focus inside the wrapper
 //! is the switch's: nothing else in there can take focus, and a press on
 //! the switch focuses the switch, not the wrapper. A disabled switch takes
-//! no focus, and its wrapper tracks none.
+//! no focus, and its wrapper tracks none. A screen that has to know whether
+//! the switch has the focus gives that handle itself, with
+//! [`Switch::track_focus`].
 
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    App, ElementId, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _,
 };
 use gpui_base::TestSupportExt as _;
@@ -49,6 +51,7 @@ pub struct Switch {
     note: Option<SharedString>,
     checked: bool,
     disabled: bool,
+    frame: Option<FocusHandle>,
     on_change: Option<ChangeHandler>,
 }
 
@@ -64,6 +67,7 @@ impl Switch {
             note: None,
             checked: false,
             disabled: false,
+            frame: None,
             on_change: None,
         }
     }
@@ -75,6 +79,13 @@ impl Switch {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// The handle of the frame around the track, from the screen: it
+    /// contains the focus while the switch has it.
+    pub fn track_focus(mut self, frame: &FocusHandle) -> Self {
+        self.frame = Some(frame.clone());
         self
     }
 
@@ -96,12 +107,14 @@ impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
         // Focus inside the wrapper around the track is the switch's.
-        let frame = window
-            .use_keyed_state((self.id.clone(), "focus-frame"), cx, |_, cx| {
-                cx.focus_handle()
-            })
-            .read(cx)
-            .clone();
+        let frame = self.frame.unwrap_or_else(|| {
+            window
+                .use_keyed_state((self.id.clone(), "focus-frame"), cx, |_, cx| {
+                    cx.focus_handle()
+                })
+                .read(cx)
+                .clone()
+        });
         let focused = !self.disabled && frame.contains_focused(window, cx);
         let ring = keyboard_focus_ring(focused, Outline::Capsule, window, cx);
         let note = self

@@ -3,6 +3,7 @@
 
 use crate::app::recents::{self, RecentEntry};
 use crate::app::sync_history::{self, SyncHistoryEntry};
+use crate::app::unlock::failure::UnlockFailure;
 use crate::autotype::CancellationToken;
 use crate::biometric::{
     BiometricEnrollment, BiometricError, BiometricRegistry, BiometricStore, EnrollmentId,
@@ -343,6 +344,13 @@ pub struct AppState {
     /// tell the two attempts apart, so a stale prompt resolving late
     /// could otherwise drive the newer screen.
     biometric_generation: u64,
+    /// The attempt macOS has answered with the saved password, by its
+    /// generation, while its vault opens. The unlock screen waits for a
+    /// finger before that and for the vault after it.
+    biometric_answered: Option<u64>,
+    /// What went wrong with the attempt behind `BiometricAttempt::Error`,
+    /// for the unlock screen's own words.
+    biometric_failure: Option<BiometricError>,
     /// Vault paths with a background auto-sync request currently in
     /// flight. Without this a Graph call that stalls past the timer
     /// interval would let the next tick spawn a *second* request for the
@@ -654,6 +662,8 @@ impl Default for AppState {
             biometric_attempt: BiometricAttempt::default(),
             biometric_confirmation_required: false,
             biometric_generation: 0,
+            biometric_answered: None,
+            biometric_failure: None,
             auto_sync_in_flight: HashSet::new(),
             deferred_conflicts: HashMap::new(),
             saves_in_flight: HashMap::new(),
@@ -921,7 +931,8 @@ pub enum VaultStatus {
     AwaitingPassword {
         path: PathBuf,
         keyfile: Option<PathBuf>,
-        error: Option<String>,
+        /// Why the last attempt did not open it.
+        error: Option<UnlockFailure>,
     },
     Opening {
         path: PathBuf,
@@ -1055,7 +1066,7 @@ pub struct UnlockPrompt {
     pub file_name: String,
     pub display_path: String,
     pub keyfile: Option<PathBuf>,
-    pub error: Option<String>,
+    pub error: Option<UnlockFailure>,
     /// Argon2 settings above the default budget that unlocking this vault
     /// will accept. The screen says so before the user commits.
     pub kdf_confirmation: Option<KdfCost>,

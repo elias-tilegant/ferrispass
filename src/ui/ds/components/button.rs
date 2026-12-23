@@ -32,6 +32,7 @@ use super::focus_ring::{Outline, keyboard_focus_ring};
 use super::keycap::{Keycap, keys_text, parse_keys};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::icons::IconSize;
 use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 
@@ -132,17 +133,45 @@ pub enum ButtonSize {
     L32,
     /// Fully rounded at any text size.
     Capsule44,
+    /// Fully rounded, for the button inside a capsule field.
+    Capsule32,
 }
 
 impl ButtonSize {
-    pub const ALL: [ButtonSize; 4] = [Self::S24, Self::M28, Self::L32, Self::Capsule44];
+    pub const ALL: [ButtonSize; 5] = [
+        Self::S24,
+        Self::M28,
+        Self::L32,
+        Self::Capsule44,
+        Self::Capsule32,
+    ];
 
     pub fn height(self) -> f32 {
         match self {
             Self::S24 => dimension::HEIGHT_CONTROL_SM,
             Self::M28 => dimension::HEIGHT_CONTROL,
-            Self::L32 => dimension::HEIGHT_CONTROL_LG,
+            Self::L32 | Self::Capsule32 => dimension::HEIGHT_CONTROL_LG,
             Self::Capsule44 => dimension::HEIGHT_CAPSULE,
+        }
+    }
+
+    fn is_capsule(self) -> bool {
+        matches!(self, Self::Capsule44 | Self::Capsule32)
+    }
+
+    /// The large capsule stands alone under a large title and speaks a
+    /// little louder than a button in a row.
+    fn text_style(self) -> TextStyle {
+        match self {
+            Self::Capsule44 => TextStyle::Title3,
+            _ => TextStyle::Headline,
+        }
+    }
+
+    fn icon_size(self) -> f32 {
+        match self {
+            Self::Capsule44 => IconSize::Large20.points(),
+            _ => ICON_SIZE,
         }
     }
 
@@ -150,7 +179,7 @@ impl ButtonSize {
         match self {
             Self::S24 => dimension::SPACE_8,
             Self::M28 => dimension::SPACE_12,
-            Self::L32 => dimension::SPACE_16,
+            Self::L32 | Self::Capsule32 => dimension::SPACE_16,
             Self::Capsule44 => dimension::SPACE_24,
         }
     }
@@ -185,8 +214,11 @@ pub struct Button {
     kind: ButtonKind,
     size: ButtonSize,
     content: Content,
+    /// A glyph before the label. The label names the button.
+    icon: Option<Box<Icon>>,
     keys: Vec<Keystroke>,
-    label_style: TextStyle,
+    /// Instead of the text style of the button's size.
+    label_style: Option<TextStyle>,
     default: DefaultRole,
     disabled: bool,
     loading: bool,
@@ -235,8 +267,9 @@ impl Button {
             kind,
             size: kind.default_size(),
             content,
+            icon: None,
             keys: Vec::new(),
-            label_style: TextStyle::Headline,
+            label_style: None,
             default: DefaultRole::default(),
             disabled: false,
             loading: false,
@@ -250,6 +283,13 @@ impl Button {
 
     pub fn size(mut self, size: ButtonSize) -> Self {
         self.size = size;
+        self
+    }
+
+    /// Shows `icon` before the label, such as the fingerprint on the button
+    /// that asks for one. The label still says what the button does.
+    pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
+        self.icon = Some(Box::new(icon.into()));
         self
     }
 
@@ -301,7 +341,7 @@ impl Button {
     /// The label in the regular weight, for a button on the line of the one
     /// action a view is for, which alone is semibold there.
     pub(super) fn regular(mut self) -> Self {
-        self.label_style = TextStyle::Body;
+        self.label_style = Some(TextStyle::Body);
         self
     }
 
@@ -363,7 +403,7 @@ impl Button {
         let spinner = self.loading && spinner_due(&self.id, window, cx);
         let handler = self.on_click.clone().filter(|_| self.takes_clicks());
         let height = self.size.height();
-        let capsule = self.size == ButtonSize::Capsule44;
+        let capsule = self.size.is_capsule();
         let icon_only = matches!(self.content, Content::Icon { .. });
         let name = self.content.name().clone();
         let keys = (!self.keys.is_empty()).then(|| keys_text(&self.keys));
@@ -388,6 +428,9 @@ impl Button {
             cx,
         );
 
+        let glyph = self
+            .icon
+            .map(|icon| icon.size(u(self.size.icon_size())).text_color(text));
         let content: AnyElement = match self.content {
             Content::Label(label) => label.into_any_element(),
             Content::Icon { icon, .. } => (*icon)
@@ -437,7 +480,7 @@ impl Button {
                     this.rounded(px(dimension::RADIUS_MD))
                 }
             })
-            .text_style(self.label_style)
+            .text_style(self.label_style.unwrap_or(self.size.text_style()))
             .text_color(text)
             .when_some(surface, |this, surface| this.bg(surface))
             .when_some(hover, |this, hover| {
@@ -452,6 +495,7 @@ impl Button {
                         .child(Spinner::new().color(text)),
                 )
             })
+            .children(glyph)
             .child(content)
             .children(keycaps)
             .children(ring)

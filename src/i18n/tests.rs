@@ -1834,10 +1834,13 @@ fn the_panel_names_what_it_searches_and_where_vaults_are_switched() {
 
 // ----------------------------------------------------------- render code --
 
-/// The folders with the new UI. Every text there comes from a key; the
-/// first components that show text arrive later, until then the scan finds
-/// nothing to check.
-const RENDER_CODE: &[&str] = &["src/ui/ds", "src/ui/windows"];
+/// The folders with the new UI, and the screens of the old one that are
+/// done. Every text there comes from a key.
+const RENDER_CODE: &[&str] = &[
+    "src/ui/ds",
+    "src/ui/windows",
+    "src/ui/legacy/screens/unlock.rs",
+];
 
 /// Keycap glyphs, which are the same in every language.
 const KEYCAP_GLYPHS: &str = "⌘⌥⌃⇧⏎↩⎋⌫⌦⇥⇞⇟↖↘→←↑↓␣";
@@ -1903,8 +1906,16 @@ fn render_literal_problems(file: &str, source: &str, capitals: &BTreeSet<String>
 fn no_literals_in_render_code() {
     let capitals: BTreeSet<String> = glossary_file().style.capitals.into_iter().collect();
     let mut problems = Vec::new();
-    for dir in RENDER_CODE {
-        for (file, source) in rust_files(&root().join(dir)) {
+    for place in RENDER_CODE {
+        let path = root().join(place);
+        let files = if path.is_file() {
+            let source = fs::read_to_string(&path).expect("read the screen");
+            vec![(place.to_string(), source)]
+        } else {
+            rust_files(&path)
+        };
+        assert!(!files.is_empty(), "nothing to scan at {place}");
+        for (file, source) in files {
             problems.extend(render_literal_problems(&file, &source, &capitals));
         }
     }

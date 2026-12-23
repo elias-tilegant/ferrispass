@@ -2,6 +2,7 @@
 //! notices.
 
 use super::*;
+use crate::ui::vm::lock::Stage;
 
 impl AppShell {
     pub(super) fn on_action_open_vault(
@@ -72,7 +73,25 @@ impl AppShell {
         if self.state.read(cx).overlay().is_active() {
             return;
         }
-        self.submit_password(window, cx);
+        // The binding comes before the button with the focus, which takes
+        // Return as a click.
+        if self.return_belongs_to_a_button(window, cx) {
+            cx.propagate();
+            return;
+        }
+        // Return presses the one copper button: it asks for Touch ID or the
+        // Mac password while that is the way in, and sends the password while
+        // the field is there.
+        match self.lock_screen(window, cx).map(|screen| screen.stage) {
+            Some(Stage::Unusable { .. }) => {}
+            Some(Stage::Ask(ask)) if ask.password.is_none() => {
+                self.submit_biometric_unlock(window, cx);
+            }
+            Some(Stage::Ask(ask)) if self.return_asks_for_the_password(&ask, window, cx) => {
+                self.show_password_field(window, cx);
+            }
+            _ => self.submit_password(window, cx),
+        }
     }
 
     pub(super) fn on_action_submit_biometric_unlock(
@@ -107,7 +126,7 @@ impl AppShell {
     pub(super) fn on_action_forget_biometric(
         &mut self,
         _: &crate::app::actions::ForgetBiometric,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.unlock_form_paused(cx) {
@@ -119,17 +138,10 @@ impl AppShell {
         let removed = self
             .state
             .update(cx, |state, cx| state.forget_biometric(&path, cx));
-        if !removed {
-            // Keychain delete couldn't be confirmed - the registry
-            // pointer is kept on purpose so the password isn't
-            // orphaned. Tell the user rather than silently pretending
-            // it worked.
-            window.push_notification(
-                "Couldn't remove the Touch ID entry from the keychain. \
-                 The vault still has Touch ID enabled - try again.",
-                cx,
-            );
-        }
+        // Keychain delete couldn't be confirmed - the registry pointer is
+        // kept on purpose so the password isn't orphaned. The screen says so
+        // rather than silently pretending it worked.
+        self.note_forgetting_touch_id(removed, cx);
     }
 
     pub(super) fn on_action_cancel_unlock(

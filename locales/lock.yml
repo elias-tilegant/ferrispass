@@ -1,0 +1,168 @@
+_version: 2
+# The lock screen of the main window: one vault, the way that unlocks it
+# right now, and the master password as the quiet second way. The buttons
+# "Unlock with Touch ID" and "Unlock with Mac password" and the sentence
+# about a missing file are those of the locked panel, under quick.locked;
+# the wrong password and the incomplete file are standard messages.
+lock:
+  title:
+    en: FerrisPass is locked
+    de: FerrisPass ist gesperrt
+  # The vault's name, when another one the app knows has the same name.
+  vault_in_folder:
+    en: "%{vault} in %{folder}"
+    de: "%{vault} in %{folder}"
+  unlock:
+    en: Unlock
+    de: Entsperren
+  # The second way, while Touch ID or the Mac password is the first.
+  use_password:
+    en: Unlock with master password
+    de: Mit Master-Passwort entsperren
+  key_file:
+    # The button that brings up the field, for a vault that may need one.
+    use:
+      en: Use a key file
+      de: Schlüsseldatei verwenden
+    label:
+      en: Key file
+      de: Schlüsseldatei
+    placeholder:
+      en: Path to the key file
+      de: Pfad zur Schlüsseldatei
+  # While macOS asks. Its dialog says the rest.
+  confirm:
+    touch_id:
+      en: Confirm with Touch ID.
+      de: Bestätige mit Touch ID.
+    mac_password:
+      en: Confirm with your Mac password.
+      de: Bestätige mit deinem Mac-Passwort.
+  opening:
+    en: Unlocking...
+    de: Wird entsperrt ...
+  # A vault that takes longer to unlock than FerrisPass accepts on its own.
+  # The buttons allow it and unlock in one step, and say so.
+  cost:
+    seconds:
+      one:
+        en: Unlocking takes about %{count} second.
+        de: Entsperren dauert etwa %{count} Sekunde.
+      other:
+        en: Unlocking takes about %{count} seconds.
+        de: Entsperren dauert etwa %{count} Sekunden.
+    long:
+      en: Unlocking takes more than a minute.
+      de: Entsperren dauert länger als eine Minute.
+    exact:
+      en: This vault is protected more strongly than usual. If these settings change, you are asked again.
+      de: Dieser Tresor ist stärker gesichert als üblich. Ändern sich diese Einstellungen, wirst du wieder gefragt.
+    allow:
+      en: Allow and unlock
+      de: Erlauben und entsperren
+    allow_touch_id:
+      en: Allow and use Touch ID
+      de: Erlauben und Touch ID verwenden
+    allow_mac_password:
+      en: Allow and use Mac password
+      de: Erlauben und Mac-Passwort verwenden
+  # The settings a cost question is about, in the words KeePassXC shows them.
+  tech:
+    settings:
+      en: "%{variant}, %{memory}, %{iterations}, %{threads}"
+      de: "%{variant}, %{memory}, %{iterations}, %{threads}"
+    iterations:
+      one:
+        en: "%{count} iteration"
+        de: "%{count} Durchlauf"
+      other:
+        en: "%{count} iterations"
+        de: "%{count} Durchläufe"
+    threads:
+      one:
+        en: "%{count} thread"
+        de: "%{count} Thread"
+      other:
+        en: "%{count} threads"
+        de: "%{count} Threads"
+  sensor_out_of_reach:
+    en: Touch ID isn't in reach right now, for example because the lid is closed.
+    de: Touch ID ist gerade nicht erreichbar, zum Beispiel weil der Deckel zu ist.
+  caps_lock:
+    en: Caps Lock is on.
+    de: Die Feststelltaste ist an.
+  # From the third wrong password on. There is no way around a forgotten one.
+  written_down:
+    en: The master password can't be reset. Check whether you wrote it down.
+    de: Das Master-Passwort lässt sich nicht zurücksetzen. Sieh nach, ob du es notiert hast.
+  touch_id:
+    enable:
+      en: Enable Touch ID for this vault
+      de: Touch ID für diesen Tresor einschalten
+    # SECURITY.md describes what this stores and what guards it.
+    stores:
+      en: Stores the master password in your login keychain.
+      de: Speichert das Master-Passwort in deinem Anmelde-Schlüsselbund.
+    forget:
+      en: Forget Touch ID
+      de: Touch ID vergessen
+    # Said over the vault, which is unlocked by then.
+    enable_failed:
+      en: Touch ID couldn't be enabled. Try again the next time you unlock this vault.
+      de: Touch ID ließ sich nicht einschalten. Versuch es beim nächsten Entsperren dieses Tresors noch einmal.
+  # macOS shields what is typed into the field from other apps, unless it
+  # refuses to.
+  secure_input_refused:
+    en: Other apps could read what you type into this field. macOS refused to protect it.
+    de: Andere Apps könnten mitlesen, was du in dieses Feld tippst. macOS hat den Schutz abgelehnt.
+  choose_vault:
+    en: Choose another vault
+    de: Anderen Tresor wählen
+  # One sentence each, next to the field or the button it is about.
+  error:
+    nothing_entered:
+      en: Enter the master password.
+      de: Gib das Master-Passwort ein.
+    with_key_file:
+      en: The password or the key file doesn't match, or the vault file is damaged.
+      de: Das Passwort oder die Schlüsseldatei passt nicht, oder die Tresor-Datei ist beschädigt.
+    saved_password:
+      en: The password saved for Touch ID no longer matches. Enter the master password.
+      de: Das für Touch ID gespeicherte Passwort passt nicht mehr. Gib das Master-Passwort ein.
+    key_file:
+      en: The key file can't be read. Check its path.
+      de: Die Schlüsseldatei lässt sich nicht lesen. Prüf ihren Pfad.
+    not_allowed:
+      en: macOS doesn't let FerrisPass read this file. Check its permissions in Finder.
+      de: macOS lässt FerrisPass diese Datei nicht lesen. Prüf ihre Rechte im Finder.
+    format:
+      en: FerrisPass can't read this older KeePass format. KeePassXC can convert the file.
+      de: FerrisPass kann dieses ältere KeePass-Format nicht lesen. KeePassXC kann die Datei umwandeln.
+    not_a_vault:
+      en: This is not a KeePass file, or it is damaged.
+      de: Das ist keine KeePass-Datei, oder sie ist beschädigt.
+    unreadable:
+      en: The vault file couldn't be read. Try again.
+      de: Die Tresor-Datei ließ sich nicht lesen. Versuch es noch einmal.
+    memory:
+      en: Unlocking this vault needs more than %{limit} of memory. FerrisPass doesn't allow that, because your Mac could run out of it.
+      de: Diesen Tresor zu entsperren braucht mehr als %{limit} Arbeitsspeicher. FerrisPass lässt das nicht zu, weil er deinem Mac ausgehen könnte.
+    too_long:
+      en: Unlocking this file would take far longer than any vault needs. FerrisPass doesn't start it.
+      de: Diese Datei zu entsperren würde viel länger dauern, als ein Tresor je braucht. FerrisPass fängt damit nicht an.
+    too_large:
+      en: This file is larger than %{limit}. FerrisPass doesn't read files of that size.
+      de: Diese Datei ist größer als %{limit}. So große Dateien liest FerrisPass nicht.
+    not_recognized:
+      en: Touch ID didn't recognize you. Try again or use the master password.
+      de: Touch ID hat dich nicht erkannt. Versuch es noch einmal oder nimm das Master-Passwort.
+    touch_id_gone:
+      en: Touch ID is no longer set up for this vault. Enter the master password.
+      de: Touch ID ist für diesen Tresor nicht mehr eingerichtet. Gib das Master-Passwort ein.
+    # "Forget Touch ID" failed.
+    touch_id_kept:
+      en: The password is still in the keychain, and Touch ID stays on for this vault. Try again.
+      de: Das Passwort liegt noch im Schlüsselbund, und Touch ID bleibt für diesen Tresor an. Versuch es noch einmal.
+    touch_id_failed:
+      en: Touch ID didn't work. Try again or use the master password.
+      de: Touch ID hat nicht geklappt. Versuch es noch einmal oder nimm das Master-Passwort.
