@@ -164,7 +164,7 @@ impl AppState {
         if !is_open {
             return Err(MutationError::GroupNotFound);
         }
-        let folder = document.create_folder(inside, name)?;
+        let folder = document.create_group(inside, name)?;
         editor.set_folder(&folder);
         cx.notify();
         self.save_async(cx);

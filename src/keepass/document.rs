@@ -852,8 +852,9 @@ impl VaultDocument {
 
     /// Create a new group under `parent_id_str` and return its stringified id.
     /// Trims the name and rejects empty values up front so we don't end up
-    /// with anonymous rows in the sidebar. Caller is expected to schedule a
-    /// background save afterwards.
+    /// with anonymous rows in the sidebar. One in the Trash is refused as a
+    /// parent: whatever is put into the new group would be deleted along with
+    /// the rest. Caller is expected to schedule a background save afterwards.
     pub fn create_group(
         &mut self,
         parent_id_str: &str,
@@ -863,8 +864,7 @@ impl VaultDocument {
         if name.is_empty() {
             return Err(MutationError::GroupNameEmpty);
         }
-        let parent_id =
-            find_group_id(&self.database, parent_id_str).ok_or(MutationError::GroupNotFound)?;
+        let parent_id = self.folder_outside_trash(parent_id_str)?;
         let mut parent = self
             .database
             .group_mut(parent_id)
@@ -4041,6 +4041,23 @@ mod tests {
             work.entries.iter().any(|e| e.id == entry_id),
             "the entry stays where it was"
         );
+    }
+
+    #[test]
+    fn no_group_is_made_in_the_recycle_bin() {
+        let (mut doc, work_id, personal_id, _) = doc_with_entry_in_work();
+        doc.delete_group(&personal_id).expect("trash the group");
+        let bin = doc.snapshot().recycle_bin_id.clone().expect("the Trash");
+        for parent in [&bin, &personal_id] {
+            assert!(matches!(
+                doc.create_group(parent, "New"),
+                Err(MutationError::GroupInRecycleBin)
+            ));
+        }
+        let trashed = doc.snapshot().find_group(&personal_id).expect("in there");
+        assert!(trashed.groups.is_empty());
+        doc.create_group(&work_id, "New")
+            .expect("elsewhere it works");
     }
 
     #[test]

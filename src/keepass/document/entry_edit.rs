@@ -937,7 +937,7 @@ impl VaultDocument {
             .is_some_and(|bin| group_is_within(&self.database, group, bin))
     }
 
-    /// The folder an entry can be put into. One in the Trash is refused: the
+    /// The folder an entry or a new folder can be put into. One in the Trash is refused: the
     /// picker leaves the Trash out, but a sync can move the picked folder
     /// there while the editor is open, and the entry would land in the Trash
     /// without anyone having deleted it.
@@ -947,17 +947,6 @@ impl VaultDocument {
             return Err(MutationError::GroupInRecycleBin);
         }
         Ok(group)
-    }
-
-    /// Makes a folder for an entry. One in the Trash is refused as above: the
-    /// entry would follow it there.
-    pub(crate) fn create_folder(
-        &mut self,
-        inside: &str,
-        name: &str,
-    ) -> Result<String, MutationError> {
-        let inside = self.folder_outside_trash(inside)?.to_string();
-        self.create_group(&inside, name)
     }
 
     /// Where an entry that is brought back belongs: the folder the editor
