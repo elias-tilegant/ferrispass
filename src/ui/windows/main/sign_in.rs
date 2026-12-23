@@ -120,7 +120,7 @@ impl MainView {
                     password: password.as_deref().map(String::as_str),
                     custom_fields: &entry.custom_fields,
                 };
-                super::super::panel::sign_in(target, context, cx)
+                super::super::panel::sign_in(&self.state, target, context, cx)
             });
         match started {
             Some(Ok(())) => {

@@ -119,17 +119,11 @@ impl Texts {
         if let Some(Undo { key, until: _ }) = undo {
             self.key(key);
         }
-        if let Some(Question {
-            key,
-            about: _,
-            #[cfg(debug_assertions)]
-                asked_at: _,
-            drawn_at: _,
-        }) = question
-        {
+        if let Some(Asked { key, vault: _ }) = question.as_ref().map(Question::about) {
             self.key(key);
         }
-        confirmed.iter().for_each(|key| self.key(key));
+        // Digests, and which vault each of them belongs to.
+        let _: &Confirmed = confirmed;
     }
 
     fn place(&mut self, place: &Place) {
@@ -196,6 +190,8 @@ impl Texts {
                 role: _,
                 line,
                 production: _,
+                // A digest.
+                target: _,
                 program,
                 way_in: _,
                 icon: _,

@@ -361,7 +361,7 @@ fn panel_window(cx: &mut TestAppContext) -> Option<AnyWindowHandle> {
     cx.update(|cx| for_test(cx).0)
 }
 
-fn panel_is_open(cx: &mut TestAppContext) -> bool {
+pub(crate) fn panel_is_open(cx: &mut TestAppContext) -> bool {
     cx.update(|cx| is_open(cx))
 }
 
@@ -386,7 +386,7 @@ const KEYS_THAT_WAIT: [&str; 4] = ["enter", "cmd-c", "cmd-shift-c", "alt-cmd-c"]
 /// Presses `keystrokes` in the panel, one after the other, as someone who
 /// looks first: before Return and before a copy the clock moves on by the
 /// moment these keys need. `keys_at_once` leaves that out.
-fn keys(cx: &mut TestAppContext, panel: AnyWindowHandle, keystrokes: &str) {
+pub(crate) fn keys(cx: &mut TestAppContext, panel: AnyWindowHandle, keystrokes: &str) {
     for keystroke in keystrokes.split(' ') {
         if KEYS_THAT_WAIT.contains(&keystroke) {
             look(cx, panel);
@@ -1065,6 +1065,8 @@ fn return_asks_before_it_signs_in_to_a_production_system(cx: &mut TestAppContext
         assert!(!panel_is_open(cx), "{way}");
         // As after a lock, so that the next way is asked too.
         app.vm(cx).update(cx, |vm, _| vm.forget());
+        app.state
+            .read_with(cx, |state, _| state.confirmed().forget());
     }
 }
 

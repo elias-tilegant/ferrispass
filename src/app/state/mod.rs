@@ -1,6 +1,7 @@
 //! All mutable application state, held in one `AppState` entity. The types
 //! are defined here; the methods are split by concern into the submodules.
 
+use crate::app::confirmed::Confirmed;
 use crate::app::recents::{self, RecentEntry};
 use crate::app::sync_history::{self, SyncHistoryEntry};
 use crate::app::unlock::failure::UnlockFailure;
@@ -182,6 +183,9 @@ pub struct AppState {
     /// The entry the new main window was asked to show and has not shown yet.
     /// It goes with the vault, like the choice above.
     show_request: Option<String>,
+    /// The production systems somebody has said yes to since their vault was
+    /// unlocked, in either window. It goes with the lock.
+    confirmed: Confirmed,
     /// Identity of the currently-active `VaultStatus::Open`. Kept outside the
     /// public enum so this internal race guard does not widen its public API.
     active_vault_session_id: Option<VaultSessionId>,
@@ -638,6 +642,7 @@ impl Default for AppState {
             vault: VaultStatus::default(),
             explicit_selection: None,
             show_request: None,
+            confirmed: Confirmed::default(),
             active_vault_session_id: None,
             auto_type_cancellation: CancellationToken::new(),
             overlay: Overlay::default(),

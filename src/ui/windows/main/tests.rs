@@ -5,6 +5,7 @@ mod commands;
 mod drawing;
 mod pages;
 mod questions;
+mod quick_access;
 mod secrets;
 
 use std::path::PathBuf;

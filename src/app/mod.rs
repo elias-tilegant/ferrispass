@@ -1,6 +1,6 @@
 pub mod actions;
 pub mod assets;
-
+pub mod confirmed;
 pub mod kinds;
 mod recents;
 pub mod registry;

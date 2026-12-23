@@ -1138,7 +1138,7 @@ impl PanelView {
             password: password.as_deref().map(String::as_str),
             custom_fields: &entry.custom_fields,
         };
-        match super::sign_in(target, context, cx) {
+        match super::sign_in(&self.state, target, context, cx) {
             Ok(()) => {
                 self.state
                     .update(cx, |state, _| state.mark_entry_used(entry_id));

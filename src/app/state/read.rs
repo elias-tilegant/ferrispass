@@ -140,6 +140,12 @@ impl AppState {
         })
     }
 
+    /// The production systems somebody has said yes to. The models of both
+    /// windows keep it, and what one of them adds counts in the other.
+    pub fn confirmed(&self) -> Confirmed {
+        self.confirmed.clone()
+    }
+
     /// Every vault FerrisPass knows, the unlocked ones first. A vault that
     /// was opened before and is not unlocked now counts as locked.
     pub fn known_vaults(&self) -> Vec<KnownVault> {

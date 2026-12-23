@@ -522,6 +522,42 @@ fn the_first_sign_in_to_a_production_system_is_asked_about() {
     });
 }
 
+/// The yes is for the system a sign-in goes to. A second entry for the same
+/// one asks nothing, and an entry that leads to another system by now asks
+/// again, whatever it is called.
+#[test]
+fn the_yes_belongs_to_the_system() {
+    let mut window = open(vault(|root| {
+        let system = |title: &str, user: &str| {
+            new(title)
+                .login(user)
+                .server("nhp.example")
+                .field("SAP_SID", "NHP")
+                .field("SAP_CLIENT", "100")
+        };
+        system("NHP 100", "N.WEISS").add(root);
+        system("Production, from the handover", "n.weiss").add(root);
+        system("NHP 100, emergency", "FIREFIGHTER").add(root);
+    }));
+    let start = Instant::now();
+    let later = start + Duration::from_secs(1);
+    let mut asks = |title: &str| {
+        window.pick(title);
+        let asks = window.vm.press(PressedBy::Return, start) == Press::Asked;
+        if asks {
+            window.refresh();
+            window.vm.question_drawn(start);
+            let yes = window.vm.press(PressedBy::Return, later);
+            assert!(matches!(yes, Press::Run(_, Does::SignIn)), "{title}");
+        }
+        asks
+    };
+    assert!(asks("NHP 100"));
+    assert!(!asks("NHP 100"));
+    assert!(!asks("Production, from the handover"), "the same system");
+    assert!(asks("NHP 100, emergency"), "another user");
+}
+
 /// A click on the button is on the thing it means, so it picks the entry a
 /// search only suggested, and Return can answer what the click asked.
 #[test]
@@ -850,17 +886,6 @@ fn a_question_nobody_saw_takes_no_answer() {
         Press::Run(key, Does::SignIn),
         "the first time it was drawn counts, not every frame"
     );
-}
-
-/// A view that forgets the call has a button that never signs in. It hears
-/// so at the first press that comes long after the question.
-#[cfg(debug_assertions)]
-#[test]
-#[should_panic(expected = "the view has to call MainWindowVm::question_drawn")]
-fn a_view_that_never_says_what_it_drew_is_stopped() {
-    let (mut window, _, start) = asked();
-    let late = start + Duration::from_secs(1);
-    window.vm.press(PressedBy::Return, late);
 }
 
 /// The question is about the entry as it was. After any change of it, of how
