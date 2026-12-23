@@ -3,6 +3,7 @@
 
 mod commands;
 mod drawing;
+mod menus;
 mod pages;
 mod questions;
 mod quick_access;
@@ -293,7 +294,7 @@ impl App {
 
     pub fn pick(&self, cx: &mut TestAppContext, title: &str) -> EntryKey {
         let key = self.id(cx, title);
-        self.with(cx, |view, _, cx| view.pick(&key, cx));
+        self.with(cx, |view, window, cx| view.pick(&key, window, cx));
         assert_eq!(self.shown(cx).as_ref(), Some(&key), "{title} is shown");
         key
     }

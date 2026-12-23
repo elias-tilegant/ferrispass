@@ -22,21 +22,21 @@ impl MainView {
         if self.deleting.is_some() {
             // Return does not delete anything for good.
             if by == PressedBy::Click {
-                self.delete_forever(cx);
+                self.delete_forever(window, cx);
             }
             return;
         }
         // A change of the vault counts, although it is not drawn yet.
-        self.settle(cx);
+        self.settle(window, cx);
         let now = cx.background_executor().now();
         match self.vm.press(by, now) {
             Press::Run(key, does) => {
-                self.acted(cx);
+                self.acted(window, cx);
                 self.run(&key, does, window, cx);
             }
             Press::Asked => {
                 self.told = None;
-                self.acted(cx);
+                self.acted(window, cx);
             }
             Press::Nothing => {}
         }
@@ -46,7 +46,7 @@ impl MainView {
 
     /// The quiet button next to it, and Shift+Return.
     pub(super) fn press_second(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settle(cx);
+        self.settle(window, cx);
         if self.deleting.take().is_some() {
             self.page_pane.update(cx, |_, cx| cx.notify());
             return;
@@ -56,7 +56,7 @@ impl MainView {
             Some((page.key.clone(), second.does))
         });
         if let Some((key, does)) = second {
-            self.acted(cx);
+            self.acted(window, cx);
             self.run(&key, does, window, cx);
         }
     }
@@ -72,9 +72,9 @@ impl MainView {
         match does {
             Does::SignIn => self.sign_in(key, cx),
             Does::OpenWebsite => self.open_website(key, cx),
-            Does::CopyPassword => self.copy(key, FieldId::Password, cx),
+            Does::CopyPassword => self.copy(key, FieldId::Password, window, cx),
             Does::Complete => self.hand_on(&EditEntry, window, cx),
-            Does::Restore => self.restore(key, cx),
+            Does::Restore => self.restore(key, window, cx),
             Does::DeleteForever => {
                 // Only what is on the screen can be asked about.
                 self.deleting = Some(key.clone()).filter(|key| self.shown() == Some(key));
@@ -82,7 +82,7 @@ impl MainView {
             }
             Does::Cancel => {
                 self.vm.answer_no();
-                self.acted(cx);
+                self.acted(window, cx);
             }
             // The app cannot type into another one from here yet, and the
             // model offers neither while that is so (`Surroundings::typing`).
@@ -189,21 +189,26 @@ impl MainView {
         self.say(errors::mutation_message(error), cx);
     }
 
-    pub(super) fn toggle_star(&mut self, key: &EntryKey, cx: &mut Context<Self>) {
-        self.acted(cx);
+    pub(super) fn toggle_star(
+        &mut self,
+        key: &EntryKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.acted(window, cx);
         let done = self
             .state
             .update(cx, |state, cx| state.toggle_starred(key.as_str(), cx));
         if let Err(error) = done {
             self.failed(&error, cx);
         }
-        self.settle(cx);
+        self.settle(window, cx);
     }
 
     /// Puts the entry that is shown into the trash. It can be taken back for
     /// a few seconds, and later from the trash. An entry that is in there
     /// already stays: deleting it for good is a button of its own.
-    pub(super) fn delete_shown(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn delete_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((key, in_trash)) = self
             .vm
             .page()
@@ -219,7 +224,7 @@ impl MainView {
             self.say(hold.reason(), cx);
             return;
         }
-        self.acted(cx);
+        self.acted(window, cx);
         let done = self
             .state
             .update(cx, |state, cx| state.delete_entry(key.as_str(), cx));
@@ -227,7 +232,7 @@ impl MainView {
             Ok(()) => {
                 let now = cx.background_executor().now();
                 self.vm.was_deleted(&key, now);
-                self.settle(cx);
+                self.settle(window, cx);
                 self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
                 self.list_pane.update(cx, |_, cx| cx.notify());
             }
@@ -241,25 +246,25 @@ impl MainView {
         let Some(key) = self.vm.undo(now) else {
             return;
         };
-        self.restore(&key, cx);
+        self.restore(&key, window, cx);
         self.show_entry(&key, window, cx);
     }
 
-    fn restore(&mut self, key: &EntryKey, cx: &mut Context<Self>) {
+    fn restore(&mut self, key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) {
         let done = self
             .state
             .update(cx, |state, cx| state.restore_entry(key.as_str(), cx));
         if let Err(error) = done {
             self.failed(&error, cx);
         }
-        self.settle(cx);
+        self.settle(window, cx);
     }
 
     /// The answer to the question whether to delete an entry for good. It
     /// counts for the entry the question was about, and only while that one
     /// is shown.
-    fn delete_forever(&mut self, cx: &mut Context<Self>) {
-        self.settle(cx);
+    fn delete_forever(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settle(window, cx);
         let asked = self.deleting.take();
         self.page_pane.update(cx, |_, cx| cx.notify());
         let Some(key) = asked.filter(|key| self.shown() == Some(key)) else {
@@ -271,11 +276,11 @@ impl MainView {
         if let Err(error) = done {
             self.failed(&error, cx);
         }
-        self.settle(cx);
+        self.settle(window, cx);
     }
 
     /// Makes a copy of the entry that is shown, and shows the copy.
-    pub(super) fn duplicate_shown(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn duplicate_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self
             .vm
             .page()
@@ -285,7 +290,7 @@ impl MainView {
         else {
             return;
         };
-        self.acted(cx);
+        self.acted(window, cx);
         // The state asks for the copy to be shown, as for any new entry.
         let done = self
             .state
@@ -306,7 +311,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.back_to_the_list(click, window, cx);
-        self.settle(cx);
+        self.settle(window, cx);
         if self.shown() != Some(key) {
             return;
         }

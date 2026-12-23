@@ -14,7 +14,7 @@ impl App {
     fn ask_to_delete(&self, cx: &mut TestAppContext, key: &EntryKey) {
         self.with(cx, |view, window, cx| {
             view.go_to(Place::Trash, window, cx);
-            view.pick(key, cx);
+            view.pick(key, window, cx);
             view.run(key, crate::ui::vm::main::Does::DeleteForever, window, cx);
         });
         assert!(self.asks_to_delete(cx), "it asks first");
@@ -146,7 +146,7 @@ fn a_late_click_signs_in_nowhere(cx: &mut TestAppContext) {
     app.with(cx, |view, window, cx| {
         // The page of the second is ready, and the first is on the screen.
         view.vm.pick(&second);
-        view.settle(cx);
+        view.settle(window, cx);
         assert_eq!(view.shown(), Some(&second));
         view.pressed_with(&ClickEvent::default(), &first, false, window, cx);
     });

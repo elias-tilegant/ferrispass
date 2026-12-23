@@ -12,8 +12,8 @@ impl App {
     }
 
     fn show_password(&self, cx: &mut TestAppContext, key: &EntryKey) {
-        self.with(cx, |view, _, cx| {
-            view.toggle_secret(key, FieldId::Password, cx);
+        self.with(cx, |view, window, cx| {
+            view.toggle_secret(key, FieldId::Password, window, cx);
         });
         assert!(self.password_on_screen(cx, key), "the eye shows it");
     }
@@ -97,11 +97,13 @@ fn a_covered_line_of_a_system_can_be_shown_and_copied(cx: &mut TestAppContext) {
         })
     };
     assert_eq!(shown(cx), None, "covered at first");
-    app.with(cx, |view, _, cx| {
-        view.toggle_secret(&key, route.clone(), cx)
+    app.with(cx, |view, window, cx| {
+        view.toggle_secret(&key, route.clone(), window, cx)
     });
     assert_eq!(shown(cx).as_deref(), Some(ROUTE));
-    app.with(cx, |view, _, cx| view.copy(&key, route.clone(), cx));
+    app.with(cx, |view, window, cx| {
+        view.copy(&key, route.clone(), window, cx)
+    });
     assert_eq!(app.copied().as_deref(), Some(ROUTE));
 }
 
@@ -111,8 +113,8 @@ fn a_late_click_on_the_eye_shows_nothing(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     let first = app.pick(cx, "NHQ 100");
     let second = app.pick(cx, "NHD 200");
-    app.with(cx, |view, _, cx| {
-        view.toggle_secret(&first, FieldId::Password, cx);
+    app.with(cx, |view, window, cx| {
+        view.toggle_secret(&first, FieldId::Password, window, cx);
     });
     assert!(!app.password_on_screen(cx, &first) && !app.password_on_screen(cx, &second));
 }
@@ -192,7 +194,7 @@ fn no_sentence_names_a_secret(cx: &mut TestAppContext) {
         FieldId::Custom("PIN".into()),
     ] {
         app.with(cx, |view, window, cx| {
-            view.copy(&key, field, cx);
+            view.copy(&key, field, window, cx);
             said.extend(view.news.clone());
             view.open_website(&key, cx);
             said.push(format!("{:?}", view.told).into());

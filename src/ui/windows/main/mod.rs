@@ -216,6 +216,7 @@ impl MainView {
         let sidebar_pane = cx.new(|_| SidebarPane::new(this.clone()));
         let page_pane = cx.new(|_| entry::PagePane::new(this));
         let list_focus = cx.focus_handle();
+        let menu_focus = cx.focus_handle();
         let searching = search.read(cx).focus_handle(cx);
         let subscriptions = vec![
             cx.observe_in(&state, window, |view, _, window, cx| {
@@ -236,6 +237,12 @@ impl MainView {
             cx.on_focus_out(&searching, window, |view, _, _, cx| view.draw_rows(cx)),
             cx.on_focus_in(&list_focus, window, |view, _, cx| view.draw_rows(cx)),
             cx.on_focus_out(&list_focus, window, |view, _, _, cx| view.draw_rows(cx)),
+            // Tab goes on to something else, and the keys mean that then.
+            // GPUI says so while it still draws, when nothing can ask to be
+            // drawn, so the menu closes a moment later.
+            cx.on_focus_out(&menu_focus, window, |_, _, window, cx| {
+                cx.defer_in(window, |view, window, cx| view.close_menu(window, cx));
+            }),
         ];
         let mut view = Self {
             state,
@@ -245,7 +252,7 @@ impl MainView {
             list_focus,
             zone_focus: std::array::from_fn(|_| cx.focus_handle()),
             start_focus: cx.focus_handle(),
-            menu_focus: cx.focus_handle(),
+            menu_focus,
             cursors: [None; 3],
             sidebar_shown: true,
             buttons: None,
@@ -303,13 +310,13 @@ impl MainView {
             // A dialog shows its own things, and what is under it is not
             // looked after: no secret, no menu, no copy that waits.
             self.hide_secrets(cx);
-            self.menu = None;
+            self.close_menu(window, cx);
         }
         if let Some(id) = &asked {
             self.vm
                 .show_entry(self.state.read(cx), &Self::surroundings(), id);
         }
-        self.settle(cx);
+        self.settle(window, cx);
         self.search_follows(window, cx);
         if asked.is_some() {
             self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
@@ -328,7 +335,7 @@ impl MainView {
     /// here, neither what was typed nor what was shown.
     fn forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vm.refresh(self.state.read(cx), &Self::surroundings());
-        self.menu = None;
+        self.close_menu(window, cx);
         self.pressed_away = None;
         self.copied = None;
         self.waiting = None;
@@ -355,7 +362,7 @@ impl MainView {
         if window.is_window_active() {
             self.assistive = voiceover_running();
             // The day may be another one by now, and the evening.
-            self.settle(cx);
+            self.settle(window, cx);
         } else {
             self.vm.hide_secret();
         }
@@ -387,7 +394,7 @@ impl MainView {
     /// What was shown before is what this function saw the last time, not
     /// what the model says at its start: the model has often moved by then.
     /// A question that was about another entry goes here.
-    fn settle(&mut self, cx: &mut Context<Self>) {
+    fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let refreshed = self.vm.refresh(self.state.read(cx), &Self::surroundings());
         let now = Settled {
             page: self.shown().cloned(),
@@ -398,7 +405,9 @@ impl MainView {
         if before.page != self.settled.page {
             self.deleting = None;
             // The menu was about it as well.
-            self.menu.take_if(|menu| menu.kind == menu::MenuKind::Entry);
+            if self.menu_is_open(menu::MenuKind::Entry) {
+                self.close_menu(window, cx);
+            }
             self.stop_waiting(cx);
             self.page_pane.update(cx, |pane, _| pane.begin_again());
         }
@@ -425,11 +434,11 @@ impl MainView {
 
     /// The same, after somebody did something. What an earlier press led to
     /// is no longer the news.
-    fn acted(&mut self, cx: &mut Context<Self>) {
+    fn acted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.news.take().is_some() {
             self.list_pane.update(cx, |_, cx| cx.notify());
         }
-        self.settle(cx);
+        self.settle(window, cx);
     }
 
     fn draw_all(&self, cx: &mut Context<Self>) {
@@ -501,17 +510,17 @@ impl MainView {
     // ----------------------------------------------------- what people do --
 
     fn go_to(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = None;
+        self.close_menu(window, cx);
         self.vm.go_to(place);
-        self.acted(cx);
+        self.acted(window, cx);
         self.search_follows(window, cx);
         self.rows_pane.update(cx, |rows, _| rows.begin_again());
     }
 
     /// Picks an entry of the list: a click on its row, or a link to it.
-    fn pick(&mut self, key: &EntryKey, cx: &mut Context<Self>) {
+    fn pick(&mut self, key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) {
         self.vm.pick(key);
-        self.acted(cx);
+        self.acted(window, cx);
     }
 
     /// Shows an entry of a link: in the list when it is in there, or else
@@ -519,7 +528,7 @@ impl MainView {
     fn show_entry(&mut self, key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) {
         self.vm
             .show_entry(self.state.read(cx), &Self::surroundings(), key.as_str());
-        self.acted(cx);
+        self.acted(window, cx);
         self.draw_all(cx);
         self.search_follows(window, cx);
         self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
@@ -528,7 +537,7 @@ impl MainView {
 
     fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vm.clear_search();
-        self.acted(cx);
+        self.acted(window, cx);
         self.search_follows(window, cx);
         self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
     }
@@ -548,7 +557,7 @@ impl MainView {
         &mut self,
         search: &Entity<InputState>,
         event: &InputEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !matches!(event, InputEvent::Change) {
@@ -556,7 +565,7 @@ impl MainView {
         }
         let query = search.read(cx).value().to_string();
         self.vm.set_query(query);
-        self.menu = None;
+        self.close_menu(window, cx);
         self.rested = false;
         self._rest = Some(cx.spawn(async move |view, cx| {
             cx.background_executor().timer(TYPING_RESTS).await;
@@ -568,7 +577,7 @@ impl MainView {
                 }
             });
         }));
-        self.acted(cx);
+        self.acted(window, cx);
         self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
     }
 
@@ -624,7 +633,7 @@ impl MainView {
 
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_shown() && !self.starts() {
-            self.menu = None;
+            self.close_menu(window, cx);
             self.search
                 .update(cx, |search, cx| search.focus(window, cx));
         }

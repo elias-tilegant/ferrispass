@@ -142,7 +142,7 @@ impl On<'_> {
                 .toggled(self.page.starred)
                 .keys("cmd-d")
                 .on_click(on(self.this, move |main, click, window, cx| {
-                    main.toggle_star(&key, cx);
+                    main.toggle_star(&key, window, cx);
                     main.back_to_the_list(click, window, cx);
                 }))
                 .into_any_element(),
@@ -214,7 +214,7 @@ impl On<'_> {
                     tr!("main.first.copy_password", entry = first.name),
                 )
                 .on_click(on(self.this, move |main, click, window, cx| {
-                    main.copy(&to_copy, FieldId::Password, cx);
+                    main.copy(&to_copy, FieldId::Password, window, cx);
                     main.back_to_the_list(click, window, cx);
                 })),
             )
@@ -293,7 +293,7 @@ impl On<'_> {
             on(self.this, {
                 let (key, id) = (key.clone(), field.id.clone());
                 move |main, click, window, cx| {
-                    main.copy(&key, id.clone(), cx);
+                    main.copy(&key, id.clone(), window, cx);
                     main.back_to_the_list(click, window, cx);
                 }
             }),
@@ -363,7 +363,7 @@ impl On<'_> {
                     on(self.this, {
                         let (key, id) = (self.page.key.clone(), field.id.clone());
                         move |main, click, window, cx| {
-                            main.toggle_secret(&key, id.clone(), cx);
+                            main.toggle_secret(&key, id.clone(), window, cx);
                             main.back_to_the_list(click, window, cx);
                         }
                     }),

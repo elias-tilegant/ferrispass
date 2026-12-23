@@ -125,7 +125,7 @@ impl MainView {
                 KindWord::new(("main-kind", at), kind.word.clone(), kind.count)
                     .chosen(kind.chosen)
                     .on_click(on(this, move |main, click, window, cx| {
-                        main.show_kind(shows, cx);
+                        main.show_kind(shows, window, cx);
                         main.back_to_the_list(click, window, cx);
                     }))
             });
@@ -143,16 +143,21 @@ impl MainView {
         })
     }
 
-    pub(super) fn show_kind(&mut self, kind: Option<ListKind>, cx: &mut Context<Self>) {
+    pub(super) fn show_kind(
+        &mut self,
+        kind: Option<ListKind>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.vm.show_kind(kind);
-        self.acted(cx);
+        self.acted(window, cx);
         self.rows_pane.update(cx, |rows, _| rows.begin_again());
     }
 
     /// A click on a row picks its entry and gives the list the keyboard.
-    fn click_row(&mut self, row: &RowVm, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = None;
-        self.pick(&row.key, cx);
+    pub(super) fn click_row(&mut self, row: &RowVm, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu(window, cx);
+        self.pick(&row.key, window, cx);
         self.focus_list(window, cx);
         self.draw_rows(cx);
     }

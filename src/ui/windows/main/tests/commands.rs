@@ -139,7 +139,9 @@ const CASES: [Case; 12] = [
         meant: starred,
         back: |app, cx, key| {
             let key = key.clone();
-            app.with(cx, move |view, _, cx| view.toggle_star(&key, cx));
+            app.with(cx, move |view, window, cx| {
+                view.toggle_star(&key, window, cx)
+            });
         },
     },
     Case {
@@ -374,7 +376,7 @@ fn the_keys_leave_an_entry_in_the_trash_alone(cx: &mut TestAppContext) {
     assert_eq!(app.in_trash(cx, &key), Some(true));
     app.with(cx, |view, window, cx| {
         view.go_to(Place::Trash, window, cx);
-        view.pick(&key, cx);
+        view.pick(&key, window, cx);
     });
     assert_eq!(app.shown(cx).as_ref(), Some(&key));
     app.keys(cx, "cmd-backspace");

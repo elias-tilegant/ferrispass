@@ -139,7 +139,12 @@ impl MainView {
 
     /// A key copies `field` of the entry that is shown. It is held back like
     /// Return is, when nobody has picked the entry yet.
-    pub(super) fn copy_by_key(&mut self, field: FieldId, cx: &mut Context<Self>) {
+    pub(super) fn copy_by_key(
+        &mut self,
+        field: FieldId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(key) = self.shown().cloned() else {
             return;
         };
@@ -158,13 +163,19 @@ impl MainView {
         } else {
             field
         };
-        self.copy(&key, field, cx);
+        self.copy(&key, field, window, cx);
     }
 
     /// Copies `field` of the entry `key`: from its button, which names what
     /// it copies.
-    pub(super) fn copy(&mut self, key: &EntryKey, field: FieldId, cx: &mut Context<Self>) {
-        self.acted(cx);
+    pub(super) fn copy(
+        &mut self,
+        key: &EntryKey,
+        field: FieldId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.acted(window, cx);
         self.stop_waiting(cx);
         if field == FieldId::Code {
             self.copy_code(key, cx);
@@ -388,7 +399,13 @@ impl MainView {
     /// The button with the eye on the page of `key`: shows the secret, or
     /// hides it again. Another entry's stays hidden when that one is shown by
     /// now.
-    pub(super) fn toggle_secret(&mut self, key: &EntryKey, field: FieldId, cx: &mut Context<Self>) {
+    pub(super) fn toggle_secret(
+        &mut self,
+        key: &EntryKey,
+        field: FieldId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.shown() != Some(key) {
             return;
         }
@@ -402,19 +419,19 @@ impl MainView {
         } else {
             self.vm.reveal(field, RevealBy::Button, now);
         }
-        self.acted(cx);
+        self.acted(window, cx);
         self.page_pane.update(cx, |_, cx| cx.notify());
     }
 
     /// ⌘Y: a look at the password.
-    pub(super) fn show_password(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn show_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(hold) = self.vm.hold() {
             self.say(hold.reason(), cx);
             return;
         }
         let now = cx.background_executor().now();
         self.vm.reveal(FieldId::Password, RevealBy::Key, now);
-        self.acted(cx);
+        self.acted(window, cx);
         self.page_pane.update(cx, |_, cx| cx.notify());
     }
 

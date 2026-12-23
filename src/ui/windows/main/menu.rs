@@ -23,7 +23,7 @@ use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
 use crate::ui::vm::main::{ListKind, Page};
 
 /// How wide a menu is, in points.
-const WIDTH: f32 = 240.;
+pub(super) const WIDTH: f32 = 240.;
 
 /// Which menu is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,10 +141,12 @@ impl MainView {
         self.menu_changed(cx);
     }
 
+    /// The one way a menu ends, whatever ends it: the panes that show it are
+    /// cached and have to hear of it, and what had the keyboard is gone.
     pub(super) fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.menu.take().is_some() {
             if self.menu_focus.is_focused(window) {
-                self.focus_list(window, cx);
+                self.take_focus(window, cx);
             }
             self.menu_changed(cx);
         }
@@ -185,7 +187,7 @@ impl MainView {
         let runs = self.menu_rows(kind).get(at).map(|row| row.runs);
         self.close_menu(window, cx);
         match runs {
-            Some(Runs::Show(kind)) => self.show_kind(kind, cx),
+            Some(Runs::Show(kind)) => self.show_kind(kind, window, cx),
             Some(Runs::Duplicate) => self.hand_on(&DuplicateEntry, window, cx),
             Some(Runs::Move) => self.hand_on(&MoveEntryToGroup, window, cx),
             Some(Runs::ToTrash) => self.hand_on(&DeleteEntry, window, cx),
@@ -204,6 +206,9 @@ pub(super) fn hanging(
 ) -> Option<AnyElement> {
     let open = main.menu.filter(|menu| menu.kind == kind)?;
     let rows = main.menu_rows(kind);
+    if rows.is_empty() {
+        return None;
+    }
     let menu = list(rows, open, &main.menu_focus, this.clone(), cx);
     let hung = anchored()
         .anchor(Anchor::TopRight)
