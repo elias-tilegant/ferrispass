@@ -3,7 +3,7 @@ use crate::keepass::repository::snapshot_from_database;
 use gpui::{Entity, TestAppContext};
 use keepass::db::fields;
 
-fn document(entries: &[(&str, &str)]) -> VaultDocument {
+fn database(entries: &[(&str, &str)]) -> Database {
     let mut database = Database::new();
     let mut root = database.root_mut();
     for (title, password) in entries {
@@ -12,8 +12,7 @@ fn document(entries: &[(&str, &str)]) -> VaultDocument {
         entry.set_unprotected(fields::USERNAME, "me");
         entry.set_protected(fields::PASSWORD, *password);
     }
-    let snapshot = snapshot_from_database(&database);
-    VaultDocument::new(database, snapshot, "pw".into(), None)
+    database
 }
 
 /// A path of its own for each test: the notes on this Mac go by it.
@@ -21,11 +20,54 @@ fn vault(name: &str) -> PathBuf {
     PathBuf::from(format!("/tmp/ferrispass-health/{name}.kdbx"))
 }
 
-/// Opens `path` in front and sets the vault before it aside.
+/// What the tests of the view models need as well.
+impl AppState {
+    /// Opens a vault in front and sets the one before it aside.
+    pub(crate) fn open_in_front_for_test(
+        &mut self,
+        path: &Path,
+        database: Database,
+    ) -> OpenVaultId {
+        self.park_active();
+        let snapshot = snapshot_from_database(&database);
+        let document = VaultDocument::new(database, snapshot, "pw".into(), None);
+        self.open_for_test(path.to_path_buf(), document);
+        OpenVaultId(self.active_vault_session_id.expect("a session"))
+    }
+
+    /// Estimates `at_most` of the passwords that wait for it, at once.
+    pub(crate) fn estimate_for_test(&mut self, at_most: usize) {
+        let mut left = at_most;
+        while left > 0 {
+            let mut batch = self.next_to_estimate(&mut Vec::new());
+            if batch.is_empty() {
+                break;
+            }
+            batch.truncate(left);
+            left -= batch.len();
+            let done = estimate_all(batch, &AtomicBool::new(false));
+            self.keep_estimates(done);
+        }
+        self.health.changes += 1;
+    }
+
+    /// Makes the vault at `path` one that comes from SharePoint.
+    pub(crate) fn share_for_test(path: &Path) {
+        sync_config::save_unlocked(&config(path, SyncProvider::SharePoint)).expect("saved");
+    }
+
+    pub(crate) fn lock_for_test(&mut self) {
+        self.lock_vault_now();
+    }
+
+    /// The last save of a vault failed.
+    pub(crate) fn fail_save_for_test(&mut self, vault: OpenVaultId) {
+        self.mark_vault_session_unpersisted(vault.0);
+    }
+}
+
 fn open(state: &mut AppState, path: &Path, entries: &[(&str, &str)]) -> OpenVaultId {
-    state.park_active();
-    state.open_for_test(path.to_path_buf(), document(entries));
-    OpenVaultId(state.active_vault_session_id.expect("a session"))
+    state.open_in_front_for_test(path, database(entries))
 }
 
 fn config(path: &Path, provider: SyncProvider) -> SyncConfig {

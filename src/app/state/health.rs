@@ -78,11 +78,18 @@ impl Drop for Run {
 /// same, apart from the date.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HealthStamp {
-    /// Each open vault with its state, and whether others read it.
-    vaults: Vec<(OpenVaultId, u64, bool)>,
+    vaults: Vec<VaultStamp>,
     shown: Option<OpenVaultId>,
     locked: Vec<PathBuf>,
     changes: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct VaultStamp {
+    id: OpenVaultId,
+    generation: u64,
+    shared: bool,
+    file: Option<FileState>,
 }
 
 /// One open vault, as the page sees it.
@@ -144,6 +151,11 @@ impl VaultHealth<'_> {
 
     pub fn vault_of(&self, at: usize) -> &VaultToCheck<'_> {
         &self.vaults[self.entries[at].vault]
+    }
+
+    /// Whether somebody has hidden the notice of an entry.
+    pub fn is_hidden(&self, at: usize) -> bool {
+        self.entries[at].hidden
     }
 
     pub fn key(&self, at: usize) -> EntryInVault {
@@ -329,7 +341,12 @@ impl AppState {
         HealthStamp {
             vaults: open
                 .iter()
-                .map(|(id, path, document)| (*id, document.generation(), self.is_shared(path)))
+                .map(|(id, path, document)| VaultStamp {
+                    id: *id,
+                    generation: document.generation(),
+                    shared: self.is_shared(path),
+                    file: self.file_state(*id),
+                })
                 .collect(),
             shown: self.active_vault_session_id.map(OpenVaultId),
             locked: self.locked_vaults(),

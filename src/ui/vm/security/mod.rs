@@ -1,0 +1,234 @@
+//! The page "Security": the list of entries that need care, and what stands
+//! beside it.
+//!
+//! [`SecurityPage`] is what a window keeps. It asks the state for what the
+//! open vaults hold ([`AppState::vault_health`]), and [`SecurityVm`] is the
+//! answer in words, for the view to place. Nothing here draws, and nothing
+//! here ever has a password.
+//!
+//! What the page says has to be true:
+//! - "Nothing to do right now" stands only when every open vault was checked
+//!   to the last password, nothing is hidden and no vault is locked. With one
+//!   of the last two it says "Nothing else to do".
+//! - A line like "No password used twice" stands only when that is so for the
+//!   hidden entries as well.
+//! - "New password saved" stands only when it is in the file.
+//!
+//! While the page is open, the list does not jump. An entry with a new
+//! password stays where it was with a check mark, and the others keep their
+//! order. Leaving the page ends both.
+
+mod list;
+mod notice;
+
+#[cfg(test)]
+mod random_tests;
+#[cfg(test)]
+mod tests;
+
+pub use list::{Check, Count, First, LockedVault, Overview};
+pub use notice::{MainAction, MainVerb, Notice, Step, StepAction, StepVerb, Tone};
+
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
+use chrono::{DateTime, Local, Utc};
+use gpui::SharedString;
+
+use crate::app::health::Reason;
+use crate::app::kinds::SapRole;
+use crate::app::{AppState, EntryInVault, HealthStamp, OpenVaultId};
+
+/// What the model cannot read from the vaults.
+#[derive(Clone, Copy, Debug)]
+pub struct Around {
+    pub now: DateTime<Local>,
+    /// SAP GUI is on this Mac, so a sign-in can be offered.
+    pub sap_gui: bool,
+    /// FerrisPass can type into the program of an entry.
+    pub typing: bool,
+}
+
+/// The page of one window.
+#[derive(Default)]
+pub struct SecurityPage {
+    vm: Option<Rc<SecurityVm>>,
+    stamp: HealthStamp,
+    /// When the page shows something else without any change.
+    good_until: Option<DateTime<Utc>>,
+    /// Something changed here since the page was built.
+    stale: bool,
+    visit: Visit,
+    /// The vaults whose passwords had all been estimated at some moment. While
+    /// one of them has a password to estimate again, the page need not start
+    /// from the beginning.
+    complete: BTreeSet<OpenVaultId>,
+}
+
+/// What lasts until the page is left.
+#[derive(Default)]
+struct Visit {
+    selected: Option<EntryInVault>,
+    /// The hidden notices stand at the end of the list.
+    shows_hidden: bool,
+    saved: Vec<Saved>,
+    /// The entries of the list as they stood last, with their group.
+    order: Vec<(Reason, EntryInVault)>,
+}
+
+/// An entry that got a new password on this visit.
+struct Saved {
+    key: EntryInVault,
+    /// The group it stood in.
+    reason: Reason,
+    at: DateTime<Local>,
+}
+
+/// The page in words.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SecurityVm {
+    pub title: SharedString,
+    /// How many entries need care, for the title and for the sidebar. `None`
+    /// for none: no number stands there then.
+    pub count: Option<usize>,
+    /// The second line of the head.
+    pub line: SharedString,
+    pub items: Vec<Item>,
+    /// What ends the list, in this order.
+    pub ends: Vec<EndRow>,
+    pub beside: Beside,
+}
+
+/// One line of the list.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Item {
+    Group(SharedString),
+    Entry(Box<Row>),
+}
+
+/// An entry in the list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub key: EntryInVault,
+    /// As the app shows names. The view cuts it to the width there is.
+    pub title: SharedString,
+    /// The reason, or the user for a password that is easy to guess.
+    pub second_line: Option<SharedString>,
+    /// It has a new password now, and stands there with a check mark. It does
+    /// not count any more.
+    pub saved: bool,
+    pub role: Option<SapRole>,
+    /// The name of its vault, for one that is not on screen.
+    pub vault: Option<SharedString>,
+    /// Its notice is hidden.
+    pub hidden: bool,
+}
+
+/// A quiet row behind the entries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EndRow {
+    /// "1 hidden", "Show".
+    Hidden {
+        text: SharedString,
+        verb: SharedString,
+    },
+    /// Leads to the page [`after_leave`](super::after_leave).
+    SomeoneLeaves(SharedString),
+}
+
+/// What stands beside the list.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Beside {
+    /// Nothing is selected.
+    Overview(Overview),
+    /// The entry as everywhere in the window, with the notice above its
+    /// fields.
+    Entry {
+        key: EntryInVault,
+        notice: Notice,
+        hide: HideNotice,
+    },
+}
+
+/// The command in the menu of the entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HideNotice {
+    pub word: SharedString,
+    /// It is hidden, which the menu shows with a check mark.
+    pub on: bool,
+}
+
+impl SecurityPage {
+    /// The page as it was built last. `None` while no vault is open.
+    pub fn vm(&self) -> Option<&Rc<SecurityVm>> {
+        self.vm.as_ref()
+    }
+
+    /// Builds the page again if anything it shows can have changed, and says
+    /// whether it did. For the window to call with every change of the state
+    /// and at [`Self::good_until`]. The estimates are started by
+    /// [`AppState::check_passwords`].
+    pub fn refresh(&mut self, state: &AppState, around: &Around) -> bool {
+        let stamp = state.health_stamp();
+        let in_time = |until: DateTime<Utc>| around.now.with_timezone(&Utc) < until;
+        if !self.stale && self.stamp == stamp && self.good_until.is_none_or(in_time) {
+            return false;
+        }
+        self.stamp = stamp;
+        self.stale = false;
+        let before = self.vm.take();
+        let Some(health) = state.vault_health() else {
+            // Locked. Nothing of the vaults stays in the window.
+            *self = Self::default();
+            return before.is_some();
+        };
+        self.good_until = Some(health.next_change(&around.now));
+        let vm = list::build(state, &health, around, &mut self.visit, &mut self.complete);
+        let vm = Rc::new(vm);
+        let changed = before.as_ref() != Some(&vm);
+        self.vm = Some(vm);
+        changed
+    }
+
+    /// When the page has to be built again although nothing changes: an entry
+    /// expires, or a day begins.
+    pub fn good_until(&self) -> Option<DateTime<Utc>> {
+        self.good_until
+    }
+
+    /// Shows an entry of the list, or the overview.
+    pub fn select(&mut self, key: Option<EntryInVault>) {
+        self.visit.selected = key;
+        self.stale = true;
+    }
+
+    /// The entry got a new password and the vault took it
+    /// (`EditDone::new_password`). To be called before the next
+    /// [`Self::refresh`]: the page still has to know where the entry stood.
+    pub fn password_saved(&mut self, key: &EntryInVault, at: DateTime<Local>) {
+        let stood = self.visit.order.iter().find(|(_, stood)| stood == key);
+        let Some((reason, _)) = stood else {
+            return;
+        };
+        let reason = *reason;
+        self.visit.saved.retain(|saved| saved.key != *key);
+        self.visit.saved.push(Saved {
+            key: key.clone(),
+            reason,
+            at,
+        });
+        self.stale = true;
+    }
+
+    /// Puts the hidden notices at the end of the list.
+    pub fn show_hidden(&mut self) {
+        self.visit.shows_hidden = true;
+        self.stale = true;
+    }
+
+    /// Another place is opened. The next visit starts anew.
+    pub fn leave(&mut self) {
+        self.visit = Visit::default();
+        self.stale = true;
+    }
+}
