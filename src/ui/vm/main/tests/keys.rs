@@ -221,7 +221,7 @@ fn a_neighbor_in_the_system_line_opens_without_leaving_the_list() {
     assert_eq!(*window.vm.place(), Place::Favorites);
     assert_eq!(window.titles(), ["NHP 100"]);
 
-    window.vm.pick(&EntryKey::new("nobody"));
+    window.vm.pick(&EntryKey::new(Default::default(), "nobody"));
     assert_eq!(window.vm.selected(), Some(&quality));
 }
 
@@ -305,6 +305,8 @@ fn another_copy_of_the_same_vault_starts_anew() {
     let later = start + Duration::from_secs(1);
     window.pick("Nordhafen AG/NHP 100");
     assert_eq!(window.vm.press(PressedBy::Return, start), Press::Asked);
+    window.refresh();
+    window.vm.question_drawn(start);
     let run = Press::Run(key.clone(), Does::SignIn);
     assert_eq!(window.vm.press(PressedBy::Return, later), run);
     assert_eq!(window.vm.press(PressedBy::Return, later), run, "once");
@@ -323,7 +325,7 @@ fn another_copy_of_the_same_vault_starts_anew() {
     assert_eq!(window.vm.next_end(), None);
     assert_eq!(window.vm.press(PressedBy::Return, later), Press::Nothing);
     window.pick("Nordhafen AG/NHP 100");
-    assert_eq!(window.entry().key, key, "the same id");
+    assert_eq!(window.entry().key.as_str(), key.as_str(), "the same id");
     assert_eq!(
         window.vm.press(PressedBy::Return, later),
         Press::Asked,
@@ -456,6 +458,7 @@ fn the_first_sign_in_to_a_production_system_is_asked_about() {
         );
 
         // A Return that was held down is no answer.
+        window.vm.question_drawn(start);
         let soon = start + Duration::from_millis(299);
         assert_eq!(window.vm.press(PressedBy::Return, soon), Press::Nothing);
         assert!(window.vm.asks());
@@ -488,6 +491,7 @@ fn the_question_after_a_click_takes_return() {
     let start = Instant::now();
     assert_eq!(window.vm.press(PressedBy::Click, start), Press::Asked);
     window.refresh();
+    window.vm.question_drawn(start);
     let page = window.entry();
     assert!(page.question.is_some());
     let action = page.action.as_ref().expect("an action");
@@ -755,4 +759,165 @@ fn a_copy_is_said_in_one_place_only() {
     assert_eq!(window.vm.copy_shown(&key), CopyShown::AtTheField);
     window.pick("Nordhafen AG/NHP 100");
     assert_eq!(window.vm.copy_shown(&key), CopyShown::InTheListHead);
+}
+
+// ------------------------------- what the question belongs to --
+
+/// The window with the question about Nordhafen's production system on it.
+fn asked() -> (Window, EntryKey, Instant) {
+    let mut window = open(consultant());
+    window.pick("Nordhafen AG/NHP 100");
+    let key = window.key("Nordhafen AG/NHP 100");
+    let start = Instant::now();
+    assert_eq!(window.vm.press(PressedBy::Return, start), Press::Asked);
+    window.refresh();
+    assert!(window.entry().question.is_some());
+    (window, key, start)
+}
+
+/// A hand that presses Return twice has not read what it answers. How long
+/// the window took to draw the question does not count.
+#[test]
+fn a_question_nobody_saw_takes_no_answer() {
+    let mut window = open(consultant());
+    window.pick("Nordhafen AG/NHP 100");
+    let key = window.key("Nordhafen AG/NHP 100");
+    let start = Instant::now();
+    let after = |millis| start + Duration::from_millis(millis);
+    let press = |window: &mut Window, by, millis| window.vm.press(by, after(millis));
+    assert_eq!(press(&mut window, PressedBy::Return, 0), Press::Asked);
+    window.vm.question_drawn(after(100));
+    assert_eq!(
+        press(&mut window, PressedBy::Return, 500),
+        Press::Nothing,
+        "the page that was drawn does not have it yet"
+    );
+    window.refresh();
+    for by in [PressedBy::Return, PressedBy::Click] {
+        assert_eq!(
+            press(&mut window, by, 600),
+            Press::Nothing,
+            "it was not drawn"
+        );
+    }
+    window.vm.question_drawn(after(700));
+    window.vm.question_drawn(after(900));
+    assert_eq!(press(&mut window, PressedBy::Return, 999), Press::Nothing);
+    assert_eq!(
+        press(&mut window, PressedBy::Return, 1_000),
+        Press::Run(key, Does::SignIn),
+        "the first time it was drawn counts, not every frame"
+    );
+}
+
+/// A view that forgets the call has a button that never signs in. It hears
+/// so at the first press that comes long after the question.
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "the view has to call MainWindowVm::question_drawn")]
+fn a_view_that_never_says_what_it_drew_is_stopped() {
+    let (mut window, _, start) = asked();
+    let late = start + Duration::from_secs(1);
+    window.vm.press(PressedBy::Return, late);
+}
+
+/// The question is about the entry as it was. After any change of it, of how
+/// it was picked or of what signing in needs, it has to be asked again.
+#[test]
+fn a_change_takes_the_question_back() {
+    let gone = |window: &mut Window, what: &str| {
+        window.refresh();
+        assert!(!window.vm.asks(), "{what}");
+        assert_eq!(window.entry().question, None, "{what}");
+        let second = window.entry().second.as_ref().map(|second| second.does);
+        assert_ne!(second, Some(Does::Cancel), "{what}");
+    };
+    let set = |window: &mut Window, key: &EntryKey, name: &str, value: &str| {
+        window
+            .change(|document| {
+                let snapshot = document.snapshot();
+                let entry = snapshot.find_entry(key.as_str()).expect("the entry");
+                let mut fields = entry.custom_fields.clone();
+                fields.retain(|field| field.key != name);
+                fields.push(crate::domain::CustomField {
+                    key: name.into(),
+                    value: value.into(),
+                    protected: false,
+                });
+                let draft = crate::keepass::EntryDraft {
+                    title: entry.title.clone(),
+                    username: entry.username.clone(),
+                    password: zeroize::Zeroizing::new("pw".into()),
+                    custom_fields: fields,
+                    ..Default::default()
+                };
+                document.update_entry(key.as_str(), &draft)
+            })
+            .expect("changed");
+    };
+
+    let (mut window, key, _) = asked();
+    set(&mut window, &key, "SAP_HOST", "other.example");
+    gone(&mut window, "another server");
+
+    let (mut window, key, _) = asked();
+    set(&mut window, &key, "SAP_HOST", "");
+    gone(&mut window, "no server");
+    let action = window.entry().action.clone().expect("an action");
+    assert!(action.lacks.is_some());
+
+    let (mut window, key, _) = asked();
+    set(&mut window, &key, "SAP_ROLE", "DEV");
+    gone(&mut window, "a development system by now");
+
+    let (mut window, _, _) = asked();
+    window.around.sap_gui = SapGui::Missing;
+    gone(&mut window, "no SAP GUI");
+
+    // Another search puts the same entry first, and nobody chose it there.
+    let mut window = open(consultant());
+    window.search("nordhafen nh");
+    window.pick("Nordhafen AG/NHP 100");
+    let now = Instant::now();
+    assert_eq!(window.vm.press(PressedBy::Return, now), Press::Asked);
+    window.refresh();
+    window.search("nordhafen nhp");
+    assert_eq!(window.selected_title().as_deref(), Some("NHP 100"));
+    assert_eq!(window.vm.hold(), Some(Hold::Production));
+    gone(&mut window, "a suggestion");
+}
+
+// ------------------------------------------- a key of another vault --
+
+/// A copy of a vault has the same entries under the same ids. A key that is
+/// left from the one means nothing in the other, and nothing after a lock.
+#[test]
+fn a_key_of_another_vault_matches_nothing() {
+    let mut window = open(consultant());
+    let copy = window.state.document_for_test().database().clone();
+    let key = window.key("Postfach");
+    window.pick("Postfach");
+    assert_eq!(window.vm.copy_shown(&key), CopyShown::AtTheField);
+    let snapshot = snapshot_from_database(&copy);
+    window.state.open_for_test(
+        PathBuf::from(OTHER_VAULT),
+        VaultDocument::new(copy, snapshot, "pw".into(), None),
+    );
+    window.refresh();
+    let own = window.key("Postfach");
+    assert_eq!(own.as_str(), key.as_str());
+    assert_ne!(own, key);
+
+    window.vm.pick(&key);
+    assert_eq!(window.vm.selected(), None);
+    window.pick("Postfach");
+    assert_eq!(window.vm.copy_shown(&key), CopyShown::InTheListHead);
+    assert_eq!(window.vm.copy_shown(&own), CopyShown::AtTheField);
+
+    window.delete("Postfach");
+    let now = Instant::now();
+    window.vm.was_deleted(&key, now);
+    assert_eq!(window.vm.undo(now), None);
+    window.vm.was_deleted(&own, now);
+    assert_eq!(window.vm.undo(now), Some(own));
 }

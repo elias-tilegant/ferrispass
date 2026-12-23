@@ -15,12 +15,13 @@ use std::rc::Rc;
 use chrono::{DateTime, Local};
 use gpui::SharedString;
 
+use super::Place;
 use super::index::Index;
-use super::{Place, names};
 use crate::app::read::{KnownVault, VaultStanding};
 use crate::app::{SaveStatus, SyncStatus};
 use crate::i18n::fmt;
 use crate::tr;
+use crate::ui::vm::lock::shown_name;
 use crate::ui::vm::panel::vault_name;
 
 /// Which part of the sidebar a row is in. Only the middle one scrolls.
@@ -160,6 +161,10 @@ impl SyncState {
 #[derive(Clone, PartialEq)]
 pub struct SidebarVm {
     pub rows: Rc<[SidebarRow]>,
+    /// What the shown vault is called, here and everywhere else in the
+    /// window: its name, and the folder it is in where another one FerrisPass
+    /// knows has the same. A row's spoken name takes it.
+    pub vault: SharedString,
     pub sync: SyncState,
     /// The words of `sync`, or `None` where the foot has nothing to say.
     pub sync_text: Option<SharedString>,
@@ -204,7 +209,7 @@ pub(super) fn build(
         let mut row = place_row(
             Zone::Middle,
             Place::Group(folder.id.to_string()),
-            folder.name.clone(),
+            folder.name(),
             Some(folder.all.len()),
         );
         row.indent = folder.depth - top;
@@ -222,7 +227,7 @@ pub(super) fn build(
     let mut at = 1;
     while let Some(folder) = index.folders.get(at) {
         if folder.holds_customers {
-            customers.push(head(folder.name.clone()));
+            customers.push(head(folder.name()));
             // Entries beside the customers, which no customer's row shows.
             if !folder.own.is_empty() {
                 let mut all = folder_row(at, folder.depth);
@@ -247,8 +252,12 @@ pub(super) fn build(
         rows.append(&mut folders);
     }
 
+    let mut shown = SharedString::default();
     rows.push(head(tr!("main.place.vaults")));
     for (vault, name) in named(vaults) {
+        if vault.standing == VaultStanding::Shown {
+            shown = name.clone();
+        }
         let mut row = SidebarRow::new(
             Zone::Middle,
             SidebarItem::Vault {
@@ -274,6 +283,7 @@ pub(super) fn build(
     ));
     SidebarVm {
         rows: rows.into(),
+        vault: shown,
         sync,
         sync_text: sync.text(),
     }
@@ -286,29 +296,16 @@ fn next_shown(index: &Index, at: usize) -> usize {
     if folder.expanded { at + 1 } else { folder.end }
 }
 
-/// The vaults by name, so that switching between them moves no row. Two
-/// files of the same name say the folder they are in.
+/// The vaults by name, so that switching between them moves no row. They are
+/// called what the lock screen calls them.
 pub(super) fn named(vaults: &[KnownVault]) -> Vec<(&KnownVault, SharedString)> {
-    let mut named: Vec<(&KnownVault, SharedString)> = vaults
-        .iter()
-        .map(|vault| (vault, vault_name(&vault.path)))
-        .collect();
-    named.sort_by_cached_key(|(vault, name)| (name.to_lowercase(), vault.path.clone()));
-    let names: Vec<SharedString> = named.iter().map(|(_, name)| name.clone()).collect();
-    for (vault, name) in &mut named {
-        let same = names.iter().filter(|other| *other == name).count();
-        let folder = vault
-            .path
-            .parent()
-            .and_then(|folder| folder.file_name())
-            .and_then(|folder| names::some_name(&folder.to_string_lossy()));
-        if same > 1
-            && let Some(folder) = folder
-        {
-            *name = tr!("main.place.vault_in_folder", vault = name, folder = folder);
-        }
-    }
-    named
+    let mut sorted: Vec<&KnownVault> = vaults.iter().collect();
+    sorted.sort_by_cached_key(|vault| (vault_name(&vault.path).to_lowercase(), &vault.path));
+    let known = || vaults.iter().map(|vault| vault.path.as_path());
+    sorted
+        .into_iter()
+        .map(|vault| (vault, shown_name(&vault.path, known())))
+        .collect()
 }
 
 impl std::fmt::Debug for SidebarItem {

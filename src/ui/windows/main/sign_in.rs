@@ -26,6 +26,8 @@ impl MainView {
             }
             return;
         }
+        // A change of the vault counts, although it is not drawn yet.
+        self.settle(cx);
         let now = cx.background_executor().now();
         match self.vm.press(by, now) {
             Press::Run(key, does) => {
@@ -44,6 +46,7 @@ impl MainView {
 
     /// The quiet button next to it, and Shift+Return.
     pub(super) fn press_second(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settle(cx);
         if self.deleting.take().is_some() {
             self.page_pane.update(cx, |_, cx| cx.notify());
             return;
@@ -303,6 +306,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.back_to_the_list(click, window, cx);
+        self.settle(cx);
         if self.shown() != Some(key) {
             return;
         }

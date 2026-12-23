@@ -219,7 +219,7 @@ fn nothing_of_one_vault_stays_in_the_next(cx: &mut TestAppContext) {
         .update(cx, |state, cx| state.request_password(path("Second"), cx));
     cx.run_until_parked();
     app.view.read_with(cx, |view, cx| {
-        assert_eq!(view.vault_name(cx).as_ref(), "Second");
+        assert_eq!(view.vault_name().as_ref(), "Second");
         assert!(view.news.is_none() && view.told.is_none() && view.menu.is_none());
         assert!(view.copied.is_none() && view.deleting.is_none());
         assert_eq!(view.cursors, [None; 3]);

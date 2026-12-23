@@ -48,6 +48,8 @@ The old window keeps its selection in `AppState`, and its editor and Auto-Type a
 
 "Delete for good?", the question before a production system, an open menu and a copy that waits for the next one-time code are all about one entry. `settle` compares the entry that is shown with the one it saw the last time and drops all four when it is another, whatever brought it there. An answer names its entry too: a click that was made on one page and arrives on the next does nothing.
 
+A press brings the model up to date before it asks it anything, so a change of the vault counts although it is not drawn yet. The question before a production system takes an answer only once it has been on the screen: the page says so to the model whenever it draws one (`question_drawn`).
+
 ### What is drawn when
 
 The four panes stand side by side and are cached, so a tick of the copy thread, of a one-time code or of the caret draws the pane it is in and no other. A countdown builds no row and no place, with 5,000 entries either, and a frame builds only the rows on the screen. The page of an entry with a one-time code is drawn as often as the ring of the code moves, ten times a second. Any other page is drawn once a second while a copy counts down. A pane that comes from the cache writes no node for VoiceOver, so while assistive technology is active nothing is cached.

@@ -6,7 +6,7 @@ use gpui::SharedString;
 use super::index::{Index, ListKind};
 use super::rows::{self, EntryRow};
 use super::sidebar::named;
-use super::{DetailVm, EntryKey, Place, names};
+use super::{DetailVm, Place, names};
 use crate::app::read::{KnownVault, OpenVault, VaultStanding};
 use crate::i18n::fmt;
 use crate::tr;
@@ -155,10 +155,9 @@ pub(super) fn nothing_selected(
         .into_iter()
         .take(RECENT)
     {
-        let (Some(used), Some(entry)) = (
-            vault.last_used(&entry.id),
-            index.get(&EntryKey::new(&entry.id)),
-        ) else {
+        let (Some(used), Some(entry)) =
+            (vault.last_used(&entry.id), index.get(&index.key(&entry.id)))
+        else {
             continue;
         };
         holds = holds.or(Some(entry.kind));

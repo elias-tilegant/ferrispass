@@ -620,7 +620,7 @@ fn customers_are_groups_of_their_own_only_under_a_folder_called_that() {
 fn voiceover_reads_a_row_in_full_and_in_order() {
     in_german(|| {
         let window = open(consultant());
-        let vault = &window.vm.index.as_ref().expect("an index").vault;
+        let vault = &window.vm.sidebar().expect("a sidebar").vault;
         let name = |path: &str| window.row(path).accessible_name(vault).to_string();
         assert_eq!(
             name("Nordhafen AG/NHP 100"),
@@ -631,7 +631,7 @@ fn voiceover_reads_a_row_in_full_and_in_order() {
             "Login Postfach, nora@example.org, Beratung"
         );
         let window = open(vault_with_expired());
-        let vault = &window.vm.index.as_ref().expect("an index").vault;
+        let vault = &window.vm.sidebar().expect("a sidebar").vault;
         assert_eq!(
             window.first_row("WLAN").accessible_name(vault),
             "Passwort WLAN, Beratung, abgelaufen"
@@ -669,4 +669,346 @@ fn a_title_is_cleaned_and_kept_whole() {
     assert!(long.chars().count() > 60);
     assert_eq!(row.title, long);
     assert_eq!(row.second_line.as_deref(), Some("nora"));
+}
+
+// ------------------------------------- two that look the same --
+
+/// Each customer has a folder "SAP" with an NHP 100 in it. The place says
+/// whose it is, since nothing else in the list does.
+#[test]
+fn the_head_of_a_folder_says_whose_it_is() {
+    for (above, prefix) in [("Kunden", ""), ("Projekte", "Projekte, ")] {
+        let mut window = open(vault(|root| {
+            folder(root, above, |group| {
+                for customer in ["Nordhafen AG", "Brenner GmbH"] {
+                    folder(group, customer, |group| {
+                        folder(group, &format!("SAP {customer}"), |group| {
+                            new("NHP 100").login("N.WEISS").add(group);
+                        });
+                    });
+                }
+            });
+        }));
+        for customer in ["Nordhafen AG", "Brenner GmbH"] {
+            window.go_to_folder(&format!("SAP {customer}"));
+            let name = window.list().head.name.clone();
+            assert_eq!(name, format!("{prefix}{customer}, SAP {customer}"));
+        }
+        window.go_to_folder(above);
+        assert_eq!(window.list().head.name, above);
+    }
+}
+
+/// The client stands in the row wherever the title does not say it.
+#[test]
+fn systems_that_differ_only_by_client_are_told_apart() {
+    in_german(|| {
+        let mut window = open(vault(|root| {
+            folder(root, "Werk", |werk| {
+                for client in ["000", "100", "2"] {
+                    new("SAP ERP PRD")
+                        .login("E.WEISS")
+                        .field("SAP_SID", "NHP")
+                        .field("SAP_CLIENT", client)
+                        .line("ERP")
+                        .add(werk);
+                }
+                new("NHQ 100 (1000)")
+                    .login("E.WEISS")
+                    .field("SAP_CLIENT", "100")
+                    .add(werk);
+                new("NHD 100")
+                    .login("E.WEISS")
+                    .field("SAP_CLIENT", "200")
+                    .add(werk);
+                new("Lager 1000")
+                    .login("E.WEISS")
+                    .field("SAP_SID", "LGP")
+                    .field("SAP_CLIENT", "100")
+                    .add(werk);
+            });
+        }));
+        let lines = |window: &Window| -> Vec<String> {
+            let rows = window.list().rows();
+            rows.map(|row| {
+                let line = row.second_line.as_deref().unwrap_or_default();
+                format!("{}: {line}", row.title)
+            })
+            .collect()
+        };
+        window.go_to_folder("Werk");
+        let mut said = lines(&window);
+        said.sort();
+        assert_eq!(
+            said,
+            [
+                "Lager 1000: Mandant 100 · E.WEISS",
+                "NHD 100: Mandant 200 · E.WEISS",
+                "NHQ 100 (1000): E.WEISS",
+                "SAP ERP PRD: Mandant 000 · E.WEISS",
+                "SAP ERP PRD: Mandant 002 · E.WEISS",
+                "SAP ERP PRD: Mandant 100 · E.WEISS",
+            ]
+        );
+        window.search("prd");
+        let mut said = lines(&window);
+        said.sort();
+        assert_eq!(said[0], "SAP ERP PRD: Werk · Mandant 000 · E.WEISS");
+        assert_eq!(said.len(), 3);
+    });
+}
+
+/// A folder without a readable name has a row, a head and entries, so it
+/// needs a word.
+#[test]
+fn a_folder_without_a_readable_name_is_called_something() {
+    in_german(|| {
+        let mut window = open(vault(|root| {
+            new("Mail").login("nora").add(root);
+            folder(root, "\u{202E}\u{0007}", |group| {
+                new("Bahn").login("nora").add(group);
+            });
+        }));
+        assert_eq!(
+            window.lines(),
+            ["[Ohne Ordner]", "Mail", "[Ordner ohne Namen]", "Bahn"]
+        );
+        let sidebar = window.vm.sidebar().expect("a sidebar");
+        let row = sidebar.rows.iter().find(|row| row.takes_entries);
+        assert_eq!(row.expect("a folder").name, "Ordner ohne Namen");
+        window.vm.go_to(Place::Group(
+            window.vm.index.as_ref().expect("an index").folders[1]
+                .id
+                .to_string(),
+        ));
+        window.refresh();
+        assert_eq!(window.list().head.name, "Ordner ohne Namen");
+    });
+}
+
+/// Two lines and a kind can have the same word and are still different
+/// groups.
+#[test]
+fn a_line_that_is_called_like_a_kind_has_a_head_of_its_own() {
+    in_german(|| {
+        let mut window = open(vault(|root| {
+            folder(root, "Werk", |werk| {
+                new("Werk VPN").login("nora").add(werk);
+                new("NHP 100").line("Weg ins Netz").add(werk);
+                new("Tickets").url("https://tickets.example").add(werk);
+            });
+            folder(root, "Lager", |lager| {
+                new("LGP 100").line("SAP-Systeme").add(lager);
+                new("BWP 200").add(lager);
+            });
+        }));
+        window.go_to_folder("Werk");
+        assert_eq!(
+            window.lines(),
+            [
+                "[Weg ins Netz]",
+                "Werk VPN",
+                "[Weg ins Netz]",
+                "NHP 100",
+                "[Portale]",
+                "Tickets",
+            ]
+        );
+        window.go_to_folder("Lager");
+        assert_eq!(
+            window.lines(),
+            ["[SAP-Systeme]", "LGP 100", "[SAP-Systeme]", "BWP 200"]
+        );
+    });
+}
+
+// ---------------------------------------------- words of a kind --
+
+/// What somebody calls their websites does not change because they also have
+/// a VPN or meet people on video. "Portals" are what lies beside systems.
+#[test]
+fn a_vpn_or_a_video_call_does_not_make_portals_of_websites() {
+    in_german(|| {
+        let shop = || new("Buchladen").login("nora").url("https://buch.example");
+        let webex = || {
+            new("Cisco Webex")
+                .login("nora")
+                .url("https://webex.example")
+        };
+        let share = || {
+            new("Citrix ShareFile")
+                .login("nora")
+                .url("https://files.example")
+        };
+        let window = open(vault(|root| {
+            shop().add(root);
+            webex().add(root);
+            share().add(root);
+            new("Mullvad VPN").login("nora").add(root);
+        }));
+        assert_eq!(
+            window.lines(),
+            [
+                "[Weg ins Netz]",
+                "Mullvad VPN",
+                "[Websites]",
+                "Buchladen",
+                "Cisco Webex",
+                "Citrix ShareFile",
+            ]
+        );
+        for title in ["Cisco Webex", "Citrix ShareFile"] {
+            assert_eq!(window.row(title).kind, ListKind::Web, "{title}");
+        }
+
+        // What is a way into a network stays one, whatever its address.
+        for entry in [
+            webex().field("REMOTE_CLIENT", "Cisco"),
+            new("Cisco AnyConnect").url("https://gw.nordhafen.example"),
+            new("Cisco").url("https://vpn.nordhafen.example"),
+            new("GlobalProtect").url("https://gw.nordhafen.example"),
+            new("Citrix").login("nora"),
+        ] {
+            let title = entry.title.clone();
+            let window = open(vault(|root| {
+                entry.add(root);
+            }));
+            assert_eq!(window.row(&title).kind, ListKind::Remote, "{title}");
+        }
+    });
+}
+
+// --------------------------------- a chosen kind and empty places --
+
+/// A place with entries never looks empty because of the kind that was
+/// chosen: once it has none of that kind, it shows all of them.
+#[test]
+fn a_chosen_kind_never_makes_a_place_or_a_search_look_empty() {
+    // Another search, and a sync that takes the last match of the kind.
+    let mut window = open(vault(|root| {
+        new("NH Portal").url("https://nh.example").add(root);
+        new("NHP 100").login("N.WEISS").add(root);
+    }));
+    window.search("nh");
+    window.vm.show_kind(Some(ListKind::Web));
+    window.refresh();
+    assert_eq!(window.titles(), ["NH Portal"]);
+    window.search("nhp");
+    assert_eq!(window.titles(), ["NHP 100"]);
+    assert!(window.page().entry().is_some());
+    window.search("nh");
+    window.delete("NH Portal");
+    assert_eq!(window.titles(), ["NHP 100"]);
+    assert_eq!(window.entry().title, "NHP 100", "the first match");
+    assert_eq!(
+        window.vm.hold(),
+        Some(Hold::Neighbor),
+        "the hand meant the one that is gone"
+    );
+
+    // The last one of the kind leaves the place.
+    let filled = || {
+        open(vault(|root| {
+            folder(root, "Werk", |werk| {
+                for title in ["NHP 100", "NHQ 100"] {
+                    new(title).login("N.WEISS").code().starred().add(werk);
+                }
+                new("Portal")
+                    .url("https://portal.example")
+                    .code()
+                    .starred()
+                    .add(werk);
+            });
+        }))
+    };
+    for place in ["all", "favorites", "recent", "codes", "folder", "trash"] {
+        let mut window = filled();
+        let keys = ["Werk/NHP 100", "Werk/NHQ 100", "Werk/Portal"].map(|path| window.key(path));
+        for key in &keys {
+            window.state.use_entry_for_test(key.as_str(), now());
+            if place == "trash" {
+                window
+                    .change(|document| document.delete_entry(key.as_str()))
+                    .expect("deleted");
+            }
+        }
+        let folder = window.folder("Werk");
+        window.go_to(match place {
+            "favorites" => Place::Favorites,
+            "recent" => Place::RecentlyUsed,
+            "codes" => Place::TotpEnabled,
+            "folder" => folder,
+            "trash" => Place::Trash,
+            _ => Place::AllItems,
+        });
+        window.vm.show_kind(Some(ListKind::Web));
+        window.refresh();
+        assert_eq!(window.titles(), ["Portal"], "{place}");
+        window
+            .change(|document| match place {
+                "trash" => document.delete_entry_permanent(keys[2].as_str()),
+                _ => document.delete_entry(keys[2].as_str()),
+            })
+            .expect("deleted");
+        window.refresh();
+        assert_eq!(window.list().head.count, 2, "{place}");
+        assert!(
+            matches!(window.page(), Page::NothingSelected(_)),
+            "{place}: {:?}",
+            window.page()
+        );
+        let all: Vec<&KindCount> = window.list().head.kinds.iter().collect();
+        assert!(
+            all.is_empty() || all[0].chosen && all[0].kind.is_none(),
+            "{place}: the head says that all kinds are shown"
+        );
+        window.vm.show_kind(Some(ListKind::Note));
+        window.refresh();
+        assert_eq!(window.list().head.count, 2, "{place}: a kind it never had");
+    }
+}
+
+// ------------------------------------------------ recently used --
+
+/// Somebody who clicks the place again wants to see what was used since.
+#[test]
+fn recently_used_is_new_when_it_is_opened_again() {
+    let mut window = open(consultant());
+    let use_at = |window: &mut Window, path: &str, minute| {
+        let key = window.key(path);
+        window
+            .state
+            .use_entry_for_test(key.as_str(), at(23, 9, minute));
+        window.refresh();
+    };
+    use_at(&mut window, "Nordhafen AG/NHD 100", 1);
+    window.go_to(Place::RecentlyUsed);
+    window.pick("Nordhafen AG/NHD 100");
+    let other = window.key("Nordhafen AG/NHQ 100");
+    window.vm.pick(&other);
+    window.refresh();
+    use_at(&mut window, "Nordhafen AG/NHQ 100", 2);
+    assert_eq!(window.titles(), ["NHD 100"], "no row moves by itself");
+    window.go_to(Place::RecentlyUsed);
+    assert_eq!(window.titles(), ["NHQ 100", "NHD 100"]);
+    assert_eq!(window.vm.selected(), Some(&other));
+}
+
+/// The clock on the wall can be set back, and two uses can have one time.
+#[test]
+fn an_entry_used_at_an_earlier_time_on_the_clock_is_listed_too() {
+    let mut window = open(consultant());
+    window.go_to(Place::RecentlyUsed);
+    for (path, minute, count) in [
+        ("Postfach", 30, 1),
+        ("Nordhafen AG/NHD 100", 30, 2),
+        ("Nordhafen AG/NHQ 100", 10, 3),
+    ] {
+        let key = window.key(path);
+        window
+            .state
+            .use_entry_for_test(key.as_str(), at(23, 9, minute));
+        window.refresh();
+        assert_eq!(window.list().head.count, count, "{path}");
+    }
 }

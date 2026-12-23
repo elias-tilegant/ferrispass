@@ -594,7 +594,14 @@ impl Render for PagePane {
             return div().size_full();
         };
         let page = match self.entry(&main, window, cx) {
-            Some(entry) => Some(entry),
+            Some(entry) => {
+                // An answer counts from here on, and a moment later.
+                if main.read(cx).vm.asks() {
+                    let now = cx.background_executor().now();
+                    main.update(cx, |main, _| main.vm.question_drawn(now));
+                }
+                Some(entry)
+            }
             None => {
                 self.stop_ticking();
                 super::empty::page(&main, &self.scroll, window, cx)

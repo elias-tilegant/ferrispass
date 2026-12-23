@@ -69,6 +69,27 @@ fn a_late_answer_deletes_nothing(cx: &mut TestAppContext) {
     assert_eq!(app.in_trash(cx, &second), Some(true));
 }
 
+/// The question before a production system takes an answer once it has been
+/// on the screen for a moment, and a second Return that was on its way
+/// already is none.
+#[gpui::test]
+fn a_production_system_waits_until_the_question_was_seen(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.pick(cx, "NHP 100");
+    let asks = |cx: &mut TestAppContext| app.view.read_with(cx, |view, _| view.vm.asks());
+    app.keys(cx, "enter enter");
+    assert!(asks(cx) && launches().is_empty(), "it asks");
+    app.wait(cx, Duration::from_millis(200));
+    app.keys(cx, "enter");
+    assert!(asks(cx) && launches().is_empty(), "too soon for an answer");
+    app.wait(cx, Duration::from_millis(1_200));
+    app.keys(cx, "enter");
+    assert!(!asks(cx));
+    assert_eq!(launches().len(), 1, "that was the answer");
+    app.keys(cx, "enter");
+    assert_eq!(launches().len(), 2, "once until the lock");
+}
+
 /// The large button signs in to the system it was drawn for or to none.
 #[gpui::test]
 fn a_late_click_signs_in_nowhere(cx: &mut TestAppContext) {

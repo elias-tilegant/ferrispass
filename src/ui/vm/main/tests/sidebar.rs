@@ -202,9 +202,9 @@ fn two_vaults_of_one_name_say_the_folder_they_are_in() {
     assert_eq!(
         names,
         [
-            "Beratung (a) ShutChest",
-            "Beratung (b) ShutChest",
-            "Beratung (ferrispass-window-tests)",
+            "Beratung in a ShutChest",
+            "Beratung in b ShutChest",
+            "Beratung in ferrispass-window-tests",
         ]
     );
 }

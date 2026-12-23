@@ -38,9 +38,9 @@ pub(super) fn page(
     let covered = main.covered || main.menu.is_some();
     let children = match main.vm.page()? {
         Page::Entry(_) => return None,
-        Page::NewVault => return Some(new_vault(main, shape, covered, cx)),
+        Page::NewVault => return Some(new_vault(main, shape, covered)),
         Page::NoFavorites => return Some(no_favorites(this, covered)),
-        Page::NothingSelected(page) => nothing_selected(main, this, page, shape, covered, cx),
+        Page::NothingSelected(page) => nothing_selected(main, this, page, shape, covered),
         Page::EmptyPlace(words) => vec![
             AxisLine::bare(shape)
                 .child(BlankTitle::new("main-blank", words.clone()))
@@ -55,9 +55,9 @@ pub(super) fn page(
     Some(column.into_any_element())
 }
 
-fn new_vault(main: &MainView, shape: EntryShape, covered: bool, cx: &App) -> AnyElement {
+fn new_vault(main: &MainView, shape: EntryShape, covered: bool) -> AnyElement {
     // He waves once for each vault, so the picture belongs to this one.
-    let id = ElementId::from((ElementId::from("main-made-room"), main.vault_name(cx)));
+    let id = ElementId::from((ElementId::from("main-made-room"), main.vault_name()));
     Welcome::new(
         FerrisMoment::made_room(id).covered(covered),
         BlankTitle::new("main-blank", tr!("main.start.title")).text(tr!("main.start.playful.text")),
@@ -95,7 +95,6 @@ fn nothing_selected(
     page: &NothingSelected,
     shape: EntryShape,
     covered: bool,
-    cx: &App,
 ) -> Vec<AnyElement> {
     let ferris = if page.asleep {
         FerrisMoment::turned_in("main-ferris-late")
@@ -120,7 +119,7 @@ fn nothing_selected(
         )
         .into_any_element(),
     ];
-    let vault = main.vault_name(cx);
+    let vault = main.vault_name();
     for (at, day) in page.days.iter().enumerate() {
         let mut line = AxisLine::rows(shape, day.word.clone(), at == 0);
         for row in &day.rows {

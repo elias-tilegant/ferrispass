@@ -68,6 +68,43 @@ fn a_shown_password_goes_with_its_entry_the_window_and_the_vault(cx: &mut TestAp
     assert!(!app.password_on_screen(cx, &key), "nor after a lock");
 }
 
+/// A route to a system can have a password in it. Its line looks like the
+/// one of a password, and the eye and the copy work.
+#[gpui::test]
+fn a_covered_line_of_a_system_can_be_shown_and_copied(cx: &mut TestAppContext) {
+    const ROUTE: &str = "/H/router.example/W/route-secret/H/nhp.example";
+    let app = open(
+        cx,
+        vault(|root| {
+            new("NHQ 100")
+                .login("nora", "pw")
+                .system(ROUTE, "100")
+                .add(root);
+        }),
+    );
+    let key = app.pick(cx, "NHQ 100");
+    let covered: Vec<FieldId> = app.view.read_with(cx, |view, _| {
+        let page = view.vm.page().and_then(Page::entry).expect("the page");
+        let secrets = page.fields.iter().filter(|field| field.is_secret());
+        secrets.map(|field| field.id.clone()).collect()
+    });
+    let route = covered.last().expect("a covered line").clone();
+    assert_ne!(route, FieldId::Password);
+    let shown = |cx: &mut TestAppContext| {
+        app.view.read_with(cx, |view, cx| {
+            let value = view.revealed_value(&key, &route, cx);
+            value.map(|value| value.to_string())
+        })
+    };
+    assert_eq!(shown(cx), None, "covered at first");
+    app.with(cx, |view, _, cx| {
+        view.toggle_secret(&key, route.clone(), cx)
+    });
+    assert_eq!(shown(cx).as_deref(), Some(ROUTE));
+    app.with(cx, |view, _, cx| view.copy(&key, route.clone(), cx));
+    assert_eq!(app.copied().as_deref(), Some(ROUTE));
+}
+
 /// The eye of a page that is gone by now shows nothing of the next one.
 #[gpui::test]
 fn a_late_click_on_the_eye_shows_nothing(cx: &mut TestAppContext) {

@@ -133,7 +133,7 @@ impl ConnectOperationGate {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct VaultSessionId(u64);
 
 impl VaultSessionId {

@@ -192,8 +192,8 @@ fn place_in_line(system: &System) -> (bool, Option<SystemRole>, String, bool, Sh
 }
 
 /// The columns of the line `line` of `systems`, or none when the system is
-/// alone in it: nothing belongs together then, and three gaps around it would
-/// be noise.
+/// alone in it, once or for several users: nothing belongs together then, and
+/// three gaps around it would be noise.
 ///
 /// A gap is a claim, "there is no quality system", so it is made only when
 /// the role of every system in the line is known: an unknown one may be the
@@ -205,6 +205,11 @@ pub fn stops(line: &Line, systems: &[System], near: &[System]) -> Vec<Stop> {
         return Vec::new();
     }
     let members = || line.members.iter().map(|at| &systems[*at]);
+    let first = &systems[line.members[0]];
+    let one_system = members().all(|system| (&system.sid, system.role) == (&first.sid, first.role));
+    if one_system && first.sid.is_some() {
+        return Vec::new();
+    }
     let all_known = members().all(|system| system.role.is_some());
     let mut stops: Vec<Stop> = Vec::new();
     for system in members() {

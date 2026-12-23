@@ -305,7 +305,7 @@ impl MainView {
     /// them the one it goes through.
     pub(super) fn search_name(&self, cx: &App) -> SharedString {
         if self.state.read(cx).known_vaults().len() > 1 {
-            tr!("main.search.in_vault", vault = self.vault_name(cx))
+            tr!("main.search.in_vault", vault = self.vault_name())
         } else {
             tr!("main.search.short")
         }
@@ -537,7 +537,7 @@ impl RowsPane {
             None => return div().into_any_element(),
         };
         let main = main.read(cx);
-        let drawn = row_part(row_id("main-row", row), row, main.vault_name(cx))
+        let drawn = row_part(row_id("main-row", row), row, main.vault_name())
             .selected(main.vm.selected() == Some(&row.key))
             .list_focused(main.list_has_focus(window, cx))
             .in_list(&main.list_focus)

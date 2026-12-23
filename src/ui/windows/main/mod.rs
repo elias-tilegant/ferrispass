@@ -77,7 +77,6 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{ListHead, ListZone, WindowGround, list_width};
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{EntryKey, MainWindowVm, Page, Place, Refreshed, SapGui, Surroundings};
-use crate::ui::vm::panel::vault_name;
 
 use copy::{Copied, Face, WaitingCode};
 use list::{ListPane, RowsPane};
@@ -480,12 +479,12 @@ impl MainView {
         self.session.is_some() && !self.covered
     }
 
-    /// The name of the vault that is open.
-    fn vault_name(&self, cx: &App) -> SharedString {
-        self.state
-            .read(cx)
-            .open_vault()
-            .map(|vault| vault_name(vault.path()))
+    /// What the vault that is open is called, with its folder where another
+    /// one has the same name.
+    fn vault_name(&self) -> SharedString {
+        self.vm
+            .sidebar()
+            .map(|sidebar| sidebar.vault.clone())
             .unwrap_or_default()
     }
 

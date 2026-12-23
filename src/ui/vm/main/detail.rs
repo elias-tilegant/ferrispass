@@ -18,14 +18,11 @@ use super::landscape::{self, System, SystemRole};
 use super::rows::{Expiry, expiry};
 use super::sidebar::SyncState;
 use super::{EntryKey, Hold, names, words};
-use crate::app::kinds::{KEY_LINE, KEY_REMOTE_CLIENT, KEY_ROLE, KEY_SID, Sid};
-use crate::domain::{FaviconImage, VaultEntry};
+use crate::app::kinds::{KEY_REMOTE_CLIENT, Sid};
+use crate::domain::{CustomField, FaviconImage, VaultEntry};
 use crate::i18n::fmt;
 use crate::launch;
-use crate::launch::sap::{
-    KEY_CLIENT, KEY_EXPERT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER, normalize_client,
-};
-use crate::ui::vm::panel::shown_fields;
+use crate::launch::sap::{KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_USER, normalize_client};
 use crate::{tp, tr};
 
 /// Whether SAP GUI is on this Mac. Nothing in the app looks for it yet, so
@@ -66,7 +63,7 @@ pub enum Lacks {
 }
 
 /// The one large button of the page.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct MainAction {
     pub does: Does,
     pub label: SharedString,
@@ -147,7 +144,7 @@ pub enum FieldId {
 #[derive(Clone, PartialEq, Eq)]
 pub enum FieldValue {
     Text(SharedString),
-    /// An address, without its login. `opens` when it opens as a website.
+    /// An address as far as it is shown, which is its host. `opens` when it opens as a website.
     Address {
         shown: SharedString,
         opens: bool,
@@ -192,7 +189,8 @@ impl FieldVm {
 #[derive(Clone, PartialEq, Eq)]
 pub struct LineSystem {
     pub key: EntryKey,
-    /// "NHP 100", or the title when two in the line are the same system.
+    /// "NHP 100", or what it takes to tell two for the same system apart: the
+    /// title, the user, the folder.
     pub name: SharedString,
     /// The one this page is about.
     pub shown: bool,
@@ -287,6 +285,8 @@ pub(super) struct Around {
     pub typing: bool,
     pub hold: Option<Hold>,
     pub sync: SyncState,
+    /// The name of the vault, see `sidebar::named`.
+    pub vault: SharedString,
 }
 
 pub(super) fn build(
@@ -295,7 +295,7 @@ pub(super) fn build(
     whole: &VaultEntry,
     around: &Around,
 ) -> DetailVm {
-    let shown = shown_fields(whole);
+    let shown = names::shown(whole);
     let (action, second) = actions(entry, whole, around);
     DetailVm {
         key: entry.key.clone(),
@@ -309,7 +309,7 @@ pub(super) fn build(
             .map(words::system)
             .or_else(|| words::kind(entry.kind)),
         folder: index.folder_name(entry),
-        vault: index.vault.clone(),
+        vault: around.vault.clone(),
         starred: entry.starred,
         in_trash: entry.in_trash,
         notice: notice(entry, around),
@@ -474,26 +474,28 @@ impl Lacks {
 
 /// Turns the page into the question before a production system: what it is
 /// that would be signed in to and whose it is, the yes and the no. Two
-/// customers can both run an NHP with a client 100.
-pub(super) fn ask(page: &mut DetailVm, entry: &Indexed, whole: &VaultEntry) {
+/// customers can both run an NHP with a client 100. The folders say whose it
+/// is, and the vault does where there are none or when there are several.
+pub(super) fn ask(page: &mut DetailVm, entry: &Indexed, whole: &VaultEntry, several_vaults: bool) {
     let system = sign_in_target(entry, whole);
     let client = entry
         .client
         .as_ref()
         .filter(|client| signs_in_to(whole, client));
-    let with_folder = |name: &str| match &page.folder {
-        Some(folder) => format!("{folder}, {name}"),
-        None => name.to_string(),
+    let vault = (several_vaults || page.folder.is_none()).then_some(&page.vault);
+    let whose = |name: &str| -> String {
+        let parts = vault.into_iter().chain(&page.folder);
+        parts.map(|part| format!("{part}, ")).collect::<String>() + name
     };
     page.question = Some(match (&entry.sid, client) {
         (Some(sid), Some(client)) => tr!(
             "entry.sap.production_question",
-            system = with_folder(sid.as_str()),
+            system = whose(sid.as_str()),
             client = client
         ),
         _ => tr!(
             "entry.sap.production_question_plain",
-            system = with_folder(&system)
+            system = whose(&system)
         ),
     });
     if let Some(action) = &mut page.action {
@@ -538,18 +540,7 @@ fn raw_field<'a>(entry: &'a VaultEntry, key: &str) -> Option<&'a str> {
 /// like the rest, so that nothing an entry says is left out.
 fn read_elsewhere(kind: ListKind, key: &str) -> bool {
     match kind {
-        ListKind::Sap => [
-            KEY_HOST,
-            KEY_INSTANCE,
-            KEY_USER,
-            KEY_LANG,
-            KEY_CLIENT,
-            KEY_EXPERT,
-            KEY_SID,
-            KEY_ROLE,
-            KEY_LINE,
-        ]
-        .contains(&key),
+        ListKind::Sap => names::is_read_for_sap(key),
         ListKind::Remote => key == KEY_REMOTE_CLIENT,
         ListKind::Web
         | ListKind::Server
@@ -559,22 +550,21 @@ fn read_elsewhere(kind: ListKind, key: &str) -> bool {
     }
 }
 
-/// Fields other programs keep the seed of a one-time code in, by how their
-/// names start. KeePass does not mark them as protected, and whoever reads
-/// one can make every future code.
-const SEEDS: [&str; 4] = ["TimeOtp-Secret", "HmacOtp-Secret", "TOTP Seed", "otpauth"];
-
-fn holds_a_seed(key: &str, value: &str) -> bool {
-    SEEDS.iter().any(|seed| {
-        key.get(..seed.len())
-            .is_some_and(|start| start.eq_ignore_ascii_case(seed))
-    }) || value.trim_start().starts_with("otpauth://")
+/// Whether a field somebody added is hidden: because the vault says so, or
+/// because it holds a secret all the same.
+fn is_secret(field: &CustomField) -> bool {
+    field.protected || names::holds_a_secret(&field.key, &field.value)
 }
 
-/// Whether a field somebody added has to stay hidden although the vault does
-/// not mark it as protected.
-fn holds_a_secret(key: &str, value: &str) -> bool {
-    holds_a_seed(key, value) || names::may_hold_a_login(value)
+/// What the page calls a field it reads for a fact.
+fn label_elsewhere(key: &str) -> SharedString {
+    match key {
+        KEY_HOST => tr!("main.facts.server"),
+        KEY_INSTANCE => tr!("glossary.system_number"),
+        KEY_CLIENT => tr!("glossary.sap_client"),
+        KEY_REMOTE_CLIENT => tr!("main.facts.program"),
+        _ => names::name(key),
+    }
 }
 
 /// The user SAP GUI signs in with, where `SAP_USER` names another one than
@@ -586,7 +576,7 @@ fn sap_user(entry: &Indexed, whole: &VaultEntry) -> Option<FieldVm> {
         .iter()
         .find(|field| field.key == KEY_USER)
         .filter(|field| entry.kind == ListKind::Sap && !field.value.trim().is_empty())?;
-    let value = if field.protected {
+    let value = if is_secret(field) {
         FieldValue::Secret
     } else if field.value.trim() == whole.username.trim() {
         return None;
@@ -644,10 +634,24 @@ fn fields(entry: &Indexed, shown: &VaultEntry, whole: &VaultEntry) -> Vec<FieldV
         ));
     }
     for field in &whole.custom_fields {
-        if read_elsewhere(entry.kind, &field.key) || field.value.trim().is_empty() {
+        if field.value.trim().is_empty() {
             continue;
         }
-        let value = if field.protected || holds_a_secret(&field.key, &field.value) {
+        if read_elsewhere(entry.kind, &field.key) {
+            // The facts leave out what is hidden. Where the vault says so,
+            // that is what somebody wanted. Where only this window does, the
+            // value stays in reach: a line says it is there, and the eye and
+            // a copy work as for a password.
+            if !field.protected && is_secret(field) && field.key != KEY_USER {
+                fields.push(FieldVm::new(
+                    FieldId::Custom(field.key.clone().into()),
+                    label_elsewhere(&field.key),
+                    FieldValue::Secret,
+                ));
+            }
+            continue;
+        }
+        let value = if is_secret(field) {
             FieldValue::Secret
         } else {
             match names::some_name(&field.value) {
@@ -720,24 +724,30 @@ fn worded(
     members: &[&Indexed],
     shown: Option<&EntryKey>,
 ) -> Vec<LineStop> {
-    let short = |entry: &Indexed| entry.system_name().unwrap_or_else(|| entry.title());
-    let alone = |name: &SharedString, of: &dyn Fn(&Indexed) -> SharedString| {
-        members.iter().filter(|other| of(other) == *name).count() < 2
+    // Two entries for one system need their titles to be told apart, two
+    // users of it often the user, and in two folders the folder.
+    let called = |entry: &Indexed, with_user: bool, with_folder: bool| -> SharedString {
+        let user = entry.user.clone().filter(|_| with_user);
+        let folder = &index.folders[entry.folder];
+        let folder = (with_folder && folder.depth > 0).then(|| folder.name());
+        let parts = [Some(entry.title()), user, folder].into_iter().flatten();
+        parts.collect::<Vec<_>>().join(", ").into()
     };
+    let names: [&dyn Fn(&Indexed) -> SharedString; 5] = [
+        &|entry| entry.system_name().unwrap_or_else(|| entry.title()),
+        &|entry| called(entry, false, false),
+        &|entry| called(entry, true, false),
+        &|entry| called(entry, false, true),
+        &|entry| called(entry, true, true),
+    ];
     let name = |entry: &Indexed| {
-        let name = short(entry);
-        if alone(&name, &short) {
-            return name;
-        }
-        // Two entries for one system, two users of it say, need their titles
-        // to be told apart, and in two folders the folder as well.
-        let title = entry.title();
-        match &index.folders[entry.folder].name {
-            folder if !alone(&title, &Indexed::title) && !folder.is_empty() => {
-                format!("{title}, {folder}").into()
-            }
-            _ => title,
-        }
+        names
+            .iter()
+            .find(|of| {
+                let name = of(entry);
+                members.iter().filter(|other| of(other) == name).count() < 2
+            })
+            .unwrap_or(&names[4])(entry)
     };
     stops
         .into_iter()
@@ -763,7 +773,8 @@ fn worded(
 
 /// What is written down besides the fields. A value in a protected field is
 /// left out: the page says neither what it is nor that it is protected here,
-/// since signing in works all the same.
+/// since signing in works all the same. One that is hidden although the vault
+/// does not say so has a line among the fields.
 fn facts(entry: &Indexed, shown: &VaultEntry) -> Vec<Fact> {
     let of = |key: &str| raw_field(shown, key).and_then(names::some_name);
     let mut facts = Vec::new();
@@ -816,6 +827,18 @@ where
         tr!("main.facts.yesterday", time = fmt::time(&at))
     } else {
         fmt::date(&at).into()
+    }
+}
+
+/// Without the words: they name the system and the program.
+impl std::fmt::Debug for MainAction {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("MainAction")
+            .field("does", &self.does)
+            .field("lacks", &self.lacks)
+            .field("hold", &self.hold)
+            .finish()
     }
 }
 

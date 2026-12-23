@@ -205,6 +205,7 @@ impl MainView {
         };
         self.copied = None;
         let waiting = Waiting::new(key.as_str(), cx);
+        let key = key.clone();
         let task = cx.spawn(async move |view, cx| {
             let mut wait = starts_in;
             loop {
@@ -212,14 +213,7 @@ impl MainView {
                     .timer(Waiting::next_look(wait))
                     .await;
                 let again = view.update(cx, |view, cx| {
-                    let (key, overtaken) = {
-                        let waiting = &view.waiting.as_ref()?.waiting;
-                        (
-                            EntryKey::new(&waiting.entry_id),
-                            waiting.clone().overtaken(cx),
-                        )
-                    };
-                    if overtaken {
+                    if view.waiting.as_ref()?.waiting.clone().overtaken(cx) {
                         view.stop_waiting(cx);
                         return None;
                     }

@@ -44,6 +44,10 @@ main:
     all_customers:
       en: All customers
       de: Alle Kunden
+    # For a folder whose name has no sign that can be shown.
+    unnamed_folder:
+      en: Untitled folder
+      de: Ordner ohne Namen
     vaults:
       en: Vaults
       de: Tresore
@@ -60,10 +64,6 @@ main:
     personal:
       en: Personal
       de: Persönlich
-    # Two vaults with files of the same name: the folder the file is in.
-    vault_in_folder:
-      en: "%{vault} (%{folder})"
-      de: "%{vault} (%{folder})"
     # What VoiceOver says after the name of a vault.
     vault_locked:
       en: locked

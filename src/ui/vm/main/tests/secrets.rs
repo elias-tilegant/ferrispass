@@ -35,7 +35,7 @@ impl Texts {
     }
 
     fn key(&mut self, key: &EntryKey) {
-        let EntryKey(id) = key;
+        let EntryKey { vault: _, id } = key;
         self.say(id);
     }
 
@@ -96,7 +96,8 @@ impl Texts {
                 typing: _,
                 not_saved: _,
                 question: _,
-                latest_use: _,
+                several_vaults: _,
+                used: _,
                 vaults,
                 evening: _,
                 says_evening: _,
@@ -118,7 +119,14 @@ impl Texts {
         if let Some(Undo { key, until: _ }) = undo {
             self.key(key);
         }
-        if let Some(Question { key, asked_at: _ }) = question {
+        if let Some(Question {
+            key,
+            about: _,
+            #[cfg(debug_assertions)]
+                asked_at: _,
+            drawn_at: _,
+        }) = question
+        {
             self.key(key);
         }
         confirmed.iter().for_each(|key| self.key(key));
@@ -153,18 +161,16 @@ impl Texts {
     fn index(&mut self, index: &Rc<Index>) {
         let Index {
             id: _,
-            vault,
             entries,
             live: _,
             folders,
             by_key,
             expiries: _,
         } = &**index;
-        self.say(vault);
         by_key.keys().for_each(|key| self.key(key));
         for Folder {
             id,
-            name,
+            own_name,
             parent: _,
             depth: _,
             expanded: _,
@@ -175,7 +181,7 @@ impl Texts {
         } in folders
         {
             self.say(id);
-            self.say(name);
+            self.say(own_name);
         }
         for entry in entries {
             let Indexed {
@@ -217,9 +223,11 @@ impl Texts {
     fn sidebar(&mut self, sidebar: &SidebarVm) {
         let SidebarVm {
             rows,
+            vault,
             sync: _,
             sync_text,
         } = sidebar;
+        self.say(vault);
         self.may_say(sync_text);
         for row in rows.iter() {
             let SidebarRow {
@@ -246,6 +254,7 @@ impl Texts {
         let ListKey {
             snapshot: _,
             language: _,
+            vault,
             place,
             query,
             filter: _,
@@ -253,6 +262,7 @@ impl Texts {
             day: _,
             expired: _,
         } = key;
+        self.say(vault);
         self.place(place);
         self.say(query);
     }
@@ -671,6 +681,31 @@ fn debug_names_no_secret_and_nobodys_data() {
     });
 }
 
+/// The words of a button are what the person reads, a system and a program
+/// among them. A log gets what it does.
+#[test]
+fn debug_of_a_button_names_no_system_and_no_program() {
+    let mut window = open(vault(|root| {
+        folder(root, "Werk", |werk| {
+            let system = |title| new(title).login("N.WEISS").server("nhp.example");
+            system("NHP 100").field("SAP_CLIENT", "100").add(werk);
+            new("Zugang")
+                .login("nora")
+                .field("REMOTE_CLIENT", "GlobalProtect")
+                .add(werk);
+        });
+    }));
+    window.around.typing = true;
+    for (path, name) in [("Werk/NHP 100", "NHP"), ("Werk/Zugang", "GlobalProtect")] {
+        window.pick(path);
+        let action = window.entry().action.as_ref().expect("an action");
+        assert!(action.label.contains(name), "{}", action.label);
+        let printed = format!("{action:?}");
+        assert!(!printed.contains(name), "{printed}");
+        assert!(printed.contains(&format!("{:?}", action.does)), "{printed}");
+    }
+}
+
 /// The search above would find a secret if there were one: it finds what
 /// the window may show.
 #[test]
@@ -760,4 +795,387 @@ fn a_protected_field_and_a_seed_say_only_that_they_are_there() {
     );
     window.pick("Werk/Notiz");
     assert_eq!(secrets(&window), ["PIN, hidden"]);
+}
+
+// ------------------------------ what no mark in the vault says --
+
+/// A password in the forms below, and the seed of a one-time code.
+const PASSWORD: &str = "geheim";
+const SEED: &str = "JBSWY3DPEHPK3PXP";
+
+/// Every text of a window that shows one entry in every way there is.
+fn texts_with(entry: New) -> Vec<String> {
+    let mut window = open(vault(|root| {
+        folder(root, "Werk", |werk| {
+            entry.add(werk);
+        });
+    }));
+    window.around.typing = true;
+    window.go_to_folder("Werk");
+    let mut all = texts(&window.vm);
+    window.vm.pick_first();
+    window.refresh();
+    all.extend(texts(&window.vm));
+    window.vm.press(PressedBy::Click, Instant::now());
+    window.refresh();
+    all.extend(texts(&window.vm));
+    let key = window.vm.selected().expect("selected").clone();
+    window.state.use_entry_for_test(key.as_str(), super::now());
+    window.go_to(Place::Favorites);
+    all.extend(texts(&window.vm));
+    all
+}
+
+/// Every form in which an address or a command carries a password. One that
+/// is missing here is a password on the screen, so a new form belongs into
+/// this list first.
+const WITH_A_PASSWORD: &[&str] = &[
+    // The login of an address, whose end not every parser finds.
+    "https://nora:geheim@host.example/start",
+    "https://nora%3Ageheim@host.example",
+    "https://geheim@git.example/nora/repo.git",
+    "https://nora:geheim/x@host.example",
+    "https://nora:12/geheim@host.example",
+    "https://ge.geheim/x@host.example",
+    "https://my.geheim:12/secret@host.example",
+    "https://nora@my.geheim/x@host.example",
+    "https://sec/geheim@host.example",
+    "https://sec?geheim@host.example",
+    "https://sec#geheim@host.example",
+    "https://sec\\geheim@host.example",
+    "https://geheim/@host.example",
+    "https://nora:ge geheim@host.example",
+    "https:/nora:geheim@host.example",
+    "https:nora:geheim@host.example",
+    "//nora:geheim@host.example",
+    "nora:geheim@host.example",
+    "nora%3Ageheim@host.example",
+    "root:geheim@mw-db02:22",
+    "root:ge geheim@mw-db02:22",
+    "scott/geheim@db.example",
+    "ssh://root:geheim@mw-db02:22",
+    "redis://:geheim@cache.example/0",
+    "postgresql://nora:geheim@db.example/shop",
+    "smb://WERK;nora:geheim@files.example/share",
+    // What is called a secret behind the host.
+    "https://b.example/start?token=geheim",
+    "https://b.example/start?lang=de&key=geheim",
+    "https://b.example/start?sig=geheim",
+    "https://b.example/start?code=geheim",
+    "https://b.example/start?X-Amz-Signature=geheim",
+    "https://b.example/start;jsessionid=geheim",
+    "https://b.example/#access_token=geheim",
+    "https://b.example/go?to=https%3A%2F%2Fa.example%2F%3Ftoken%3Dgeheim",
+    "https://b.example/reset-password/geheim4711",
+    "b.example/start?token=geheim",
+    "sap-erp.corp:8000/sap/bc/gui?sap-password=geheim#x",
+    "https://host.example:99999/?api_key=geheim",
+    "https://{S:HOST}/api?token=geheim",
+    "https://n.weiss:geheim@:bad?token=geheim",
+    "ssh://host.example/srv?key=geheim",
+    "ftp://host.example/;pw=geheim",
+    "sqlserver://db.example;password=geheim",
+    // Addresses of databases.
+    "jdbc:mysql://db.example/shop?password=geheim",
+    "jdbc:sqlserver://db.example:1433;user=sa;password=geheim",
+    "jdbc:oracle:thin:scott:geheim@db.example:1521:orcl",
+    "jdbc:oracle:thin:scott/geheim@//db.example:1521/orcl",
+    "Server=db.example;User Id=sa;Password=geheim",
+    "host=db.example user=sa password = geheim",
+    "Benutzer: nora, Passwort: geheim",
+    // Commands, with and without KeePass's scheme for them.
+    "cmd://putty.exe -ssh root@mw-db02 -pw geheim",
+    "cmd://mstsc.exe /v:host.example /p:geheim",
+    "mysql --password geheim -h db.example",
+    "mysql -uroot -pgeheim",
+    "curl -u nora:geheim host.example",
+    "sapshcut -system=NHP -user=NORA -pw=geheim",
+    // A route through SAProuters with a password for one of them.
+    "/H/saprouter.example/S/3299/W/geheim/H/nhp.example",
+    "/H/saprouter.example/P/geheim/H/nhp.example/S/3200",
+    // As short as they get.
+    "nora:geheim@db",
+    "scott/geheim@db",
+    "pw=geheim",
+    "PIN: geheim",
+    "-p geheim",
+    "/p:geheim",
+    "/W/geheim/H/db",
+];
+
+/// Long values nobody made up by hand, with what may not be read of them.
+/// Whatever they are called, they open something.
+const WITH_A_TOKEN: &[(&str, &str)] = &[
+    (
+        "https://hooks.example/services/T024/xK9fQ2mZ7rT4vB1n",
+        "xK9fQ2mZ7rT4vB1n",
+    ),
+    (
+        "https://b.example/start?a=xK9fQ2mZ7rT4vB1n",
+        "xK9fQ2mZ7rT4vB1n",
+    ),
+    ("b.example/start#xK9f-Q2mZ7r_T4vB1n", "xK9f-Q2mZ7r_T4vB1n"),
+    (
+        "https://files.example/s/8f14e45f-ceea-467a-9575-1c2b4e6d7f80",
+        "8f14e45f-ceea-467a-9575-1c2b4e6d7f80",
+    ),
+    (
+        "https://calendar.example/private-3f2a9c81d7e64b05/basic.ics",
+        "3f2a9c81d7e64b05",
+    ),
+    ("https://b.example/JBSWY3DPEHPK3PXP", SEED),
+];
+
+/// The seed of a one-time code, by the name and the value of the field, as
+/// other programs write it without marking it as protected.
+const WITH_A_SEED: &[(&str, &str)] = &[
+    // KeePassXC and KeePassDX; KeePassXC before 2.5 and KeeTrayTOTP.
+    ("OTP", "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP"),
+    ("Otp", "OTPAUTH://totp/x?secret=JBSWY3DPEHPK3PXP"),
+    ("TOTP Seed", "JBSWY3DPEHPK3PXP"),
+    ("totp seed", "jbsw y3dp ehpk 3pxp"),
+    // KeePass.
+    ("TimeOtp-Secret", "JBSWY3DPEHPK3PXP!"),
+    ("TimeOtp-Secret-Hex", "JBSWY3DPEHPK3PXP!"),
+    (" TimeOtp-Secret-Base32", "JBSWY3DPEHPK3PXP"),
+    ("TimeOtp-Secret-Base64", "JBSWY3DPEHPK3PXP=="),
+    ("HmacOtp-Secret", "JBSWY3DPEHPK3PXP!"),
+    ("HmacOtp-Secret-Base32", "JBSWY3DPEHPK3PXP"),
+    // KeeOtp and KeeOtp2.
+    ("OTP ", "key=JBSWY3DPEHPK3PXP&step=30&size=6"),
+    ("Code", "key=JBSWY3DPEHPK3PXP&type=Hotp&counter=1"),
+    // 1Password.
+    ("one-time password", "JBSWY3DPEHPK3PXP!"),
+    ("Einmalpasswort", "JBSWY3DPEHPK3PXP!"),
+    ("TOTP_2E1C", "JBSWY3DPEHPK3PXP!"),
+    ("OTPAuth", "JBSWY3DPEHPK3PXP!"),
+    // Bitwarden.
+    ("totp", "JBSWY3DPEHPK3PXP"),
+    ("login_totp", "JBSWY3DPEHPK3PXP!"),
+    ("Guard", "steam://JBSWY3DPEHPK3PXP"),
+    // Google Authenticator: its export, and the key as it is shown to type.
+    (
+        "Export",
+        "otpauth-migration://offline?data=JBSWY3DPEHPK3PXP",
+    ),
+    ("Schlüssel", "jbsw y3dp ehpk 3pxp"),
+    // By hand.
+    ("TOTP-Secret", "JBSWY3DPEHPK3PXP!"),
+    ("TOTP_Secret", "JBSWY3DPEHPK3PXP!"),
+    ("otpSecret", "JBSWY3DPEHPK3PXP!"),
+    ("2FA", "JBSWY3DPEHPK3PXP!"),
+    ("Zwei-Faktor", "JBSWY3DPEHPK3PXP!"),
+    ("Einrichtung", "Neu: otpauth:totp/x?secret=JBSWY3DPEHPK3PXP"),
+    ("Einrichtung", "JBSW-Y3DP-EHPK-3PXP"),
+    ("Einrichtung", "jbswy3dpehpk3pxp"),
+];
+
+/// The one table of all forms: in the address of an entry, in a field
+/// somebody added, and in each field of an SAP system or a remote access that
+/// the window reads.
+#[test]
+fn no_form_of_a_password_or_a_seed_is_shown_in_any_field() {
+    let mut shown = Vec::new();
+    let mut look = |place: &str, form: &str, secret: &str, entry: New| {
+        let secret: String = plain(secret);
+        if let Some(text) = texts_with(entry)
+            .into_iter()
+            .find(|text| plain(text).contains(&secret))
+        {
+            shown.push(format!("{place}: {form} as \"{text}\""));
+        }
+    };
+    let system = || new("NHP 100").password("pw").server("nhp.example");
+    let seeds = WITH_A_SEED.iter().map(|(_, value)| (*value, SEED));
+    for (form, secret) in WITH_A_PASSWORD
+        .iter()
+        .map(|form| (*form, PASSWORD))
+        .chain(WITH_A_TOKEN.iter().copied())
+        .chain(seeds.filter(|(value, _)| !value.ends_with('!')))
+    {
+        look("the address", form, secret, new("Zugang").url(form));
+        let remote = new("Werk VPN").url(form);
+        look("the portal", form, secret, remote);
+        look("a field", form, secret, new("Zugang").field("Raum", form));
+        for key in [
+            "SAP_HOST",
+            "SAP_INSTANCE",
+            "SAP_USER",
+            "SAP_CLIENT",
+            "SAP_LINE",
+        ] {
+            let mut entry = system();
+            entry.fields.retain(|(known, _, _)| known != key);
+            look(key, form, secret, entry.field(key, form));
+        }
+        let remote = new("Werk VPN").login("nora").field("REMOTE_CLIENT", form);
+        look("REMOTE_CLIENT", form, secret, remote);
+    }
+    for (key, value) in WITH_A_SEED {
+        look(key, value, SEED, new("Zugang").field(key, value));
+    }
+    assert!(shown.is_empty(), "{}", shown.join("\n"));
+}
+
+/// `text` in small letters without spaces and dashes: a seed is the same one
+/// however it is written.
+fn plain(text: &str) -> String {
+    text.chars()
+        .filter(|sign| sign.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// The vault did not ask for these to be hidden, so nobody may have to look
+/// for them. The line says that there is a value, the eye shows it, and a
+/// copy reads it by the id of the line, as for a password.
+#[test]
+fn what_is_hidden_out_of_caution_is_as_easy_to_use_as_a_password() {
+    let token = "https://b.example/start?token=geheim";
+    let system = || new("NHP 100").login("N.WEISS").field("SAP_INSTANCE", "00");
+    let remote = || new("Werk VPN").login("nora");
+    let key = |key: &str| FieldId::Custom(key.to_string().into());
+    for (entry, id, value, name) in [
+        (
+            new("Portal").field("Handbuch", token),
+            key("Handbuch"),
+            token,
+            "Handbuch, hidden",
+        ),
+        (
+            new("Portal").field("PIN", "0815"),
+            key("PIN"),
+            "0815",
+            "PIN, hidden",
+        ),
+        (
+            new("Portal").url("https://nora:ge/heim@host.example"),
+            FieldId::Address,
+            "https://nora:ge/heim@host.example",
+            "Address, hidden",
+        ),
+        (
+            system().field("SAP_HOST", token),
+            key("SAP_HOST"),
+            token,
+            "Server, hidden",
+        ),
+        (
+            system().field("SAP_USER", token),
+            key("SAP_USER"),
+            token,
+            "SAP user, hidden",
+        ),
+        (
+            remote().field("REMOTE_CLIENT", token),
+            key("REMOTE_CLIENT"),
+            token,
+            "App, hidden",
+        ),
+    ] {
+        let title = entry.title.clone();
+        let mut window = open(vault(|root| {
+            entry.add(root);
+        }));
+        window.pick(&title);
+        let page = window.entry().clone();
+        let lines: Vec<&FieldVm> = page.fields.iter().filter(|field| field.id == id).collect();
+        assert_eq!(lines.len(), 1, "{name}");
+        assert!(lines[0].is_secret(), "{name}");
+        assert_eq!(lines[0].accessible_name(), name);
+        let now = Instant::now();
+        assert!(
+            window.vm.reveal(id.clone(), RevealBy::Button, now),
+            "{name}"
+        );
+        let shown = window.vm.revealed(now).map(|reveal| reveal.field.clone());
+        assert_eq!(shown, Some(id.clone()), "{name}");
+        let document = window.state.document_for_test();
+        let read = match &id {
+            FieldId::Custom(key) => document
+                .custom_field_value(page.key.as_str(), key)
+                .map(|value| value.to_string()),
+            _ => document
+                .snapshot()
+                .find_entry(page.key.as_str())
+                .map(|entry| entry.url.clone()),
+        };
+        assert_eq!(read.as_deref(), Some(value), "{name}");
+    }
+
+    // Where the vault itself asks for it, the page says nothing of a server.
+    let mut window = open(vault(|root| {
+        system().secret("SAP_HOST", "nhp.example").add(root);
+    }));
+    window.pick("NHP 100");
+    let mut fields = window.entry().fields.iter();
+    assert!(!fields.any(|field| field.label == "Server"));
+}
+
+/// What is no secret for certain stays readable.
+#[test]
+fn a_field_without_a_secret_keeps_its_text() {
+    for (key, value) in [
+        ("Raum", "4.12: links"),
+        ("Kontakt", "nora@example.org"),
+        ("Kontakt", "E-Mail: nora@example.org, Tel. 0421 4711"),
+        ("Kontakt", "mailto:nora@example.org"),
+        ("Handbuch", "https://wiki.example/nhp/start"),
+        ("Frage", "Was ist das?"),
+        // Addresses that say where, and nothing anybody could use.
+        ("Handbuch", "https://b.example/start?a=1"),
+        ("Handbuch", "https://b.example/start?lang=de"),
+        ("Handbuch", "b.example/start?lang=de&page=2"),
+        ("Handbuch", "https://wiki.example/start#teil-2"),
+        (
+            "Vorgang",
+            "https://tickets.example/browse/NHP-4711?filter=offen&seite=2",
+        ),
+        (
+            "Kauf",
+            "https://shop.example/de/kaffeemaschine-espresso-automat-2026",
+        ),
+        (
+            "Hilfe",
+            "https://help.example/docs/SAP_S4HANA_ON-PREMISE/2023",
+        ),
+        ("Hilfe", "https://b.example/login/passwort-vergessen"),
+        // Words with a short word for a secret in them.
+        ("Shipping", "DHL"),
+        ("Opinion", "gut"),
+        ("Versand", "Shipping: DHL"),
+        ("Secretary", "Frau Weiss"),
+        ("Key User", "Frau Weiss"),
+        ("Kompass", "Norden"),
+        ("Spotpreis", "12"),
+        ("Hotplug", "ja"),
+        ("TimeOtp-Period", "60"),
+        ("TimeOtp-Algorithm", "HMAC-SHA-256"),
+        ("TOTP Settings", "30;6"),
+        ("HmacOtp-Counter", "7"),
+        ("Konto", "DE44 5001 0517 5407 3249 31"),
+        ("Server", "sapnhpprodserver2"),
+        ("Aufgabe", "Wartungsfenster"),
+    ] {
+        let mut window = open(vault(|root| {
+            new("Zugang").field(key, value).add(root);
+        }));
+        window.pick("Zugang");
+        let fields = &window.entry().fields;
+        assert_eq!(fields.len(), 1, "{key}: {value}");
+        assert_eq!(
+            fields[0].accessible_name(),
+            format!("{key}, {value}"),
+            "{value}"
+        );
+    }
+    let route = "/H/saprouter.example/S/3299/H/nhp.example";
+    for host in ["nhp.nordhafen.example", "10.20.0.5", route] {
+        let mut window = open(vault(|root| {
+            new("NHP 100").password("pw").server(host).add(root);
+        }));
+        window.pick("NHP 100");
+        let facts = &window.entry().facts;
+        assert!(facts.iter().any(|fact| fact.value == host), "{host}");
+    }
 }

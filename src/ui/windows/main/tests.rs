@@ -285,7 +285,8 @@ impl App {
             let vault = state.open_vault().expect("an open vault");
             let live = vault.snapshot().live_entries();
             let entry = live.into_iter().find(|entry| entry.title == title);
-            EntryKey::new(&entry.unwrap_or_else(|| panic!("no entry {title}")).id)
+            let entry = entry.unwrap_or_else(|| panic!("no entry {title}"));
+            EntryKey::new(vault.id().session(), &entry.id)
         })
     }
 
