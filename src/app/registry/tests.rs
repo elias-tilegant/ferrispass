@@ -231,12 +231,12 @@ fn every_command_has_its_keys() {
 
 #[test]
 fn touches_secret_needs_an_entry_target() {
-    let secret: Vec<&CommandSpec> = commands()
+    let guarded: Vec<&CommandSpec> = commands()
         .iter()
         .filter(|spec| spec.touches_secret)
         .collect();
-    assert!(!secret.is_empty(), "no command touches a secret");
-    for spec in secret {
+    assert!(!guarded.is_empty(), "no command touches a secret");
+    for spec in guarded {
         assert_eq!(
             spec.target,
             TargetKind::Entry,
@@ -251,13 +251,13 @@ fn exactly_these_commands_touch_a_secret() {
     // Whoever runs a command decides by this flag how carefully to handle
     // it. A row that lost the flag would still pass the check above, so the
     // list names every one.
-    let secret: Vec<&str> = commands()
+    let guarded: Vec<&str> = commands()
         .iter()
         .filter(|spec| spec.touches_secret)
         .map(id)
         .collect();
     assert_eq!(
-        secret,
+        guarded,
         [
             "entry.primary",
             "entry.sap_login",

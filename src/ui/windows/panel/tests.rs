@@ -1181,13 +1181,16 @@ fn the_footer_names_client_and_user_only_as_signing_in_uses_them(cx: &mut TestAp
     });
     seen.extend(nodes);
     for text in &seen {
-        for secret in ["ADMIN", "000", HOST] {
-            assert!(!text.contains(secret), "{secret} reached the panel: {text}");
+        for sentinel in ["ADMIN", "000", HOST] {
+            assert!(
+                !text.contains(sentinel),
+                "{sentinel} reached the panel: {text}"
+            );
         }
     }
     let debug = vm.read_with(cx, |vm, _| format!("{vm:?}"));
-    for secret in ["ADMIN", HOST] {
-        assert!(!debug.contains(secret), "{secret} in {debug}");
+    for sentinel in ["ADMIN", HOST] {
+        assert!(!debug.contains(sentinel), "{sentinel} in {debug}");
     }
 
     keys(cx, panel, "escape");
@@ -1648,7 +1651,7 @@ fn panel_ids_carry_no_title_user_or_host(cx: &mut TestAppContext) {
             .collect()
     });
     assert_eq!(ids.len(), 5);
-    let secrets = [
+    let sentinels = [
         "NHQ",
         "NHP",
         "Salesforce",
@@ -1664,8 +1667,8 @@ fn panel_ids_carry_no_title_user_or_host(cx: &mut TestAppContext) {
     for (index, id) in ids.iter().enumerate() {
         let id = id.as_deref().expect("every row has an id");
         assert_eq!(id, format!("fp.panel.row.{index}"));
-        for secret in secrets {
-            assert!(!id.contains(secret), "{id} names {secret}");
+        for sentinel in sentinels {
+            assert!(!id.contains(sentinel), "{id} names {sentinel}");
         }
     }
 }
@@ -1724,8 +1727,11 @@ fn the_panel_shows_no_notes_and_no_protected_fields(cx: &mut TestAppContext) {
     });
     seen.extend(nodes);
     for text in &seen {
-        for secret in [NOTE, USER, TOKEN] {
-            assert!(!text.contains(secret), "{secret} reached the panel: {text}");
+        for sentinel in [NOTE, USER, TOKEN] {
+            assert!(
+                !text.contains(sentinel),
+                "{sentinel} reached the panel: {text}"
+            );
         }
     }
     assert!(
@@ -1745,8 +1751,8 @@ fn the_panel_model_debug_names_no_entry(cx: &mut TestAppContext) {
     let panel = app.open_panel(cx);
     type_into(cx, panel, "nhp");
     let debug = app.vm(cx).read_with(cx, |vm, _| format!("{vm:?}"));
-    for secret in ["nhp", "NHP", "N.WEISS", "nhp.example", "team-beratung"] {
-        assert!(!debug.contains(secret), "{secret} in {debug}");
+    for sentinel in ["nhp", "NHP", "N.WEISS", "nhp.example", "team-beratung"] {
+        assert!(!debug.contains(sentinel), "{sentinel} in {debug}");
     }
 }
 
