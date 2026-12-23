@@ -291,16 +291,13 @@ impl EditMerge {
         self.writes.is_empty() && self.tags.is_none()
     }
 
-    /// Whether the password it writes is there and another one than that of
-    /// `current`. A write can also change nothing but the protection.
-    fn gives_a_password(&self, current: &EntryDraft) -> bool {
+    /// Whether it writes a password. Taking one away is a write as well, and
+    /// the one the entry has already is never written again.
+    fn gives_a_password(&self) -> bool {
         let mut writes = self.writes.iter();
         writes.any(|write| {
-            write.field == EntryField::Password
-                && write
-                    .value
-                    .as_ref()
-                    .is_some_and(|value| !value.text.is_empty() && *value.text != *current.password)
+            let text = write.value.as_ref().map(|value| &value.text);
+            write.field == EntryField::Password && text.is_some_and(|text| !text.is_empty())
         })
     }
 }
@@ -671,7 +668,7 @@ impl VaultDocument {
 
         let done = EditDone {
             fields_changed: !merge.is_empty(),
-            new_password: merge.gives_a_password(&current),
+            new_password: merge.gives_a_password(),
             moved_to: target.map(|target| target.to_string()),
             found_in: (moved_elsewhere && !deleted && picked.is_none()).then(|| parent.to_string()),
             brought_back: deleted,

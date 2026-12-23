@@ -248,6 +248,7 @@ fn row(health: &VaultHealth<'_>, finding: &Finding) -> Row {
     };
     Row {
         second_line,
+        hidden: health.is_hidden(finding.at),
         ..plain_row(health, finding.at)
     }
 }
@@ -266,7 +267,7 @@ fn plain_row(health: &VaultHealth<'_>, at: usize) -> Row {
         saved: false,
         role,
         vault: (!vault.shown).then(|| vault_name(vault.path)),
-        hidden: health.is_hidden(at),
+        hidden: false,
     }
 }
 
@@ -343,10 +344,10 @@ fn beside(
     Beside::Entry {
         key: key.clone(),
         notice,
-        hide: HideNotice {
+        hide: finding.map(|finding| HideNotice {
             word: tr!("security.hidden.hide"),
-            on: health.is_hidden(at),
-        },
+            on: health.is_hidden(finding.at),
+        }),
     }
 }
 

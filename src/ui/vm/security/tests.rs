@@ -429,7 +429,6 @@ fn a_step_offers_only_what_works() {
     let mut entry = database.entry_mut(id).expect("one");
     entry.set_unprotected("SAP_HOST", "nhp.example");
     entry.set_unprotected("SAP_INSTANCE", "00");
-    drop(entry);
     let mut state = AppState::default();
     state.open_in_front_for_test(&vault("offers"), database);
     for (sap_gui, typing, expected) in [
@@ -584,7 +583,7 @@ fn a_hidden_notice_takes_the_place_of_its_check() {
     let Beside::Entry { hide, .. } = &vm(&page).beside else {
         panic!("an entry");
     };
-    assert!(hide.on, "a check mark in the menu");
+    assert!(hide.as_ref().is_some_and(|hide| hide.on), "a check mark");
 }
 
 #[test]
@@ -687,6 +686,28 @@ fn a_saved_entry_keeps_its_place_and_the_next_one_is_known() {
     assert_eq!(list(&page), ["Security / No notices"]);
 }
 
+/// With the new password there is no notice any more, so there is none to
+/// hide, also when the entry is marked as one to leave out.
+#[test]
+fn a_saved_entry_has_no_notice_to_hide() {
+    let mut state = opened(&vault("saved-hide"), &[held("Radio", "monkey12")]);
+    let mut page = page(&state);
+    select(&mut page, &state, "Radio");
+    let offers = |page: &SecurityPage| match &vm(page).beside {
+        Beside::Entry { hide, .. } => hide.is_some(),
+        Beside::Overview(_) => panic!("an entry"),
+    };
+    assert!(offers(&page));
+    change(&mut state, &mut page, "Radio", STRONG[1]);
+    state.estimate_for_test(usize::MAX);
+    let id = row(&page, "Radio").key.id.clone();
+    let document = state.document_for_test();
+    document.set_left_out(&id, true).expect("left out");
+    page.refresh(&state, &around());
+    assert!(!offers(&page));
+    assert!(row(&page, "Radio").saved && !row(&page, "Radio").hidden);
+}
+
 #[test]
 fn after_the_last_one_it_goes_on_at_the_top() {
     let entries = [
@@ -763,6 +784,22 @@ fn saved_is_said_only_when_it_is_in_the_file() {
     let said = beside_entry(&page).join(" ");
     assert!(!said.contains("New password saved"), "{said}");
     assert!(!said.contains("Earlier versions"), "{said}");
+}
+
+/// The file changes its state without any change in the vault.
+#[test]
+fn the_page_hears_when_a_save_has_failed() {
+    let mut state = opened(&vault("fails-later"), &[held("Radio", "monkey12")]);
+    let mut page = page(&state);
+    select(&mut page, &state, "Radio");
+    let id = row(&page, "Radio").key.vault;
+    change(&mut state, &mut page, "Radio", STRONG[1]);
+    state.estimate_for_test(usize::MAX);
+    page.refresh(&state, &around());
+    assert_eq!(notice(&page).tone, Tone::Done);
+    state.fail_save_for_test(id);
+    assert!(page.refresh(&state, &around()));
+    assert_eq!(notice(&page).tone, Tone::Attention);
 }
 
 #[gpui::test]
@@ -858,4 +895,21 @@ fn a_selection_that_is_not_in_the_list_is_dropped() {
     page.select(Some(key));
     page.refresh(&state, &around());
     assert!(matches!(vm(&page).beside, Beside::Overview(_)));
+}
+
+/// The entry leaves the list with its notice, and the page beside it goes to
+/// the overview.
+#[test]
+fn hiding_the_selected_notice_leads_back_to_the_overview() {
+    let entries = [held("Radio", "monkey12"), held("Shop", "qwertz99")];
+    let mut state = opened(&vault("hide-selected"), &entries);
+    let mut page = page(&state);
+    select(&mut page, &state, "Radio");
+    let id = row(&page, "Radio").key.id.clone();
+    let document = state.document_for_test();
+    document.set_left_out(&id, true).expect("left out");
+    state.estimate_for_test(usize::MAX);
+    page.refresh(&state, &around());
+    assert!(matches!(vm(&page).beside, Beside::Overview(_)));
+    assert_eq!(vm(&page).count, Some(1));
 }

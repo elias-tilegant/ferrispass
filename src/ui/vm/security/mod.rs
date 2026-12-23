@@ -146,7 +146,8 @@ pub enum Beside {
     Entry {
         key: EntryInVault,
         notice: Notice,
-        hide: HideNotice,
+        /// `None` when nothing is left to hide, after a new password.
+        hide: Option<HideNotice>,
     },
 }
 
