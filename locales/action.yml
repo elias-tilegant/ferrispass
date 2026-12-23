@@ -44,6 +44,15 @@ action:
     label:
       en: Show in FerrisPass
       de: In FerrisPass zeigen
+  new_entry:
+    label:
+      en: New entry
+      de: Neuer Eintrag
+  # Opens the generator in the form for a new entry.
+  generate_password:
+    label:
+      en: Generate password
+      de: Passwort erzeugen
   quick_access:
     label:
       en: Quick Access

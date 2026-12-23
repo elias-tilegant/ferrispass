@@ -28,7 +28,7 @@ use std::sync::Arc;
 /// The sentence about the file of this vault.
 fn missing(lock: &Lock) -> SharedString {
     crate::tr!(
-        "quick.locked.file_missing",
+        "lock.error.file_missing",
         vault = crate::ui::vm::panel::vault_name(&lock.path)
     )
 }

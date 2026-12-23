@@ -31,6 +31,7 @@ use gpui::{
 };
 
 use super::{Row, RowInView};
+use crate::ui::ds::typography::u;
 
 /// Which row of a list is selected, if any, in a list of how many rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,6 +134,8 @@ impl ResultsDrawn {
 
 type RenderRow = Rc<dyn Fn(usize, &mut Window, &mut App) -> Row>;
 
+type PickHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
 /// A list of results, each one a [`Row`].
 #[derive(IntoElement)]
 pub struct ResultList {
@@ -141,6 +144,9 @@ pub struct ResultList {
     count: usize,
     render_row: RenderRow,
     selected: Option<usize>,
+    focused: bool,
+    inset: f32,
+    on_pick: Option<PickHandler>,
     drawn: Option<ResultsDrawn>,
     in_view: Option<RowInView>,
 }
@@ -164,9 +170,33 @@ impl ResultList {
             count,
             render_row: Rc::new(render_row),
             selected: None,
+            focused: true,
+            inset: 0.,
+            on_pick: None,
             drawn: None,
             in_view: None,
         }
+    }
+
+    /// Whether the keys go to this list, which is the default. Without it
+    /// the selected row turns neutral and does not say it is the active
+    /// descendant, as while the action list over the results has the keys.
+    pub fn focused(mut self, focused: bool) -> Self {
+        self.focused = focused;
+        self
+    }
+
+    /// Room around the rows, in points. It scrolls with them, so a row that
+    /// leaves the list goes right up to the list's own edge.
+    pub fn inset(mut self, points: f32) -> Self {
+        self.inset = points;
+        self
+    }
+
+    /// Runs with a row's place for a click on it, and for VoiceOver's press.
+    pub fn on_pick(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_pick = Some(Rc::new(handler));
+        self
     }
 
     /// The selected row, as [`move_selection`] and [`select_by_number`]
@@ -199,14 +229,15 @@ impl ResultList {
     /// selected if it is the selected row.
     #[cfg(test)]
     pub(super) fn row_at(&self, index: usize, window: &mut Window, cx: &mut App) -> Row {
-        build_row(
-            &self.render_row,
-            index,
-            self.count,
-            self.selected,
-            window,
-            cx,
-        )
+        self.placed().row(index, window, cx)
+    }
+
+    /// The rows that say they are the active descendant, by their place.
+    #[cfg(test)]
+    pub(super) fn claiming_rows(&self, window: &mut Window, cx: &mut App) -> Vec<usize> {
+        (0..self.count)
+            .filter(|index| self.row_at(*index, window, cx).claims_active_descendant())
+            .collect()
     }
 
     /// Every row of the list as the list draws it, then the list box as
@@ -231,37 +262,58 @@ impl ResultList {
     /// The rows in GPUI's `uniform_list`, which has no role and so writes
     /// no node: the rows' nodes are options of the list box around it.
     fn rows(&self, scroll: &UniformListScrollHandle) -> UniformList {
-        let render_row = self.render_row.clone();
-        let (count, selected) = (self.count, self.selected);
+        let placed = self.placed();
         let drawn = self.drawn.clone();
         uniform_list(
             (self.id.clone(), "rows"),
-            count,
+            self.count,
             move |range: Range<usize>, window, cx| {
                 if let Some(drawn) = drawn.as_ref().filter(|_| !range.is_empty()) {
                     drawn.note(cx.background_executor().now());
                 }
                 range
-                    .map(|index| build_row(&render_row, index, count, selected, window, cx))
+                    .map(|index| placed.row(index, window, cx))
                     .collect::<Vec<_>>()
             },
         )
         .track_scroll(scroll)
         .size_full()
+        .p(u(self.inset))
+    }
+
+    /// What the list says about each of its rows.
+    fn placed(&self) -> Placed {
+        Placed {
+            render_row: self.render_row.clone(),
+            count: self.count,
+            selected: self.selected,
+            focused: self.focused,
+            on_pick: self.on_pick.clone(),
+        }
     }
 }
 
-/// The caller's row at `index`, placed by the list and selected if it is
-/// the selected row.
-fn build_row(
-    render_row: &RenderRow,
-    index: usize,
+/// The caller's rows with what the list decides about them.
+struct Placed {
+    render_row: RenderRow,
     count: usize,
     selected: Option<usize>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Row {
-    render_row(index, window, cx).in_list(index, count, selected == Some(index))
+    focused: bool,
+    on_pick: Option<PickHandler>,
+}
+
+impl Placed {
+    /// The caller's row at `index`, placed by the list, selected if it is
+    /// the selected row, and picked with a click.
+    fn row(&self, index: usize, window: &mut Window, cx: &mut App) -> Row {
+        let row = (self.render_row)(index, window, cx)
+            .in_list(index, self.count, self.selected == Some(index))
+            .focused(self.focused);
+        match self.on_pick.clone() {
+            Some(pick) => row.on_click(move |_, window, cx| pick(index, window, cx)),
+            None => row,
+        }
+    }
 }
 
 impl RenderOnce for ResultList {
@@ -287,7 +339,7 @@ impl RenderOnce for ResultList {
         let watch = self
             .in_view
             .as_ref()
-            .map(|in_view| in_view.watch(self.selected, self.count, &scroll));
+            .map(|in_view| in_view.watch(self.selected, self.count, self.inset, &scroll));
         div()
             .id(self.id)
             .role(Role::ListBox)

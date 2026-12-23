@@ -19,6 +19,10 @@ pub const PANEL_CONTEXT: &str = "Panel";
 /// reach the panel either way. Cmd+W goes here too, see `bind_panel_keys`.
 const PANEL_FIELD_CONTEXT: &str = "Panel > Input";
 
+/// The keys that open the panel's action list. The bar shows them on the
+/// button that does the same.
+pub const PANEL_ACTIONS_KEYS: &str = "cmd-k";
+
 actions!(
     ferrispass,
     [
@@ -80,6 +84,9 @@ actions!(
         SyncNow,
         DownloadFavicons,
         NewEntry,
+        /// Start a new entry with a password from the generator in it. From
+        /// the quick access panel, which has no generator of its own.
+        GeneratePassword,
         CreateVault,
         ToggleTheme,
         CloseWindow,
@@ -115,9 +122,12 @@ actions!(
         /// Down in the quick access panel's list. Stops at the last row.
         PanelMoveDown,
         /// Return in the quick access panel: the main action of the
-        /// selected entry, unless it waits for a production system to be
-        /// picked.
+        /// selected entry. Before some of them the bar asks, and Return
+        /// again is the answer.
         PanelPrimary,
+        /// Open the list of what can be done with the entry selected in the
+        /// panel, or close it.
+        PanelActions,
         /// Copy the password of the entry selected in the panel.
         PanelCopyPassword,
         /// Copy the user name of the entry selected in the panel.
@@ -139,11 +149,15 @@ actions!(
         PanelSettings,
         /// Close the panel and start a new entry in the main window.
         PanelNewEntry,
+        /// Close the panel and generate a password for a new entry in the
+        /// main window.
+        PanelGeneratePassword,
     ]
 );
 
-/// Close the quick access panel. Cmd+W closes it at once; Escape first
-/// clears a search that holds text and closes on the next press.
+/// Close the quick access panel. Cmd+W closes it at once; Escape takes away
+/// one layer with each press, the text of the search among them, and closes
+/// the panel last.
 #[derive(Clone, PartialEq, Default, Debug, gpui::Action)]
 #[action(namespace = ferrispass, no_json)]
 pub struct ClosePanel {
@@ -506,9 +520,12 @@ pub fn init(cx: &mut App) {
 /// GPUI ranks a binding without a context as deep as the focused element,
 /// above any binding on an element around it. The app-wide `cmd-w` would
 /// therefore beat a binding on the panel's root, so the panel binds Cmd+W
-/// on the search field, which always has the focus: there the two rank the
-/// same and the later one, the panel's, wins. Cmd+W and Escape close the
-/// panel and nothing else. Return and Escape go to the field first, which
+/// on the search field: there the two rank the same and the later one, the
+/// panel's, wins. While Tab has taken the focus to a card or a button, the
+/// app-wide one closes the panel (`close_main_window`). The arrows, Cmd+C and Cmd+1
+/// to Cmd+9 are bound twice for the same reason, on the field, where the Kit
+/// has bindings of its own, and on the panel around it. Cmd+W and Escape
+/// close the panel and nothing else. Return and Escape go to the field first, which
 /// passes them on to the panel's root.
 fn bind_panel_keys(cx: &mut App) {
     cx.bind_keys([
@@ -527,6 +544,7 @@ fn bind_panel_keys(cx: &mut App) {
             Some(PANEL_FIELD_CONTEXT),
         ),
         KeyBinding::new("enter", PanelPrimary, Some(PANEL_CONTEXT)),
+        KeyBinding::new(PANEL_ACTIONS_KEYS, PanelActions, Some(PANEL_CONTEXT)),
         KeyBinding::new("cmd-shift-c", PanelCopyPassword, Some(PANEL_CONTEXT)),
         KeyBinding::new("alt-cmd-c", PanelCopyCode, Some(PANEL_CONTEXT)),
         KeyBinding::new("cmd-shift-l", PanelCopyAddress, Some(PANEL_CONTEXT)),
@@ -547,7 +565,20 @@ fn bind_panel_keys(cx: &mut App) {
             Some(PANEL_FIELD_CONTEXT),
         )
     }));
-    cx.bind_keys([KeyBinding::new("cmd-n", PanelNewEntry, Some(PANEL_CONTEXT))]);
+    cx.bind_keys([
+        KeyBinding::new("cmd-n", PanelNewEntry, Some(PANEL_CONTEXT)),
+        KeyBinding::new("alt-cmd-g", PanelGeneratePassword, Some(PANEL_CONTEXT)),
+        KeyBinding::new("up", PanelMoveUp, Some(PANEL_CONTEXT)),
+        KeyBinding::new("down", PanelMoveDown, Some(PANEL_CONTEXT)),
+        KeyBinding::new("cmd-c", PanelCopyUsername, Some(PANEL_CONTEXT)),
+    ]);
+    cx.bind_keys((1..=9u8).map(|number| {
+        KeyBinding::new(
+            &format!("cmd-{number}"),
+            PanelSelect { number },
+            Some(PANEL_CONTEXT),
+        )
+    }));
 }
 
 /// Register the application-level menu bar. On macOS this populates the
