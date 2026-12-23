@@ -186,22 +186,24 @@ fn each_copy_key_copies_its_own_value_in_the_main_window(cx: &mut TestAppContext
 #[gpui::test]
 fn no_copy_key_reaches_an_entry_behind_a_dialog(cx: &mut TestAppContext) {
     let app = open(cx);
-    app.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::AddEntry, cx));
-    cx.run_until_parked();
-    assert!(
+    for overlay in [Overlay::AddEntry, Overlay::Settings] {
         app.state
-            .read_with(cx, |state, _| state.overlay().is_active())
-    );
-    for key in ["cmd-c", "cmd-shift-c", "alt-cmd-c", "cmd-shift-u"] {
-        app.keys(cx, key);
-        assert_eq!(app.copied(), (0, None), "{key}");
-        assert!(!app.waits(cx), "{key}");
+            .update(cx, |state, cx| state.open_overlay(overlay.clone(), cx));
+        cx.run_until_parked();
+        assert!(
+            app.state
+                .read_with(cx, |state, _| state.overlay().is_active())
+        );
+        for key in ["cmd-c", "cmd-shift-c", "alt-cmd-c", "cmd-shift-u"] {
+            app.keys(cx, key);
+            assert_eq!(app.copied(), (0, None), "{key} over {overlay:?}");
+            assert!(!app.waits(cx), "{key} over {overlay:?}");
+        }
+        app.state.update(cx, |state, cx| {
+            state.close_overlay(cx);
+        });
+        cx.run_until_parked();
     }
-    app.state.update(cx, |state, cx| {
-        state.close_overlay(cx);
-    });
-    cx.run_until_parked();
     app.focus_window(cx);
     app.keys(cx, "cmd-shift-c");
     assert_eq!(app.copied(), (1, Some(PASSWORD.to_string())));

@@ -491,7 +491,10 @@ fn a_panel_opened_again_starts_the_time_again(cx: &mut TestAppContext) {
 /// Moves the wheel over the list by `points`; upwards with a positive
 /// number.
 fn scroll(cx: &mut TestAppContext, panel: AnyWindowHandle, points: f32) {
-    let over = bounds(cx, panel, "fp-row").center();
+    // The last row that was drawn, which may be cut off at the edge of the
+    // list; two rows above it the pointer is over the list for certain.
+    let last = bounds(cx, panel, "fp-row");
+    let over = last.center() - point(px(0.), last.size.height * 2.);
     let mut window = VisualTestContext::from_window(panel, cx);
     window.simulate_event(ScrollWheelEvent {
         position: over,
@@ -559,6 +562,36 @@ fn cmd_numbers_bring_the_row_into_view_and_a_row_out_of_view_gives_nothing(
     assert_eq!(seen(cx, 8), None);
     keys_at_once(cx, panel, "cmd-9");
     assert!(seen(cx, 8).is_some(), "Cmd+9 on the row selected already");
+}
+
+/// A new search starts at the top, also when the first row was selected
+/// before and the list had been scrolled away from it.
+#[gpui::test]
+fn a_new_search_brings_the_first_row_back_into_view(cx: &mut TestAppContext) {
+    let titles: Vec<&'static str> = (1..=9)
+        .map(|number| &*Box::leak(format!("Service {number}").into_boxed_str()))
+        .collect();
+    let entries: Vec<Fixture> = titles
+        .iter()
+        .map(|title| entry(title).user(title).password(title))
+        .collect();
+    let app = open_app(cx, &entries);
+    cx.update(|cx| crate::ui::ds::init(ThemeChoice::Light, TextSize::Large, cx));
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "servic");
+    look(cx, panel);
+    let vm = app.vm(cx);
+    let seen = |cx: &mut TestAppContext| -> Option<Instant> {
+        vm.read_with(cx, |vm, _| vm.in_view().since(0))
+    };
+    assert!(seen(cx).is_some(), "the first row is in view");
+    scroll(cx, panel, -400.);
+    assert_eq!(seen(cx), None, "the test needs the row out of view");
+    type_into(cx, panel, "e");
+    look(cx, panel);
+    assert!(seen(cx).is_some(), "the list stayed where it was");
+    keys_at_once(cx, panel, "cmd-shift-c");
+    assert_eq!(app.copied().0, 1);
 }
 
 // ------------------------------------------- a code that is about to end --
