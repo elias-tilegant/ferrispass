@@ -1,8 +1,7 @@
 use gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, Hsla, InteractiveElement as _,
     IntoElement as _, MouseButton, MouseDownEvent, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Sizable as _, h_flex, input::Input, menu::ContextMenuExt as _, v_flex};
 
@@ -21,6 +20,7 @@ use crate::app::{
 use crate::domain::{FaviconImage, VaultEntry, VaultGroup, VaultSnapshot};
 use crate::keepass::OtpDisplay;
 use crate::ui::app_shell::AppShell;
+use crate::ui::ds::components::CustomIcon;
 use crate::ui::icons::AppIcon;
 use crate::ui::palette;
 use crate::ui::widgets::atoms::{ChipTone, chip, dot, label, plural, section_heading};
@@ -818,16 +818,18 @@ fn nav_pill(
 }
 
 /// Render the leading 13×13 icon slot for a nav pill. Custom-icon image
-/// (when present) takes priority over the `AppIcon` fallback. The image
-/// gets `with_fallback` so a corrupt blob falls back to the glyph
-/// instead of an empty slot - same defensive treatment as the entry
-/// favicon path in `entry_chrome::favicon`.
+/// (when present) takes priority over the `AppIcon` fallback. Like the
+/// entry's icon in `entry_chrome::favicon` it is never drawn larger than it
+/// is, and one too small to show anything leaves the slot to the glyph.
 fn nav_pill_icon(
     id: &SharedString,
     icon: AppIcon,
     icon_image: Option<&FaviconImage>,
     icon_color: Hsla,
 ) -> AnyElement {
+    let glyph = gpui_component::Icon::from(icon)
+        .with_size(gpui_component::Size::Size(px(13.)))
+        .text_color(icon_color);
     if let Some(image) = icon_image {
         return div()
             // Suffixed with the row's own id. Every group row shared the
@@ -837,23 +839,10 @@ fn nav_pill_icon(
             .size(px(13.))
             .rounded(px(3.))
             .overflow_hidden()
-            .child(
-                gpui::img(image.0.clone())
-                    .object_fit(gpui::ObjectFit::Cover)
-                    .size(px(13.))
-                    .with_fallback(move || {
-                        gpui_component::Icon::from(icon)
-                            .with_size(gpui_component::Size::Size(px(13.)))
-                            .text_color(icon_color)
-                            .into_any_element()
-                    }),
-            )
+            .child(CustomIcon::new(image.clone(), px(13.), glyph))
             .into_any_element();
     }
-    gpui_component::Icon::from(icon)
-        .with_size(gpui_component::Size::Size(px(13.)))
-        .text_color(icon_color)
-        .into_any_element()
+    glyph.into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]

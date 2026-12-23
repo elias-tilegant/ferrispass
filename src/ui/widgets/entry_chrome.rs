@@ -1,9 +1,10 @@
 use gpui::{
-    AnyElement, Hsla, InteractiveElement as _, IntoElement as _, ObjectFit, ParentElement as _,
-    Styled as _, StyledImage as _, div, img, px,
+    AnyElement, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _,
+    div, px,
 };
 
 use crate::domain::Favicon;
+use crate::ui::ds::components::CustomIcon;
 use crate::ui::palette;
 
 /// Color palette used by the synthesized entry favicons.
@@ -56,38 +57,28 @@ pub fn favicon_color(palette_index: u8) -> Hsla {
     rgb_to_hsla(r, g, b)
 }
 
-/// Square favicon. Renders the entry's custom-icon image (extracted from
-/// the KeePass `custom_icons` table) when present, otherwise falls back to
-/// the synthesized colored letter. If the cached image bytes turn out to be
-/// undecodable (corrupt blob, format we sniffed wrong), GPUI's image loader
-/// hits `with_fallback` and we render the letter view there too.
+/// Square favicon. Renders the entry's custom icon when it has one that
+/// `crate::custom_icon` takes, otherwise the synthesized colored letter.
+/// The icon keeps its proportions and is never drawn larger than it is, so
+/// a small one sits in the middle of the square; one too small to show
+/// anything gives way to the letter.
 /// `id` scopes the image element. Every entry row and the detail header used
 /// the literal "favicon-img", and GPUI keys element state by id, so sibling
 /// rows shared one image slot.
 pub fn favicon(id: &str, fav: &Favicon, size: f32) -> AnyElement {
     let radius = px((size / 4.5).max(6.0));
+    let letter = letter_favicon(&fav.letter, fav.palette_index, size);
     if let Some(image) = fav.image.as_ref() {
-        // Snapshot the letter bits up-front so the fallback closure (which
-        // must be `'static`) doesn't need to capture `&Favicon`.
-        let letter = fav.letter.clone();
-        let palette_index = fav.palette_index;
         return div()
             .id(gpui::SharedString::from(format!("favicon-{id}")))
             .size(px(size))
             .rounded(radius)
             .overflow_hidden()
             .bg(palette::panel())
-            .child(
-                img(image.0.clone())
-                    .object_fit(ObjectFit::Cover)
-                    .size(px(size))
-                    .with_fallback(move || {
-                        letter_favicon(&letter, palette_index, size).into_any_element()
-                    }),
-            )
+            .child(CustomIcon::new(image.clone(), px(size), letter))
             .into_any_element();
     }
-    letter_favicon(&fav.letter, fav.palette_index, size)
+    letter
 }
 
 fn letter_favicon(letter: &str, palette_index: u8, size: f32) -> AnyElement {

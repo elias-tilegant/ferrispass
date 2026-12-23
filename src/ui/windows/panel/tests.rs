@@ -2179,7 +2179,7 @@ fn a_copy_is_cleared_after_the_time_the_settings_give(cx: &mut TestAppContext) {
     let left = cx
         .update(|cx| ClipboardService::handle(cx).read(cx).deadline())
         .expect("the copy has a clear timer")
-        .saturating_duration_since(std::time::Instant::now());
+        .saturating_duration_since(cx.executor().now());
     assert!(
         left > Duration::from_secs(10) && left <= Duration::from_secs(17),
         "the copy is cleared in {left:?}, the settings say 17 s"

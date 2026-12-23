@@ -17,21 +17,28 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use ferrispass::app::assets::AppAssets;
-use ferrispass::app::registry::{self, CommandId};
+use ferrispass::app::kinds::Sid;
+use ferrispass::app::registry::{
+    self, CommandCtx, CommandId, SelectedKind, Selection, Surface, UrlKind,
+};
+use ferrispass::custom_icon;
+use ferrispass::domain::FaviconImage;
 use ferrispass::ui::ds::ActiveTokens as _;
 use ferrispass::ui::ds::components::{
-    Button, ButtonKind, ButtonSize, Chip, ChipTone, CopyState, FooterTone, IconButton, OtpRing,
+    ActionBar, ActionKey, ActionList, Actions, BarNotice, BarStatus, Button, ButtonKind,
+    ButtonSize, Chip, ChipTone, CopyState, CopyThread, FieldCard, FooterTone, IconButton, OtpRing,
     OtpSize, PanelFooter, ResultList, Row, RowDensity, RowParts, SearchGroup, SecretField,
-    Shortcut, Switch, TextField, Tile, VaultBadge, initial_for,
+    Shortcut, Switch, TextField, ThreadState, Tile, VaultBadge, initial_for,
 };
 use ferrispass::ui::ds::icons::{self, FpIcon, IconSize, glyph};
+use ferrispass::ui::ds::motion::{HOLD_COPY_CHECK, HOLD_COPY_FLASH};
 use ferrispass::ui::ds::tokens::{ColorSet, dimension};
 use ferrispass::ui::ds::typography::{TextStyle, TextStyled as _, u};
 use ferrispass::{tp, tr};
 use gpui::{
-    AnyElement, App, AppContext as _, AssetSource as _, ClickEvent, Div, ElementId, Entity, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, SharedString,
-    Styled as _, Task, Window, div,
+    AnyElement, App, AppContext as _, AssetSource as _, ClickEvent, Div, ElementId, Entity,
+    FocusHandle, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
+    SharedString, Styled as _, Task, Window, div,
 };
 use gpui_component::Icon;
 use gpui_component::input::InputState;
@@ -47,11 +54,6 @@ pub const NEXT_CODE: &str = "654321";
 
 /// The vault the sample entries are in.
 const VAULT: &str = "Team Beratung";
-
-/// How long a copy flashes the value, and how long the tick stays after it,
-/// in the secret field that answers clicks.
-const FLASH: Duration = Duration::from_millis(200);
-const TICK: Duration = Duration::from_millis(1500);
 
 /// The size the status shapes are drawn at to compare them, in points at
 /// text size 13.
@@ -76,6 +78,10 @@ pub enum Page {
     ResultList,
     SecretField,
     OneTimeCode,
+    FieldCard,
+    CopyThread,
+    ActionBar,
+    ActionList,
     PanelFooter,
     Glyphs,
     StatusShapes,
@@ -97,6 +103,10 @@ impl Page {
         Page::ResultList,
         Page::SecretField,
         Page::OneTimeCode,
+        Page::FieldCard,
+        Page::CopyThread,
+        Page::ActionBar,
+        Page::ActionList,
         Page::PanelFooter,
         Page::Glyphs,
         Page::StatusShapes,
@@ -118,6 +128,10 @@ impl Page {
             Page::ResultList => "result list",
             Page::SecretField => "secret field",
             Page::OneTimeCode => "one-time code ring",
+            Page::FieldCard => "field card",
+            Page::CopyThread => "copy thread",
+            Page::ActionBar => "action bar",
+            Page::ActionList => "action list",
             Page::PanelFooter => "panel footer",
             Page::Glyphs => "glyphs",
             Page::StatusShapes => "status shapes",
@@ -140,6 +154,10 @@ impl Page {
             Page::ResultList => &["result_list", "search_group"],
             Page::SecretField => &["secret_field"],
             Page::OneTimeCode => &["otp"],
+            Page::FieldCard => &["field_card"],
+            Page::CopyThread => &["copy_thread"],
+            Page::ActionBar => &["action_bar"],
+            Page::ActionList => &["action_list"],
             Page::PanelFooter => &["panel_footer"],
             Page::Glyphs | Page::StatusShapes | Page::KitGlyphs => &[],
         }
@@ -176,6 +194,10 @@ impl Page {
             Page::ResultList => "gallery-result-list",
             Page::SecretField => "gallery-secret-field",
             Page::OneTimeCode => "gallery-one-time-code",
+            Page::FieldCard => "gallery-field-card",
+            Page::CopyThread => "gallery-copy-thread",
+            Page::ActionBar => "gallery-action-bar",
+            Page::ActionList => "gallery-action-list",
             Page::PanelFooter => "gallery-panel-footer",
             Page::Glyphs => "gallery-glyphs",
             Page::StatusShapes => "gallery-status-shapes",
@@ -199,6 +221,15 @@ pub struct Samples {
     copied: Rc<Cell<CopyState>>,
     copy_timer: Rc<RefCell<Option<Task<()>>>>,
     revealed: Rc<Cell<bool>>,
+    /// The icon of a web login, as a vault holds one.
+    own_icon: Option<FaviconImage>,
+    card_copied: Rc<Cell<CopyState>>,
+    card_timer: Rc<RefCell<Option<Task<()>>>>,
+    /// The action list that takes the arrow keys, its focus, and what ran
+    /// last.
+    actions: Rc<RefCell<Actions>>,
+    actions_focus: FocusHandle,
+    last_run: Rc<RefCell<String>>,
     kit_glyphs: Vec<KitGlyph>,
 }
 
@@ -220,6 +251,12 @@ impl Samples {
             copied: Rc::new(Cell::new(CopyState::Idle)),
             copy_timer: Rc::new(RefCell::new(None)),
             revealed: Rc::new(Cell::new(false)),
+            own_icon: custom_icon::decode(&sample_icon()),
+            card_copied: Rc::new(Cell::new(CopyState::Idle)),
+            card_timer: Rc::new(RefCell::new(None)),
+            actions: Rc::new(RefCell::new(actions_for(Some(system(false, true))))),
+            actions_focus: cx.focus_handle(),
+            last_run: Rc::new(RefCell::new("nothing yet".into())),
             kit_glyphs: kit_glyphs(),
         };
         samples.follow_language(window, cx);
@@ -232,6 +269,7 @@ impl Samples {
         self.placeholder.update(cx, |state, cx| {
             state.set_placeholder(tr!("quick.search.placeholder"), window, cx)
         });
+        *self.actions.borrow_mut() = actions_for(Some(system(false, true)));
     }
 
     /// The inputs of the text field with text and of the masked one that
@@ -250,13 +288,17 @@ pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
         Page::Shortcut => shortcuts(),
         Page::TextField => text_fields(samples),
         Page::Switch => switches(samples),
-        Page::Tile => tiles(cx),
+        Page::Tile => tiles(samples, cx),
         Page::Chip => chips(),
         Page::VaultBadge => vault_badges(cx),
         Page::Row => rows(cx),
         Page::ResultList => result_lists(samples),
         Page::SecretField => secret_fields(samples),
         Page::OneTimeCode => one_time_codes(),
+        Page::FieldCard => field_cards(samples),
+        Page::CopyThread => copy_threads(),
+        Page::ActionBar => action_bars(),
+        Page::ActionList => action_lists(samples, cx),
         Page::PanelFooter => panel_footers(),
         Page::Glyphs => glyphs(cx),
         Page::StatusShapes => status_shapes(cx),
@@ -610,42 +652,128 @@ fn kinds() -> [(FpIcon, SharedString, &'static str); 5] {
     ]
 }
 
-/// The tile of every kind on its own, and the selected tile, which only a
-/// selected row draws.
-fn tiles(cx: &App) -> Div {
-    let kinds = kinds();
-    let count = kinds.len();
+/// A made-up icon as a vault can hold one: a PNG of 64 by 64 pixels, a light
+/// ring on slate.
+fn sample_icon() -> Vec<u8> {
+    const SIDE: u32 = 64;
+    let mut picture = tiny_skia::Pixmap::new(SIDE, SIDE).expect("a picture with a size");
+    let middle = (SIDE as f32 - 1.) / 2.;
+    for (index, pixel) in picture.pixels_mut().iter_mut().enumerate() {
+        let (x, y) = (index as u32 % SIDE, index as u32 / SIDE);
+        let from_middle = (x as f32 - middle).hypot(y as f32 - middle);
+        let color = match from_middle {
+            r if r > 31. => tiny_skia::ColorU8::from_rgba(0, 0, 0, 0),
+            r if (12. ..=20.).contains(&r) => tiny_skia::ColorU8::from_rgba(240, 244, 248, 255),
+            _ => tiny_skia::ColorU8::from_rgba(52, 96, 148, 255),
+        };
+        *pixel = color.premultiply();
+    }
+    picture.encode_png().expect("a PNG")
+}
+
+/// The tile of a sample SAP system: its id, which is a system id, or the
+/// glyph.
+fn sid_tile(sid: &str) -> Tile {
+    match Sid::parse(sid) {
+        Some(sid) => Tile::monogram(&sid),
+        None => Tile::new(FpIcon::TypeSap),
+    }
+}
+
+/// What a tile can show: its name here, the kind and a title for its row,
+/// the letters of the chip, and the tile.
+type TileSample = (
+    &'static str,
+    SharedString,
+    &'static str,
+    Option<(ChipTone, &'static str)>,
+    Tile,
+);
+
+fn tile_samples(samples: &Samples) -> Vec<TileSample> {
+    let system = tr!("glossary.type.sap_system");
+    let own_icon = samples.own_icon.clone();
+    let mut tiles = vec![
+        (
+            "production system",
+            system.clone(),
+            "NHP 100",
+            Some((ChipTone::Production, "PRD")),
+            sid_tile("NHP").production(true),
+        ),
+        (
+            "system",
+            system.clone(),
+            "NHQ 200",
+            Some((ChipTone::Neutral, "QAS")),
+            sid_tile("NHQ"),
+        ),
+        (
+            "production system without an id",
+            system,
+            "Nordhafen",
+            Some((ChipTone::Production, "PRD")),
+            Tile::new(FpIcon::TypeSap).production(true),
+        ),
+        (
+            "web login with its own icon",
+            tr!("glossary.type.web_login"),
+            "portal.nordhafen.example",
+            None,
+            Tile::website(own_icon),
+        ),
+    ];
+    tiles.extend(
+        kinds()
+            .into_iter()
+            .map(|(icon, word, title)| (icon.name(), word, title, None, Tile::new(icon))),
+    );
+    tiles
+}
+
+/// Every face of the tile on its own, in a selected row of the panel, and
+/// in a row of one line, where the glyph stands without its square.
+fn tiles(samples: &Samples, cx: &App) -> Div {
+    let rows = |heading: &'static str, density: RowDensity, selected: bool| {
+        let samples = tile_samples(samples);
+        let count = samples.len();
+        section(
+            heading,
+            samples
+                .into_iter()
+                .enumerate()
+                .map(|(index, (_, word, title, chip, tile))| {
+                    let row = Row::new(
+                        id(format_args!("tile-{heading}-{index}")),
+                        index,
+                        count,
+                        RowParts::new(word, title).user("N.WEISS"),
+                        tile,
+                        team_badge(cx),
+                    )
+                    .density(density)
+                    .selected(selected);
+                    let row = match chip {
+                        Some((tone, letters)) => row.chip(Chip::new(tone, letters)),
+                        None => row,
+                    };
+                    wide(dimension::WIDTH_LIST, row)
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
     sections([
         section(
             "on its own",
-            kinds.clone().map(|(icon, word, _)| {
-                cell(
-                    word.clone(),
-                    Tile::standalone(id(format_args!("tile-{icon:?}")), icon, word),
-                )
-            }),
-        ),
-        section(
-            "selected, in a selected row",
-            kinds
+            tile_samples(samples)
                 .into_iter()
-                .enumerate()
-                .map(|(index, (icon, word, title))| {
-                    wide(
-                        dimension::WIDTH_LIST,
-                        Row::new(
-                            ("tile-row", index),
-                            index,
-                            count,
-                            RowParts::new(word, title),
-                            Tile::new(icon),
-                            team_badge(cx),
-                        )
-                        .density(RowDensity::Compact28)
-                        .selected(true),
-                    )
-                }),
+                .map(|(name, word, _, _, tile)| {
+                    cell(name, tile.standalone(id(format_args!("tile-{name}")), word))
+                })
+                .collect::<Vec<_>>(),
         ),
+        rows("in a selected row", RowDensity::Panel48, true),
+        rows("in a row of one line", RowDensity::Compact28, false),
     ])
 }
 
@@ -770,12 +898,13 @@ fn sap_parts() -> RowParts {
 }
 
 /// The states of a row, each with what makes it so.
-const ROW_STATES: [&str; 5] = [
+const ROW_STATES: [&str; 6] = [
     "normal, verb under the pointer",
     "selected",
     "selected, list without focus",
     "discreet",
     "selected, with its verb",
+    "selected, right after a copy",
 ];
 
 /// The row of the sample SAP system at `index` of the states, in `density`.
@@ -792,7 +921,7 @@ fn state_row(density: RowDensity, index: usize, cx: &App) -> Row {
         index,
         ROW_STATES.len(),
         sap_parts(),
-        Tile::new(FpIcon::TypeSap),
+        sid_tile("NHP").production(true),
         team_badge(cx),
     )
     .chip(Chip::new(ChipTone::Production, "PRD"))
@@ -803,7 +932,8 @@ fn state_row(density: RowDensity, index: usize, cx: &App) -> Row {
         1 => row.selected(true),
         2 => row.selected(true).focused(false),
         3 => row.discreet(true),
-        _ => row.selected(true).verb(verb()),
+        4 => row.selected(true).verb(verb()),
+        _ => row.selected(true).copied(true),
     }
 }
 
@@ -827,11 +957,17 @@ fn rows(cx: &App) -> Div {
 // -------------------------------------------------------- result list --
 
 /// Five sample entries of different kinds, the first a production system.
-fn result_row(list: &'static str, index: usize, count: usize, cx: &App) -> Row {
-    let (parts, icon, chip) = match index % 5 {
+fn result_row(
+    list: &'static str,
+    index: usize,
+    count: usize,
+    own_icon: Option<FaviconImage>,
+    cx: &App,
+) -> Row {
+    let (parts, tile, chip) = match index % 5 {
         0 => (
             sap_parts(),
-            FpIcon::TypeSap,
+            sid_tile("NHP").production(true),
             Some(("PRD", ChipTone::Production)),
         ),
         1 => (
@@ -841,7 +977,7 @@ fn result_row(list: &'static str, index: usize, count: usize, cx: &App) -> Row {
                 .client(format!("{} 200", tr!("glossary.sap_client")))
                 .user("N.WEISS")
                 .vault(VAULT),
-            FpIcon::TypeSap,
+            sid_tile("NHQ"),
             Some(("QAS", ChipTone::Neutral)),
         ),
         2 => (
@@ -849,7 +985,7 @@ fn result_row(list: &'static str, index: usize, count: usize, cx: &App) -> Row {
                 .customer("Nordhafen AG")
                 .user("n.weiss")
                 .vault(VAULT),
-            FpIcon::TypeRemote,
+            Tile::new(FpIcon::TypeRemote),
             None,
         ),
         3 => (
@@ -857,7 +993,7 @@ fn result_row(list: &'static str, index: usize, count: usize, cx: &App) -> Row {
                 .customer("Nordhafen AG")
                 .user("n.weiss@nordhafen.example")
                 .vault(VAULT),
-            FpIcon::TypeWeb,
+            Tile::website(own_icon),
             None,
         ),
         _ => (
@@ -865,20 +1001,13 @@ fn result_row(list: &'static str, index: usize, count: usize, cx: &App) -> Row {
                 .customer("Nordhafen AG")
                 .user("root")
                 .vault(VAULT),
-            FpIcon::TypeServer,
+            Tile::new(FpIcon::TypeServer),
             None,
         ),
     };
-    let row = Row::new(
-        (list, index),
-        index,
-        count,
-        parts,
-        Tile::new(icon),
-        team_badge(cx),
-    )
-    .density(RowDensity::Panel44)
-    .shortcut_index(u8::try_from(index + 1).unwrap_or(9));
+    let row = Row::new((list, index), index, count, parts, tile, team_badge(cx))
+        .density(RowDensity::Panel48)
+        .shortcut_index(u8::try_from(index + 1).unwrap_or(9));
     match chip {
         Some((letters, tone)) => row.chip(Chip::new(tone, letters)),
         None => row,
@@ -893,18 +1022,19 @@ fn result_row(list: &'static str, index: usize, count: usize, cx: &App) -> Row {
 fn result_lists(samples: &Samples) -> Div {
     const ROWS: usize = 5;
     let searching = tr!("quick.header.searching_vault", vault = VAULT);
-    let five = ResultList::new("results", tr!("a11y.results"), ROWS, |index, _, cx| {
-        result_row("results-row", index, ROWS, cx)
+    let own_icon = samples.own_icon.clone();
+    let five = ResultList::new("results", tr!("a11y.results"), ROWS, move |index, _, cx| {
+        result_row("results-row", index, ROWS, own_icon.clone(), cx)
     })
     .selected(Some(1));
     let none = ResultList::new("empty-results", tr!("a11y.results"), 0, |index, _, cx| {
-        result_row("empty-row", index, 1, cx)
+        result_row("empty-row", index, 1, None, cx)
     });
     let plain = ResultList::new(
         "plain-results",
         tr!("a11y.results"),
         ROWS,
-        |index, _, cx| result_row("plain-row", index, ROWS, cx),
+        |index, _, cx| result_row("plain-row", index, ROWS, None, cx),
     );
     let field_and_rows = 64. + ROWS as f32 * dimension::HEIGHT_ROW_PANEL;
     sections([
@@ -966,8 +1096,8 @@ fn secret_field(name: &str, make: impl FnOnce(SecretField) -> SecretField) -> Di
     )
 }
 
-/// What the copy button of the field that answers clicks does: it flashes
-/// the value, shows the tick for a while and goes back. It copies nothing.
+/// What a click does in the samples that answer clicks: the flash and then
+/// the tick, for as long as the app shows them. It copies nothing.
 fn flash_then_tick(
     copied: Rc<Cell<CopyState>>,
     timer: Rc<RefCell<Option<Task<()>>>>,
@@ -978,10 +1108,10 @@ fn flash_then_tick(
         let copied = copied.clone();
         // A new copy starts over: dropping the last task stops it.
         *timer.borrow_mut() = Some(window.spawn(cx, async move |cx| {
-            cx.background_executor().timer(FLASH).await;
+            cx.background_executor().timer(HOLD_COPY_FLASH).await;
             copied.set(CopyState::Check);
             cx.update(|window, _| window.refresh()).ok();
-            cx.background_executor().timer(TICK).await;
+            cx.background_executor().timer(HOLD_COPY_CHECK).await;
             copied.set(CopyState::Idle);
             cx.update(|window, _| window.refresh()).ok();
         }));
@@ -1089,6 +1219,300 @@ fn one_time_codes() -> Div {
             ],
         )
     }))
+}
+
+// --------------------------------------------------------- field card --
+
+/// The four cards of the preview with the keys of the command table, in
+/// every state, one below the other as the preview shows them.
+fn field_cards(samples: &Samples) -> Div {
+    let keys = |command: CommandId| {
+        registry::command(command)
+            .and_then(|spec| spec.keys.first().copied())
+            .unwrap_or_default()
+    };
+    let period = Duration::from_secs(30);
+    let cards = |state: &str, remaining: u64| {
+        let card_id = |name: &str| id(format_args!("card-{state}-{name}"));
+        [
+            FieldCard::user(card_id("user"), "n.weiss@nordhafen.example")
+                .shortcut(keys(CommandId::ENTRY_COPY_USERNAME)),
+            FieldCard::password(card_id("password")).shortcut(keys(CommandId::ENTRY_COPY_PASSWORD)),
+            FieldCard::code(card_id("code"), Duration::from_secs(remaining), period)
+                .shortcut(keys(CommandId::ENTRY_COPY_CODE)),
+            FieldCard::address(
+                card_id("address"),
+                "https://portal.nordhafen.example/login?next=%2Fdashboard",
+            )
+            .shortcut(keys(CommandId::ENTRY_COPY_URL)),
+        ]
+    };
+    let column = |cards: Vec<FieldCard>| {
+        wide(dimension::WIDTH_PANEL_PREVIEW, div())
+            .flex()
+            .flex_col()
+            .gap(u(dimension::SPACE_8))
+            .children(cards)
+    };
+    let nothing = |_: &ClickEvent, _: &mut Window, _: &mut App| {};
+    section(
+        "field card",
+        [
+            cell(
+                "normal",
+                column(cards("normal", 12).map(|c| c.on_copy(nothing)).into()),
+            ),
+            cell(
+                "flash, last seconds",
+                column(
+                    cards("flash", 4)
+                        .map(|c| c.copied(CopyState::Flash).on_copy(nothing))
+                        .into(),
+                ),
+            ),
+            cell(
+                "tick",
+                column(
+                    cards("tick", 25)
+                        .map(|c| c.copied(CopyState::Check).on_copy(nothing))
+                        .into(),
+                ),
+            ),
+            cell("without a handler", column(cards("plain", 12).into())),
+            cell(
+                "answers clicks",
+                column(vec![
+                    FieldCard::password("card-live")
+                        .shortcut(keys(CommandId::ENTRY_COPY_PASSWORD))
+                        .copied(samples.card_copied.get())
+                        .on_copy(flash_then_tick(
+                            samples.card_copied.clone(),
+                            samples.card_timer.clone(),
+                        )),
+                ]),
+            ),
+        ],
+    )
+}
+
+// -------------------------------------------------------- copy thread --
+
+/// The thread with all of the time left, with half and a tenth of it, once
+/// the copy is cleared, and with nothing copied.
+fn copy_threads() -> Div {
+    let states = [
+        (
+            "just copied",
+            ThreadState::Running {
+                share: 1.,
+                seconds: 10,
+            },
+        ),
+        (
+            "half the time left",
+            ThreadState::Running {
+                share: 0.5,
+                seconds: 5,
+            },
+        ),
+        (
+            "a second left",
+            ThreadState::Running {
+                share: 0.1,
+                seconds: 1,
+            },
+        ),
+        ("cleared", ThreadState::Cleared),
+        ("nothing copied", ThreadState::Idle),
+    ];
+    sections(states.map(|(name, state)| {
+        titled(
+            name,
+            wide(
+                dimension::WIDTH_PANEL,
+                CopyThread::new(id(format_args!("thread-{name}")), state).on_clear(|_, _, _| {}),
+            ),
+        )
+    }))
+}
+
+// --------------------------------------------------------- action bar --
+
+/// The bar with its action, with what can stand in its place, with each
+/// status, with a list open, and in a narrow box.
+fn action_bars() -> Div {
+    let bar =
+        |name: &str| ActionBar::new(id(format_args!("bar-{name}"))).actions("cmd-k", |_, _, _| {});
+    let copied = |seconds| BarStatus::copied(tr!("quick.footer.copied.password"), seconds);
+    let nothing = |_: &ClickEvent, _: &mut Window, _: &mut App| {};
+    let open_website = || Shortcut::from_keystroke("enter", tr!("quick.footer.open_website"));
+    let bars = [
+        ("one action", bar("normal").primary(sign_in())),
+        ("a web login", bar("website").primary(open_website())),
+        (
+            "after a copy",
+            bar("copied")
+                .primary(open_website())
+                .status(copied(Some(10)))
+                .on_clear(nothing),
+        ),
+        (
+            "after a copy, no room for the seconds",
+            bar("copied-tight")
+                .primary(sign_in())
+                .status(copied(Some(10)))
+                .on_clear(nothing),
+        ),
+        (
+            "after a copy that is kept",
+            bar("kept")
+                .primary(sign_in())
+                .status(copied(None))
+                .on_clear(nothing),
+        ),
+        (
+            "cleared",
+            bar("cleared")
+                .primary(sign_in())
+                .status(BarStatus::cleared()),
+        ),
+        (
+            "production, select it first",
+            bar("waits").notice(BarNotice::Waits(tr!("quick.footer.prd_select_first"))),
+        ),
+        (
+            "decision",
+            bar("decision")
+                .primary(sign_in())
+                .notice(BarNotice::Decision {
+                    text: tr!("msg.decision_needed", vault = VAULT),
+                    stale: false,
+                }),
+        ),
+        (
+            "decision, a day old",
+            bar("stale").primary(sign_in()).notice(BarNotice::Decision {
+                text: tr!("msg.decision_needed", vault = VAULT),
+                stale: true,
+            }),
+        ),
+        (
+            "failed",
+            bar("failed")
+                .primary(sign_in())
+                .notice(BarNotice::Failed(tr!("quick.error.password_refused"))),
+        ),
+        (
+            "matches that look the same",
+            bar("tie")
+                .primary(sign_in())
+                .status(BarStatus::Note(tp!("quick.results.same_matches", 2))),
+        ),
+        (
+            "offline",
+            bar("offline")
+                .primary(sign_in())
+                .status(BarStatus::Mind("As of 13:40".into())),
+        ),
+        ("list open", bar("open").primary(sign_in()).open(true)),
+        ("nothing selected", bar("empty")),
+    ];
+    let narrow = titled(
+        "too narrow for everything",
+        wide(
+            dimension::WIDTH_DETAIL_MIN,
+            bar("narrow")
+                .primary(sign_in())
+                .status(copied(Some(10)))
+                .on_clear(nothing),
+        ),
+    );
+    sections(
+        bars.into_iter()
+            .map(|(name, bar)| titled(name, wide(dimension::WIDTH_PANEL, bar)))
+            .chain([narrow]),
+    )
+}
+
+// -------------------------------------------------------- action list --
+
+/// A sample SAP system with everything an entry can have, picked by the
+/// user or only listed first.
+fn system(production: bool, picked: bool) -> Selection {
+    Selection {
+        kind: SelectedKind::Sap { production },
+        explicit: picked,
+        url: UrlKind::Empty,
+        has_password: true,
+        sap_connection: true,
+        has_otp: true,
+        has_username: true,
+    }
+}
+
+/// What the panel offers for `selection`, by the command table.
+fn actions_for(selection: Option<Selection>) -> Actions {
+    let ctx = CommandCtx {
+        locked: false,
+        query_empty: true,
+        selection,
+    };
+    Actions::on(Surface::Panel, &ctx)
+}
+
+/// The list for a system, for a production system that waits to be picked,
+/// for a web login and with nothing selected, and one that takes the arrow
+/// keys and Return once it was clicked.
+fn action_lists(samples: &Samples, cx: &App) -> Div {
+    let website = Selection {
+        kind: SelectedKind::Web,
+        url: UrlKind::Web,
+        sap_connection: false,
+        ..system(false, true)
+    };
+    let list = |name: &str, selection: Option<Selection>| {
+        let list_id = id(format_args!("actions-{name}"));
+        cell(
+            name.to_string(),
+            ActionList::new(list_id, &actions_for(selection), |_, _, _| {}),
+        )
+    };
+    let ran = |last: &Rc<RefCell<String>>, command: CommandId, window: &mut Window| {
+        *last.borrow_mut() = command.as_str().to_string();
+        window.refresh();
+    };
+    let (actions, last) = (samples.actions.clone(), samples.last_run.clone());
+    let clicked = samples.last_run.clone();
+    let live = div()
+        .id("actions-live-box")
+        .track_focus(&samples.actions_focus)
+        .p(u(dimension::SPACE_4))
+        .border_1()
+        .border_color(cx.ds().colors.border_separator.hsla)
+        .on_key_down(move |event, window, _| {
+            if let ActionKey::Run(command) = actions.borrow_mut().press(&event.keystroke) {
+                ran(&last, command, window);
+            }
+            window.refresh();
+        })
+        .child(ActionList::new(
+            "actions-live",
+            &samples.actions.borrow(),
+            move |command, window, _| ran(&clicked, command, window),
+        ));
+    section(
+        "action list",
+        [
+            list("a system", Some(system(false, true))),
+            list("a production system that waits", Some(system(true, false))),
+            list("a web login", Some(website)),
+            list("nothing selected", None),
+            cell(
+                format!("arrow keys and Return, ran: {}", samples.last_run.borrow()),
+                live,
+            ),
+        ],
+    )
 }
 
 // -------------------------------------------------------- panel footer --

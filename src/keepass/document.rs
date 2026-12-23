@@ -1,7 +1,8 @@
+use crate::custom_icon::CustomIcons;
 use crate::domain::{CustomField, VaultSnapshot};
 use crate::keepass::merge::GENERATED_CUSTOM_DATA;
 use crate::keepass::repository::{
-    STANDARD_FIELDS, find_entry_id, find_group_id, snapshot_from_database,
+    STANDARD_FIELDS, find_entry_id, find_group_id, snapshot_with_icons,
 };
 use keepass::{Database, DatabaseKey, db::fields};
 use sha2::{Digest as _, Sha256};
@@ -24,6 +25,9 @@ pub const FAVORITE_TAG: &str = "Favorite";
 pub struct VaultDocument {
     database: Database,
     snapshot: Arc<VaultSnapshot>,
+    /// The custom icons the snapshot shows, decoded. They stay from one
+    /// snapshot to the next and go away with the document.
+    icons: CustomIcons,
     /// Display/source path of the key file selected at unlock time.
     keyfile_path: Option<PathBuf>,
     /// Exact key material that successfully opened the database. The type
@@ -113,11 +117,19 @@ impl VaultDocument {
         Self {
             database,
             snapshot: Arc::new(snapshot),
+            icons: CustomIcons::default(),
             keyfile_path,
             database_key,
             generation: 0,
             storage: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Keeps the icons the document's first snapshot was built with, so the
+    /// first change does not decode them again.
+    pub(crate) fn with_icons(mut self, icons: CustomIcons) -> Self {
+        self.icons = icons;
+        self
     }
 
     pub(crate) fn new_with_storage(
@@ -131,6 +143,7 @@ impl VaultDocument {
         Self {
             database,
             snapshot: Arc::new(snapshot),
+            icons: CustomIcons::default(),
             keyfile_path,
             database_key,
             generation: 0,
@@ -581,12 +594,11 @@ impl VaultDocument {
         Ok(())
     }
 
-    /// Replace the entry's icon with a custom-icon blob. `bytes` is the raw
-    /// PNG/JPEG/ICO/etc - keepass-rs stores it verbatim and our
-    /// repository-side magic-byte sniffer figures out the format on the
-    /// next read. Used by the favicon downloader; safe to call repeatedly
-    /// (each call replaces any previous icon, including a previously-
-    /// downloaded one).
+    /// Replace the entry's icon with a custom-icon blob. keepass-rs stores
+    /// `bytes` verbatim, and `crate::custom_icon` decides on the next read
+    /// whether they are drawn, so a caller with foreign bytes asks it first.
+    /// Used by the favicon downloader; safe to call repeatedly (each call
+    /// replaces any previous icon, including a previously-downloaded one).
     pub fn set_entry_custom_icon(
         &mut self,
         entry_id_str: &str,
@@ -1078,7 +1090,7 @@ impl VaultDocument {
         // unreferenced, and every mutation path ends here.
         self.database.prune_unused_custom_icons();
         self.generation = self.generation.wrapping_add(1);
-        self.snapshot = Arc::new(snapshot_from_database(&self.database));
+        self.snapshot = Arc::new(snapshot_with_icons(&self.database, &mut self.icons));
     }
 }
 
@@ -2154,6 +2166,7 @@ impl fmt::Debug for VaultDocument {
 mod tests {
     use super::*;
     use crate::domain::VaultGroup;
+    use crate::keepass::repository::snapshot_from_database;
     use keepass::{Database, db::fields};
     use tempfile::TempDir;
 

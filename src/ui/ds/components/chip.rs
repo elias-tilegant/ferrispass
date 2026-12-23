@@ -7,10 +7,13 @@
 //! [`Chip::standalone`]. A chip shows the text its caller gives it: a word
 //! from a text key, or a fixed mark such as "PRD", which the caller passes
 //! in as well.
+//!
+//! The chip of a production system has an edge in the ocher of its tile,
+//! since its surface nearly has the color of a selected row.
 
 use gpui::{
     App, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
-    Role, SharedString, Styled as _, Window, div, px,
+    Role, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::Icon;
 
@@ -60,6 +63,13 @@ impl ChipTone {
             Self::Patina => (colors.status_ok_soft, colors.status_ok_text),
         };
         (surface.hsla, text.hsla)
+    }
+
+    /// The edge of a production system's chip, the one its tile has. The
+    /// ocher surface is next to invisible on a selected row, where the mark
+    /// matters most. The other tones say less and have none.
+    fn edge(self, colors: &ColorSet) -> Option<Hsla> {
+        (self == Self::Production).then_some(colors.prd_chip_border.hsla)
     }
 }
 
@@ -111,7 +121,8 @@ impl Chip {
 
 impl RenderOnce for Chip {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (surface, text) = self.tone.colors(cx.ds().colors);
+        let colors = cx.ds().colors;
+        let (surface, text) = self.tone.colors(colors);
         div()
             .debug_selector(|| "fp-chip".into())
             .flex()
@@ -122,6 +133,9 @@ impl RenderOnce for Chip {
             .px(u(dimension::SPACE_6))
             .rounded(px(dimension::RADIUS_XS))
             .bg(surface)
+            .when_some(self.tone.edge(colors), |this, edge| {
+                this.border_1().border_color(edge)
+            })
             .text_style(TextStyle::Caption)
             .text_color(text)
             .children(
@@ -205,6 +219,39 @@ mod tests {
             "18 high: {:?}, not {height:?}",
             chip.size.height
         );
+    }
+
+    /// A production chip has the edge of the production tile, so that it
+    /// stays a shape on a selected row, whose color its surface nearly has.
+    /// No other chip has one, and the edge makes the chip no higher.
+    #[gpui::test]
+    fn only_a_production_chip_has_an_edge(cx: &mut TestAppContext) {
+        for mode in Mode::ALL {
+            let colors = mode.colors();
+            for tone in ChipTone::ALL {
+                let edge = (tone == ChipTone::Production).then_some(colors.tile_prd_border.hsla);
+                assert_eq!(tone.edge(colors), edge, "{mode:?}: {tone:?}");
+            }
+        }
+        let mut heights = Vec::new();
+        for tone in [ChipTone::Production, ChipTone::Neutral] {
+            let cx = probe::window(cx, move |_, _| {
+                Chip::new(tone, text("PRD")).into_any_element()
+            });
+            // An edge is painted in several quads of one color.
+            let mut edges: Vec<_> = cx.update(|window, _| {
+                let quads = window.painted_quads().into_iter();
+                quads
+                    .filter(|quad| quad.border_widths.top > gpui::ScaledPixels::default())
+                    .map(|quad| quad.border_color)
+                    .collect()
+            });
+            edges.dedup();
+            let expected = cx.update(|_, cx| tone.edge(cx.ds().colors));
+            assert_eq!(edges, Vec::from_iter(expected), "{tone:?}");
+            heights.push(cx.debug_bounds("fp-chip").expect("the chip").size.height);
+        }
+        assert_eq!(heights[0], heights[1]);
     }
 
     /// In a row the chip writes no node, with or without a glyph: the

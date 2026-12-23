@@ -191,7 +191,8 @@ impl AppState {
         // Snapshot the (id, url) pairs up front so the spawned task
         // doesn't have to re-borrow the snapshot every iteration. We
         // skip entries that already have a custom icon - re-running
-        // shouldn't blow away user-curated icons. Deleted entries are
+        // shouldn't blow away user-curated icons, and one FerrisPass does
+        // not draw (a JPEG, say) is still the user's. Deleted entries are
         // skipped too; fetching an icon for something in the Trash would
         // dirty the vault for nothing.
         let targets: Vec<(String, String)> = document
@@ -199,7 +200,7 @@ impl AppState {
             .live_entries()
             .into_iter()
             .filter(|entry| !entry.url.trim().is_empty())
-            .filter(|entry| entry.favicon.image.is_none())
+            .filter(|entry| !entry.favicon.has_custom_icon)
             .map(|entry| (entry.id.clone(), entry.url.clone()))
             .collect();
 

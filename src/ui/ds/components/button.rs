@@ -186,6 +186,7 @@ pub struct Button {
     size: ButtonSize,
     content: Content,
     keys: Vec<Keystroke>,
+    label_style: TextStyle,
     default: DefaultRole,
     disabled: bool,
     loading: bool,
@@ -235,6 +236,7 @@ impl Button {
             size: kind.default_size(),
             content,
             keys: Vec::new(),
+            label_style: TextStyle::Headline,
             default: DefaultRole::default(),
             disabled: false,
             loading: false,
@@ -293,6 +295,19 @@ impl Button {
     /// What VoiceOver reads after the name, such as "Production system".
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
+        self
+    }
+
+    /// The label in the regular weight, for a button on the line of the one
+    /// action a view is for, which alone is semibold there.
+    pub(super) fn regular(mut self) -> Self {
+        self.label_style = TextStyle::Body;
+        self
+    }
+
+    /// Whether the list or the menu the button opens is open.
+    pub(super) fn expanded(mut self, open: bool) -> Self {
+        self.expanded = Some(open);
         self
     }
 
@@ -422,7 +437,7 @@ impl Button {
                     this.rounded(px(dimension::RADIUS_MD))
                 }
             })
-            .text_style(TextStyle::Headline)
+            .text_style(self.label_style)
             .text_color(text)
             .when_some(surface, |this, surface| this.bg(surface))
             .when_some(hover, |this, hover| {

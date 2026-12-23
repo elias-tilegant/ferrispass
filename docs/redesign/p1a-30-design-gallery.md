@@ -37,13 +37,17 @@ Each page has the component's name and its source file at the top, then the stat
 | shortcut pair | The keys and word of every command in the command table, and one in `Headline`, as the panel footer styles its first line. |
 | text field | Empty, empty with a placeholder, with text, with an error, disabled. The fields take typing. |
 | switch | Off, on, disabled off and on, with a note, and one that switches on a click. |
-| type tile | The five kinds on their own, and each selected in a selected row, the only place a tile is drawn selected. |
+| type tile | An SAP system by its id, in production and not, one in production without an id, a web login with an icon of its own, and the five glyphs; each on its own, in a selected row, the only place a tile is drawn selected, and without the square in a row of one line. The icon is made up while the gallery starts. |
 | chip | The six tones, each with text only and with a glyph. |
 | vault badge | The personal vault, a team in each of the four team colors, and any other vault. Two teams that start with the same letter get two letters. |
-| row | The four densities, each with the row as it is (its verb shows under the pointer), selected, selected while the list has no focus, discreet, and selected with its verb. |
+| row | The three densities, each with the row as it is (its verb shows under the pointer), selected, selected while the list has no focus, discreet, selected with its verb, and selected right after a copy. |
 | result list | Five rows in the search group with the second selected; the search group with no match, which shows the field over an empty list and carries the no-match sentence as the group's description, read by VoiceOver after the group's name and not drawn; the list on its own with nothing selected. The result list and the search group share the page, since the list goes into the group. |
 | secret field | Hidden without buttons, with the copy button, with the copy and reveal buttons; the flash right after a copy; the tick; revealed with and without buttons; without a value; and one whose buttons answer clicks. |
 | one-time code ring | At 16 and 18: masked and shown with 25 seconds left, shown with 4 seconds left and the next code beside it, masked with 4 seconds left, and without a code. |
+| field card | The four cards (user name, password, one-time code, address) as they are, in the flash after a copy with the code in its last seconds, with the tick, and without a handler; and one that answers clicks. |
+| copy thread | All of the time left, half of it, a second, the end color, and nothing copied. |
+| action bar | One action, a web login, after a copy, after a copy with no room for the seconds, after a copy that is kept, cleared, a production system to choose first, a decision, a decision a day old, what failed, matches that look the same, offline, the list open, nothing selected, and a bar too narrow for everything. |
+| action list | A system, a production system that waits, a web login, nothing selected, and one that takes the arrow keys and Return once it was clicked and says what ran. |
 | panel footer | Each of the seven tones (normal, a production system to choose first, a decision, a decision a day old, offline, matches that look the same, an update ready), with three more shortcuts and with none; then the line about what to connect to first, the menu open, and nothing but the menu button. |
 | glyphs | Every glyph in `icons::all()` at 12, 16 and 20 points, with its name under it. |
 | status shapes | The four status glyphs side by side at 64 points in the text color, so the shape alone tells them apart, and at 20 points in the color of each status. |

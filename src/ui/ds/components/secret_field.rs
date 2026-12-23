@@ -44,7 +44,7 @@ use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 
 /// What a hidden secret shows, whatever its length: twelve dots.
-const MASK: &str = "••••••••••••";
+pub(super) const MASK: &str = "••••••••••••";
 
 /// A revealed secret is shown in groups of this many characters.
 const GROUP: usize = 4;
@@ -57,8 +57,8 @@ const GROUP_GAP: char = ' ';
 pub enum CopyState {
     #[default]
     Idle,
-    /// Right after a copy: the value flashes in `bg_selected`, and the copy
-    /// button shows a tick.
+    /// Right after a copy, for `motion::HOLD_COPY_FLASH`: the value stands
+    /// on `flash_copy_bg`, and the copy button shows a tick.
     Flash,
     /// After the flash: the copy button still shows a tick.
     Check,
@@ -289,7 +289,7 @@ impl SecretField {
             .text_style(TextStyle::Secret)
             .text_color(colors.text_primary.hsla)
             .when(self.copied == CopyState::Flash, |this| {
-                this.bg(colors.bg_selected.hsla)
+                this.bg(colors.flash_copy_bg.hsla)
             });
         let (value, ring) = match self.on_copy.clone() {
             Some(handler) => {
@@ -406,7 +406,7 @@ impl SecretField {
 }
 
 /// The glyph of the copy button: a tick right after a copy.
-fn copy_glyph(copied: CopyState) -> FpIcon {
+pub(super) fn copy_glyph(copied: CopyState) -> FpIcon {
     match copied {
         CopyState::Idle => FpIcon::Copy,
         CopyState::Flash | CopyState::Check => FpIcon::Check,
@@ -726,7 +726,7 @@ mod tests {
         })
     }
 
-    /// Right after a copy the value flashes in `bg_selected`, and the copy
+    /// Right after a copy the value stands on `flash_copy_bg`, and the copy
     /// button shows a tick until the caller sets the field back to idle.
     #[gpui::test]
     fn a_copy_flashes_the_value_and_ticks_the_copy_button(cx: &mut TestAppContext) {
@@ -739,7 +739,7 @@ mod tests {
             // The test window starts with the pointer over the value.
             cx.simulate_mouse_move(gpui::point(px(1.), px(400.)), None, Modifiers::default());
             cx.update(|window, cx| window.draw(cx).clear(cx));
-            let flash = (copied == CopyState::Flash).then_some(LIGHT.bg_selected.hsla);
+            let flash = (copied == CopyState::Flash).then_some(LIGHT.flash_copy_bg.hsla);
             assert_eq!(value_surface(cx), flash, "{copied:?}");
             let tick = copied != CopyState::Idle;
             assert_eq!(

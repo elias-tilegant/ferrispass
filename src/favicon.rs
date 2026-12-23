@@ -39,13 +39,15 @@ pub enum FaviconError {
     Empty(usize),
     #[error("response too large ({0} bytes); aborted to keep DB lean")]
     Oversized(usize),
+    #[error("response is not a PNG FerrisPass can show")]
+    Unusable,
 }
 
 /// Fetch a favicon for the given entry URL via DuckDuckGo's icon service.
-/// Returns the raw image bytes - the caller is responsible for validating
-/// the format (our existing magic-byte sniffer in
-/// `keepass::repository::favicon_image_from_bytes` does this when the icon
-/// is later read back from the DB).
+/// Returns the image bytes only when `crate::custom_icon` takes them, the
+/// same check an icon passes every time the vault is read: PNG, within the
+/// limits. The service answers for many sites with an ICO, and storing one
+/// would grow the vault by an icon FerrisPass never shows.
 pub fn fetch_favicon(entry_url: &str) -> Result<Vec<u8>, FaviconError> {
     let host = host_from_url(entry_url).ok_or(FaviconError::NoHost)?;
     let target = format!("https://icons.duckduckgo.com/ip3/{host}.ico");
@@ -75,6 +77,14 @@ pub fn fetch_favicon(entry_url: &str) -> Result<Vec<u8>, FaviconError> {
     if bytes.len() < MIN_BYTES {
         return Err(FaviconError::Empty(bytes.len()));
     }
+    usable(bytes)
+}
+
+/// `bytes`, when they are an icon FerrisPass can show.
+fn usable(bytes: Vec<u8>) -> Result<Vec<u8>, FaviconError> {
+    if crate::custom_icon::decode(&bytes).is_none() {
+        return Err(FaviconError::Unusable);
+    }
     Ok(bytes)
 }
 
@@ -89,6 +99,17 @@ fn host_from_url(input: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::custom_icon::tests::png;
+
+    /// What the vault could not show is not stored in it.
+    #[test]
+    fn only_an_icon_the_vault_can_show_is_kept() {
+        let icon = png(32, 32);
+        assert_eq!(usable(icon.clone()).expect("a PNG"), icon);
+        let ico = [&[0, 0, 1, 0, 1, 0][..], &[0; 200]].concat();
+        assert!(matches!(usable(ico), Err(FaviconError::Unusable)));
+        assert!(matches!(usable(png(600, 600)), Err(FaviconError::Unusable)));
+    }
 
     #[test]
     fn host_from_full_url() {

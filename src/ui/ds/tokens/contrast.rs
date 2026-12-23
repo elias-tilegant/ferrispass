@@ -243,6 +243,25 @@ mod tests {
         assert_eq!(gaps, exemptions(json));
     }
 
+    /// What floats over other surfaces ends in a line, since a dark surface
+    /// shows next to no shadow. With increased contrast the line is that of a
+    /// separator, which `contrast.pairs` holds to 3:1 on every surface.
+    #[test]
+    fn a_floating_surface_has_an_edge_with_increased_contrast() {
+        for mode in Mode::ALL
+            .into_iter()
+            .filter(|mode| mode.increased_contrast())
+        {
+            let colors = mode.colors();
+            for (name, layers) in [("raised", colors.raised), ("floating", colors.floating)] {
+                let edge = layers.iter().find(|layer| layer.spread == 1.);
+                let edge = edge.unwrap_or_else(|| panic!("{name} has no edge")).color;
+                assert_eq!(edge, colors.border_separator, "{name} in {}", mode.name());
+                assert_eq!(edge.alpha(), 0xFF, "{name} in {}", mode.name());
+            }
+        }
+    }
+
     /// One warm neutral family: the listed backgrounds and borders sit
     /// between hue 55 and 90, and in the dark modes their chroma stays under
     /// the limit.

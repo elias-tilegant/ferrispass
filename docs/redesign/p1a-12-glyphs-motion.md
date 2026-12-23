@@ -65,12 +65,12 @@ Each is Lucide's own shape moved onto the 16 grid, 2 to 22 on the 24 grid onto t
 
 Two rules sit on top of the table:
 
-- **After a key press every duration is zero.** `Input::Keyboard` always gets 0 ms. Someone at the keyboard waits for nothing.
+- **After a key press every duration is zero.** `Input::Keyboard` always gets 0 ms. Someone at the keyboard waits for nothing. The flash after a copy is no transition but a color held for 120 ms, so it does not go through `duration` and shows after a key press and with Reduce Motion too.
 - **With Reduce Motion on, a transition is at most a 120 ms fade, and nothing moves.** `duration` caps every token at `REDUCED_FADE`, and `springs_allowed(cx)` is false, so a caller shows the end state or fades to it instead of sliding or springing. Rings and threads that count time keep running: they show information, and their timers are not durations.
 
 Reduce Motion is read from `cx.reduce_motion()`. gpui-base reads the macOS setting only once at startup, so `ds::apply` already sets it from `A11yPrefs` every time it runs. `Input::Pointer` and `Input::System` (a timer, the app starting, a Touch ID prompt that succeeded) get the token's time.
 
-The two springs are `spring_soft()`, 350 ms with a damping ratio of 1.0, for the sidebar, columns and the strength meter, and `spring_firm()`, 300 ms with 0.9, for things that snap into place. In gpui-base the duration is the period of the undamped spring. Next to them are the hold times (the HUD's success 1.5 s, the copy button's check 1.2 s), the delay before progress shows (400 ms) and the update rates of the copper thread (12 Hz), the one-time code ring (10 Hz) and the menu bar fill (1 Hz).
+The two springs are `spring_soft()`, 350 ms with a damping ratio of 1.0, for the sidebar, columns and the strength meter, and `spring_firm()`, 300 ms with 0.9, for things that snap into place. In gpui-base the duration is the period of the undamped spring. Next to them are the hold times (the HUD's success 1.5 s, the flash after a copy 120 ms, the copy button's check 1.2 s, the copper thread's end color 1.5 s), the delay before progress shows (400 ms) and the update rates of the copper thread (12 Hz), the one-time code ring (10 Hz) and the menu bar fill (1 Hz).
 
 The kind of the last input comes from the old main window's root handlers in `src/ui/legacy/shell/render.rs`. They already see every key press, click, scroll and pointer move to count it for the auto-lock; next to each count they now call `motion::note_input`, and `motion::last_input(cx)` reads it back. The value is a global that is only written when the kind changes.
 

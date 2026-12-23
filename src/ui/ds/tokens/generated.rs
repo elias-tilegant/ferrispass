@@ -915,6 +915,7 @@ pub mod primitive {
 pub mod dimension {
     pub const FOCUS_GAP: f32 = 1.0;
     pub const FOCUS_WIDTH: f32 = 2.0;
+    pub const HEIGHT_ACTION: f32 = 28.0;
     pub const HEIGHT_CAPSULE: f32 = 44.0;
     pub const HEIGHT_CHIP: f32 = 18.0;
     pub const HEIGHT_CONTROL: f32 = 28.0;
@@ -922,13 +923,13 @@ pub mod dimension {
     pub const HEIGHT_CONTROL_SM: f32 = 24.0;
     pub const HEIGHT_FIELD_ROW: f32 = 48.0;
     pub const HEIGHT_KEYCAP: f32 = 18.0;
-    pub const HEIGHT_PANEL_MAX: f32 = 460.0;
+    pub const HEIGHT_PANEL: f32 = 468.0;
+    pub const HEIGHT_PANEL_FOOTER: f32 = 44.0;
     pub const HEIGHT_ROW: f32 = 44.0;
     pub const HEIGHT_ROW_COMPACT: f32 = 28.0;
-    pub const HEIGHT_ROW_PANEL: f32 = 44.0;
-    pub const HEIGHT_ROW_PANEL_COMPACT: f32 = 32.0;
+    pub const HEIGHT_ROW_PANEL: f32 = 48.0;
     pub const HEIGHT_SIDEBAR_ITEM: f32 = 28.0;
-    pub const HEIGHT_TILE: f32 = 28.0;
+    pub const HEIGHT_TILE: f32 = 32.0;
     pub const HEIGHT_TITLEZONE: f32 = 52.0;
     pub const HEIGHT_WINDOW_MIN: f32 = 600.0;
     pub const RADIUS_LG: f32 = 12.0;
@@ -950,13 +951,15 @@ pub mod dimension {
     pub const STROKE_ICON: f32 = 1.5;
     pub const STROKE_OTP: f32 = 2.0;
     pub const STROKE_THREAD: f32 = 2.0;
+    pub const WIDTH_ACTIONS: f32 = 288.0;
     pub const WIDTH_DETAIL_MIN: f32 = 360.0;
     pub const WIDTH_DETAIL_WRAP: f32 = 340.0;
     pub const WIDTH_FIELD_LABEL_MIN: f32 = 108.0;
     pub const WIDTH_HUD_MAX: f32 = 420.0;
     pub const WIDTH_LIST: f32 = 320.0;
     pub const WIDTH_MATRIX_CELL: f32 = 120.0;
-    pub const WIDTH_PANEL: f32 = 680.0;
+    pub const WIDTH_PANEL: f32 = 720.0;
+    pub const WIDTH_PANEL_PREVIEW: f32 = 316.0;
     pub const WIDTH_SIDEBAR: f32 = 220.0;
     pub const WIDTH_WINDOW_MIN: f32 = 900.0;
 }
@@ -1046,6 +1049,9 @@ pub struct ColorSet {
     pub otp_track: Color,
     /// Production system chip, surface
     pub prd_chip_bg: Color,
+    /// Edge of a production system's chip and tile; the surface alone is lost on a
+    /// selected row
+    pub prd_chip_border: Color,
     /// Production system chip, text
     pub prd_chip_text: Color,
     /// Digits in a revealed secret
@@ -1090,6 +1096,8 @@ pub struct ColorSet {
     /// App icon, shell
     pub brand_icon_shell: Color,
     // Component tokens, where a component differs from the semantic layer.
+    /// Row of the action list the arrow keys stand on
+    pub action_selected_bg: Color,
     pub banner_attention_bg: Color,
     pub banner_attention_glyph: Color,
     pub banner_attention_text: Color,
@@ -1121,12 +1129,20 @@ pub struct ColorSet {
     pub button_secondary_bg: Color,
     pub button_secondary_hover: Color,
     pub button_secondary_text: Color,
+    /// Field card: one value of an entry, copied with a click
+    pub card_bg: Color,
+    pub card_border: Color,
+    pub card_hover_bg: Color,
+    pub card_hover_border: Color,
     /// QAS, DEV, 2FA, detected
     pub chip_neutral_bg: Color,
     pub chip_neutral_text: Color,
     pub field_bg: Color,
     pub field_border: Color,
     pub field_border_error: Color,
+    /// Row or field card for the moment after a copy; stronger than the selection, so
+    /// it shows on a selected row too
+    pub flash_copy_bg: Color,
     pub keycap_bg: Color,
     pub keycap_border: Color,
     /// Keycap inside the copper surface
@@ -1145,6 +1161,8 @@ pub struct ColorSet {
     pub kit_status_on: Color,
     /// "(missing)" in the matrix
     pub matrix_missing_text: Color,
+    /// Footer of the quick panel
+    pub panel_footer_bg: Color,
     pub row_selected_bg: Color,
     /// Inner border of a selected row, only with increased contrast
     pub row_selected_border: Color,
@@ -1159,11 +1177,23 @@ pub struct ColorSet {
     /// A switch that is on is never copper
     pub switch_on_bg: Color,
     pub switch_thumb: Color,
-    /// Type tile
+    /// Type tile with the glyph of a kind
     pub tile_bg: Color,
+    /// Edge of a type tile
+    pub tile_border: Color,
     pub tile_glyph: Color,
+    /// Type tile with an icon from the vault
+    pub tile_icon_bg: Color,
+    /// Type tile of a production system
+    pub tile_prd_bg: Color,
+    pub tile_prd_border: Color,
+    pub tile_prd_text: Color,
+    /// Type tile in the selected row
     pub tile_selected_bg: Color,
     pub tile_selected_glyph: Color,
+    /// Type tile with the id of an SAP system
+    pub tile_sid_bg: Color,
+    pub tile_sid_text: Color,
     // Shadows, one entry per layer.
     /// Panel, HUD, companion; drawn inside the transparent window, which is 48 wider on
     /// each side and 66 taller at the bottom
@@ -1213,6 +1243,15 @@ pub static LIGHT: ColorSet = ColorSet {
     otp_ring_warn: primitive::OCHRE_514,
     otp_track: primitive::SAND_909,
     prd_chip_bg: primitive::OCHRE_949,
+    prd_chip_border: Color {
+        rgb: 0x8F5A00,
+        hsla: Hsla {
+            h: 0.10489511,
+            s: 1.0,
+            l: 0.28039217,
+            a: 0.4,
+        },
+    },
     prd_chip_text: primitive::OCHRE_514,
     secret_digit: primitive::BLUE_508,
     secret_symbol: primitive::COPPER_509,
@@ -1234,6 +1273,7 @@ pub static LIGHT: ColorSet = ColorSet {
     brand_icon_glint: primitive::SAND_1000,
     brand_icon_key: primitive::PATINA_576,
     brand_icon_shell: primitive::BRAND_653,
+    action_selected_bg: primitive::COPPER_936,
     banner_attention_bg: primitive::OCHRE_949,
     banner_attention_glyph: primitive::OCHRE_514,
     banner_attention_text: primitive::SAND_221,
@@ -1261,11 +1301,24 @@ pub static LIGHT: ColorSet = ColorSet {
     button_secondary_bg: primitive::SAND_941,
     button_secondary_hover: primitive::SAND_927,
     button_secondary_text: primitive::SAND_221,
+    card_bg: primitive::SAND_1000,
+    card_border: primitive::SAND_909,
+    card_hover_bg: primitive::SAND_941,
+    card_hover_border: primitive::SAND_866,
     chip_neutral_bg: primitive::SAND_941,
     chip_neutral_text: primitive::SAND_461,
     field_bg: primitive::SAND_1000,
     field_border: primitive::SAND_593,
     field_border_error: primitive::CARMINE_506,
+    flash_copy_bg: Color {
+        rgb: 0xB9470F,
+        hsla: Hsla {
+            h: 0.05490196,
+            s: 0.85,
+            l: 0.39215687,
+            a: 0.2784314,
+        },
+    },
     keycap_bg: primitive::SAND_947,
     keycap_border: primitive::SAND_866,
     keycap_on_accent_border: Color {
@@ -1317,6 +1370,7 @@ pub static LIGHT: ColorSet = ColorSet {
     },
     kit_status_on: primitive::SAND_1000,
     matrix_missing_text: primitive::SAND_500,
+    panel_footer_bg: primitive::SAND_974,
     row_selected_bg: primitive::COPPER_936,
     row_selected_border: Color {
         rgb: 0x000000,
@@ -1345,9 +1399,24 @@ pub static LIGHT: ColorSet = ColorSet {
     switch_on_bg: primitive::SAND_221,
     switch_thumb: primitive::SAND_1000,
     tile_bg: primitive::SAND_941,
+    tile_border: primitive::SAND_909,
     tile_glyph: primitive::SAND_461,
+    tile_icon_bg: primitive::SAND_1000,
+    tile_prd_bg: primitive::OCHRE_949,
+    tile_prd_border: Color {
+        rgb: 0x8F5A00,
+        hsla: Hsla {
+            h: 0.10489511,
+            s: 1.0,
+            l: 0.28039217,
+            a: 0.4,
+        },
+    },
+    tile_prd_text: primitive::OCHRE_514,
     tile_selected_bg: primitive::SAND_1000,
     tile_selected_glyph: primitive::SAND_221,
+    tile_sid_bg: primitive::SAND_1000,
+    tile_sid_text: primitive::SAND_221,
     floating: [
         Shadow {
             offset_y: 18.0,
@@ -1447,6 +1516,15 @@ pub static DARK: ColorSet = ColorSet {
     otp_ring_warn: primitive::OCHRE_793,
     otp_track: primitive::SAND_298,
     prd_chip_bg: primitive::OCHRE_303,
+    prd_chip_border: Color {
+        rgb: 0xE7B24A,
+        hsla: Hsla {
+            h: 0.110403396,
+            s: 0.7658537,
+            l: 0.5980392,
+            a: 0.4,
+        },
+    },
     prd_chip_text: primitive::OCHRE_793,
     secret_digit: primitive::BLUE_731,
     secret_symbol: primitive::COPPER_754,
@@ -1468,6 +1546,7 @@ pub static DARK: ColorSet = ColorSet {
     brand_icon_glint: primitive::SAND_1000,
     brand_icon_key: primitive::PATINA_576,
     brand_icon_shell: primitive::BRAND_653,
+    action_selected_bg: primitive::COPPER_285,
     banner_attention_bg: primitive::OCHRE_303,
     banner_attention_glyph: primitive::OCHRE_793,
     banner_attention_text: primitive::SAND_938,
@@ -1495,11 +1574,24 @@ pub static DARK: ColorSet = ColorSet {
     button_secondary_bg: primitive::SAND_249,
     button_secondary_hover: primitive::SAND_290,
     button_secondary_text: primitive::SAND_938,
+    card_bg: primitive::SAND_224,
+    card_border: primitive::SAND_298,
+    card_hover_bg: primitive::SAND_249,
+    card_hover_border: primitive::SAND_343,
     chip_neutral_bg: primitive::SAND_249,
     chip_neutral_text: primitive::SAND_719,
     field_bg: primitive::SAND_224,
     field_border: primitive::SAND_573,
     field_border_error: primitive::CARMINE_724,
+    flash_copy_bg: Color {
+        rgb: 0xF0753A,
+        hsla: Hsla {
+            h: 0.0540293,
+            s: 0.85849065,
+            l: 0.58431375,
+            a: 0.4,
+        },
+    },
     keycap_bg: primitive::SAND_290,
     keycap_border: primitive::SAND_343,
     keycap_on_accent_border: Color {
@@ -1551,6 +1643,7 @@ pub static DARK: ColorSet = ColorSet {
     },
     kit_status_on: primitive::COPPER_178,
     matrix_missing_text: primitive::SAND_664,
+    panel_footer_bg: primitive::SAND_201,
     row_selected_bg: primitive::COPPER_285,
     row_selected_border: Color {
         rgb: 0x000000,
@@ -1579,9 +1672,24 @@ pub static DARK: ColorSet = ColorSet {
     switch_on_bg: primitive::SAND_938,
     switch_thumb: primitive::SAND_224,
     tile_bg: primitive::SAND_249,
+    tile_border: primitive::SAND_298,
     tile_glyph: primitive::SAND_719,
+    tile_icon_bg: primitive::SAND_224,
+    tile_prd_bg: primitive::OCHRE_303,
+    tile_prd_border: Color {
+        rgb: 0xE7B24A,
+        hsla: Hsla {
+            h: 0.110403396,
+            s: 0.7658537,
+            l: 0.5980392,
+            a: 0.4,
+        },
+    },
+    tile_prd_text: primitive::OCHRE_793,
     tile_selected_bg: primitive::SAND_224,
     tile_selected_glyph: primitive::SAND_938,
+    tile_sid_bg: primitive::SAND_224,
+    tile_sid_text: primitive::SAND_938,
     floating: [
         Shadow {
             offset_y: 18.0,
@@ -1689,6 +1797,7 @@ pub static LIGHT_HC: ColorSet = ColorSet {
     otp_ring_warn: primitive::OCHRE_417,
     otp_track: primitive::SAND_613,
     prd_chip_bg: primitive::OCHRE_949,
+    prd_chip_border: primitive::OCHRE_417,
     prd_chip_text: primitive::OCHRE_417,
     secret_digit: primitive::BLUE_418,
     secret_symbol: primitive::COPPER_426,
@@ -1710,6 +1819,7 @@ pub static LIGHT_HC: ColorSet = ColorSet {
     brand_icon_glint: primitive::SAND_1000,
     brand_icon_key: primitive::PATINA_576,
     brand_icon_shell: primitive::BRAND_653,
+    action_selected_bg: primitive::COPPER_936,
     banner_attention_bg: primitive::OCHRE_949,
     banner_attention_glyph: primitive::OCHRE_417,
     banner_attention_text: primitive::SAND_221,
@@ -1737,11 +1847,24 @@ pub static LIGHT_HC: ColorSet = ColorSet {
     button_secondary_bg: primitive::SAND_941,
     button_secondary_hover: primitive::SAND_927,
     button_secondary_text: primitive::SAND_221,
+    card_bg: primitive::SAND_1000,
+    card_border: primitive::SAND_613,
+    card_hover_bg: primitive::SAND_941,
+    card_hover_border: primitive::SAND_613,
     chip_neutral_bg: primitive::SAND_941,
     chip_neutral_text: primitive::SAND_414,
     field_bg: primitive::SAND_1000,
     field_border: primitive::SAND_514,
     field_border_error: primitive::CARMINE_435,
+    flash_copy_bg: Color {
+        rgb: 0x9D3801,
+        hsla: Hsla {
+            h: 0.058760684,
+            s: 0.98734176,
+            l: 0.30980393,
+            a: 0.2784314,
+        },
+    },
     keycap_bg: primitive::SAND_947,
     keycap_border: primitive::SAND_613,
     keycap_on_accent_border: Color {
@@ -1793,6 +1916,7 @@ pub static LIGHT_HC: ColorSet = ColorSet {
     },
     kit_status_on: primitive::SAND_1000,
     matrix_missing_text: primitive::SAND_414,
+    panel_footer_bg: primitive::SAND_974,
     row_selected_bg: primitive::COPPER_936,
     row_selected_border: primitive::SAND_514,
     row_selected_unfocused_bg: primitive::SAND_927,
@@ -1813,9 +1937,16 @@ pub static LIGHT_HC: ColorSet = ColorSet {
     switch_on_bg: primitive::SAND_221,
     switch_thumb: primitive::SAND_1000,
     tile_bg: primitive::SAND_941,
+    tile_border: primitive::SAND_613,
     tile_glyph: primitive::SAND_414,
+    tile_icon_bg: primitive::SAND_1000,
+    tile_prd_bg: primitive::OCHRE_949,
+    tile_prd_border: primitive::OCHRE_417,
+    tile_prd_text: primitive::OCHRE_417,
     tile_selected_bg: primitive::SAND_1000,
     tile_selected_glyph: primitive::SAND_221,
+    tile_sid_bg: primitive::SAND_1000,
+    tile_sid_text: primitive::SAND_221,
     floating: [
         Shadow {
             offset_y: 18.0,
@@ -1836,15 +1967,7 @@ pub static LIGHT_HC: ColorSet = ColorSet {
             offset_y: 0.0,
             blur: 0.0,
             spread: 1.0,
-            color: Color {
-                rgb: 0x000000,
-                hsla: Hsla {
-                    h: 0.0,
-                    s: 0.0,
-                    l: 0.0,
-                    a: 0.101960786,
-                },
-            },
+            color: primitive::SAND_613,
             inset: false,
         },
     ],
@@ -1915,6 +2038,7 @@ pub static DARK_HC: ColorSet = ColorSet {
     otp_ring_warn: primitive::OCHRE_793,
     otp_track: primitive::SAND_558,
     prd_chip_bg: primitive::OCHRE_303,
+    prd_chip_border: primitive::OCHRE_793,
     prd_chip_text: primitive::OCHRE_793,
     secret_digit: primitive::BLUE_781,
     secret_symbol: primitive::COPPER_790,
@@ -1936,6 +2060,7 @@ pub static DARK_HC: ColorSet = ColorSet {
     brand_icon_glint: primitive::SAND_1000,
     brand_icon_key: primitive::PATINA_576,
     brand_icon_shell: primitive::BRAND_653,
+    action_selected_bg: primitive::COPPER_285,
     banner_attention_bg: primitive::OCHRE_303,
     banner_attention_glyph: primitive::OCHRE_793,
     banner_attention_text: primitive::SAND_938,
@@ -1963,11 +2088,24 @@ pub static DARK_HC: ColorSet = ColorSet {
     button_secondary_bg: primitive::SAND_249,
     button_secondary_hover: primitive::SAND_290,
     button_secondary_text: primitive::SAND_938,
+    card_bg: primitive::SAND_224,
+    card_border: primitive::SAND_558,
+    card_hover_bg: primitive::SAND_249,
+    card_hover_border: primitive::SAND_558,
     chip_neutral_bg: primitive::SAND_249,
     chip_neutral_text: primitive::SAND_780,
     field_bg: primitive::SAND_224,
     field_border: primitive::SAND_660,
     field_border_error: primitive::CARMINE_795,
+    flash_copy_bg: Color {
+        rgb: 0xF67A40,
+        hsla: Hsla {
+            h: 0.053113554,
+            s: 0.91,
+            l: 0.60784316,
+            a: 0.4,
+        },
+    },
     keycap_bg: primitive::SAND_290,
     keycap_border: primitive::SAND_558,
     keycap_on_accent_border: Color {
@@ -2019,6 +2157,7 @@ pub static DARK_HC: ColorSet = ColorSet {
     },
     kit_status_on: primitive::COPPER_178,
     matrix_missing_text: primitive::SAND_780,
+    panel_footer_bg: primitive::SAND_201,
     row_selected_bg: primitive::COPPER_285,
     row_selected_border: primitive::SAND_660,
     row_selected_unfocused_bg: primitive::SAND_290,
@@ -2039,9 +2178,16 @@ pub static DARK_HC: ColorSet = ColorSet {
     switch_on_bg: primitive::SAND_938,
     switch_thumb: primitive::SAND_224,
     tile_bg: primitive::SAND_249,
+    tile_border: primitive::SAND_558,
     tile_glyph: primitive::SAND_780,
+    tile_icon_bg: primitive::SAND_224,
+    tile_prd_bg: primitive::OCHRE_303,
+    tile_prd_border: primitive::OCHRE_793,
+    tile_prd_text: primitive::OCHRE_793,
     tile_selected_bg: primitive::SAND_224,
     tile_selected_glyph: primitive::SAND_938,
+    tile_sid_bg: primitive::SAND_224,
+    tile_sid_text: primitive::SAND_938,
     floating: [
         Shadow {
             offset_y: 18.0,
@@ -2062,15 +2208,7 @@ pub static DARK_HC: ColorSet = ColorSet {
             offset_y: 0.0,
             blur: 0.0,
             spread: 1.0,
-            color: Color {
-                rgb: 0xFFFFFF,
-                hsla: Hsla {
-                    h: 0.0,
-                    s: 0.0,
-                    l: 1.0,
-                    a: 0.101960786,
-                },
-            },
+            color: primitive::SAND_558,
             inset: false,
         },
     ],
@@ -2094,15 +2232,7 @@ pub static DARK_HC: ColorSet = ColorSet {
             offset_y: 0.0,
             blur: 0.0,
             spread: 1.0,
-            color: Color {
-                rgb: 0xFFFFFF,
-                hsla: Hsla {
-                    h: 0.0,
-                    s: 0.0,
-                    l: 1.0,
-                    a: 0.078431375,
-                },
-            },
+            color: primitive::SAND_558,
             inset: true,
         },
     ],
@@ -2152,6 +2282,7 @@ impl ColorSet {
             "otp.ring.warn" => self.otp_ring_warn,
             "otp.track" => self.otp_track,
             "prd.chip.bg" => self.prd_chip_bg,
+            "prd.chip.border" => self.prd_chip_border,
             "prd.chip.text" => self.prd_chip_text,
             "secret.digit" => self.secret_digit,
             "secret.symbol" => self.secret_symbol,
@@ -2173,6 +2304,7 @@ impl ColorSet {
             "brand.icon.glint" => self.brand_icon_glint,
             "brand.icon.key" => self.brand_icon_key,
             "brand.icon.shell" => self.brand_icon_shell,
+            "action.selected.bg" => self.action_selected_bg,
             "banner.attention.bg" => self.banner_attention_bg,
             "banner.attention.glyph" => self.banner_attention_glyph,
             "banner.attention.text" => self.banner_attention_text,
@@ -2200,11 +2332,16 @@ impl ColorSet {
             "button.secondary.bg" => self.button_secondary_bg,
             "button.secondary.hover" => self.button_secondary_hover,
             "button.secondary.text" => self.button_secondary_text,
+            "card.bg" => self.card_bg,
+            "card.border" => self.card_border,
+            "card.hover.bg" => self.card_hover_bg,
+            "card.hover.border" => self.card_hover_border,
             "chip.neutral.bg" => self.chip_neutral_bg,
             "chip.neutral.text" => self.chip_neutral_text,
             "field.bg" => self.field_bg,
             "field.border" => self.field_border,
             "field.border.error" => self.field_border_error,
+            "flash.copy.bg" => self.flash_copy_bg,
             "keycap.bg" => self.keycap_bg,
             "keycap.border" => self.keycap_border,
             "keycap.on_accent.border" => self.keycap_on_accent_border,
@@ -2216,6 +2353,7 @@ impl ColorSet {
             "kit.scrollbar.track" => self.kit_scrollbar_track,
             "kit.status.on" => self.kit_status_on,
             "matrix.missing.text" => self.matrix_missing_text,
+            "panel.footer.bg" => self.panel_footer_bg,
             "row.selected.bg" => self.row_selected_bg,
             "row.selected.border" => self.row_selected_border,
             "row.selected.unfocused.bg" => self.row_selected_unfocused_bg,
@@ -2228,9 +2366,16 @@ impl ColorSet {
             "switch.on.bg" => self.switch_on_bg,
             "switch.thumb" => self.switch_thumb,
             "tile.bg" => self.tile_bg,
+            "tile.border" => self.tile_border,
             "tile.glyph" => self.tile_glyph,
+            "tile.icon.bg" => self.tile_icon_bg,
+            "tile.prd.bg" => self.tile_prd_bg,
+            "tile.prd.border" => self.tile_prd_border,
+            "tile.prd.text" => self.tile_prd_text,
             "tile.selected.bg" => self.tile_selected_bg,
             "tile.selected.glyph" => self.tile_selected_glyph,
+            "tile.sid.bg" => self.tile_sid_bg,
+            "tile.sid.text" => self.tile_sid_text,
             _ => return None,
         };
         Some(color)

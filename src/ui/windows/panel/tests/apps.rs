@@ -934,6 +934,96 @@ fn preview_copies_go_through_the_service_and_keep_the_panel_open(cx: &mut TestAp
     assert!(panel_is_open(cx));
 }
 
+/// A copy changes the color of the entry's row and of the value for 120 ms
+/// at most and nothing else, whether a key or a click made it and with
+/// Reduce Motion too: it is the one sign of the copy next to the entry.
+#[gpui::test]
+fn a_copy_flashes_after_a_key_and_with_reduce_motion_too(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales(), entry("Presales portal").user("nora")]);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    type_into(cx, panel, "sales");
+    let vm = app.vm(cx);
+    let state = |cx: &mut TestAppContext| {
+        let view = cx.update(|cx| view_for_test(cx)).expect("the view");
+        let copied = view.read_with(cx, |view, _| view.copied_for_test());
+        (copied, vm.read_with(cx, |vm, _| vm.flashing_row()))
+    };
+    for reduce_motion in [false, true] {
+        cx.update(|cx| cx.set_reduce_motion(reduce_motion));
+        for by_key in [true, false] {
+            let what = format!("reduce motion {reduce_motion}, by key {by_key}");
+            let copies = app.copied().0;
+            if by_key {
+                keys(cx, panel, "cmd-c");
+            } else {
+                click(cx, panel, "fp-secret-value");
+            }
+            assert_eq!(app.copied().0, copies + 1, "{what}");
+            assert_eq!(state(cx), (Some(CopyState::Flash), Some(0)), "{what}");
+            cx.executor().advance_clock(Duration::from_millis(120));
+            cx.run_until_parked();
+            assert_eq!(
+                state(cx),
+                (Some(CopyState::Check), None),
+                "{what}: longer than 120 ms"
+            );
+            cx.executor()
+                .advance_clock(crate::ui::ds::motion::HOLD_COPY_CHECK);
+            cx.run_until_parked();
+            assert_eq!(state(cx), (None, None), "{what}");
+        }
+    }
+}
+
+/// The copper thread stands under the search field from a copy until it is
+/// cleared, a click on it clears the copy, and it moves neither the field
+/// nor the list. A copy from before the panel opened shows too.
+#[gpui::test]
+fn the_thread_shows_the_copy_under_the_search_field(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales(), entry("Webmail").password("sp-mail")]);
+    let bounds = |cx: &mut TestAppContext, panel, selector| {
+        let mut window = VisualTestContext::from_window(panel, cx);
+        window.run_until_parked();
+        window.debug_bounds(selector)
+    };
+    let mut panel = app.open_panel(cx);
+    activate(cx, panel);
+    type_into(cx, panel, "sales");
+    assert!(!drawn(cx, panel, "fp-copy-thread-line"), "nothing copied");
+    let row = bounds(cx, panel, "fp-row").expect("the first row");
+
+    keys(cx, panel, "cmd-c");
+    let thread = bounds(cx, panel, "fp-copy-thread").expect("the thread");
+    let line = bounds(cx, panel, "fp-copy-thread-line").expect("the line");
+    assert_eq!(
+        line.size.width, thread.size.width,
+        "all of the time is left"
+    );
+    assert!(thread.bottom() < row.top(), "over the list");
+    assert_eq!(bounds(cx, panel, "fp-row"), Some(row), "the list moved");
+
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    let later = bounds(cx, panel, "fp-copy-thread-line").expect("the line");
+    assert!(later.size.width < line.size.width, "it gets shorter");
+
+    // The panel goes and comes back; the copy is still there.
+    keys(cx, panel, "escape escape");
+    assert!(!panel_is_open(cx));
+    panel = app.open_panel(cx);
+    activate(cx, panel);
+    assert!(drawn(cx, panel, "fp-copy-thread-line"), "the copy is older");
+
+    click(cx, panel, "fp-copy-thread-strip");
+    assert_eq!(app.copied().1, None, "a click clears the copy");
+    assert!(panel_is_open(cx));
+    cx.executor()
+        .advance_clock(crate::ui::ds::motion::HOLD_THREAD_END);
+    cx.run_until_parked();
+    assert!(!drawn(cx, panel, "fp-copy-thread-line"), "the copy is gone");
+}
+
 /// The ring is drawn again ten times a second while it shows, and the
 /// clock stops when the preview has no code or shows no entry.
 #[gpui::test]

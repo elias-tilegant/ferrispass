@@ -35,6 +35,7 @@ src/
 ├── cli.rs      Headless command tree, stable JSON envelope, secret-output
 │               policy and two-step sync for either provider.
 ├── cli_install.rs  macOS registration of the bundled CLI in /usr/local/bin.
+├── custom_icon.rs  The one decoder for icons stored in a vault: PNG only, with limits.
 ├── favicon.rs  DuckDuckGo favicon fetcher (per-entry icon enrichment).
 ├── lib.rs      Module root.
 └── main.rs     Entry point - calls `ferrispass::app::run()`.

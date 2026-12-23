@@ -79,7 +79,7 @@ use crate::app::unlock::locked_panel::{
     ReturnGate, exact_hit_takes_return_at_once, return_accepted, row_was_seen,
 };
 use crate::app::{AppState, VaultStatus};
-use crate::domain::VaultEntry;
+use crate::domain::{Favicon, FaviconImage, VaultEntry};
 use crate::launch::{
     self,
     sap::{KEY_CLIENT, KEY_USER, normalize_client},
@@ -109,6 +109,8 @@ pub struct Hit {
     pub user: SharedString,
     pub parts: RowParts,
     pub kind: EntryKind,
+    /// The icon a web login has in the vault, for its tile.
+    pub icon: Option<FaviconImage>,
     /// The chip after the title: the letters of an SAP system's role.
     pub chip: Option<(ChipTone, SharedString)>,
     /// The entry is a production system: the fields the row shows say so,
@@ -182,6 +184,10 @@ impl Hit {
             title: shown.title.clone().into(),
             user: shown.username.clone().into(),
             parts: row_parts(&shown, &kind, vault),
+            icon: match &kind {
+                EntryKind::Web(_) => shown.favicon.image.clone(),
+                EntryKind::Sap(_) | EntryKind::Remote(_) => None,
+            },
             production,
             chip,
             url: UrlKind::of(&shown.url),
@@ -381,7 +387,7 @@ pub fn shown_fields(entry: &VaultEntry) -> VaultEntry {
         updated,
         tags,
         starred,
-        favicon: _,
+        favicon,
         strength,
         group_path,
         in_recycle_bin,
@@ -401,7 +407,11 @@ pub fn shown_fields(entry: &VaultEntry) -> VaultEntry {
         updated: updated.clone(),
         tags: tags.clone(),
         starred: *starred,
-        favicon: Default::default(),
+        // The icon only. The letter comes from the title and is not shown.
+        favicon: Favicon {
+            image: favicon.image.clone(),
+            ..Favicon::default()
+        },
         strength: *strength,
         group_path: group_path.clone(),
         in_recycle_bin: *in_recycle_bin,
@@ -643,6 +653,8 @@ pub struct PanelVm {
     /// one only.
     parked_vaults: usize,
     footer_note: Option<FooterNote>,
+    /// The entry a value was just copied from, by id, while its row flashes.
+    flashing: Option<String>,
     /// What failed, for the line above the search.
     error: Option<PanelError>,
     /// The footer's menu is open.
@@ -687,6 +699,7 @@ impl Default for PanelVm {
             vault_name: None,
             parked_vaults: 0,
             footer_note: None,
+            flashing: None,
             error: None,
             menu_open: false,
             unlocked_for_query: false,
@@ -973,6 +986,18 @@ impl PanelVm {
         self.waiting_code = None;
     }
 
+    /// The row of the entry with this id shows the color of the copy flash,
+    /// until this is called with `None`.
+    pub fn flash(&mut self, entry_id: Option<String>) {
+        self.flashing = entry_id;
+    }
+
+    /// The row that flashes now.
+    pub fn flashing_row(&self) -> Option<usize> {
+        let id = self.flashing.as_ref()?;
+        self.results.iter().position(|hit| hit.entry_id == *id)
+    }
+
     /// Shows `error` in the line above the search until the next key. What
     /// the footer confirmed before is no longer the latest news and goes.
     pub fn fail(&mut self, error: PanelError) {
@@ -1099,6 +1124,8 @@ impl PanelVm {
         self.in_view.clear();
         self.explicit = false;
         self.waiting_code = None;
+        // The timer that ends the flash went with the panel's view.
+        self.flashing = None;
         self.hint = None;
         self.remembered_at = Some(now);
         self.footer_note = None;
@@ -1439,10 +1466,12 @@ mod tests {
         let mut vm = PanelVm {
             query: "nh".to_string(),
             explicit: true,
+            flashing: Some("1".to_string()),
             ..PanelVm::default()
         };
         vm.remember(start);
         assert!(!vm.is_explicit(), "a pick ends with the panel");
+        assert_eq!(vm.flashing, None, "and so does the flash of a copy");
         // Two minutes, written out: the rule, not whatever the constant says.
         vm.forget_if_stale(start + Duration::from_secs(119));
         assert_eq!(vm.query(), "nh");

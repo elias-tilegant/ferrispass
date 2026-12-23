@@ -17,6 +17,15 @@ a11y:
   one_time_code_expires:
     en: One-time code, expires in %{seconds} seconds
     de: Einmalcode, läuft in %{seconds} Sekunden ab
+  # The thread that shows how long a copy has left. Pressing it clears the
+  # copy.
+  copy_thread:
+    one:
+      en: The clipboard is cleared in %{count} second. Press to clear it now.
+      de: Zwischenablage wird in %{count} Sekunde geleert. Drücken leert sofort.
+    other:
+      en: The clipboard is cleared in %{count} seconds. Press to clear it now.
+      de: Zwischenablage wird in %{count} Sekunden geleert. Drücken leert sofort.
   # The button at the end of the panel footer that opens its menu.
   more_actions:
     en: More actions

@@ -21,7 +21,7 @@ Started from `rebuild` at `8980fe9` on 2026-11-01.
 
 ## The one path
 
-`ClipboardService::write_secret` is the only way FerrisPass's own copy actions put a secret on the clipboard. The main window's `copy_with_auto_clear` is now a wrapper: it calls the service and shows the toast. It no longer has a timer, a countdown task or a write token of its own; the countdown pill reads the service's deadline and re-renders when the service notifies.
+`ClipboardService::write_secret` is the only way FerrisPass's own copy actions put a secret on the clipboard. The main window's `copy_with_auto_clear` is now a wrapper: it calls the service and shows the toast. It no longer has a timer, a countdown task or a write token of its own; the countdown pill reads the service's deadline and re-renders when the service notifies. `CopyClock` (`src/app/services/copy_clock.rs`) follows the service for the thread in the quick access panel.
 
 If the secret-aware write fails, nothing is written, an earlier copy of ours is cleared, and the caller gets the error. There is no fallback to a plain clipboard item that a history tool or Universal Clipboard would keep. That was already true in the main window and is now a rule of the service.
 
