@@ -4,7 +4,10 @@ use crate::keepass::merge::GENERATED_CUSTOM_DATA;
 use crate::keepass::repository::{
     STANDARD_FIELDS, find_entry_id, find_group_id, snapshot_from_database,
 };
-use keepass::{Database, DatabaseKey, db::fields};
+use keepass::{
+    Database, DatabaseKey,
+    db::{EntryMut, GroupId, fields},
+};
 use sha2::{Digest as _, Sha256};
 use std::{
     fmt, fs,
@@ -630,10 +633,7 @@ impl VaultDocument {
                 .last_modification
                 .max(entry.times.location_changed),
         );
-        archive(&mut entry);
-        entry
-            .move_to(target_id)
-            .map_err(|_| MutationError::GroupNotFound)?;
+        archive_and_move(&mut entry, target_id)?;
         entry.times.last_modification = Some(changed_at);
         entry.times.location_changed = Some(changed_at);
         self.refresh_snapshot();
@@ -693,10 +693,7 @@ impl VaultDocument {
                 .last_modification
                 .max(entry.times.location_changed),
         );
-        archive(&mut entry);
-        entry
-            .move_to(target_id)
-            .map_err(|_| MutationError::GroupNotFound)?;
+        archive_and_move(&mut entry, target_id)?;
         if let Some(draft) = draft {
             entry.edit(|entry| apply_draft_to_entry(entry, draft));
         }
@@ -731,11 +728,9 @@ impl VaultDocument {
             .database
             .entry_mut(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
-        archive(&mut entry);
-        entry.previous_parent_group = Some(previous_parent);
-        entry
-            .move_to(recycle_bin_id)
+        archive_and_move(&mut entry, recycle_bin_id)
             .map_err(|_| MutationError::RecycleBinUnavailable)?;
+        entry.previous_parent_group = Some(previous_parent);
         entry.times.last_modification = Some(changed_at);
         entry.times.location_changed = Some(changed_at);
         self.refresh_snapshot();
@@ -810,11 +805,9 @@ impl VaultDocument {
             .database
             .entry_mut(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
-        archive(&mut entry);
-        entry.previous_parent_group = None;
-        entry
-            .move_to(target_id)
+        archive_and_move(&mut entry, target_id)
             .map_err(|_| MutationError::RecycleBinUnavailable)?;
+        entry.previous_parent_group = None;
         entry.times.last_modification = Some(changed_at);
         entry.times.location_changed = Some(changed_at);
         self.refresh_snapshot();
@@ -1074,6 +1067,18 @@ pub(crate) fn history_size_cap(db: &Database) -> Option<usize> {
         Some(n) if n < 0 => None,
         Some(n) => Some(n as usize),
     }
+}
+
+/// Archive what an entry holds and move it. A move that fails has archived
+/// nothing: with a full history that would cost the oldest version.
+fn archive_and_move(entry: &mut EntryMut<'_>, target: GroupId) -> Result<(), MutationError> {
+    if entry.as_ref().database().group(target).is_none() {
+        return Err(MutationError::GroupNotFound);
+    }
+    archive(entry);
+    entry
+        .move_to(target)
+        .map_err(|_| MutationError::GroupNotFound)
 }
 
 /// The per-entry history cap the vault asks for: absent → KeePass default,
@@ -4669,6 +4674,20 @@ mod tests {
             doc.toggle_starred(&id).expect("star");
             assert_eq!(earlier_passwords(&doc.database, &id), left, "{earlier:?}");
         }
+    }
+
+    /// The group can be gone, and nothing may have happened to the entry then.
+    #[test]
+    fn a_move_that_fails_archives_nothing() {
+        let (mut db, id) = db_with_history(&FILE_ORDERS[0], DAY_4);
+        db.meta.history_max_items = Some(3);
+        let before = db.clone();
+        let gone = Database::new().root().id();
+        let entry_id = find_entry_id(&db, &id).expect("entry");
+        let mut entry = db.entry_mut(entry_id).expect("entry");
+        let moved = archive_and_move(&mut entry, gone);
+        assert!(matches!(moved, Err(MutationError::GroupNotFound)));
+        assert!(db == before);
     }
 
     /// Reading a vault puts its versions in order, and that is no change: the
