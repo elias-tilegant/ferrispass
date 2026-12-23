@@ -74,6 +74,7 @@ use crate::app::services::clipboard::ClipboardService;
 use crate::app::services::copy_clock::CopyClock;
 use crate::app::services::menubar;
 use crate::app::services::one_time_code::{self, Copying, Waiting};
+use crate::app::services::settings::SettingsStore;
 use crate::app::unlock::touch_id;
 use crate::app::{AppState, LibrarySelection};
 use crate::keepass::OtpDisplay;
@@ -448,9 +449,10 @@ impl PanelView {
         self.open_address(window, cx);
     }
 
-    /// Cmd+L while a vault is open. The locked panel has nothing to lock.
+    /// Cmd+L while any vault is unlocked. That can be one behind the unlock
+    /// screen of another, over which the panel is locked.
     fn on_lock_all(&mut self, _: &PanelLockAll, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.is_locked(cx) {
+        if self.state.read(cx).has_any_unlocked() {
             Self::lock_all(cx);
         }
     }
@@ -665,8 +667,10 @@ impl PanelView {
 
     /// After how long the settings clear a copy; `None` is never.
     fn clear_after(cx: &mut Context<Self>) -> Option<Duration> {
-        crate::app::with_shared_shell(cx, |shell, _| shell.settings().clipboard_clear_secs)
-            .unwrap_or_else(|| crate::app::AppSettings::default().clipboard_clear_secs)
+        SettingsStore::handle(cx)
+            .read(cx)
+            .get()
+            .clipboard_clear_secs
             .map(Duration::from_secs)
     }
 
@@ -805,7 +809,9 @@ impl PanelView {
     /// over: the panel closes, and a lock that has to wait shows why in the
     /// main window.
     fn lock_all(cx: &mut Context<Self>) {
-        cx.defer(menubar::lock_all);
+        cx.defer(|cx| {
+            menubar::lock_all(cx);
+        });
     }
 
     /// Opens the selected web login's website, if its address is http or

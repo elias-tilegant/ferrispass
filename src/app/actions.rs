@@ -2,6 +2,9 @@ use gpui::{AnyWindowHandle, App, KeyBinding, Menu, MenuItem, SharedString, Windo
 use gpui_component::WindowExt as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::services::lock::{self, LockReason};
+use super::services::settings::SettingsStore;
+
 pub const APP_CONTEXT: &str = "FerrisPass";
 
 /// The key context of the quick access panel's root.
@@ -249,7 +252,10 @@ fn block_lifecycle_action_while_saving(window: Option<&mut Window>, cx: &mut App
 
 /// The save veto only covers changes that already reached the vault. A
 /// half-written entry lives in the editor's inputs, and locking or hiding the
-/// window clears it, so quitting and closing have to ask the editor too.
+/// window clears it, so the Quit command and closing the window ask the editor
+/// too. Quit in the Dock, logging out and shutting down ask neither: GPUI only
+/// tells the app once it ends. The entry is lost then, and so are changes
+/// whose save had not replaced the vault's file yet.
 ///
 /// Returns `true` when the caller must stand down. The first attempt arms the
 /// discard banner in the editor and refuses; repeating the gesture goes
@@ -280,35 +286,35 @@ fn request_quit(cx: &mut App) -> bool {
 /// call asynchronously; the clipboard's quit hook runs at its end and is the
 /// second chance, not the only one.
 pub(super) fn quit(cx: &mut App) {
-    crate::launch::sweeper::purge_all();
-    super::services::clipboard::clear_owned(cx);
     // Secure event input as well; its quit hook is the second chance too.
     crate::platform::secure_input::release_all(cx);
+    lock::wipe(cx);
     cx.quit();
 }
 
 /// Restart into an installed update once nothing holds it back. GPUI quits
 /// this process before the new one starts, so the cleanup is the same as
-/// [`quit`]'s.
+/// [`quit`]'s. The new one reads the settings, so they are on disk first.
 pub(super) fn restart(cx: &mut App) {
-    crate::launch::sweeper::purge_all();
-    super::services::clipboard::clear_owned(cx);
     crate::platform::secure_input::release_all(cx);
+    lock::wipe(cx);
+    SettingsStore::flush(cx);
     cx.restart();
 }
 
 /// Store where the user left the window, so the next launch opens there
 /// instead of centring a fixed default on whatever display is primary.
-fn remember_window_geometry(window: &Window) {
+fn remember_window_geometry(window: &Window, cx: &mut App) {
     #[cfg(test)]
     stored_geometry::note(window.window_handle());
     let bounds = window.bounds();
-    super::settings::persist_window_bounds(super::settings::WindowBoundsSetting {
+    let bounds = super::settings::WindowBoundsSetting {
         x: f32::from(bounds.origin.x),
         y: f32::from(bounds.origin.y),
         width: f32::from(bounds.size.width),
         height: f32::from(bounds.size.height),
-    });
+    };
+    SettingsStore::handle(cx).update(cx, |store, cx| store.remember_window(bounds, cx));
 }
 
 /// Closing the window locks the vault and leaves the app running, the way
@@ -329,21 +335,13 @@ pub(crate) fn request_window_close(window: &mut Window, cx: &mut App) -> bool {
     if block_lifecycle_action_over_dirty_editor(Some(window), cx) {
         return false;
     }
-    remember_window_geometry(window);
+    remember_window_geometry(window, cx);
     // Locking is the point: a window that is not on screen must not leave a
     // decrypted vault and a live clipboard behind it.
-    lock_all_vaults(cx);
-    crate::launch::sweeper::purge_all();
+    lock::lock_all(LockReason::WindowClosed, cx);
     cx.hide();
     // Always veto the platform close. The window stays alive behind the hide.
     false
-}
-
-/// Lock every unlocked vault before the window goes away.
-fn lock_all_vaults(cx: &mut App) {
-    super::with_shared_state(cx, |state, cx| {
-        let _ = state.lock_vault(cx);
-    });
 }
 
 /// The windows whose geometry was stored, on this thread, for the tests:
@@ -375,7 +373,9 @@ pub(crate) mod stored_geometry {
 /// Returns false when the main window has a reason to stay open.
 pub(crate) fn quit_from_anywhere(cx: &mut App) -> bool {
     if let Some(main) = main_window(cx) {
-        let _ = main.update(cx, |_root, window, _cx| remember_window_geometry(window));
+        let _ = main.update(cx, |_root, window, cx| {
+            remember_window_geometry(window, cx);
+        });
     }
     request_quit(cx)
 }

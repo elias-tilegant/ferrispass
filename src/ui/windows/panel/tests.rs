@@ -20,6 +20,7 @@ use crate::app::actions::{
 use crate::app::registry::CommandId;
 use crate::app::services::activity;
 use crate::app::services::clipboard::ClipboardService;
+use crate::app::services::settings::{SettingsStore, change_in_memory};
 use crate::app::{LibrarySelection, VaultStatus};
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::keepass::repository::snapshot_from_database;
@@ -148,6 +149,34 @@ pub(crate) fn open_app(cx: &mut TestAppContext, entries: &[Fixture]) -> Harness 
 
 /// The same, with the vault at `path`, whose folder must not exist.
 fn open_app_at(cx: &mut TestAppContext, path: &str, entries: &[Fixture]) -> Harness {
+    let (state, pasteboard) = start_app(cx, path, entries);
+    cx.update(|cx| crate::app::open_main_window_for_test(cx, state.clone()));
+    cx.run_until_parked();
+    let main = cx
+        .update(|cx| actions::main_window(cx))
+        .expect("the main window");
+    Harness {
+        state,
+        main,
+        pasteboard,
+    }
+}
+
+/// The app with an open vault and without a main window: none was opened.
+pub(crate) fn open_app_without_a_window(
+    cx: &mut TestAppContext,
+    entries: &[Fixture],
+) -> (Entity<AppState>, FakePasteboard) {
+    let (state, pasteboard) = start_app(cx, VAULT, entries);
+    cx.update(|cx| crate::app::share_state_for_test(cx, state.clone()));
+    (state, pasteboard)
+}
+
+fn start_app(
+    cx: &mut TestAppContext,
+    path: &str,
+    entries: &[Fixture],
+) -> (Entity<AppState>, FakePasteboard) {
     crate::autotype::hotkey::fake::reset();
     crate::platform::activation::fake::reset();
     crate::platform::status_item::fake::reset();
@@ -164,16 +193,7 @@ fn open_app_at(cx: &mut TestAppContext, path: &str, entries: &[Fixture]) -> Harn
         state.open_for_test(PathBuf::from(path), document(entries));
         state
     });
-    cx.update(|cx| crate::app::open_main_window_for_test(cx, state.clone()));
-    cx.run_until_parked();
-    let main = cx
-        .update(|cx| actions::main_window(cx))
-        .expect("the main window");
-    Harness {
-        state,
-        main,
-        pasteboard,
-    }
+    (state, pasteboard)
 }
 
 impl Harness {
@@ -2121,12 +2141,17 @@ fn copies_go_through_the_clipboard_service_and_keep_the_panel_open(cx: &mut Test
     assert_eq!(note(cx), None);
 }
 
-/// Runs the test called `test` again in a child process whose home and
-/// temporary folder are a new, empty directory, and returns `false` once
-/// that run has passed. In the child it returns `true`, and the test goes
-/// on there. A test that saves the settings runs in a child, so no other
-/// test reads the file it writes.
+/// See [`run_in_own_home`]. A test that saves the settings runs in a child,
+/// so no other test reads the file it writes.
 fn in_a_home_of_its_own(test: &str) -> bool {
+    run_in_own_home(module_path!(), test)
+}
+
+/// Runs the test called `test` in `module` again in a child process whose
+/// home and temporary folder are a new, empty directory, and returns `false`
+/// once that run has passed. In the child it returns `true`, and the test
+/// goes on there.
+pub(crate) fn run_in_own_home(module: &str, test: &str) -> bool {
     const OWN_HOME: &str = "FERRISPASS_TEST_OWN_HOME";
     if let Some(home) = std::env::var_os(OWN_HOME) {
         assert_eq!(
@@ -2137,9 +2162,7 @@ fn in_a_home_of_its_own(test: &str) -> bool {
         return true;
     }
     let home = tempfile::tempdir().expect("a temporary home");
-    let module = module_path!()
-        .split_once("::")
-        .map_or(module_path!(), |(_, rest)| rest);
+    let module = module.split_once("::").map_or(module, |(_, rest)| rest);
     let name = format!("{module}::{test}");
     let output = std::process::Command::new(std::env::current_exe().expect("the test binary"))
         .args([name.as_str(), "--exact", "--test-threads=1"])
@@ -2169,11 +2192,7 @@ fn a_copy_is_cleared_after_the_time_the_settings_give(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
     cx.update(|cx| {
         crate::app::with_shared_shell(cx, |shell, cx| {
-            let settings = crate::app::AppSettings {
-                clipboard_clear_secs: Some(17),
-                ..shell.settings().clone()
-            };
-            shell.update_settings(settings, cx);
+            shell.update_settings(|settings| settings.clipboard_clear_secs = Some(17), cx);
         })
     })
     .expect("the main window's shell");
@@ -2202,6 +2221,42 @@ fn a_copy_is_cleared_after_the_time_the_settings_give(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(app.copied().1, None, "still on the pasteboard after 17 s");
     assert!(!cx.update(|cx| ClipboardService::handle(cx).read(cx).has_pending()));
+}
+
+/// The time a copy stays and whether the Mac password may unlock are the
+/// user's own also when there is no main window. Both used to come from the
+/// main window's shell, and without one the panel went by the defaults.
+#[gpui::test]
+fn the_panel_goes_by_the_settings_without_a_main_window(cx: &mut TestAppContext) {
+    let (_state, pasteboard) = open_app_without_a_window(cx, &sample());
+    assert!(
+        cx.update(|cx| crate::app::with_shared_shell(cx, |_, _| ()))
+            .is_none()
+    );
+    cx.update(|cx| {
+        change_in_memory(cx, |settings| {
+            settings.clipboard_clear_secs = Some(17);
+            settings.biometric_allow_passcode_fallback = false;
+        })
+    });
+    assert!(!cx.update(super::locked::allow_device_passcode));
+
+    cx.update(open);
+    cx.run_until_parked();
+    let panel = panel_window(cx).expect("the panel opens without a main window");
+    type_into(cx, panel, "salesforce");
+    keys(cx, panel, "cmd-shift-c");
+    assert_eq!(pasteboard.ledger().text.as_deref(), Some("sp-sales"));
+    cx.executor().advance_clock(Duration::from_secs(16));
+    cx.run_until_parked();
+    assert_eq!(
+        pasteboard.ledger().text.as_deref(),
+        Some("sp-sales"),
+        "cleared before the 17 s were up"
+    );
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(pasteboard.ledger().text, None, "still there after 17 s");
 }
 
 /// The roles that make VoiceOver read a node out as soon as it changes.
@@ -2733,8 +2788,8 @@ thread_local! {
 // Observe the flag in the paint callback itself. By the time the test
 // executor parks, opening, painting and the deferred write have all run.
 pub(super) fn check_before_first_paint(cx: &mut gpui::App) {
-    let shown = crate::app::with_shared_shell(cx, |shell, _| shell.settings().notch_hint_shown);
-    assert_eq!(shown, Some(false), "marked before the first paint");
+    let settings = SettingsStore::handle(cx).read(cx).get();
+    assert!(!settings.notch_hint_shown, "marked before the first paint");
 }
 
 pub(super) fn record_hint(text: gpui::SharedString, role: Option<Role>, live: bool) {
@@ -2783,9 +2838,7 @@ pub(super) fn open_with_overflow_hint(
 }
 
 fn shown(cx: &mut TestAppContext) -> bool {
-    cx.update(|cx| {
-        crate::app::with_shared_shell(cx, |shell, _| shell.settings().notch_hint_shown).unwrap()
-    })
+    cx.update(|cx| SettingsStore::handle(cx).read(cx).get().notch_hint_shown)
 }
 
 #[gpui::test]
@@ -2813,7 +2866,7 @@ fn the_hint_is_marked_shown_only_after_it_was_drawn(cx: &mut TestAppContext) {
     }
     let app = open_app(cx, &sample());
     install_item(cx, app.state);
-    assert!(cx.update(|cx| menubar::notch_hint_due(cx)));
+    assert!(cx.update(menubar::notch_hint_due));
     cx.run_until_parked();
     assert!(!panel_is_open(cx));
     assert!(!shown(cx));
@@ -2852,25 +2905,21 @@ fn the_hint_waits_while_the_shortcut_is_off(cx: &mut TestAppContext) {
     install_item(cx, app.state);
     cx.update(|cx| {
         crate::app::with_shared_shell(cx, |shell, cx| {
-            let mut s = shell.settings().clone();
-            s.quick_access_hotkey_enabled = false;
-            shell.update_settings(s, cx);
+            shell.update_settings(|s| s.quick_access_hotkey_enabled = false, cx);
         });
     });
     cx.run_until_parked();
-    assert!(!cx.update(|cx| menubar::notch_hint_due(cx)));
+    assert!(!cx.update(menubar::notch_hint_due));
     assert!(!shown(cx));
     assert_eq!(item::visibility_reads(), 0);
     crate::autotype::hotkey::fake::refuse(hotkeys::QUICK_ACCESS_HOTKEY);
     cx.update(|cx| {
         crate::app::with_shared_shell(cx, |shell, cx| {
-            let mut s = shell.settings().clone();
-            s.quick_access_hotkey_enabled = true;
-            shell.update_settings(s, cx);
+            shell.update_settings(|s| s.quick_access_hotkey_enabled = true, cx);
         });
     });
     cx.run_until_parked();
-    assert!(!cx.update(|cx| menubar::notch_hint_due(cx)));
+    assert!(!cx.update(menubar::notch_hint_due));
     assert!(!shown(cx));
     assert_eq!(item::visibility_reads(), 0);
 }
@@ -2941,9 +2990,7 @@ fn the_hint_carries_the_shortcut_and_nothing_from_the_vault(cx: &mut TestAppCont
     // Simulate a first opening with the same vault locked.
     cx.update(|cx| {
         crate::app::with_shared_shell(cx, |shell, cx| {
-            let mut s = shell.settings().clone();
-            s.notch_hint_shown = false;
-            shell.update_settings(s, cx);
+            shell.update_settings(|s| s.notch_hint_shown = false, cx);
         });
     });
     cx.run_until_parked();
@@ -2987,9 +3034,7 @@ fn the_hint_stays_dismissed_when_the_settings_write_fails(cx: &mut TestAppContex
     quick_key(cx);
     cx.update(|cx| {
         crate::app::with_shared_shell(cx, |shell, cx| {
-            let mut settings = shell.settings().clone();
-            settings.quick_access_hotkey_enabled = false;
-            shell.update_settings(settings, cx);
+            shell.update_settings(|settings| settings.quick_access_hotkey_enabled = false, cx);
         });
     });
     cx.run_until_parked();

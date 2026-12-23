@@ -108,18 +108,11 @@ impl AppShell {
             return;
         }
         // Mirror the typed value back into the persisted settings. The
-        // sync_auto_type_listener call inside `update_settings`
-        // re-parses + re-registers the hotkey, which also refreshes the
+        // sync_auto_type_listener call in `on_settings_event` re-parses and
+        // re-registers the hotkey, which also refreshes the
         // `auto_type_sequence_error` cache for the inline error label.
         let new_value = self.auto_type_sequence_input.read(cx).value().to_string();
-        if new_value == self.settings.auto_type_sequence {
-            return;
-        }
-        let new_settings = AppSettings {
-            auto_type_sequence: new_value,
-            ..self.settings.clone()
-        };
-        self.update_settings(new_settings, cx);
+        self.update_settings(|settings| settings.auto_type_sequence = new_value, cx);
     }
 
     /// Programmatic setter for the Auto-Type sequence - used by the
@@ -137,11 +130,8 @@ impl AppShell {
         self.auto_type_sequence_input.update(cx, |state, cx| {
             state.set_value(template, window, cx);
         });
-        let new_settings = AppSettings {
-            auto_type_sequence: template.to_string(),
-            ..self.settings.clone()
-        };
-        self.update_settings(new_settings, cx);
+        let template = template.to_string();
+        self.update_settings(|settings| settings.auto_type_sequence = template, cx);
     }
 
     /// Snapshot the current filter, intersect it with the recents list, and

@@ -148,7 +148,7 @@ impl AppState {
 
     /// Leave a message for the shell to show. Overwrites any earlier one:
     /// the newest failure is the one the user is looking at the result of.
-    pub(super) fn leave_pending_notice(&mut self, message: impl Into<String>) {
+    pub(crate) fn leave_pending_notice(&mut self, message: impl Into<String>) {
         self.vault_selection_error = Some(message.into());
     }
 
@@ -325,6 +325,16 @@ impl AppState {
             out.push(path.clone());
         }
         out
+    }
+
+    /// Whether a lock would take anything away: a vault that is open, parked,
+    /// being opened or waiting for its password or its save, or a sign-in to
+    /// SharePoint under way.
+    pub(crate) fn has_anything_to_lock(&self) -> bool {
+        !matches!(self.vault, VaultStatus::Empty)
+            || !self.parked.is_empty()
+            || self.connect_flow.is_some()
+            || self.pending_sync.is_some()
     }
 
     /// `true` whenever any vault is unlocked in memory (active or parked).

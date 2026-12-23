@@ -17,12 +17,15 @@ use crate::{
         match_groups,
         services::{
             clipboard::ClipboardService,
+            launches,
+            lock::{self as lock_service, LockReason, LockService, Locked},
             one_time_code::{self, Copying, Waiting},
+            settings::{SettingsEvent, SettingsStore},
         },
     },
     autotype,
     keepass::{KeePassRepository, MutationError, limits::KdfCost},
-    launch::{self, LaunchContext, LaunchError, LaunchHandle},
+    launch::{self, LaunchContext, LaunchError},
     platform::secure_input::{self, HoldError, SecureInputGuard},
     ui::{ds::motion::Moment, errors, widgets::secret_input::SecretInput},
 };
@@ -39,7 +42,7 @@ pub enum SettingsTab {
     AutoType,
 }
 use gpui::{
-    AnyWindowHandle, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable,
+    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement as _, ParentElement as _, PathPromptOptions, Render,
     ScrollStrategy, SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
@@ -48,9 +51,8 @@ use gpui_component::{
     input::{InputEvent, InputState},
     slider::{SliderState, SliderValue},
 };
-use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 mod auto_type;
@@ -98,6 +100,9 @@ pub struct CustomFieldDraftInputs {
 pub struct AppShell {
     state: Entity<AppState>,
     password_input: Entity<InputState>,
+    /// The password that was sent, while its vault opens and "Enable Touch ID"
+    /// was ticked, with the number of the attempt. A lock drops it.
+    password_to_enroll: Option<(u64, Zeroizing<String>)>,
     /// Keeps secure event input on while the master password field has
     /// focus, so other programs on this Mac don't see what is typed there.
     /// Dropped when the field loses focus, when the window stops being the
@@ -189,11 +194,10 @@ pub struct AppShell {
     /// detail panel. `None` = masked. Compared against the live selection
     /// in the state observer so switching entries (or locking) auto-masks.
     revealed_entry_id: Option<String>,
-    /// Last vault context observed by the window-bound state observer. A
-    /// path/status transition wipes editor and clipboard secrets before the
-    /// newly-selected vault is rendered.
-    secret_context_path: Option<PathBuf>,
-    secret_context_was_open: bool,
+    /// The vault on screen and whether it was open, as last seen by the
+    /// state observer. A change empties the editor and the unlock form before
+    /// the other vault is rendered.
+    vault_seen: (Option<PathBuf>, bool),
     /// Tracks leaving Add/Edit through any route, including global Escape or
     /// another overlay replacing the editor without calling its Cancel button.
     entry_editor_was_open: bool,
@@ -210,30 +214,16 @@ pub struct AppShell {
     /// Validation or save failure for the entry editor, shown next to the
     /// form rather than as a toast that floats away from the field it means.
     entry_form_error: Option<String>,
-    /// Periodic checker that locks the vault once the app-wide idle clock
-    /// (`services::activity`) has passed the configured auto-lock timeout.
-    /// Only running while a vault is open AND a non-`None` timeout is
-    /// configured (managed alongside `totp_tick` via the state observer).
-    /// Drop = cancel.
-    auto_lock_task: Option<Task<()>>,
-    /// Retains the native macOS notification registrations for the lifetime
-    /// of this window and the GPUI task that consumes their coalesced events.
-    #[cfg(target_os = "macos")]
-    _session_lock_monitor: crate::session_lock::SessionLockMonitor,
-    #[cfg(target_os = "macos")]
-    _session_lock_task: Option<Task<()>>,
     /// Periodic background auto-sync + token keep-alive. Runs only while a
     /// synced vault is in memory AND `settings.auto_sync_secs` is set
-    /// (managed alongside `auto_lock_task` via the state observer +
-    /// `update_settings`). Each tick pulls remote changes and refreshes
+    /// (managed alongside `totp_tick` via the state observer and
+    /// `on_settings_event`). Each tick pulls remote changes and refreshes
     /// the OAuth token, keeping the refresh token's inactivity window
     /// alive. Drop = cancel.
     auto_sync_task: Option<Task<()>>,
-    /// User-tunable timeouts (auto-lock, clipboard-clear). Loaded from
-    /// `~/Library/Application Support/ferrispass/settings.json` at
-    /// construction; mutated by the Settings overlay; persisted async
-    /// on every change.
-    settings: AppSettings,
+    /// The app's settings, changed by the Settings overlay through
+    /// `update_settings`.
+    settings: Entity<SettingsStore>,
     /// Selected tab inside the unified Settings overlay. Reset to
     /// General when the overlay opens via ⌘,, jumped to Sync when
     /// opened via ⌘⇧, or any "Sync settings"-style button.
@@ -255,22 +245,10 @@ pub struct AppShell {
     /// on overflow, but at one increment per editor row that's never
     /// going to happen in practice.
     next_custom_field_id: usize,
-    /// Live launches whose temp file is still on disk. Each handle owns
-    /// its file (drop = unlink). Capped by paired entries in
-    /// `launch_cleanup_tasks`, which drop the head of this Vec after
-    /// the user-configured TTL fires.
-    pending_launches: HashMap<u64, LaunchHandle>,
-    /// Ids handed out to `pending_launches`, so a timer collects the payload
-    /// it was scheduled for.
-    next_launch_id: u64,
-    /// One-shot timers, one per pending launch. Holding the `Task`
-    /// keeps the timer alive; dropping it cancels (used when lock/quit
-    /// purges everything early).
-    launch_cleanup_tasks: HashMap<u64, Task<()>>,
     /// Most recent parse-error from the user's auto-type sequence, or
     /// `None` when the template is valid. Cached so the Settings UI
     /// can surface it without re-parsing on every render. Cleared
-    /// when `update_settings` accepts a new template.
+    /// when the settings take a new template.
     auto_type_sequence_error: Option<autotype::ParseError>,
     /// Vault for which this visit to the unlock screen already launched an
     /// automatic Touch ID prompt. Cleared after leaving AwaitingPassword so
@@ -306,12 +284,6 @@ pub struct AppShell {
     window_handle: AnyWindowHandle,
     _subscriptions: Vec<Subscription>,
 }
-
-/// How often the auto-lock checker wakes to compare the idle clock
-/// against the configured timeout. Coarser than the typical timeout
-/// so the lock always fires within this window of crossing the
-/// threshold.
-const AUTO_LOCK_TICK_SECS: u64 = 5;
 
 /// Countdown for the in-app ⌘⇧T (PerformAutoTypeForSelected) route.
 /// Mirrors KeePass's classic "type-in-3-seconds" pattern: the user
@@ -358,11 +330,8 @@ impl AppShell {
             cx.new(|cx| InputState::new(window, cx).placeholder("Search groups…"));
         let vault_switcher_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Switch vault - type to filter…"));
-        // Seed the sequence input with whatever's currently persisted -
-        // settings::load runs above in the field initializer below.
-        // We re-read here so the input's display value matches the
-        // canonical settings value from disk.
-        let seq_seed = crate::app::settings::load().auto_type_sequence;
+        let settings = SettingsStore::handle(cx);
+        let seq_seed = settings.read(cx).get().auto_type_sequence.clone();
         let auto_type_sequence_input = cx.new(|cx| {
             let mut state =
                 InputState::new(window, cx).placeholder("{USERNAME}{TAB}{PASSWORD}{ENTER}");
@@ -397,11 +366,10 @@ impl AppShell {
             },
         );
 
-        let (secret_context_path, secret_context_was_open, entry_editor_was_open) = {
+        let (vault_seen, entry_editor_was_open) = {
             let state = state.read(cx);
             (
-                state.current_vault_path(),
-                matches!(state.vault_status(), crate::app::VaultStatus::Open { .. }),
+                state.vault_on_screen(),
                 matches!(
                     state.overlay(),
                     Overlay::AddEntry | Overlay::EditEntry { .. }
@@ -412,31 +380,29 @@ impl AppShell {
         // The clipboard countdown lives in the app-wide clipboard service,
         // which notifies once a second while a clear is pending.
         let clipboard = ClipboardService::handle(cx);
+        let lock_service = crate::app::services::lock::install(&state, cx);
         let password_focus = password_input.read(cx).focus_handle(cx);
         let keyfile_focus = keyfile_input.read(cx).focus_handle(cx);
 
         let _subscriptions = vec![
             cx.observe_in(&state, window, |shell: &mut AppShell, state, window, cx| {
                 // Re-render whenever AppState notifies AND keep the
-                // background tasks (TOTP tick + auto-lock checker) in
-                // sync with whether a vault is currently open.
+                // TOTP tick in sync with whether a vault is currently open.
                 shell.sync_totp_tick(cx);
-                shell.sync_auto_lock_task(cx);
                 // Start/stop the background auto-sync + keep-alive timer in
                 // step with whether a synced vault is currently in memory.
                 shell.sync_auto_sync_task(cx);
                 // Auto-mask: if the user moves to a different entry (or
                 // locks the vault), drop any reveal we held. Compared by
                 // id so re-renders against the same entry don't trigger.
-                let (current_id, current_path, current_is_open, editor_is_open, covered) = {
+                let (current_id, vault, editor_is_open, covered) = {
                     let state = state.read(cx);
                     (
                         state
                             .vault_browser()
                             .and_then(|b| b.selected_entry)
                             .map(|e| e.id),
-                        state.current_vault_path(),
-                        matches!(state.vault_status(), crate::app::VaultStatus::Open { .. }),
+                        state.vault_on_screen(),
                         matches!(
                             state.overlay(),
                             Overlay::AddEntry | Overlay::EditEntry { .. }
@@ -451,20 +417,14 @@ impl AppShell {
                 shell.sync_kdf_check(cx);
                 shell.sync_lock_visit(window, cx);
                 shell.schedule_automatic_biometric_unlock(window, cx);
-                // Failures raised where no window was in hand park a message
-                // on the state; show it once, here.
-                if let Some(message) = state.update(cx, |state, _| state.take_pending_notice()) {
-                    Self::notify_error(window, message, cx);
-                }
-                let secret_context_changed = shell.secret_context_path != current_path
-                    || shell.secret_context_was_open != current_is_open;
+                shell.show_pending_notice(window, cx);
+                let other_vault = shell.vault_seen != vault;
                 let editor_closed = shell.entry_editor_was_open && !editor_is_open;
-                shell.secret_context_path = current_path;
-                shell.secret_context_was_open = current_is_open;
+                shell.vault_seen = vault;
                 shell.entry_editor_was_open = editor_is_open;
 
-                if secret_context_changed {
-                    shell.wipe_session_secrets(cx);
+                if other_vault {
+                    shell.hide_secrets(cx);
                     shell.clear_unlock_form(window, cx);
                     shell.clear_entry_form(window, cx);
                 } else if editor_closed {
@@ -576,16 +536,17 @@ impl AppShell {
             }),
             // "System" has to mean "follow the system", not "read it once at
             // startup": macOS switches appearance at sunset for a lot of
-            // people. The choice comes from memory, not from the settings
-            // file, which is written in the background and may still hold
-            // the previous one.
+            // people.
             cx.observe_window_appearance(window, |shell: &mut AppShell, window, cx| {
-                let choice = shell.settings.theme;
+                let settings = shell.settings(cx);
+                let (choice, text_size) = (settings.theme, settings.text_size);
                 if choice == crate::app::settings::ThemeChoice::System {
-                    crate::ui::ds::apply_choice(choice, shell.settings.text_size, Some(window), cx);
+                    crate::ui::ds::apply_choice(choice, text_size, Some(window), cx);
                 }
             }),
             cx.observe(&clipboard, |_shell: &mut AppShell, _, cx| cx.notify()),
+            cx.subscribe(&settings, Self::on_settings_event),
+            cx.subscribe_in(&lock_service, window, Self::on_locked),
             Self::count_key_presses(window, cx),
         ];
 
@@ -618,6 +579,7 @@ impl AppShell {
         let mut shell = Self {
             state,
             password_input,
+            password_to_enroll: None,
             secure_input: None,
             keyfile_input,
             search_input,
@@ -645,27 +607,18 @@ impl AppShell {
             waiting_code: None,
             waiting_code_task: None,
             revealed_entry_id: None,
-            secret_context_path,
-            secret_context_was_open,
+            vault_seen,
             entry_editor_was_open,
             entry_form_baseline: None,
             entry_discard_armed: false,
             entry_form_error: None,
-            auto_lock_task: None,
-            #[cfg(target_os = "macos")]
-            _session_lock_monitor: crate::session_lock::SessionLockMonitor::new(),
-            #[cfg(target_os = "macos")]
-            _session_lock_task: None,
             auto_sync_task: None,
-            settings: crate::app::settings::load(),
+            settings,
             settings_tab: SettingsTab::General,
             new_entry_target_group_id: None,
             new_entry_picker_open: false,
             new_entry_custom_fields: Vec::new(),
             next_custom_field_id: 0,
-            pending_launches: HashMap::new(),
-            next_launch_id: 0,
-            launch_cleanup_tasks: HashMap::new(),
             auto_type_sequence_error: None,
             automatic_biometric_attempted_for: None,
             automatic_biometric_interrupted: false,
@@ -685,18 +638,32 @@ impl AppShell {
         // point, and with both off it registers nothing.
         shell.sync_auto_type_listener(cx);
         shell.sync_unlock_form(window, cx);
-        #[cfg(target_os = "macos")]
-        shell.start_session_lock_task(cx);
         // A launch that resumes the last vault is already on the unlock
         // screen before this shell exists, and the state observer only runs
         // on the next change, which may never come. Without this pass the
         // automatic Touch ID prompt fired at launch only by luck.
+        // The same goes for a notice left while there was no window.
         cx.defer_in(window, |shell, window, cx| {
             shell.sync_kdf_check(cx);
             shell.sync_lock_visit(window, cx);
             shell.schedule_automatic_biometric_unlock(window, cx);
+            shell.show_pending_notice(window, cx);
         });
+        // Reachable from the app-level Cmd+W and Cmd+Q handlers and the lock,
+        // which have to ask the editor whether it holds an unsaved draft.
+        crate::app::share_shell(cx.weak_entity(), cx);
         shell
+    }
+
+    /// Failures raised where no window was in hand park a message on the
+    /// state. Shows it, once.
+    fn show_pending_notice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let notice = self
+            .state
+            .update(cx, |state, _| state.take_pending_notice());
+        if let Some(message) = notice {
+            Self::notify_error(window, message, cx);
+        }
     }
 
     pub fn settings_tab(&self) -> SettingsTab {
@@ -794,5 +761,7 @@ mod copy_key_tests;
 mod focus_tests;
 #[cfg(test)]
 mod lock_screen_tests;
+#[cfg(test)]
+mod lock_tests;
 #[cfg(test)]
 mod secure_input_tests;

@@ -1004,11 +1004,7 @@ fn never_clearing_does_not_keep_a_code_that_has_ended(cx: &mut TestAppContext) {
     let panel = code_ending(&app, cx, Duration::from_millis(20_000));
     cx.update(|cx| {
         crate::app::with_shared_shell(cx, |shell, cx| {
-            let settings = crate::app::AppSettings {
-                clipboard_clear_secs: None,
-                ..shell.settings().clone()
-            };
-            shell.update_settings(settings, cx);
+            shell.update_settings(|settings| settings.clipboard_clear_secs = None, cx);
         })
     })
     .expect("the main window's shell");

@@ -294,7 +294,7 @@ impl AppState {
     }
 
     /// Every retained session whose latest save failed.
-    fn failed_save_paths(&self) -> impl Iterator<Item = &Path> {
+    pub(super) fn failed_save_paths(&self) -> impl Iterator<Item = &Path> {
         let active = matches!(self.save_status, SaveStatus::Failed(_))
             .then(|| match &self.vault {
                 VaultStatus::Open { path, .. } => Some(path.as_path()),

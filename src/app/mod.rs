@@ -26,9 +26,10 @@ pub use sync_history::{SyncChangeKind, SyncHistoryEntry};
 use crate::ui::AppShell;
 use gpui::{
     App, AppContext as _, Context, Entity, QuitMode, SharedString, Styled as _, TitlebarOptions,
-    WindowBounds, WindowOptions, px, size,
+    WeakEntity, WindowBounds, WindowOptions, px, size,
 };
 use gpui_component::{ActiveTheme as _, Root};
+use services::settings::SettingsStore;
 
 /// The one `AppState`, reachable from app-level handlers that have no window.
 /// Closing the window locks the vault but keeps the process alive, so the
@@ -40,9 +41,22 @@ impl gpui::Global for SharedAppState {}
 /// The one `AppShell`. Cmd+W and Cmd+Q are app-level actions with no view in
 /// hand, and both throw away an unsaved entry draft, which lives in the
 /// shell's inputs rather than in `AppState`.
-struct SharedAppShell(Entity<AppShell>);
+///
+/// Weak, so the shell goes with its window, and what was typed into it too.
+struct SharedAppShell(WeakEntity<AppShell>);
 
 impl gpui::Global for SharedAppShell {}
+
+/// Makes `state` the app's and starts what follows it without a window.
+fn share_state(state: &Entity<AppState>, cx: &mut App) {
+    cx.set_global(SharedAppState(state.clone()));
+    services::lock::install(state, cx);
+}
+
+/// Called by the shell when it is built.
+pub(crate) fn share_shell(shell: WeakEntity<AppShell>, cx: &mut App) {
+    cx.set_global(SharedAppShell(shell));
+}
 
 /// Run `f` against the one `AppState`, if the app has finished booting.
 pub(crate) fn with_shared_state<R>(
@@ -53,12 +67,12 @@ pub(crate) fn with_shared_state<R>(
     Some(state.update(cx, f))
 }
 
-/// Run `f` against the one `AppShell`, if the app has finished booting.
+/// Run `f` against the one `AppShell`, if there is a main window.
 pub(crate) fn with_shared_shell<R>(
     cx: &mut App,
     f: impl FnOnce(&mut AppShell, &mut Context<AppShell>) -> R,
 ) -> Option<R> {
-    let shell = cx.try_global::<SharedAppShell>()?.0.clone();
+    let shell = cx.try_global::<SharedAppShell>()?.0.upgrade()?;
     Some(shell.update(cx, f))
 }
 
@@ -71,7 +85,8 @@ pub fn show_main_window(cx: &mut App) {
             .try_global::<SharedAppState>()
             .map(|shared| shared.0.clone())
     {
-        open_main_window(cx, state, settings::load().window);
+        let saved = SettingsStore::handle(cx).read(cx).get().window;
+        open_main_window(cx, state, saved);
     }
     cx.activate(true);
     // Activating the app neither picks a window nor restores a minimized one.
@@ -104,9 +119,9 @@ pub fn run() {
 
         gpui_component::init(cx);
         crate::i18n::init();
-        // One read for both the theme and the saved window geometry: the
-        // first paint has to be in the right appearance and the right place.
-        let startup_settings = settings::load();
+        // Read before anything is on screen: the first paint has to be in
+        // the right appearance and the right place.
+        let startup_settings = SettingsStore::handle(cx).read(cx).get().clone();
         crate::keepass::limits::set_confirmed_kdf_costs(&startup_settings.confirmed_kdf_costs);
         crate::ui::ds::init(startup_settings.theme, startup_settings.text_size, cx);
 
@@ -128,7 +143,7 @@ pub fn run() {
         crate::platform::secure_input::install_hooks(cx);
         // Held globally so a window closed with Cmd+W can be reopened from
         // the Dock against the same state, rather than restarting the app.
-        cx.set_global(SharedAppState(app_state.clone()));
+        share_state(&app_state, cx);
         services::menubar::install(app_state.clone(), cx);
         open_main_window(cx, app_state, startup_settings.window);
     });
@@ -185,10 +200,6 @@ fn open_main_window(
             cx.set_global(actions::MainWindow(window.window_handle()));
 
             let shell = cx.new(|cx| AppShell::new(app_state, window, cx));
-            // Reachable from the app-level Cmd+W / Cmd+Q handlers, which have
-            // to ask the editor whether it holds an unsaved draft.
-            cx.set_global(SharedAppShell(shell.clone()));
-
             cx.new(|cx: &mut Context<Root>| Root::new(shell, window, cx).bg(cx.theme().background))
         })
         .expect("failed to open FerrisPass window");
@@ -200,6 +211,12 @@ fn open_main_window(
 /// way `run` does and open the main window on it.
 #[cfg(test)]
 pub(crate) fn open_main_window_for_test(cx: &mut App, state: Entity<AppState>) {
-    cx.set_global(SharedAppState(state.clone()));
+    share_state(&state, cx);
     open_main_window(cx, state, None);
+}
+
+/// The same without the window.
+#[cfg(test)]
+pub(crate) fn share_state_for_test(cx: &mut App, state: Entity<AppState>) {
+    share_state(&state, cx);
 }

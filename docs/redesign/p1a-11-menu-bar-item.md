@@ -12,17 +12,17 @@ Click the shell to open Quick Access over the app you are using. Click again to 
 | Open FerrisPass | Brings the main window forward. |
 | Sync now | Syncs the unlocked vaults that sync. Only there where one does. |
 | Clear copy now | Clears the copy FerrisPass made. Only there while it is on the clipboard. |
-| Lock everything | Uses the main window's lock action. This row disappears when everything is locked. |
+| Lock everything | Locks every vault, with or without a main window. This row disappears when everything is locked. |
 | Settings | Opens settings in the main window. |
 | Quit | Takes the same path as Command-Q, including the prompt for an unsaved draft. |
 
-Lock everything and Settings reach the main window even when no field has focus. A successful lock stays in the background. If an unsaved draft blocks Lock everything or Quit, FerrisPass brings the editor and its warning forward. The draft stays open and the vault remains unlocked.
+Settings reaches the main window even when no field has focus. Lock everything needs no window, as described in [p1a-13-lock-without-a-window.md](p1a-13-lock-without-a-window.md). A successful lock stays in the background. If an unsaved draft blocks Lock everything or Quit, FerrisPass brings the editor and its warning forward. The draft stays open and the vault remains unlocked.
 
 ## How it works
 
 The desktop app installs the item once. Its button and menu rows share one click target on the main thread. The item and target are held until process exit so that thread-local cleanup cannot release the target first. The target sends events through a channel. AppKit opens the menu in the button callback. Its texts are made at that moment, from what the app last left for it. While the menu is open, the target ignores nested button clicks but accepts a row selection. The app can replace the rows for the next menu while this one is open. Each visible row carries a stable command ID. If the vault locks, choosing Settings still opens settings even though Quit has moved into that position in the next menu.
 
-The button requests both left and right clicks on press and timestamps each click before opening a menu or sending it to the app. A delayed click cannot restart the idle interval at delivery or replace newer input. Choosing a row adds no second tick. Installing the item and refreshing it leave the idle clock alone. The main window separately sets the clock when it starts auto-lock on unlock.
+The button requests both left and right clicks on press and timestamps each click before opening a menu or sending it to the app. A delayed click cannot restart the idle interval at delivery or replace newer input. Choosing a row adds no second tick. Installing the item and refreshing it leave the idle clock alone. The lock service separately sets the clock when it starts the idle check on unlock.
 
 The menu opens on press and takes the release of the mouse button with it, while the button in the menu bar still waits for that release. Until the next click AppKit then handled no activation and no unhide: after Settings over a hidden app the main window showed, but macOS went on listing FerrisPass as hidden. So the click target queues the release again once the menu has closed, in FerrisPass's own event queue only. On macOS 27.2, with a press sent to the real button over a hidden app, the app came back shown and active six times out of six with it and never in three without.
 
@@ -62,7 +62,7 @@ The tests request the main window itself and check which window becomes active. 
 
 Source tests inspect the native calls, main-thread guards, target ownership and selectors. They cannot establish what macOS draws, which events it delivers, or where the menu appears. The render text scan covers the window and design system code. A separate test compares the service's rows with the registry. The tests do not exercise a real keychain or establish how VoiceOver announces the image.
 
-A test delivers a click 65 seconds late with a 60-second app idle limit. The regular auto-lock task locks the test vault while the simulated menu is still open. The test executor continues to run. Separate tests delay the timer. At selection or dismissal, the app checks the same deadline before acting. A lock clears the previous search and results before Quick Access can reopen. If the main window is unavailable for this check, the menu cannot bring an open vault forward. Check the same timeout with a native menu on a Mac to see whether the lock task can run during menu tracking.
+A test delivers a click 65 seconds late with a 60-second app idle limit. The regular auto-lock task locks the test vault while the simulated menu is still open. The test executor continues to run. Separate tests delay the timer. At selection or dismissal, the app checks the same deadline before acting. A lock clears the previous search and results before Quick Access can reopen. The check needs no main window. Check the same timeout with a native menu on a Mac to see whether the lock task can run during menu tracking.
 
 ## Mutation probes
 

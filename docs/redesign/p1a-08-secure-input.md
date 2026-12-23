@@ -33,7 +33,7 @@ Each test below was checked by taking out the rule it names; the changed lines a
 |---|---|---|
 | The field loses focus (Tab, a click elsewhere) | the field's guard is dropped | `password_focus_holds_and_blur_releases` |
 | Another app comes to the front, or Cmd+W hides the window | the window's activation handler drops the guard at once, without waiting for a redraw; coming back with the field still focused takes a new one | `window_deactivation_releases_and_activation_holds_again` |
-| Lock: the button, Cmd+L, the idle timer, the screen lock | every guard is released, not only the field's | `lock_releases_secure_input` |
+| Lock: the button, Cmd+L, the idle timer, the screen lock | every guard is released, not only the field's, also without a main window | `lock_releases_secure_input`, `idle_time_locks_without_a_window` |
 | A successful unlock | the unlock screen goes away, and the field with it | `unlock_leaves_nothing_held` |
 | Quit with Cmd+Q or the menu, or restart into an update | released before macOS is asked to quit | `quitting_releases_secure_input` |
 | Any other quit | released in the app's quit handler | `quit_hook_releases` |

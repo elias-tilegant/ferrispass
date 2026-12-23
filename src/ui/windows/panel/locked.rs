@@ -13,8 +13,8 @@
 //!    begins at once, so the key panel never takes keys without secure
 //!    input. When macOS refuses secure input, there is no buffer, and the
 //!    panel sends you to the main window.
-//! 2. Every tick and every key wipes the buffer once 30 seconds have passed
-//!    since its first key. It is also wiped when the panel closes, when you
+//! 2. Every tick, every key and a report that the Mac woke up wipe the buffer
+//!    once 30 seconds have passed since its first key, sleep included. It is also wiped when the panel closes, when you
 //!    click into another app, and on Escape.
 //! 3. When the panel loses key status while its own Touch ID prompt is up,
 //!    from Return or the button until macOS answers, the dialog has taken
@@ -69,6 +69,8 @@ use gpui::{
 };
 
 use super::view::PanelView;
+use crate::app::services::settings::SettingsStore;
+use crate::app::time::wall_clock;
 use crate::app::unlock::locked_panel::{self, Kind};
 use crate::app::unlock::touch_id::{self, Answer, Confirmed, OnAnswered, OnDone, PanelTrigger};
 use crate::app::unlock::typed_ahead::{self, TypedAhead};
@@ -178,17 +180,19 @@ impl Locked {
     }
 }
 
-/// The wall clock the 30 seconds run on, as the buffer's own clock does.
-/// Tests move it forward.
-fn now() -> SystemTime {
-    #[cfg(test)]
-    {
-        SystemTime::now() + tests::wall_clock_ahead()
-    }
-    #[cfg(not(test))]
-    {
-        SystemTime::now()
-    }
+/// The Mac woke up and the locked panel stays open: what was typed too long
+/// ago goes now and not with the next tick, whose timer stood still while the
+/// Mac slept.
+pub(crate) fn look_at_the_clock(cx: &mut App) {
+    let Some(panel) = cx.try_global::<super::PanelWindow>() else {
+        return;
+    };
+    let (Some(handle), Some(view)) = (panel.handle, panel.view.clone()) else {
+        return;
+    };
+    let _ = handle.update(cx, |_, window, cx| {
+        view.update(cx, |view, cx| view.tick(window, cx))
+    });
 }
 
 /// Makes the panel the key window again, after the Touch ID dialog took
@@ -202,11 +206,11 @@ fn take_key(window: &Window) {
 
 /// Whether the settings let macOS ask for the Mac password when no Touch ID
 /// sensor is in reach.
-fn allow_device_passcode(cx: &mut App) -> bool {
-    crate::app::with_shared_shell(cx, |shell, _| {
-        shell.settings().biometric_allow_passcode_fallback
-    })
-    .unwrap_or_else(|| crate::app::AppSettings::default().biometric_allow_passcode_fallback)
+pub(super) fn allow_device_passcode(cx: &mut App) -> bool {
+    SettingsStore::handle(cx)
+        .read(cx)
+        .get()
+        .biometric_allow_passcode_fallback
 }
 
 /// The vault file's name, as the panel shows it.
@@ -525,7 +529,7 @@ impl PanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.locked.expire(now()) {
+        if self.locked.expire(wall_clock()) {
             self.ensure_buffer(window, cx);
         }
         let keystroke = &event.keystroke;
@@ -691,7 +695,7 @@ impl PanelView {
             return;
         };
         let typed = std::mem::take(&mut self.locked.dots) > 0;
-        let query = buffer.take_query(now());
+        let query = buffer.take_query(wall_clock());
         if (typed || expired) && query.is_empty() {
             self.note_typed_dropped(cx);
             return;
@@ -753,7 +757,7 @@ impl PanelView {
         if !self.is_locked(cx) {
             return false;
         }
-        if self.locked.expire(now()) {
+        if self.locked.expire(wall_clock()) {
             self.ensure_buffer(window, cx);
             cx.notify();
         }

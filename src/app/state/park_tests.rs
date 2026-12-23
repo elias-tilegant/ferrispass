@@ -327,6 +327,20 @@ fn request_password_for_other_path_drops_pending_sync() {
     assert!(state.pending_sync.is_none());
 }
 
+/// The binding of a vault that was just downloaded holds an access token, so
+/// a lock has something to take away.
+#[test]
+fn a_pending_sync_is_something_to_lock() {
+    let mut state = AppState::default();
+    assert!(!state.has_anything_to_lock());
+    let path = PathBuf::from("/tmp/pending.kdbx");
+    state.pending_sync = Some(PendingSync {
+        local_path: path.clone(),
+        binding: fake_binding_for("alice@example.invalid", path, "item-pending"),
+    });
+    assert!(state.has_anything_to_lock());
+}
+
 #[test]
 fn has_open_sync_remote_checks_active_parked_and_pending() {
     let mut state = AppState::default();
@@ -1763,4 +1777,70 @@ fn lock_vault_clears_parked_and_resets_sync_fields() {
     assert!(state.sync.is_none());
     assert!(!state.has_any_unlocked());
     assert!(state.active_vault_session_id.is_none());
+}
+
+/// A merge works on a copy of the open vault. It is made once the remote is
+/// decrypted and not before: that takes seconds, and a lock in between would
+/// leave the copy behind. An edit made meanwhile is in it, so that is how the
+/// test tells. The generation stays the one from before, so the merge is
+/// still refused after such an edit.
+#[gpui::test]
+fn a_merge_copies_the_open_vault_after_the_decrypt(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    let path = PathBuf::from("/nonexistent/ferrispass-merge-tests/work.kdbx");
+    let mut local = Database::with_config(keepass::config::DatabaseConfig {
+        kdf_config: keepass::config::KdfConfig::Aes { rounds: 1_000 },
+        ..Default::default()
+    });
+    let entry = {
+        let mut root = local.root_mut();
+        let mut entry = root.add_entry();
+        entry.set_unprotected(fields::TITLE, "Bank");
+        entry.set_protected(fields::PASSWORD, "here");
+        entry.id()
+    };
+    let mut remote = local.clone();
+    remote
+        .entry_mut(entry)
+        .expect("the entry")
+        .set_protected(fields::PASSWORD, "there");
+    let mut remote_bytes = Vec::new();
+    remote
+        .save(
+            &mut remote_bytes,
+            keepass::DatabaseKey::new().with_password("pw"),
+        )
+        .expect("the remote file");
+
+    let state = cx.new(|_| AppState::default());
+    let before = state.update(cx, |state, cx| {
+        let snapshot = VaultSnapshot::new(VaultGroup::default());
+        let document = VaultDocument::new(local.clone(), snapshot, "pw".to_string(), None);
+        state.open_for_test(path.clone(), document);
+        state.sync = Some(fake_binding_for("a@example.invalid", path.clone(), "item"));
+        let session = sync_session(state, &path);
+        let etag = "etag-1".to_string();
+        state.handle_remote_conflict_for(&path, session, remote_bytes, etag, true, cx);
+        assert!(state.remote_merges_in_flight.contains_key(&path));
+
+        let before = state.document_generation_for_session(&path, session.vault);
+        local
+            .root_mut()
+            .add_entry()
+            .set_unprotected(fields::TITLE, "Added meanwhile");
+        let VaultStatus::Open { document, .. } = &mut state.vault else {
+            panic!("the vault is open");
+        };
+        document.replace_database(local);
+        before
+    });
+    cx.run_until_parked();
+
+    state.read_with(cx, |state, _| {
+        let SyncStatus::Conflict(conflict) = &state.sync_status else {
+            panic!("the test needs a conflict: {:?}", state.sync_status);
+        };
+        assert_eq!(conflict.local_db.iter_all_entries().count(), 2);
+        assert_eq!(Some(conflict.base_generation), before);
+    });
 }
