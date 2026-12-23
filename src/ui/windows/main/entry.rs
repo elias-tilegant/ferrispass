@@ -17,7 +17,7 @@ use super::list::tile;
 use super::menu::{MenuKind, with_menu};
 use super::sign_in::Button;
 use super::{MainView, Told, on};
-use crate::app::actions::EditEntry;
+use crate::app::actions::{EditEntry, SaveVault};
 use crate::app::services::one_time_code;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
@@ -203,16 +203,23 @@ impl On<'_> {
 
     fn notice(&self, notice: Notice) -> NoticeLine {
         let (tone, icon) = match notice {
-            Notice::NotSaved => (NoticeTone::Danger, FpIcon::StatusDanger),
+            Notice::NotSaved(_) => (NoticeTone::Danger, FpIcon::StatusDanger),
             Notice::Password(_) => (NoticeTone::Attention, FpIcon::Clock),
         };
         let line = NoticeLine::new("main-notice", self.shape, tone, icon, notice.text());
-        match notice.verb() {
-            Some(verb) => {
-                line.verb(QuietVerb::new("main-notice-verb", verb).on_click(self.edits()))
-            }
-            None => line,
-        }
+        let Some(verb) = notice.verb() else {
+            return line;
+        };
+        let verb = QuietVerb::new("main-notice-verb", verb);
+        line.verb(match notice {
+            Notice::NotSaved(unsaved) => verb
+                .on_click(on(self.this, |main, click, window, cx| {
+                    window.dispatch_action(Box::new(SaveVault), cx);
+                    main.back_to_the_list(click, window, cx);
+                }))
+                .busy(unsaved.trying),
+            Notice::Password(_) => verb.on_click(self.edits()),
+        })
     }
 
     fn first_step(&self) -> Option<FirstStep> {

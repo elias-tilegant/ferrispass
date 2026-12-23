@@ -328,7 +328,7 @@ impl RenderOnce for Notice {
         let says = div()
             .debug_selector(|| "fp-notice".into())
             .flex()
-            .items_center()
+            .items_start()
             .min_h(u(dimension::HEIGHT_CONTROL))
             .gap_x(u(dimension::SPACE_12))
             .when(narrow, |this| this.flex_wrap())

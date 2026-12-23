@@ -51,7 +51,7 @@ mod tests;
 pub use clock::{Reveal, RevealBy, SHOWN_BY_BUTTON, SHOWN_BY_KEY, UNDO, Undo};
 pub use detail::{
     DetailVm, Does, Fact, FieldId, FieldValue, FieldVm, FirstStep, Lacks, LineStop, LineSystem,
-    LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction,
+    LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction, Unsaved,
 };
 pub use index::{ListKind, SignInField};
 pub use landscape::SystemRole;
@@ -75,9 +75,9 @@ use std::time::Instant;
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use gpui::SharedString;
 
-use crate::app::AppState;
 use crate::app::confirmed::{Confirmed, SignInTarget};
 use crate::app::read::{KnownVault, OpenVault, SnapshotId, VaultSession};
+use crate::app::{AppState, SaveStatus};
 use crate::i18n::{Language, current_language};
 use crate::ui::ds::components::{ListSelection, move_selection};
 use crate::ui::vm::question::Question;
@@ -215,7 +215,7 @@ struct PageKey {
     choice: Option<Choice>,
     sap_gui: SapGui,
     typing: bool,
-    not_saved: bool,
+    unsaved: Option<Unsaved>,
     question: bool,
     several_vaults: bool,
     /// Only while no entry is shown.
@@ -762,7 +762,11 @@ impl MainWindowVm {
         self.confirmed = state.confirmed();
         self.keep_place(&index);
         let vaults = state.known_vaults();
-        let sync = SyncState::of(state.save_status(), state.sync_status());
+        let unsaved = state.save_trouble().map(|trouble| Unsaved {
+            trouble,
+            trying: matches!(state.save_status(), SaveStatus::Saving),
+        });
+        let sync = SyncState::of(unsaved.is_some(), state.sync_status());
         let language = current_language();
         let sidebar = self.refresh_sidebar(&index, language, &vaults, sync);
         let name = self.sidebar().map(|sidebar| sidebar.vault.clone());
@@ -770,7 +774,7 @@ impl MainWindowVm {
         Refreshed {
             sidebar,
             list: self.refresh_list(&index, &vault, name, language, around),
-            page: self.refresh_page(&index, &vault, vaults, sync, around),
+            page: self.refresh_page(&index, &vault, vaults, unsaved, around),
         }
     }
 
@@ -998,7 +1002,7 @@ impl MainWindowVm {
         index: &Index,
         vault: &OpenVault<'_>,
         vaults: Vec<KnownVault>,
-        sync: SyncState,
+        unsaved: Option<Unsaved>,
         around: &Surroundings,
     ) -> bool {
         let Some((list_key, count)) = self
@@ -1039,7 +1043,7 @@ impl MainWindowVm {
             choice: self.choice.clone(),
             sap_gui: around.sap_gui,
             typing: around.typing,
-            not_saved: sync == SyncState::NotSaved,
+            unsaved,
             question: self.question.is_some(),
             several_vaults: vaults.len() > 1,
             used: idle.then(|| vault.use_mark()),
@@ -1051,7 +1055,7 @@ impl MainWindowVm {
             return false;
         }
         let page = match entry {
-            Some(entry) => self.entry_page(index, vault, entry, sync, around, &key),
+            Some(entry) => self.entry_page(index, vault, entry, around, &key),
             None => None,
         };
         let page = page.unwrap_or_else(|| {
@@ -1080,7 +1084,6 @@ impl MainWindowVm {
         index: &Index,
         vault: &OpenVault<'_>,
         entry: &Indexed,
-        sync: SyncState,
         around: &Surroundings,
         key: &PageKey,
     ) -> Option<Page> {
@@ -1093,7 +1096,7 @@ impl MainWindowVm {
                 now: around.now,
                 sap_gui: around.sap_gui,
                 typing: around.typing,
-                sync,
+                unsaved: key.unsaved,
                 vault: key.list.vault.clone(),
                 code_period: vault
                     .code_period(entry.key.as_str())

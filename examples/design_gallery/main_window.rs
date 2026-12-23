@@ -1755,7 +1755,7 @@ fn value_parts(shape: EntryShape) -> Vec<Div> {
                 shape,
                 say("Systemlinie", "System line"),
                 [
-                    role(say("Spielwiese", "Sandbox"), &["NHS 100"]),
+                    role(say("Sandbox", "Sandbox"), &["NHS 100"]),
                     role(Role::Development.word(), &["NHD 100", "NHD 200"]),
                     SystemRole::gap(Role::Quality.word(), say("fehlt", "missing")),
                     role(say("Vorproduktion", "Pre-production"), &["NHV 100"]),

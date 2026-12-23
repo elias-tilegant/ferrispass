@@ -22,7 +22,7 @@ use super::*;
 use crate::app::{SaveStatus, SyncStatus};
 use crate::i18n::shown_in;
 use crate::keepass::repository::snapshot_from_database;
-use crate::keepass::{FAVORITE_TAG, VaultDocument};
+use crate::keepass::{FAVORITE_TAG, SaveTrouble, VaultDocument};
 
 /// The parent folder does not exist, so nothing could ever be written here.
 const VAULT: &str = "/nonexistent/ferrispass-window-tests/Beratung.kdbx";

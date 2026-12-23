@@ -115,15 +115,25 @@ These still have their old shape. The editor with its toasts, the dialog for a f
 
 A window that was saved smaller than 900 x 600, which the old one allows, opens at that size and in its place.
 
-Not there, and therefore not drawn:
+A failed save says what is wrong on the page of an entry. While no entry is shown, the foot of the sidebar has "Not saved" without a reason, and with the sidebar hidden nothing says it.
 
-- typing user and password into another program, "Type in" and "Type there"
+Not there, and therefore not drawn. The old window has these:
+
+- making, renaming and deleting folders, and bringing back a deleted one
+- adding a vault that was not open before, from a file or from SharePoint; the vault switcher has only those that are known
+- the button for an update; the settings have it
+- a menu with the right mouse button, on an entry and on a folder
+- the tags of an entry, the list of entries with a one-time code, and how strong a password is
+- dragging an entry to a folder; "Move" in the menu opens the editor
+
+And these neither window has:
+
+- typing user and password into another program from a button, "Type in" and "Type there"; ⇧⌘T and the menu bar do it
 - the security page and its row in the sidebar
 - the list of earlier versions; the page says how many there are
 - what a sync brought: "New" and "Changed" at a row, "3 new" in the head
 - a search through all unlocked vaults at once
-- dragging an entry to a folder; "Move" in the menu opens the editor
 - which vault belongs to a team: every vault has the ring of one's own
-- creating a vault from inside this window, importing, and connecting a team vault
+- making a new vault, importing, and joining a team vault
 
 Before it can replace the old window it also needs the old screens translated, since German is off until then.

@@ -628,13 +628,62 @@ fn a_failed_save_is_the_one_notice_there_is_room_for() {
             .set_status_for_test(SaveStatus::Failed("/geheim".into()), SyncStatus::Idle);
         assert!(window.refresh().page);
         let notice = window.entry().notice.expect("a notice");
-        assert_eq!(notice, Notice::NotSaved);
         assert_eq!(
             notice.text(),
-            "Nicht gesichert. FerrisPass versucht es weiter, solange es offen ist."
+            "Nicht gesichert. Die Datei ließ sich nicht schreiben. Deine Änderungen sind noch in \
+             FerrisPass, aber nicht in der Datei. FerrisPass versucht es weiter, solange es \
+             offen ist."
         );
+        assert_eq!(notice.verb().as_deref(), Some("Erneut sichern"));
         assert!(notice.is_trouble());
     });
+}
+
+/// The promise to keep trying stands only where trying can help, and the
+/// button only where the same save can ever work.
+#[test]
+fn a_failed_save_says_why_and_offers_what_can_help() {
+    for (trouble, promises, again) in [
+        (SaveTrouble::NoRoom, true, true),
+        (SaveTrouble::NotAllowed, false, true),
+        (SaveTrouble::ChangedElsewhere, false, false),
+        (SaveTrouble::TooLarge, false, false),
+    ] {
+        let mut window = page_of(new("WLAN").password("pw"));
+        window.state.fail_save_for_test(trouble);
+        window.refresh();
+        let notice = window.entry().notice.expect("a notice");
+        let same = crate::ui::vm::save::not_saved(trouble, false).in_full();
+        assert_eq!(notice.text(), same, "every window says the same");
+        let text = notice.text();
+        let promise = text.contains("keeps trying") || text.contains("saves by itself");
+        assert_eq!(promise, promises, "{text}");
+        assert_eq!(notice.verb().is_some(), again, "{text}");
+    }
+}
+
+/// FerrisPass tries again by itself, every few seconds at first. The page and
+/// the foot of the sidebar keep what they say meanwhile, or the main button
+/// would jump with every try.
+#[test]
+fn a_repeat_of_a_failed_save_moves_nothing() {
+    let mut window = page_of(new("WLAN").password("pw"));
+    window.state.fail_save_for_test(SaveTrouble::NotAllowed);
+    window.refresh();
+    let before = window.entry().notice.expect("a notice");
+    window
+        .state
+        .set_status_for_test(SaveStatus::Saving, SyncStatus::Idle);
+    window.refresh();
+    let meanwhile = window.entry().notice.expect("the notice stays");
+    assert_eq!(meanwhile.text(), before.text());
+    assert_eq!(meanwhile.verb(), before.verb());
+    let Notice::NotSaved(unsaved) = meanwhile else {
+        panic!("another notice");
+    };
+    assert!(unsaved.trying, "the button waits");
+    let sidebar = window.vm.sidebar().expect("a sidebar");
+    assert_eq!(sidebar.sync, SyncState::NotSaved);
 }
 
 /// A note with a date has nothing to change a password of.
@@ -1777,4 +1826,30 @@ fn a_vault_has_the_same_name_wherever_it_is_said() {
         assert_eq!(page.searched[0].name, name);
         assert_eq!(page.locked.len(), 2);
     });
+}
+
+/// The icon the vault has for a website stands in the row and on the page,
+/// as a PNG and as an ICO. One that cannot be read leaves the letter there.
+#[test]
+fn an_icon_of_the_vault_stands_in_the_row_and_on_the_page() {
+    use crate::custom_icon::tests::{plain_ico, png};
+    let mut damaged = plain_ico(32);
+    damaged.truncate(40);
+    for (bytes, shows) in [(png(32, 32), true), (plain_ico(32), true), (damaged, false)] {
+        let mut document = vault(|root| {
+            new("Garden")
+                .login("nora")
+                .url("https://garden.example")
+                .add(root);
+        });
+        let id = document.snapshot().live_entries()[0].id.clone();
+        let _ = document.set_entry_custom_icon(&id, bytes);
+        let mut window = open(document);
+        window.pick("Garden");
+        let list = window.vm.list().expect("a list");
+        let row = list.rows().next().expect("the row");
+        let page = window.entry();
+        assert_eq!((row.icon.is_some(), page.icon.is_some()), (shows, shows));
+        assert!(row.letter.is_some() && page.letter.is_some());
+    }
 }

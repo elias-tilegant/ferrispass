@@ -18,14 +18,15 @@ use gpui::SharedString;
 use super::index::{Index, Indexed, ListKind, SignInField, opens_as_website};
 use super::landscape::{self, System, SystemRole};
 use super::rows::{Expiry, expiry};
-use super::sidebar::SyncState;
 use super::{EntryKey, names, words};
 use crate::app::kinds::{KEY_REMOTE_CLIENT, Sid};
 use crate::domain::{CustomField, FaviconImage, VaultEntry};
 use crate::i18n::fmt;
+use crate::keepass::{Remedy, SaveTrouble};
 use crate::launch;
 use crate::launch::sap::{KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_USER, normalize_client};
 use crate::ui::ds::components::main_window::TileLetter;
+use crate::ui::vm::save;
 use crate::{tp, tr};
 
 /// Whether SAP GUI is on this Mac. Nothing in the app looks for it yet, so
@@ -105,23 +106,31 @@ pub struct ProductionQuestion {
     pub says: SharedString,
 }
 
+/// The last save of the vault failed, and its changes are in memory only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unsaved {
+    pub trouble: SaveTrouble,
+    /// The next try is running. The sentence stays meanwhile, and the button
+    /// waits in its place.
+    pub trying: bool,
+}
+
 /// The one notice the page has room for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Notice {
-    /// The last change is in memory only.
-    NotSaved,
+    NotSaved(Unsaved),
     Password(Expiry),
 }
 
 impl Notice {
     /// Something is wrong, rather than about to be.
     pub fn is_trouble(self) -> bool {
-        matches!(self, Self::NotSaved)
+        matches!(self, Self::NotSaved(_))
     }
 
     pub fn text(self) -> SharedString {
         match self {
-            Self::NotSaved => tr!("main.notice.not_saved"),
+            Self::NotSaved(unsaved) => save::not_saved(unsaved.trouble, false).in_full(),
             Self::Password(Expiry::In(0)) => tr!("main.notice.expires_today"),
             Self::Password(Expiry::In(days)) => tp!("main.notice.expires_in", days),
             Self::Password(Expiry::Since(0)) => tr!("main.notice.expired_today"),
@@ -129,10 +138,13 @@ impl Notice {
         }
     }
 
-    /// The word of the notice's button, when it has one.
+    /// The word of the notice's button, when it has one. A save that can
+    /// never work is not offered again.
     pub fn verb(self) -> Option<SharedString> {
         match self {
-            Self::NotSaved => None,
+            Self::NotSaved(unsaved) => {
+                (unsaved.trouble.remedy() != Remedy::NoSave).then(|| tr!("save.again"))
+            }
             Self::Password(_) => Some(tr!("main.notice.change_password")),
         }
     }
@@ -304,7 +316,7 @@ pub(super) struct Around {
     pub now: DateTime<Local>,
     pub sap_gui: SapGui,
     pub typing: bool,
-    pub sync: SyncState,
+    pub unsaved: Option<Unsaved>,
     /// The name of the vault, see `sidebar::named`.
     pub vault: SharedString,
     /// How long a one-time code of the entry holds, if it has a readable one.
@@ -356,8 +368,8 @@ pub(super) fn build(
 /// At most one, the worst first. An entry without a password has a date and
 /// nothing to change, so its date stands in the facts alone.
 fn notice(entry: &Indexed, around: &Around) -> Option<Notice> {
-    if around.sync == SyncState::NotSaved {
-        return Some(Notice::NotSaved);
+    if let Some(unsaved) = around.unsaved {
+        return Some(Notice::NotSaved(unsaved));
     }
     if entry.in_trash || !entry.has_password {
         return None;

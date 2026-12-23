@@ -39,6 +39,7 @@ use super::super::keycap::{keys_text, parse_keys};
 use super::EntryShape;
 use super::name::{CutValue, tip};
 use super::nodes::spoken;
+use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::{ColorSet, dimension};
@@ -452,6 +453,7 @@ pub struct QuietVerb {
     short: Option<SharedString>,
     narrow: bool,
     wordless: bool,
+    busy: bool,
 }
 
 impl QuietVerb {
@@ -469,6 +471,7 @@ impl QuietVerb {
             short: None,
             narrow: false,
             wordless: false,
+            busy: false,
         }
     }
 
@@ -553,14 +556,27 @@ impl QuietVerb {
         self
     }
 
+    /// What the verb does is running. It keeps its place, says so, and takes
+    /// no other press until that is over.
+    pub fn busy(mut self, busy: bool) -> Self {
+        self.busy = busy;
+        self
+    }
+
     /// The verb as it is drawn, with its node.
-    pub(super) fn build(self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    pub(super) fn build(mut self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
         let colors = cx.ds().colors;
         let (secondary, primary) = self.on.ink(colors);
         let ink = match self.tone {
+            _ if self.busy => colors.button_disabled_text.hsla,
             VerbTone::Secondary => secondary,
             VerbTone::Primary => primary,
         };
+        let busy = self.busy;
+        if busy {
+            self.press.handler = None;
+            self.press.description = Some(tr!("a11y.in_progress"));
+        }
         let hover = self.on.hover(colors);
         let focus = self.on.focus(colors);
         let (height, radius) = match self.size {
@@ -608,7 +624,9 @@ impl QuietVerb {
                 }
             })
             .text_color(ink)
-            .hover(move |style| style.bg(hover).text_color(primary))
+            .when(!busy, |this| {
+                this.hover(move |style| style.bg(hover).text_color(primary))
+            })
             .children(self.icon.map(|icon| drawn(icon, IconSize::Standard16)))
             .children((!self.wordless).then(|| CutValue::at_end(label).or(fewer)))
             // The chevron stands 2 closer than a word would, on both sides.
@@ -640,7 +658,9 @@ impl QuietVerb {
         let (button, ringed) = self.press.make(body, window, cx);
         spoken(
             button
-                .active(|style| style.opacity(PRESSED_OPACITY))
+                .when(!busy, |this| {
+                    this.active(|style| style.opacity(PRESSED_OPACITY))
+                })
                 .when_some(whole, |this, whole| this.tooltip(tip(whole)))
                 .when_some(keys, |this, keys| this.aria_keyshortcuts(keys))
                 .when_some(self.expanded, |this, open| this.aria_expanded(open)),
@@ -777,6 +797,36 @@ mod tests {
             let tip = heard::tooltip_at(cx, verb.center());
             assert_eq!(tip.is_some(), tips, "{what}");
         }
+    }
+
+    /// While what it does is running, a verb keeps its place and its name, says
+    /// so, and takes no press.
+    #[gpui::test]
+    fn a_busy_verb_stays_where_it_is_and_takes_no_press(cx: &mut TestAppContext) {
+        let presses = Rc::new(Cell::new(0));
+        let busy = Rc::new(Cell::new(false));
+        let (pressed, is_busy) = (presses.clone(), busy.clone());
+        let cx = probe::window(cx, move |_, _| {
+            let pressed = pressed.clone();
+            div()
+                .flex()
+                .child(
+                    QuietVerb::new("again", "Save again")
+                        .on_click(move |_, _, _| pressed.set(pressed.get() + 1))
+                        .busy(is_busy.get()),
+                )
+                .into_any_element()
+        });
+        let place = cx.debug_bounds("fp-quiet-verb").expect("the verb");
+        cx.simulate_click(place.center(), Modifiers::none());
+        assert_eq!(presses.get(), 1);
+
+        busy.set(true);
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("fp-quiet-verb"), Some(place));
+        cx.simulate_click(place.center(), Modifiers::none());
+        assert_eq!(presses.get(), 1, "a second try over the first");
     }
 
     /// A verb that is longer than its place ends there, with a tooltip.
