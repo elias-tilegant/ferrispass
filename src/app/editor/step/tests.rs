@@ -1,0 +1,155 @@
+use super::super::testing::{editor, field, new_editor, system};
+use super::*;
+use crate::i18n::{Language, shown_in};
+use crate::keepass::EntryField;
+use crate::keepass::password_rule::{PasswordRule, RuleKind};
+use zeroize::Zeroizing;
+
+fn rule() -> PasswordRule {
+    PasswordRule::new(RuleKind::Mixed)
+}
+
+fn entry(title: &str, url: &str) -> EntryDraft {
+    EntryDraft {
+        title: title.into(),
+        url: url.into(),
+        password: Zeroizing::new("in the file".into()),
+        ..EntryDraft::default()
+    }
+}
+
+fn vpn(url: &str) -> EntryDraft {
+    EntryDraft {
+        custom_fields: vec![field("REMOTE_CLIENT", "Citrix")],
+        ..entry("North", url)
+    }
+}
+
+/// What is said before saving, in a vault that keeps no versions, and after
+/// saving.
+fn said(entry: &EntryDraft) -> [String; 3] {
+    let mut editor = editor(entry);
+    editor.roll_password(rule());
+    let Some(AfterRoll::Kept { next, .. }) = editor.after_roll(true) else {
+        panic!("the old one stays");
+    };
+    let Some(AfterRoll::Lost(lost)) = editor.after_roll(false) else {
+        panic!("the old one is lost");
+    };
+    [next, lost, open_step(entry, true).text]
+}
+
+#[test]
+fn it_says_where_else_the_password_has_to_change() {
+    let website = "After saving, change it on the website too.";
+    for (entry, before) in [
+        (entry("Mail", "https://mail.example"), website),
+        (entry("Mail", "mail.example"), website),
+        (
+            entry("Mail", ""),
+            "After saving, change it where you sign in with it too.",
+        ),
+        (
+            entry("Database", "ssh://mw-db02.north.example:22"),
+            "After saving, change it on mw-db02 too.",
+        ),
+        (
+            vpn("vpn.north.example"),
+            "After saving, change it on vpn.north.example too.",
+        ),
+        (
+            vpn(""),
+            "After saving, change it where you sign in with it too.",
+        ),
+        (
+            system(),
+            "After saving, change it in NHP 100 too, or it won't work there.",
+        ),
+    ] {
+        assert_eq!(said(&entry)[0], before, "{} {}", entry.title, entry.url);
+    }
+}
+
+#[test]
+fn every_kind_has_its_sentences_in_german() {
+    let kept = "Dieser Tresor hebt keine früheren Versionen auf. \
+                Nach dem Sichern ist das bisherige Passwort weg, und vielleicht brauchst du es noch";
+    let saved = "Das neue Passwort ist gesichert. Ändere es jetzt auch";
+    for (entry, expected) in [
+        (
+            entry("Mail", "https://mail.example"),
+            [
+                "Ändere es nach dem Sichern auch auf der Website.".to_string(),
+                format!("{kept} auf der Website."),
+                format!("{saved} auf der Website."),
+            ],
+        ),
+        (
+            entry("Mail", ""),
+            [
+                "Ändere es nach dem Sichern auch dort, wo du dich damit anmeldest.".to_string(),
+                format!("{kept} dort, wo du dich damit anmeldest."),
+                format!("{saved} dort, wo du dich damit anmeldest."),
+            ],
+        ),
+        (
+            entry("Database", "ssh://mw-db02:22"),
+            [
+                "Ändere es nach dem Sichern auch auf mw-db02.".to_string(),
+                format!("{kept} auf mw-db02."),
+                format!("{saved} auf mw-db02."),
+            ],
+        ),
+        (
+            system(),
+            [
+                "Ändere es nach dem Sichern auch in NHP 100, sonst gilt es dort nicht.".to_string(),
+                format!("{kept} in NHP 100."),
+                "NHP 100 kennt das neue Passwort noch nicht. \
+                 Ändere es dort gleich, sonst scheitert das Anmelden."
+                    .to_string(),
+            ],
+        ),
+    ] {
+        assert_eq!(shown_in::with(Language::German, || said(&entry)), expected);
+    }
+}
+
+/// Only for an SAP system FerrisPass would send the password by itself, and a
+/// few wrong tries can lock the user there.
+#[test]
+fn only_a_system_says_that_signing_in_has_to_wait() {
+    assert!(open_step(&system(), false).signing_in.is_some());
+    let mail = open_step(&entry("Mail", "https://mail.example"), true);
+    assert_eq!((mail.signing_in, mail.has_previous), (None, true));
+    assert!(!open_step(&system(), false).has_previous);
+}
+
+#[test]
+fn nothing_is_said_unless_a_password_was_replaced_by_a_roll() {
+    let mail = entry("Mail", "https://mail.example");
+    let mut typed = editor(&mail);
+    assert_eq!(typed.after_roll(true), None);
+    typed.set_text(EntryField::Password, "typed");
+    assert_eq!(typed.after_roll(true), None);
+
+    let mut rolled = editor(&mail);
+    rolled.roll_password(rule());
+    assert!(rolled.after_roll(true).is_some());
+    rolled.set_text(EntryField::Password, "typed");
+    assert_eq!(rolled.after_roll(true), None);
+    rolled.roll_password(rule());
+    rolled.take_back(&EntryField::Password.into());
+    assert_eq!(rolled.after_roll(true), None);
+
+    // There is no other password anywhere yet.
+    let mut new = new_editor(EditKind::Login);
+    new.roll_password(rule());
+    assert_eq!(new.after_roll(true), None);
+    let mut had_none = editor(&EntryDraft {
+        password: Zeroizing::default(),
+        ..mail
+    });
+    had_none.roll_password(rule());
+    assert_eq!(had_none.after_roll(false), None);
+}

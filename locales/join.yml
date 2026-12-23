@@ -1,0 +1,274 @@
+_version: 2
+# Joining a vault that somebody shares through SharePoint or OneDrive. The
+# lock screen and its errors are those of lock.yml, the page after that is
+# "start.ready".
+join:
+  link:
+    # Also the name of the way here, on the welcome and in the empty vault.
+    title:
+      en: Join a shared vault
+      de: Geteiltem Tresor beitreten
+    text:
+      en: Paste the link you were given. A link to the file in SharePoint or OneDrive works as well.
+      de: Füg den Link ein, den du bekommen hast. Ein Link zur Datei in SharePoint oder OneDrive passt auch.
+    second_vault:
+      en: It becomes a second vault next to %{vault}.
+      de: Er wird ein zweiter Tresor neben %{vault}.
+    points_to:
+      en: The link points to a file in %{keeper}.
+      de: Der Link zeigt auf eine Datei in %{keeper}.
+    odd:
+      title:
+        en: FerrisPass cannot use this link.
+        de: Mit diesem Link kann FerrisPass nichts anfangen.
+      # What is behind it is a folder, another file, or nothing any more.
+      no_vault:
+        en: There is no vault behind this link.
+        de: Hinter diesem Link ist kein Tresor.
+      what_helps:
+        en: It has to lead to a file in SharePoint or OneDrive. They offer “Copy link” for that.
+        de: Er muss zu einer Datei in SharePoint oder OneDrive führen. Dort gibt es dafür „Link kopieren“.
+      why_not:
+        en: The link does not lead to a file
+        de: Der Link führt nicht zu einer Datei
+    nothing_yet:
+      en: No link has been pasted yet
+      de: Noch ist kein Link eingefügt
+    none:
+      en: I have no link
+      de: Ich habe keinen Link
+  sign_in:
+    title:
+      en: Sign in to Microsoft
+      de: Kurz bei Microsoft anmelden
+    text:
+      en: The vault is kept in %{keeper}. FerrisPass needs your account for it.
+      de: Der Tresor liegt in %{keeper}. FerrisPass braucht dafür dein Konto.
+    without_link:
+      en: After that, FerrisPass shows you the vaults your account has access to.
+      de: Danach zeigt dir FerrisPass die Tresore, auf die dein Konto Zugriff hat.
+    password:
+      title:
+        en: Password
+        de: Passwort
+      text:
+        en: You type your Microsoft password only in the browser, never in FerrisPass.
+        de: Dein Microsoft-Passwort tippst du nur im Browser ein, nie in FerrisPass.
+    permission:
+      title:
+        en: Permission
+        de: Erlaubnis
+      text:
+        en: You allow access to all files you can read and change. Of these, FerrisPass uses only vaults.
+        de: Du erlaubst den Zugriff auf alle Dateien, die du lesen und ändern darfst. FerrisPass nutzt davon nur Tresore.
+    afterwards:
+      title:
+        en: Afterwards
+        de: Danach
+      text:
+        en: FerrisPass keeps the sign-in in your keychain. Now and then Microsoft asks for it again.
+        de: FerrisPass merkt sich die Anmeldung im Schlüsselbund. Ab und zu fragt Microsoft trotzdem wieder danach.
+    button:
+      en: Sign in with the browser
+      de: Im Browser anmelden
+  code:
+    title:
+      en: Enter this code
+      de: Gib diesen Code ein
+    text:
+      en: Your browser shows %{page}. Microsoft asks for the code there, and then for your account.
+      de: Im Browser ist %{page} offen. Dort fragt Microsoft nach dem Code und dann nach deinem Konto.
+    waiting:
+      en: Waiting for you to sign in...
+      de: Wartet auf deine Anmeldung ...
+    valid:
+      one:
+        en: valid for %{count} minute
+        de: noch %{count} Minute gültig
+      other:
+        en: valid for %{count} minutes
+        de: noch %{count} Minuten gültig
+    copy:
+      en: Copy code
+      de: Code kopieren
+    copied:
+      en: Copied
+      de: Kopiert
+    open_again:
+      en: Open the page again
+      de: Seite noch mal öffnen
+    says_no:
+      en: The browser says no
+      de: Der Browser zeigt eine Absage
+    expired:
+      en: The code has expired.
+      de: Der Code ist abgelaufen.
+    new:
+      en: Get a new code
+      de: Neuen Code holen
+  # Only the IT of the organization can go on from here. The first sentence is
+  # "msg.consent_missing".
+  blocked:
+    title:
+      en: Your IT can help
+      de: Hier hilft die IT
+    or_code:
+      en: Or it blocks signing in with a code.
+      de: Oder sie sperrt Anmeldungen mit einem Code.
+    letter:
+      title:
+        en: Text for your IT
+        de: Text für die IT
+      text:
+        en: I would like to use a KeePass vault in %{keeper} with FerrisPass. Please approve the app for our organization and allow signing in with a device code.
+        de: Ich möchte mit FerrisPass auf einen KeePass-Tresor in %{keeper} zugreifen. Bitte gebt die App für unsere Organisation frei und erlaubt die Anmeldung mit einem Gerätecode.
+      app:
+        en: App ID
+        de: App-ID
+      permissions:
+        en: Permissions
+        de: Rechte
+      copy:
+        en: Copy text
+        de: Text kopieren
+    then:
+      en: Once your IT has agreed, sign in here again.
+      de: Hat die IT zugestimmt, meldest du dich hier noch einmal an.
+    sign_in_again:
+      en: Sign in again
+      de: Noch mal anmelden
+  no_access:
+    title:
+      en: You have no access here
+      de: Hier fehlt dir der Zugriff
+    # Without the name of a site. With one it is "msg.no_access_read".
+    file:
+      en: This account may not open the file. Ask the person who invited you to share it with you.
+      de: Dieses Konto darf die Datei nicht öffnen. Bitte die Person, die dich eingeladen hat, sie für dich freizugeben.
+    other_account:
+      en: The invitation may be for a different one.
+      de: Vielleicht gilt die Einladung für ein anderes.
+    again:
+      en: Try again
+      de: Noch mal versuchen
+    use_another:
+      en: Use a different account
+      de: Mit anderem Konto anmelden
+  which:
+    title:
+      en: Which vault?
+      de: Welcher Tresor?
+    text:
+      en: "KeePass files your account has access to: %{account}"
+      de: "KeePass-Dateien, auf die dein Konto Zugriff hat: %{account}"
+    search:
+      en: Search
+      de: Suchen
+    nothing_fits:
+      en: No vault with this name
+      de: Kein Tresor mit diesem Namen
+    none:
+      title:
+        en: No vault found
+        de: Kein Tresor gefunden
+      text:
+        en: "Microsoft finds no KeePass file your account has access to: %{account}"
+        de: "Microsoft findet keine KeePass-Datei, auf die dein Konto Zugriff hat: %{account}"
+      link:
+        title:
+          en: With a link
+          de: Mit Link
+        text:
+          en: Ask the person who shares the vault for the link to the file. It works without a search.
+          de: Bitte die Person, die den Tresor teilt, um den Link zur Datei. Damit geht es auch ohne Suche.
+      new:
+        title:
+          en: Brand new?
+          de: Ganz neu?
+        text:
+          en: Microsoft sometimes needs a while to find files that were just shared.
+          de: Frisch geteilte Dateien findet Microsoft manchmal erst nach einer Weile.
+      again:
+        en: Search again
+        de: Noch mal suchen
+      account:
+        en: Another account
+        de: Anderes Konto
+    paste_link:
+      en: Paste link
+      de: Link einfügen
+  found:
+    title:
+      en: Is this the right one?
+      de: Ist das der richtige?
+    text:
+      en: Have a quick look before you type its master password.
+      de: Schau kurz hin, bevor du sein Master-Passwort eintippst.
+    kept_in:
+      en: Kept in
+      de: Liegt in
+    organization:
+      en: Organization
+      de: Organisation
+    own:
+      en: The same as for your account
+      de: Dieselbe wie bei deinem Konto
+    not_own:
+      en: Not the one of your account
+      de: Eine andere als bei deinem Konto
+    not_own_hint:
+      en: That is fine if somebody from there invited you. If you are not sure, ask first.
+      de: Das passt, wenn dich jemand von dort eingeladen hat. Bist du nicht sicher, frag kurz nach.
+    private_hint:
+      en: It is in a private OneDrive. If you are not sure whose it is, ask first.
+      de: Er liegt in einem privaten OneDrive. Bist du nicht sicher, wessen es ist, frag kurz nach.
+    saved:
+      en: Last saved
+      de: Gespeichert
+    account:
+      en: Your account
+      de: Dein Konto
+    copy_kept:
+      en: An encrypted copy is kept on this Mac, so that you can get at everything offline.
+      de: Eine verschlüsselte Kopie kommt auf diesen Mac, damit du auch offline an alles herankommst.
+    take:
+      en: Use this one
+      de: Diesen nehmen
+    fetching:
+      en: Fetching the vault...
+      de: Tresor wird geholt ...
+    not_this:
+      en: A different one
+      de: Ein anderer
+  # Where a file is and when it was saved.
+  place:
+    documents:
+      en: Documents
+      de: Dokumente
+    own_one_drive:
+      en: Your OneDrive
+      de: Dein OneDrive
+    either:
+      en: SharePoint or OneDrive
+      de: SharePoint oder OneDrive
+  when:
+    today:
+      en: today at %{time}
+      de: heute um %{time}
+    yesterday:
+      en: yesterday at %{time}
+      de: gestern um %{time}
+  # On the lock screen of the vault.
+  its_password:
+    en: It has a master password of its own. You get it from the person who shares it with you.
+    de: Er hat ein eigenes Master-Passwort. Du bekommst es von der Person, die ihn mit dir teilt.
+  trouble:
+    offline:
+      en: Microsoft cannot be reached. Check your connection and try again.
+      de: Microsoft ist nicht erreichbar. Prüf deine Verbindung und versuch es noch einmal.
+    busy:
+      en: Microsoft is busy right now. Wait a minute and try again.
+      de: Microsoft hat gerade viel zu tun. Warte eine Minute und versuch es noch einmal.
+    unknown:
+      en: Microsoft did not answer the way it should. Try again.
+      de: Microsoft hat nicht so geantwortet wie erwartet. Versuch es noch einmal.

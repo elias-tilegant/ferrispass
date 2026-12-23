@@ -1,12 +1,14 @@
 pub mod actions;
 pub mod assets;
 pub mod confirmed;
+pub mod editor;
 pub mod kinds;
 mod recents;
 pub mod registry;
 mod search;
 pub mod services;
 pub mod settings;
+pub mod start;
 mod state;
 pub mod sync_history;
 pub(crate) mod time;
@@ -18,9 +20,9 @@ pub use settings::AppSettings;
 pub use state::read;
 pub use state::{
     AppState, BiometricAttempt, BiometricLaunch, ConflictState, ConnectFlow, CopyValueKind,
-    FaviconDownloadStatus, LibrarySelection, Overlay, SaveStatus, SyncActivity, SyncBinding,
-    SyncNeeds, SyncOverview, SyncStatus, SyncTone, SyncTrouble, UnlockPrompt, VaultBrowserModel,
-    VaultStatus, VaultSummary,
+    EditorSave, EditorState, FaviconDownloadStatus, LibrarySelection, Overlay, PreviousCopy,
+    SaveStatus, SyncActivity, SyncBinding, SyncNeeds, SyncOverview, SyncStatus, SyncTone,
+    SyncTrouble, UnlockPrompt, VaultBrowserModel, VaultStatus, VaultSummary,
 };
 pub use sync_history::{SyncChangeKind, SyncHistoryEntry};
 
@@ -110,6 +112,7 @@ pub fn run() {
     // Cmd+W locks the vault and closes the window without ending the process,
     // so clicking the Dock icon has to bring it back.
     application.on_reopen(show_main_window);
+    let incoming = services::incoming::listen(&application);
 
     application.run(|cx| {
         let fonts = assets::font_bytes();
@@ -150,6 +153,7 @@ pub fn run() {
         share_state(&app_state, cx);
         services::menubar::install(app_state.clone(), cx);
         open_main_window(cx, app_state, startup_settings.window);
+        services::incoming::install(incoming, cx);
     });
 }
 

@@ -801,4 +801,6 @@ mod lock_screen_tests;
 #[cfg(test)]
 mod lock_tests;
 #[cfg(test)]
+mod outside_tests;
+#[cfg(test)]
 mod secure_input_tests;

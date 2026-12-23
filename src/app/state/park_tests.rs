@@ -229,6 +229,7 @@ fn fake_binding(email: &str) -> SyncBinding {
             remote_url: "https://example.invalid/foo.kdbx".into(),
             authenticated_at: None,
             remote_bookmark: None,
+            tenant: None,
             uploaded_local_revision: None,
         },
         access_token: AccessToken {
@@ -264,6 +265,7 @@ pub(super) fn fake_binding_for(email: &str, local_path: PathBuf, item_id: &str) 
             remote_url: format!("https://example.invalid/{item_id}.kdbx"),
             authenticated_at: None,
             remote_bookmark: None,
+            tenant: None,
             uploaded_local_revision: None,
         },
         access_token: AccessToken {

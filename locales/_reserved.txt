@@ -14,8 +14,6 @@ common.why                           the "Why?" links next to settings and hints
 
 msg.offline                          sync status
 msg.signin_expired                   sync status
-msg.consent_missing                  sync status and team onboarding
-msg.no_access_read                   sync status
 msg.no_access_write                  sync status
 msg.decision_needed                  sync status
 msg.concurrent_change                sync decisions
@@ -77,7 +75,6 @@ main.password.roll_name              the main window: the editor
 main.edit.applies_to                 the main window: the editor
 main.edit.changes                    the main window: the editor
 main.edit.changes_short              the main window: the editor
-main.edit.complete                   the main window: the editor
 main.edit.discard                    the main window: the editor
 main.edit.keep_editing               the main window: the editor
 main.edit.more_fields                the main window: the editor
@@ -85,3 +82,109 @@ main.edit.more_fields_hint           the main window: the editor
 main.edit.save                       the main window: the editor
 main.edit.save_first                 the main window: the editor
 main.edit.system_number_wrong        the main window: the editor
+start.welcome.title                  the first start, its welcome page
+start.welcome.text                   the first start, its welcome page
+start.welcome.create.title           the first start, its welcome page
+start.welcome.create.text            the first start, its welcome page
+start.welcome.existing.text          the first start, its welcome page
+start.let_go                         the first start, its window, while a file is held over it
+start.place.title                    the first start, its page for the place
+start.place.text                     the first start, its page for the place
+start.place.file                     the first start, its page for the place
+start.place.place                    the first start, its page for the place
+start.words.title                    the first start, its page with the words
+start.words.text                     the first start, its page with the words
+start.words.roll                     the first start, its page with the words
+start.words.previous                 the first start, its page with the words
+start.words.how                      the first start, its page with the words
+start.words.keep                     the first start, its page with the words
+start.words.own                      the first start, its page with the words
+start.own.title                      the first start, its page for an own password
+start.own.text                       the first start, its page for an own password
+start.own.roll                       the first start, its page for an own password
+start.password.show                  the first start, its fields for an own password
+start.password.hide                  the first start, its fields for an own password
+start.confirm.title                  the first start, its page for typing from memory
+start.confirm.look_again             the first start, its page for typing from memory
+start.sheet.title                    the first start, its page with the emergency sheet
+start.sheet.not_printed              the first start, its page with the emergency sheet
+start.sheet.only_here                the first start, its page with the emergency sheet
+start.sheet.show                     the first start, its page with the emergency sheet
+start.sheet.hide                     the first start, its page with the emergency sheet
+start.sheet.print                    the first start, its page with the emergency sheet
+start.sheet.save_pdf                 the first start, its page with the emergency sheet
+start.sheet.slip.by_hand             the first start, its page with the emergency sheet
+start.existing.title                 the first start, its pages for an existing file
+start.existing.text                  the first start, its pages for an existing file
+start.existing.drag                  the first start, its pages for an existing file
+start.existing.ending                the first start, its pages for an existing file
+start.existing.choose                the first start, its pages for an existing file
+start.existing.not_here              the first start, its pages for an existing file
+start.existing.key_file              the first start, its pages for an existing file
+start.elsewhere.title                the first start, its page for a file that is not here
+start.elsewhere.text                 the first start, its page for a file that is not here
+start.elsewhere.other_mac.title      the first start, its page for a file that is not here
+start.elsewhere.other_mac.text       the first start, its page for a file that is not here
+start.elsewhere.drive.text           the first start, its page for a file that is not here
+start.elsewhere.sharepoint.text      the first start, its page for a file that is not here
+start.elsewhere.paste_link           the first start, its page for a file that is not here
+start.ready.to_vault                 the first start, its page at the end
+start.reach.title                    the first start, its last page
+start.reach.other_shortcut           the first start, its last page
+start.reach.menu_bar.title           the first start, its last page
+start.reach.menu_bar.text            the first start, its last page
+start.reach.login.title              the first start, its last page
+start.reach.login.text               the first start, its last page
+start.reach.to_my_vault              the first start, its last page
+start.first_entry.got_it             the first start, the first entry of a new vault
+join.link.title                      the pages for joining a shared vault
+join.link.text                       the pages for joining a shared vault
+join.link.second_vault               the pages for joining a shared vault
+join.link.none                       the pages for joining a shared vault
+join.sign_in.title                   the pages for joining a shared vault
+join.sign_in.password.title          the pages for joining a shared vault
+join.sign_in.password.text           the pages for joining a shared vault
+join.sign_in.permission.title        the pages for joining a shared vault
+join.sign_in.permission.text         the pages for joining a shared vault
+join.sign_in.afterwards.title        the pages for joining a shared vault
+join.sign_in.afterwards.text         the pages for joining a shared vault
+join.sign_in.button                  the pages for joining a shared vault
+join.code.title                      the pages for joining a shared vault
+join.code.waiting                    the pages for joining a shared vault
+join.code.copy                       the pages for joining a shared vault
+join.code.copied                     the pages for joining a shared vault
+join.code.open_again                 the pages for joining a shared vault
+join.code.says_no                    the pages for joining a shared vault
+join.code.new                        the pages for joining a shared vault
+join.blocked.title                   the pages for joining a shared vault
+join.blocked.letter.title            the pages for joining a shared vault
+join.blocked.letter.copy             the pages for joining a shared vault
+join.blocked.then                    the pages for joining a shared vault
+join.blocked.sign_in_again           the pages for joining a shared vault
+join.no_access.title                 the pages for joining a shared vault
+join.no_access.other_account         the pages for joining a shared vault
+join.no_access.again                 the pages for joining a shared vault
+join.no_access.use_another           the pages for joining a shared vault
+join.which.title                     the pages for joining a shared vault
+join.which.text                      the pages for joining a shared vault
+join.which.search                    the pages for joining a shared vault
+join.which.nothing_fits              the pages for joining a shared vault
+join.which.none.title                the pages for joining a shared vault
+join.which.none.text                 the pages for joining a shared vault
+join.which.none.link.title           the pages for joining a shared vault
+join.which.none.link.text            the pages for joining a shared vault
+join.which.none.new.title            the pages for joining a shared vault
+join.which.none.new.text             the pages for joining a shared vault
+join.which.none.again                the pages for joining a shared vault
+join.which.none.account              the pages for joining a shared vault
+join.which.paste_link                the pages for joining a shared vault
+join.found.title                     the pages for joining a shared vault
+join.found.text                      the pages for joining a shared vault
+join.found.kept_in                   the pages for joining a shared vault
+join.found.saved                     the pages for joining a shared vault
+join.found.account                   the pages for joining a shared vault
+join.found.copy_kept                 the pages for joining a shared vault
+join.found.take                      the pages for joining a shared vault
+join.found.fetching                  the pages for joining a shared vault
+join.found.not_this                  the pages for joining a shared vault
+join.its_password                    the pages for joining a shared vault

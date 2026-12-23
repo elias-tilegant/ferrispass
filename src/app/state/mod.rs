@@ -3,6 +3,8 @@
 
 use crate::app::confirmed::Confirmed;
 use crate::app::recents::{self, RecentEntry};
+use crate::app::start::flow::Contents;
+use crate::app::start::made_here::MadeHere;
 use crate::app::sync_history::{self, SyncHistoryEntry};
 use crate::app::unlock::failure::UnlockFailure;
 use crate::autotype::CancellationToken;
@@ -14,8 +16,8 @@ use crate::domain::{VaultEntry, VaultSnapshot};
 use crate::keepass::limits::KdfCost;
 use crate::keepass::merge::{ConflictKind, ConflictReport, Side};
 use crate::keepass::{
-    DecodedDatabase, Deleted, EditOutcome, EntryDraft, MutationError, OpenedEntry, OtpDisplay,
-    SavePayload, StrengthReport, VaultDocument,
+    DecodedDatabase, Deleted, EditDone, EditOutcome, EntryDraft, MutationError, OpenedEntry,
+    OtpDisplay, SavePayload, StrengthReport, VaultDocument,
 };
 use crate::sync::auth::{AccessToken, DeviceCodeChallenge};
 use crate::sync::config::SyncConfig;
@@ -37,6 +39,7 @@ use zeroize::Zeroizing;
 mod binding;
 mod browse;
 mod connect;
+mod editor;
 mod failed_saves;
 mod lock;
 mod mutate;
@@ -47,10 +50,13 @@ mod routing;
 mod save;
 mod select;
 mod session;
+mod start;
+pub(crate) use start::Held;
 mod sync;
 mod sync_all;
 mod updates;
 
+pub use editor::{EditorSave, EditorState, PreviousCopy};
 pub(crate) use failed_saves::UnsavedVault;
 pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
 
@@ -179,7 +185,7 @@ impl ConnectOperationGate {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct VaultSessionId(u64);
+pub(in crate::app) struct VaultSessionId(u64);
 
 impl VaultSessionId {
     fn next() -> Self {
@@ -314,6 +320,10 @@ pub struct AppState {
     /// construction (`with_resume`), prepended on every successful unlock,
     /// persisted async. Most-recent first.
     recents: Vec<RecentEntry>,
+    /// The vaults that were made on this Mac.
+    made_here: MadeHere,
+    /// See `set_held`.
+    held_elsewhere: Vec<Held>,
     /// Favicon-download progress. Driven by `start_favicon_download`;
     /// the UI reads it to render a live "X/Y downloaded" label and
     /// disable the trigger button while a run is in flight.
@@ -728,6 +738,8 @@ impl Default for AppState {
             favicon_status: FaviconDownloadStatus::default(),
             update_status: UpdateStatus::default(),
             whats_new_info: None,
+            made_here: MadeHere::default(),
+            held_elsewhere: Vec::new(),
             parked: HashMap::new(),
             parked_order: Vec::new(),
             unpersisted_vault_sessions: HashSet::new(),

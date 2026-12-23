@@ -45,6 +45,7 @@ impl AppState {
         state.vault = initial_vault;
         state.overlay = overlay;
         state.recents = recents.entries;
+        state.made_here = MadeHere::load();
         state.whats_new_info = whats_new_info;
         state.biometric = crate::biometric::default_store();
         state.biometric_registry = crate::biometric::registry::load_or_default();
@@ -213,7 +214,7 @@ impl AppState {
     /// flow had pushed. Without this the next "Connect SharePoint" click
     /// would also re-open into whichever sub-step the user left it on
     /// (e.g. a stale "Failed" message).
-    fn unwind_connect_flow(&mut self) {
+    pub(super) fn unwind_connect_flow(&mut self) {
         self.connect_operations.advance();
         self.connect_flow = None;
         // A reconnect that's abandoned (Cancel / Esc / overlay switch) must
@@ -360,13 +361,14 @@ impl AppState {
     }
 
     /// Whether a lock would take anything away: a vault that is open, parked,
-    /// being opened or waiting for its password or its save, or a sign-in to
-    /// SharePoint under way.
+    /// being opened or waiting for its password or its save, a sign-in to
+    /// SharePoint under way, or a secret outside the state.
     pub(crate) fn has_anything_to_lock(&self) -> bool {
         !matches!(self.vault, VaultStatus::Empty)
             || !self.parked.is_empty()
             || self.connect_flow.is_some()
             || self.pending_sync.is_some()
+            || !self.held_elsewhere.is_empty()
     }
 
     /// `true` whenever any vault is unlocked in memory (active or parked).

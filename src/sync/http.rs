@@ -165,6 +165,11 @@ pub fn fetch_metadata_bytes(
 /// Transport failures and an oversized body are errors; HTTP status codes
 /// are not.
 pub fn send_metadata(request: reqwest::RequestBuilder) -> Result<MetadataResponse, TransferError> {
+    #[cfg(test)]
+    let request = match fake::answer(request) {
+        Ok(answer) => return Ok(answer),
+        Err(request) => *request,
+    };
     runtime()?.block_on(async move {
         let response = request.send().await.map_err(TransferError::transport)?;
         let status = response.status().as_u16();
@@ -295,6 +300,58 @@ async fn wall_clock_deadline(budget: Duration) {
             Err(_) => return,
         };
         tokio::time::sleep(remaining.min(WALL_CLOCK_POLL)).await;
+    }
+}
+
+/// A server for the tests of what goes through [`send_metadata`]. It sees
+/// each request as it would leave, with its real address, and nothing leaves.
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::cell::RefCell;
+
+    use super::MetadataResponse;
+
+    pub struct Asked {
+        pub method: String,
+        pub url: String,
+        pub headers: reqwest::header::HeaderMap,
+    }
+
+    type Server = Box<dyn FnMut(&Asked) -> (u16, String)>;
+
+    thread_local! {
+        static SERVER: RefCell<Option<Server>> = const { RefCell::new(None) };
+    }
+
+    /// Answers every request of this test's thread from now on.
+    pub fn serve(server: impl FnMut(&Asked) -> (u16, String) + 'static) {
+        SERVER.set(Some(Box::new(server)));
+    }
+
+    /// Gives the request back if it is for a server of the test on this Mac.
+    pub fn answer(
+        request: reqwest::RequestBuilder,
+    ) -> Result<MetadataResponse, Box<reqwest::RequestBuilder>> {
+        let (client, request) = request.build_split();
+        let request = request.expect("a request that can be sent");
+        if request.url().host_str() == Some("127.0.0.1") {
+            let request = reqwest::RequestBuilder::from_parts(client, request);
+            return Err(Box::new(request));
+        }
+        let asked = Asked {
+            method: request.method().to_string(),
+            url: request.url().to_string(),
+            headers: request.headers().clone(),
+        };
+        let (status, body) = SERVER.with_borrow_mut(|server| {
+            let server = server.as_mut().expect("a test must not reach the network");
+            server(&asked)
+        });
+        Ok(MetadataResponse {
+            status,
+            body,
+            retry_after: None,
+        })
     }
 }
 

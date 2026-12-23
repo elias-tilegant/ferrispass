@@ -1,0 +1,278 @@
+//! The rules for new passwords, by kind of entry, and what the line under the
+//! password field says.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use zeroize::Zeroizing;
+
+use super::EditKind;
+use crate::domain::Strength;
+use crate::i18n::{Language, current_language};
+use crate::keepass::password_rule::{PasswordRule, RuleKind, WordLanguage, typed_is_weak};
+use crate::{tp, tr};
+
+/// The rules an entry of this kind offers, in the order of the list. The first
+/// one is what it starts with. The rule for SAP GUI is only there for an SAP
+/// system: nobody else knows what it means.
+pub fn rule_kinds(kind: EditKind) -> &'static [RuleKind] {
+    match kind {
+        EditKind::Sap => &RuleKind::ALL,
+        EditKind::Login | EditKind::Note | EditKind::Server | EditKind::Remote => {
+            &RuleKind::ALL[1..]
+        }
+    }
+}
+
+/// A new password by `rule`.
+pub fn roll(rule: PasswordRule) -> Zeroizing<String> {
+    rule.roll(word_language())
+}
+
+/// The words of a new password are in the language the app is shown in.
+fn word_language() -> WordLanguage {
+    match current_language() {
+        Language::German => WordLanguage::German,
+        Language::English => WordLanguage::English,
+    }
+}
+
+/// The rule somebody last used, for each kind of entry. Part of the settings.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PasswordRules(BTreeMap<EditKind, PasswordRule>);
+
+impl PasswordRules {
+    /// The rule for the next password of an entry of this kind.
+    pub fn get(&self, kind: EditKind) -> PasswordRule {
+        let kinds = rule_kinds(kind);
+        let kept = self.0.get(&kind).copied();
+        kept.filter(|rule| kinds.contains(&rule.kind()))
+            .unwrap_or_else(|| PasswordRule::new(kinds[0]))
+    }
+
+    pub fn remember(&mut self, kind: EditKind, rule: PasswordRule) {
+        self.0.insert(kind, rule);
+    }
+}
+
+impl Serialize for PasswordRules {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(self.0.iter().map(|(kind, rule)| (kind.key(), rule)))
+    }
+}
+
+/// What cannot be read is left out. One field that does not parse would
+/// otherwise set all of the user's settings back to the defaults, also in a
+/// build that is older than a kind or a rule.
+impl<'de> Deserialize<'de> for PasswordRules {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let serde_json::Value::Object(stored) = Deserialize::deserialize(deserializer)? else {
+            return Ok(Self::default());
+        };
+        let rules = stored.into_iter().filter_map(|(kind, rule)| {
+            let rule = serde_json::from_value(rule).ok()?;
+            Some((EditKind::from_key(&kind)?, rule))
+        });
+        Ok(Self(rules.collect()))
+    }
+}
+
+/// How strong a password is, in one word.
+pub fn strength_word(strength: Strength) -> String {
+    match strength {
+        Strength::Weak => tr!("editor.password.weak"),
+        Strength::Fair => tr!("editor.password.medium"),
+        Strength::Strong => tr!("editor.password.strong"),
+    }
+    .to_string()
+}
+
+/// What stands under the field after a password was rolled by `rule`.
+pub fn rolled_text(rule: PasswordRule) -> String {
+    let strength = strength_word(rule.strength());
+    let length = rule.length();
+    let text = match rule.kind() {
+        RuleKind::Mixed => tp!("editor.password.mixed", length, strength = strength),
+        RuleKind::EasyToType => tp!("editor.password.easy", length, strength = strength),
+        RuleKind::SapGui => tp!("editor.password.characters", length, strength = strength),
+        RuleKind::Words => tp!("editor.password.words", length, strength = strength),
+        RuleKind::Digits => tp!("editor.password.digits", length, strength = strength),
+    };
+    if rule.kind() == RuleKind::Digits && rule.strength() == Strength::Weak {
+        // The one weak password that has its place: a PIN.
+        return tr!("editor.password.few_tries", what = text).to_string();
+    }
+    text.to_string()
+}
+
+/// What stands under the field for a password that was typed or pasted: how
+/// long it is, and that it is weak when it is. `about` is what else stands in
+/// the entry. `None` for an empty field.
+pub fn typed_text(password: &str, about: &[&str]) -> Option<String> {
+    let length = password.chars().count();
+    if length == 0 {
+        return None;
+    }
+    let text = if typed_is_weak(password, about) {
+        let strength = strength_word(Strength::Weak);
+        tp!("editor.password.characters", length, strength = strength)
+    } else {
+        tp!("editor.password.length", length)
+    };
+    Some(text.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::AppSettings;
+    use crate::i18n::shown_in;
+
+    fn german<R>(f: impl FnOnce() -> R) -> R {
+        shown_in::with(Language::German, f)
+    }
+
+    #[test]
+    fn only_an_sap_system_offers_the_rule_for_sap_gui() {
+        for kind in EditKind::ALL {
+            let kinds = rule_kinds(kind);
+            let is_sap = kind == EditKind::Sap;
+            assert_eq!(kinds.contains(&RuleKind::SapGui), is_sap, "{kind:?}");
+            let first = if is_sap {
+                RuleKind::SapGui
+            } else {
+                RuleKind::Mixed
+            };
+            assert_eq!(kinds[0], first);
+            assert_eq!(
+                PasswordRules::default().get(kind),
+                PasswordRule::new(first),
+                "{kind:?} starts with the first"
+            );
+        }
+    }
+
+    #[test]
+    fn each_kind_of_entry_remembers_its_own_rule() {
+        let mut rules = PasswordRules::default();
+        let words = PasswordRule::new(RuleKind::Words).with_length(8);
+        rules.remember(EditKind::Login, words);
+        assert_eq!(rules.get(EditKind::Login), words);
+        assert_eq!(
+            rules.get(EditKind::Server),
+            PasswordRule::new(RuleKind::Mixed)
+        );
+        // It can only have come from a file somebody edited.
+        rules.remember(EditKind::Login, PasswordRule::new(RuleKind::SapGui));
+        assert_eq!(
+            rules.get(EditKind::Login),
+            PasswordRule::new(RuleKind::Mixed)
+        );
+    }
+
+    #[test]
+    fn the_rules_come_back_from_the_settings_file() {
+        let mut settings = AppSettings::default();
+        let pin = PasswordRule::new(RuleKind::Digits).with_length(8);
+        let sap = PasswordRule::new(RuleKind::SapGui).with_symbols(false);
+        settings.password_rules.remember(EditKind::Note, pin);
+        settings.password_rules.remember(EditKind::Sap, sap);
+        let written = serde_json::to_string(&settings).expect("written");
+        let read: AppSettings = serde_json::from_str(&written).expect("read");
+        assert_eq!(read, settings);
+        assert_eq!(read.password_rules.get(EditKind::Note), pin);
+        assert_eq!(read.password_rules.get(EditKind::Sap), sap);
+    }
+
+    /// The settings of a newer build, or of somebody with a text editor. The
+    /// rest of the file must not be lost over it.
+    #[test]
+    fn a_rule_that_cannot_be_read_costs_nothing_else() {
+        let stored = |rules: serde_json::Value| {
+            let mut file = serde_json::to_value(AppSettings {
+                auto_lock_secs: Some(77),
+                ..AppSettings::default()
+            })
+            .expect("written");
+            file["password_rules"] = rules;
+            serde_json::from_value::<AppSettings>(file).expect("the file is read")
+        };
+        let read = stored(serde_json::json!({
+            "login": {"kind": "words", "length": 7},
+            "server": {"kind": "from_a_newer_build", "length": 7},
+            "remote": {"kind": "words", "length": -1},
+            "from_a_newer_build": {"kind": "words", "length": 7},
+        }));
+        assert_eq!(read.auto_lock_secs, Some(77));
+        let words = PasswordRule::new(RuleKind::Words).with_length(7);
+        assert_eq!(read.password_rules.get(EditKind::Login), words);
+        let mixed = PasswordRule::new(RuleKind::Mixed);
+        assert_eq!(read.password_rules.get(EditKind::Server), mixed);
+        assert_eq!(read.password_rules.get(EditKind::Remote), mixed);
+        for odd in [serde_json::json!(null), serde_json::json!([1, "two"])] {
+            let read = stored(odd);
+            assert_eq!(read.auto_lock_secs, Some(77));
+            assert_eq!(read.password_rules, PasswordRules::default());
+        }
+    }
+
+    #[test]
+    fn a_rolled_password_says_what_it_is() {
+        let says = |rule: PasswordRule| (rolled_text(rule), german(|| rolled_text(rule)));
+        let both = |en: &str, de: &str| (en.to_string(), de.to_string());
+        assert_eq!(
+            says(PasswordRule::new(RuleKind::Mixed)),
+            both(
+                "Strong, 20 characters, mixed.",
+                "Stark, 20 Zeichen, gemischt."
+            )
+        );
+        assert_eq!(
+            says(PasswordRule::new(RuleKind::SapGui)),
+            both("Strong, 16 characters.", "Stark, 16 Zeichen.")
+        );
+        assert_eq!(
+            says(PasswordRule::new(RuleKind::EasyToType)),
+            both(
+                "Strong, 16 characters, easy to type.",
+                "Stark, 16 Zeichen, abtippbar."
+            )
+        );
+        assert_eq!(
+            says(PasswordRule::new(RuleKind::Words).with_length(5)),
+            both("Medium, 5 words.", "Mittel, 5 Wörter.")
+        );
+        assert_eq!(
+            says(PasswordRule::new(RuleKind::Digits)),
+            both(
+                "Weak, 6 digits. Enough only where a few wrong tries lock the account.",
+                "Schwach, 6 Ziffern. Das reicht nur, wo nach wenigen falschen Versuchen gesperrt wird."
+            )
+        );
+        assert_eq!(
+            says(PasswordRule::new(RuleKind::Digits).with_length(20)),
+            both("Strong, 20 digits.", "Stark, 20 Ziffern.")
+        );
+    }
+
+    #[test]
+    fn a_typed_password_is_never_praised() {
+        assert_eq!(typed_text("", &[]), None);
+        assert_eq!(typed_text("a", &[]).as_deref(), Some("Weak, 1 character."));
+        let weak = german(|| typed_text("nora2026", &["Nora"]));
+        assert_eq!(weak.as_deref(), Some("Schwach, 8 Zeichen."));
+        let long = "vT4-hq9_Rw7mLc2+Zx8d";
+        assert_eq!(typed_text(long, &[]).as_deref(), Some("20 characters."));
+        let long = german(|| typed_text(long, &[]));
+        assert_eq!(long.as_deref(), Some("20 Zeichen."));
+    }
+
+    #[test]
+    fn the_words_are_in_the_language_of_the_app() {
+        assert_eq!(word_language(), WordLanguage::English);
+        assert_eq!(german(word_language), WordLanguage::German);
+        let words = PasswordRule::new(RuleKind::Words);
+        assert!(roll(words).starts_with(|c: char| c.is_ascii_lowercase()));
+        assert!(german(|| roll(words)).starts_with(|c: char| c.is_ascii_uppercase()));
+    }
+}

@@ -11,10 +11,10 @@ use rand::Rng;
 
 use crate::domain::Strength;
 
-const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
-const DIGITS: &[u8] = b"0123456789";
-const SYMBOLS: &[u8] = b"!@#$%^&*()-_=+[]{}<>?";
+pub(super) const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+pub(super) const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
+pub(super) const DIGITS: &[u8] = b"0123456789";
+pub(super) const SYMBOLS: &[u8] = b"!@#$%^&*()-_=+[]{}<>?";
 
 #[derive(Clone, Copy, Debug)]
 pub struct CharClasses {

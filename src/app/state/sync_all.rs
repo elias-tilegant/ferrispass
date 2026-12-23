@@ -581,6 +581,7 @@ mod tests {
             SyncConfig::new_icloud(path.clone(), path.clone(), String::new(), String::new());
         let config = SyncConfig {
             remote_bookmark: None,
+            tenant: None,
             ..config
         };
         crate::sync::config::save(&config).unwrap();

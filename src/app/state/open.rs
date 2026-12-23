@@ -157,6 +157,11 @@ impl AppState {
             },
         };
         self.active_vault_session_id = opened_session_id;
+        if let Some(opened) = &opened_path
+            && !matches!(self.biometric_attempt, BiometricAttempt::InFlight { .. })
+        {
+            self.count_typed_unlock(opened, cx);
+        }
         // Either branch ends the in-flight Touch ID attempt for this
         // path: on success the unlock screen is gone anyway, on
         // failure we replace any stale BiometricAttempt::Error with
