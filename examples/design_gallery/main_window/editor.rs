@@ -4,8 +4,8 @@
 //! an entry, is made up and stands here in German and in English, [`Fields`].
 
 use ferrispass::ui::ds::components::main_window::{
-    EditBar, EditField, EditLine, EditNote, HiddenField, KindChoice, KindWords, PlaceChoice,
-    PlaceList, PlaceWord, RemovedField, SaveButton,
+    AddLine, EditBar, EditField, EditLine, EditNote, HiddenField, KindChoice, KindWords,
+    PlaceChoice, PlaceList, PlaceWord, RemovedField, SaveButton,
 };
 use ferrispass::{tp, tr};
 use gpui_component::input::TextareaState;
@@ -330,6 +330,14 @@ impl Ed<'_> {
         EditLine::new(self.shape, name).field(field)
     }
 
+    pub fn adds(&self, words: &[Add]) -> AddLine {
+        words
+            .iter()
+            .fold(AddLine::new("add", self.shape), |line, add| {
+                line.word(add.word(), |_, _, _| {})
+            })
+    }
+
     fn remove(&self, id: &'static str, field: SharedString) -> Tool {
         Tool::new(id, FpIcon::Close, tr!("main.edit.remove", field = field)).on_click(|_, _, _| {})
     }
@@ -345,6 +353,30 @@ pub fn file_stays() -> SharedString {
         "Die entfernte Datei bleibt unter Frühere Versionen.",
         "The removed file stays under Earlier versions.",
     )
+}
+
+/// What else an entry can have.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Add {
+    Code,
+    Until,
+    Tags,
+    Own,
+    File,
+}
+
+impl Add {
+    pub const ALL: [Add; 5] = [Add::Code, Add::Until, Add::Tags, Add::Own, Add::File];
+
+    fn word(self) -> SharedString {
+        match self {
+            Self::Code => tr!("main.edit.one_time_code"),
+            Self::Until => tr!("main.facts.valid_until"),
+            Self::Tags => tr!("main.edit.tags"),
+            Self::Own => tr!("main.edit.own_field"),
+            Self::File => tr!("main.edit.file"),
+        }
+    }
 }
 
 // ------------------------------------------------ an entry that exists --

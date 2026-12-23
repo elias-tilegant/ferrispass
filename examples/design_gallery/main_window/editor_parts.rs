@@ -10,7 +10,7 @@ use ferrispass::ui::ds::components::main_window::{
     SelectField,
 };
 
-use super::editor::{Ed, Kind, Uses, file_stays};
+use super::editor::{Add, Ed, Kind, Uses, file_stays};
 use super::*;
 
 /// The page: what is around the fields, the fields, and the password, in a
@@ -126,6 +126,7 @@ fn around_the_fields(ed: &Ed) -> Vec<Div> {
             "keyboard focus on the place",
             head_with(ed, kinds(), ed.place(home(), false).ringed(true)),
         ),
+        part("what can be added", ed.adds(&Add::ALL)),
     ]
 }
 

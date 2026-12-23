@@ -695,6 +695,13 @@ main:
     new_folder_named_in:
       en: New folder “%{name}” in %{folder}
       de: Neuer Ordner „%{name}“ in %{folder}
+    # What else the entry can have.
+    add:
+      en: Add
+      de: Hinzufügen
+    add_one:
+      en: "Add: %{field}"
+      de: "Hinzufügen: %{field}"
     one_time_code:
       en: One-time code
       de: Einmalcode

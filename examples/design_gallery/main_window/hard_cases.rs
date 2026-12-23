@@ -10,7 +10,7 @@
 use ferrispass::ui::ds::components::main_window::*;
 use gpui::Stateful;
 
-use super::editor::{Ed, Kind, Uses};
+use super::editor::{Add, Ed, Kind, Uses};
 use super::editor_parts::head;
 use super::*;
 
@@ -508,7 +508,8 @@ fn hard_editor(samples: &Samples, shape: EntryShape, cx: &App) -> Vec<Div> {
                             .on_undo(|_, _, _| {})
                             .on_open(|_, _, _| {}),
                     ),
-                ),
+                )
+                .child(ed.adds(&Add::ALL)),
         ),
     ]
 }

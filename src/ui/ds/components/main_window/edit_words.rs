@@ -1,20 +1,28 @@
-//! The words of the editor that are pressed, such as one that opens a list.
+//! The words of the editor that are pressed: one that opens a list, and the
+//! line of what else an entry can have.
 //!
 //! A word stands on the axis like any other text. Its surface shows under the
 //! pointer and while its list is open, and reaches 6 around it.
 
+use std::rc::Rc;
+
 use gpui::{
-    App, Div, ElementId, Hsla, InteractiveElement as _, ParentElement as _, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::super::button::PRESSED_OPACITY;
+use super::super::AccessibilityId;
+use super::super::button::{ClickHandler, PRESSED_OPACITY};
+use super::EntryShape;
+use super::axis::label;
 use super::control::{Press, Tool, outside_ring};
 use super::drop_list::cover;
-use super::editor::Change;
+use super::editor::{Change, edit_line, label_words};
 use super::mark::VaultMark;
 use super::name::FadingName;
 use super::nodes::spoken;
+use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
@@ -23,8 +31,10 @@ use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, u};
 /// How far the surface of a word reaches beyond it, in points.
 const AROUND: f32 = dimension::SPACE_6;
 
-/// The height of a word, in points.
+/// The height of a word and of one in the line of what can be added, in
+/// points.
 const WORD: f32 = 22.;
+const ADDED: f32 = 24.;
 
 /// The group a word makes for its text, which fades on another color under
 /// the pointer.
@@ -176,11 +186,86 @@ fn small_tool(tool: Tool) -> Div {
         .child(tool.in_field())
 }
 
+/// The line of what else the entry can have. A press puts the field in its
+/// place, and the word leaves the line.
+#[derive(IntoElement)]
+pub struct AddLine {
+    id: ElementId,
+    shape: EntryShape,
+    words: Vec<(SharedString, ClickHandler, Option<AccessibilityId>)>,
+}
+
+impl AddLine {
+    pub fn new(id: impl Into<ElementId>, shape: EntryShape) -> Self {
+        Self {
+            id: id.into(),
+            shape,
+            words: Vec::new(),
+        }
+    }
+
+    /// One thing to add: "One-time code".
+    pub fn word(
+        mut self,
+        words: impl Into<SharedString>,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.words.push((words.into(), Rc::new(handler), None));
+        self
+    }
+
+    /// The id of the last word for UI tests.
+    pub fn accessibility_id(mut self, id: AccessibilityId) -> Self {
+        if let Some((_, _, slot)) = self.words.last_mut() {
+            *slot = Some(id);
+        }
+        self
+    }
+}
+
+impl RenderOnce for AddLine {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let shape = self.shape;
+        let title = tr!("main.edit.add");
+        let words: Vec<AnyElement> = self
+            .words
+            .into_iter()
+            .enumerate()
+            .map(|(at, (words, handler, id))| {
+                // "Add" stands before all of them, and somebody who hears one
+                // word hears it, too.
+                let name = tr!("main.edit.add_one", field = words);
+                let mut word = Word::new((self.id.clone(), at.to_string()), name, words);
+                word.press = word.press.handler(Some(handler));
+                word.press.accessibility_id = id;
+                word.height = ADDED;
+                word.medium = true;
+                word.alone(window, cx).into_any_element()
+            })
+            .collect();
+        let value = spoken(
+            div()
+                .id(self.id)
+                .role(Role::Group)
+                .aria_label(title.clone()),
+        )
+        .debug_selector(|| "fp-edit-adds".into())
+        .flex()
+        .flex_wrap()
+        .pt(u(dimension::SPACE_6 + 1.))
+        .gap_y(u(dimension::SPACE_4))
+        .gap_x(u(18.))
+        .children(words);
+        let label = label_words(label(shape, title), false, cx.ds().colors);
+        edit_line(shape, Some(label), 11., div().child(value), cx)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
+    use std::cell::RefCell;
 
-    use gpui::{ClickEvent, IntoElement as _, Role, TestAppContext};
+    use gpui::{Modifiers, TestAppContext};
 
     use super::super::super::probe;
     use super::super::nodes::heard;
@@ -263,6 +348,71 @@ mod tests {
             ]
         );
         assert!(said.iter().all(|node| node.role == Role::Button));
+    }
+
+    /// Everything that can be added is a button with the whole sentence as its
+    /// name, and a press runs its own handler. The words go on in the next line
+    /// and stay whole.
+    #[gpui::test]
+    fn what_can_be_added(cx: &mut TestAppContext) {
+        const WORDS: [&str; 5] = [
+            "One-time code",
+            "Valid until",
+            "Tags",
+            "Custom field",
+            "File",
+        ];
+        fn line(shape: EntryShape, pressed: &Rc<RefCell<Vec<usize>>>) -> AddLine {
+            let line = AddLine::new("add", shape);
+            WORDS
+                .into_iter()
+                .enumerate()
+                .fold(line, |line, (at, word)| {
+                    let pressed = pressed.clone();
+                    line.word(word, move |_, _, _| pressed.borrow_mut().push(at))
+                })
+        }
+        let pressed = Rc::new(RefCell::new(Vec::new()));
+        let kept = pressed.clone();
+        let said = heard::of(cx, move |_, _| {
+            line(EntryShape::default(), &kept).into_any_element()
+        });
+        assert_eq!(
+            heard::names(&said),
+            [
+                "Add: One-time code",
+                "Add: Valid until",
+                "Add: Tags",
+                "Add: Custom field",
+                "Add: File",
+                // The group around them is built last.
+                "Add",
+            ]
+        );
+        assert_eq!(said[5].role, Role::Group);
+        assert!(said[..5].iter().all(|node| node.pressable));
+
+        let mut heights = Vec::new();
+        for width in [628., 400.] {
+            let kept = pressed.clone();
+            let shape = EntryShape::for_width(px(width), px(13.));
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(13.));
+                div()
+                    .debug_selector(|| "whole".into())
+                    .w(px(width - 2. * shape.margin()))
+                    .child(line(shape, &kept))
+                    .into_any_element()
+            });
+            let whole = cx.debug_bounds("whole").expect("the line");
+            let last = cx.debug_bounds("fp-word").expect("the last word");
+            assert!(last.right() <= whole.right() + px(AROUND), "{width}");
+            assert_eq!(cx.debug_bounds("fp-name-fade"), None, "nothing is cut");
+            heights.push(whole.size.height);
+            cx.simulate_click(last.center(), Modifiers::default());
+        }
+        assert!(heights[1] > heights[0], "{heights:?}");
+        assert_eq!(*pressed.borrow(), [4, 4]);
     }
 
     /// The surface of a word reaches around it, so its text stands on the axis

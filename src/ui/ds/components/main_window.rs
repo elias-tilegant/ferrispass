@@ -55,6 +55,7 @@ pub use edit_bar::{EditBar, SaveButton};
 pub use edit_head::EditTitle;
 pub use edit_kinds::{KindChoice, KindPick, KindWords, KindsOpen};
 pub use edit_place::{PlaceChoice, PlaceList, PlacePick, PlaceWord};
+pub use edit_words::AddLine;
 pub use editor::{
     EditField, EditLine, EditNote, EditPart, HiddenField, RemovedField, Replaced, SelectField,
 };
