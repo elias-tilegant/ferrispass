@@ -154,8 +154,6 @@ id = "network"
 de = ["Erst verbinden", "Weg ins Netz"]
 en = ["Connect first", "Way into the network"]
 avoid_de = ["Route"]
-# The router at home is a device and has no other name.
-allow_keys = ["main.password.*_router"]
 
 [[term]]
 id = "pending"

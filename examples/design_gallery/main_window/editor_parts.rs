@@ -4,13 +4,16 @@
 //! A list that hangs under a word lies over what follows, so a part with an
 //! open one has room under it here.
 
-use ferrispass::tr;
 use ferrispass::ui::ds::components::main_window::{
     EditField, EditLine, EditNote, EditTitle, KindWords, KindsOpen, PasswordField, PlaceList,
     PlaceWord, RuleKind, RuleList, SaysRoom, SelectField,
 };
+use ferrispass::{tp, tr};
 
-use super::editor::{Add, Ed, Kind, Rolled, Uses, failed_says, file_stays, only_here, open_step};
+use super::editor::{
+    Add, Ed, Kind, Rolled, Uses, failed_says, file_stays, missing, now_website, old_is_gone,
+    only_here, open_step, then_website,
+};
 use super::*;
 
 /// The page: what is around the fields, the fields, and the password, in a
@@ -81,19 +84,12 @@ fn around_the_fields(ed: &Ed) -> Vec<Div> {
     let shape = ed.shape;
     let login = || EntryTile::new(FpIcon::TypeWeb);
     let kinds = || ed.kinds(Uses::Private, Kind::Web).of_entry();
-    let missing = |fields: &[SharedString]| {
-        fields
-            .iter()
-            .fold(ed.says(SaysRoom::Action), |says, field| {
-                says.missing(field.clone(), |_, _, _| {})
-            })
-    };
-    let number = say("Systemnummer", "system number");
+    let missing = |fields: &[SharedString]| missing(ed.says(SaysRoom::Action), fields);
+    let number = tr!("editor.check.name.system_number");
+    let server = tr!("editor.check.name.server");
+    let password = tr!("editor.check.name.password");
     let applies = tr!("main.edit.applies_to", vault = team());
-    let elsewhere = tr!(
-        "main.edit.changed_elsewhere",
-        when = say("heute um 10:41", "today at 10:41")
-    );
+    let elsewhere = tr!("editor.changed.password");
     vec![
         part("the bar", ed.bar(1)),
         part("nothing changed", ed.bar_at_rest()),
@@ -142,10 +138,7 @@ fn around_the_fields(ed: &Ed) -> Vec<Div> {
         ),
         part("whom it reaches", ed.says(SaysRoom::Action).note(applies)),
         part("what is missing", missing(std::slice::from_ref(&number))),
-        part(
-            "more that is missing",
-            missing(&[number, "Server".into(), say("Passwort", "password")]),
-        ),
+        part("more that is missing", missing(&[number, server, password])),
         part(
             "changed elsewhere",
             ed.says(SaysRoom::Action).elsewhere(elsewhere),
@@ -155,10 +148,7 @@ fn around_the_fields(ed: &Ed) -> Vec<Div> {
             ed.says(SaysRoom::Action).failed(failed_says(false)),
         ),
         part("what can be added", ed.adds(&Add::ALL)),
-        part(
-            "after a rolled password",
-            open_step(shape, tr!("main.password.now_website")),
-        ),
+        part("after a rolled password", open_step(shape, now_website())),
         part("after closing on a failed save", only_here(shape)),
     ]
 }
@@ -206,19 +196,19 @@ fn fields(ed: &Ed) -> Vec<Div> {
     let shape = ed.shape;
     let line = |field: EditField| EditLine::new(shape, user()).field(field);
     let text = |id| ed.text(id, user(), "mail");
-    let role = || tr!("main.edit.role");
+    let role = || tr!("editor.label.role");
     let pick = |id| {
         SelectField::new(id, role(), Role::Development.word())
             .width(150.)
             .on_open(|_, _, _| {})
     };
     let role_line = |field: SelectField| EditLine::new(shape, role()).field(field);
-    let code = tr!("main.edit.one_time_code");
+    let code = tr!("glossary.one_time_code");
     let wrong = EditLine::new(shape, code)
         .field(ed.code_field("city-wrong-code").wrong(true))
         .under(EditNote::wrong(
             "wrong-says",
-            tr!("main.edit.key_is_a_code"),
+            tr!("editor.check.code_not_key"),
         ));
     vec![
         part("a field", line(text("f1"))),
@@ -255,19 +245,15 @@ fn fields(ed: &Ed) -> Vec<Div> {
 }
 
 fn passwords(ed: &Ed) -> Vec<Div> {
-    let then = || tr!("main.password.then_website");
     let field = || ed.password_field();
     let easy = || {
         let list = RuleList::new(RuleKind::EasyToType, 16, 1)
             .between(4, 64)
-            .says(
-                tr!(
-                    "main.password.made_of.easy_to_type",
-                    strength = tr!("main.password.strength.medium"),
-                    count = 16
-                ),
-                None,
-            );
+            .says(tp!(
+                "editor.password.easy",
+                16,
+                strength = tr!("editor.password.medium")
+            ));
         field()
             .revealed(Zeroizing::new("hkma 7wpe 3tqx 9bnr".into()), true)
             .rule(Some(list))
@@ -295,7 +281,7 @@ fn passwords(ed: &Ed) -> Vec<Div> {
         part(
             "rolled",
             ed.password(field().on_undo(|_, _, _| {}).roll_ringed(true))
-                .under(ed.rolled_says(Rolled::Mixed, then(), false)),
+                .under(ed.rolled_says(Rolled::Mixed, then_website(), false)),
         ),
         part(
             "rolled and shown",
@@ -312,7 +298,7 @@ fn passwords(ed: &Ed) -> Vec<Div> {
         part(
             "the vault keeps no earlier versions",
             ed.password(field().on_undo(|_, _, _| {}))
-                .under(EditNote::hint("old-says", tr!("main.password.old_is_gone"))),
+                .under(EditNote::hint("old-says", old_is_gone())),
         ),
         part(
             "another one was saved elsewhere",

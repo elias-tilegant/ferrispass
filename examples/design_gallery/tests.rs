@@ -372,7 +372,7 @@ fn nothing_jumps_when_somebody_starts_to_edit(cx: &mut TestAppContext) {
                         draws,
                     })
                 });
-                let [user, password] = [tr!("main.field.user"), tr!("main.field.password")]
+                let [user, password] = [tr!("editor.label.user"), tr!("editor.label.password")]
                     .map(|label| &*format!("fp-label {label}").leak());
                 let part = |cx: &mut VisualTestContext, part| {
                     let bounds = cx.debug_bounds(part);

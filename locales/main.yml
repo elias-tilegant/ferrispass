@@ -397,22 +397,10 @@ main:
       en: Handed to SAP GUI, %{time}. Launch file is deleted in %{seconds} s.
       de: An SAP GUI übergeben, %{time}. Startdatei wird in %{seconds} s gelöscht.
   field:
-    user:
-      en: User
-      de: Benutzer
     # The user SAP GUI signs in with, when the entry has another one.
     sap_user:
       en: SAP user
       de: SAP-Benutzer
-    password:
-      en: Password
-      de: Passwort
-    website:
-      en: Website
-      de: Website
-    address:
-      en: Address
-      de: Adresse
     # For a field somebody added to the entry, by its name.
     copy_failed:
       en: "“%{field}” couldn't be copied."
@@ -434,9 +422,6 @@ main:
       en: Copy %{field}
       de: "%{field} kopieren"
   line:
-    label:
-      en: System line
-      de: Systemlinie
     leads_to:
       en: Leads to
       de: Führt zu
@@ -449,24 +434,9 @@ main:
       en: shown
       de: geöffnet
   facts:
-    server:
-      en: Server
-      de: Server
-    program:
-      en: App
-      de: Programm
-    portal:
-      en: Portal
-      de: Portal
     window:
       en: Window
       de: Fenster
-    valid_until:
-      en: Valid until
-      de: Gültig bis
-    notes:
-      en: Notes
-      de: Notizen
     changed:
       en: Changed
       de: Geändert
@@ -662,107 +632,12 @@ main:
     symbols:
       en: Symbols
       de: Sonderzeichen
-    # How strong a password is, one word.
-    strength:
-      weak:
-        en: Weak
-        de: Schwach
-      medium:
-        en: Medium
-        de: Mittel
-      strong:
-        en: Strong
-        de: Stark
-    # What a password is made of, after its strength.
-    made_of:
-      mixed:
-        en: "%{strength}, %{count} characters, mixed."
-        de: "%{strength}, %{count} Zeichen, gemischt."
-      easy_to_type:
-        en: "%{strength}, %{count} characters, easy to type."
-        de: "%{strength}, %{count} Zeichen, abtippbar."
-      words:
-        en: "%{strength}, %{count} words."
-        de: "%{strength}, %{count} Wörter."
-      digits:
-        en: "%{strength}, %{count} digits."
-        de: "%{strength}, %{count} Ziffern."
-      sap_gui:
-        en: "%{strength}, %{count} characters, for SAP GUI."
-        de: "%{strength}, %{count} Zeichen, für SAP GUI."
-      # In a narrow entry, where the kind has no room.
-      short:
-        en: "%{strength}, %{count} characters."
-        de: "%{strength}, %{count} Zeichen."
-    # Under the length of six digits.
-    digits_hint:
-      en: Enough only where a few wrong tries lock the account.
-      de: Das reicht nur, wo nach wenigen falschen Versuchen gesperrt wird.
-    # A typed password: how long it is, and nothing that praises it.
-    typed:
-      one:
-        en: "%{count} character."
-        de: "%{count} Zeichen."
-      other:
-        en: "%{count} characters."
-        de: "%{count} Zeichen."
-    old_stays:
-      en: The old one stays under Earlier versions.
-      de: Das bisherige bleibt unter Frühere Versionen.
-    old_stays_short:
-      en: The old one is kept.
-      de: Das bisherige bleibt erhalten.
-    old_is_gone:
-      en: This vault keeps no earlier versions. Once saved, the old password is gone, and the website may still ask you for it.
-      de: Dieser Tresor hebt keine früheren Versionen auf. Nach dem Sichern ist das bisherige Passwort weg, auf der Website brauchst du es vielleicht noch.
-    # What is still to do elsewhere, before the entry is saved.
-    then_website:
-      en: After saving, change it on the website too.
-      de: Ändere es nach dem Sichern auch auf der Website.
-    then_elsewhere:
-      en: After saving, change it wherever you sign in with it too.
-      de: Ändere es nach dem Sichern auch dort, wo du dich damit anmeldest.
-    then_router:
-      en: After saving, change it in the router too.
-      de: Ändere es nach dem Sichern auch im Router.
-    then_server:
-      en: After saving, change it on %{server} too.
-      de: Ändere es nach dem Sichern auch auf %{server}.
-    then_system:
-      en: After saving, change it in %{system} too, or it won't work there.
-      de: Ändere es nach dem Sichern auch in %{system}, sonst gilt es dort nicht.
-    # The same after it, in the notice of the entry.
-    now_website:
-      en: The new password is saved. Now change it on the website too.
-      de: Das neue Passwort ist gesichert. Ändere es jetzt auch auf der Website.
-    now_elsewhere:
-      en: The new password is saved. Now change it wherever you sign in with it too.
-      de: Das neue Passwort ist gesichert. Ändere es jetzt auch dort, wo du dich damit anmeldest.
-    now_router:
-      en: The new password is saved. Now change it in the router too.
-      de: Das neue Passwort ist gesichert. Ändere es jetzt auch im Router.
-    now_server:
-      en: The new password is saved. Now change it on %{server} too.
-      de: Das neue Passwort ist gesichert. Ändere es jetzt auch auf %{server}.
-    now_system:
-      en: "%{system} does not know the new password yet. Change it there right away, or signing in fails."
-      de: "%{system} kennt das neue Passwort noch nicht. Ändere es dort gleich, sonst scheitert das Anmelden."
-    now_system_team:
-      en: "%{system} does not know the new password yet. Change it there right away, or signing in fails for everyone on the team."
-      de: "%{system} kennt das neue Passwort noch nicht. Ändere es dort gleich, sonst scheitert das Anmelden für alle im Team."
     copy_previous:
       en: Copy the previous one
       de: Voriges kopieren
     done:
       en: Done
       de: Erledigt
-    not_valid_yet:
-      en: Uses the new password, which is not valid there yet.
-      de: Nimmt das neue Passwort, das dort noch nicht gilt.
-    # The launch file for SAP GUI cannot carry these two characters.
-    no_launch_file:
-      en: The launch file for SAP GUI cannot carry & and =. FerrisPass can type the password in instead.
-      de: Die Startdatei für SAP GUI kann & und = nicht übernehmen. FerrisPass kann das Passwort stattdessen eintippen.
   edit:
     name:
       en: Name
@@ -772,27 +647,12 @@ main:
       en: Kind
       de: Art
     kinds:
-      web:
-        en: Web login
-        de: Web-Zugang
-      note:
-        en: Note
-        de: Notiz
       wifi:
         en: Wi-Fi
         de: WLAN
       card:
         en: Card
         de: Karte
-      server:
-        en: Server
-        de: Server
-      remote_access:
-        en: Remote access
-        de: Fernzugang
-      sap:
-        en: SAP system
-        de: SAP-System
     more_kinds:
       en: More
       de: Mehr
@@ -819,11 +679,11 @@ main:
       en: Search folders
       de: Ordner suchen
     new_folder:
-      en: New folder ...
-      de: Neuer Ordner ...
+      en: New folder…
+      de: Neuer Ordner…
     new_folder_in:
-      en: New folder in %{folder} ...
-      de: Neuer Ordner in %{folder} ...
+      en: New folder in %{folder}…
+      de: Neuer Ordner in %{folder}…
     new_folder_named:
       en: New folder “%{name}”
       de: Neuer Ordner „%{name}“
@@ -837,21 +697,13 @@ main:
     add_one:
       en: "Add: %{field}"
       de: "Hinzufügen: %{field}"
-    one_time_code:
-      en: One-time code
-      de: Einmalcode
-    tags:
-      en: Tags
-      de: Schlagwörter
-    own_field:
-      en: Custom field
-      de: Eigenes Feld
-    file:
-      en: File
-      de: Datei
     field_menu:
       en: Rename, hide, remove
       de: Umbenennen, verbergen, entfernen
+    # The chevron at a field somebody types in, with what is often there.
+    suggestions:
+      en: "Suggestions: %{field}"
+      de: "Vorschläge: %{field}"
     remove:
       en: Remove %{field}
       de: "%{field} entfernen"
@@ -881,18 +733,9 @@ main:
       en: Name on card
       # The no-break space puts "der" on the line of "Karte".
       de: "Name auf der\u00a0Karte"
-    connect_with:
-      en: Connect with
-      de: Verbinden mit
-    port:
-      en: Port
-      de: Port
     not_needed:
       en: Not needed
       de: Nicht nötig
-    role:
-      en: Role
-      de: Rolle
     in_days:
       one:
         en: in %{count} day
@@ -907,38 +750,12 @@ main:
     key_empty_short:
       en: Key or link
       de: Schlüssel oder Link
-    key_found:
-      en: Key recognized. Once saved, you can copy the code.
-      de: Schlüssel erkannt. Nach dem Sichern kannst du den Code kopieren.
-    key_is_a_code:
-      en: This is a code, not the key. The key is on the website next to the QR code, and it is longer.
-      de: Das ist ein Code, nicht der Schlüssel. Der steht auf der Website beim QR-Code und ist länger.
-    key_wrong:
-      en: This is not a key. It is on the website next to the QR code, as a long run of letters and digits or as a link.
-      de: Das ist kein Schlüssel. Er steht auf der Website beim QR-Code, als lange Folge aus Buchstaben und Ziffern oder als Link.
-    # The sentence about the whole entry.
-    missing:
-      one:
-        en: "Still missing to sign in: %{fields}."
-        de: "Zum Anmelden fehlt noch %{fields}."
-      other:
-        en: "Still missing to sign in: %{fields}."
-        de: "Zum Anmelden fehlen noch %{fields}."
-    and:
-      en: and
-      de: und
     go_to:
       en: Go to %{field}
       de: Zum Feld %{field}
-    complete:
-      en: Everything is there to sign in.
-      de: Alles da zum Anmelden.
     applies_to:
       en: Once saved, this applies to all in %{vault}.
       de: Gilt nach dem Sichern für alle in %{vault}.
-    system_number_wrong:
-      en: Two digits, for example 00, or the whole port, for example 3200.
-      de: Zwei Ziffern, zum Beispiel 00, oder der ganze Port, zum Beispiel 3200.
     # Something is not what is saved, and the way back.
     changed:
       en: changed
@@ -979,19 +796,6 @@ main:
     keep_editing_short:
       en: Back
       de: Zurück
-    # Saving failed: why, and then where the changes are or what happens next.
-    not_saved:
-      en: "Not saved: %{reason}"
-      de: "Nicht gesichert: %{reason}"
-    still_here:
-      en: Your changes are still in FerrisPass, but not in the file.
-      de: Deine Änderungen sind noch in FerrisPass, aber nicht in der Datei.
-    keeps_trying:
-      en: FerrisPass keeps trying while it is running.
-      de: FerrisPass versucht es weiter, solange es offen ist.
-    no_room:
-      en: there is no room left on this Mac.
-      de: Auf diesem Mac ist kein Platz mehr.
     close:
       en: Close
       de: Schließen
@@ -1001,17 +805,8 @@ main:
     only_here:
       en: Not saved yet, only in FerrisPass
       de: Noch nicht gesichert, nur in FerrisPass
-    # Somebody else changed the same field meanwhile.
-    changed_elsewhere:
-      en: The password was changed elsewhere too, %{when}.
-      de: Das Passwort wurde auch woanders geändert, %{when}.
-    other_from:
-      en: From %{time}
-      de: Von %{time}
-    take_this_one:
-      en: Take this one
-      de: Dieses nehmen
-    # Two sentences, each on a line of its own.
+    # The password was changed elsewhere too, and this one is saved now. Two
+    # sentences, each on a line of its own.
     yours_applies:
       en: "If you save, your password applies.\nThe other one stays under Earlier versions."
       de: "Wenn du sicherst, gilt dein Passwort.\nDas andere bleibt unter Frühere Versionen."
@@ -1027,16 +822,7 @@ entry:
     production_question_plain:
       en: "%{system} is a production system. Sign in?"
       de: "%{system} ist ein Produktivsystem. Anmelden?"
-    # The fields of an SAP system in the editor.
-    client:
-      en: SAP client
-      de: Mandant
-    system_number:
-      en: System number
-      de: Systemnummer
-    sid:
-      en: SID
-      de: SID
+    # In the empty field for the server, in the editor.
     server_empty:
       en: Application server or address
       de: Anwendungsserver oder Adresse

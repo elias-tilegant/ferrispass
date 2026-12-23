@@ -886,15 +886,13 @@ pub enum Kind {
 impl Kind {
     fn choice(self) -> KindChoice {
         match self {
-            Self::Web => KindChoice::new(FpIcon::TypeWeb, tr!("main.edit.kinds.web")),
-            Self::Note => KindChoice::new(FpIcon::TypeNote, tr!("main.edit.kinds.note")),
+            Self::Web => KindChoice::new(FpIcon::TypeWeb, tr!("glossary.type.web_login")),
+            Self::Note => KindChoice::new(FpIcon::TypeNote, tr!("editor.label.note")),
             Self::Wifi => KindChoice::new(FpIcon::TypeWifi, tr!("main.edit.kinds.wifi")),
             Self::Card => KindChoice::new(FpIcon::TypeCard, tr!("main.edit.kinds.card")),
-            Self::Server => KindChoice::new(FpIcon::TypeServer, tr!("main.edit.kinds.server")),
-            Self::Remote => {
-                KindChoice::new(FpIcon::TypeRemote, tr!("main.edit.kinds.remote_access"))
-            }
-            Self::Sap => KindChoice::new(FpIcon::TypeSap, tr!("main.edit.kinds.sap")),
+            Self::Server => KindChoice::new(FpIcon::TypeServer, tr!("glossary.type.server")),
+            Self::Remote => KindChoice::new(FpIcon::TypeRemote, tr!("glossary.type.remote_access")),
+            Self::Sap => KindChoice::new(FpIcon::TypeSap, tr!("glossary.type.sap_system")),
         }
     }
 }
@@ -929,20 +927,16 @@ pub enum Rolled {
 impl Rolled {
     /// How strong it is and what it is made of.
     fn made_of(self) -> SharedString {
-        let strong = tr!("main.password.strength.strong");
+        let strong = tr!("editor.password.strong");
         match self {
-            Self::Mixed => tr!("main.password.made_of.mixed", strength = strong, count = 20),
-            Self::Words => tr!("main.password.made_of.words", strength = strong, count = 5),
-            Self::Digits => tr!(
-                "main.password.made_of.digits",
-                strength = tr!("main.password.strength.weak"),
-                count = 6
-            ),
-            Self::SapGui => tr!(
-                "main.password.made_of.sap_gui",
-                strength = strong,
-                count = 16
-            ),
+            Self::Mixed => tp!("editor.password.mixed", 20, strength = strong),
+            Self::Words => tp!("editor.password.words", 5, strength = strong),
+            Self::Digits => {
+                let weak = tr!("editor.password.weak");
+                let what = tp!("editor.password.digits", 6, strength = weak);
+                tr!("editor.password.few_tries", what = what)
+            }
+            Self::SapGui => tp!("editor.password.characters", 16, strength = strong),
         }
     }
 
@@ -964,10 +958,9 @@ impl Rolled {
             Self::Digits => (RuleKind::Digits, 6, 3),
             Self::SapGui => (RuleKind::SapGui, 16, 0),
         };
-        let hint = (self == Self::Digits).then(|| tr!("main.password.digits_hint"));
         let list = RuleList::new(kind, length, at)
             .between(4, 64)
-            .says(self.made_of(), hint);
+            .says(self.made_of());
         match self {
             Self::Mixed | Self::SapGui => list.symbols(true),
             Self::Words | Self::Digits => list,
@@ -1115,16 +1108,16 @@ impl Ed<'_> {
     }
 
     fn website(&self, key: &str) -> EditLine {
-        let name = tr!("main.field.website");
+        let name = tr!("editor.label.website");
         EditLine::new(self.shape, name.clone()).field(self.text("website", name, key).identifier())
     }
 
     fn user(&self, key: &str) -> EditLine {
-        self.line(tr!("main.field.user"), "user", key)
+        self.line(tr!("editor.label.user"), "user", key)
     }
 
     pub fn notes(&self, key: &str) -> EditLine {
-        let name = tr!("main.facts.notes");
+        let name = tr!("editor.label.notes");
         let field = EditField::area("notes", name.clone(), self.samples.fields.area(key));
         let field = if key == "city-more" {
             field.on_undo(|_, _, _| {})
@@ -1136,11 +1129,11 @@ impl Ed<'_> {
 
     /// The field for a password, hidden, with everything it can do.
     pub fn password_field(&self) -> PasswordField {
-        PasswordField::new("password", tr!("main.field.password"), self.shape)
+        PasswordField::new("password", tr!("editor.label.password"), self.shape)
             .hangs_in(&self.room)
             .on_eye(|_, _, _| {})
             .on_edit(|_, _| {})
-            .on_replace(|_, _, _| {})
+            .on_clear(|_, _| {})
             .on_roll(|_, _, _| {})
             .on_rule(|_, _, _| {})
             .on_open(0, |_, _, _| {})
@@ -1150,43 +1143,29 @@ impl Ed<'_> {
     pub fn password_empty(&self) -> PasswordField {
         let state = self.samples.fields.line("password");
         self.password_field()
-            .empty(self.secret_input(state, true), state)
+            .empty(state, secret_input(state, true))
     }
 
     /// A password that somebody typed and shows.
     fn password_typed(&self, key: &str) -> PasswordField {
         let state = self.samples.fields.line(key);
         self.password_field()
-            .typed(self.secret_input(state, false), state, true)
-    }
-
-    fn secret_input(&self, state: &Entity<InputState>, protected: bool) -> SecretInput {
-        SecretInput::new(state, protected, None)
-            .name(tr!("main.field.password"))
-            .in_password_field()
+            .typed(state, true, secret_input(state, false))
     }
 
     pub fn password(&self, field: PasswordField) -> EditLine {
-        EditLine::new(self.shape, tr!("main.field.password")).field(field)
+        EditLine::new(self.shape, tr!("editor.label.password")).field(field)
     }
 
     /// What was rolled, what becomes of the old one, and what is still to do
     /// elsewhere.
     pub fn rolled_says(&self, rolled: Rolled, then: SharedString, away: bool) -> EditNote {
         let narrow = self.shape.narrow();
-        let made_of = if narrow && rolled == Rolled::SapGui {
-            tr!(
-                "main.password.made_of.short",
-                strength = tr!("main.password.strength.strong"),
-                count = 16
-            )
-        } else {
-            rolled.made_of()
-        };
+        let made_of = rolled.made_of();
         let old = if narrow {
-            tr!("main.password.old_stays_short")
+            tr!("editor.step.kept_short")
         } else {
-            tr!("main.password.old_stays")
+            tr!("editor.step.kept")
         };
         EditNote::new("password-says", format!("{made_of} {old}"))
             .then(then)
@@ -1252,11 +1231,11 @@ impl Add {
 
     fn word(self) -> SharedString {
         match self {
-            Self::Code => tr!("main.edit.one_time_code"),
-            Self::Until => tr!("main.facts.valid_until"),
-            Self::Tags => tr!("main.edit.tags"),
-            Self::Own => tr!("main.edit.own_field"),
-            Self::File => tr!("main.edit.file"),
+            Self::Code => tr!("glossary.one_time_code"),
+            Self::Until => tr!("editor.label.valid_until"),
+            Self::Tags => tr!("editor.label.tags"),
+            Self::Own => tr!("editor.label.own_field"),
+            Self::File => tr!("editor.label.file"),
         }
     }
 }
@@ -1316,7 +1295,7 @@ impl Ed<'_> {
     }
 
     fn new_note(&self) -> EntryColumn {
-        let name = tr!("main.edit.kinds.note");
+        let name = tr!("editor.label.note");
         let text = EditField::area("notes", name.clone(), self.samples.fields.area("note"))
             .alone()
             .ringed(self.samples.rings);
@@ -1337,7 +1316,7 @@ impl Ed<'_> {
         let password = self
             .password_typed("wifi-password")
             .ringed(self.samples.rings);
-        let says = EditNote::new("password-says", tp!("main.password.typed", 17));
+        let says = EditNote::new("password-says", tp!("editor.password.length", 17));
         self.page(self.bar_new(true))
             .child(self.title(
                 EntryTile::new(FpIcon::TypeWifi),
@@ -1359,7 +1338,7 @@ impl Ed<'_> {
         let number = self
             .card_secret("card-number", tr!("main.edit.card_number"))
             .revealed(Zeroizing::new("0000111122223333".into()), false);
-        let until = self.text("card-until", tr!("main.facts.valid_until"), "card-until");
+        let until = self.text("card-until", tr!("editor.label.valid_until"), "card-until");
         let code = self.card_secret("security-code", tr!("main.edit.security_code"));
         let page = self.page(self.bar_new(true)).child(self.title(
             EntryTile::new(FpIcon::TypeCard),
@@ -1374,13 +1353,17 @@ impl Ed<'_> {
     fn library_card(&self) -> EntryColumn {
         let number = self.card_secret("card-number", tr!("main.edit.card_number"));
         let until = self
-            .text("card-until", tr!("main.facts.valid_until"), "library-until")
+            .text(
+                "card-until",
+                tr!("editor.label.valid_until"),
+                "library-until",
+            )
             .on_undo(|_, _, _| {})
             .ringed(self.samples.rings);
         let empty = self.samples.fields.line("card-no-code");
         let code = self
             .card_secret("security-code", tr!("main.edit.security_code"))
-            .empty(self.secret_input(empty, true), empty);
+            .empty(empty, secret_input(empty, true));
         let page = self.page(self.bar(1)).child(self.title(
             EntryTile::new(FpIcon::TypeCard),
             self.name("library-name"),
@@ -1397,7 +1380,7 @@ impl Ed<'_> {
             .number()
             .on_eye(|_, _, _| {})
             .on_edit(|_, _| {})
-            .on_replace(|_, _, _| {})
+            .on_clear(|_, _| {})
     }
 
     fn card(
@@ -1418,7 +1401,7 @@ impl Ed<'_> {
         page.child(self.says(SaysRoom::Action))
             .child(EditLine::new(shape, tr!("main.edit.card_number")).field(number))
             .child(
-                EditLine::new(shape, tr!("main.facts.valid_until"))
+                EditLine::new(shape, tr!("editor.label.valid_until"))
                     .field(until.identifier().width(94.))
                     .label_apart_from(EntryStep::Narrow, tr!("main.edit.security_code"))
                     .field(code.width(114.)),
@@ -1430,16 +1413,14 @@ impl Ed<'_> {
     }
 
     fn new_sap(&self) -> EntryColumn {
-        let missing = [
-            say("Systemnummer", "system number"),
-            say("Server", "server"),
-            say("Passwort", "password"),
-        ];
-        let says = missing
-            .into_iter()
-            .fold(self.says(SaysRoom::Steps), |says, field| {
-                says.missing(field, |_, _, _| {})
-            });
+        let says = missing(
+            self.says(SaysRoom::Steps),
+            &[
+                tr!("editor.check.name.system_number"),
+                tr!("editor.check.name.server"),
+                tr!("editor.check.name.password"),
+            ],
+        );
         let system = System {
             way: tr!("main.edit.not_needed"),
             sid: self.system_text("sid", "mep-sid"),
@@ -1466,7 +1447,7 @@ impl Ed<'_> {
 
     fn new_remote(&self) -> EntryColumn {
         let shape = self.shape;
-        let (app, portal) = (tr!("main.facts.program"), tr!("main.facts.portal"));
+        let (app, portal) = (tr!("editor.label.app"), tr!("editor.label.portal"));
         let app_field = SelectField::new("app", app.clone(), "GlobalProtect")
             .width(170.)
             .on_open(|_, _, _| {});
@@ -1492,8 +1473,8 @@ impl Ed<'_> {
 
     fn new_server(&self) -> EntryColumn {
         let shape = self.shape;
-        let address = tr!("main.field.address");
-        let (way, port) = (tr!("main.edit.connect_with"), tr!("main.edit.port"));
+        let address = tr!("editor.label.address");
+        let (way, port) = (tr!("editor.label.connect_with"), tr!("editor.label.port"));
         let way_field = SelectField::new("connect-with", way.clone(), "SSH")
             .width(120.)
             .on_open(|_, _, _| {});
@@ -1547,7 +1528,7 @@ impl Ed<'_> {
             Moment::EditLeave => self.bar_asks(),
             Moment::EditFailed | Moment::EditRetry => self.bar_failed(2),
             Moment::EditMore => self.bar(5),
-            Moment::EditWrong => self.bar_wrong(tr!("main.edit.key_is_a_code")),
+            Moment::EditWrong => self.bar_wrong(tr!("editor.check.code_not_key")),
             _ if moment.is_calm() => self.bar_at_rest(),
             _ => self.bar(if twice { 2 } else { 1 }),
         };
@@ -1557,7 +1538,7 @@ impl Ed<'_> {
             Moment::EditRemoved => div().child(self.no_file()),
             Moment::EditCode => {
                 let empty = self.code_field("city-code").ringed(self.samples.rings);
-                div().child(EditLine::new(shape, tr!("main.edit.one_time_code")).field(empty))
+                div().child(EditLine::new(shape, tr!("glossary.one_time_code")).field(empty))
             }
             Moment::EditWrong => {
                 let wrong = self
@@ -1565,8 +1546,8 @@ impl Ed<'_> {
                     .changed(true)
                     .wrong(true)
                     .ringed(self.samples.rings);
-                let line = EditLine::new(shape, tr!("main.edit.one_time_code")).field(wrong);
-                let says = EditNote::wrong("code-says", tr!("main.edit.key_is_a_code"));
+                let line = EditLine::new(shape, tr!("glossary.one_time_code")).field(wrong);
+                let says = EditNote::wrong("code-says", tr!("editor.check.code_not_key"));
                 div().child(line.under(says))
             }
             _ => div(),
@@ -1597,7 +1578,7 @@ impl Ed<'_> {
     }
 
     fn city_password(&self, moment: Moment) -> EditLine {
-        let then = tr!("main.password.then_website");
+        let then = then_website();
         let field = self.password_field();
         let rule = |rolled: Rolled| {
             let field = self
@@ -1617,7 +1598,7 @@ impl Ed<'_> {
                     .under(self.rolled_says(Rolled::Mixed, then, false))
             }
             Moment::EditOld => {
-                let gone = EditNote::hint("password-says", tr!("main.password.old_is_gone"));
+                let gone = EditNote::hint("password-says", old_is_gone());
                 self.password(field.on_undo(|_, _, _| {}).roll_ringed(self.samples.rings))
                     .under(gone)
             }
@@ -1630,7 +1611,7 @@ impl Ed<'_> {
     }
 
     pub fn code_field(&self, key: &str) -> EditField {
-        let name = tr!("main.edit.one_time_code");
+        let name = tr!("glossary.one_time_code");
         let field = self.text("code", name.clone(), key);
         let field = if key == "city-wrong-code" {
             field.identifier()
@@ -1643,10 +1624,10 @@ impl Ed<'_> {
     /// Everything an entry can have besides.
     pub fn city_fields(&self) -> Div {
         let shape = self.shape;
-        let code = tr!("main.edit.one_time_code");
-        let until = tr!("main.facts.valid_until");
-        let tags = tr!("main.edit.tags");
-        let own = tr!("main.edit.own_field");
+        let code = tr!("glossary.one_time_code");
+        let until = tr!("editor.label.valid_until");
+        let tags = tr!("editor.label.tags");
+        let own = tr!("editor.label.own_field");
         let key = HiddenField::new("code", code.clone())
             .changed(true)
             .tool(self.show("show-code", say("Schlüssel", "Key")))
@@ -1672,11 +1653,10 @@ impl Ed<'_> {
             .tool(own_menu)
             .tool(self.remove("remove-own", own_name));
         div()
-            .child(
-                EditLine::new(shape, code)
-                    .field(key)
-                    .under(EditNote::new("code-says", tr!("main.edit.key_found"))),
-            )
+            .child(EditLine::new(shape, code).field(key).under(EditNote::new(
+                "code-says",
+                tr!("editor.check.key_recognized"),
+            )))
             .child(
                 EditLine::new(shape, until)
                     .field(until_field)
@@ -1698,7 +1678,7 @@ impl Ed<'_> {
 
     /// A file that is with the entry.
     pub fn file(&self, new: bool) -> EditLine {
-        let name = tr!("main.edit.file");
+        let name = tr!("editor.label.file");
         let size = div()
             .text_style(TextStyle::Callout)
             .text_color(self.cx.ds().colors.text_secondary.hsla)
@@ -1718,7 +1698,7 @@ impl Ed<'_> {
 
     /// What stands there once the only file is removed.
     pub fn no_file(&self) -> EditLine {
-        let name = tr!("main.edit.file");
+        let name = tr!("editor.label.file");
         let gone = RemovedField::new("file", name.clone(), file_stays()).on_undo(|_, _, _| {});
         EditLine::new(self.shape, name).field(gone)
     }
@@ -1738,7 +1718,7 @@ impl Ed<'_> {
     fn holiday_house(&self) -> EntryColumn {
         let shape = self.shape;
         let network = tr!("main.edit.network");
-        let user = tr!("main.field.user");
+        let user = tr!("editor.label.user");
         let user_field = self
             .text("user", user.clone(), "hut-user")
             .tool(self.remove("remove-user", user.clone()));
@@ -1768,15 +1748,64 @@ impl Ed<'_> {
     }
 }
 
+/// What builds the input of a secret, with the name it gets.
+fn secret_input(
+    state: &Entity<InputState>,
+    protected: bool,
+) -> impl FnOnce(SharedString) -> SecretInput + use<> {
+    let input = SecretInput::new(state, protected, None);
+    |name| input.name(name).in_password_field()
+}
+
 /// Why nothing was saved, and what becomes of the changes.
 pub fn failed_says(tries_again: bool) -> SharedString {
-    let why = tr!("main.edit.not_saved", reason = tr!("main.edit.no_room"));
-    let then = if tries_again {
-        tr!("main.edit.keeps_trying")
+    let (why, next) = if tries_again {
+        (tr!("save.why.in_use"), tr!("save.next.keeps_trying"))
     } else {
-        tr!("main.edit.still_here")
+        (tr!("save.why.no_room"), tr!("save.next.no_room"))
     };
-    format!("{why} {then}").into()
+    let said = tr!("save.not_saved", why = why);
+    format!("{said} {} {next}", tr!("save.still_here")).into()
+}
+
+/// What is still to do on a website once the rolled password is saved.
+pub fn then_website() -> SharedString {
+    let place = tr!("editor.step.place.website");
+    tr!("editor.step.before", place = place, reason = "")
+}
+
+/// The same after it was saved.
+pub fn now_website() -> SharedString {
+    tr!(
+        "editor.step.after",
+        place = tr!("editor.step.place.website")
+    )
+}
+
+/// The vault keeps no earlier versions.
+pub fn old_is_gone() -> SharedString {
+    tr!("editor.step.lost", place = tr!("editor.step.place.website"))
+}
+
+/// The sentence that names what is missing to sign in.
+pub fn missing(says: EditSays, fields: &[SharedString]) -> EditSays {
+    const HERE: &str = "\u{1}";
+    let names = match fields {
+        [before @ .., _] if !before.is_empty() => {
+            let before = vec![HERE; before.len()].join(", ");
+            tr!("editor.check.and", before = before, last = HERE)
+        }
+        _ => HERE.into(),
+    };
+    let sentence = tr!("editor.check.missing", fields = names);
+    let mut fields = fields.iter();
+    sentence.split(HERE).fold(says, |says, words| {
+        let says = says.words(words.to_string());
+        match fields.next() {
+            Some(field) => says.field(field.clone(), field.clone(), |_, _, _| {}),
+            None => says,
+        }
+    })
 }
 
 // ----------------------------------------------------------- systems --
@@ -1799,9 +1828,9 @@ impl Ed<'_> {
     /// One of the three short fields that say which system it is.
     fn system_text(&self, id: &'static str, key: &str) -> EditField {
         let (name, width) = match id {
-            "sid" => (tr!("entry.sap.sid"), 76.),
-            "client" => (tr!("entry.sap.client"), 76.),
-            _ => (tr!("entry.sap.system_number"), 82.),
+            "sid" => (tr!("editor.label.sid"), 76.),
+            "client" => (tr!("glossary.sap_client"), 76.),
+            _ => (tr!("glossary.system_number"), 82.),
         };
         self.text(id, name, key).identifier().width(width)
     }
@@ -1813,11 +1842,11 @@ impl Ed<'_> {
         number: EditField,
         says: Option<EditNote>,
     ) -> EditLine {
-        let line = EditLine::new(self.shape, tr!("entry.sap.sid"))
+        let line = EditLine::new(self.shape, tr!("editor.label.sid"))
             .field(sid)
-            .label(tr!("entry.sap.client"))
+            .label(tr!("glossary.sap_client"))
             .field(client)
-            .label_apart_from(EntryStep::NoCopiedDots, tr!("entry.sap.system_number"))
+            .label_apart_from(EntryStep::NoCopiedDots, tr!("glossary.system_number"))
             .field(number);
         match says {
             Some(says) => line.under(says),
@@ -1828,9 +1857,9 @@ impl Ed<'_> {
     fn system_fields(&self, system: System) -> Div {
         let shape = self.shape;
         let way = tr!("main.first.label");
-        let role = tr!("main.edit.role");
-        let line = tr!("main.line.label");
-        let server = tr!("main.facts.server");
+        let role = tr!("editor.label.role");
+        let line = tr!("editor.label.system_line");
+        let server = tr!("editor.label.server");
         let pick = |id: &'static str, name: &SharedString, value: SharedString| {
             SelectField::new(id, name.clone(), value).on_open(|_, _, _| {})
         };
@@ -1865,7 +1894,7 @@ impl Ed<'_> {
         let says = self.says(SaysRoom::Steps);
         let says = match moment {
             Moment::WorkWrong | Moment::WorkFolder | Moment::WorkFolderFind => says,
-            Moment::WorkRow => says.note(format!("{} {applies}", tr!("main.edit.complete"))),
+            Moment::WorkRow => says.note(format!("{} {applies}", tr!("editor.check.all_there"))),
             _ => says.note(applies),
         };
         let name = if row {
@@ -1897,11 +1926,11 @@ impl Ed<'_> {
             _ => self.system_text("number", "nhp-number"),
         };
         let number_says =
-            wrong.then(|| EditNote::wrong("number-says", tr!("main.edit.system_number_wrong")));
+            wrong.then(|| EditNote::wrong("number-says", tr!("editor.check.system_number")));
         let bar = match moment {
             Moment::WorkRow => self.bar(3),
             Moment::WorkFolder | Moment::WorkFolderFind => self.bar_at_rest(),
-            Moment::WorkWrong => self.bar_wrong(tr!("main.edit.system_number_wrong")),
+            Moment::WorkWrong => self.bar_wrong(tr!("editor.check.system_number")),
             _ => self.bar(1),
         };
         let fields = System {
@@ -1928,7 +1957,11 @@ impl Ed<'_> {
     }
 
     fn system_password(&self, moment: Moment) -> EditLine {
-        let then = tr!("main.password.then_system", system = "NHP 100");
+        let then = tr!(
+            "editor.step.before",
+            place = tr!("editor.step.place.system", name = "NHP 100"),
+            reason = tr!("editor.step.or_it_fails")
+        );
         // Nothing plays near a production system.
         let field = self.password_field().still(true);
         match moment {
@@ -1949,7 +1982,7 @@ impl Ed<'_> {
                     .still(true)
                     .ringed(self.samples.rings)
                     .on_undo(|_, _, _| {});
-                let hint = EditNote::hint("password-says", tr!("main.password.no_launch_file"));
+                let hint = EditNote::hint("password-says", tr!("editor.check.launch_file"));
                 self.password(field).under(hint)
             }
             _ => self.password(field),
@@ -2003,7 +2036,6 @@ impl Ed<'_> {
 
     /// The same password was changed here and somewhere else.
     fn changed_elsewhere(&self) -> EntryColumn {
-        let when = say("heute um 10:41", "today at 10:41");
         let kinds = self.kinds(Uses::Work, Kind::Web).of_entry();
         self.page(self.bar(1))
             .child(self.title(
@@ -2014,7 +2046,7 @@ impl Ed<'_> {
             ))
             .child(
                 self.says(SaysRoom::Action)
-                    .elsewhere(tr!("main.edit.changed_elsewhere", when = when)),
+                    .elsewhere(tr!("editor.changed.password")),
             )
             .child(self.website("service-site"))
             .child(self.user("service-user"))
@@ -2035,9 +2067,9 @@ impl Ed<'_> {
         OtherVersion::new(
             "other",
             self.shape,
-            tr!("main.edit.other_from", time = "10:41"),
-            tr!("main.field.password"),
-            QuietVerb::new("take", tr!("main.edit.take_this_one")).on_click(|_, _, _| {}),
+            tr!("editor.changed.there"),
+            tr!("editor.label.password"),
+            QuietVerb::new("take", tr!("editor.changed.take_other")).on_click(|_, _, _| {}),
         )
         .on_eye(|_, _, _| {})
     }
@@ -2087,13 +2119,13 @@ impl Ed<'_> {
             self.samples.website(Site::Service),
             "Stadtwerke",
         )
-        .what(tr!("main.edit.kinds.web"))
+        .what(tr!("glossary.type.web_login"))
         .who(VaultMark::own(), only_mine());
         let open =
             MainAction::new("open", shape, tr!("main.action.open_website")).on_click(|_, _, _| {});
         let top = EntryTop::new(title).action(open);
         let top = match moment {
-            Moment::After => top.notice(open_step(shape, tr!("main.password.now_website"))),
+            Moment::After => top.notice(open_step(shape, now_website())),
             Moment::AfterUnsaved => top.notice(only_here(shape)),
             _ => top,
         };
@@ -2104,18 +2136,18 @@ impl Ed<'_> {
             (city_note_and_more(), changed_on(today(), 3))
         };
         let lines = vec![
-            FieldLine::text("user", shape, tr!("main.field.user"), MAIL)
+            FieldLine::text("user", shape, tr!("editor.label.user"), MAIL)
                 .on_copy(say("Benutzer kopieren", "Copy user"), |_, _, _| {}),
             password_line("password", shape),
             FieldLine::identifier(
                 "website",
                 shape,
-                tr!("main.field.website"),
+                tr!("editor.label.website"),
                 "kundenportal.stadtwerke.example",
             )
             .on_copy(say("Website kopieren", "Copy website"), |_, _, _| {}),
         ];
-        let notes = NoteText::notes("notes", shape, tr!("main.facts.notes"), &note);
+        let notes = NoteText::notes("notes", shape, tr!("editor.label.notes"), &note);
         let changed = Facts::new("changed", shape, [changed]);
         self.reading(
             top,
@@ -2131,16 +2163,13 @@ impl Ed<'_> {
     /// would send one that does not apply there yet.
     fn read_system(&self) -> EntryColumn {
         let shape = self.shape;
-        let says = tr!("main.password.now_system_team", system = "NHP 100");
+        let says = tr!("editor.step.after_system", system = "NHP 100");
         // Without the keys: they would send the new password as well.
         let type_in = QuietVerb::new("type-in", say("Eintippen …", "Type in …"));
         let action = sign_in("sign-in", shape)
             .calm(true)
             .second(type_in.on_click(|_, _, _| {}))
-            .state(StateLine::plain(
-                "needs",
-                tr!("main.password.not_valid_yet"),
-            ));
+            .state(StateLine::plain("needs", tr!("editor.step.signing_in")));
         let top = EntryTop::new(sap_title("title", shape, self.cx))
             .notice(open_step(shape, says))
             .first(first_with_verbs("first", shape))
@@ -2154,7 +2183,7 @@ impl Ed<'_> {
             .child(NoteText::notes(
                 "notes",
                 shape,
-                tr!("main.facts.notes"),
+                tr!("editor.label.notes"),
                 &notes(),
             ))
             .child(Facts::new("changed", shape, [changed_on(today(), 5)]));

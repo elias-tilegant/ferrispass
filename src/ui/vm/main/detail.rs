@@ -489,9 +489,9 @@ impl Lacks {
                 let names: Vec<SharedString> = fields
                     .iter()
                     .map(|field| match field {
-                        SignInField::Server => tr!("main.facts.server"),
+                        SignInField::Server => tr!("editor.label.server"),
                         SignInField::SystemNumber => tr!("glossary.system_number"),
-                        SignInField::Password => tr!("main.field.password"),
+                        SignInField::Password => tr!("editor.label.password"),
                     })
                     .collect();
                 tr!("main.action.missing", fields = names.join(", "))
@@ -601,10 +601,10 @@ fn is_secret(field: &CustomField) -> bool {
 /// What the page calls a field it reads for a fact.
 fn label_elsewhere(key: &str) -> SharedString {
     match key {
-        KEY_HOST => tr!("main.facts.server"),
+        KEY_HOST => tr!("editor.label.server"),
         KEY_INSTANCE => tr!("glossary.system_number"),
         KEY_CLIENT => tr!("glossary.sap_client"),
-        KEY_REMOTE_CLIENT => tr!("main.facts.program"),
+        KEY_REMOTE_CLIENT => tr!("editor.label.app"),
         _ => names::name(key),
     }
 }
@@ -644,14 +644,14 @@ fn fields(
     if let Some(user) = names::some_name(&shown.username) {
         fields.push(FieldVm::new(
             FieldId::User,
-            tr!("main.field.user"),
+            tr!("editor.label.user"),
             FieldValue::Text(user),
         ));
     }
     if whole.has_password {
         fields.push(FieldVm::new(
             FieldId::Password,
-            tr!("main.field.password"),
+            tr!("editor.label.password"),
             FieldValue::Secret,
         ));
     }
@@ -670,9 +670,9 @@ fn fields(
         fields.push(FieldVm::new(
             FieldId::Address,
             if opens {
-                tr!("main.field.website")
+                tr!("editor.label.website")
             } else {
-                tr!("main.field.address")
+                tr!("editor.label.address")
             },
             address.map_or(FieldValue::Secret, |shown| FieldValue::Address {
                 shown,
@@ -728,7 +728,7 @@ fn line(index: &Index, entry: &Indexed) -> Option<LineVm> {
             let stops = landscape::stops(&line, &systems, &index.systems_near(entry));
             let members: Vec<&Indexed> = line.members.iter().map(|at| around[*at]).collect();
             (!stops.is_empty()).then(|| LineVm {
-                label: tr!("main.line.label"),
+                label: tr!("editor.label.system_line"),
                 name: line.name.as_ref().map(|name| names::name(name)),
                 stops: worded(index, stops, &members, Some(&entry.key)),
             })
@@ -831,7 +831,7 @@ fn facts(entry: &Indexed, shown: &VaultEntry) -> Vec<Fact> {
                 facts.push(Fact::identifier(tr!("glossary.sap_client"), client.clone()));
             }
             if let Some(host) = of(KEY_HOST) {
-                facts.push(Fact::identifier(tr!("main.facts.server"), host));
+                facts.push(Fact::identifier(tr!("editor.label.server"), host));
             }
             if let Some(number) = of(KEY_INSTANCE) {
                 facts.push(Fact::identifier(tr!("glossary.system_number"), number));
@@ -839,10 +839,10 @@ fn facts(entry: &Indexed, shown: &VaultEntry) -> Vec<Fact> {
         }
         ListKind::Remote => {
             if let Some(program) = &entry.program {
-                facts.push(Fact::text(tr!("main.facts.program"), program.clone()));
+                facts.push(Fact::text(tr!("editor.label.app"), program.clone()));
             }
             if let Some(portal) = names::address(&shown.url) {
-                facts.push(Fact::identifier(tr!("main.facts.portal"), portal));
+                facts.push(Fact::identifier(tr!("editor.label.portal"), portal));
             }
         }
         ListKind::Web
@@ -853,7 +853,7 @@ fn facts(entry: &Indexed, shown: &VaultEntry) -> Vec<Fact> {
     }
     if let Some(at) = entry.times.expires_at {
         facts.push(Fact::text(
-            tr!("main.facts.valid_until"),
+            tr!("editor.label.valid_until"),
             fmt::date(&at.with_timezone(&Local)).into(),
         ));
     }

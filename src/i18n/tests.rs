@@ -1619,31 +1619,15 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 6] = [
+const MEANT_ALIKE: [&[&str]; 3] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not.
     &["main.action.sign_in", "quick.footer.sap_login"],
-    // Where a new password has to be changed too. Each place has a sentence of
-    // its own, since the words around it differ: on a website, in a router.
-    &[
-        "main.password.then_elsewhere",
-        "main.password.then_router",
-        "main.password.then_server",
-        "main.password.then_system",
-        "main.password.then_website",
-    ],
-    &[
-        "main.password.now_elsewhere",
-        "main.password.now_router",
-        "main.password.now_server",
-        "main.password.now_website",
-    ],
-    &["main.password.now_system", "main.password.now_system_team"],
     // The editor names whatever is missing, the sign-in only the number.
-    &["main.edit.missing", "msg.sap_missing_sysnr"],
+    &["editor.check.missing", "msg.sap_missing_sysnr"],
     // A file and a key, and what each should have been.
-    &["lock.error.not_a_vault", "main.edit.key_wrong"],
+    &["editor.check.no_key", "lock.error.not_a_vault"],
 ];
 
 /// How many words two texts may share at their start before they count as

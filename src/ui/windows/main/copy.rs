@@ -346,9 +346,9 @@ impl MainView {
             .and_then(|page| page.fields.iter().find(|line| line.id == *field));
         match (shown, field) {
             (Some(line), _) => line.label.clone(),
-            (None, FieldId::User) => tr!("main.field.user"),
-            (None, FieldId::Password) => tr!("main.field.password"),
-            (None, FieldId::Address) => tr!("main.field.address"),
+            (None, FieldId::User) => tr!("editor.label.user"),
+            (None, FieldId::Password) => tr!("editor.label.password"),
+            (None, FieldId::Address) => tr!("editor.label.address"),
             (None, FieldId::Code) => tr!("glossary.one_time_code"),
             (None, FieldId::Custom(name)) => name.clone(),
         }

@@ -676,7 +676,7 @@ mod tests {
                 ("Personal", "no folder", true),
                 ("Family", "", true),
                 ("Home", "", true),
-                ("New folder ...", "", false),
+                ("New folder…", "", false),
             ]
         );
         let word = said.iter().find(|node| node.expanded.is_some());
@@ -764,8 +764,8 @@ mod tests {
         let cx = probe::window(cx, |_, _| div().into_any_element());
         cx.update(|window, cx| {
             for (typed, inside, says) in [
-                ("", None, "New folder ..."),
-                ("", Some("Home"), "New folder in Home ..."),
+                ("", None, "New folder…"),
+                ("", Some("Home"), "New folder in Home…"),
                 (" Garden ", None, "New folder “Garden”"),
                 ("Garden", Some("Home"), "New folder “Garden” in Home"),
             ] {

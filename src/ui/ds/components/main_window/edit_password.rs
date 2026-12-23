@@ -6,9 +6,10 @@
 //! only sign that it is a new one. Whoever wants another kind of password
 //! opens the rule at the end of the field, [`RuleList`].
 //!
-//! The field keeps no secret and makes none. While somebody types, the
-//! caller's input stands in it, [`PasswordField::typed`]: the one for a
-//! secret, which clears itself. A shown password is a text until somebody goes
+//! The field keeps no secret and makes none. The caller's input stands in it,
+//! the one for a secret, which clears itself: seen while somebody types,
+//! [`PasswordField::typed`], and under the dots before that,
+//! [`PasswordField::waits`]. A shown password is a text until somebody goes
 //! into the field, and only as a text it has its colors and takes a second
 //! line.
 
@@ -30,7 +31,7 @@ use super::control::{Press, QuietVerb, Tool, VerbSize, VerbTone, outside_ring};
 use super::drop_list::{Hands, HangRoom, Hangs, cover, hang};
 use super::edit_rule::{Hung, RuleHandler, RuleList, RulePick};
 use super::editor::{
-    CLOSE, Change, EditField, EditPart, Framed, HiddenField, INSET, Replaced, close_ring, ends,
+    CLOSE, Change, EditField, EditPart, Framed, HiddenField, INSET, MakeInput, close_ring, ends,
     frame, sized,
 };
 use super::field_line::{DOT_GAP, DOTS, card_number, dots_with_room, secret_colors};
@@ -104,18 +105,24 @@ fn shown_secret(secret: &str, made_of: MadeOf, colors: &ColorSet) -> Div {
 
 /// What the field shows.
 enum Shows {
-    /// Twelve dots.
+    /// Twelve dots, for a picture.
     Hidden,
+    /// Twelve dots over the caller's input, in which is nothing yet.
+    Waits(Entity<InputState>, MakeInput),
     /// All of it.
     Secret(Zeroizing<String>, MadeOf),
     /// The caller's input, its state, and whether it shows what is typed.
-    Typed(AnyElement, Entity<InputState>, bool),
+    Typed(Entity<InputState>, MakeInput, bool),
     /// The same with nothing in it.
-    Empty(AnyElement, Entity<InputState>),
+    Empty(Entity<InputState>, MakeInput),
+}
+
+/// Keeps what builds the input until its name is known.
+fn boxed<E: IntoElement>(make: impl FnOnce(SharedString) -> E + 'static) -> MakeInput {
+    Box::new(move |name| make(name).into_any_element())
 }
 
 type EditHandler = Rc<dyn Fn(&mut Window, &mut App)>;
-type ReplaceHandler = Rc<dyn Fn(Replaced, &mut Window, &mut App)>;
 type OpenHandler = Rc<dyn Fn(Option<usize>, &mut Window, &mut App)>;
 
 /// The field for the password: hidden, shown, typed or empty, with its eye, the
@@ -134,7 +141,9 @@ pub struct PasswordField {
     number: bool,
     assistive: bool,
     still: bool,
+    wrong: bool,
     change: Change,
+    tools: Vec<AnyElement>,
     rule: Option<RuleList>,
     ringed: (bool, bool),
     room: Option<HangRoom>,
@@ -144,7 +153,7 @@ pub struct PasswordField {
     list_focus: Option<FocusHandle>,
     on_eye: Option<ClickHandler>,
     on_edit: Option<EditHandler>,
-    on_replace: Option<ReplaceHandler>,
+    on_clear: Option<EditHandler>,
     on_roll: Option<ClickHandler>,
     on_rule: Option<RuleHandler>,
     on_open: Option<OpenHandler>,
@@ -171,7 +180,9 @@ impl PasswordField {
             number: false,
             assistive: false,
             still: false,
+            wrong: false,
             change: Change::None,
+            tools: Vec::new(),
             rule: None,
             ringed: (false, false),
             room: None,
@@ -181,7 +192,7 @@ impl PasswordField {
             list_focus: None,
             on_eye: None,
             on_edit: None,
-            on_replace: None,
+            on_clear: None,
             on_roll: None,
             on_rule: None,
             on_open: None,
@@ -197,23 +208,39 @@ impl PasswordField {
         self
     }
 
-    /// Somebody types: `input` is the caller's, without an edge or a ring of
-    /// its own, `state` its state, and `revealed` says whether it shows what is
-    /// typed.
-    pub fn typed(
+    /// The password is hidden, and the caller's input waits under the dots
+    /// with nothing in it. With the first letter, or the first half of one, it
+    /// stands in their place. `make` builds the input, without an edge or a
+    /// ring of its own, with the name VoiceOver reads for it.
+    pub fn waits<E: IntoElement>(
         mut self,
-        input: impl IntoElement,
         state: &Entity<InputState>,
-        revealed: bool,
+        make: impl FnOnce(SharedString) -> E + 'static,
     ) -> Self {
-        self.shows = Shows::Typed(input.into_any_element(), state.clone(), revealed);
+        self.shows = Shows::Waits(state.clone(), boxed(make));
         self
     }
 
-    /// There is no password yet. `input` says in gray what to do, in the words
-    /// of [`Self::empty_words`].
-    pub fn empty(mut self, input: impl IntoElement, state: &Entity<InputState>) -> Self {
-        self.shows = Shows::Empty(input.into_any_element(), state.clone());
+    /// Somebody types into the caller's input. `revealed` says whether it
+    /// shows what is typed, and `make` builds it, see [`Self::waits`].
+    pub fn typed<E: IntoElement>(
+        mut self,
+        state: &Entity<InputState>,
+        revealed: bool,
+        make: impl FnOnce(SharedString) -> E + 'static,
+    ) -> Self {
+        self.shows = Shows::Typed(state.clone(), boxed(make), revealed);
+        self
+    }
+
+    /// There is no password yet. The input says in gray what to do, in the
+    /// words of [`Self::empty_words`].
+    pub fn empty<E: IntoElement>(
+        mut self,
+        state: &Entity<InputState>,
+        make: impl FnOnce(SharedString) -> E + 'static,
+    ) -> Self {
+        self.shows = Shows::Empty(state.clone(), boxed(make));
         self
     }
 
@@ -260,6 +287,18 @@ impl PasswordField {
         self
     }
 
+    /// See [`EditField::wrong`]. A key for one-time codes can be.
+    pub fn wrong(mut self, wrong: bool) -> Self {
+        self.wrong = wrong;
+        self
+    }
+
+    /// See [`EditField::tool`]. It stands behind the eye.
+    pub fn tool(mut self, tool: Tool) -> Self {
+        self.tools.push(tool.in_field().into_any_element());
+        self
+    }
+
     /// See [`EditField::changed`].
     pub fn changed(mut self, changed: bool) -> Self {
         self.change.added(changed);
@@ -287,7 +326,7 @@ impl PasswordField {
         self
     }
 
-    /// The focus handle of the field while it is no input.
+    /// The focus handle of the field while the password shows as a text.
     pub fn focus_handle(mut self, focus: FocusHandle) -> Self {
         self.focus = Some(focus);
         self
@@ -335,12 +374,9 @@ impl PasswordField {
         self
     }
 
-    /// See [`HiddenField::on_replace`].
-    pub fn on_replace(
-        mut self,
-        handler: impl Fn(Replaced, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_replace = Some(Rc::new(handler));
+    /// Runs when somebody deletes a hidden password, which leaves nothing.
+    pub fn on_clear(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_clear = Some(Rc::new(handler));
         self
     }
 
@@ -384,7 +420,7 @@ impl PasswordField {
     /// The eye, which every field has that is not empty.
     fn eye(&self) -> Option<Tool> {
         let shown = match &self.shows {
-            Shows::Hidden => false,
+            Shows::Hidden | Shows::Waits(..) => false,
             Shows::Secret(..) => true,
             Shows::Typed(_, _, revealed) => *revealed,
             Shows::Empty(..) => return None,
@@ -551,6 +587,7 @@ impl PasswordField {
         );
         let framed = Framed {
             focused: focused || self.ringed.0,
+            wrong: self.wrong,
             ..Framed::default()
         };
         let undo = self.change.tool(&self.id, &self.label);
@@ -577,6 +614,27 @@ impl EditPart for PasswordField {
 }
 
 impl PasswordField {
+    /// The dots, over the input that waits.
+    fn hidden(
+        self,
+        ringed: bool,
+        tools: Vec<AnyElement>,
+        input: Option<(Entity<InputState>, MakeInput)>,
+    ) -> HiddenField {
+        let mut field = HiddenField::new(self.id, self.label)
+            .dots(self.dots)
+            .change(self.change)
+            .ringed(ringed)
+            .placed(self.shape, false);
+        if let Some((state, make)) = input {
+            field = field.input(state, make);
+        }
+        if let Some(handler) = self.on_clear {
+            field = field.on_clear(handler);
+        }
+        tools.into_iter().fold(field, HiddenField::end)
+    }
+
     /// The rule under the field, at its right end.
     fn list(&self, rule: RuleList, window: &mut Window, cx: &mut App) -> Div {
         let id: ElementId = (self.id.clone(), "list").into();
@@ -622,41 +680,43 @@ impl PasswordField {
 impl RenderOnce for PasswordField {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let rule = self.rule.take();
-        let tools: Vec<AnyElement> = [
-            self.eye().map(IntoElement::into_any_element),
-            self.roll(window, cx).map(IntoElement::into_any_element),
-            self.chevron(rule.is_some(), window, cx)
-                .map(IntoElement::into_any_element),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        let eye = self.eye().map(IntoElement::into_any_element);
+        let own = std::mem::take(&mut self.tools);
+        let roll = self.roll(window, cx).map(IntoElement::into_any_element);
+        let chevron = self.chevron(rule.is_some(), window, cx);
+        let chevron = chevron.map(IntoElement::into_any_element);
+        let tools: Vec<AnyElement> = eye
+            .into_iter()
+            .chain(own)
+            .chain(roll)
+            .chain(chevron)
+            .collect();
         let list = rule.map(|rule| self.list(rule, window, cx));
         let ringed = self.ringed.0;
         let width = self.width;
-        let field = match std::mem::replace(&mut self.shows, Shows::Hidden) {
+        let shows = match std::mem::replace(&mut self.shows, Shows::Hidden) {
+            // Nobody may have said yet that there is a letter: the first half
+            // of one is no change.
+            Shows::Waits(state, make) if !state.read(cx).value().is_empty() => {
+                Shows::Typed(state, make, false)
+            }
+            shows => shows,
+        };
+        let field = match shows {
             Shows::Secret(secret, made_of) => {
                 let (secret, made_of) = as_number(secret, made_of, self.number);
                 self.secret(&secret, made_of, tools, window, cx)
                     .into_any_element()
             }
-            Shows::Hidden => {
-                let mut field = HiddenField::new(self.id, self.label)
-                    .dots(self.dots)
-                    .change(self.change)
-                    .ringed(ringed)
-                    .placed(self.shape, false);
-                if let Some(focus) = self.focus {
-                    field = field.focus_handle(focus);
-                }
-                if let Some(handler) = self.on_replace {
-                    field = field.on_replace(move |by, window, cx| handler(by, window, cx));
-                }
-                let field = tools.into_iter().fold(field, HiddenField::end);
-                field.into_any_element()
+            Shows::Hidden => self.hidden(ringed, tools, None).into_any_element(),
+            Shows::Waits(state, make) => {
+                let input = Some((state, make));
+                self.hidden(ringed, tools, input).into_any_element()
             }
-            Shows::Typed(input, state, _) | Shows::Empty(input, state) => {
+            Shows::Typed(state, make, _) | Shows::Empty(state, make) => {
+                let input = make(self.change.named(self.label.clone()));
                 let field = EditField::framing(self.id, self.label, input, Some(&state))
+                    .wrong(self.wrong)
                     .change(self.change)
                     .ringed(ringed)
                     .secret();
@@ -839,8 +899,11 @@ impl RenderOnce for OtherVersion {
 mod tests {
     use std::cell::RefCell;
 
-    use gpui::{AppContext as _, Focusable as _, Modifiers, TestAppContext, VisualTestContext};
-    use gpui_component::input::Input;
+    use gpui::{
+        AppContext as _, EntityInputHandler as _, Focusable as _, Modifiers, TestAppContext,
+        VisualTestContext,
+    };
+    use gpui_component::input::{Input, InputEvent};
 
     use super::super::super::probe;
     use super::super::EntryStep;
@@ -912,7 +975,7 @@ mod tests {
             let cx = probe::window(cx, move |window, cx| {
                 let field = field("p", EntryShape::of(step));
                 let field = if empty {
-                    field.empty(div(), &typed(&kept, "", window, cx))
+                    field.empty(&typed(&kept, "", window, cx), |_| div())
                 } else {
                     field
                 };
@@ -954,11 +1017,11 @@ mod tests {
             [roll, rule, "Hide Password"]
         );
         assert_eq!(
-            names(|field, state| field.typed(div(), state, true)),
+            names(|field, state| field.typed(state, true, |_| div())),
             [roll, rule, "Hide Password"]
         );
         assert_eq!(
-            names(|field, state| field.empty(div(), state)),
+            names(|field, state| field.empty(state, |_| div())),
             [roll, rule]
         );
     }
@@ -1003,7 +1066,11 @@ mod tests {
         });
         assert_eq!(
             heard::names(&said),
-            ["Code, hidden", "Take this change back: Code", "Show Code"]
+            [
+                "Code, hidden, changed",
+                "Take this change back: Code",
+                "Show Code"
+            ]
         );
     }
 
@@ -1047,9 +1114,9 @@ mod tests {
                 let input = Input::new(&state);
                 let field = field("p", EntryShape::of(EntryStep::Full));
                 let field = if empty {
-                    field.empty(input, &state)
+                    field.empty(&state, |_| input)
                 } else {
-                    field.typed(input, &state, true)
+                    field.typed(&state, true, |_| input)
                 };
                 div().w(px(500.)).flex().child(field).into_any_element()
             });
@@ -1061,6 +1128,155 @@ mod tests {
             draw(cx);
             assert!(cx.debug_bounds("fp-focus-ring").is_some(), "{empty}");
         }
+    }
+
+    /// A hidden password in a window, with the focus in it: the state of the
+    /// input under the dots, and what the field and the input have told.
+    fn waiting(
+        cx: &mut TestAppContext,
+    ) -> (
+        &mut VisualTestContext,
+        Entity<InputState>,
+        Rc<RefCell<Vec<&'static str>>>,
+    ) {
+        let told: Rc<RefCell<Vec<&'static str>>> = Rc::default();
+        let (kept, log) = (Kept::default(), told.clone());
+        let state = kept.clone();
+        let cx = probe::window(cx, move |window, cx| {
+            let state = typed(&kept, "", window, cx);
+            let (input, log) = (Input::new(&state), log.clone());
+            let field = field("p", EntryShape::default())
+                .waits(&state, |name| input.aria_label(name))
+                .on_clear(move |_, _| log.borrow_mut().push("cleared"));
+            let field = div().w(px(500.)).flex().child(field);
+            div().p(px(20.)).child(field).into_any_element()
+        });
+        let state = state.borrow().clone().expect("the input");
+        let log = told.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&state, move |_, event: &InputEvent, _| {
+                if matches!(event, InputEvent::Change) {
+                    log.borrow_mut().push("changed");
+                }
+            })
+            .detach();
+        });
+        let dots = cx.debug_bounds("fp-field-dots").expect("the dots");
+        cx.simulate_click(dots.center(), Modifiers::default());
+        let inside = cx.update(|window, cx| state.focus_handle(cx).is_focused(window));
+        assert!(inside, "a press on the dots goes into the field");
+        (cx, state, told)
+    }
+
+    fn hidden(cx: &mut VisualTestContext) -> bool {
+        draw(cx);
+        cx.debug_bounds("fp-field-dots").is_some()
+    }
+
+    /// The first letter somebody types over the dots takes their place, and
+    /// the next ones follow it.
+    #[gpui::test]
+    fn typing_over_the_dots_replaces_them(cx: &mut TestAppContext) {
+        let (cx, state, told) = waiting(cx);
+        assert!(hidden(cx));
+        cx.simulate_input("k");
+        assert!(!hidden(cx));
+        cx.simulate_input("K");
+        let value = cx.update(|_, cx| state.read(cx).value());
+        assert_eq!(&*value, "kK");
+        assert_eq!(*told.borrow(), ["changed", "changed"]);
+    }
+
+    /// A letter of two keys, such as a circumflex and an a, begins with the
+    /// first of them: it shows in the place of the dots, and nothing has
+    /// changed yet. Whoever takes it back has their password as it was.
+    #[gpui::test]
+    fn half_a_letter_changes_nothing(cx: &mut TestAppContext) {
+        let (cx, state, told) = waiting(cx);
+        let half = |cx: &mut VisualTestContext, letter: &str| {
+            cx.update(|window, cx| {
+                state.update(cx, |state, cx| {
+                    state.replace_and_mark_text_in_range(None, letter, None, window, cx);
+                });
+            });
+        };
+        half(cx, "^");
+        assert!(!hidden(cx), "somebody sees what they type");
+        half(cx, "");
+        assert!(hidden(cx));
+        assert!(told.borrow().is_empty());
+
+        half(cx, "^");
+        cx.update(|window, cx| {
+            state.update(cx, |state, cx| {
+                state.replace_text_in_range(None, "\u{e2}", window, cx);
+            });
+        });
+        assert!(!hidden(cx));
+        let value = cx.update(|_, cx| state.read(cx).value());
+        assert_eq!(&*value, "\u{e2}");
+        assert_eq!(*told.borrow(), ["changed"]);
+    }
+
+    /// Every key that deletes something deletes all of a hidden password, and
+    /// no other key does. Once there is a letter they are the input's again.
+    #[gpui::test]
+    fn deleting_the_dots_leaves_nothing(cx: &mut TestAppContext) {
+        let (cx, state, told) = waiting(cx);
+        let keys = [
+            "backspace",
+            "delete",
+            "cmd-backspace",
+            "alt-backspace",
+            "alt-delete",
+        ];
+        for (at, key) in keys.into_iter().enumerate() {
+            cx.simulate_keystrokes(key);
+            assert_eq!(*told.borrow(), vec!["cleared"; at + 1], "{key}");
+        }
+        for key in [
+            "left", "right", "cmd-a", "cmd-c", "cmd-z", "enter", "escape",
+        ] {
+            cx.simulate_keystrokes(key);
+        }
+        // A Return that nobody takes is typed, and the input drops it.
+        told.borrow_mut().retain(|told| *told == "cleared");
+        assert_eq!(told.borrow().len(), keys.len());
+        assert!(hidden(cx));
+        cx.simulate_input("k");
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(told.borrow()[keys.len()..], ["changed", "changed"]);
+        assert!(cx.update(|_, cx| state.read(cx).value()).is_empty());
+    }
+
+    /// The input under the dots is the one node of the field: VoiceOver reads
+    /// that the password is hidden, and that it changed.
+    #[gpui::test]
+    fn the_input_says_that_the_password_is_hidden(cx: &mut TestAppContext) {
+        let named = Rc::new(RefCell::new(Vec::new()));
+        for shows in 0..3 {
+            let (kept, named) = (Kept::default(), named.clone());
+            let said = heard::of(cx, move |window, cx| {
+                let state = typed(&kept, "", window, cx);
+                let named = named.clone();
+                let make = move |name: SharedString| {
+                    named.borrow_mut().push(name.to_string());
+                    div()
+                };
+                let field = PasswordField::new("p", "Password", EntryShape::default())
+                    .on_undo(|_, _, _| {});
+                let field = match shows {
+                    0 => field.waits(&state, make),
+                    1 => field.typed(&state, false, make),
+                    _ => field.empty(&state, make),
+                };
+                field.into_any_element()
+            });
+            assert_eq!(heard::names(&said), ["Take this change back: Password"]);
+        }
+        let mut named = named.borrow().clone();
+        named.dedup();
+        assert_eq!(named, ["Password, hidden, changed", "Password, changed"]);
     }
 
     /// Other apps can read the accessibility tree, so a shown password is in it
@@ -1232,7 +1448,7 @@ mod tests {
             let cx = probe::window(cx, move |window, _| {
                 window.set_rem_size(px(13.));
                 let shape = EntryShape::of(step);
-                let rule = RuleList::new(RuleKind::Mixed, 20, 0).says("Strong.", None);
+                let rule = RuleList::new(RuleKind::Mixed, 20, 0).says("Strong.");
                 let field = field("p", shape).rule(Some(rule));
                 div()
                     .pl(px(shape.label() + shape.gap()))

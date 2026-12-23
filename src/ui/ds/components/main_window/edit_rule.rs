@@ -99,7 +99,6 @@ pub struct RuleList {
     most: usize,
     symbols: Option<bool>,
     says: SharedString,
-    hint: Option<SharedString>,
 }
 
 impl RuleList {
@@ -115,7 +114,6 @@ impl RuleList {
             most: usize::MAX,
             symbols: None,
             says: SharedString::default(),
-            hint: None,
         }
     }
 
@@ -149,11 +147,10 @@ impl RuleList {
     }
 
     /// How strong the password is that was just rolled, "Strong, 20
-    /// characters, mixed.", and what there is to know about that. VoiceOver
-    /// reads both out.
-    pub fn says(mut self, words: impl Into<SharedString>, hint: Option<SharedString>) -> Self {
+    /// characters, mixed." The first sentence is the loud one; what there is
+    /// to know about it can follow. VoiceOver reads all of it out.
+    pub fn says(mut self, words: impl Into<SharedString>) -> Self {
         self.says = words.into();
-        self.hint = hint;
         self
     }
 }
@@ -269,10 +266,8 @@ impl RuleList {
             };
             setting(div().flex_1().child(switch))
         });
-        let says: SharedString = match &self.hint {
-            Some(hint) => format!("{} {hint}", self.says).into(),
-            None => self.says.clone(),
-        };
+        let says = self.says.clone();
+        let first = says.find(". ").map_or(says.len(), |end| end + 1);
         let length = Length {
             id: (id.clone(), "length").into(),
             name: self.chosen.counts(),
@@ -297,8 +292,8 @@ impl RuleList {
             .text_style(TextStyle::Callout)
             .font_features(tabular_figures())
             .text_color(colors.text_secondary.hsla)
-            .child(StyledText::new(says.clone()).with_highlights([(0..self.says.len(), loud)]));
-        let verdict = (!self.says.is_empty()).then(|| announced(verdict, says, Live::Polite));
+            .child(StyledText::new(says.clone()).with_highlights([(0..first, loud)]));
+        let verdict = (!says.is_empty()).then(|| announced(verdict, says, Live::Polite));
         spoken(
             raised(LIST, cx)
                 .id(id)
@@ -591,10 +586,9 @@ mod tests {
     #[gpui::test]
     fn the_rule_says_what_it_is(cx: &mut TestAppContext) {
         let said = heard_in(cx, || {
-            let hint = "Enough only where a few wrong tries lock the account.";
             RuleList::new(RuleKind::Digits, 6, 3)
                 .between(4, 12)
-                .says("Weak, 6 digits.", Some(hint.into()))
+                .says("Weak, 6 digits. Enough only where a few wrong tries lock the account.")
         });
         let radios: Vec<_> = said
             .iter()

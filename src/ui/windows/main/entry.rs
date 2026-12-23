@@ -514,7 +514,7 @@ impl On<'_> {
         Some(if self.page.kind == ListKind::Note {
             NoteText::secure("main-notes", self.shape, notes).assistive(self.main.assistive)
         } else {
-            NoteText::notes("main-notes", self.shape, tr!("main.facts.notes"), notes)
+            NoteText::notes("main-notes", self.shape, tr!("editor.label.notes"), notes)
         })
     }
 }
