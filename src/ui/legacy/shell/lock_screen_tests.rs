@@ -28,7 +28,7 @@ use std::sync::Arc;
 /// The sentence about the file of this vault.
 fn missing(lock: &Lock) -> SharedString {
     crate::tr!(
-        "quick.locked.file_missing",
+        "lock.error.file_missing",
         vault = crate::ui::vm::panel::vault_name(&lock.path)
     )
 }
@@ -2519,8 +2519,7 @@ mod locked_again {
         macos.lock();
         cx.run_until_parked();
         on_lock_screen(&lock.state, &lock.path, cx);
-        lock.state
-            .update(cx, |state, _| state.assume_unlocked_long_ago());
+        crate::app::time::wall_clock_for_test::move_forward(Duration::from_secs(3600));
 
         cx.simulate_input(lock.handle(), "p");
         macos.wake();
@@ -2723,5 +2722,46 @@ mod locked_again {
         });
         cx.run_until_parked();
         assert!(lock.is_open(cx), "sent before the disk has answered");
+    }
+}
+
+/// "Enable Touch ID" needs the password again once the vault is open, so it is
+/// kept while the key is derived. A lock in between takes it at once and does
+/// not wait for the key.
+#[gpui::test]
+fn a_lock_drops_the_password_kept_for_touch_id(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("a_lock_drops_the_password_kept_for_touch_id") {
+        return;
+    }
+    app(cx);
+    let lock = lock(cx, TouchId::NotSetUp, true);
+    let kept = |cx: &mut TestAppContext| {
+        lock.in_window(cx, |shell, _, _| shell.password_to_enroll.is_some())
+    };
+    for locked_meanwhile in [true, false] {
+        lock.state.update(cx, |state, cx| {
+            state.request_password(lock.path.clone(), cx);
+            state.set_pending_biometric_enrollment(true, cx);
+        });
+        cx.run_until_parked();
+        lock.in_window(cx, |shell, window, cx| {
+            shell
+                .password_input
+                .update(cx, |input, cx| input.set_value("pw", window, cx));
+            shell.submit_password(window, cx);
+        });
+        assert!(kept(cx), "the test needs the vault still opening");
+        if locked_meanwhile {
+            cx.update(|cx| lock_service::lock_all(LockReason::Session, cx));
+            assert!(!kept(cx), "the password outlived the lock");
+            // One that a later attempt keeps is not this one's to take.
+            lock.in_window(cx, |shell, _, _| {
+                shell.password_to_enroll = Some((u64::MAX, Zeroizing::new("pw".into())));
+            });
+        }
+        cx.run_until_parked();
+        assert_eq!(kept(cx), locked_meanwhile);
+        assert_eq!(lock.is_open(cx), !locked_meanwhile);
+        assert_eq!(lock.store.entry_count(), usize::from(!locked_meanwhile));
     }
 }

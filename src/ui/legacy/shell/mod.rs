@@ -8,9 +8,9 @@ use crate::{
         actions::{
             APP_CONTEXT, AddSharePointVault, CancelUnlock, CopyCode, CopyPassword, CopyUrl,
             CopyUsername, CopyUsernameFormerKey, CreateVault, DeleteEntry, DeleteGroup,
-            DownloadFavicons, DuplicateEntry, EditEntry, FocusSearch, InstallUpdate, LockVault,
-            MoveEntryToGroup, NewEntry, NewGroup, NewSubgroup, OpenAbout, OpenAddVault,
-            OpenConnect, OpenReconnect, OpenSettings, OpenSyncSettings, OpenVault,
+            DownloadFavicons, DuplicateEntry, EditEntry, FocusSearch, GeneratePassword,
+            InstallUpdate, LockVault, MoveEntryToGroup, NewEntry, NewGroup, NewSubgroup, OpenAbout,
+            OpenAddVault, OpenConnect, OpenReconnect, OpenSettings, OpenSyncSettings, OpenVault,
             OpenVaultSwitcher, OpenWhatsNew, PerformAutoType, PerformAutoTypeForSelected,
             RenameGroupOp, SaveVault, SubmitPassword, SyncNow, ToggleTheme,
         },
@@ -56,6 +56,7 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 mod auto_type;
+mod commands;
 mod forms;
 mod handlers;
 mod inputs;
@@ -103,6 +104,9 @@ pub struct AppShell {
     /// The vault in its new shape, while the switch for it is on.
     main_view: Option<Entity<MainView>>,
     password_input: Entity<InputState>,
+    /// The password that was sent, while its vault opens and "Enable Touch ID"
+    /// was ticked, with the number of the attempt. A lock drops it.
+    password_to_enroll: Option<(u64, Zeroizing<String>)>,
     /// Keeps secure event input on while the master password field has
     /// focus, so other programs on this Mac don't see what is typed there.
     /// Dropped when the field loses focus, when the window stops being the
@@ -161,6 +165,10 @@ pub struct AppShell {
     /// GPUI has nothing to walk and `cmd-f`-style key bindings never fire when
     /// the user hasn't clicked into a specific input yet.
     focus_handle: FocusHandle,
+    /// The focus of whatever lies over the new view as a dialog, and which
+    /// dialog that was when the state last changed.
+    dialog_focus: FocusHandle,
+    dialog_seen: Option<std::mem::Discriminant<Overlay>>,
     /// Held debounce task for the search input. Replacing it cancels the prior task
     /// (GPUI cancels tasks on drop unless `.detach()`-ed), so only the latest
     /// keystroke gets to fire the actual filter rebuild.
@@ -439,6 +447,7 @@ impl AppShell {
                 if shell.waiting_code.is_some() && (covered || shell.waiting_code != current_id) {
                     shell.cancel_waiting_code(cx);
                 }
+                shell.dialog_takes_the_focus(window, cx);
                 cx.notify();
             }),
             cx.subscribe_in(&password_input, window, Self::on_password_input_event),
@@ -460,7 +469,7 @@ impl AppShell {
                 if let Some(target) = window.focus_lost_restore_target(cx) {
                     window.focus(&target, cx);
                     if target == shell.focus_handle
-                        && let Some(view) = shell.shown_main_view(cx).cloned()
+                        && let Some(view) = shell.shown_main_view(window, cx)
                     {
                         view.update(cx, |view, cx| view.take_focus(window, cx));
                     }
@@ -550,7 +559,13 @@ impl AppShell {
                     crate::ui::ds::apply_choice(choice, text_size, Some(window), cx);
                 }
             }),
-            cx.observe(&clipboard, |_shell: &mut AppShell, _, cx| cx.notify()),
+            // For the pill that counts down to the end of a copy. The new view
+            // says that itself, and is not drawn again for every second here.
+            cx.observe_in(&clipboard, window, |shell: &mut AppShell, _, window, cx| {
+                if shell.drawn_main_view(window, cx).is_none() {
+                    cx.notify();
+                }
+            }),
             cx.subscribe(&settings, Self::on_settings_event),
             cx.subscribe_in(&lock_service, window, Self::on_locked),
             Self::count_key_presses(window, cx),
@@ -586,6 +601,7 @@ impl AppShell {
             state,
             main_view: None,
             password_input,
+            password_to_enroll: None,
             secure_input: None,
             keyfile_input,
             search_input,
@@ -605,6 +621,8 @@ impl AppShell {
             gen_classes: crate::keepass::password_gen::CharClasses::default(),
             entry_list_scroll: VirtualListScrollHandle::new(),
             focus_handle,
+            dialog_focus: cx.focus_handle(),
+            dialog_seen: None,
             search_debounce: None,
             pending_perma_delete: None,
             pending_group_delete: None,
@@ -764,6 +782,8 @@ mod biometric_tests;
 mod characterization_tests;
 #[cfg(test)]
 mod clipboard_tests;
+#[cfg(test)]
+mod command_tests;
 #[cfg(test)]
 mod copy_key_tests;
 #[cfg(test)]

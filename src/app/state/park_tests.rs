@@ -1363,6 +1363,23 @@ fn a_settled_save_failure_is_published_for_the_quit_handler() {
     assert_eq!(stalled_save_vault(), None);
 }
 
+/// The request is about an entry of the vault that was open. The next one
+/// that is unlocked must not be searched for it.
+#[test]
+fn no_lock_keeps_the_entry_that_was_to_be_shown() {
+    for deferred in [false, true] {
+        let mut state = AppState::default();
+        fresh_open(&mut state, PathBuf::from("/tmp/request.kdbx"), "pw");
+        state.ask_to_show("an-entry".into());
+        if deferred {
+            state.quarantine_sessions_for_deferred_lock();
+        } else {
+            state.lock_vault_now();
+        }
+        assert_eq!(state.show_request, None, "deferred: {deferred}");
+    }
+}
+
 #[test]
 fn deferred_lock_waits_for_dirty_session_and_writer_slot() {
     let mut state = AppState::default();
@@ -1777,4 +1794,70 @@ fn lock_vault_clears_parked_and_resets_sync_fields() {
     assert!(state.sync.is_none());
     assert!(!state.has_any_unlocked());
     assert!(state.active_vault_session_id.is_none());
+}
+
+/// A merge works on a copy of the open vault. It is made once the remote is
+/// decrypted and not before: that takes seconds, and a lock in between would
+/// leave the copy behind. An edit made meanwhile is in it, so that is how the
+/// test tells. The generation stays the one from before, so the merge is
+/// still refused after such an edit.
+#[gpui::test]
+fn a_merge_copies_the_open_vault_after_the_decrypt(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    let path = PathBuf::from("/nonexistent/ferrispass-merge-tests/work.kdbx");
+    let mut local = Database::with_config(keepass::config::DatabaseConfig {
+        kdf_config: keepass::config::KdfConfig::Aes { rounds: 1_000 },
+        ..Default::default()
+    });
+    let entry = {
+        let mut root = local.root_mut();
+        let mut entry = root.add_entry();
+        entry.set_unprotected(fields::TITLE, "Bank");
+        entry.set_protected(fields::PASSWORD, "here");
+        entry.id()
+    };
+    let mut remote = local.clone();
+    remote
+        .entry_mut(entry)
+        .expect("the entry")
+        .set_protected(fields::PASSWORD, "there");
+    let mut remote_bytes = Vec::new();
+    remote
+        .save(
+            &mut remote_bytes,
+            keepass::DatabaseKey::new().with_password("pw"),
+        )
+        .expect("the remote file");
+
+    let state = cx.new(|_| AppState::default());
+    let before = state.update(cx, |state, cx| {
+        let snapshot = VaultSnapshot::new(VaultGroup::default());
+        let document = VaultDocument::new(local.clone(), snapshot, "pw".to_string(), None);
+        state.open_for_test(path.clone(), document);
+        state.sync = Some(fake_binding_for("a@example.invalid", path.clone(), "item"));
+        let session = sync_session(state, &path);
+        let etag = "etag-1".to_string();
+        state.handle_remote_conflict_for(&path, session, remote_bytes, etag, true, cx);
+        assert!(state.remote_merges_in_flight.contains_key(&path));
+
+        let before = state.document_generation_for_session(&path, session.vault);
+        local
+            .root_mut()
+            .add_entry()
+            .set_unprotected(fields::TITLE, "Added meanwhile");
+        let VaultStatus::Open { document, .. } = &mut state.vault else {
+            panic!("the vault is open");
+        };
+        document.replace_database(local);
+        before
+    });
+    cx.run_until_parked();
+
+    state.read_with(cx, |state, _| {
+        let SyncStatus::Conflict(conflict) = &state.sync_status else {
+            panic!("the test needs a conflict: {:?}", state.sync_status);
+        };
+        assert_eq!(conflict.local_db.iter_all_entries().count(), 2);
+        assert_eq!(Some(conflict.base_generation), before);
+    });
 }

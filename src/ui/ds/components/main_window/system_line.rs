@@ -478,7 +478,7 @@ mod tests {
             (EntryStep::Stacked, 260.),
             (EntryStep::Narrow, 206.),
             (EntryStep::Narrow, 340.),
-            (EntryStep::NoFirstCopy, 337.),
+            (EntryStep::NoCopiedDots, 337.),
             (EntryStep::Full, 460.),
         ] {
             for names in [short, long] {

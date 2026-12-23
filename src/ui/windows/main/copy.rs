@@ -83,14 +83,11 @@ impl MainView {
     /// The clock of the copy ticked. The thread draws itself; the seconds and
     /// the end are drawn here, when they change.
     pub(super) fn clock_ticked(&mut self, cx: &mut Context<Self>) {
-        let kept = self
-            .copied
-            .as_ref()
-            .is_some_and(|copied| copied.clears_after.is_none());
-        let face = match self.clock.read(cx).thread(cx) {
+        let shown = self.clock.read(cx).shown(cx);
+        let face = match shown.thread {
             ThreadState::Running { seconds, .. } => Face::Running(seconds),
             ThreadState::Cleared => Face::Cleared,
-            ThreadState::Idle if kept => Face::Kept,
+            ThreadState::Idle if shown.held => Face::Kept,
             ThreadState::Idle => Face::Nothing,
         };
         if face == Face::Nothing {
@@ -141,9 +138,15 @@ impl MainView {
     // ------------------------------------------------------------ copying --
 
     /// A key copies `field` of the entry that is shown. It is held back like
-    /// Return is, when nobody has picked the entry yet.
-    pub(super) fn copy_by_key(&mut self, field: FieldId, cx: &mut Context<Self>) {
-        let Some(key) = self.shown().cloned() else {
+    /// Return is, when nobody has picked the entry yet, and does nothing in
+    /// the trash.
+    pub(super) fn copy_by_key(
+        &mut self,
+        field: FieldId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(key) = self.live_or_say(cx) else {
             return;
         };
         if let Some(hold) = self.vm.hold() {
@@ -161,13 +164,19 @@ impl MainView {
         } else {
             field
         };
-        self.copy(&key, field, cx);
+        self.copy(&key, field, window, cx);
     }
 
     /// Copies `field` of the entry `key`: from its button, which names what
     /// it copies.
-    pub(super) fn copy(&mut self, key: &EntryKey, field: FieldId, cx: &mut Context<Self>) {
-        self.acted(cx);
+    pub(super) fn copy(
+        &mut self,
+        key: &EntryKey,
+        field: FieldId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.acted(window, cx);
         self.stop_waiting(cx);
         if field == FieldId::Code {
             self.copy_code(key, cx);
@@ -184,7 +193,9 @@ impl MainView {
                 .and_then(|entry| filled(entry.username.clone())),
             FieldId::Address => entry.as_ref().and_then(|entry| filled(entry.url.clone())),
             FieldId::Password => state.password_for_entry(key.as_str()),
-            FieldId::Custom(name) => state.custom_field_value(key.as_str(), name),
+            FieldId::Custom(name) => state
+                .custom_field_value(key.as_str(), name)
+                .filter(|value| !value.trim().is_empty()),
             FieldId::Code => None,
         };
         match value {
@@ -192,7 +203,7 @@ impl MainView {
                 let clear_after = Self::clear_after(cx);
                 self.write(key, field, value, clear_after, cx);
             }
-            None => self.fail_to_copy(entry.as_ref(), &field, cx),
+            None => self.fail_to_copy(key, entry.as_ref(), &field, cx),
         }
     }
 
@@ -203,7 +214,8 @@ impl MainView {
         let Some(starts_in) = self.copy_code_now(key, cx) else {
             return;
         };
-        self.copied = None;
+        // What was copied before stays on the clipboard until then, and its
+        // countdown on the screen.
         let waiting = Waiting::new(key.as_str(), cx);
         let key = key.clone();
         let task = cx.spawn(async move |view, cx| {
@@ -241,7 +253,7 @@ impl MainView {
     fn copy_code_now(&mut self, key: &EntryKey, cx: &mut Context<Self>) -> Option<Duration> {
         let now = one_time_code::now(cx);
         let Some(otp) = self.state.read(cx).totp_for_entry(key.as_str(), now) else {
-            self.fail_to_copy(None, &FieldId::Code, cx);
+            self.fail_to_copy(key, None, &FieldId::Code, cx);
             return None;
         };
         match one_time_code::copying(&otp) {
@@ -284,7 +296,7 @@ impl MainView {
             service.write_secret(value, clears_after, cx)
         });
         if written.is_err() {
-            self.fail_to_copy(None, &field, cx);
+            self.fail_to_copy(key, None, &field, cx);
             return;
         }
         self.own_copies += 1;
@@ -351,24 +363,37 @@ impl MainView {
     /// that the clipboard did not take it. It names the field, never a value.
     fn fail_to_copy(
         &mut self,
+        key: &EntryKey,
         entry: Option<&VaultEntry>,
         field: &FieldId,
         cx: &mut Context<Self>,
     ) {
-        let (what, there) = match field {
-            FieldId::User => (
-                Value::User,
-                entry.is_none_or(|entry| !entry.username.trim().is_empty()),
-            ),
-            FieldId::Address => (
-                Value::Address,
-                entry.is_none_or(|entry| !entry.url.trim().is_empty()),
-            ),
-            FieldId::Password | FieldId::Custom(_) => (
-                Value::Password,
-                entry.is_none_or(|entry| entry.has_password),
-            ),
-            FieldId::Code => (Value::Code, self.shows_code()),
+        let filled = |value: &str| !value.trim().is_empty();
+        let there = match field {
+            FieldId::User => entry.is_none_or(|entry| filled(&entry.username)),
+            FieldId::Address => entry.is_none_or(|entry| filled(&entry.url)),
+            FieldId::Password => entry.is_none_or(|entry| entry.has_password),
+            FieldId::Code => self.shows_code(),
+            // Nothing is what was read from it.
+            FieldId::Custom(_) => entry.is_none(),
+        };
+        let what = match field {
+            FieldId::User => Value::User,
+            FieldId::Address => Value::Address,
+            FieldId::Password => Value::Password,
+            FieldId::Code => Value::Code,
+            // The user of an SAP system can stand in a field of its own.
+            FieldId::Custom(name) if name.as_ref() == KEY_USER => Value::User,
+            FieldId::Custom(_) => {
+                let field = self.label_of(key, field);
+                let words = if there {
+                    tr!("main.field.copy_failed", field = field)
+                } else {
+                    tr!("main.field.nothing_to_copy", field = field)
+                };
+                self.say(words, cx);
+                return;
+            }
         };
         let error = if there {
             PanelError::CopyFailed(what)
@@ -391,7 +416,13 @@ impl MainView {
     /// The button with the eye on the page of `key`: shows the secret, or
     /// hides it again. Another entry's stays hidden when that one is shown by
     /// now.
-    pub(super) fn toggle_secret(&mut self, key: &EntryKey, field: FieldId, cx: &mut Context<Self>) {
+    pub(super) fn toggle_secret(
+        &mut self,
+        key: &EntryKey,
+        field: FieldId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.shown() != Some(key) {
             return;
         }
@@ -405,19 +436,22 @@ impl MainView {
         } else {
             self.vm.reveal(field, RevealBy::Button, now);
         }
-        self.acted(cx);
+        self.acted(window, cx);
         self.page_pane.update(cx, |_, cx| cx.notify());
     }
 
     /// ⌘Y: a look at the password.
-    pub(super) fn show_password(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn show_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.live_or_say(cx).is_none() {
+            return;
+        }
         if let Some(hold) = self.vm.hold() {
             self.say(hold.reason(), cx);
             return;
         }
         let now = cx.background_executor().now();
         self.vm.reveal(FieldId::Password, RevealBy::Key, now);
-        self.acted(cx);
+        self.acted(window, cx);
         self.page_pane.update(cx, |_, cx| cx.notify());
     }
 

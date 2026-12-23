@@ -42,17 +42,25 @@ The old window keeps its selection in `AppState`, and its editor and Auto-Type a
 - What the old code still does (edit, move, type into another window) takes the entry over first: `hand_over` sets the old selection to the entry that is shown, and only then the command goes on. An entry in the trash is not handed over, and the command ends there.
 - A request from outside, "Show in FerrisPass" or an entry that was just made, arrives through `take_show_request`, once.
 
+Under a dialog the commands are the old window's again, and its selection is on an entry nobody sees. `src/ui/legacy/shell/commands.rs` puts every command on the root and says for each whether it is about an entry. Those that are end there with a word about the dialog. `no_command_acts_on_an_entry_under_a_dialog` runs whatever command the root has, so a new one has to follow the rule or give a reason in the test.
+
 `every_command_means_the_entry_that_is_shown` runs each command with the focus in five places while the old selection is on another entry.
 
 ### A question is about the entry that is shown
 
 "Delete for good?", the question before a production system, an open menu and a copy that waits for the next one-time code are all about one entry. `settle` compares the entry that is shown with the one it saw the last time and drops all four when it is another, whatever brought it there. An answer names its entry too: a click that was made on one page and arrives on the next does nothing.
 
-A press brings the model up to date before it asks it anything, so a change of the vault counts although it is not drawn yet. The question before a production system takes an answer only once it has been on the screen: the page says so to the model whenever it draws one (`question_drawn`).
+A press brings the model up to date before it asks it anything, so a change of the vault counts although it is not drawn yet. When that puts another entry there, or takes the question away, the press does nothing: it meant what was on the screen.
+
+Both questions take an answer only once they have been in view for 300 ms. The line that asks says with every frame whether all of it is inside the part of the page that shows (`StateLine::on_seen`). Asking scrolls the page back to it, and so does a Return while it is out of view, which answers nothing then.
+
+### One press does one thing
+
+A click arrives when the key or the mouse button comes up, and what counts is what was there when it went down. `ui::windows::press` notes that for quick access and for this window: when the press began, whether it was a key, and which menu was open. A key on a button of the page is a Return like the one in the list, so it waits as long after a question, and it waits when the entry that is shown has not been picked. VoiceOver's press is a click. The arrows go on while they are held. No other key does anything more until it comes up.
 
 ### What is drawn when
 
-The four panes stand side by side and are cached, so a tick of the copy thread, of a one-time code or of the caret draws the pane it is in and no other. A countdown builds no row and no place, with 5,000 entries either, and a frame builds only the rows on the screen. The page of an entry with a one-time code is drawn as often as the ring of the code moves, ten times a second. Any other page is drawn once a second while a copy counts down. A pane that comes from the cache writes no node for VoiceOver, so while assistive technology is active nothing is cached.
+The four panes stand side by side and are cached, so a tick of the copy thread, of a one-time code or of the caret draws the pane it is in and no other. A countdown builds no row and no place, with 5,000 entries either, and a frame builds only the rows on the screen. The page of an entry with a one-time code is drawn as often as the ring of the code moves, ten times a second. The ring goes by the clock and makes no code, and it stands still under a dialog and for a seed nobody can read. Any other page is drawn once a second while a copy counts down. A pane that comes from the cache writes no node for VoiceOver, so while assistive technology is active nothing is cached.
 
 The pointer over the list draws the rows on the screen again, since a row shows that it is under the pointer. The model builds nothing for it.
 
@@ -61,6 +69,8 @@ The line that says what was copied elsewhere makes the head of the list higher. 
 ### Keys
 
 The view adds a key context, `MainWindow`, beside the one of the app while a vault shows and nothing lies over it. Return and Escape are bound to the unlock screen for the whole app. Inside the new context they mean the entry and the way back. A button that has the focus keeps Return for itself: Return on "Cancel" does not sign in.
+
+Tab stays in a dialog that lies over the window, whatever has the focus when it opens. `tab_stays_in_the_dialog` tries every dialog in both directions.
 
 | Key | Does |
 |---|---|
@@ -74,7 +84,9 @@ The view adds a key context, `MainWindow`, beside the one of the app while a vau
 | ⌘⌫, ⌘Z | To the trash, and back |
 | ⌘R, ⌘L, ⌃⌘S | Sync, lock, sidebar |
 
-⌘⌫ in the search field deletes what was typed and never an entry, as in every text field of macOS. "To the trash" in the menu works from there as well.
+⌘⌫ in the search field deletes what was typed and never an entry, as in every text field of macOS. "To the trash" in the menu works from there as well. ⌘Z after that takes the entry back, unless something was typed since: then it is the undo of the field.
+
+The keys that copy, show, change or type an entry do nothing to one in the trash, and the head of the list says that it has to be restored first. The buttons on its page work. A copy made there does not put the entry among the ones that were used.
 
 ⌘D is the star here. In the old window it duplicates, which has moved to the menu of the entry.
 
@@ -88,6 +100,8 @@ The view adds a key context, `MainWindow`, beside the one of the app while a vau
 ## What it does not do yet
 
 These still have their old shape. The editor with its toasts, the dialog for a folder and the vault switcher lie over the new window. Settings, a sync conflict and connecting a team vault take its place, below a strip as high as a title bar that moves the window.
+
+A window that was saved smaller than 900 x 600, which the old one allows, opens at that size and in its place.
 
 Not there, and therefore not drawn:
 

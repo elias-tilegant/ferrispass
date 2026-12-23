@@ -178,6 +178,7 @@ pub struct AxisLine {
     top: f32,
     value: gpui::Div,
     lined: bool,
+    under_a_shelf: bool,
 }
 
 impl AxisLine {
@@ -189,6 +190,7 @@ impl AxisLine {
             top: 14.,
             value: div().py(u(9.)),
             lined: true,
+            under_a_shelf: false,
         }
     }
 
@@ -200,18 +202,25 @@ impl AxisLine {
             top: 0.,
             value: div(),
             lined: false,
+            under_a_shelf: false,
         }
     }
 
     /// Rows of the list, whose tiles stand on the axis.
-    pub fn rows(shape: EntryShape, label: impl Into<SharedString>, first: bool) -> Self {
+    pub fn rows(shape: EntryShape, label: impl Into<SharedString>) -> Self {
         Self {
-            shape,
-            label: Some(label.into()),
             top: 22.,
             value: div().py(u(dimension::SPACE_8)),
-            lined: !first,
+            ..Self::new(shape, label)
         }
+    }
+
+    /// The first line after a [`Shelf`]. The line somebody sits on is the one
+    /// over it, and a second one beside that would look like a thicker one.
+    pub fn under_a_shelf(mut self) -> Self {
+        self.lined = false;
+        self.under_a_shelf = true;
+        self
     }
 
     /// A row of text with what can be done about it.
@@ -240,9 +249,13 @@ impl AxisLine {
 
 impl RenderOnce for AxisLine {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        // The first line under a shelf has the line of the shelf over it.
         // Beside its value the label starts lower anyway, over it it does not.
-        let under_a_shelf = self.shape.stacked() && !self.lined && self.label.is_some();
+        let needs_room = self.shape.stacked() && self.under_a_shelf;
+        let part = if self.lined {
+            "fp-axis-line"
+        } else {
+            "fp-axis-bare"
+        };
         line(
             self.shape,
             self.label.map(|label| div().child(label)),
@@ -255,7 +268,8 @@ impl RenderOnce for AxisLine {
             },
             cx,
         )
-        .when(under_a_shelf, |this| this.pt(u(10.)))
+        .debug_selector(move || part.into())
+        .when(needs_room, |this| this.pt(u(10.)))
     }
 }
 

@@ -1621,13 +1621,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 /// Texts that open alike on purpose. Quick access and the main window name
 /// the same step, each with what its keys can do: the panel's bar has room for
 /// the user and offers ⌘1, the window's button and its line do not.
-const MEANT_ALIKE: [[&str; 2]; 2] = [
-    [
-        "main.action.pick_production",
-        "quick.footer.prd_select_first",
-    ],
-    ["main.action.sign_in", "quick.footer.sap_login"],
-];
+const MEANT_ALIKE: [[&str; 2]; 1] = [["main.action.sign_in", "quick.footer.sap_login"]];
 
 /// How many words two texts may share at their start before they count as
 /// the same message written twice.
@@ -1823,8 +1817,9 @@ fn placeholders_fill_in_both_languages() {
 }
 
 /// The quick access panel searches one vault and unlocks none: its field
-/// says so without claiming a search is running, and the button and the
-/// sentence about other vaults send you to the main window.
+/// says so without claiming a search is running, the bar says that no other
+/// vault is searched, and the button without a match sends you to the main
+/// window.
 #[test]
 fn the_panel_names_what_it_searches_and_where_vaults_are_switched() {
     let vault = [("vault", "team-beratung".to_string())];
@@ -1841,8 +1836,8 @@ fn the_panel_names_what_it_searches_and_where_vaults_are_switched() {
         ),
         (
             "quick.footer.other_vaults",
-            "You switch to other vaults in the main window.",
-            "Zu anderen Tresoren wechselst du im Hauptfenster.",
+            "Other vaults aren't searched",
+            "Andere Tresore werden nicht durchsucht",
         ),
     ] {
         assert_eq!(text_in(Language::English, key, &vault), en, "{key}");

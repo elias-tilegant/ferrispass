@@ -11,17 +11,20 @@
 //! call), and lets the UI surface a clear "grant access" message
 //! instead of failing silently when enigo's keyboard events are
 //! ignored by the OS.
+//!
+//! A unit test build asks macOS nothing here. The answer would be the one for
+//! the terminal the tests run in, and the prompt would open on the screen.
 
 /// `true` if the host process is trusted to use the macOS Accessibility
 /// APIs. Always `true` on non-macOS targets so the rest of the auto-
 /// type pipeline can stay platform-agnostic in its plumbing without
 /// littering `cfg` everywhere.
 pub fn is_trusted() -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", not(test)))]
     {
         macos_accessibility_client::accessibility::application_is_trusted()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(not(target_os = "macos"), test))]
     {
         true
     }
@@ -40,11 +43,11 @@ pub fn is_trusted() -> bool {
 /// response to an explicit user action (toggling Auto-Type on, or
 /// clicking the "Grant access" button) - never on app launch.
 pub fn request_trust() -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", not(test)))]
     {
         macos_accessibility_client::accessibility::application_is_trusted_with_prompt()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(not(target_os = "macos"), test))]
     {
         true
     }

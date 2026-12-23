@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use super::{MainView, on};
-use crate::app::actions::{DeleteEntry, DuplicateEntry, MoveEntryToGroup};
+use crate::app::actions::{DuplicateEntry, MoveEntryToGroup};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::Shortcut;
@@ -23,7 +23,7 @@ use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
 use crate::ui::vm::main::{ListKind, Page};
 
 /// How wide a menu is, in points.
-const WIDTH: f32 = 240.;
+pub(super) const WIDTH: f32 = 240.;
 
 /// Which menu is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,8 +120,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let closed_it = self.pressed_away.take() == Some(kind);
-        if closed_it && matches!(click, ClickEvent::Mouse(_)) {
+        if self.began(click, cx).over == Some(kind) {
             return;
         }
         if self.menu_is_open(kind) {
@@ -141,10 +140,12 @@ impl MainView {
         self.menu_changed(cx);
     }
 
+    /// The one way a menu ends, whatever ends it: the panes that show it are
+    /// cached and have to hear of it, and what had the keyboard is gone.
     pub(super) fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.menu.take().is_some() {
             if self.menu_focus.is_focused(window) {
-                self.focus_list(window, cx);
+                self.take_focus(window, cx);
             }
             self.menu_changed(cx);
         }
@@ -182,13 +183,20 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let runs = self.menu_rows(kind).get(at).map(|row| row.runs);
+        // A menu that is about another entry by now, or has other rows, is
+        // not the one that was chosen from.
+        let row = |main: &Self| main.menu_rows(kind).get(at).map(|row| row.runs);
+        let meant = row(self);
+        self.settle(window, cx);
+        let runs = row(self).filter(|runs| self.menu_is_open(kind) && meant == Some(*runs));
         self.close_menu(window, cx);
         match runs {
-            Some(Runs::Show(kind)) => self.show_kind(kind, cx),
+            Some(Runs::Show(kind)) => self.show_kind(kind, window, cx),
             Some(Runs::Duplicate) => self.hand_on(&DuplicateEntry, window, cx),
             Some(Runs::Move) => self.hand_on(&MoveEntryToGroup, window, cx),
-            Some(Runs::ToTrash) => self.hand_on(&DeleteEntry, window, cx),
+            // Not by its key: that one waits when nobody has picked the entry,
+            // and this menu is the one of the entry it hangs on.
+            Some(Runs::ToTrash) => self.delete_shown(window, cx),
             None => {}
         }
     }
@@ -204,6 +212,9 @@ pub(super) fn hanging(
 ) -> Option<AnyElement> {
     let open = main.menu.filter(|menu| menu.kind == kind)?;
     let rows = main.menu_rows(kind);
+    if rows.is_empty() {
+        return None;
+    }
     let menu = list(rows, open, &main.menu_focus, this.clone(), cx);
     let hung = anchored()
         .anchor(Anchor::TopRight)
@@ -280,7 +291,6 @@ fn list(
         .shadow(shadows)
         .on_mouse_down_out(on(&this, move |main, _, window, cx| {
             main.close_menu(window, cx);
-            main.pressed_away = Some(kind);
         }))
         .children(rows.into_iter().enumerate().map(|(at, row)| {
             let label = match row.count {

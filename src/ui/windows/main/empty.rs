@@ -121,7 +121,10 @@ fn nothing_selected(
     ];
     let vault = main.vault_name();
     for (at, day) in page.days.iter().enumerate() {
-        let mut line = AxisLine::rows(shape, day.word.clone(), at == 0);
+        let mut line = AxisLine::rows(shape, day.word.clone());
+        if at == 0 {
+            line = line.under_a_shelf();
+        }
         for row in &day.rows {
             let key = row.key.clone();
             let drawn = row_part(row_id("main-recent", row), row, vault.clone())
@@ -150,9 +153,10 @@ fn no_match(
         .text(page.sentence.clone());
     let mut children = vec![if page.ferris {
         // He comes once the typing rests, and has his room before that.
+        // Nobody sees him then, so he keeps still.
         let ferris = FerrisMoment::upside_down("main-upside-down")
             .width(Shelf::figure_width(shape))
-            .covered(covered);
+            .covered(covered || !main.rested);
         let figure = div()
             .when(!main.rested, |this| this.invisible())
             .child(ferris);
@@ -160,6 +164,7 @@ fn no_match(
     } else {
         AxisLine::bare(shape).child(title).into_any_element()
     }];
+    let mut lines = Vec::new();
     let vaults = |label: SharedString, vaults: &[NamedVault], verb: Option<SharedString>| {
         let line =
             vaults
@@ -179,15 +184,15 @@ fn no_match(
                     });
                     line.text(vault.name.clone(), verb)
                 });
-        (!vaults.is_empty()).then(|| line.into_any_element())
+        (!vaults.is_empty()).then_some(line)
     };
-    children.extend(vaults(tr!("main.no_match.in"), &page.searched, None));
-    children.extend(vaults(
+    lines.extend(vaults(tr!("main.no_match.in"), &page.searched, None));
+    lines.extend(vaults(
         tr!("main.no_match.not_in"),
         &page.not_searched,
         Some(tr!("main.no_match.switch")),
     ));
-    children.extend(vaults(
+    lines.extend(vaults(
         tr!("main.no_match.locked"),
         &page.locked,
         Some(tr!("main.no_match.unlock")),
@@ -195,13 +200,16 @@ fn no_match(
     let create = QuietVerb::new("main-create", tr!("main.no_match.create"))
         .keys("cmd-n")
         .on_click(|_, window, cx| window.dispatch_action(Box::new(NewEntry), cx));
-    children.push(
-        AxisLine::new(shape, tr!("main.no_match.instead"))
-            .text(
-                tr!("main.no_match.new_entry", query = page.query),
-                Some(create),
-            )
-            .into_any_element(),
-    );
+    lines.push(AxisLine::new(shape, tr!("main.no_match.instead")).text(
+        tr!("main.no_match.new_entry", query = page.query),
+        Some(create),
+    ));
+    let first = lines.remove(0);
+    children.push(if page.ferris {
+        first.under_a_shelf().into_any_element()
+    } else {
+        first.into_any_element()
+    });
+    children.extend(lines.into_iter().map(|line| line.into_any_element()));
     children
 }

@@ -10,6 +10,7 @@
 use std::rc::Rc;
 
 use gpui::AnyElement;
+use gpui_component::FocusTrapElement as _;
 
 use super::*;
 use crate::app::VaultStatus;
@@ -46,16 +47,9 @@ impl AppShell {
         view
     }
 
-    /// The view the window shows its vault in, while nothing covers it. The
-    /// commands of the window are the view's then.
-    pub(super) fn shown_main_view(&self, cx: &App) -> Option<&Entity<MainView>> {
-        self.main_view
-            .as_ref()
-            .filter(|view| view.read(cx).is_shown())
-    }
-
-    /// The same view, also while a dialog lies over it that shows it at its
-    /// sides. `None` while another screen stands in its place.
+    /// The view the window shows its vault in, also while a dialog lies over
+    /// it that shows it at its sides. `None` while another screen stands in
+    /// its place.
     pub(super) fn drawn_main_view(&self, window: &Window, cx: &App) -> Option<Entity<MainView>> {
         let view = self.main_view.as_ref()?;
         let state = self.state.read(cx);
@@ -65,6 +59,49 @@ impl AppShell {
         );
         let open = matches!(state.vault_status(), VaultStatus::Open { .. });
         (open && !replaced && self.lock_screen(window, cx).is_none()).then(|| view.clone())
+    }
+
+    /// The same view while nothing lies over it. The commands of the window
+    /// are the view's then.
+    pub(super) fn shown_main_view(&self, window: &Window, cx: &App) -> Option<Entity<MainView>> {
+        self.drawn_main_view(window, cx)
+            .filter(|_| !self.state.read(cx).overlay().is_active())
+    }
+
+    /// A dialog over the view. Tab stays in it: the view behind it can be
+    /// seen at its sides, and what has the focus there would take the keys.
+    /// One without a single stop of its own is one itself, or Tab would find
+    /// none in it and go on behind it.
+    pub(super) fn over_the_view(&self, dialog: AnyElement, cx: &App) -> AnyElement {
+        let without_a_stop = matches!(
+            self.state.read(cx).overlay(),
+            Overlay::AddVault | Overlay::About | Overlay::WhatsNew { .. }
+        );
+        let focus = self.dialog_focus.clone().tab_stop(without_a_stop);
+        div()
+            .absolute()
+            .inset_0()
+            .child(dialog)
+            .focus_trap("shell-dialog", &focus)
+            .into_any_element()
+    }
+
+    /// A dialog that has no field to put the caret in, or that opened without
+    /// a word to one, takes the focus from what lies under it. Runs on every
+    /// change of the state, before the dialog is drawn: a field of its own
+    /// that has the focus already is not in the window yet.
+    pub(super) fn dialog_takes_the_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let overlay = self.state.read(cx).overlay();
+        let dialog = overlay.is_active().then(|| std::mem::discriminant(overlay));
+        if std::mem::replace(&mut self.dialog_seen, dialog) == dialog
+            || dialog.is_none()
+            || self.drawn_main_view(window, cx).is_none()
+        {
+            return;
+        }
+        if window.focused(cx).is_none() || self.focus_handle.contains_focused(window, cx) {
+            window.focus(&self.dialog_focus, cx);
+        }
     }
 
     /// An old screen in a window without a title bar.

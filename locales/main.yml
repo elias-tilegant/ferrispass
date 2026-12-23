@@ -406,13 +406,15 @@ main:
     no_sap_gui:
       en: SAP GUI is not installed on this Mac.
       de: SAP GUI ist auf diesem Mac nicht installiert.
-    pick_production:
-      en: "Production system: select it with ↓ first, then ⏎."
-      de: "Produktivsystem: erst mit ↓ auswählen, dann ⏎."
     # The entry that was selected is gone and this is the one next to it.
     pick_neighbor:
       en: Select this entry with ↓ first, then ⏎.
       de: Diesen Eintrag erst mit ↓ auswählen, dann ⏎.
+    # Said for a key that copies, shows, changes or types an entry in the
+    # trash. The buttons on its page work.
+    restore_first:
+      en: This entry is in the trash. Restore it first.
+      de: Dieser Eintrag liegt im Papierkorb. Erst wiederherstellen.
     handed_over:
       en: Handed to SAP GUI, %{time}. Launch file is deleted in %{seconds} s.
       de: An SAP GUI übergeben, %{time}. Startdatei wird in %{seconds} s gelöscht.
@@ -433,6 +435,13 @@ main:
     address:
       en: Address
       de: Adresse
+    # For a field somebody added to the entry, by its name.
+    copy_failed:
+      en: "“%{field}” couldn't be copied."
+      de: "„%{field}“ ließ sich nicht kopieren."
+    nothing_to_copy:
+      en: "“%{field}” is empty."
+      de: "„%{field}“ ist leer."
     # What VoiceOver says for a secret that is not shown. Never its length.
     hidden:
       en: "%{field}, hidden"

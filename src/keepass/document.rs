@@ -365,6 +365,13 @@ impl VaultDocument {
         self.totp_for_entry_at(entry_id, now)
     }
 
+    /// How long a one-time code of this entry holds, usually 30 seconds.
+    /// `None` when it has none, or a seed nobody can read.
+    pub fn code_period(&self, entry_id: &str) -> Option<Duration> {
+        self.totp_for_entry_at(entry_id, Duration::ZERO)
+            .map(|otp| otp.period)
+    }
+
     /// The TOTP code of an entry at `now`, the time since 1970, and how long
     /// it holds from then, to the fraction of a second. The windows pass the
     /// time in (`services::one_time_code::now`), so that what they show, what

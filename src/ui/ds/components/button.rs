@@ -19,9 +19,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, Hsla, InteractiveElement as _, IntoElement, Keystroke,
-    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled,
-    Window, accesskit, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, ClickEvent, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    Keystroke, ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled, Window, accesskit, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::Icon;
 use gpui_component::spinner::Spinner;
@@ -217,6 +217,8 @@ pub struct Button {
     /// A glyph before the label. The label names the button.
     icon: Option<Box<Icon>>,
     keys: Vec<Keystroke>,
+    /// Whether a line around the button says where it ends.
+    edged: bool,
     /// Instead of the text style of the button's size.
     label_style: Option<TextStyle>,
     default: DefaultRole,
@@ -269,6 +271,7 @@ impl Button {
             content,
             icon: None,
             keys: Vec::new(),
+            edged: false,
             label_style: None,
             default: DefaultRole::default(),
             disabled: false,
@@ -317,6 +320,12 @@ impl Button {
         self.make_default()
     }
 
+    /// Whether Return presses it.
+    #[cfg(test)]
+    pub(crate) fn is_default(&self) -> bool {
+        self.default.is_set()
+    }
+
     /// A disabled button has no handler and no color, and its description
     /// says it is not available.
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -335,6 +344,13 @@ impl Button {
     /// What VoiceOver reads after the name, such as "Production system".
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
+        self
+    }
+
+    /// A line around the button, for one that stands alone on an empty page:
+    /// in dark the surface of a secondary button is next to that of the page.
+    pub fn edged(mut self) -> Self {
+        self.edged = true;
         self
     }
 
@@ -498,6 +514,20 @@ impl Button {
             .children(glyph)
             .child(content)
             .children(keycaps)
+            .when(self.edged, |this| {
+                // Over the surface, so that it takes no room.
+                let edge = div()
+                    .debug_selector(|| "fp-button-edge".into())
+                    .absolute()
+                    .inset_0()
+                    .border_1()
+                    .border_color(colors.border_control.hsla);
+                this.child(if capsule {
+                    edge.rounded_full()
+                } else {
+                    edge.rounded(px(dimension::RADIUS_MD))
+                })
+            })
             .children(ring)
     }
 }
@@ -593,6 +623,13 @@ pub(super) fn voiceover_press(
     handler: ClickHandler,
 ) -> impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static {
     move |_, window, cx| handler(&ClickEvent::default(), window, cx)
+}
+
+/// Whether `event` is VoiceOver's press, for which no key and no mouse button
+/// went down. GPUI gives a click from the keyboard the bounds of what it
+/// pressed, and [`voiceover_press`] gives it none.
+pub fn is_voiceover_press(event: &ClickEvent) -> bool {
+    matches!(event, ClickEvent::Keyboard(click) if click.bounds == Bounds::default())
 }
 
 /// Whether the spinner of a button that has been loading since `since` is
@@ -1040,7 +1077,7 @@ mod tests {
             let pressed = Rc::new(Cell::new(0));
             let counted = pressed.clone();
             let handler: ClickHandler = Rc::new(move |event, _, _| {
-                assert!(matches!(event, ClickEvent::Keyboard(_)));
+                assert!(is_voiceover_press(event));
                 counted.set(counted.get() + 1);
             });
             voiceover_press(handler)(None, window, cx);
@@ -1066,12 +1103,12 @@ mod tests {
     /// A view has at most one copper surface. The counter sees every copper
     /// button a window draws, so a view with a second one fails here. The
     /// view holds one primary button, a button of every other kind, a
-    /// selected row with its ghost verb, the panel footer with its menu
-    /// button and a secret field with its icon buttons.
+    /// selected row with its ghost verb, the panel's bar with both its
+    /// buttons and a secret field with its icon buttons.
     #[gpui::test]
     #[cfg(debug_assertions)]
     fn one_copper_per_view(cx: &mut TestAppContext) {
-        use super::super::{PanelFooter, Row, RowParts, SecretField, Shortcut, Tile, VaultBadge};
+        use super::super::{ActionBar, Row, RowParts, SecretField, Shortcut, Tile, VaultBadge};
 
         let drawn = copper_drawn(cx, || {
             vec![
@@ -1094,9 +1131,10 @@ mod tests {
                 .selected(true)
                 .verb(Button::ghost("open-row", label("Open website")))
                 .into_any_element(),
-                PanelFooter::new("footer", |_, _, _| {})
+                ActionBar::new("bar")
                     .primary(Shortcut::from_keystroke("enter", label("Open website")))
-                    .more(Shortcut::from_keystroke("cmd-shift-c", label("Password")))
+                    .on_clear(|_, _, _| {})
+                    .actions("cmd-k", |_, _, _| {})
                     .into_any_element(),
                 SecretField::new("password", label("Password"))
                     .value(zeroize::Zeroizing::new("sp-test".to_string()))

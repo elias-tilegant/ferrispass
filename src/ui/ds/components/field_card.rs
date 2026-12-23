@@ -11,7 +11,9 @@
 //!
 //! The card never holds a secret. [`FieldCard::password`] and
 //! [`FieldCard::code`] take no value, so there is nothing here that could
-//! reach the screen, the accessibility tree or a log. An address can carry a
+//! reach the screen, the accessibility tree or a log. An address shows where
+//! it leads: its host stays in view, and what follows it is cut off first. It
+//! can carry a
 //! password of its own (`https://user:password@host`); the card leaves that
 //! out of what it shows and says, also when the password holds a character
 //! that should have been escaped.
@@ -38,6 +40,7 @@ use gpui::{
 use gpui_component::Icon;
 
 use super::button::{ClickHandler, voiceover_press};
+use super::fitted_text::{FittedText, GivesWay};
 use super::focus_ring::{Outline, keyboard_focus_ring};
 use super::keycap::{keys_text, parse_keys};
 use super::otp::{MASKED_CODE, announced_seconds, ring_canvas, seconds_color, seconds_text};
@@ -66,6 +69,9 @@ enum Field {
         remaining: Duration,
         period: Duration,
     },
+    /// The code is about to end, and the next one, which starts in this many
+    /// seconds, is copied then.
+    NextCode(u64),
     Address(SharedString),
 }
 
@@ -74,7 +80,7 @@ impl Field {
         match self {
             Self::User(_) => tr!("quick.preview.user_name"),
             Self::Password => tr!("quick.preview.password"),
-            Self::Code { .. } => tr!("glossary.one_time_code"),
+            Self::Code { .. } | Self::NextCode(_) => tr!("glossary.one_time_code"),
             Self::Address(_) => tr!("quick.preview.address"),
         }
     }
@@ -84,7 +90,7 @@ impl Field {
         match self {
             Self::User(_) => tr!("action.copy_username.label"),
             Self::Password => tr!("action.copy_password.label"),
-            Self::Code { .. } => tr!("action.copy_code.label"),
+            Self::Code { .. } | Self::NextCode(_) => tr!("action.copy_code.label"),
             Self::Address(_) => tr!("action.copy_url.label"),
         }
     }
@@ -92,7 +98,7 @@ impl Field {
     fn accessible_value(&self) -> Option<SharedString> {
         match self {
             Self::User(value) | Self::Address(value) => Some(value.clone()),
-            Self::Password | Self::Code { .. } => None,
+            Self::Password | Self::Code { .. } | Self::NextCode(_) => None,
         }
     }
 
@@ -104,6 +110,7 @@ impl Field {
                 "a11y.one_time_code_expires",
                 seconds = announced_seconds(*remaining)
             )),
+            Self::NextCode(seconds) => Some(tr!("quick.preview.code_next_in", seconds = seconds)),
         }
     }
 
@@ -118,13 +125,46 @@ impl Field {
                 .h(u(VALUE_LINE))
                 .text_color(colors.text_primary.hsla)
         };
-        let text = |value: SharedString| {
-            line()
-                .text_style(TextStyle::Body)
-                .child(div().min_w(px(0.)).truncate().child(value))
+        // A user name shows its start and its end: a number at its end is
+        // often what tells two of them apart. One that is an address keeps
+        // its domain and gets shorter before it. The host of an address shows
+        // both ends too, since its end says where it leads.
+        let both_ends = |value: SharedString, gives: Option<GivesWay>| {
+            div().min_w(px(0.)).child(FittedText::new(value, gives))
         };
         match self {
-            Self::User(value) | Self::Address(value) => text(value).into_any_element(),
+            Self::User(value) => {
+                let address = GivesWay::user(&value, 0);
+                line()
+                    .text_style(TextStyle::Body)
+                    .child(both_ends(value, address))
+                    .into_any_element()
+            }
+            // What follows the host gives way first, down to its ellipsis.
+            Self::Address(value) => {
+                let (host, rest) = host_and_rest(&value);
+                line()
+                    .text_style(TextStyle::Body)
+                    .child(
+                        both_ends(host.to_string().into(), None)
+                            .debug_selector(|| "fp-field-card-host".into()),
+                    )
+                    .children((!rest.is_empty()).then(|| {
+                        let mut rest = div()
+                            .min_w(u(ELLIPSIS))
+                            .truncate()
+                            .child(SharedString::from(rest.to_string()));
+                        rest.style().flex_shrink = Some(GIVES_WAY);
+                        rest
+                    }))
+                    .into_any_element()
+            }
+            Self::NextCode(seconds) => line()
+                .debug_selector(|| "fp-field-card-next-code".into())
+                .text_style(TextStyle::Body)
+                .font_features(tabular_figures())
+                .child(tr!("quick.preview.code_next_in", seconds = seconds))
+                .into_any_element(),
             Self::Password => line()
                 .text_style(TextStyle::Secret)
                 .text_color(colors.text_secondary.hsla)
@@ -161,6 +201,36 @@ impl Field {
 /// all cards are equally high.
 const VALUE_LINE: f32 = 20.0;
 
+/// The room an ellipsis takes, in points.
+const ELLIPSIS: f32 = 12.0;
+
+/// How much sooner than its host the rest of an address gives way. So large
+/// that the host loses nothing while the rest has room to give.
+const GIVES_WAY: f32 = 1_000_000.;
+
+/// `address` as its card shows it, the host and what follows it. `https://`
+/// is what an address has unless it says otherwise, so only another scheme
+/// shows, and a slash with nothing behind it does not.
+fn host_and_rest(address: &str) -> (&str, &str) {
+    const USUAL: &str = "https://";
+    let usual = address
+        .get(..USUAL.len())
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case(USUAL));
+    let shown = if usual && address.len() > USUAL.len() {
+        &address[USUAL.len()..]
+    } else {
+        address
+    };
+    let scheme = scheme_length(shown);
+    let start = scheme + slashes(&shown[scheme..]);
+    let browsed = opens_in_a_browser(&shown[..scheme]);
+    let end = shown[start..]
+        .find(|c| ends_the_host(c, browsed))
+        .map_or(shown.len(), |at| start + at);
+    let (host, rest) = shown.split_at(end);
+    (host, if rest == "/" { "" } else { rest })
+}
+
 /// What stands for the end of an address that is not shown.
 const LEFT_OUT: &str = "\u{2026}";
 
@@ -174,20 +244,33 @@ const LEFT_OUT: &str = "\u{2026}";
 /// goes on up to there. Then the host the browser goes to is shown, since
 /// another one would be a lie, and the rest is left out. So is a port: in
 /// `https://nora:2026/heim@host.example` it is how the password starts.
+///
+/// More slashes than two in front of the host are a slip that browsers
+/// forgive. A backslash ends the host for a browser, but not in an address
+/// such as `smb://CORP\nora:geheim@files.example`, and someone who types a
+/// domain in front of the user name means the same in any address.
 fn without_password(address: &str) -> String {
-    let start = scheme_length(address);
+    let scheme = scheme_length(address);
+    let start = scheme + slashes(&address[scheme..]);
     let rest = &address[start..];
-    // Browsers take a backslash for a slash.
-    let end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
-    let (host, path) = rest.split_at(end);
+    let ends = |browsed| {
+        rest.find(|c| ends_the_host(c, browsed))
+            .unwrap_or(rest.len())
+    };
     let unchanged = || address.to_string();
     let Some(last) = rest.rfind('@') else {
         return unchanged();
     };
-    let Some(colon) = rest[..last].find(':').filter(|colon| *colon < end) else {
+    let Some(colon) = rest[..last].find(':').filter(|colon| *colon < ends(false)) else {
         return unchanged();
     };
     let user = &address[..start + colon];
+    let end = ends(opens_in_a_browser(&address[..scheme]));
+    let (host, path) = rest.split_at(end);
+    // The colon is behind the host the browser goes to: `CORP\nora:geheim`.
+    if colon > end {
+        return format!("{}{LEFT_OUT}", &address[..start + end]);
+    }
     if url::Url::parse(&format!("https://{host}")).is_err() {
         return format!("{user}{}", &rest[last..]);
     }
@@ -206,6 +289,25 @@ fn without_password(address: &str) -> String {
             None => unchanged(),
         },
     }
+}
+
+/// How many slashes stand in front of a host.
+fn slashes(text: &str) -> usize {
+    text.len() - text.trim_start_matches(['/', '\\']).len()
+}
+
+/// Whether `c` ends the host of an address, one that opens in a browser when
+/// it is `browsed`.
+fn ends_the_host(c: char, browsed: bool) -> bool {
+    matches!(c, '/' | '?' | '#') || (browsed && c == '\\')
+}
+
+/// Whether `scheme`, with its `://`, is one of the web, for which a browser
+/// takes a backslash for a slash. An address without one is opened as https.
+fn opens_in_a_browser(scheme: &str) -> bool {
+    ["", "http://", "https://", "ws://", "wss://", "ftp://"]
+        .iter()
+        .any(|web| scheme.eq_ignore_ascii_case(web))
 }
 
 /// How much of `address` its scheme takes with the `://` after it, 0 without
@@ -243,6 +345,12 @@ impl FieldCard {
     /// not take the code. It keeps no timer: the caller draws it again.
     pub fn code(id: impl Into<ElementId>, remaining: Duration, period: Duration) -> Self {
         Self::new(id, Field::Code { remaining, period })
+    }
+
+    /// In place of [`FieldCard::code`] while the copy waits for the next
+    /// code, which starts in `seconds`.
+    pub fn next_code(id: impl Into<ElementId>, seconds: u64) -> Self {
+        Self::new(id, Field::NextCode(seconds))
     }
 
     /// The address as the entry has it, but for a password in it.
@@ -373,6 +481,15 @@ impl FieldCard {
         Icon::new(copy_glyph(self.copied))
             .size(u(GLYPH))
             .text_color(color.hsla)
+    }
+}
+
+#[cfg(test)]
+impl FieldCard {
+    /// The card's own node, the button, as the tests read it.
+    pub(crate) fn node(&self, window: &mut Window, cx: &mut App) -> gpui::accesskit::Node {
+        let handler = self.on_copy.clone().expect("a card that copies");
+        super::probe::node(self.button(handler, window, cx).0).1
     }
 }
 
@@ -563,6 +680,31 @@ mod tests {
                 "https://n@x.example\u{2026}",
             ),
             ("https://[::1]:8443/@team", "https://[::1]\u{2026}"),
+            // More slashes than a browser needs.
+            (
+                "https:///nora:geheim@host.example",
+                "https:///nora@host.example",
+            ),
+            (
+                "https://\\nora:geheim@host.example/x",
+                "https://\\nora@host.example/x",
+            ),
+            ("//nora:geheim@host.example", "//nora@host.example"),
+            // A domain in front of the user name. A browser goes to the host
+            // of that name.
+            (
+                "smb://CORP\\nora:geheim@files.example/team",
+                "smb://CORP\\nora@files.example/team",
+            ),
+            (
+                "rdp://CORP\\nora:20/26@srv.example",
+                "rdp://CORP\\nora\u{2026}",
+            ),
+            (
+                "https://CORP\\nora:geheim@proxy.example",
+                "https://CORP\u{2026}",
+            ),
+            ("CORP\\nora:geheim@proxy.example", "CORP\u{2026}"),
             // Without an `@` behind it a port is a port, and without a port
             // there is nothing to doubt.
             (
@@ -582,6 +724,83 @@ mod tests {
             assert_eq!(value.as_ref(), shown);
             assert_eq!(card.field.accessible_value().as_deref(), Some(shown));
         }
+    }
+
+    /// A card shows where an address leads: the host apart from what follows
+    /// it, without the scheme every address has. Assistive technology gets
+    /// the address with its scheme.
+    #[test]
+    fn an_address_shows_its_host_apart() {
+        for (address, host, rest) in [
+            (
+                "https://portal.example/login?a=b",
+                "portal.example",
+                "/login?a=b",
+            ),
+            ("HTTPS://portal.example/", "portal.example", ""),
+            ("https://portal.example", "portal.example", ""),
+            ("https://portal.example#top", "portal.example", "#top"),
+            (
+                "https://n.weiss@portal.example:8443/x",
+                "n.weiss@portal.example:8443",
+                "/x",
+            ),
+            (
+                "http://portal.example/login",
+                "http://portal.example",
+                "/login",
+            ),
+            (
+                "rdp://ts1.nordhafen.example",
+                "rdp://ts1.nordhafen.example",
+                "",
+            ),
+            ("portal.example/login", "portal.example", "/login"),
+            ("https:///portal.example/login", "/portal.example", "/login"),
+            (
+                "smb://CORP\\nora@files.example/team",
+                "smb://CORP\\nora@files.example",
+                "/team",
+            ),
+            ("https://", "https://", ""),
+            (
+                "\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}",
+                "\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}",
+                "",
+            ),
+        ] {
+            assert_eq!(host_and_rest(address), (host, rest), "{address}");
+        }
+        let card = FieldCard::address("card", "https://portal.example/login");
+        assert_eq!(
+            card.field.accessible_value().as_deref(),
+            Some("https://portal.example/login")
+        );
+    }
+
+    /// In a card of the preview's width the host of a long address is drawn
+    /// whole and what follows it gives way. Only a host that is wider than
+    /// the card itself is shortened, and then in its middle.
+    #[gpui::test]
+    fn the_host_of_a_long_address_stays_in_view(cx: &mut TestAppContext) {
+        let host = |cx: &mut TestAppContext, address: &'static str| {
+            let cx = probe::window(cx, move |_, _| {
+                div()
+                    .w(px(284.))
+                    .child(FieldCard::address("card", address).on_copy(|_, _, _| {}))
+                    .into_any_element()
+            });
+            let host = cx.debug_bounds("fp-field-card-host").expect("the host");
+            let glyph = cx.debug_bounds("fp-field-card-glyph").expect("the glyph");
+            assert!(host.right() <= glyph.left(), "{address}");
+            host.size.width
+        };
+        let alone = host(cx, "https://sap.nordhafen.example");
+        let long = host(
+            cx,
+            "https://sap.nordhafen.example/sap/bc/ui2/flp?sap-client=100&sap-language=DE",
+        );
+        assert_eq!(long, alone, "the host lost a letter");
     }
 
     /// The password and the code show dots whatever they are, and the card

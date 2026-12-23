@@ -8,6 +8,7 @@
 //! and the already-resolved password buffer.
 
 use super::*;
+use crate::app::time::wall_clock;
 
 impl AppState {
     pub fn set_unlock_keyfile(&mut self, keyfile: Option<PathBuf>, cx: &mut Context<Self>) {
@@ -62,8 +63,12 @@ impl AppState {
         // different vault is already Open), park the active one first so it
         // doesn't get overwritten silently.
         self.park_active();
+        // Touch ID's password comes here once its vault is decrypted. That
+        // unlock began when its prompt went up.
+        if !self.biometric_answer_is_in() {
+            self.unlock_started_at = Some(wall_clock());
+        }
         self.vault = VaultStatus::Opening { path };
-        self.last_open_began_at = Some(std::time::SystemTime::now());
         self.open_attempt += 1;
         cx.notify();
     }
@@ -120,7 +125,11 @@ impl AppState {
 
                 opened_path = Some(path.clone());
                 opened_session_id = Some(VaultSessionId::next());
-                self.last_unlock_at = Some(std::time::SystemTime::now());
+                // A vault parked behind this one keeps the count: it was
+                // open before.
+                if self.parked.is_empty() {
+                    self.unlocked_since = self.unlock_started_at;
+                }
                 VaultStatus::Open {
                     path,
                     document: Box::new(document),
@@ -430,6 +439,7 @@ impl AppState {
         // now stale and its late resolution will be ignored.
         self.biometric_generation = self.biometric_generation.wrapping_add(1);
         let generation = self.biometric_generation;
+        self.unlock_started_at = Some(wall_clock());
         self.biometric_attempt = BiometricAttempt::InFlight {
             path: path.clone(),
             generation,

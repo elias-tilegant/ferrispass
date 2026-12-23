@@ -6,14 +6,15 @@
 //! on the foreground. With the password, the vault is then opened in the
 //! background, and the answer is applied on the foreground with `begin_open`
 //! and `finish_open_attempt`; a failed prompt goes to `fail_biometric_unlock`
-//! right after `on_answered`. The prompt reads "Unlock <file name>". What
-//! differs is who may start it and what happens around the answer:
+//! right after `on_answered`. What differs is who may start it, what the
+//! prompt says and what happens around the answer:
 //!
 //! - The lock screen calls [`unlock_from_lock_screen`] when you click the
 //!   Touch ID button or use its shortcut, and on its own when the screen
 //!   comes up. If macOS withdraws that automatic prompt, the lock screen
 //!   asks once more; that rule stays with the shell, in the `on_done` it
-//!   passes.
+//!   passes. Its prompt reads "Unlock <file name>": the screen is about one
+//!   vault, and of several the prompt says which.
 //! - The quick access panel calls [`unlock_from_panel`], which takes a
 //!   [`Confirmed`] token, and only [`confirm`] makes one: for Return and for
 //!   a click on the unlock button. The panel opening, typing, the panel
@@ -61,6 +62,7 @@ use gpui::{App, AppContext as _, Context, Entity};
 use crate::app::{AppState, BiometricAttempt, BiometricLaunch, VaultStatus};
 use crate::biometric::{BiometricError, BiometricResult, RetrieveOptions};
 use crate::keepass::KeePassRepository;
+use crate::tr;
 use zeroize::Zeroizing;
 
 use super::failure::Refusal;
@@ -244,7 +246,13 @@ fn run(
         store,
         generation,
     } = state.update(cx, |state, cx| state.begin_biometric_unlock(cx))?;
-    let prompt = format!("Unlock {}", file_name_for_prompt(&path));
+    // Before anything is unlocked the panel names no vault, and neither does
+    // the dialog it asks for.
+    let prompt = if origin == UnlockOrigin::Panel {
+        tr!("quick.locked.touch_id_reason").to_string()
+    } else {
+        format!("Unlock {}", file_name_for_prompt(&path))
+    };
     let options = RetrieveOptions {
         allow_device_passcode,
     };
@@ -279,9 +287,10 @@ fn run(
         };
 
         let opened = cx.background_spawn(async move {
-            let result = KeePassRepository::open(&path, &password, keyfile.as_deref())
+            // `open` drops `password` (Zeroizing), which wipes the buffer,
+            // before the key derivation.
+            let result = KeePassRepository::open(&path, password, keyfile.as_deref())
                 .map_err(|error| Refusal::of(&error, &path, keyfile.as_deref()));
-            // `password` (Zeroizing) drops here, wiping the buffer.
             BiometricUnlockOutcome::Open {
                 path,
                 result,

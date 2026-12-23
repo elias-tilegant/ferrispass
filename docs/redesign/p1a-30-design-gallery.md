@@ -32,23 +32,22 @@ Each page has the component's name and its source file at the top, then the stat
 
 | Page | States |
 |---|---|
-| button | Each of the six kinds (primary, secondary, quiet, ghost, danger, large) at the five sizes (24, 28, 32, the capsule of 32 that stands inside a field, and the 44 capsule), then disabled, loading, with a shortcut, with a shortcut and disabled, with a glyph, and as the default button. A danger button is never the default; its cell says so instead. |
+| button | Each of the six kinds (primary, secondary, quiet, ghost, danger, large) at the five sizes (24, 28, 32, the capsule of 32 that stands inside a field, and the 44 capsule), then disabled, loading, with a shortcut, with a shortcut and disabled, with a glyph, and as the default button; the secondary one also with the line it has on an empty page. A danger button is never the default; its cell says so instead. |
 | icon button | As it is, disabled, as a switch off and on, as a menu button with the menu closed and open. |
-| shortcut pair | The keys and word of every command in the command table, and one in `Headline`, as the panel footer styles its first line. |
+| shortcut pair | The keys and word of every command in the command table, and one in `Headline`, for a line that leads with it. |
 | text field | Empty, empty with a placeholder, with text, with an error, disabled. Then the capsule field of the lock screen with its button, with focus, with focus and an error, and without a button; and the sentence below a field as an error, something to look out for and a hint. The fields take typing. |
 | switch | Off, on, disabled off and on, with a note, and one that switches on a click. |
 | type tile | An SAP system by its id, in production and not, one in production without an id, a web login with an icon of its own, and the five glyphs; each on its own, in a selected row, the only place a tile is drawn selected, and without the square in a row of one line. The icon is made up while the gallery starts. |
 | chip | The six tones, each with text only and with a glyph. |
 | vault badge | The personal vault, a team in each of the four team colors, and any other vault. Two teams that start with the same letter get two letters. |
 | row | The three densities, each with the row as it is (its verb shows under the pointer), selected, selected while the list has no focus, discreet, selected with its verb, and selected right after a copy. |
-| result list | Five rows in the search group with the second selected; the search group with no match, which shows the field over an empty list and carries the no-match sentence as the group's description, read by VoiceOver after the group's name and not drawn; the list on its own with nothing selected. The result list and the search group share the page, since the list goes into the group. |
+| result list | Five rows under the search line in the search group with the second selected; the search group with no match, which shows the line over an empty list and carries the no-match sentence as the group's description, read by VoiceOver after the group's name and not drawn; the list on its own with nothing selected. The result list, the search line and the search group share the page, since the line and the list go into the group. |
 | secret field | Hidden without buttons, with the copy button, with the copy and reveal buttons; the flash right after a copy; the tick; revealed with and without buttons; without a value; and one whose buttons answer clicks. |
 | one-time code ring | At 16 and 18: masked and shown with 25 seconds left, shown with 4 seconds left and the next code beside it, masked with 4 seconds left, and without a code. |
 | field card | The four cards (user name, password, one-time code, address) as they are, in the flash after a copy with the code in its last seconds, with the tick, and without a handler; and one that answers clicks. |
 | copy thread | All of the time left, half of it, a second, the end color, and nothing copied. |
 | action bar | One action, a web login, after a copy, after a copy with no room for the seconds, after a copy that is kept, cleared, a production system to choose first, a decision, a decision a day old, what failed, matches that look the same, offline, the list open, nothing selected, and a bar too narrow for everything. |
 | action list | A system, a production system that waits, a web login, nothing selected, and one that takes the arrow keys and Return once it was clicked and says what ran. |
-| panel footer | Each of the seven tones (normal, a production system to choose first, a decision, a decision a day old, offline, matches that look the same, an update ready), with three more shortcuts and with none; then the line about what to connect to first, the menu open, and nothing but the menu button. |
 | Ferris | A small lock screen that a click on the chest locks and a button opens; the moments of the main window, each on a sheet of its own and set off as in the app; the lock button, and the roll button with and without its motion; then the still pictures, and every motion in steps. |
 | Main window parts | Every part of the main window in each of its states, in the full entry, the narrow one and the one with labels above their values. `p2-07a-window-parts.md` says what each part is for. |
 | Main window, 1180 by 760 and 900 by 600 | The parts put together as the window, with an SAP system open. |
@@ -61,7 +60,7 @@ Each page has the component's name and its source file at the top, then the stat
 
 The keycap has no page of its own. It is not public outside the design system and shows inside the shortcut pairs and the buttons. A row draws the keys that select it as a hint of its own, without keycaps.
 
-What the components say comes from the text keys wherever the app has one, so it follows the language. The rest is made-up sample data: the entries of a customer called Nordhafen AG in the vault "Team Beratung", the footer's notes on being offline and on an update, and the line about what to connect to first, which have no text keys yet. The one value that looks like a secret is `gallery-9Qz!2026`, and the one-time codes are `123456` and `654321`. None of them opens anything.
+What the components say comes from the text keys wherever the app has one, so it follows the language. The rest is made-up sample data: the entries of a customer called Nordhafen AG in the vault "Team Beratung" and the action bar's note on being offline, which has no text key yet. The one value that looks like a secret is `gallery-9Qz!2026`, and the one-time codes are `123456` and `654321`. None of them opens anything.
 
 The captions under each state are names of components and states in English, written as literals. They name code, not text a user reads, so they do not go through the text keys. The test `no_literals_in_render_code` reads only `src/ui/ds`, `src/ui/windows` and the lock screen, and does not see them.
 
@@ -122,7 +121,7 @@ The two scans read every `.rs` file under `examples/design_gallery/` except `tes
 - The status shapes at 64 points are the glyph files scaled up, stroke included. They show the shape, not how the glyph looks at the sizes the app uses.
 - The gallery sets Reduce Motion and VoiceOver off in its appearance. It does not show the components with Reduce Motion on.
 - The `assistive` switch of the secret field and the one-time code ring changes only what VoiceOver reads, not what shows. The gallery leaves it off.
-- The pages show what each component draws, not what a screen does with it: selection does not move in the result list, and the footer's menu button opens nothing. Apart from the text fields, the switch and secret field that answer clicks, and the page "Ferris", nothing on a page keeps a change from a click or a key.
+- The pages show what each component draws, not what a screen does with it: selection does not move in the result list, and the action bar's button opens nothing. Apart from the text fields, the switch and secret field that answer clicks, and the page "Ferris", nothing on a page keeps a change from a click or a key.
 
 ## Not done
 

@@ -24,13 +24,17 @@
 //! 5. Cmd+W and Escape close the panel and nothing else: no vault is locked,
 //!    the app is neither hidden nor unhidden, and the main window stays as
 //!    it was. Cmd+M minimizes nothing while the panel is in front.
-//! 6. It closes when it loses the keyboard, as after a click elsewhere, and
-//!    when the vault is locked. Locking also forgets the search.
-//! 7. The window is built anew every time it opens; the search and the
-//!    selection live in the model (`ui::vm::panel`) for two minutes.
-//! 8. No notification, no live region, and no title, user name or host in a
-//!    log line, an accessibility id or an error text. Ids are
-//!    `fp.panel.<component>.<index>`.
+//! 6. It closes when it loses the keyboard, as after a click elsewhere, when
+//!    the vault is locked and when another vault takes its place. The search
+//!    is forgotten with the vault it was for.
+//! 7. The window is built anew every time it opens. For two minutes the model
+//!    (`ui::vm::panel`) keeps the search and the id of the selected entry, and
+//!    of the entries it listed nothing.
+//! 8. No notification, and no title, user name or host in a log line, an
+//!    accessibility id or an error text. Ids are
+//!    `fp.panel.<component>.<index>`. What VoiceOver reads out by itself is
+//!    what the bar and a notice of the locked panel say; the question before a
+//!    production system names the system and the user, as the bar does.
 //! 9. Auto-Type never types into the panel: it has the keyboard while the
 //!    app behind it stays in front, so the user name and the password would
 //!    land in its search field. Opening the panel stops a run that is
@@ -42,15 +46,25 @@
 //!     what is typed waits under secure event input for Touch ID, and
 //!     nothing from a vault is shown. When no vault waits on the unlock
 //!     screen, opening the panel puts the most recent one there, so that
-//!     its header is read and Touch ID can unlock it.
+//!     its header is read and Touch ID can unlock it. It is the same window:
+//!     the search line, the body and the bar are where they are in the open
+//!     panel, and nothing moves when the vault opens.
 //! 11. Over an app hidden from the Dock or with Cmd+W, the app stays hidden
 //!     and the main window stays off the screen, while the panel is open and
 //!     after it closes (`platform::activation`). Only a command that needs
 //!     the main window brings the app back.
+//! 12. The panel is 720 by 468 points at the standard text size, from the
+//!     design tokens, and larger by as much as the text with large text. It
+//!     keeps that size from the moment it opens until it closes.
+//! 13. macOS draws its shape. The window is opaque and filled to its edges
+//!     ([`window_options`]); corners, hairline and shadow are AppKit's, in
+//!     the appearance `ui::ds` sets for the app's windows. The panel rounds
+//!     nothing and draws no rim.
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Entity, Global, Pixels, Subscription,
-    WeakEntity, Window, WindowBounds, WindowKind, WindowOptions, point, px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, Entity, Global, Pixels, Size, Subscription,
+    Task, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    point, px, size,
 };
 use gpui_component::Root;
 
@@ -58,18 +72,15 @@ use crate::app::services::launches;
 use crate::app::{AppState, VaultStatus};
 use crate::launch::{LaunchContext, LaunchError, LaunchHandle, LaunchTarget};
 use crate::platform::activation;
-use crate::ui::vm::panel::{Hint, PanelVm};
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
+use crate::ui::vm::panel::{Hint, MEMORY, PanelVm};
 
 pub mod locked;
+mod parts;
 pub mod view;
 
 use view::PanelView;
-
-/// The panel's width, in points.
-pub const WIDTH: f32 = 680.0;
-
-/// The panel's height, in points: the most it may take.
-pub const HEIGHT: f32 = 460.0;
 
 /// The panel's window while it is open, and what outlives it.
 struct PanelWindow {
@@ -79,6 +90,8 @@ struct PanelWindow {
     vm: Entity<PanelVm>,
     state: Entity<AppState>,
     closed_from_inside: Option<std::time::Instant>,
+    /// Forgets the search of a closed panel once nobody can want it back.
+    _forget: Option<Task<()>>,
     _state_changes: Subscription,
 }
 
@@ -100,18 +113,28 @@ fn panel(cx: &mut App) -> Option<(Entity<PanelVm>, Entity<AppState>)> {
         vm: vm.clone(),
         state: state.clone(),
         closed_from_inside: None,
+        _forget: None,
         _state_changes: subscription,
     });
     Some((vm, state))
 }
 
-/// Locking closes the panel and forgets its search; any other change shows
-/// in the open panel at once.
+/// Locking closes the panel and forgets its search, and so does another vault
+/// in the place of the open one, whether or not the panel is open: a search,
+/// a pick and a wait for a one-time code belong to the vault they were made
+/// in. Any other change shows in the open panel at once.
 fn state_changed(vm: &Entity<PanelVm>, state: &Entity<AppState>, cx: &mut App) {
-    let open = matches!(state.read(cx).vault_status(), VaultStatus::Open { .. });
-    let was_open = vm.read(cx).vault_name().is_some();
-    if was_open && !open {
-        close_and_forget(cx);
+    let path = match state.read(cx).vault_status() {
+        VaultStatus::Open { path, .. } => Some(path.clone()),
+        _ => None,
+    };
+    let was = vm.read(cx).vault_path().map(std::path::Path::to_path_buf);
+    if was.is_some() && was != path {
+        close(cx);
+        vm.update(cx, |vm, cx| {
+            vm.forget();
+            cx.notify();
+        });
         return;
     }
     if is_open(cx) {
@@ -132,17 +155,6 @@ pub(crate) fn close_and_forget(cx: &mut App) {
     close(cx);
     vm.update(cx, |vm, cx| {
         vm.forget();
-        cx.notify();
-    });
-}
-
-/// The footer's menu button: opens the footer's menu, or closes it.
-fn toggle_menu(cx: &mut App) {
-    let Some(vm) = cx.try_global::<PanelWindow>().map(|panel| panel.vm.clone()) else {
-        return;
-    };
-    vm.update(cx, |vm, cx| {
-        vm.set_menu_open(!vm.menu_open());
         cx.notify();
     });
 }
@@ -214,9 +226,10 @@ pub(crate) fn open_with_hint(hint: Option<Hint>, cx: &mut App) {
             panel.closed_from_inside = None;
             let _ = handle.update(cx, |_, window, _| activation::show_panel(window));
         }
+        // No window shows what was read for it.
         Err(_) => {
             let vm = cx.global::<PanelWindow>().vm.clone();
-            vm.update(cx, |vm, _| vm.hint = None);
+            vm.update(cx, |vm, _| vm.remember(now));
         }
     }
 }
@@ -295,21 +308,52 @@ fn forget_window(cx: &mut App) -> Option<AnyWindowHandle> {
     let vm = panel.vm.clone();
     let now = cx.background_executor().now();
     vm.update(cx, |vm, _| vm.remember(now));
+    let forget = cx.spawn(async move |cx| {
+        cx.background_executor().timer(MEMORY).await;
+        cx.update(|cx| {
+            if !is_open(cx) {
+                let now = cx.background_executor().now();
+                vm.update(cx, |vm, _| vm.forget_if_stale(now));
+            }
+        });
+    });
+    cx.global_mut::<PanelWindow>()._forget = Some(forget);
     Some(handle)
 }
 
-/// A non-activating panel that takes the keyboard, 680 by 460 points, in the
-/// upper part of the main display, not movable and not resizable. It is made
-/// off the screen; [`activation::show_panel`] shows it.
+/// The panel's size at `text_size` points of text: the size of the tokens,
+/// grown by as much as the text, on whole points. Everything in the panel is
+/// laid out in the same proportion, so large text shows as much of it.
+pub fn panel_size(text_size: f32) -> Size<Pixels> {
+    let scale = text_size / TEXT_SIZE_STANDARD;
+    size(
+        px((dimension::WIDTH_PANEL * scale).round()),
+        px((dimension::HEIGHT_PANEL * scale).round()),
+    )
+}
+
+/// A non-activating panel that takes the keyboard, in the upper part of the
+/// main display, not movable and not resizable. It is made off the screen;
+/// [`activation::show_panel`] shows it.
+///
+/// macOS gives the window its shape. `titlebar: None` makes no borderless
+/// window: GPUI asks AppKit for a titled one whose content goes up to the
+/// edges (`open` in gpui-pre-macos 0.3.8, `src/window.rs`, line 1009), and
+/// AppKit rounds the corners of such a window and draws its hairline and its
+/// shadow. That holds as long as the window is opaque. Look at that line
+/// again with every update of GPUI: a different style mask there is a panel
+/// with square corners here.
 pub fn window_options(cx: &App) -> WindowOptions {
     let display = cx.primary_display();
+    let panel = panel_size(cx.ds().text_size);
     let bounds = display
         .as_ref()
-        .map(|display| panel_bounds(display.bounds()))
-        .unwrap_or_else(|| Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx));
+        .map(|display| panel_bounds(display.visible_bounds(), panel))
+        .unwrap_or_else(|| Bounds::centered(None, panel, cx));
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
+        window_background: WindowBackgroundAppearance::Opaque,
         focus: true,
         show: false,
         kind: WindowKind::PopUp,
@@ -321,27 +365,35 @@ pub fn window_options(cx: &App) -> WindowOptions {
     }
 }
 
-/// Where the panel goes on a display with these bounds: centred, its top a
-/// sixth of the way down, and never larger than the display.
-pub fn panel_bounds(display: Bounds<Pixels>) -> Bounds<Pixels> {
-    let display_width = f32::from(display.size.width);
-    let display_height = f32::from(display.size.height);
-    let width = WIDTH.min(display_width);
-    let height = HEIGHT.min(display_height);
-    let x = f32::from(display.origin.x) + (display_width - width) / 2.0;
-    let y = f32::from(display.origin.y) + (display_height / 6.0).min(display_height - height);
+/// Where a panel of the size `panel` goes on a display with these bounds,
+/// which are what the menu bar and the Dock leave of it: centred, its top a
+/// sixth of the way down, and never larger than that. The panel cannot be
+/// moved out from behind either. Its origin is on whole points: AppKit widens
+/// a window that is not to the next whole point, and the panel would be a
+/// point too high.
+pub fn panel_bounds(display: Bounds<Pixels>, panel: Size<Pixels>) -> Bounds<Pixels> {
+    let size = size(
+        panel.width.min(display.size.width),
+        panel.height.min(display.size.height),
+    );
+    let x = display.origin.x + (display.size.width - size.width) / 2.0;
+    let y = display.origin.y + (display.size.height / 6.0).min(display.size.height - size.height);
     Bounds {
-        origin: point(px(x), px(y)),
-        size: size(px(width), px(height)),
+        origin: point(x.floor(), y.floor()),
+        size,
     }
 }
 
-/// Hands the entry to SAP GUI, for this window and for the main one.
+/// Hands the entry to SAP GUI, for this window and for the main one. The
+/// other one may be asking about the same system: it hears that somebody
+/// said yes, also when SAP GUI does not start.
 pub(in crate::ui::windows) fn sign_in(
+    state: &Entity<AppState>,
     target: LaunchTarget,
     context: LaunchContext<'_>,
     cx: &mut App,
 ) -> Result<(), LaunchError> {
+    state.update(cx, |_, cx| cx.notify());
     launches::keep(start(target, context)?, cx);
     Ok(())
 }

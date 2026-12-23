@@ -94,6 +94,15 @@ pub fn copying(otp: &OtpDisplay) -> Copying {
     }
 }
 
+/// How long the code of the moment still holds, for a ring that is drawn many
+/// times a second and needs no code: codes that hold for `period` begin at
+/// whole multiples of it since 1970.
+pub fn left(period: Duration, now: Duration) -> Duration {
+    let into = now.as_nanos().checked_rem(period.as_nanos());
+    let into = into.and_then(|into| u64::try_from(into).ok());
+    into.map_or(Duration::ZERO, |into| period - Duration::from_nanos(into))
+}
+
 /// Whether a copy of `otp` would wait for the next code.
 pub fn about_to_end(otp: &OtpDisplay) -> bool {
     otp.remaining < LAST_SECONDS.min(otp.period / 2)
@@ -185,6 +194,33 @@ mod tests {
                 None
             }
         }
+    }
+
+    /// The ring and the code go by the same clock, although the ring makes no
+    /// code.
+    #[test]
+    fn the_ring_has_as_much_left_as_the_code() {
+        use crate::keepass::repository::snapshot_from_database;
+
+        for period in [30_u64, 45, 60] {
+            let mut database = keepass::db::Database::new();
+            let mut root = database.root_mut();
+            let mut entry = root.add_entry();
+            let id = entry.id().to_string();
+            let seed = format!("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&period={period}");
+            entry.set_protected(keepass::db::fields::OTP, seed);
+            let snapshot = snapshot_from_database(&database);
+            let document =
+                crate::keepass::VaultDocument::new(database, snapshot, "pw".into(), None);
+            let of_a_code = document.code_period(&id).expect("a code");
+            assert_eq!(of_a_code, Duration::from_secs(period));
+            for millis in [0, 1, 999, 29_999, 30_000, 44_500, 1_700_000_041_250] {
+                let now = Duration::from_millis(millis);
+                let code = document.totp_for_entry_at(&id, now).expect("a code");
+                assert_eq!(left(of_a_code, now), code.remaining, "{period} at {now:?}");
+            }
+        }
+        assert_eq!(left(Duration::ZERO, Duration::from_secs(1)), Duration::ZERO);
     }
 
     #[test]

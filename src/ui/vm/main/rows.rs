@@ -8,7 +8,9 @@
 //! # Groups
 //!
 //! - A place with folders in it, "All entries" above all, has one group for
-//!   each folder of the next level. Entries of the place itself come first.
+//!   each folder of the next level, in the order of the sidebar. Entries of
+//!   the place itself come first, under its name. Entries that are in no
+//!   folder at all come last.
 //! - A place without folders in it has a group for each kind: the way into
 //!   the network, each system line by its name, the systems without a line,
 //!   websites, servers, passwords, notes and the rest. One kind alone needs
@@ -360,8 +362,11 @@ fn grouped(index: &Index, shown: &[&Indexed], asked: &Asked<'_>) -> Rc<[ListItem
     let has_folders = shown.iter().any(|entry| entry.folder != top);
     let mut items = Vec::with_capacity(shown.len() + 8);
     if has_folders {
+        // The sidebar has no row for what is in no folder, so it follows.
+        let (loose, in_folders): (Vec<&Indexed>, Vec<&Indexed>) =
+            shown.iter().partition(|entry| entry.folder == 0);
         let mut last = None;
-        for entry in shown {
+        for entry in in_folders.into_iter().chain(loose) {
             let group = group_of(index, top, entry.folder);
             if last != Some(group) {
                 last = Some(group);

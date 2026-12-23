@@ -15,7 +15,7 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, accesskit::Live, div, prelude::FluentBuilder as _, px,
+    Styled as _, Window, accesskit::Live, canvas, div, prelude::FluentBuilder as _, px,
 };
 
 use super::super::AccessibilityId;
@@ -37,7 +37,11 @@ pub struct StateLine {
     id: ElementId,
     kind: StateKind,
     words: SharedString,
+    seen: Option<Seen>,
 }
+
+/// Hears with every frame whether the line can be read in it.
+type Seen = Box<dyn Fn(bool, &mut Window, &mut App)>;
 
 /// Why the line is there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,7 +77,16 @@ impl StateLine {
             id: id.into(),
             kind,
             words: words.into(),
+            seen: None,
         }
+    }
+
+    /// Runs `seen` with every frame that has the line in it, and says whether
+    /// the line is on the screen as a whole. A page that is scrolled past it
+    /// still has it.
+    pub fn on_seen(mut self, seen: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.seen = Some(Box::new(seen));
+        self
     }
 }
 
@@ -83,6 +96,7 @@ impl RenderOnce for StateLine {
         let line = div()
             .id(self.id)
             .debug_selector(|| "fp-state-line".into())
+            .relative()
             .flex()
             .w_full()
             .min_h(u(16.))
@@ -94,7 +108,19 @@ impl RenderOnce for StateLine {
                 let sign = glyph(FpIcon::StatusAttention, IconSize::Standard16);
                 this.child(sign.text_color(colors.status_attention_text.hsla))
             })
-            .child(div().flex_1().min_w(px(0.)).child(self.words.clone()));
+            .child(div().flex_1().min_w(px(0.)).child(self.words.clone()))
+            .children(self.seen.map(|seen| {
+                canvas(
+                    |_, _, _| {},
+                    move |line, (), window, cx| {
+                        let shown = window.content_mask().bounds;
+                        let whole = line.top() >= shown.top() && line.bottom() <= shown.bottom();
+                        seen(whole, window, cx);
+                    },
+                )
+                .absolute()
+                .inset_0()
+            }));
         match self.kind {
             StateKind::Told => announced(line, self.words, Live::Polite).into_any_element(),
             StateKind::Asks => announced(line, self.words, Live::Assertive).into_any_element(),

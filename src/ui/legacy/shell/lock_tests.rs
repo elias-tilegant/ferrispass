@@ -348,8 +348,8 @@ fn a_late_wake_up_leaves_the_locked_panel_open(cx: &mut TestAppContext) {
         &|cx| {
             app.state.update(cx, |state, cx| {
                 state.begin_open(vault("Second"), cx);
-                state.assume_unlocked_long_ago();
-            })
+            });
+            crate::app::time::wall_clock_for_test::move_forward(Duration::from_secs(3600));
         },
     ];
     for set_up in something_to_lock {

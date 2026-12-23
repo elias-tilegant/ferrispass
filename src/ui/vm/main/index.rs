@@ -33,6 +33,7 @@ use gpui::SharedString;
 
 use super::landscape::{self, System, SystemRole};
 use super::{EntryKey, names};
+use crate::app::confirmed::SignInTarget;
 use crate::app::kinds::{self, EntryKind, RemoteAccess, RemoteProgram, Sid};
 use crate::app::read::{OpenVault, SnapshotId};
 use crate::app::registry::UrlKind;
@@ -159,6 +160,8 @@ pub(super) struct Indexed {
     /// The name of the system's line, also when a neighbor names it.
     pub line: Option<SharedString>,
     pub production: bool,
+    /// What a sign-in goes to, for a production system.
+    pub target: Option<SignInTarget>,
     /// The program of a remote access, when something names it.
     pub program: Option<SharedString>,
     pub way_in: Option<WayIn>,
@@ -516,6 +519,7 @@ impl Indexed {
             role: None,
             line: None,
             production: kind.is_production(),
+            target: SignInTarget::of(whole, &kind).filter(|_| kind.is_production()),
             program: None,
             way_in: None,
             icon: None,

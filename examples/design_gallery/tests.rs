@@ -846,7 +846,7 @@ fn every_component_module_has_a_page() {
         .filter_map(|line| line.trim().strip_prefix("pub mod ")?.strip_suffix(';'))
         .map(|name| name.trim().to_string())
         .collect();
-    for expected in ["button", "panel_footer", "vault_badge"] {
+    for expected in ["button", "search_line", "vault_badge"] {
         assert!(modules.contains(expected), "the scan reads {expected}");
     }
     assert!(!modules.contains("keycap"), "the keycap is not public");

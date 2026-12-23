@@ -6,18 +6,16 @@
 //! elements inside it have lost their types by then.
 //!
 //! A line that comes up by itself goes through [`announced`], and VoiceOver
-//! reads it without being moved to it. The roles status and alert do not do
-//! that on a Mac: AccessKit makes a group of either, and what it reads out is
-//! the value of a node that is live. So such a line is a text with a value,
-//! like every other text of the parts, and live.
+//! reads it without being moved to it. The words of such a line must not
+//! count down: "cleared in 10 seconds" stays as it is while the seconds
+//! beside it run.
 
 use gpui::{
-    App, Bounds, Div, Element, ElementId, GlobalElementId, InspectorElementId,
-    InteractiveElement as _, IntoElement, LayoutId, Pixels, RenderOnce, Role, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, Window,
-    accesskit::{self, Live},
-    div,
+    App, Div, ElementId, InteractiveElement as _, IntoElement, RenderOnce, SharedString, Stateful,
+    Styled as _, Window, accesskit::Live, div,
 };
+
+use super::super::announced::{self, Announced};
 
 /// `element`, which has its role and everything it says.
 #[cfg(not(test))]
@@ -28,99 +26,16 @@ pub(super) fn spoken(element: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui:
 #[cfg(test)]
 pub(super) use heard::spoken;
 
-/// `line` as one that VoiceOver reads out by itself, once when it comes up
-/// and again whenever `says` is another text. So `says` must not count down:
-/// "cleared in 10 seconds" stays as it is while the seconds beside it run.
-/// Polite lines wait until VoiceOver is done; an assertive one, a question or
-/// what went wrong, does not wait.
-///
-/// The words on the screen are children of `line`, which it already has.
+/// [`announced::announced`], which a test can read as well.
 pub(super) fn announced(
     line: Stateful<Div>,
     says: impl Into<SharedString>,
     live: Live,
 ) -> Announced {
-    let line = Announced {
-        line: line.role(Role::Label).aria_value(says),
-        live,
-    };
+    let line = announced::announced(line, says, live);
     #[cfg(test)]
     heard::note(&line);
     line
-}
-
-/// What [`announced`] returns: the line, with a node that is live. GPUI has
-/// no word for that on a `div`, so this writes it.
-pub(super) struct Announced {
-    line: Stateful<Div>,
-    live: Live,
-}
-
-impl IntoElement for Announced {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
-impl Element for Announced {
-    type RequestLayoutState = <Stateful<Div> as Element>::RequestLayoutState;
-    type PrepaintState = <Stateful<Div> as Element>::PrepaintState;
-
-    fn id(&self) -> Option<ElementId> {
-        Element::id(&self.line)
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        self.line.source_location()
-    }
-
-    fn a11y_role(&self) -> Option<Role> {
-        self.line.a11y_role()
-    }
-
-    fn write_a11y_info(&self, node: &mut accesskit::Node) {
-        self.line.write_a11y_info(node);
-        node.set_live(self.live);
-    }
-
-    fn request_layout(
-        &mut self,
-        id: Option<&GlobalElementId>,
-        inspector_id: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, Self::RequestLayoutState) {
-        self.line.request_layout(id, inspector_id, window, cx)
-    }
-
-    fn prepaint(
-        &mut self,
-        id: Option<&GlobalElementId>,
-        inspector_id: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        layout: &mut Self::RequestLayoutState,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self::PrepaintState {
-        self.line
-            .prepaint(id, inspector_id, bounds, layout, window, cx)
-    }
-
-    fn paint(
-        &mut self,
-        id: Option<&GlobalElementId>,
-        inspector_id: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        layout: &mut Self::RequestLayoutState,
-        prepaint: &mut Self::PrepaintState,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.line
-            .paint(id, inspector_id, bounds, layout, prepaint, window, cx);
-    }
 }
 
 /// Something only VoiceOver is told, once: what the screen shows in a way

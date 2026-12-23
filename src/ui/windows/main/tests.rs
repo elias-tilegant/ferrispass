@@ -3,17 +3,22 @@
 
 mod commands;
 mod drawing;
+mod menus;
 mod pages;
+mod presses;
 mod questions;
+mod quick_access;
 mod secrets;
+mod trash;
 
 use std::path::PathBuf;
 use std::time::Duration;
 
 use ::keepass::db::{Database, GroupMut, fields};
 use gpui::{
-    AnyWindowHandle, AppContext as _, Bounds, Context, Entity, Focusable as _, Modifiers, Pixels,
-    Point, TestAppContext, VisualTestContext, Window,
+    AnyWindowHandle, AppContext as _, Bounds, Context, Entity, Focusable as _, KeyDownEvent,
+    KeyUpEvent, Keystroke, Modifiers, Pixels, Point, ScrollDelta, ScrollWheelEvent, TestAppContext,
+    VisualTestContext, Window, point,
 };
 
 use super::*;
@@ -23,6 +28,7 @@ use crate::app::{Overlay, VaultStatus};
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::keepass::repository::snapshot_from_database;
 use crate::keepass::{FAVORITE_TAG, VaultDocument};
+use crate::platform::key_repeat;
 use crate::ui::vm::main::FieldId;
 use crate::ui::windows::panel::tests::{apps, launches};
 
@@ -146,7 +152,7 @@ pub(super) fn folder(
 
 /// Three systems of a customer and what goes with them. Every value is said
 /// once in the whole vault, so that a copy tells which entry it came from.
-fn consultant() -> VaultDocument {
+pub(crate) fn consultant() -> VaultDocument {
     vault(|root| {
         new("Mailbox")
             .login("nora@example.org", "pw-mail")
@@ -180,7 +186,7 @@ fn consultant() -> VaultDocument {
 }
 
 /// The app with its main window in the new shape.
-pub(super) struct App {
+pub(crate) struct App {
     pub state: Entity<AppState>,
     pub view: Entity<MainView>,
     pub window: AnyWindowHandle,
@@ -191,15 +197,16 @@ fn path(name: &str) -> PathBuf {
     format!("{FOLDER}/{name}.kdbx").into()
 }
 
-pub(super) fn open(cx: &mut TestAppContext, document: VaultDocument) -> App {
+pub(crate) fn open(cx: &mut TestAppContext, document: VaultDocument) -> App {
     let app = open_locked(cx);
     app.unlock(cx, "Work", document);
     app
 }
 
 /// The window before a vault is open.
-pub(super) fn open_locked(cx: &mut TestAppContext) -> App {
+pub(crate) fn open_locked(cx: &mut TestAppContext) -> App {
     crate::autotype::hotkey::fake::reset();
+    crate::autotype::typer::fake::take_typed();
     crate::platform::activation::fake::reset();
     crate::platform::status_item::fake::reset();
     apps::reset();
@@ -266,6 +273,92 @@ impl App {
         cx.run_until_parked();
     }
 
+    fn key_down(&self, cx: &mut TestAppContext, key: &str, is_held: bool) {
+        // GPUI says it on the event, and AppKit to whoever asks.
+        key_repeat::fake::set_held(is_held);
+        self.see(cx).simulate_event(KeyDownEvent {
+            keystroke: Keystroke::parse(key).expect("a key"),
+            is_held,
+            prefer_character_input: false,
+        });
+        cx.run_until_parked();
+        key_repeat::fake::set_held(false);
+    }
+
+    /// A key goes down.
+    pub fn down(&self, cx: &mut TestAppContext, key: &str) {
+        self.key_down(cx, key, false);
+    }
+
+    /// It is still down, and macOS sends it again: after 500 ms, and from
+    /// then on every 83 ms.
+    pub fn repeat(&self, cx: &mut TestAppContext, key: &str, times: usize) {
+        self.wait(cx, Duration::from_millis(417));
+        for _ in 0..times {
+            self.wait(cx, Duration::from_millis(83));
+            self.key_down(cx, key, true);
+        }
+    }
+
+    /// It comes up again, which is when a button that has the focus is
+    /// pressed.
+    pub fn up(&self, cx: &mut TestAppContext, key: &str) {
+        let keystroke = Keystroke::parse(key).expect("a key");
+        self.see(cx).simulate_event(KeyUpEvent { keystroke });
+        cx.run_until_parked();
+    }
+
+    pub fn tap(&self, cx: &mut TestAppContext, key: &str) {
+        self.down(cx, key);
+        self.up(cx, key);
+    }
+
+    pub fn hold(&self, cx: &mut TestAppContext, key: &str, repeats: usize) {
+        self.down(cx, key);
+        self.repeat(cx, key, repeats);
+        self.up(cx, key);
+    }
+
+    /// Scrolls the page of the entry down by `by`, or up with less than 0.
+    pub fn scroll_page(&self, cx: &mut TestAppContext, by: f32) {
+        let page = self.at(cx, "fp-sheet-entry").expect("the page");
+        self.see(cx).simulate_event(ScrollWheelEvent {
+            position: page.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
+            ..ScrollWheelEvent::default()
+        });
+        cx.run_until_parked();
+    }
+
+    /// Puts the keyboard on the line of `field`, as Tab does.
+    pub fn focus_line(&self, cx: &mut TestAppContext, field: FieldId) {
+        // A key first, so that the focus comes from the keyboard.
+        self.keys(cx, "tab");
+        self.with(cx, |view, window, cx| {
+            let pane = view.page_pane.read(cx);
+            let line = pane.line_focus(&field).expect("the line").clone();
+            window.focus(&line, cx);
+        });
+    }
+
+    pub fn open_dialog(&self, cx: &mut TestAppContext) {
+        self.state
+            .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+        cx.run_until_parked();
+    }
+
+    pub fn close_dialog(&self, cx: &mut TestAppContext) {
+        self.state.update(cx, |state, cx| {
+            state.close_overlay(cx);
+        });
+        cx.run_until_parked();
+    }
+
+    /// Whether the page asks about a production system.
+    pub fn asks(&self, cx: &mut TestAppContext) -> bool {
+        self.view.read_with(cx, |view, _| view.vm.asks())
+    }
+
     pub fn dispatch(&self, cx: &mut TestAppContext, action: &dyn gpui::Action) {
         self.window
             .update(cx, |_, window, cx| {
@@ -292,7 +385,7 @@ impl App {
 
     pub fn pick(&self, cx: &mut TestAppContext, title: &str) -> EntryKey {
         let key = self.id(cx, title);
-        self.with(cx, |view, _, cx| view.pick(&key, cx));
+        self.with(cx, |view, window, cx| view.pick(&key, window, cx));
         assert_eq!(self.shown(cx).as_ref(), Some(&key), "{title} is shown");
         key
     }

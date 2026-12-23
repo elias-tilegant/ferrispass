@@ -31,7 +31,7 @@ use crate::ui::ds::components::main_window::{
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
 use crate::ui::ds::typography::u;
-use crate::ui::vm::main::{Density, EntryRow as RowVm, ListItem, ListKind};
+use crate::ui::vm::main::{Density, EntryKey, EntryRow as RowVm, ListItem, ListKind};
 use crate::{tp, tr};
 
 /// What the second line of the head says, at most one thing at a time.
@@ -125,7 +125,7 @@ impl MainView {
                 KindWord::new(("main-kind", at), kind.word.clone(), kind.count)
                     .chosen(kind.chosen)
                     .on_click(on(this, move |main, click, window, cx| {
-                        main.show_kind(shows, cx);
+                        main.show_kind(shows, window, cx);
                         main.back_to_the_list(click, window, cx);
                     }))
             });
@@ -143,16 +143,21 @@ impl MainView {
         })
     }
 
-    pub(super) fn show_kind(&mut self, kind: Option<ListKind>, cx: &mut Context<Self>) {
+    pub(super) fn show_kind(
+        &mut self,
+        kind: Option<ListKind>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.vm.show_kind(kind);
-        self.acted(cx);
+        self.acted(window, cx);
         self.rows_pane.update(cx, |rows, _| rows.begin_again());
     }
 
     /// A click on a row picks its entry and gives the list the keyboard.
-    fn click_row(&mut self, row: &RowVm, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = None;
-        self.pick(&row.key, cx);
+    pub(super) fn click_row(&mut self, row: &RowVm, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu(window, cx);
+        self.pick(&row.key, window, cx);
         self.focus_list(window, cx);
         self.draw_rows(cx);
     }
@@ -320,7 +325,7 @@ struct Thread {
 
 impl Render for Thread {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = self.clock.read(cx).thread(cx);
+        let state = self.clock.read(cx).shown(cx).thread;
         WindowThread::new("main-thread", state).on_clear(on(&self.main, |main, _, window, cx| {
             main.clear_copy(window, cx);
         }))
@@ -470,21 +475,23 @@ impl RowsPane {
         }
     }
 
-    /// Scrolls back to the top.
+    /// Scrolls back to the top. What comes is another list, in which nothing
+    /// was in view yet.
     pub fn begin_again(&mut self) {
         self.wanted = false;
+        self.measured = None;
         self.scroll.set_offset(point(px(0.), px(0.)));
     }
 
     /// The vault is gone, and what the rows said with it.
     pub fn forget(&mut self) {
-        self.measured = None;
+        (self.head, self.grown) = (None, px(0.));
         self.begin_again();
     }
 
     /// The upper and the lower edge of a row in the window.
     #[cfg(test)]
-    pub fn place_of(&self, key: Option<&crate::ui::vm::main::EntryKey>) -> (Pixels, Pixels) {
+    pub fn place_of(&self, key: Option<&EntryKey>) -> (Pixels, Pixels) {
         let measured = self.measured.as_ref().expect("a list");
         let at = measured
             .items
@@ -493,6 +500,16 @@ impl RowsPane {
             .expect("the row");
         let begins = self.scroll.bounds().top() + self.scroll.offset().y;
         (begins + measured.edges[at], begins + measured.edges[at + 1])
+    }
+
+    /// The upper edge of the row of `key` in the list of the last frame, if
+    /// anything of it was in view there.
+    fn seen_at(&self, key: &EntryKey) -> Option<Pixels> {
+        let measured = self.measured.as_ref()?;
+        let row = |item: &ListItem| item.entry().is_some_and(|row| row.key == *key);
+        let at = measured.items.iter().position(row)?;
+        let (top, view) = (-self.scroll.offset().y, self.scroll.bounds().size.height);
+        measured.shows(at, top, view).then_some(measured.edges[at])
     }
 
     fn follow_selection(&mut self, at: Option<usize>) {
@@ -573,6 +590,11 @@ impl Render for RowsPane {
         let focus = main.list_focus.clone();
         let empty = list.rows().next().is_none();
         if let Some(measured) = measured {
+            let was_at = main.vm.selected().and_then(|key| self.seen_at(key));
+            let is_at = selected.map(|at| measured.edges[at]);
+            // The selected row was in view and has another place now: its
+            // entry got a new name, or a sync put others before it.
+            self.wanted |= was_at.is_some() && was_at != is_at;
             self.measured = Some(measured);
         }
         self.follow_selection(selected);

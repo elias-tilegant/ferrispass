@@ -57,8 +57,6 @@
 //! an argument. The password reaches SAP GUI through the file (mode
 //! 0600 in our 0700 tempdir).
 
-use std::process::Command;
-
 use crate::domain::{CustomField, VaultEntry};
 
 use super::{LaunchContext, LaunchError, LaunchHandle, Launcher, TempLaunchFile};
@@ -110,27 +108,19 @@ impl Launcher for SapGuiMacLauncher {
     }
 
     fn launch(&self, ctx: LaunchContext<'_>) -> Result<LaunchHandle, LaunchError> {
-        let host = lookup(ctx.custom_fields, KEY_HOST)
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-            .ok_or(LaunchError::MissingField(KEY_HOST))?;
-        let instance = lookup(ctx.custom_fields, KEY_INSTANCE)
-            .map(|v| resolve_instance_port(v.trim()))
-            .filter(|v| !v.is_empty())
-            .ok_or(LaunchError::MissingField(KEY_INSTANCE))?;
+        let Logon {
+            host,
+            port,
+            client,
+            user,
+        } = Logon::read(&ctx.entry.username, ctx.custom_fields)?;
         let password = ctx.password.ok_or(LaunchError::NoPassword)?;
-        let user = lookup(ctx.custom_fields, KEY_USER)
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| ctx.entry.username.clone());
         let lang = lookup(ctx.custom_fields, KEY_LANG)
             .map(|v| v.trim().to_string())
             .unwrap_or_default();
-        let client = lookup(ctx.custom_fields, KEY_CLIENT)
-            .map(|v| normalize_client(v.trim()))
-            .unwrap_or_default();
         let expert = expert_flag(ctx.custom_fields);
 
-        let body = render_sapc_body(&host, &instance, &user, &lang, &client, password, expert)?;
+        let body = render_sapc_body(&host, &port, &user, &lang, &client, password, expert)?;
         let temp_file = TempLaunchFile::create("sapc", body.as_bytes())?;
 
         // We don't `.wait()` - `open` returns as soon as Launch Services
@@ -138,21 +128,75 @@ impl Launcher for SapGuiMacLauncher {
         // seconds parsing it and connecting. `app::services::launches`
         // keeps the file until the cleanup time from the settings is over,
         // so SAP GUI has time to read it.
-        // Absolute path and a scrubbed environment: this hands a file holding
-        // a cleartext password to a child process, and resolving `open`
-        // through an inherited `$PATH` would let a shim placed anywhere on it
-        // receive that path instead of Launch Services.
-        Command::new("/usr/bin/open")
-            .arg(temp_file.path())
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", std::env::var_os("HOME").unwrap_or_default())
-            .spawn()?;
+        open(temp_file.path())?;
 
         Ok(LaunchHandle {
             temp_file: Some(temp_file),
             launcher_id: "sap-gui",
         })
+    }
+}
+
+/// Absolute path and a scrubbed environment: this hands a file holding a
+/// cleartext password to a child process, and resolving `open` through an
+/// inherited `$PATH` would let a shim placed anywhere on it receive that path
+/// instead of Launch Services.
+#[cfg(not(test))]
+fn open(launch_file: &std::path::Path) -> std::io::Result<()> {
+    std::process::Command::new("/usr/bin/open")
+        .arg(launch_file)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", std::env::var_os("HOME").unwrap_or_default())
+        .spawn()
+        .map(drop)
+}
+
+/// Unit tests never start SAP GUI, whichever way they get here.
+#[cfg(test)]
+fn open(_: &std::path::Path) -> std::io::Result<()> {
+    Err(std::io::Error::other("a unit test starts no other program"))
+}
+
+/// Where a launch goes and as whom, read as the launch file gets it. The
+/// question before a production system reads it here too, so what somebody
+/// says yes to is what the launch does.
+pub(crate) struct Logon {
+    pub host: String,
+    /// The dispatcher's port, see [`resolve_instance_port`].
+    pub port: String,
+    /// Empty when the entry names none.
+    pub client: String,
+    pub user: String,
+}
+
+impl Logon {
+    fn read(username: &str, fields: &[CustomField]) -> Result<Self, LaunchError> {
+        let host = lookup(fields, KEY_HOST)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .ok_or(LaunchError::MissingField(KEY_HOST))?;
+        let port = lookup(fields, KEY_INSTANCE)
+            .map(|v| resolve_instance_port(v.trim()))
+            .filter(|v| !v.is_empty())
+            .ok_or(LaunchError::MissingField(KEY_INSTANCE))?;
+        let client = lookup(fields, KEY_CLIENT)
+            .map(|v| normalize_client(v.trim()))
+            .unwrap_or_default();
+        let user = lookup(fields, KEY_USER)
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| username.to_string());
+        Ok(Self {
+            host,
+            port,
+            client,
+            user,
+        })
+    }
+
+    /// `None` when the entry lacks the host or the instance.
+    pub fn of(entry: &VaultEntry) -> Option<Self> {
+        Self::read(&entry.username, &entry.custom_fields).ok()
     }
 }
 
@@ -197,7 +241,7 @@ fn resolve_instance_port(raw: &str) -> String {
 /// leading zeros back (a spreadsheet or a hand-typed field often drops
 /// them); anything else passes through for SAP GUI to judge. The entry
 /// kinds read `SAP_CLIENT` through it too, so a row, the search and the
-/// quick access footer name the client the launch writes.
+/// quick access bar name the client the launch writes.
 pub(crate) fn normalize_client(raw: &str) -> String {
     if !raw.is_empty() && raw.len() < 3 && raw.chars().all(|c| c.is_ascii_digit()) {
         format!("{raw:0>3}")

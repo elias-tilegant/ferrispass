@@ -30,7 +30,7 @@
 //!
 //! An entry is selected because somebody picked it, because a search put it
 //! first, or because the one that was selected is gone. [`Hold`] keeps the
-//! keys away from the last two where a wrong entry would hurt.
+//! keys away from the last one until somebody picks it.
 
 mod clock;
 mod detail;
@@ -68,15 +68,17 @@ pub use crate::app::LibrarySelection as Place;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use gpui::SharedString;
 
 use crate::app::AppState;
+use crate::app::confirmed::{Confirmed, SignInTarget};
 use crate::app::read::{KnownVault, OpenVault, SnapshotId, VaultSession};
 use crate::i18n::{Language, current_language};
 use crate::ui::ds::components::{ListSelection, move_selection};
+use crate::ui::vm::question::Question;
 use index::{Index, Indexed};
 
 /// Which entry something is about: its id, and the vault it is in for as long
@@ -234,44 +236,19 @@ pub enum Press {
 /// What pressed the main button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PressedBy {
+    /// Return, in the list or on the button itself. It waits when the entry
+    /// has not been picked.
     Return,
+    /// The mouse, or VoiceOver.
     Click,
 }
 
-/// How long the question before a production system has to stand on the
-/// screen before it takes an answer. A second Return that was on its way
-/// already does not sign in.
-const QUESTION_RESTS: Duration = Duration::from_millis(300);
-
-/// By when a view has drawn a question for certain. A press that comes later
-/// and finds it not drawn means that the view does not say so.
-#[cfg(debug_assertions)]
-const DRAWN_BY_NOW: Duration = Duration::from_secs(1);
-
-/// The question before a production system. It is about the entry as it was
-/// when somebody pressed the button.
-#[derive(Clone, Debug)]
-struct Question {
+/// What the question before a production system is about: the entry, as it
+/// was when somebody pressed the button.
+#[derive(Clone, PartialEq)]
+struct Asked {
     key: EntryKey,
-    about: SnapshotId,
-    #[cfg(debug_assertions)]
-    asked_at: Instant,
-    /// `None` until the view has drawn it.
-    drawn_at: Option<Instant>,
-}
-
-impl Question {
-    /// Stops a debug build whose view never calls
-    /// [`MainWindowVm::question_drawn`]. Nobody could sign in to a production
-    /// system with it, and the button would only seem dead.
-    #[cfg(debug_assertions)]
-    fn expect_drawn(&self, now: Instant) {
-        assert!(
-            self.drawn_at.is_some() || now.saturating_duration_since(self.asked_at) < DRAWN_BY_NOW,
-            "the view has to call MainWindowVm::question_drawn when it draws a page \
-             with a question, or no press signs in to a production system"
-        );
-    }
+    vault: SnapshotId,
 }
 
 /// The main window's model. See the module's documentation.
@@ -297,10 +274,10 @@ pub struct MainWindowVm {
 
     reveal: Option<Reveal>,
     undo: Option<Undo>,
-    question: Option<Question>,
-    /// The production systems somebody said yes to since the vault was
-    /// unlocked.
-    confirmed: HashSet<EntryKey>,
+    question: Option<Question<Asked>>,
+    /// The production systems somebody said yes to, here or in quick access,
+    /// until the vault locks.
+    confirmed: Confirmed,
     /// The last evening the page has said that it is late.
     said_evening: Option<NaiveDate>,
 }
@@ -324,7 +301,7 @@ impl Default for MainWindowVm {
             reveal: None,
             undo: None,
             question: None,
-            confirmed: HashSet::new(),
+            confirmed: Confirmed::default(),
             said_evening: None,
         }
     }
@@ -408,6 +385,9 @@ impl MainWindowVm {
         if query == self.query {
             return;
         }
+        // Somebody who types on has not answered. A Return that comes next
+        // asks again, also about the same system.
+        self.question = None;
         let was_searching = self.is_searching();
         let same_words = query.trim() == self.query.trim();
         self.query = query;
@@ -440,6 +420,7 @@ impl MainWindowVm {
         if self.filter == kind {
             return;
         }
+        self.question = None;
         self.filter = kind;
         self.follow = if self.is_searching() {
             Follow::FirstMatch
@@ -529,35 +510,30 @@ impl MainWindowVm {
 
     /// Why the keys do not act on the selected entry yet, or `None` when
     /// they do. It holds for Return, for the keys that copy or show a secret
-    /// and for the one that removes the entry:
+    /// and for the one that removes the entry: when the selected entry goes
+    /// away, the one next to it is shown, and a copy that was on its way must
+    /// not take the neighbor's password.
     ///
-    /// - A search puts its best match first. When that is a production
-    ///   system, somebody has to choose it: "nhp" and Return must not end in
-    ///   the wrong customer's production.
-    /// - When the selected entry goes away, the one next to it is shown. A
-    ///   copy that was on its way must not take the neighbor's password.
+    /// The first match of a search does not wait. When it is a production
+    /// system, the question before the sign-in is what stands between "nhp"
+    /// and the wrong customer's production ([`Self::press`]).
     pub fn hold(&self) -> Option<Hold> {
         let choice = self.choice.as_ref()?;
-        match choice.how {
-            How::Picked => None,
-            How::Neighbor => Some(Hold::Neighbor),
-            How::Suggested => self
-                .indexed(&choice.key)
-                .is_some_and(|entry| entry.production)
-                .then_some(Hold::Production),
-        }
+        (choice.how == How::Neighbor).then_some(Hold::Neighbor)
     }
 
-    /// The main button was pressed, at `now`. The view refreshes first, so
-    /// that a change of the vault counts, runs what comes back and refreshes
-    /// again. A click that does something also picks the entry, as a click on
-    /// its row does.
+    /// The main button was pressed, at `now`: when the key or the button of
+    /// the mouse went down, which is what the question goes by. The view
+    /// refreshes first, so that a change of the vault counts, runs what comes
+    /// back and refreshes again. A click that does something also picks the
+    /// entry, as a click on its row does.
     ///
     /// Before the first sign-in to a production system since the vault was
     /// unlocked the page asks, and the answer is a second press. It counts
     /// only once the question has been on the screen for a moment, which
     /// [`Self::question_drawn`] says: without that call no press signs in to
-    /// a production system, and a debug build stops and says so.
+    /// a production system. The model cannot tell a second press from a key
+    /// that is held down, so the view keeps the repeats of one away.
     pub fn press(&mut self, by: PressedBy, now: Instant) -> Press {
         let Some(page) = self.page().and_then(Page::entry) else {
             return Press::Nothing;
@@ -577,38 +553,42 @@ impl MainWindowVm {
         if by == PressedBy::Click {
             self.pick(&key);
         }
-        if does == Does::SignIn && production && !self.confirmed.contains(&key) {
+        if does == Does::SignIn && production && !self.is_confirmed(&key) {
+            let Some(vault) = self.index.as_ref().map(|index| index.id) else {
+                return Press::Nothing;
+            };
+            let asked = Asked {
+                key: key.clone(),
+                vault,
+            };
             match &self.question {
-                Some(question) if question.key == key => {
-                    let rested = question.drawn_at.is_some_and(|drawn_at| {
-                        now.saturating_duration_since(drawn_at) >= QUESTION_RESTS
-                    });
-                    if !rested {
-                        #[cfg(debug_assertions)]
-                        question.expect_drawn(now);
+                Some(question) if *question.about() == asked => {
+                    if !question.is_answered_by(&asked, now) {
                         return Press::Nothing;
                     }
                 }
                 _ => {
-                    let Some(about) = self.index.as_ref().map(|index| index.id) else {
-                        return Press::Nothing;
-                    };
-                    self.question = Some(Question {
-                        key,
-                        about,
-                        #[cfg(debug_assertions)]
-                        asked_at: now,
-                        drawn_at: None,
-                    });
+                    self.question = Some(Question::new(asked));
                     return Press::Asked;
                 }
             }
+            if let Some(target) = self.target(&key) {
+                self.confirmed.add(key.vault, target);
+            }
         }
         self.question = None;
-        if does == Does::SignIn && production {
-            self.confirmed.insert(key.clone());
-        }
         Press::Run(key, does)
+    }
+
+    /// What a sign-in with this entry goes to, for a production system.
+    fn target(&self, key: &EntryKey) -> Option<SignInTarget> {
+        self.indexed(key)?.target
+    }
+
+    /// Whether somebody said yes to the system this entry signs in to.
+    fn is_confirmed(&self, key: &EntryKey) -> bool {
+        self.target(key)
+            .is_some_and(|target| self.confirmed.contains(key.vault, target))
     }
 
     /// The view has put a page on the screen at `now`. It says so each time it
@@ -621,9 +601,17 @@ impl MainWindowVm {
             .filter(|page| page.question.is_some())
             .map(|page| page.key.clone());
         if let Some(question) = &mut self.question
-            && on_the_page.as_ref() == Some(&question.key)
+            && on_the_page.as_ref() == Some(&question.about().key)
         {
-            question.drawn_at.get_or_insert(now);
+            question.question_drawn(now);
+        }
+    }
+
+    /// The page is scrolled past the question. No press answers it until it
+    /// is on the screen again.
+    pub fn question_out_of_sight(&mut self) {
+        if let Some(question) = &mut self.question {
+            question.out_of_sight();
         }
     }
 
@@ -703,21 +691,15 @@ impl MainWindowVm {
         });
     }
 
-    /// The entry that can still be taken back at `now`.
-    pub fn undoable(&self, now: Instant) -> Option<&Undo> {
-        self.undo.as_ref().filter(|undo| {
-            now < undo.until
-                // Somebody can have put it back already, here or by a sync,
-                // and a vault without a trash has nothing to take it from.
-                && self.indexed(&undo.key).is_some_and(|entry| entry.in_trash)
-        })
-    }
-
-    /// ⌘Z at `now`: the entry to restore, once.
-    pub fn undo(&mut self, now: Instant) -> Option<EntryKey> {
-        let key = self.undoable(now)?.key.clone();
-        self.undo = None;
-        Some(key)
+    /// The entry ⌘Z takes back at `now`. The offer is over when the time is,
+    /// or when the entry is out of the trash, and not before that works.
+    pub fn undoable(&self, now: Instant) -> Option<&EntryKey> {
+        let undo = self.undo.as_ref().filter(|undo| now < undo.until)?;
+        // Somebody can have put it back already, here or by a sync, and a
+        // vault without a trash has nothing to take it from.
+        self.indexed(&undo.key)
+            .is_some_and(|entry| entry.in_trash)
+            .then_some(&undo.key)
     }
 
     /// When the next of the two ends, for the view's timer.
@@ -744,6 +726,7 @@ impl MainWindowVm {
             return self.close();
         };
         let index = self.index(&vault);
+        self.confirmed = state.confirmed();
         self.keep_place(&index);
         let vaults = state.known_vaults();
         let sync = SyncState::of(state.save_status(), state.sync_status());
@@ -959,8 +942,7 @@ impl MainWindowVm {
 
     /// The one place that changes the selection. What belongs to the entry
     /// that was selected ends with it, and the question also when the same
-    /// entry is selected in another way: nobody chose the first match of a
-    /// search.
+    /// entry is selected in another way.
     fn select(&mut self, choice: Option<Choice>) {
         let same = match (&self.choice, &choice) {
             (Some(now), Some(next)) => now.key == next.key,
@@ -992,10 +974,18 @@ impl MainWindowVm {
             return false;
         };
         // The question goes with any change of the vault, which may be one of
-        // the entry, and when signing in cannot work any more. A change of the
-        // selection has taken it already.
-        self.question
-            .take_if(|question| question.about != index.id || around.sap_gui == SapGui::Missing);
+        // the entry, when signing in cannot work any more, and when quick
+        // access has got the answer. A change of the selection has taken it
+        // already.
+        let over = self.question.as_ref().is_some_and(|question| {
+            let asked = question.about();
+            asked.vault != index.id
+                || around.sap_gui == SapGui::Missing
+                || self.is_confirmed(&asked.key)
+        });
+        if over {
+            self.question = None;
+        }
         let entry = self
             .choice
             .as_ref()
@@ -1071,12 +1061,15 @@ impl MainWindowVm {
                 hold: self.hold(),
                 sync,
                 vault: key.list.vault.clone(),
+                code_period: vault
+                    .code_period(entry.key.as_str())
+                    .filter(|_| whole.has_otp),
             },
         );
         if self
             .question
             .as_ref()
-            .is_some_and(|question| question.key == entry.key)
+            .is_some_and(|question| question.about().key == entry.key)
         {
             detail::ask(&mut page, entry, whole, key.several_vaults);
         }

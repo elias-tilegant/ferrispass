@@ -7,6 +7,7 @@ use crate::app::actions::{
     CopyUrl, CopyUsernameFormerKey, DuplicateEntry, MainPrimary, MoveEntryToGroup, NewEntry,
     PerformAutoTypeForSelected,
 };
+use crate::autotype::typer::fake::take_typed;
 
 /// Where the focus can be while a vault shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,7 +140,9 @@ const CASES: [Case; 12] = [
         meant: starred,
         back: |app, cx, key| {
             let key = key.clone();
-            app.with(cx, move |view, _, cx| view.toggle_star(&key, cx));
+            app.with(cx, move |view, window, cx| {
+                view.toggle_star(&key, window, cx)
+            });
         },
     },
     Case {
@@ -156,14 +159,13 @@ const CASES: [Case; 12] = [
     },
     Case {
         name: "typing into another window",
-        run: |app, cx| app.dispatch(cx, &PerformAutoTypeForSelected),
-        // The old code types the entry its own selection is on.
-        meant: |app, cx, key| {
-            app.state.read_with(cx, |state, _| {
-                let browser = state.vault_browser().expect("an open vault");
-                browser.selected_entry_id.as_deref() == Some(key.as_str())
-            })
+        run: |app, cx| {
+            app.dispatch(cx, &PerformAutoTypeForSelected);
+            assert_eq!(take_typed(), "", "first the countdown");
+            // No key is pressed: a test build only writes down which.
+            app.wait(cx, Duration::from_secs(4));
         },
+        meant: |_, _, _| take_typed() == "NWEISS_TEST\tpw-nhq\n",
         back: nothing,
     },
     Case {
@@ -374,7 +376,7 @@ fn the_keys_leave_an_entry_in_the_trash_alone(cx: &mut TestAppContext) {
     assert_eq!(app.in_trash(cx, &key), Some(true));
     app.with(cx, |view, window, cx| {
         view.go_to(Place::Trash, window, cx);
-        view.pick(&key, cx);
+        view.pick(&key, window, cx);
     });
     assert_eq!(app.shown(cx).as_ref(), Some(&key));
     app.keys(cx, "cmd-backspace");
@@ -459,4 +461,57 @@ fn the_commands_go_with_the_view(cx: &mut TestAppContext) {
             .is_none(),
         "no password under the dialog"
     );
+}
+
+/// Folders in a folder, so that there is something to fold.
+fn with_folders() -> VaultDocument {
+    vault(|root| {
+        new("Mailbox").login("nora", "pw").add(root);
+        new("Router").login("nora", "pw2").add(root);
+        folder(root, "Private", |group| {
+            new("Bank").login("nora", "pw4").add(group);
+            folder(group, "Family", |group| {
+                new("Portal").login("nora", "pw3").add(group);
+            });
+        });
+    })
+}
+
+/// A click on the triangle of a folder. The keys mean the list after it, as
+/// after any other click in the sidebar.
+#[gpui::test]
+fn the_list_has_the_keys_after_a_folder_was_folded(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    app.pick(cx, "Router");
+    app.click_on(cx, "fp-place-fold");
+    assert!(app.with(cx, |view, window, _| view.list_focus.is_focused(window)));
+    app.keys(cx, "home");
+    let first = app.view.read_with(cx, |view, _| {
+        let list = view.vm.list().expect("a list");
+        list.rows().next().map(|row| row.key.clone())
+    });
+    assert_eq!(app.shown(cx), first, "Home goes to the first row");
+}
+
+/// The keys are on a row of the sidebar that a sync takes away. They go on
+/// from the last one that is left.
+#[gpui::test]
+fn the_keys_in_the_sidebar_stay_on_a_row(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    let middle = crate::ui::vm::main::Zone::Middle as usize;
+    app.with(cx, |view, window, cx| {
+        window.focus(&view.zone_focus[middle].clone(), cx);
+        view.cursors[middle] = Some(40);
+        view.draw_all(cx);
+    });
+    app.keys(cx, "up");
+    let at = app.view.read_with(cx, |view, _| view.cursors[middle]);
+    let rows = app.view.read_with(cx, |view, _| {
+        let sidebar = view.vm.sidebar().expect("the places");
+        let rows = sidebar.rows.iter();
+        rows.filter(|row| row.zone == crate::ui::vm::main::Zone::Middle)
+            .filter(|row| row.item != crate::ui::vm::main::SidebarItem::Head)
+            .count()
+    });
+    assert_eq!(at, Some(rows - 2), "of {rows} rows");
 }
