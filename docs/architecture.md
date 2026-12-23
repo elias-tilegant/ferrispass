@@ -32,9 +32,9 @@ src/
 ├── autotype/   Global hotkey, matching an entry to the window in front, and
 │               typing it. Reads the app from NSWorkspace and the window title
 │               through the Accessibility API, on the main thread. The wait for
-│               the title is half a second at most. Before each step of the
-│               typing a worker thread checks that this app is still in front
-│               and has the keyboard.
+│               the title is half a second at most. A worker thread then finds
+│               out who has the keyboard (`target.rs`), types, and checks before
+│               each step that the focus has not moved to another app.
 ├── platform/   One file per macOS API without a safe wrapper. New `unsafe`
 │               code goes here (`tests/architecture.rs` keeps the list).
 ├── ui/         GPUI views, screens, widgets. AppShell is the top-level

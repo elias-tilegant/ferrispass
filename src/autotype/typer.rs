@@ -87,7 +87,8 @@ pub fn perform(
     })
 }
 
-fn perform_ops(
+/// `perform` with the input backend taken out.
+pub(super) fn perform_ops(
     ops: &[TypeOp],
     inter_op: Duration,
     focus_guard: &dyn Fn() -> Result<(), String>,

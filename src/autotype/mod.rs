@@ -11,6 +11,8 @@
 //!   signals. Pure, no IO, fully unit-tested.
 //! - `window` - read the foreground app and the title of its window.
 //! - `browser` - tell whether that app shows web pages.
+//! - `target` - decide which process gets the keystrokes, and check it before
+//!   every step.
 //! - `permissions` - probe / request the macOS Accessibility TCC bit.
 //! - `hotkey` - register the global hotkey and poll the event channel.
 //! - `typer` - drive enigo to execute the rendered `TypeOp` stream.
@@ -27,6 +29,7 @@ pub mod hotkey;
 pub mod matcher;
 pub mod permissions;
 pub mod sequence;
+mod target;
 pub mod typer;
 pub mod window;
 
@@ -40,7 +43,6 @@ use std::{
 };
 
 use crate::domain::VaultSnapshot;
-use crate::platform::front_window::{self, Keyboard};
 
 pub use hotkey::HotkeyListener;
 pub use matcher::MatchedEntry;
@@ -153,9 +155,10 @@ pub enum Outcome {
     TypingFailed(String),
     /// A different app has the keyboard. Focus moved there between the
     /// hotkey press and the keystroke dispatch (or during a `{DELAY}`
-    /// pause), or a panel such as Spotlight had it all along. The run was
-    /// aborted before the cleartext password reached that app. Carries its
-    /// name (empty when the foreground became unreadable mid-run).
+    /// pause), or the hotkey was pressed with a panel such as Spotlight
+    /// open. The run was aborted before the cleartext password reached that
+    /// app. Carries its name (empty when the foreground became unreadable
+    /// mid-run).
     FocusChanged { app_name: String },
 }
 
@@ -203,6 +206,9 @@ pub struct TypePlan {
     /// the checks `prepare` ran are stale by the time the background
     /// task actually types.
     pub expected_foreground: ForegroundInfo,
+    /// The user selected the entry. It then goes to whoever has the keyboard,
+    /// and not only to the app in front (`target`).
+    pub chosen: bool,
 }
 
 /// Run every check that doesn't require key dispatch: permission probe,
@@ -218,10 +224,11 @@ pub fn prepare(input: PerformInput<'_>) -> Result<TypePlan, Outcome> {
     if !permissions::is_trusted() {
         return Err(Outcome::NotTrusted);
     }
-    if input.foreground.is_self() {
-        return Err(Outcome::SelfForeground);
-    }
+    plan(input)
+}
 
+/// The part of `prepare` that needs no permission.
+fn plan(input: PerformInput<'_>) -> Result<TypePlan, Outcome> {
     let (entry_id, entry_title) = pick_entry(
         input.force_entry_id.as_deref(),
         input.snapshot,
@@ -258,6 +265,7 @@ pub fn prepare(input: PerformInput<'_>) -> Result<TypePlan, Outcome> {
         entry_id,
         ops,
         expected_foreground: input.foreground,
+        chosen: input.force_entry_id.is_some(),
     })
 }
 
@@ -283,6 +291,11 @@ fn pick_entry(
             _ => Err(Outcome::EntryGone),
         };
     }
+    // Not for a chosen entry: the user may have opened a panel that leaves
+    // FerrisPass in front. `target` refuses FerrisPass itself.
+    if foreground.is_self() {
+        return Err(Outcome::SelfForeground);
+    }
     let ranked = matcher::rank(snapshot, foreground);
     match matcher::select_automatic(&ranked) {
         Some(top) => Ok((top.id.clone(), top.title.clone())),
@@ -299,20 +312,32 @@ fn pick_entry(
 /// so the caller can show a notification that reflects what *actually*
 /// happened.
 ///
-/// Immediately before every dispatch, the foreground is re-read and compared
-/// against the app the plan was prepared for. This includes a last-moment
-/// check before each `SecretText` operation. A panel of another app that has
-/// the keyboard stops the run as well. Only the *app* is compared
-/// (`ForegroundInfo::same_app`): window titles legitimately change during
-/// multi-step login flows. That also means a change of window or browser tab
-/// within the app goes unnoticed; only a trusted active-tab URL integration
-/// could tell tabs apart. That is one reason why the hotkey picks no entry in
-/// a browser; there the user selects the entry.
+/// The target is found once, before the first step (`target`). Immediately
+/// before every dispatch, the foreground is re-read and compared against the
+/// app the plan was prepared for, and the keyboard has to be with the target.
+/// This includes a last-moment check before each `SecretText` operation. Only
+/// the *app* is compared (`ForegroundInfo::same_app`): window titles
+/// legitimately change during multi-step login flows. That also means a change
+/// of window or browser tab within the app goes unnoticed; only a trusted
+/// active-tab URL integration could tell tabs apart. That is one reason why
+/// the hotkey picks no entry in a browser; there the user selects the entry.
 ///
 /// `plan.ops` holds the cleartext password inside a `TypeOp::SecretText`.
 /// Drop the `Plan` (or let it go out of scope) immediately after this
 /// returns.
 pub fn execute(plan: TypePlan) -> Outcome {
+    run(plan, &target::MacOs, |plan, guard| {
+        typer::perform(&plan.ops, DEFAULT_INTER_OP, guard, &plan.cancellation)
+    })
+}
+
+/// `execute` with the system taken out. `type_ops` types the operations and
+/// asks the guard before each one.
+fn run(
+    plan: TypePlan,
+    focus: &impl target::Focus,
+    type_ops: impl FnOnce(&TypePlan, &dyn Fn() -> Result<(), String>) -> Result<(), typer::TyperError>,
+) -> Outcome {
     // Check before querying the foreground or initializing the input backend.
     // A plan cancelled while queued on the background executor must make no OS
     // calls and must never dispatch its retained cleartext operations.
@@ -320,47 +345,24 @@ pub fn execute(plan: TypePlan) -> Outcome {
         return Outcome::Cancelled;
     }
 
-    let expected = plan.expected_foreground.clone();
-    let guard = move || {
-        still_in_front(&expected, window::front_app(), || {
-            front_window::keyboard(expected.pid)
-        })
-    };
-    let result = typer::perform(&plan.ops, DEFAULT_INTER_OP, &guard, &plan.cancellation);
+    let typed =
+        target::Target::find(&plan.expected_foreground, plan.chosen, focus).and_then(|target| {
+            type_ops(&plan, &|| target.check(focus)).map_err(|error| match error {
+                typer::TyperError::Cancelled => Outcome::Cancelled,
+                typer::TyperError::FocusChanged { app_name } => Outcome::FocusChanged { app_name },
+                error => Outcome::TypingFailed(error.to_string()),
+            })
+        });
     if plan.cancellation.is_cancelled() {
         return Outcome::Cancelled;
     }
-    match result {
+    match typed {
         Ok(()) => Outcome::Typed {
             entry_title: plan.entry_title,
         },
-        Err(typer::TyperError::Cancelled) => Outcome::Cancelled,
-        Err(typer::TyperError::FocusChanged { app_name }) => Outcome::FocusChanged { app_name },
-        Err(e) => Outcome::TypingFailed(e.to_string()),
+        Err(outcome) => outcome,
     }
     // `plan` (and the cleartext password inside) drops here.
-}
-
-/// The focus guard: the target is in front and has the keyboard. `Err` carries
-/// the name of the app that is in front or has the keyboard instead.
-fn still_in_front(
-    expected: &ForegroundInfo,
-    now: Option<window::FrontApp>,
-    keyboard: impl FnOnce() -> Keyboard,
-) -> Result<(), String> {
-    match now {
-        Some(now) if expected.same_app(&now) => {}
-        Some(now) => return Err(now.name),
-        // Foreground became unreadable mid-run - we can no longer prove
-        // the target is still focused, so abort rather than type blind.
-        None => return Err(String::new()),
-    }
-    match keyboard() {
-        // Not every app answers, and that is no reason to refuse it. The app
-        // in front has to do then.
-        Keyboard::InFront | Keyboard::Unknown => Ok(()),
-        Keyboard::Elsewhere(pid) => Err(window::name_of(pid)),
-    }
 }
 
 /// Run the full auto-type pipeline once. Returns an `Outcome` that
@@ -381,8 +383,6 @@ pub fn perform(input: PerformInput<'_>) -> Outcome {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
     use crate::domain::{VaultEntry, VaultGroup};
 
@@ -426,6 +426,7 @@ mod tests {
             entry_id: "entry-id".into(),
             ops: vec![TypeOp::SecretText("must-not-be-typed".into())],
             expected_foreground: in_front("Target", "Login"),
+            chosen: true,
         };
 
         assert!(matches!(execute(plan), Outcome::Cancelled));
@@ -473,49 +474,32 @@ mod tests {
         }
     }
 
-    fn running(pid: i32, name: &str) -> window::FrontApp {
-        window::FrontApp {
-            pid,
-            name: name.into(),
-            id: String::new(),
-            path: PathBuf::new(),
-        }
-    }
-
     #[test]
-    fn the_focus_guard_stops_at_another_app_and_names_it() {
-        let expected = in_front("TextEdit", "Login");
-        let not_asked = || panic!("another app is in front, so nobody else is asked");
-
-        let same = Some(running(42, "TextEdit"));
-        assert_eq!(
-            still_in_front(&expected, same, || Keyboard::InFront),
-            Ok(())
-        );
-        // Its own name, another program behind it.
-        for name in ["TextEdit", "Slack"] {
-            let other = Some(running(43, name));
-            assert_eq!(
-                still_in_front(&expected, other, not_asked),
-                Err(name.to_string())
-            );
-        }
-        assert_eq!(
-            still_in_front(&expected, None, not_asked),
-            Err(String::new())
-        );
-    }
-
-    #[test]
-    fn the_focus_guard_stops_when_a_panel_has_the_keyboard() {
-        let expected = in_front("TextEdit", "Login");
-        let guard = |keyboard| {
-            let still_there = Some(running(42, "TextEdit"));
-            still_in_front(&expected, still_there, || keyboard)
+    fn the_plan_knows_whether_the_user_chose_the_entry() {
+        let snapshot = snapshot(&["id"]);
+        let plan_for = |front: &ForegroundInfo, chosen: bool| {
+            plan(PerformInput {
+                cancellation: CancellationToken::new(),
+                foreground: front.clone(),
+                snapshot: &snapshot,
+                resolve_password: &|_| Some(zeroize::Zeroizing::new("secret".into())),
+                sequence_template: DEFAULT_SEQUENCE,
+                force_entry_id: chosen.then(|| "id".into()),
+            })
         };
-        // No process has this id, so there is no name to give.
-        assert_eq!(guard(Keyboard::Elsewhere(-1)), Err(String::new()));
-        // An app that does not answer is typed into as before.
-        assert_eq!(guard(Keyboard::Unknown), Ok(()));
+        let window = in_front("TextEdit", "GitHub login");
+        for chosen in [true, false] {
+            let plan = plan_for(&window, chosen).expect("a plan");
+            assert_eq!(plan.chosen, chosen);
+        }
+
+        // FerrisPass in front ends the hotkey here. For a chosen entry a panel
+        // may have the keyboard, which only the worker thread asks about.
+        let own = in_front("FerrisPass", "GitHub login");
+        assert!(matches!(
+            plan_for(&own, false),
+            Err(Outcome::SelfForeground)
+        ));
+        assert!(plan_for(&own, true).is_ok());
     }
 }

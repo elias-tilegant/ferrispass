@@ -25,9 +25,8 @@
 //! asks the system.
 //!
 //! Every question goes to the other app, which answers when it gets to it.
-//! [`BUDGET`] limits the wait for a title, so an app that hangs costs
-//! FerrisPass half a second at most, and [`KEYBOARD_BUDGET`] the wait for the
-//! keyboard.
+//! [`BUDGET`] limits the wait, for a title and for the keyboard alike, so an
+//! app that hangs costs FerrisPass half a second each time.
 //!
 //! No crate we depend on offers these functions, so the modules `ax` and
 //! `window_list` below declare them themselves, and calling a foreign function
@@ -44,10 +43,6 @@ use std::time::Duration;
 /// Safari was seen to take 395 ms while a page loads (docs/gpui-matrix.md,
 /// "Reading browsers through the accessibility API").
 const BUDGET: Duration = Duration::from_millis(500);
-
-/// The longest wait to learn who has the keyboard. That is asked before every
-/// step of the typing, and the app with the keyboard has to answer.
-const KEYBOARD_BUDGET: Duration = Duration::from_millis(100);
 
 /// A longer title counts as none. A web page sets its title freely, and the
 /// matcher goes through it once per association.
@@ -86,18 +81,6 @@ pub enum FrontWindow {
     Missing,
 }
 
-/// Who gets the keystrokes while an app is in front.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Keyboard {
-    /// That app.
-    InFront,
-    /// The process with this id, which is not part of that app.
-    Elsewhere(i32),
-    /// macOS did not say: the app with the keyboard did not answer in time, or
-    /// the screen is locked.
-    Unknown,
-}
-
 /// A question got no answer: there is no value, or it has an unexpected type,
 /// or the app did not answer in time, or FerrisPass may not ask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,42 +107,43 @@ pub fn of_app(_pid: i32) -> FrontWindow {
     FrontWindow::Untitled
 }
 
-/// Who gets the keystrokes while the app with this process id is in front.
-/// Works on any thread. The system is asked anew every time.
+/// The process that gets the keystrokes, or `None` if macOS does not say: that
+/// process did not answer in time, or the screen is locked. Works on any
+/// thread. The system is asked anew every time.
+///
+/// It is the process that the focused control belongs to. For a web view or an
+/// open panel that can be a helper process of the app, see [`is_part_of`].
 #[cfg(target_os = "macos")]
-pub fn keyboard(pid: i32) -> Keyboard {
-    let deadline = std::time::Instant::now() + KEYBOARD_BUDGET;
-    match (
-        ax::AxElement::system(deadline),
-        ax::AxElement::application(pid, deadline),
-    ) {
-        (Some(system), Some(app)) => keyboard_of(&system, &app, pid),
-        _ => Keyboard::Unknown,
-    }
+pub fn keyboard() -> Option<i32> {
+    let system = ax::AxElement::system(std::time::Instant::now() + BUDGET)?;
+    process_of(&system, FOCUSED_APPLICATION)
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn keyboard(_pid: i32) -> Keyboard {
-    Keyboard::Unknown
+pub fn keyboard() -> Option<i32> {
+    None
 }
 
-fn keyboard_of<E: Element>(system: &E, app: &E, pid: i32) -> Keyboard {
-    let Ok(holder) = system
-        .element(FOCUSED_APPLICATION)
-        .and_then(|it| it.process())
-    else {
-        return Keyboard::Unknown;
-    };
-    // macOS names the process that the focused control belongs to. A web view
-    // or an open panel can run in a helper process of the app. The app itself
-    // then names the same process for its focused control. A panel of another
-    // app it does not know.
-    let of_the_app = || app.element(FOCUSED_CONTROL).and_then(|it| it.process());
-    if holder == pid || of_the_app() == Ok(holder) {
-        Keyboard::InFront
-    } else {
-        Keyboard::Elsewhere(holder)
-    }
+/// `true` if `process` is the app, or if the app names it for its own focused
+/// control. A panel of another app is unknown to it.
+#[cfg(target_os = "macos")]
+pub fn is_part_of(process: i32, app: i32) -> bool {
+    shows_part_of(process, app, || {
+        ax::AxElement::application(app, std::time::Instant::now() + BUDGET)
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn is_part_of(process: i32, app: i32) -> bool {
+    process == app
+}
+
+fn shows_part_of<E: Element>(process: i32, pid: i32, app: impl FnOnce() -> Option<E>) -> bool {
+    process == pid || app().and_then(|app| process_of(&app, FOCUSED_CONTROL)) == Some(process)
+}
+
+fn process_of<E: Element>(element: &E, attribute: &'static str) -> Option<i32> {
+    element.element(attribute).and_then(|it| it.process()).ok()
 }
 
 /// One window on the screen.
@@ -608,59 +592,41 @@ mod tests {
         );
     }
 
-    const APP: i32 = 42;
-    const HELPER: i32 = 43;
-    const PANEL: i32 = 99;
-
-    fn process(pid: i32) -> Fake<'static> {
-        Fake {
-            process: Some(pid),
+    #[test]
+    fn the_keyboard_is_with_the_process_macos_names() {
+        let focused = Fake {
+            process: Some(42),
             ..Fake::default()
-        }
-    }
+        };
+        let system = thing(SYSTEM, None);
+        assert_eq!(process_of(&system, FOCUSED_APPLICATION), None);
+        let system = system.inside(focused.clone());
+        assert_eq!(process_of(&system, FOCUSED_APPLICATION), Some(42));
 
-    fn system(focused: Fake<'_>) -> Fake<'_> {
-        thing(SYSTEM, None).inside(focused)
-    }
-
-    #[test]
-    fn a_panel_of_another_app_has_the_keyboard() {
-        // The app in front goes on naming its own field.
-        let app = process(APP).inside(process(APP));
-        assert_eq!(
-            keyboard_of(&system(process(PANEL)), &app, APP),
-            Keyboard::Elsewhere(PANEL)
-        );
-        let web = process(APP).inside(process(HELPER));
-        assert_eq!(
-            keyboard_of(&system(process(PANEL)), &web, APP),
-            Keyboard::Elsewhere(PANEL)
-        );
-        // It names nothing.
-        assert_eq!(
-            keyboard_of(&system(process(PANEL)), &process(APP), APP),
-            Keyboard::Elsewhere(PANEL)
-        );
+        let nameless = thing(SYSTEM, None).inside(Fake::default());
+        assert_eq!(process_of(&nameless, FOCUSED_APPLICATION), None);
     }
 
     #[test]
-    fn a_helper_process_of_the_app_belongs_to_it() {
-        let app = process(APP).inside(process(HELPER));
-        for holder in [APP, HELPER] {
-            assert_eq!(
-                keyboard_of(&system(process(holder)), &app, APP),
-                Keyboard::InFront
-            );
-        }
-    }
-
-    #[test]
-    fn without_an_answer_the_keyboard_is_unknown() {
-        let app = process(APP).inside(process(APP));
-        let silent = thing(SYSTEM, None);
-        assert_eq!(keyboard_of(&silent, &app, APP), Keyboard::Unknown);
-        let nameless = system(Fake::default());
-        assert_eq!(keyboard_of(&nameless, &app, APP), Keyboard::Unknown);
+    fn a_process_belongs_to_the_app_that_names_it() {
+        const APP: i32 = 42;
+        const HELPER: i32 = 43;
+        const PANEL: i32 = 99;
+        let web_view = || {
+            Some(app_with(Fake {
+                process: Some(HELPER),
+                ..Fake::default()
+            }))
+        };
+        assert!(shows_part_of(HELPER, APP, web_view));
+        assert!(!shows_part_of(PANEL, APP, web_view));
+        // The app names nothing.
+        assert!(!shows_part_of(PANEL, APP, || Some(app_with(
+            Fake::default()
+        ))));
+        assert!(!shows_part_of::<Fake>(PANEL, APP, || None));
+        // Its own process needs no question.
+        assert!(shows_part_of::<Fake>(APP, APP, || panic!("it is the app")));
     }
 
     #[test]
@@ -750,6 +716,13 @@ mod tests {
                 assert!(!ax::has_answer(error, std::ptr::null()));
             }
             assert!(!ax::has_answer(CANNOT_COMPLETE, app.as_CFTypeRef()));
+        }
+
+        #[test]
+        fn an_app_is_part_of_itself_and_a_stranger_is_not() {
+            let own = i32::try_from(std::process::id()).expect("a process id");
+            assert!(is_part_of(own, own));
+            assert!(!is_part_of(own + 1, own));
         }
 
         #[test]

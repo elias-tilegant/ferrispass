@@ -113,10 +113,19 @@ What the hotkey (⌃⌥⌘V by default) may type:
   copy any other, so the title does not tell which site gets the password.
   Check the address yourself, select the entry in FerrisPass and press ⌘⇧T.
 - If more than one entry matches, nothing is typed.
-- Before each step of the sequence FerrisPass checks that the same running app
-  is still in front and has the keyboard, and stops if not. A panel can take the
-  keyboard and leave the app behind it in front, as Spotlight does. The
-  username is one step and the password is another.
+- Nothing goes into a panel on top of the window. A panel can take the keyboard
+  and leave the app behind it in front, as Spotlight does, and the entry was
+  picked for that app.
+
+With ⌘⇧T you select the entry and have three seconds to click the place where it
+shall go. FerrisPass types into whatever has the keyboard then, also into a
+panel, for example the login window of an app in the menu bar.
+
+FerrisPass never types into itself. Before each step of the sequence it checks
+that the same running app is still in front and that the keyboard has not moved
+to another app, and stops if it has. If a panel closes on the way, the app
+behind it does not get the rest. The username is one step and the password is
+another.
 
 What counts as a browser: every app that macOS lists as able to open https
 addresses, any copy of it, the web apps that such a browser saved to the Dock,
@@ -136,9 +145,9 @@ What this does not cover:
   or a mail, and is not registered for https addresses, counts as an ordinary
   app. The page may set the title there.
 - macOS cannot always say which app has the keyboard, for example when that app
-  hangs. FerrisPass then goes by the app in front, and a panel on top of it goes
-  unnoticed.
-- With ⌘⇧T you choose the entry and the window, and FerrisPass types without
+  does not answer within half a second. FerrisPass then goes by the app in front,
+  and a panel on top of it goes unnoticed.
+- With ⌘⇧T you choose the entry and the place, and FerrisPass types without
   checking the page.
 - The check between the steps compares the app, not the window or the browser
   tab, because sign-in pages change their title on the way. If you switch the

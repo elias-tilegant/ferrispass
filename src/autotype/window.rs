@@ -53,8 +53,7 @@ impl ForegroundInfo {
     /// called. The name finds a second FerrisPass, such as a dev build
     /// (`cargo run`) next to the installed one.
     pub fn is_self(&self) -> bool {
-        u32::try_from(self.pid) == Ok(std::process::id())
-            || self.app_name.eq_ignore_ascii_case("ferrispass")
+        is_own_process(self.pid) || self.app_name.eq_ignore_ascii_case("ferrispass")
     }
 
     /// `true` when `now` is the same running app as `self`. The typer's
@@ -68,6 +67,10 @@ impl ForegroundInfo {
     pub fn same_app(&self, now: &FrontApp) -> bool {
         self.pid == now.pid
     }
+}
+
+pub(super) fn is_own_process(pid: i32) -> bool {
+    u32::try_from(pid) == Ok(std::process::id())
 }
 
 /// The app in front, or `None` if macOS names none. Cheap: no other app is
@@ -353,13 +356,12 @@ mod tests {
         println!("{info:?} in {:?}", started.elapsed());
         if let Some(info) = info {
             let started = std::time::Instant::now();
-            let keyboard = front_window::keyboard(info.pid);
-            let took = started.elapsed();
-            let holder = match keyboard {
-                front_window::Keyboard::Elsewhere(pid) => name_of(pid),
-                _ => String::new(),
-            };
-            println!("keyboard: {keyboard:?} {holder} in {took:?}");
+            let keyboard = front_window::keyboard();
+            println!("keyboard: {keyboard:?} in {:?}", started.elapsed());
+            if let Some(pid) = keyboard {
+                let part = front_window::is_part_of(pid, info.pid);
+                println!("{}, part of the app in front: {part}", name_of(pid));
+            }
         }
     }
 }
