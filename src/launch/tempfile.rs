@@ -6,10 +6,10 @@
 //! `O_CREAT | O_EXCL` via `OpenOptions::create_new`).
 //!
 //! Cleanup has three layers, by intent:
-//! 1. AppShell holds the `TempLaunchFile` in `pending_launches` and
-//!    drops it after the cleanup TTL → file unlinked.
-//! 2. On lock or quit, the AppShell calls `sweeper::purge_all()` →
-//!    whole subdir removed.
+//! 1. `app::services::launches` holds the `TempLaunchFile` and drops
+//!    it after the cleanup TTL → file unlinked.
+//! 2. On lock or quit, `services::lock::wipe` drops them all and calls
+//!    `sweeper::purge_all()` → whole subdir removed.
 //! 3. `sweeper::sweep_stale()` removes anything older than 60 s from
 //!    a run that crashed. It runs at startup, again 120 s later (a
 //!    crash + quick relaunch leaves the orphan younger than 60 s, so
@@ -336,7 +336,14 @@ mod tests {
     /// FerrisPass staged there.
     #[test]
     fn tests_use_a_launch_dir_of_their_own() {
-        let dir = launch_dir().expect("the test launch directory passes the same checks");
+        let dir = (0..100)
+            .find_map(|_| match launch_dir() {
+                Ok(dir) => Some(dir),
+                // Another test in this process locked or quit just then.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) => panic!("the test launch directory fails the checks: {error}"),
+            })
+            .expect("the test launch directory was removed on every try");
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
         assert_ne!(
             name,

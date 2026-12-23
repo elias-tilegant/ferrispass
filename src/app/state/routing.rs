@@ -29,6 +29,7 @@ impl AppState {
             self.deferred_conflicts.remove(target);
             self.remote_kdf_confirmations.remove(target);
             self.remote_merges_in_flight.remove(target);
+            self.last_synced.remove(target);
         }
         if let Some(target) = target {
             let generation = self
@@ -293,7 +294,7 @@ impl AppState {
     }
 
     /// Every retained session whose latest save failed.
-    fn failed_save_paths(&self) -> impl Iterator<Item = &Path> {
+    pub(super) fn failed_save_paths(&self) -> impl Iterator<Item = &Path> {
         let active = matches!(self.save_status, SaveStatus::Failed(_))
             .then(|| match &self.vault {
                 VaultStatus::Open { path, .. } => Some(path.as_path()),
@@ -314,14 +315,21 @@ impl AppState {
     }
 
     /// Mirror of `apply_save_status` for the cloud-sync lifecycle. Notifies
-    /// only when the active vault was touched.
+    /// when the active vault was touched, and when a sync of any vault ended,
+    /// well or not.
     pub(super) fn apply_sync_status(
         &mut self,
         target: &Path,
         status: SyncStatus,
         cx: &mut Context<Self>,
     ) {
-        if self.route_sync_status(target, status) {
+        // The menu bar item says when every vault was last synced and whether
+        // that still holds, so a parked one counts too.
+        let told = !matches!(
+            status,
+            SyncStatus::Idle | SyncStatus::Connecting | SyncStatus::Restoring | SyncStatus::Syncing
+        );
+        if self.route_sync_status(target, status) || told {
             cx.notify();
         }
     }
@@ -336,6 +344,15 @@ impl AppState {
         // sites is the only way it cannot be forgotten at one of them.
         if matches!(status, SyncStatus::Synced { .. } | SyncStatus::Idle) {
             self.clear_sync_backoff(target);
+        }
+        match &status {
+            SyncStatus::Synced { at, .. } => {
+                self.last_synced.insert(target.to_path_buf(), *at);
+            }
+            SyncStatus::Disconnected => {
+                self.last_synced.remove(target);
+            }
+            _ => {}
         }
         // A cost question belongs to the remote it was asked about. Once the
         // sync is healthy again or the vault is no longer synced, it is

@@ -56,7 +56,8 @@
 //! - Copying a one-time code that is about to end waits for the next one
 //!   ([`PanelVm::wait_for_code`]). The wait belongs to one entry and ends
 //!   with Escape, another selection, a new search, another copy, also one
-//!   made outside the panel, a lock and when the panel closes.
+//!   made outside the panel, a lock and when the panel closes. When the next
+//!   code starts, [`PanelVm::permit`] is asked again before it is copied.
 //! - The selected entry shows in a preview next to the list
 //!   ([`PanelVm::preview`]), from the first row on, so that nothing moves
 //!   when something is typed. The model holds which entry and what of it may
@@ -1040,6 +1041,10 @@ impl PanelVm {
             None => {
                 self.selection = ListSelection::first(self.results.len());
                 self.explicit = false;
+                // What the bar said was about the entry that is gone.
+                if shown.is_some() {
+                    self.bar_note = None;
+                }
             }
         }
         // The same entry in the same words, wherever it is listed now: a row
@@ -1276,6 +1281,8 @@ impl PanelVm {
         self.in_view.clear();
         self.explicit = false;
         self.waiting_code = None;
+        // The timer that ends the flash went with the panel's view.
+        self.flashing = None;
         self.hint = None;
         self.remembered_at = Some(now);
         self.bar_note = None;
@@ -1656,10 +1663,12 @@ mod tests {
         let mut vm = PanelVm {
             query: "nh".to_string(),
             explicit: true,
+            flashing: Some("1".to_string()),
             ..PanelVm::default()
         };
         vm.remember(start);
         assert!(!vm.is_explicit(), "a pick ends with the panel");
+        assert_eq!(vm.flashing, None, "and so does the flash of a copy");
         // Two minutes, written out: the rule, not whatever the constant says.
         vm.forget_if_stale(start + Duration::from_secs(119));
         assert_eq!(vm.query(), "nh");

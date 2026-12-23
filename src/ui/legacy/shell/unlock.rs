@@ -86,13 +86,23 @@ impl AppShell {
                 .update(cx, |input, cx| input.focus(window, cx));
             return;
         }
+        // The password stays in the field, and the question on the screen.
+        if !self.answers_cost_question(window, cx) {
+            return;
+        }
 
         // Snapshot the "Enable Touch ID" checkbox state *before* we
         // clear the password input - by the time the open task
         // completes the input has been wiped, and the password we
         // need to enrol with is gone. Move it into the spawn closure
         // alongside the path.
-        let enroll_after_unlock = self.state.read(cx).pending_biometric_enrollment();
+        //
+        // Without the checkbox there is no second copy of it.
+        let password_for_enroll = self
+            .state
+            .read(cx)
+            .pending_biometric_enrollment()
+            .then(|| password.clone());
 
         self.confirm_pending_kdf_cost(cx);
         self.clear_unlock_form(window, cx);
@@ -105,18 +115,16 @@ impl AppShell {
         let state = self.state.downgrade();
         let path_for_task = path.clone();
         let keyfile_for_task = keyfile.clone();
-        let password_for_task = password.clone();
         let keyfile_for_enroll = keyfile.clone();
         let open_task = cx.background_spawn(async move {
             // Why it failed is worked out here, off the foreground: telling
             // a missing key file from a missing vault takes a look at the
             // disk.
-            let result = KeePassRepository::open(
-                &path_for_task,
-                &password_for_task,
-                keyfile_for_task.as_deref(),
-            )
-            .map_err(|error| Refusal::of(&error, &path_for_task, keyfile_for_task.as_deref()));
+            let result =
+                KeePassRepository::open(&path_for_task, &password, keyfile_for_task.as_deref())
+                    .map_err(|error| {
+                        Refusal::of(&error, &path_for_task, keyfile_for_task.as_deref())
+                    });
 
             (path_for_task, result)
         });
@@ -146,7 +154,7 @@ impl AppShell {
             if current && refusal.is_some_and(|refusal| refusal.failure.is_wrong_password()) {
                 let _ = this.update(cx, |shell, cx| shell.note_wrong_password(cx));
             }
-            if did_open && enroll_after_unlock {
+            if did_open && let Some(password) = password_for_enroll {
                 // Vault is `Open` now, so `set_unlock_error` would be a
                 // silent no-op; surface enrolment failure as an in-app
                 // notification instead.
@@ -163,7 +171,7 @@ impl AppShell {
                     });
                 }
             }
-            // `password` (Zeroizing) is wiped here as the closure drops.
+            // `password_for_enroll` (Zeroizing) is wiped here at the latest.
         })
         .detach();
     }
@@ -179,12 +187,12 @@ impl AppShell {
     /// `KeePassRepository::open`. It does not round-trip through `AppState`
     /// as a bare value, and the opened `VaultDocument` keeps only the derived
     /// key, so nothing retains the password for the life of the session.
-    pub fn submit_biometric_unlock(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.unlock_form_paused(cx) {
+    pub fn submit_biometric_unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.unlock_form_paused(cx) || !self.answers_cost_question(window, cx) {
             return;
         }
-        // A click (or the shortcut) is the user's answer to a cost notice,
-        // like "Allow and unlock" is.
+        // The button is the user's answer to a cost notice, like "Allow and
+        // unlock" is, and so is Return, which presses it.
         self.confirm_pending_kdf_cost(cx);
         self.start_biometric_unlock(false, cx);
     }
@@ -201,7 +209,9 @@ impl AppShell {
         // and this deferred turn. Check the current visit again.
         if state.overlay().is_active()
             || state
-                .automatic_biometric_unlock_path(self.settings.biometric_allow_passcode_fallback)
+                .automatic_biometric_unlock_path(
+                    self.settings(cx).biometric_allow_passcode_fallback,
+                )
                 .as_deref()
                 != Some(path)
             || !state.kdf_check_settled_for_pending()
@@ -230,7 +240,7 @@ impl AppShell {
         });
         touch_id::unlock_from_lock_screen(
             self.state.clone(),
-            self.settings.biometric_allow_passcode_fallback,
+            self.settings(cx).biometric_allow_passcode_fallback,
             on_done,
             cx,
         );
@@ -272,7 +282,7 @@ impl AppShell {
             (
                 state
                     .automatic_biometric_unlock_path(
-                        self.settings.biometric_allow_passcode_fallback,
+                        self.settings(cx).biometric_allow_passcode_fallback,
                     )
                     .filter(|_| kdf_ready),
                 state.overlay().is_active(),
@@ -368,10 +378,8 @@ impl AppShell {
     /// settings.json for later launches and the CLI.
     fn remember_kdf_cost(&mut self, cost: KdfCost, cx: &mut Context<Self>) {
         crate::keepass::limits::confirm_kdf_cost(cost);
-        if !self.settings.confirmed_kdf_costs.contains(&cost) {
-            let mut settings = self.settings.clone();
-            settings.confirmed_kdf_costs.push(cost);
-            self.update_settings(settings, cx);
+        if !self.settings(cx).confirmed_kdf_costs.contains(&cost) {
+            self.update_settings(|settings| settings.confirmed_kdf_costs.push(cost), cx);
         }
     }
 

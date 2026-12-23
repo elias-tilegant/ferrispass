@@ -108,18 +108,11 @@ impl AppShell {
             return;
         }
         // Mirror the typed value back into the persisted settings. The
-        // sync_auto_type_listener call inside `update_settings`
-        // re-parses + re-registers the hotkey, which also refreshes the
+        // sync_auto_type_listener call in `on_settings_event` re-parses and
+        // re-registers the hotkey, which also refreshes the
         // `auto_type_sequence_error` cache for the inline error label.
         let new_value = self.auto_type_sequence_input.read(cx).value().to_string();
-        if new_value == self.settings.auto_type_sequence {
-            return;
-        }
-        let new_settings = AppSettings {
-            auto_type_sequence: new_value,
-            ..self.settings.clone()
-        };
-        self.update_settings(new_settings, cx);
+        self.update_settings(|settings| settings.auto_type_sequence = new_value, cx);
     }
 
     /// Programmatic setter for the Auto-Type sequence - used by the
@@ -137,11 +130,8 @@ impl AppShell {
         self.auto_type_sequence_input.update(cx, |state, cx| {
             state.set_value(template, window, cx);
         });
-        let new_settings = AppSettings {
-            auto_type_sequence: template.to_string(),
-            ..self.settings.clone()
-        };
-        self.update_settings(new_settings, cx);
+        let template = template.to_string();
+        self.update_settings(|settings| settings.auto_type_sequence = template, cx);
     }
 
     /// Snapshot the current filter, intersect it with the recents list, and
@@ -295,10 +285,7 @@ impl AppShell {
             return;
         }
 
-        self.password_input.update(cx, |input, cx| {
-            input.set_masked(true, window, cx);
-            input.set_value("", window, cx);
-        });
+        self.clear_typed_password(window, cx);
         // The lock screen puts the caret into the password field, if that is
         // the way into this vault.
         window.focus(&self.focus_handle, cx);
@@ -312,6 +299,9 @@ impl AppShell {
         });
         self.clear_search(window, cx);
 
+        // Choosing the vault that is on the lock screen already begins anew
+        // as well.
+        self.visit = LockVisit::default();
         self.state
             .update(cx, |state, cx| state.request_password(path, cx));
     }

@@ -1,24 +1,28 @@
-//! The menu bar item follows the vault even when the main window is hidden.
-//! AppKit sends plain events. Only this listener calls back into the app.
+//! The menu bar item follows the vaults and the copy on the clipboard, also
+//! when the main window is hidden. AppKit sends plain events. Only this
+//! listener calls back into the app.
 
 #![forbid(unsafe_code)]
 
-use gpui::{App, Entity, Focusable, Global, Subscription, Task};
+use gpui::{App, AppContext as _, Entity, Focusable, Global, Task};
 
-use crate::app::AppState;
-use crate::app::registry::{self, CommandCtx, CommandId, Enablement, Surface};
+use crate::app::registry::CommandId;
 use crate::app::services::activity::{self, ActivitySource};
-use crate::app::{actions, show_main_window};
-use crate::platform::status_item::{self, Event, MenuRow};
-use crate::tr;
+use crate::app::services::clipboard;
+use crate::app::services::lock::{self, LockReason};
+use crate::app::services::settings::SettingsStore;
+use crate::app::{AppState, SyncNeeds, actions, show_main_window};
+use crate::platform::status_item::{self, Event};
 use crate::ui::windows::panel;
 
 pub mod compose;
-
-use compose::{MenubarState, compose};
+mod copy;
+mod follow;
+mod menu;
 
 struct Listener {
-    _state: Subscription,
+    /// Only the tests ask it anything. The item follows it by itself.
+    _follower: Entity<follow::Follower>,
     _events: Task<()>,
 }
 
@@ -30,15 +34,7 @@ pub fn install(state: Entity<AppState>, cx: &mut App) {
     let Some(events) = status_item::install() else {
         return;
     };
-    let mut locked = is_locked(state.read(cx));
-    refresh(locked);
-    let watch = cx.observe(&state, move |state, cx| {
-        let next = is_locked(state.read(cx));
-        if next != locked {
-            locked = next;
-            refresh(locked);
-        }
-    });
+    let follower = cx.new(|cx| follow::Follower::new(state.clone(), cx));
     let listen = cx.spawn(async move |cx| {
         let mut choice = None;
         while let Ok(event) = events.recv().await {
@@ -51,75 +47,41 @@ pub fn install(state: Entity<AppState>, cx: &mut App) {
         }
     });
     cx.set_global(Listener {
-        _state: watch,
+        _follower: follower,
         _events: listen,
     });
 }
 
 /// Called only when the global shortcut opens Quick Access. Most opens
 /// never need to ask AppKit about the display.
-pub fn notch_hint_due(cx: &App) -> bool {
-    let Some(shell) = cx.try_global::<crate::app::SharedAppShell>() else {
-        return false;
-    };
-    let settings = shell.0.read(cx).settings();
+pub fn notch_hint_due(cx: &mut App) -> bool {
+    let settings = SettingsStore::handle(cx).read(cx).get();
     !settings.notch_hint_shown
         && settings.quick_access_hotkey_enabled
         && super::hotkeys::registered(cx).quick_access.is_some()
         && status_item::item_screen_has_a_notch()
 }
 
-/// Keep the flag on the same settings object that the main window saves.
-/// A failed write still leaves the in-memory flag set until the app quits.
 pub fn note_notch_hint_shown(cx: &mut App) {
-    crate::app::with_shared_shell(cx, |shell, cx| {
-        shell.mark_notch_hint_shown(cx);
-    });
-}
-
-fn is_locked(state: &AppState) -> bool {
-    // A different vault may still be open behind an unlock prompt.
-    !state.has_any_unlocked()
-}
-
-fn refresh(locked: bool) {
-    let label = if locked {
-        tr!("menubar.state.locked")
-    } else {
-        tr!("menubar.state.unlocked")
-    };
-    status_item::set_image(
-        compose(MenubarState {
-            locked,
-            ..Default::default()
-        }),
-        &label,
-    );
-    status_item::set_menu(rows(locked).into_iter().map(|(_, row)| row).collect());
+    SettingsStore::handle(cx).update(cx, |store, cx| store.note_notch_hint_shown(cx));
 }
 
 fn handle(event: Event, choice: &mut Option<CommandId>, cx: &mut App) {
     if let Event::Click(at) | Event::MenuOpened(at) = event {
         activity::touch_at(ActivitySource::StatusItem, at);
     }
+    // Clearing our copy shows nothing and takes no input, so it waits for no
+    // check, and it leaves Quick Access open.
+    if event == Event::MenuClosed && *choice == Some(CommandId::APP_CLEAR_COPY) {
+        *choice = None;
+        clipboard::clear_owned(cx);
+    }
     // Menu tracking can delay the timer. Check before any command can
     // show vault contents or accept fresh input, including after Escape.
     if matches!(event, Event::Click(_) | Event::MenuClosed) {
         let was_open = panel::is_open(cx);
-        match enforce_auto_lock(cx) {
-            LockCheck::Unchanged => {}
-            LockCheck::Locked => {
-                panel::locked_during_menu(cx);
-                if matches!(event, Event::Click(_)) && was_open {
-                    return;
-                }
-            }
-            LockCheck::Unavailable => {
-                // Never raise an open vault without checking its deadline.
-                *choice = None;
-                panel::close(cx);
-                return;
-            }
+        if lock::lock_if_overdue(cx) && matches!(event, Event::Click(_)) && was_open {
+            return;
         }
     }
     match event {
@@ -130,93 +92,13 @@ fn handle(event: Event, choice: &mut Option<CommandId>, cx: &mut App) {
             }
         }
         Event::MenuOpened(_) => *choice = None,
-        Event::MenuChoice(id) => *choice = command_for(id),
+        Event::MenuChoice(id) => *choice = menu::command_for(id),
         Event::MenuClosed => {
             if let Some(command) = choice.take() {
                 run(command, cx);
             }
         }
     }
-}
-
-enum LockCheck {
-    Unchanged,
-    Locked,
-    Unavailable,
-}
-
-fn enforce_auto_lock(cx: &mut App) -> LockCheck {
-    if crate::app::with_shared_state(cx, |state, _| is_locked(state)) == Some(true) {
-        return LockCheck::Unchanged;
-    }
-    let Some(main) = actions::main_window(cx) else {
-        return LockCheck::Unavailable;
-    };
-    main.update(cx, |_, window, cx| {
-        crate::app::with_shared_shell(cx, |shell, cx| {
-            if shell.auto_lock_due(cx) != Some(true) {
-                return LockCheck::Unchanged;
-            }
-            shell.lock_vault_automatically(window, cx);
-            LockCheck::Locked
-        })
-    })
-    .ok()
-    .flatten()
-    .unwrap_or(LockCheck::Unavailable)
-}
-
-// AppKit keeps a tag on each row while its menu is open. The next menu can
-// already have different rows by the time the listener receives the tag.
-const COMMANDS: [(u32, CommandId); 5] = [
-    (1, CommandId::APP_QUICK_ACCESS),
-    (2, CommandId::APP_OPEN),
-    (3, CommandId::APP_LOCK_ALL),
-    (4, CommandId::APP_SETTINGS),
-    (5, CommandId::APP_QUIT),
-];
-
-fn row_id(command: CommandId) -> u32 {
-    COMMANDS
-        .iter()
-        .find(|(_, cmd)| *cmd == command)
-        .map_or(0, |&(id, _)| id)
-}
-
-fn command_for(id: u32) -> Option<CommandId> {
-    COMMANDS
-        .iter()
-        .find(|(tag, _)| *tag == id)
-        .map(|&(_, command)| command)
-}
-
-fn rows(locked: bool) -> Vec<(CommandId, MenuRow)> {
-    let context = CommandCtx {
-        locked,
-        selection: None,
-        query_empty: true,
-    };
-    registry::for_surface(Surface::StatusMenu, &context)
-        .filter_map(|(spec, enabled)| {
-            let id = row_id(spec.id);
-            if id == 0 || enabled != Enablement::Enabled {
-                return None;
-            }
-            let key = spec
-                .keys
-                .first()
-                .and_then(|key| key.strip_prefix("cmd-"))
-                .and_then(|key| key.parse::<char>().ok());
-            Some((
-                spec.id,
-                MenuRow {
-                    id,
-                    label: (spec.label)().to_string(),
-                    key,
-                },
-            ))
-        })
-        .collect()
 }
 
 /// Locks everything and closes the quick access panel, whose Cmd+L and menu
@@ -228,9 +110,10 @@ pub(crate) fn lock_all(cx: &mut App) {
 }
 
 fn run(command: CommandId, cx: &mut App) {
-    if command == CommandId::APP_QUICK_ACCESS {
-        panel::open(cx);
-        return;
+    match command {
+        CommandId::APP_QUICK_ACCESS => return panel::open(cx),
+        CommandId::APP_SYNC_NOW => return sync_now(cx),
+        _ => {}
     }
     // A veto must be visible even when the editor was hidden behind
     // Quick Access. Successful locks need not bring the app forward.
@@ -238,7 +121,9 @@ fn run(command: CommandId, cx: &mut App) {
     let needs_main = match command {
         CommandId::APP_OPEN | CommandId::APP_SETTINGS => true,
         CommandId::APP_LOCK_ALL => {
-            dispatch(actions::LockVault, cx);
+            if !an_unsaved_entry_blocks_it(cx) {
+                lock::lock_all(LockReason::Menu, cx);
+            }
             crate::app::with_shared_state(cx, |state, _| {
                 state.has_any_unlocked()
                     || matches!(
@@ -259,9 +144,36 @@ fn run(command: CommandId, cx: &mut App) {
     }
 }
 
+/// Asks the editor in the main window, which refuses once and says why.
+/// Without that window there is no editor, and nothing to ask.
+fn an_unsaved_entry_blocks_it(cx: &mut App) -> bool {
+    let Some(main) = actions::main_window(cx) else {
+        return false;
+    };
+    let blocks = main.update(cx, |_, _, cx| {
+        crate::app::with_shared_shell(cx, |shell, cx| shell.entry_draft_blocks_close(cx))
+    });
+    blocks.ok().flatten() == Some(true)
+}
+
+/// Syncs every unlocked vault in the background. Only what already waits for
+/// the user, a sign-in or an answer, brings the main window forward. What a
+/// sync finds out later does not take the screen from the app in front.
+fn sync_now(cx: &mut App) {
+    let needs = crate::app::with_shared_state(cx, |state, cx| state.sync_every_vault_now(cx));
+    let Some(needs @ (SyncNeeds::Window | SyncNeeds::Settings)) = needs else {
+        return;
+    };
+    panel::close(cx);
+    show_main(cx);
+    if needs == SyncNeeds::Settings {
+        dispatch(actions::OpenSyncSettings, cx);
+    }
+}
+
 fn dispatch(action: impl gpui::Action, cx: &mut App) {
     // The last focused input may have disappeared. Dispatch to the
-    // shell itself, synchronously, so we can also see a refused lock.
+    // shell itself.
     if let Some(main) = actions::main_window(cx)
         && let Some(target) = crate::app::with_shared_shell(cx, |shell, cx| shell.focus_handle(cx))
     {
@@ -277,5 +189,7 @@ fn show_main(cx: &mut App) {
     show_main_window(cx);
 }
 
+#[cfg(test)]
+mod status_tests;
 #[cfg(test)]
 mod tests;

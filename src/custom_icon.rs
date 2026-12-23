@@ -538,6 +538,16 @@ pub(crate) mod tests {
             None,
             "8 points are too small to be told apart"
         );
+        assert_eq!(
+            icon(64, 48).fitted(px(12.), 2.),
+            Some(size(px(12.), px(9.))),
+            "a small place takes an icon that is not quite square"
+        );
+        assert_eq!(
+            icon(16, 16).fitted(px(12.), 2.),
+            None,
+            "but not a smaller one"
+        );
         for side in [16, 24, 31, 48, 64, 200] {
             for room in [13., 16., 28., 44.] {
                 for scale in [1., 1.5, 2., 3.] {

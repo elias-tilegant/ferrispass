@@ -21,7 +21,7 @@ use crate::app::unlock::failure::UnlockFailure;
 use crate::app::{BiometricAttempt, VaultStatus};
 use crate::ui::ds::components::{BreathPhase, WakeUp};
 use crate::ui::ds::motion::{self, Input, Shake};
-use crate::ui::vm::lock::{Ask, Facts, Progress, Sensor, Stage};
+use crate::ui::vm::lock::{Ask, CostOnScreen, Facts, Progress, Sensor, Stage, shown_name};
 use crate::ui::vm::panel::vault_name;
 
 /// What the lock screen keeps for as long as the window lives.
@@ -31,6 +31,9 @@ pub(super) struct LockParts {
     scroll: ScrollHandle,
     /// The breath as Ferris last showed it. He wakes up out of it.
     breath: BreathPhase,
+    /// The key file its field names, until a path is typed there. The field
+    /// is the same for every vault, so this is not part of a visit.
+    key_file: Option<PathBuf>,
 }
 
 impl LockParts {
@@ -39,6 +42,7 @@ impl LockParts {
             switch: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             breath: BreathPhase::default(),
+            key_file: None,
         }
     }
 }
@@ -122,11 +126,11 @@ pub(super) struct LockVisit {
     /// "Forget Touch ID" was pressed, and the keychain still has the
     /// password.
     touch_id_kept: bool,
-    /// The key file its field names, until a path is typed there.
-    key_file: Option<PathBuf>,
     /// The key file that lay next to the vault. Its path in the field is
     /// not something the person typed.
     key_file_found: Option<PathBuf>,
+    /// The cost question, while it is on the screen.
+    cost: Option<CostOnScreen>,
     /// What sent the attempt under way.
     sent_by: Option<Input>,
     look: Option<Task<()>>,
@@ -160,7 +164,7 @@ impl AppShell {
         let path = locked_vault(state)?;
         let facts = self.lock_facts(window, cx);
         Some(LockScreen {
-            vault: vault_name(path),
+            vault: self.shown_vault_name(path, cx),
             path: path.display().to_string().into(),
             stage: facts.stage(),
             shake: self.visit.shake,
@@ -169,6 +173,15 @@ impl AppShell {
             enrolment_pending: state.pending_biometric_enrollment(),
             uncovered: !state.overlay().is_active(),
         })
+    }
+
+    /// The name of the vault at `path`, told apart from the other vaults the
+    /// app knows.
+    fn shown_vault_name(&self, path: &std::path::Path, cx: &App) -> SharedString {
+        let state = self.state.read(cx);
+        let unlocked = state.unlocked_paths();
+        let recent = state.recents().iter().map(|recent| recent.path.as_path());
+        shown_name(path, recent.chain(unlocked.iter().map(PathBuf::as_path)))
     }
 
     fn lock_facts(&self, window: &Window, cx: &App) -> Facts {
@@ -208,7 +221,7 @@ impl AppShell {
             } else {
                 Sensor::Missing
             },
-            mac_password_allowed: self.settings.biometric_allow_passcode_fallback,
+            mac_password_allowed: self.settings(cx).biometric_allow_passcode_fallback,
             cost: prompt.as_ref().and_then(|prompt| prompt.kdf_confirmation),
             failure: prompt.as_ref().and_then(|prompt| prompt.error),
             touch_id_failure: state.biometric_failure().cloned(),
@@ -261,6 +274,45 @@ impl AppShell {
         &self.lock_parts.breath
     }
 
+    /// Notes since when the screen asks about the cost. Under a dialog of the
+    /// app nobody reads it.
+    fn sync_cost_question(&mut self, cx: &App) {
+        let state = self.state.read(cx);
+        let cost = state
+            .kdf_confirmation_for_pending()
+            .filter(|_| !state.overlay().is_active());
+        let typing = !self.password_input.read(cx).value().is_empty();
+        let now = cx.background_executor().now();
+        self.visit.cost = CostOnScreen::next(self.visit.cost, cost, typing, now);
+    }
+
+    /// The window is in front again, and may show something else than when it
+    /// went: the lid was opened or closed, the file is back, Caps Lock is on.
+    pub(super) fn lock_screen_is_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(cost) = &mut self.visit.cost {
+            cost.back_in_front(cx.background_executor().now());
+        }
+        self.follow_focus(window, cx);
+        self.put_caret_into_password(window, cx);
+        self.look_for_vault_file(window, cx);
+        self.note_modifiers(window, cx);
+    }
+
+    /// Whether what was just pressed may answer the cost question, if there
+    /// is one. A click always does, a key only once someone can have read
+    /// it.
+    pub(super) fn answers_cost_question(&mut self, window: &Window, cx: &App) -> bool {
+        if motion::last_input(cx) != Input::Keyboard {
+            return true;
+        }
+        let in_field = self.focus_is_in_a_field(window, cx);
+        let now = cx.background_executor().now();
+        self.visit
+            .cost
+            .as_mut()
+            .is_none_or(|cost| cost.takes_key(in_field, now))
+    }
+
     /// Keeps the visit in step with the state: a new one for another vault,
     /// the wake-up when the vault opened, a look at the disk, the focus and
     /// the caret. Runs on every change of the state and of what was asked
@@ -288,6 +340,7 @@ impl AppShell {
             self.look_for_vault_file(window, cx);
         }
         self.sync_key_file_placeholder(window, cx);
+        self.sync_cost_question(cx);
 
         if self.unlock_form_paused(cx) {
             // What opens the vault now is the answer to the dialog.
@@ -307,6 +360,9 @@ impl AppShell {
                 }
                 Some(UnlockFailure::SavedPassword) => self.visit.saved_password_outdated = true,
                 Some(failure) if failure.is_about_the_vault() => {
+                    // No password opens it, so none waits in a field that is
+                    // no longer there.
+                    self.clear_typed_password(window, cx);
                     // It is about the file as it is now, not as it was when
                     // the screen came up.
                     self.visit.file = None;
@@ -362,8 +418,18 @@ impl AppShell {
             return;
         }
         self.visit.caret_due = shown.has_field() && before != Shown::Dialog;
-        if matches!(shown, Shown::Nothing | Shown::Covered) {
-            return;
+        match shown {
+            Shown::Nothing => return,
+            Shown::Covered => {
+                // Not every dialog takes the focus, and what is typed over
+                // one is not for the field below it. The caret comes back
+                // when the dialog goes.
+                if self.focus_is_in_a_field(window, cx) {
+                    window.focus(&self.focus_handle, cx);
+                }
+                return;
+            }
+            Shown::Dialog | Shown::Opening | Shown::Controls(_) => {}
         }
         if !shown.has_field() || !self.focus_is_in_a_field(window, cx) {
             window.focus(&self.focus_handle, cx);
@@ -373,7 +439,7 @@ impl AppShell {
 
     /// Puts the caret into the password field that came up, once, as soon as
     /// the window is in front.
-    pub(super) fn put_caret_into_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn put_caret_into_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !window.is_window_active() || !std::mem::take(&mut self.visit.caret_due) {
             return;
         }
@@ -404,14 +470,14 @@ impl AppShell {
         let Some(prompt) = state.unlock_prompt() else {
             return;
         };
-        if self.visit.key_file == prompt.keyfile {
+        if self.lock_parts.key_file == prompt.keyfile {
             return;
         }
         let placeholder = match &prompt.keyfile {
             Some(path) => key_file_name(path),
             None => crate::tr!("lock.key_file.placeholder"),
         };
-        self.visit.key_file = prompt.keyfile;
+        self.lock_parts.key_file = prompt.keyfile;
         self.keyfile_input.update(cx, |input, cx| {
             input.set_placeholder(placeholder, window, cx);
         });
@@ -420,7 +486,7 @@ impl AppShell {
     /// Looks whether the vault's file is where it was, off the foreground:
     /// it may lie on a share that takes its time to answer. Nothing waits
     /// for the answer: until it is in, the file counts as being there.
-    pub(super) fn look_for_vault_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn look_for_vault_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.visit.vault.clone() else {
             return;
         };
@@ -552,7 +618,7 @@ impl AppShell {
         let end = cx.background_executor().timer(wake_up.takes());
         self.leaving = Some(Leaving {
             wake_up,
-            vault: vault_name(path),
+            vault: self.shown_vault_name(path, cx),
             _end: cx.spawn(async move |shell, cx| {
                 end.await;
                 let _ = shell.update(cx, |shell, cx| {

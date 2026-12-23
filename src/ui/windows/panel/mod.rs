@@ -59,11 +59,12 @@
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Entity, Global, Pixels, Size, Subscription,
-    Task, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
-    point, px, size,
+    WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, point,
+    px, size,
 };
 use gpui_component::Root;
 
+use crate::app::services::launches;
 use crate::app::{AppState, VaultStatus};
 use crate::launch::{LaunchContext, LaunchError, LaunchHandle, LaunchTarget};
 use crate::platform::activation;
@@ -84,9 +85,6 @@ struct PanelWindow {
     view: Option<WeakEntity<PanelView>>,
     vm: Entity<PanelVm>,
     state: Entity<AppState>,
-    /// Launch files handed to SAP GUI, each removed after the cleanup time
-    /// from the settings, or when the vault is locked. Drop = remove.
-    launches: Vec<Task<()>>,
     closed_from_inside: Option<std::time::Instant>,
     _state_changes: Subscription,
 }
@@ -108,7 +106,6 @@ fn panel(cx: &mut App) -> Option<(Entity<PanelVm>, Entity<AppState>)> {
         view: None,
         vm: vm.clone(),
         state: state.clone(),
-        launches: Vec::new(),
         closed_from_inside: None,
         _state_changes: subscription,
     });
@@ -121,8 +118,7 @@ fn state_changed(vm: &Entity<PanelVm>, state: &Entity<AppState>, cx: &mut App) {
     let open = matches!(state.read(cx).vault_status(), VaultStatus::Open { .. });
     let was_open = vm.read(cx).vault_name().is_some();
     if was_open && !open {
-        close(cx);
-        forget_search_and_launches(vm, cx);
+        close_and_forget(cx);
         return;
     }
     if is_open(cx) {
@@ -133,22 +129,18 @@ fn state_changed(vm: &Entity<PanelVm>, state: &Entity<AppState>, cx: &mut App) {
     }
 }
 
-fn forget_search_and_launches(vm: &Entity<PanelVm>, cx: &mut App) {
-    cx.global_mut::<PanelWindow>().launches.clear();
-    vm.update(cx, |vm, cx| {
-        vm.forget();
-        cx.notify();
-    });
-}
-
-/// A command can reopen Quick Access before the state observer runs.
-/// Wipe the previous search first.
-pub(crate) fn locked_during_menu(cx: &mut App) {
+/// Closes the panel and forgets its search. A lock does this itself instead
+/// of waiting for `state_changed`: the command that found the lock overdue
+/// may open the panel again before that runs.
+pub(crate) fn close_and_forget(cx: &mut App) {
     let Some(vm) = cx.try_global::<PanelWindow>().map(|p| p.vm.clone()) else {
         return;
     };
     close(cx);
-    forget_search_and_launches(&vm, cx);
+    vm.update(cx, |vm, cx| {
+        vm.forget();
+        cx.notify();
+    });
 }
 
 /// Whether the panel is open.
@@ -363,28 +355,13 @@ pub fn panel_bounds(display: Bounds<Pixels>, panel: Size<Pixels>) -> Bounds<Pixe
     }
 }
 
-/// Hands the entry to SAP GUI and keeps the launch file until the cleanup
-/// time from the settings has passed or the vault is locked.
+/// Hands the entry to SAP GUI.
 fn sign_in(
     target: LaunchTarget,
     context: LaunchContext<'_>,
     cx: &mut App,
 ) -> Result<(), LaunchError> {
-    let handle = start(target, context)?;
-    let cleanup = crate::app::with_shared_shell(cx, |shell, _| {
-        shell.settings().launch_cleanup_secs_clamped()
-    })
-    .unwrap_or(crate::app::settings::DEFAULT_LAUNCH_CLEANUP_SECS);
-    let wait = cx
-        .background_executor()
-        .timer(std::time::Duration::from_secs(u64::from(cleanup)));
-    let task = cx.spawn(async move |_| {
-        wait.await;
-        drop(handle);
-    });
-    if cx.has_global::<PanelWindow>() {
-        cx.global_mut::<PanelWindow>().launches.push(task);
-    }
+    launches::keep(start(target, context)?, cx);
     Ok(())
 }
 

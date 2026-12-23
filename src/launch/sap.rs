@@ -135,9 +135,9 @@ impl Launcher for SapGuiMacLauncher {
 
         // We don't `.wait()` - `open` returns as soon as Launch Services
         // hands the file to SAP GUI, which then spends a couple of
-        // seconds parsing it and connecting. The cleanup-TTL timer
-        // (`AppShell::schedule_launch_cleanup`) holds the file alive
-        // until SAP GUI has had time to read it.
+        // seconds parsing it and connecting. `app::services::launches`
+        // keeps the file until the cleanup time from the settings is over,
+        // so SAP GUI has time to read it.
         // Absolute path and a scrubbed environment: this hands a file holding
         // a cleartext password to a child process, and resolving `open`
         // through an inherited `$PATH` would let a shim placed anywhere on it

@@ -195,13 +195,13 @@ impl AppShell {
     pub(super) fn on_action_lock_vault(
         &mut self,
         _: &LockVault,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.entry_draft_blocks_close(cx) {
             return;
         }
-        self.lock_vault(window, cx);
+        lock_service::lock_all(LockReason::Key, cx);
     }
 
     pub(super) fn on_action_focus_search(
@@ -531,11 +531,10 @@ impl AppShell {
     ) {
         // Rotates System, Light, Dark and remembers the choice. It used to
         // flip the live theme and forget it on quit.
-        let next = self.settings.theme.next();
-        crate::ui::ds::apply_choice(next, self.settings.text_size, Some(window), cx);
-        let mut settings = self.settings.clone();
-        settings.theme = next;
-        self.update_settings(settings, cx);
+        let settings = self.settings(cx);
+        let (next, text_size) = (settings.theme.next(), settings.text_size);
+        crate::ui::ds::apply_choice(next, text_size, Some(window), cx);
+        self.update_settings(|settings| settings.theme = next, cx);
         window.push_notification(format!("Theme: {}", next.label()), cx);
     }
 

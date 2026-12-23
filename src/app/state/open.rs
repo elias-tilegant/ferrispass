@@ -213,6 +213,16 @@ impl AppState {
         }
     }
 
+    /// The path in front and whether that vault is open. When either
+    /// changes, what was copied, launched, typed or shown belongs to a vault
+    /// that is no longer in front, and goes.
+    pub(crate) fn vault_on_screen(&self) -> (Option<PathBuf>, bool) {
+        (
+            self.current_vault_path(),
+            matches!(self.vault, VaultStatus::Open { .. }),
+        )
+    }
+
     pub fn unlock_prompt(&self) -> Option<UnlockPrompt> {
         match &self.vault {
             VaultStatus::AwaitingPassword {

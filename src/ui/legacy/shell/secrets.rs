@@ -92,7 +92,10 @@ impl AppShell {
         match one_time_code::copying(&otp) {
             Copying::WhenNextStarts { starts_in } => Some(starts_in),
             Copying::Now { code, ends_in } => {
-                let setting = self.settings.clipboard_clear_secs.map(Duration::from_secs);
+                let setting = self
+                    .settings(cx)
+                    .clipboard_clear_secs
+                    .map(Duration::from_secs);
                 let clear_after = one_time_code::clear_after(setting, ends_in);
                 self.copy_and_clear_after(code, "One-time code", Some(clear_after), window, cx);
                 None
@@ -139,9 +142,8 @@ impl AppShell {
     /// Launch the currently-selected entry in its native external app
     /// (SAP GUI today, more later). Pulls the entry snapshot + cleartext
     /// password out of state, hands them to the matching `Launcher`,
-    /// parks the returned handle in `pending_launches`, and schedules a
-    /// cleanup task that drops the head of the queue after the
-    /// user-configured TTL - that drop unlinks the temp payload file.
+    /// and leaves the returned handle to `services::launches`, which
+    /// deletes the temp payload file after the user-configured TTL.
     ///
     /// All failure paths surface a toast and leave no temp file on
     /// disk. The launcher itself is responsible for never leaving
@@ -177,10 +179,7 @@ impl AppShell {
         match launch::launch(launcher, ctx) {
             Ok(handle) => {
                 window.push_notification(format!("Starting {}…", launcher.label()), cx);
-                let launch_id = self.next_launch_id;
-                self.next_launch_id = self.next_launch_id.wrapping_add(1);
-                self.pending_launches.insert(launch_id, handle);
-                self.schedule_launch_cleanup(launch_id, cx);
+                launches::keep(handle, cx);
                 // Treat a launch the same as a copy for the recently-
                 // used filter - the user just authenticated with this
                 // entry, even if no clipboard touch happened.
@@ -213,35 +212,6 @@ impl AppShell {
         }
     }
 
-    /// Park a one-shot timer that drops the oldest pending launch
-    /// after the configured TTL. Drop = `TempLaunchFile::drop` runs =
-    /// payload unlinked. Each launch gets its own timer so multiple
-    /// rapid launches don't share a deadline.
-    /// Unlink one launch payload after its time-to-live.
-    ///
-    /// Each timer carries the id of the payload it belongs to. The previous
-    /// version assumed the timers would fire in the order they were created
-    /// and always collected `pending_launches[0]`, which is wrong the moment
-    /// the user lowers the cleanup TTL between two launches: the second,
-    /// shorter timer fires first and unlinks the *first* launch's file while
-    /// SAP GUI is still reading it. It also dropped a `Task` from inside that
-    /// task's own closure.
-    fn schedule_launch_cleanup(&mut self, launch_id: u64, cx: &mut Context<Self>) {
-        let ttl =
-            std::time::Duration::from_secs(self.settings.launch_cleanup_secs_clamped() as u64);
-        let task = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(ttl).await;
-            let _ = this.update(cx, |this, _| {
-                // Dropping the handle unlinks the file.
-                this.pending_launches.remove(&launch_id);
-                // Not the task itself: it is the one running. Its slot is
-                // reclaimed by the next launch that reuses the map.
-                this.launch_cleanup_tasks.remove(&launch_id);
-            });
-        });
-        self.launch_cleanup_tasks.insert(launch_id, task);
-    }
-
     /// Put a secret on the clipboard through the clipboard service and tell
     /// the user. Used by the saved-fields copy path (`copy_selected_value`)
     /// and custom fields. When `clipboard_clear_secs` is `None` (user picked
@@ -254,7 +224,10 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let clear_after = self.settings.clipboard_clear_secs.map(Duration::from_secs);
+        let clear_after = self
+            .settings(cx)
+            .clipboard_clear_secs
+            .map(Duration::from_secs);
         self.copy_and_clear_after(value, label, clear_after, window, cx);
     }
 
@@ -305,72 +278,52 @@ impl AppShell {
         cx.notify();
     }
 
-    pub fn settings(&self) -> &AppSettings {
-        &self.settings
+    pub fn settings<'a>(&self, cx: &'a App) -> &'a AppSettings {
+        self.settings.read(cx).get()
     }
 
-    /// The reminder is incidental. Keep it dismissed for this session
-    /// even if the write fails. User edits still go through update_settings.
-    pub(crate) fn mark_notch_hint_shown(&mut self, cx: &mut Context<Self>) {
-        if self.settings.notch_hint_shown {
-            return;
-        }
-        self.settings.notch_hint_shown = true;
-        cx.background_spawn(async {
-            let _ = crate::app::settings::remember_notch_hint();
-        })
-        .detach();
-        // Refresh the snapshots held by any open settings controls.
-        cx.notify();
+    /// Makes `change` to the app's settings, which writes them in the
+    /// background. The shell follows through `on_settings_event`.
+    pub fn update_settings(
+        &mut self,
+        change: impl FnOnce(&mut AppSettings),
+        cx: &mut Context<Self>,
+    ) {
+        self.settings
+            .update(cx, |settings, cx| settings.update(change, cx));
     }
 
-    /// Persist a new `AppSettings`. Background-saves to disk
-    /// (fire-and-forget - failures are non-fatal, the in-memory
-    /// settings still apply for this session) and re-runs
-    /// `sync_auto_lock_task` so a freshly-disabled timer is cancelled
-    /// or a freshly-enabled one starts immediately.
-    pub fn update_settings(&mut self, new_settings: AppSettings, cx: &mut Context<Self>) {
-        if self.settings == new_settings {
-            return;
-        }
-        self.settings = new_settings.clone();
-        crate::keepass::limits::set_confirmed_kdf_costs(&self.settings.confirmed_kdf_costs);
-        // If the user just toggled auto-lock on/off, we need to start
-        // or cancel the checker task immediately rather than waiting
-        // for the next state notification.
-        self.sync_auto_lock_task(cx);
-        // Same for auto-sync: toggling the interval (including to/from
-        // "Never") must start or cancel the timer now, not on the next
-        // state notification.
-        self.sync_auto_sync_task(cx);
-        // Same rule for auto-type: toggling the feature on, changing
-        // the combo, or editing the sequence template all need to
-        // re-evaluate the hotkey registration and parse-error cache
-        // synchronously so the Settings UI shows the right state on
-        // the very next render.
-        self.sync_auto_type_listener(cx);
-        // A failed write used to be invisible, so a preference the UI said
-        // was saved silently reverted on the next launch.
-        let write = cx.background_spawn(async move { crate::app::settings::save(&new_settings) });
-        cx.spawn(async move |this, cx| {
-            if let Err(error) = write.await {
-                let _ = this.update(cx, |_shell, cx| {
-                    // The main window, also when the quick access panel is in
-                    // front: a notice never lands in the panel.
-                    if let Some(handle) = crate::app::actions::main_window(cx) {
-                        let _ = handle.update(cx, |_root, window, cx| {
-                            Self::notify_error(
-                                window,
-                                format!("Could not save your settings: {error}"),
-                                cx,
-                            );
-                        });
-                    }
+    pub(super) fn on_settings_event(
+        &mut self,
+        _: Entity<SettingsStore>,
+        event: &SettingsEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            // Before the next render, so the Settings screen shows the right
+            // state: toggling auto-sync or changing its interval starts or
+            // cancels the timer, and switching auto-type on, changing its
+            // shortcut or editing the sequence registers the shortcut and
+            // refreshes the parse error.
+            SettingsEvent::Changed { .. } => {
+                self.sync_auto_sync_task(cx);
+                self.sync_auto_type_listener(cx);
+                cx.notify();
+            }
+            // A failed write used to be invisible, so a preference the UI
+            // said was saved silently reverted on the next launch. The notice
+            // goes to the main window, also when the quick access panel is in
+            // front: it never lands in the panel.
+            SettingsEvent::NotSaved { error } => {
+                let _ = self.window_handle.update(cx, |_root, window, cx| {
+                    Self::notify_error(
+                        window,
+                        format!("Could not save your settings: {error}"),
+                        cx,
+                    );
                 });
             }
-        })
-        .detach();
-        cx.notify();
+        }
     }
 
     pub fn click_open_vault(
@@ -382,17 +335,12 @@ impl AppShell {
         self.prompt_for_vault_path(window, cx);
     }
 
-    pub fn click_lock_vault(
-        &mut self,
-        _: &ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn click_lock_vault(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         // Same gate as Cmd+L: locking clears the editor, and the button and
         // the shortcut are the same action.
         if self.entry_draft_blocks_close(cx) {
             return;
         }
-        self.lock_vault(window, cx);
+        lock_service::lock_all(LockReason::Click, cx);
     }
 }

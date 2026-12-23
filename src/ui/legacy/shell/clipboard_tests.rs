@@ -73,11 +73,7 @@ fn lock_clears_clipboard_ownership(cx: &mut TestAppContext) {
     );
 
     // Cmd+L and the Lock button.
-    AnyWindowHandle::from(window)
-        .update(cx, |_, window, cx| {
-            shell.update(cx, |shell, cx| shell.lock_vault(window, cx));
-        })
-        .unwrap();
+    cx.update(|cx| lock_service::lock_all(LockReason::Key, cx));
     cx.run_until_parked();
     state.read_with(cx, |state, _| {
         assert!(matches!(state.vault_status(), VaultStatus::Empty));
@@ -92,8 +88,8 @@ fn lock_clears_clipboard_ownership(cx: &mut TestAppContext) {
         "locking left the password on the clipboard"
     );
 
-    // Closing the window, the idle lock and switching vaults lock through
-    // `AppState` alone; the shell's state observer clears from there.
+    // A vault that closes any other way, as when another one takes its place,
+    // is noticed by the lock service, which follows the state.
     state.update(cx, |state, cx| {
         state.open_for_test(path.clone(), open_document());
         cx.notify();

@@ -4,10 +4,14 @@
 //! Only stores plain numbers - no secrets - so JSON is fine. Same atomic
 //! write pattern as `sync/config.rs` and `app/recents.rs` (temp file +
 //! fsync + rename).
+//!
+//! This is the file. The settings the app goes by while it runs, and the
+//! one place that changes them, are in `services::settings`.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -253,28 +257,6 @@ const MIN_VISIBLE_EDGE: f32 = 80.0;
 /// the display, or there is nothing to drag it by.
 const TITLE_BAR_HEIGHT: f32 = 28.0;
 
-/// Store the window geometry, unless it is already what is on disk.
-///
-/// Written once, on the way out, rather than on every resize event: a drag
-/// fires continuously and this is a preference nobody reads until the next
-/// launch.
-pub fn persist_window_bounds(bounds: WindowBoundsSetting) {
-    if !bounds.is_usable() {
-        return;
-    }
-    let mut settings = load();
-    if settings.window == Some(bounds) {
-        return;
-    }
-    settings.window = Some(bounds);
-    // Best effort, and the only such write here that says nothing to anybody:
-    // this runs on every window move and resize, so a toast would fire in a
-    // stream, and the cost of losing it is that the window opens where it did
-    // last time rather than where it was left. Every setting the user changes
-    // deliberately reports its failure instead.
-    let _ = save(&settings);
-}
-
 fn default_true() -> bool {
     true
 }
@@ -372,16 +354,52 @@ pub enum SettingsError {
 /// failure. Real I/O errors still propagate so genuinely broken disks
 /// surface.
 pub fn load() -> AppSettings {
-    let dir = match crate::sync::config::app_support_dir() {
-        Ok(d) => d,
-        Err(_) => return AppSettings::default(),
-    };
-    load_in(&dir).unwrap_or_default()
+    read().unwrap_or_default()
 }
 
-// Both writers use the same temporary file. Hold the lock from the
-// read through the rename, including when a user edit is already queued.
-static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// The same, but says so when the file is there and cannot be read. What is
+/// in it then has to stay, see [`write_settings`].
+pub(crate) fn read() -> Result<AppSettings, SettingsError> {
+    match crate::sync::config::app_support_dir() {
+        Ok(dir) => load_in(&dir),
+        Err(_) => Ok(AppSettings::default()),
+    }
+}
+
+// Every write of the file holds this lock, from the first read through the
+// rename. All of them use the same temporary file.
+static WRITE: Mutex<()> = Mutex::new(());
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Writes the settings waiting in `unwritten`, if there are any.
+///
+/// The value is taken once this write has the lock, not when it was queued,
+/// so a write that had to wait writes the newest settings and never puts an
+/// older value back. A write that finds nothing has been overtaken by one
+/// that took its change along. After a failure the settings wait again.
+pub(crate) fn write_newest(unwritten: &Mutex<Option<AppSettings>>) -> Result<(), SettingsError> {
+    let dir = crate::sync::config::app_support_dir()
+        .map_err(|e| SettingsError::NoSupportDir(e.to_string()))?;
+    write_newest_in(&dir, unwritten)
+}
+
+fn write_newest_in(
+    dir: &Path,
+    unwritten: &Mutex<Option<AppSettings>>,
+) -> Result<(), SettingsError> {
+    let _guard = lock(&WRITE);
+    let Some(settings) = lock(unwritten).take() else {
+        return Ok(());
+    };
+    let written = write_settings(dir, &settings);
+    if written.is_err() {
+        lock(unwritten).get_or_insert(settings);
+    }
+    written
+}
 
 /// Change just the reminder flag in the latest document. A passive hint
 /// must not replace unknown fields, a more recent edit or a broken file.
@@ -392,9 +410,21 @@ pub(crate) fn remember_notch_hint() -> Result<(), SettingsError> {
 }
 
 fn remember_notch_hint_in(dir: &Path) -> Result<(), SettingsError> {
-    let _guard = WRITE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    remember_field(dir, "notch_hint_shown", &true)
+}
+
+/// Change just the window's place, for an app that runs on the defaults
+/// because it could not read the file when it started.
+pub(crate) fn remember_window(bounds: WindowBoundsSetting) -> Result<(), SettingsError> {
+    let dir = crate::sync::config::app_support_dir()
+        .map_err(|e| SettingsError::NoSupportDir(e.to_string()))?;
+    remember_field(&dir, "window", &bounds)
+}
+
+/// Puts one field into the latest document and leaves the rest of it, and a
+/// broken file, as they are.
+fn remember_field(dir: &Path, name: &str, value: &impl Serialize) -> Result<(), SettingsError> {
+    let _guard = lock(&WRITE);
     let path = dir.join(FILE_NAME);
     let mut document = match fs::read(&path) {
         Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
@@ -406,16 +436,19 @@ fn remember_notch_hint_in(dir: &Path) -> Result<(), SettingsError> {
         }
         Err(e) => return Err(SettingsError::Io(path, e)),
     };
-    document["notch_hint_shown"] = true.into();
+    document[name] = serde_json::to_value(value).map_err(SettingsError::Serialize)?;
     write_document(dir, &document)
 }
 
-pub fn save(settings: &AppSettings) -> Result<(), SettingsError> {
-    let dir = match crate::sync::config::app_support_dir() {
-        Ok(d) => d,
-        Err(e) => return Err(SettingsError::NoSupportDir(e.to_string())),
-    };
-    save_in(&dir, settings)
+/// Puts `settings` into the file, as an earlier run of the app would have.
+#[cfg(test)]
+pub(crate) fn save(settings: &AppSettings) -> Result<(), SettingsError> {
+    write_newest(&Mutex::new(Some(settings.clone())))
+}
+
+#[cfg(test)]
+fn save_in(dir: &Path, settings: &AppSettings) -> Result<(), SettingsError> {
+    write_newest_in(dir, &Mutex::new(Some(settings.clone())))
 }
 
 pub(crate) fn load_in(dir: &Path) -> Result<AppSettings, SettingsError> {
@@ -431,12 +464,13 @@ pub(crate) fn load_in(dir: &Path) -> Result<AppSettings, SettingsError> {
     }
 }
 
-pub(crate) fn save_in(dir: &Path, settings: &AppSettings) -> Result<(), SettingsError> {
-    let _guard = WRITE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    // A snapshot taken before the first paint can finish saving after it.
-    if !settings.notch_hint_shown && load_in(dir)?.notch_hint_shown {
+/// Fails if the file is there and cannot be read: nobody could say what the
+/// write would replace.
+fn write_settings(dir: &Path, settings: &AppSettings) -> Result<(), SettingsError> {
+    let on_disk = load_in(dir)?;
+    // The reminder flag goes to disk by itself, and this value can be from
+    // before that.
+    if !settings.notch_hint_shown && on_disk.notch_hint_shown {
         let mut current = settings.clone();
         current.notch_hint_shown = true;
         return write_document(dir, &current);
@@ -491,6 +525,27 @@ mod tests {
             remember_notch_hint_in(dir.path()).unwrap();
             assert_eq!(fs::read_to_string(&file).unwrap(), damaged);
         }
+    }
+
+    /// A write that waits for the file writes what the settings are when its
+    /// turn comes, not what they were when it started to wait.
+    #[test]
+    fn a_write_that_had_to_wait_writes_the_newest_settings() {
+        let dir = TempDir::new().unwrap();
+        let unwritten = Mutex::new(Some(with_launch_cleanup(20)));
+        std::thread::scope(|scope| {
+            let file = lock(&WRITE);
+            let waiting = scope.spawn(|| write_newest_in(dir.path(), &unwritten));
+            // Taking the settings comes after the lock on the file, so they
+            // are still there however long the other thread has run.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let queued = lock(&unwritten).replace(with_launch_cleanup(40));
+            assert!(queued.is_some(), "taken before the file was free");
+            drop(file);
+            waiting.join().unwrap().unwrap();
+        });
+        assert_eq!(load_in(dir.path()).unwrap().launch_cleanup_secs, 40);
+        assert!(lock(&unwritten).is_none());
     }
 
     #[test]

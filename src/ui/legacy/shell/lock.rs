@@ -1,5 +1,5 @@
-//! Cancelling an unlock, locking by hand or automatically, and the search
-//! field.
+//! Cancelling an unlock, what the main window clears after a lock, and the
+//! search field.
 
 use super::*;
 
@@ -21,21 +21,21 @@ impl AppShell {
             .state
             .update(cx, |state, cx| state.rehydrate_most_recent_park(cx));
         if !rehydrated {
-            self.lock_vault(window, cx);
+            lock_service::lock_all(LockReason::UnlockCancelled, cx);
         }
     }
 
-    pub fn lock_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Nothing typed after a lock is protected by an earlier hold, whoever
-        // took it: the field's guard goes, and so does every other one.
+    /// The lock service has locked and wiped everything. This is what is left:
+    /// the main window's own fields, and what it shows.
+    pub(super) fn on_locked(
+        &mut self,
+        _: &Entity<LockService>,
+        event: &Locked,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.secure_input = None;
-        secure_input::release_all(cx);
-        // AppState rotates the Auto-Type context before it revokes decrypted
-        // ownership. Do this first so form and clipboard cleanup cannot leave
-        // an old background typer authorized in parallel.
-        self.state.update(cx, |state, cx| {
-            let _ = state.lock_vault(cx);
-        });
+        self.hide_secrets(cx);
         self.clear_unlock_form(window, cx);
         self.clear_entry_form(window, cx);
         self.pending_perma_delete = None;
@@ -50,27 +50,22 @@ impl AppShell {
         if matches!(self.settings_tab, SettingsTab::Sync) {
             self.settings_tab = SettingsTab::General;
         }
-        // Same secret-wipe as auto-lock: drop reveal, cancel pending
-        // clipboard timer, flush clipboard if it still holds our copy.
-        self.wipe_session_secrets(cx);
-    }
-
-    /// Lock because the idle timer or the screen lock said so, not the user.
-    ///
-    /// An unsaved draft cannot veto this one: refusing to lock would turn the
-    /// security feature off for anyone who left the editor open. The draft is
-    /// discarded either way, so the difference this makes is that the user is
-    /// told, rather than finding an empty editor and guessing.
-    pub fn lock_vault_automatically(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let had_unsaved_draft = self.entry_form_is_dirty(cx);
-        self.lock_vault(window, cx);
-        if had_unsaved_draft {
+        // An idle or screen lock doesn't wait for an answer, so the user is
+        // told, rather than finding an empty editor and guessing.
+        if event.lost_draft {
             Self::notify_error(
                 window,
                 "The vault locked while an entry was open. Its unsaved changes were discarded.",
                 cx,
             );
         }
+    }
+
+    /// Masks a revealed password again and ends a wait for the next one-time
+    /// code.
+    pub(super) fn hide_secrets(&mut self, cx: &mut Context<Self>) {
+        self.revealed_entry_id = None;
+        self.cancel_waiting_code(cx);
     }
 
     /// Moves the focus into the vault search. Since GPUI Kit 0.7 a text field

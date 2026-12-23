@@ -395,11 +395,10 @@ fn the_lock_screen_prompt_follows_the_mac_password_setting(cx: &mut TestAppConte
     let screen = LockScreen::new(cx, Path::new(NOWHERE));
     let allow = |cx: &mut TestAppContext, allowed: bool| {
         screen.in_window(cx, |shell, _, cx| {
-            let settings = AppSettings {
-                biometric_allow_passcode_fallback: allowed,
-                ..shell.settings().clone()
-            };
-            shell.update_settings(settings, cx);
+            shell.update_settings(
+                |settings| settings.biometric_allow_passcode_fallback = allowed,
+                cx,
+            );
         });
     };
     let asked = || -> Vec<bool> {

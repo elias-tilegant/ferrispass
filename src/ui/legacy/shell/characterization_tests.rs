@@ -21,7 +21,7 @@ pub(super) fn record_error_notice(message: SharedString) -> SharedString {
     message
 }
 
-fn take_error_notice() -> Option<SharedString> {
+pub(super) fn take_error_notice() -> Option<SharedString> {
     LAST_ERROR_NOTICE.with(|last| last.borrow_mut().take())
 }
 
@@ -65,13 +65,7 @@ fn automatic_lock_discards_the_draft_and_says_so(cx: &mut TestAppContext) {
         "typing a title has to leave an unsaved draft"
     );
 
-    // The way the idle timer does it: through the window, without holding
-    // the root view, which the notification has to read.
-    AnyWindowHandle::from(window)
-        .update(cx, |_, window, cx| {
-            shell.update(cx, |shell, cx| shell.lock_vault_automatically(window, cx));
-        })
-        .unwrap();
+    cx.update(|cx| lock_service::lock_all(LockReason::Idle, cx));
     cx.run_until_parked();
 
     shell.read_with(cx, |shell, cx| {

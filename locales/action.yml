@@ -61,6 +61,14 @@ action:
     label:
       en: Open FerrisPass
       de: FerrisPass öffnen
+  sync_now:
+    label:
+      en: Sync now
+      de: Jetzt abgleichen
+  clear_copy:
+    label:
+      en: Clear copy now
+      de: Kopie jetzt löschen
   lock_all:
     label:
       en: Lock everything

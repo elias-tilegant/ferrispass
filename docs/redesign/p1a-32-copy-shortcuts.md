@@ -13,7 +13,7 @@ The keys come from the command table (`src/app/registry/commands.rs`) and the bi
 
 ## Command-C
 
-In quick access Command-C copies the user name, and the search field has the keyboard all the time. With text selected in it, Command-C copies that text the way any field does: a plain copy, not marked as a secret and not cleared by the timer. The preview shows ⌘C next to the user name all the time, so the bar confirms the other meaning, "Selected text copied". `search_text_is_selected` in `src/ui/windows/panel/view.rs` decides, and the panel hands the key back to the field. Cut in the search does nothing, as before.
+In quick access Command-C copies the user name. The search field has the keyboard unless Tab takes it to a card or a button. With text selected in the field while it has the keyboard, Command-C copies that text the way any field does: a plain copy, not marked as a secret and not cleared by the timer. The preview shows ⌘C next to the user name all the time, so the bar confirms the other meaning, "Selected text copied". `search_text_is_selected` in `src/ui/windows/panel/view.rs` decides, and the panel hands the key back to the field. After Tab the text stays selected, but no copy reaches the field, so Command-C is the user name again. Cut in the search does nothing, as before.
 
 In the locked panel the copy keys do nothing. What is typed there sits in the buffer for typed-ahead text, which has no selection and no way to the pasteboard.
 
@@ -27,7 +27,7 @@ A pick counts until the panel closes. The search and its selection stay for two 
 
 ## The row has to be in view
 
-Whatever touches a secret, and a copy of the user name, works once the selected row has been fully in view for 300 ms and no vault is being unlocked. This covers Return, the copy keys, the rows of the action list and the clicks in the preview. A key that comes earlier is dropped, never made up for later. After a copy key the bar says "Nothing copied. Press again." where it would have confirmed the copy, and the row scrolls back into view.
+Whatever touches a secret, and a copy of the user name, works once the selected row has been fully in view for 300 ms and no vault is being unlocked. This covers Return, the copy keys, the rows of the action list and the clicks in the preview. A key that comes earlier is dropped, never made up for later. After a copy key the bar says "Nothing copied. Press again." where it would have confirmed the copy, and the row scrolls back into view. What the bar said about a copy goes when its entry is no longer listed, as after a sync, so it never stands under another entry.
 
 `RowInView` (`src/ui/ds/components/row_in_view.rs`) keeps the time. The list notes with every frame whether the selected row lies inside it from its top to its bottom edge. The time starts again with another selection, another search, a row that was scrolled away and a panel opened again. Command-1 to Command-9 scroll the row into view, also when it is selected already.
 
@@ -40,6 +40,8 @@ The code is masked in quick access and, since this step, in the main window too,
 With less than five seconds left, a copy would arrive too late. It then waits and copies the next code when that one starts: the preview shows "New code in 3 s" and the bar "The new code will be copied. Esc cancels." The main window says both in the field. Escape, another selection or a lock ends the wait. In quick access so do another search and closing the panel, and in the main window a dialog that opens over the entry, which hides the countdown.
 
 Anything copied meanwhile ends the wait too: in the same window, in the other one, as selected text or in another app. Otherwise the code would replace, seconds later, what someone copied last, and a password field would get a code. `Waiting` notes the generation of the clipboard when the wait starts, looks four times a second whether it has moved, and once more right before the code is written. An earlier copy that is cleared in that time moves the generation as well, but nobody copied anything, so the wait goes on.
+
+In quick access the key that started the wait was allowed seconds ago, so `PanelVm::permit` is asked again when the next code starts. With the row scrolled away by then, or changed or moved by a sync less than 300 ms before, nothing is copied, and the bar says "Nothing copied. Press again." Scrolling away and back in time does no harm, and neither does a vault that is read again with the same entry in the same place.
 
 A code that holds for less than ten seconds waits only in the second half of its time.
 
@@ -55,6 +57,7 @@ Each rule was taken out once, and the tests named in the last column failed. The
 | Command-C copies the user name, in the main window | `cmd-c` bound to Copy password there | `each_copy_key_copies_its_own_value_in_the_main_window` |
 | Selected search text is copied the ordinary way | `search_text_is_selected` always false | `cmd_c_copies_text_selected_in_the_search_the_ordinary_way`, `a_wait_for_the_next_code_ends_with_escape_or_another_selection` |
 | The bar says that it was the text | the copy of selected text leaves no note | the same two |
+| Selected text counts only while the search has the keyboard | `search_text_is_selected` does not ask for the focus | `selected_text_counts_only_while_the_search_has_the_keyboard` |
 | Nothing typed into the locked panel reaches the clipboard | a copy key that writes there | `no_copy_key_gets_the_typed_ahead_text_out_of_the_locked_panel`, `the_panel_never_touches_the_pasteboard` |
 | No copy key reaches an entry behind a dialog | the main window does not look for one | `no_copy_key_reaches_an_entry_behind_a_dialog` |
 | A production system has to be picked | `once_picked` lets it through | `nothing_secret_leaves_a_production_system_nobody_picked`, `no_secret_command_acts_on_a_production_system_nobody_picked`, `prd_rule_holds_for_every_input` and 14 others |
@@ -64,6 +67,8 @@ Each rule was taken out once, and the tests named in the last column failed. The
 | A copy asks for permission | the copies run without `permit` | `nothing_secret_happens_before_the_row_was_in_view_for_300_ms`, `nothing_secret_leaves_a_production_system_nobody_picked` and seven others |
 | A refused copy says so | the refusals have no place in the bar | `nothing_secret_happens_before_the_row_was_in_view_for_300_ms`, `nothing_secret_leaves_a_production_system_nobody_picked` and three others |
 | Return asks for it too | Return goes by the time of the results only | `nothing_secret_happens_before_the_row_was_in_view_for_300_ms`, `another_row_has_a_time_of_its_own` |
+| The action list signs in by the same rules | its row signs in without asking | `another_row_has_a_time_of_its_own`, `nothing_secret_happens_while_a_vault_is_being_unlocked` |
+| A refusal or a confirmation goes with its entry | the note stays when the entry is gone | `what_the_bar_said_about_an_entry_goes_with_it` |
 | The user name waits like a secret | Copy user name taken out of `waits_for_the_row` | `the_same_commands_wait_for_the_row_to_be_in_view`, `nothing_secret_leaves_a_production_system_nobody_picked` and five others |
 | A row that is cut off is not in view | `fully_in_view` ignores the edges | `cmd_numbers_bring_the_row_into_view_and_a_row_out_of_view_gives_nothing` and the three tests in `row_in_view.rs` |
 | Command-1 to Command-9 scroll the row into view | no `reveal` when a row is picked | `cmd_numbers_bring_the_row_into_view_and_a_row_out_of_view_gives_nothing` |
@@ -73,6 +78,9 @@ Each rule was taken out once, and the tests named in the last column failed. The
 | The code is masked in the main window | its row shows the digits | `the_code_is_masked_in_the_main_window` |
 | A code about to end is not copied | `about_to_end` always false | `a_code_about_to_end_waits_for_the_next_one`, `a_code_about_to_end_waits_in_the_main_window`, `a_code_in_its_last_five_seconds_waits_for_the_next_one` and nine others |
 | Escape, another selection and closing end the wait in quick access | each taken out on its own | `a_wait_for_the_next_code_ends_with_escape_or_another_selection` |
+| The next code needs its row in view too | the code is written without asking again | `the_next_code_is_copied_only_with_its_row_in_view` |
+| Reading the same results again ends no wait | the time in view starts again with every reading | `reading_the_same_results_again_does_not_end_the_wait` |
+| A wait sleeps between two looks | no shortest sleep | `a_wait_sleeps_between_two_looks` |
 | Escape, another entry, another copy and a lock end it in the main window | each taken out on its own; a lock also takes the selection away, so both places had to go for it | `a_code_about_to_end_waits_in_the_main_window` |
 | A dialog over the entry ends it there | the main window does not look for one | `a_dialog_over_the_entry_ends_the_wait` |
 | Anything copied elsewhere ends it, in quick access | the wait does not ask `overtaken` | `a_wait_for_the_next_code_ends_with_escape_or_another_selection` |
@@ -84,7 +92,6 @@ Each rule was taken out once, and the tests named in the last column failed. The
 
 - The rules for production systems and for the time in view are rules of quick access. The main window has no bar to say why nothing happened; it acts on the entry whose details it shows.
 - Copying or opening the address and showing the entry in FerrisPass touch no secret and wait for neither rule.
-- A copy that waits for the next code was allowed when it was asked for. When that code starts, the time in view is not asked for again.
 - A refused Return says nothing beyond the bar's own sentence. It gets no "Nothing copied", because it may not have been a copy.
 - The seconds in the main window are drawn once a second, so its countdown can be up to a second behind the ring in quick access.
 - The word next to the user name, "Username" in the main window and "User name" in quick access, stays as it is until the main window is rebuilt.

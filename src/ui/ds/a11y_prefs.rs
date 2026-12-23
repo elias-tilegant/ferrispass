@@ -15,7 +15,7 @@ pub struct A11yPrefs {
 }
 
 /// The settings as macOS reports them now.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(test)))]
 pub fn read() -> A11yPrefs {
     let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
     A11yPrefs {
@@ -25,8 +25,10 @@ pub fn read() -> A11yPrefs {
     }
 }
 
-/// Other platforms have nothing to read here: everything off.
-#[cfg(not(target_os = "macos"))]
+/// Other platforms have nothing to read here: everything off. The same in
+/// unit tests, so that they do not depend on the settings of the Mac they run
+/// on; GitHub's, for one, have Reduce Motion on.
+#[cfg(any(test, not(target_os = "macos")))]
 pub fn read() -> A11yPrefs {
     A11yPrefs::default()
 }

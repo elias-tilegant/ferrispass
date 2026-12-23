@@ -327,6 +327,20 @@ fn request_password_for_other_path_drops_pending_sync() {
     assert!(state.pending_sync.is_none());
 }
 
+/// The binding of a vault that was just downloaded holds an access token, so
+/// a lock has something to take away.
+#[test]
+fn a_pending_sync_is_something_to_lock() {
+    let mut state = AppState::default();
+    assert!(!state.has_anything_to_lock());
+    let path = PathBuf::from("/tmp/pending.kdbx");
+    state.pending_sync = Some(PendingSync {
+        local_path: path.clone(),
+        binding: fake_binding_for("alice@example.invalid", path, "item-pending"),
+    });
+    assert!(state.has_anything_to_lock());
+}
+
 #[test]
 fn has_open_sync_remote_checks_active_parked_and_pending() {
     let mut state = AppState::default();
