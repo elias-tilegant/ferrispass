@@ -776,6 +776,9 @@ impl PanelVm {
         self.selection = ListSelection::first(0);
         self.explicit = false;
         self.in_view.clear();
+        // The first row is selected again. If it was before, the list would
+        // stay where it was scrolled to and hide the row.
+        self.in_view.reveal();
         self.waiting_code = None;
         self.footer_note = None;
         self.menu_open = false;
