@@ -79,10 +79,9 @@ pub(crate) fn put_in_order(db: &mut Database) {
 /// once and stays.
 fn order_of_a_reversed_list(versions: &[Entry], now: Option<NaiveDateTime>) -> Option<Vec<usize>> {
     // The epoch is what the fork's merge writes for a time that is missing.
-    let time = |at: usize| {
-        let time = versions[at].times.last_modification;
-        time.filter(|time| *time != Times::epoch())
-    };
+    let known = |time: Option<NaiveDateTime>| time.filter(|time| *time != Times::epoch());
+    let time = |at: usize| known(versions[at].times.last_modification);
+    let now = known(now);
     let telling: Vec<usize> = (0..versions.len())
         .filter(|at| time(*at).is_some_and(|time| now.is_none_or(|now| time <= now)))
         .collect();

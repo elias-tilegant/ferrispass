@@ -4803,6 +4803,16 @@ mod tests {
         }
     }
 
+    /// The entry itself can be the one without a time, and the merge writes
+    /// the epoch for that. It must not make every version look dated ahead.
+    #[test]
+    fn an_entry_without_a_time_does_not_keep_its_list_reversed() {
+        for today in [(0, "now"), (EPOCH, "now")] {
+            assert_eq!(read(&FILE_ORDERS[1], today), ["pw-1", "pw-2", "pw-3"]);
+            assert_eq!(read(&FILE_ORDERS[0], today), ["pw-1", "pw-2", "pw-3"]);
+        }
+    }
+
     /// Another program puts the newest version last whatever its clock says,
     /// so a time that goes back is no reason to move anything.
     #[test]
