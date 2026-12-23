@@ -2,14 +2,17 @@
 //! foreground window, finds a matching vault entry, and types the
 //! credentials in via synthetic keystrokes.
 //!
-//! The seven submodules each own one concern:
+//! The submodules each own one concern:
 //!
 //! - `sequence` - parse and render the user's template
 //!   (`{USERNAME}{TAB}{PASSWORD}{ENTER}`) into a `Vec<TypeOp>`.
 //!   Pure, no IO, fully unit-tested.
 //! - `matcher` - select entries from trustworthy foreground identity
 //!   signals. Pure, no IO, fully unit-tested.
-//! - `window` - read the foreground app/window via active-win-pos-rs.
+//! - `window` - read the foreground app and the title of its window.
+//! - `browser` - tell whether that app shows web pages.
+//! - `target` - decide which process gets the keystrokes, and check it before
+//!   every step.
 //! - `permissions` - probe / request the macOS Accessibility TCC bit.
 //! - `hotkey` - register the global hotkey and poll the event channel.
 //! - `typer` - drive enigo to execute the rendered `TypeOp` stream.
@@ -21,10 +24,12 @@
 //! the parser/matcher only manipulate Rust types, so unit tests run
 //! anywhere without touching the OS.
 
+mod browser;
 pub mod hotkey;
 pub mod matcher;
 pub mod permissions;
 pub mod sequence;
+mod target;
 pub mod typer;
 pub mod window;
 
@@ -114,9 +119,8 @@ pub enum Outcome {
     /// has feedback even when the typing happened into a backgrounded
     /// window.
     Typed { entry_title: String },
-    /// Couldn't read the foreground window. Usually means
-    /// Accessibility permission is missing or the OS is in an
-    /// unusual state (lock screen, screensaver).
+    /// No window is in front: the app that has the focus has none open, or
+    /// the OS is in an unusual state (lock screen, screensaver).
     NoForeground,
     /// The user pressed the hotkey while FerrisPass itself was the
     /// foreground app. Auto-typing into our own UI would type the
@@ -128,10 +132,16 @@ pub enum Outcome {
     NotTrusted,
     /// No vault is open right now - there's no credential to type.
     VaultLocked,
-    /// We read the foreground but could not identify exactly one safe
-    /// automatic match. Names the foreground title so the user knows what
-    /// FerrisPass saw.
-    NoMatch { window_title: String },
+    /// We read the foreground, and no entry matches it. The caller has the
+    /// `ForegroundInfo` and names what FerrisPass saw.
+    NoMatch,
+    /// More than one entry matches, and only the user can tell which.
+    SeveralMatches,
+    /// The entry the user selected is gone or in the Trash.
+    EntryGone,
+    /// A window association fits, but the app in front is a browser, where
+    /// none is used.
+    HeldBackInBrowser,
     /// The matched entry doesn't have a password set.
     NoPassword,
     /// The entry's KeePass `AutoType/Enabled` flag is off - the user (in
@@ -143,12 +153,13 @@ pub enum Outcome {
     BadSequence(ParseError),
     /// enigo or the OS rejected the keystroke dispatch.
     TypingFailed(String),
-    /// Focus moved to a different app between the hotkey press and the
-    /// keystroke dispatch (or during a `{DELAY}` pause), so the run was
-    /// aborted before the cleartext password reached whatever stole
-    /// focus. Carries the title of the window holding focus now (empty
-    /// when the foreground became unreadable mid-run).
-    FocusChanged { window_title: String },
+    /// A different app has the keyboard. Focus moved there between the
+    /// hotkey press and the keystroke dispatch (or during a `{DELAY}`
+    /// pause), or the hotkey was pressed with a panel such as Spotlight
+    /// open. The run was aborted before the cleartext password reached that
+    /// app. Carries its name (empty when the foreground became unreadable
+    /// mid-run).
+    FocusChanged { app_name: String },
 }
 
 /// All inputs the orchestrator needs to perform one auto-type. We
@@ -195,6 +206,9 @@ pub struct TypePlan {
     /// the checks `prepare` ran are stale by the time the background
     /// task actually types.
     pub expected_foreground: ForegroundInfo,
+    /// The user selected the entry. It then goes to whoever has the keyboard,
+    /// and not only to the app in front (`target`).
+    pub chosen: bool,
 }
 
 /// Run every check that doesn't require key dispatch: permission probe,
@@ -210,39 +224,16 @@ pub fn prepare(input: PerformInput<'_>) -> Result<TypePlan, Outcome> {
     if !permissions::is_trusted() {
         return Err(Outcome::NotTrusted);
     }
-    if input.foreground.is_self() {
-        return Err(Outcome::SelfForeground);
-    }
+    plan(input)
+}
 
-    // Pick the entry: forced (in-app action) or top-ranked (hotkey
-    // route). When forced, we still want to confirm the id exists in
-    // the snapshot - otherwise a deleted-but-still-cached id from the
-    // UI's last-known-good state could try to type stale credentials.
-    let (entry_id, entry_title) = if let Some(forced) = input.force_entry_id.as_deref() {
-        match input.snapshot.find_entry(forced) {
-            Some(entry) if !entry.auto_type_enabled => {
-                // The KeePass per-entry Enabled flag is a deliberate opt-out
-                // (set in any client); it binds the explicit route too.
-                return Err(Outcome::AutoTypeDisabled {
-                    entry_title: entry.title.clone(),
-                });
-            }
-            Some(entry) if !entry.in_recycle_bin => (entry.id.clone(), entry.title.clone()),
-            _ => {
-                return Err(Outcome::NoMatch {
-                    window_title: input.foreground.window_title.clone(),
-                });
-            }
-        }
-    } else {
-        let ranked = matcher::rank(input.snapshot, &input.foreground);
-        let Some(top) = matcher::select_automatic(&ranked) else {
-            return Err(Outcome::NoMatch {
-                window_title: input.foreground.window_title.clone(),
-            });
-        };
-        (top.id.clone(), top.title.clone())
-    };
+/// The part of `prepare` that needs no permission.
+fn plan(input: PerformInput<'_>) -> Result<TypePlan, Outcome> {
+    let (entry_id, entry_title) = pick_entry(
+        input.force_entry_id.as_deref(),
+        input.snapshot,
+        &input.foreground,
+    )?;
 
     // Resolve username from the snapshot, password through the
     // caller-supplied closure (which reaches into the open vault).
@@ -274,7 +265,46 @@ pub fn prepare(input: PerformInput<'_>) -> Result<TypePlan, Outcome> {
         entry_id,
         ops,
         expected_foreground: input.foreground,
+        chosen: input.force_entry_id.is_some(),
     })
+}
+
+/// Pick the entry: forced (in-app action) or the one match (hotkey route).
+/// Returns its id and title.
+fn pick_entry(
+    forced: Option<&str>,
+    snapshot: &VaultSnapshot,
+    foreground: &ForegroundInfo,
+) -> Result<(String, String), Outcome> {
+    // When forced, we still want to confirm the id exists in the snapshot -
+    // otherwise a deleted-but-still-cached id from the UI's last-known-good
+    // state could try to type stale credentials.
+    if let Some(forced) = forced {
+        return match snapshot.find_entry(forced) {
+            // The KeePass per-entry Enabled flag is a deliberate opt-out
+            // (set in any client); it binds the explicit route too.
+            Some(entry) if !entry.auto_type_enabled => Err(Outcome::AutoTypeDisabled {
+                entry_title: entry.title.clone(),
+            }),
+            // In a browser as well: the user chose the entry and the window.
+            Some(entry) if !entry.in_recycle_bin => Ok((entry.id.clone(), entry.title.clone())),
+            _ => Err(Outcome::EntryGone),
+        };
+    }
+    // Not for a chosen entry: the user may have opened a panel that leaves
+    // FerrisPass in front. `target` refuses FerrisPass itself.
+    if foreground.is_self() {
+        return Err(Outcome::SelfForeground);
+    }
+    let ranked = matcher::rank(snapshot, foreground);
+    match matcher::select_automatic(&ranked) {
+        Some(top) => Ok((top.id.clone(), top.title.clone())),
+        None if matcher::held_back_in_browser(snapshot, foreground) => {
+            Err(Outcome::HeldBackInBrowser)
+        }
+        None if ranked.len() > 1 => Err(Outcome::SeveralMatches),
+        None => Err(Outcome::NoMatch),
+    }
 }
 
 /// Execute a previously-prepared plan. Translates the typer's result
@@ -282,18 +312,32 @@ pub fn prepare(input: PerformInput<'_>) -> Result<TypePlan, Outcome> {
 /// so the caller can show a notification that reflects what *actually*
 /// happened.
 ///
-/// Immediately before every dispatch, the foreground is re-read and compared
-/// against the app the plan was prepared for. This includes a last-moment
-/// check before each `SecretText` operation. Only the *app* is compared
-/// (`ForegroundInfo::same_app`): window titles legitimately change during
-/// multi-step login flows. Automatic matching in known browsers is disabled
-/// because same-process browser tabs cannot be distinguished without a trusted
-/// active-tab URL integration.
+/// The target is found once, before the first step (`target`). Immediately
+/// before every dispatch, the foreground is re-read and compared against the
+/// app the plan was prepared for, and the keyboard has to be with the target.
+/// This includes a last-moment check before each `SecretText` operation. Only
+/// the *app* is compared (`ForegroundInfo::same_app`): window titles
+/// legitimately change during multi-step login flows. That also means a change
+/// of window or browser tab within the app goes unnoticed; only a trusted
+/// active-tab URL integration could tell tabs apart. That is one reason why
+/// the hotkey picks no entry in a browser; there the user selects the entry.
 ///
 /// `plan.ops` holds the cleartext password inside a `TypeOp::SecretText`.
 /// Drop the `Plan` (or let it go out of scope) immediately after this
 /// returns.
 pub fn execute(plan: TypePlan) -> Outcome {
+    run(plan, &target::MacOs, |plan, guard| {
+        typer::perform(&plan.ops, DEFAULT_INTER_OP, guard, &plan.cancellation)
+    })
+}
+
+/// `execute` with the system taken out. `type_ops` types the operations and
+/// asks the guard before each one.
+fn run(
+    plan: TypePlan,
+    focus: &impl target::Focus,
+    type_ops: impl FnOnce(&TypePlan, &dyn Fn() -> Result<(), String>) -> Result<(), typer::TyperError>,
+) -> Outcome {
     // Check before querying the foreground or initializing the input backend.
     // A plan cancelled while queued on the background executor must make no OS
     // calls and must never dispatch its retained cleartext operations.
@@ -301,27 +345,22 @@ pub fn execute(plan: TypePlan) -> Outcome {
         return Outcome::Cancelled;
     }
 
-    let expected = plan.expected_foreground.clone();
-    let guard = move || match window::foreground() {
-        Some(now) if now.same_app(&expected) => Ok(()),
-        Some(now) => Err(now.window_title),
-        // Foreground became unreadable mid-run - we can no longer prove
-        // the target is still focused, so abort rather than type blind.
-        None => Err(String::new()),
-    };
-    let result = typer::perform(&plan.ops, DEFAULT_INTER_OP, &guard, &plan.cancellation);
+    let typed =
+        target::Target::find(&plan.expected_foreground, plan.chosen, focus).and_then(|target| {
+            type_ops(&plan, &|| target.check(focus)).map_err(|error| match error {
+                typer::TyperError::Cancelled => Outcome::Cancelled,
+                typer::TyperError::FocusChanged { app_name } => Outcome::FocusChanged { app_name },
+                error => Outcome::TypingFailed(error.to_string()),
+            })
+        });
     if plan.cancellation.is_cancelled() {
         return Outcome::Cancelled;
     }
-    match result {
+    match typed {
         Ok(()) => Outcome::Typed {
             entry_title: plan.entry_title,
         },
-        Err(typer::TyperError::Cancelled) => Outcome::Cancelled,
-        Err(typer::TyperError::FocusChanged { current_title }) => Outcome::FocusChanged {
-            window_title: current_title,
-        },
-        Err(e) => Outcome::TypingFailed(e.to_string()),
+        Err(outcome) => outcome,
     }
     // `plan` (and the cleartext password inside) drops here.
 }
@@ -344,9 +383,8 @@ pub fn perform(input: PerformInput<'_>) -> Outcome {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
+    use crate::domain::{VaultEntry, VaultGroup};
 
     #[test]
     fn cancellation_is_shared_across_clones() {
@@ -358,6 +396,26 @@ mod tests {
         assert!(clone.is_cancelled());
     }
 
+    fn in_front(app_name: &str, window_title: &str) -> ForegroundInfo {
+        ForegroundInfo {
+            pid: 42,
+            app_name: app_name.into(),
+            window_title: window_title.into(),
+            browser: app_name == "Safari",
+        }
+    }
+
+    /// Entries that all have the association `*GitHub*`.
+    fn snapshot(ids: &[&str]) -> VaultSnapshot {
+        let entry = |id: &&str| {
+            let mut entry = VaultEntry::new(*id, "GitHub", "alice", "https://github.com", true);
+            entry.auto_type_windows = vec!["*GitHub*".into()];
+            entry
+        };
+        let entries = ids.iter().map(entry).collect();
+        VaultSnapshot::new(VaultGroup::new("root", "Root", vec![], entries))
+    }
+
     #[test]
     fn cancelled_plan_stops_before_foreground_or_input_backend_access() {
         let cancellation = CancellationToken::new();
@@ -367,13 +425,81 @@ mod tests {
             entry_title: "Account".into(),
             entry_id: "entry-id".into(),
             ops: vec![TypeOp::SecretText("must-not-be-typed".into())],
-            expected_foreground: ForegroundInfo {
-                app_name: "Target".into(),
-                window_title: "Login".into(),
-                process_path: PathBuf::from("/Applications/Target.app"),
-            },
+            expected_foreground: in_front("Target", "Login"),
+            chosen: true,
         };
 
         assert!(matches!(execute(plan), Outcome::Cancelled));
+    }
+
+    #[test]
+    fn in_a_browser_only_the_chosen_entry_is_typed() {
+        let snapshot = snapshot(&["id"]);
+        let page = |title| in_front("Safari", title);
+
+        // The hotkey, with an association that fits and without one.
+        assert!(matches!(
+            pick_entry(None, &snapshot, &page("Sign in to GitHub")),
+            Err(Outcome::HeldBackInBrowser)
+        ));
+        assert!(matches!(
+            pick_entry(None, &snapshot, &page("Something else")),
+            Err(Outcome::NoMatch)
+        ));
+        // The entry the user selected.
+        let chosen = pick_entry(Some("id"), &snapshot, &page("Sign in to GitHub"));
+        assert_eq!(chosen.expect("the chosen entry").0, "id");
+    }
+
+    #[test]
+    fn several_matches_are_not_called_no_match() {
+        let window = in_front("TextEdit", "GitHub login");
+        assert!(matches!(
+            pick_entry(None, &snapshot(&["work", "home"]), &window),
+            Err(Outcome::SeveralMatches)
+        ));
+        assert!(pick_entry(None, &snapshot(&["work"]), &window).is_ok());
+    }
+
+    #[test]
+    fn a_selected_entry_that_is_gone_is_not_called_no_match() {
+        let window = in_front("TextEdit", "GitHub login");
+        let mut trashed = snapshot(&["id"]);
+        trashed.root.entries[0].in_recycle_bin = true;
+        for snapshot in [snapshot(&["another"]), trashed] {
+            assert!(matches!(
+                pick_entry(Some("id"), &snapshot, &window),
+                Err(Outcome::EntryGone)
+            ));
+        }
+    }
+
+    #[test]
+    fn the_plan_knows_whether_the_user_chose_the_entry() {
+        let snapshot = snapshot(&["id"]);
+        let plan_for = |front: &ForegroundInfo, chosen: bool| {
+            plan(PerformInput {
+                cancellation: CancellationToken::new(),
+                foreground: front.clone(),
+                snapshot: &snapshot,
+                resolve_password: &|_| Some(zeroize::Zeroizing::new("secret".into())),
+                sequence_template: DEFAULT_SEQUENCE,
+                force_entry_id: chosen.then(|| "id".into()),
+            })
+        };
+        let window = in_front("TextEdit", "GitHub login");
+        for chosen in [true, false] {
+            let plan = plan_for(&window, chosen).expect("a plan");
+            assert_eq!(plan.chosen, chosen);
+        }
+
+        // FerrisPass in front ends the hotkey here. For a chosen entry a panel
+        // may have the keyboard, which only the worker thread asks about.
+        let own = in_front("FerrisPass", "GitHub login");
+        assert!(matches!(
+            plan_for(&own, false),
+            Err(Outcome::SelfForeground)
+        ));
+        assert!(plan_for(&own, true).is_ok());
     }
 }

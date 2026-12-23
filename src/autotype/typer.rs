@@ -38,10 +38,10 @@ pub enum TyperError {
     Dispatch(String),
     /// The focus guard reported that the foreground app is no longer the
     /// one the plan was prepared for - typing was aborted before the
-    /// cleartext reached the wrong window. Carries the title of whatever
+    /// cleartext reached the wrong window. Carries the name of the app that
     /// holds focus now (may be empty when the foreground was unreadable).
     #[error("focus moved to another window before keystrokes were dispatched")]
-    FocusChanged { current_title: String },
+    FocusChanged { app_name: String },
 }
 
 /// Default inter-op pause. Short enough to feel instant, long enough
@@ -57,7 +57,7 @@ const CANCELLATION_POLL_INTERVAL: Duration = Duration::from_millis(10);
 /// faster than the keyboard buffer of most browsers.
 ///
 /// `focus_guard` is probed after the inter-op pause and immediately before
-/// every dispatch, including every `SecretText` operation. `Err(title)`
+/// every dispatch, including every `SecretText` operation. `Err(app_name)`
 /// aborts before further cleartext is sent. A rendered sequence has only a
 /// handful of operations, so the extra foreground reads are preferable to a
 /// stale target check. The guard remains a closure so this module stays
@@ -87,7 +87,8 @@ pub fn perform(
     })
 }
 
-fn perform_ops(
+/// `perform` with the input backend taken out.
+pub(super) fn perform_ops(
     ops: &[TypeOp],
     inter_op: Duration,
     focus_guard: &dyn Fn() -> Result<(), String>,
@@ -109,8 +110,8 @@ fn perform_ops(
             // Lock wins over a simultaneous focus failure so a stale worker
             // stays silent after its vault context has been revoked.
             ensure_active(cancellation)?;
-            if let Err(current_title) = focus_result {
-                return Err(TyperError::FocusChanged { current_title });
+            if let Err(app_name) = focus_result {
+                return Err(TyperError::FocusChanged { app_name });
             }
         }
         // The focus query may block briefly. Check and dispatch under the

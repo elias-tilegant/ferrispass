@@ -4,15 +4,17 @@
 //!
 //! 1. An explicit KeePass `AutoType/Association/Window` pattern matching the
 //!    foreground window title. The user wrote the pattern themselves (in any
-//!    KeePass client), which makes it a deliberate trust decision - it
-//!    therefore also applies in browsers, exactly like KeePass 2.x/XC.
+//!    KeePass client), which makes it a deliberate trust decision.
 //! 2. Exact equality between the app name and the entry URL's full hostname.
 //!    We do not shorten hosts to an assumed registrable domain and do not use
 //!    substring matches: `notgithub.com`, `github.com.evil`, and unrelated
 //!    `*.co.uk` hosts must never qualify for `github.com` or `amazon.co.uk`
-//!    credentials. Browser window titles are page-controlled and cannot
-//!    authenticate the receiving site, so this *derived* signal fails closed
-//!    in browsers.
+//!    credentials.
+//!
+//! Neither signal counts in a browser. A page chooses the title of its window
+//! and can copy any other title, so a title cannot tell which site receives
+//! the password. KeePass 2.x and KeePassXC do type there; here the user
+//! selects the entry, and [`held_back_in_browser`] lets the UI say why.
 //!
 //! Entries whose KeePass Auto-Type is disabled never match. The explicit
 //! in-app "type selected entry" route does not use this matcher.
@@ -82,21 +84,16 @@ fn score_entry(entry: &VaultEntry, foreground: &ForegroundInfo) -> u32 {
         return 0;
     }
 
-    // User-authored association patterns are a deliberate trust decision
-    // and apply everywhere, including browsers (KeePass 2.x/XC semantics).
-    if entry
-        .auto_type_windows
-        .iter()
-        .any(|pattern| window_pattern_matches(pattern, &foreground.window_title))
-    {
-        return SCORE_EXPLICIT_ASSOCIATION;
-    }
-
     // A page can choose any title it wants. Without an extension/native-
     // messaging bridge we have no trustworthy site identity in a browser,
-    // so the derived app-name signal fails closed there.
-    if foreground.is_browser() {
+    // so nothing picks an entry there, not even the user's own association.
+    if foreground.browser {
         return 0;
+    }
+
+    // User-authored association patterns are a deliberate trust decision.
+    if has_matching_association(entry, foreground) {
+        return SCORE_EXPLICIT_ASSOCIATION;
     }
 
     let Some(host) = host_of(&entry.url) else {
@@ -110,15 +107,35 @@ fn score_entry(entry: &VaultEntry, foreground: &ForegroundInfo) -> u32 {
     }
 }
 
+fn has_matching_association(entry: &VaultEntry, foreground: &ForegroundInfo) -> bool {
+    entry
+        .auto_type_windows
+        .iter()
+        .any(|pattern| window_pattern_matches(pattern, &foreground.window_title))
+}
+
+/// `true` when a window association fits but the app in front is a browser,
+/// which is the one reason it was not used. For the message only: people who
+/// know KeePassXC expect the association to type here.
+pub fn held_back_in_browser(snapshot: &VaultSnapshot, foreground: &ForegroundInfo) -> bool {
+    foreground.browser
+        && snapshot
+            .entries_recursive()
+            .into_iter()
+            .filter(|entry| !entry.in_recycle_bin && entry.auto_type_enabled)
+            .any(|entry| has_matching_association(entry, foreground))
+}
+
 /// KeePass window-association matching: case-insensitive, `*` matches any
 /// run of characters, `?` matches exactly one. The whole title must match
 /// (KeePass anchors patterns; users write `*Sign in*` when they want
-/// substring behavior). A blank pattern never matches.
+/// substring behavior). A blank pattern never matches, and nothing matches a
+/// blank title, not even `*`: there is no title to go by.
 // ponytail: KeePass's `//regex//` association syntax is not supported -
 // add it if a vault with regex associations ever shows up.
 fn window_pattern_matches(pattern: &str, title: &str) -> bool {
     let pattern: Vec<char> = pattern.trim().to_lowercase().chars().collect();
-    if pattern.is_empty() {
+    if pattern.is_empty() || title.trim().is_empty() {
         return false;
     }
     let title: Vec<char> = title.to_lowercase().chars().collect();
@@ -204,9 +221,10 @@ mod tests {
 
     fn fg(app: &str, title: &str) -> ForegroundInfo {
         ForegroundInfo {
+            pid: 42,
             app_name: app.into(),
             window_title: title.into(),
-            process_path: std::path::PathBuf::new(),
+            browser: app == "Safari",
         }
     }
 
@@ -269,16 +287,45 @@ mod tests {
     }
 
     #[test]
-    fn explicit_association_applies_in_browsers() {
-        // The pattern is user-authored - a deliberate KeePass-standard trust
-        // decision - so the browser gate does not apply to it.
+    fn explicit_association_picks_nothing_in_a_browser() {
+        // The pattern is the user's, but the title is the page's.
         let snap = snapshot_with(vec![entry_with_association(
             "g",
             "https://github.com",
             &["*· github.com*"],
         )]);
-        let ranked = rank(&snap, &fg("Safari", "Sign in · github.com - Safari"));
-        assert_eq!(select_automatic(&ranked).map(|m| m.id.as_str()), Some("g"));
+        let title = "Sign in · github.com - Safari";
+        assert!(rank(&snap, &fg("Safari", title)).is_empty());
+        assert_eq!(rank(&snap, &fg("Some App", title)).len(), 1);
+    }
+
+    #[test]
+    fn a_browser_named_like_the_host_picks_nothing() {
+        let snap = snapshot_with(vec![entry("g", "GitHub", "u", "https://github.com")]);
+        let mut web_app = fg("github.com", "Sign in");
+        assert_eq!(rank(&snap, &web_app).len(), 1);
+        web_app.browser = true;
+        assert!(rank(&snap, &web_app).is_empty());
+    }
+
+    #[test]
+    fn held_back_names_only_an_association_that_would_have_typed() {
+        let fits = || entry_with_association("g", "", &["*GitHub*"]);
+        let page = fg("Safari", "Sign in to GitHub");
+        assert!(held_back_in_browser(&snapshot_with(vec![fits()]), &page));
+
+        let elsewhere = fg("TextEdit", "Sign in to GitHub");
+        assert!(!held_back_in_browser(
+            &snapshot_with(vec![fits()]),
+            &elsewhere
+        ));
+        let mut disabled = fits();
+        disabled.auto_type_enabled = false;
+        let mut trashed = fits();
+        trashed.in_recycle_bin = true;
+        let other = entry_with_association("o", "https://github.com", &["*GitLab*"]);
+        let snap = snapshot_with(vec![disabled, trashed, other]);
+        assert!(!held_back_in_browser(&snap, &page));
     }
 
     #[test]
@@ -300,6 +347,16 @@ mod tests {
         e.auto_type_enabled = false;
         let snap = snapshot_with(vec![e]);
         assert!(rank(&snap, &fg("slack.com", "Slack - #general")).is_empty());
+    }
+
+    #[test]
+    fn a_window_without_a_title_matches_no_association() {
+        let snap = snapshot_with(vec![entry_with_association("a", "", &["*", "**", "*?*"])]);
+        for title in ["", "  "] {
+            assert!(rank(&snap, &fg("App", title)).is_empty());
+            assert!(!held_back_in_browser(&snap, &fg("Safari", title)));
+        }
+        assert_eq!(rank(&snap, &fg("App", "Login")).len(), 1);
     }
 
     #[test]
