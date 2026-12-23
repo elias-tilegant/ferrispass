@@ -222,6 +222,18 @@ impl WindowBoundsSetting {
             && self.height.is_finite()
     }
 
+    /// Where a window that was saved here opens again, or nothing when nobody
+    /// could use it there. `least` is the smallest size the window has now. It
+    /// may be larger than the one it was saved at, and then the window grows
+    /// to it and keeps its place.
+    pub fn reopens_at(self, least: (f32, f32), displays: &[Self]) -> Option<Self> {
+        (self.is_usable() && self.is_reachable_on(displays)).then(|| Self {
+            width: self.width.max(least.0),
+            height: self.height.max(least.1),
+            ..self
+        })
+    }
+
     /// True when the window's title bar would land on one of `displays`, so
     /// the user can grab it. The saved position outlives the display it was
     /// saved on: undock a laptop, and the window reopens at coordinates that
@@ -670,6 +682,29 @@ mod tests {
             .is_usable(),
             "a non-finite coordinate is not a position"
         );
+    }
+
+    /// The new main window needs more room than the old one. One that was
+    /// saved smaller opens at its smallest size, where it stood.
+    #[test]
+    fn a_window_saved_smaller_grows_to_the_least_size() {
+        let saved = |width, height| WindowBoundsSetting {
+            x: 100.0,
+            y: 80.0,
+            width,
+            height,
+        };
+        let least = crate::ui::windows::main::LEAST_SIZE;
+        for (was, is) in [
+            ((MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT), least),
+            ((MIN_WINDOW_WIDTH, 800.0), (least.0, 800.0)),
+            ((1200.0, MIN_WINDOW_HEIGHT), (1200.0, least.1)),
+            ((1200.0, 800.0), (1200.0, 800.0)),
+        ] {
+            let opens = saved(was.0, was.1).reopens_at(least, &[]);
+            assert_eq!(opens, Some(saved(is.0, is.1)), "saved at {was:?}");
+        }
+        assert_eq!(saved(200.0, 100.0).reopens_at(least, &[]), None);
     }
 
     /// Undocking a laptop leaves the saved position on a screen that is no

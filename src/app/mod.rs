@@ -175,20 +175,6 @@ fn open_main_window(
             }
         })
         .collect();
-    let window_bounds = saved
-        .filter(settings::WindowBoundsSetting::is_usable)
-        .filter(|bounds| bounds.is_reachable_on(&displays))
-        .map(|bounds| {
-            WindowBounds::Windowed(gpui::Bounds {
-                origin: gpui::point(px(bounds.x), px(bounds.y)),
-                size: size(px(bounds.width), px(bounds.height)),
-            })
-        })
-        .unwrap_or_else(|| {
-            let width = if new_shape { 1180. } else { 1120. };
-            WindowBounds::centered(size(px(width), px(760.)), cx)
-        });
-
     let (least, titlebar) = if new_shape {
         let text_size = cx.ds().text_size;
         (main::LEAST_SIZE, main::titlebar(APP_NAME, text_size))
@@ -199,6 +185,18 @@ fn open_main_window(
         };
         ((860., 560.), titlebar)
     };
+    let window_bounds = saved
+        .and_then(|bounds| bounds.reopens_at(least, &displays))
+        .map(|bounds| {
+            WindowBounds::Windowed(gpui::Bounds {
+                origin: gpui::point(px(bounds.x), px(bounds.y)),
+                size: size(px(bounds.width), px(bounds.height)),
+            })
+        })
+        .unwrap_or_else(|| {
+            let width = if new_shape { 1180. } else { 1120. };
+            WindowBounds::centered(size(px(width), px(760.)), cx)
+        });
 
     cx.spawn(async move |cx| {
         let window_options = WindowOptions {

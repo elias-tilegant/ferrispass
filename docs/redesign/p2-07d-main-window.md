@@ -60,7 +60,9 @@ The line that says what was copied elsewhere makes the head of the list higher. 
 
 ### Keys
 
-The view adds a key context, `MainWindow`, beside the one of the app while a vault shows and nothing lies over it. Return and Escape are bound to the unlock screen for the whole app. Inside the new context they mean the entry and the way back. A button that has the focus keeps Return for itself: Return on "Cancel" does not sign in.
+The view adds a key context, `MainWindow`, beside the one of the app while a vault shows and nothing lies over it. Return and Escape are bound to the unlock screen for the whole app. Inside the new context they mean the entry and the way back. A button that has the focus keeps Return for itself: Return on "Cancel" does not sign in. A Return that is held down is one press: its repeats answer no question and sign in no second time.
+
+Tab stays in a dialog that lies over the window, whatever has the focus when it opens. `tab_stays_in_the_dialog` tries every dialog in both directions.
 
 | Key | Does |
 |---|---|
@@ -88,6 +90,8 @@ The view adds a key context, `MainWindow`, beside the one of the app while a vau
 ## What it does not do yet
 
 These still have their old shape. The editor with its toasts, the dialog for a folder and the vault switcher lie over the new window. Settings, a sync conflict and connecting a team vault take its place, below a strip as high as a title bar that moves the window.
+
+A window that was saved smaller than 900 x 600, which the old one allows, opens at that size and in its place.
 
 Not there, and therefore not drawn:
 
