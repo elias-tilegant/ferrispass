@@ -5,7 +5,10 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui::{Modifiers, ScrollDelta, ScrollWheelEvent, TouchPhase, VisualTestContext, point, px};
+use gpui::{
+    Focusable as _, Modifiers, ScrollDelta, ScrollWheelEvent, TouchPhase, VisualTestContext, point,
+    px,
+};
 
 use super::apps::{
     OTP, SENTINEL, bounds, click, click_at_once, drawn, error_of, run_command, run_command_at_once,
@@ -271,6 +274,83 @@ fn a_pick_does_not_outlive_the_panel(cx: &mut TestAppContext) {
     assert_eq!(app.copied(), (2, Some("sp-prd".to_string())));
 }
 
+/// What the footer says about a copy belongs to the entry it was asked for.
+/// When the vault changes and that entry is gone, neither the refusal nor
+/// the confirmation stands under the entry that is selected instead, or
+/// under an empty list. While the entry is still there both stay.
+#[gpui::test]
+fn what_the_footer_said_about_an_entry_goes_with_it(cx: &mut TestAppContext) {
+    let app = open_app(
+        cx,
+        &[
+            production(),
+            entry("Webmail").user("nora").password("sp-mail"),
+        ],
+    );
+    let panel = app.open_panel(cx);
+    let said = |cx: &mut TestAppContext| {
+        app.vm(cx).read_with(cx, |vm, _| {
+            let footer = vm.footer();
+            (footer.confirmed, footer.refused)
+        })
+    };
+    let read_again = |cx: &mut TestAppContext| {
+        app.state.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    };
+    let delete = |cx: &mut TestAppContext, title: &str| {
+        let id = app.id(cx, title);
+        app.state.update(cx, |state, cx| {
+            state.delete_entry(&id, cx).expect("deleted");
+        });
+        cx.run_until_parked();
+    };
+
+    keys(cx, panel, "cmd-c");
+    let refusal = (None, Some(tr!("quick.footer.nothing_copied.pick_first")));
+    assert_eq!(said(cx), refusal);
+    read_again(cx);
+    assert_eq!(said(cx), refusal, "the entry is still there");
+    delete(cx, "NHP 100");
+    assert_eq!(app.selected_title(cx).as_deref(), Some("Webmail"));
+    assert_eq!(said(cx), (None, None), "under another entry");
+
+    keys(cx, panel, "cmd-shift-c");
+    let confirmation = (Some(tr!("quick.footer.copied.password")), None);
+    assert_eq!(said(cx), confirmation);
+    read_again(cx);
+    assert_eq!(said(cx), confirmation, "the entry is still there");
+    delete(cx, "Webmail");
+    assert_eq!(app.selected_title(cx), None);
+    assert_eq!(said(cx), (None, None), "under an empty list");
+}
+
+/// Tab can take the keyboard to a button while text stays selected in the
+/// search. The field does not get Cmd+C then, so the panel does not say
+/// that the text was copied: the key means the user name again.
+#[gpui::test]
+fn selected_text_counts_only_while_the_search_has_the_keyboard(cx: &mut TestAppContext) {
+    let app = open_app(cx, &sample());
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "nhq");
+    keys_at_once(cx, panel, "cmd-a tab");
+    let search_has_it = panel
+        .update(cx, |_, window, cx| {
+            let view = view_for_test(cx).expect("the view");
+            let search = view.read(cx).search.clone();
+            search.read(cx).focus_handle(cx).is_focused(window)
+        })
+        .expect("the panel");
+    assert!(!search_has_it, "the test needs the keyboard elsewhere");
+    keys(cx, panel, "cmd-c");
+    assert_eq!(pasted(cx), None, "the field copied nothing");
+    assert_eq!(app.copied(), (1, Some("N.WEISS".to_string())));
+    assert_eq!(
+        app.vm(cx).read_with(cx, |vm, _| vm.footer().confirmed),
+        Some(tr!("quick.footer.copied.user"))
+    );
+}
+
 // ------------------------------------------------------- 300 ms in view --
 
 /// How a test asks for something that touches a secret.
@@ -387,7 +467,7 @@ fn nothing_secret_happens_while_a_vault_is_being_unlocked(cx: &mut TestAppContex
     let panel = app.open_panel(cx);
     activate(cx, panel);
     let vm = app.vm(cx);
-    let secret: Vec<CommandId> = commands()
+    let guarded: Vec<CommandId> = commands()
         .iter()
         .map(|spec| spec.id)
         .filter(|id| id.waits_for_the_row())
@@ -407,7 +487,7 @@ fn nothing_secret_happens_while_a_vault_is_being_unlocked(cx: &mut TestAppContex
             assert_eq!(vm.footer().primary, Some(main_action));
             assert_eq!(vm.return_runs(true, now), None, "Return on {search}");
             assert_eq!(vm.return_runs(false, now), Some(main_action));
-            for command in &secret {
+            for command in &guarded {
                 if vm.permit(*command, false, now) == Permit::Granted {
                     offered.push(*command);
                     assert_eq!(
@@ -427,6 +507,7 @@ fn nothing_secret_happens_while_a_vault_is_being_unlocked(cx: &mut TestAppContex
             Way::Click("fp-preview-copy-user"),
             Way::Menu(CommandId::ENTRY_COPY_USERNAME),
             Way::Menu(CommandId::ENTRY_COPY_PASSWORD),
+            Way::Menu(CommandId::ENTRY_SAP_LOGIN),
         ] {
             way.go(cx, panel);
             assert_eq!(app.copied(), (0, None), "{way:?} on {search}");
@@ -434,7 +515,7 @@ fn nothing_secret_happens_while_a_vault_is_being_unlocked(cx: &mut TestAppContex
             assert_eq!(cx.opened_url(), None, "{way:?} on {search}");
         }
     }
-    for command in secret {
+    for command in guarded {
         assert!(offered.contains(&command), "{command:?} was never asked");
     }
 
@@ -457,6 +538,8 @@ fn another_row_has_a_time_of_its_own(cx: &mut TestAppContext) {
     keys_at_once(cx, panel, "down");
     keys_at_once(cx, panel, "enter");
     assert!(launches().is_empty(), "Return right after moving there");
+    run_command_at_once(cx, panel, CommandId::ENTRY_SAP_LOGIN);
+    assert!(launches().is_empty(), "the menu right after moving there");
     keys_at_once(cx, panel, "cmd-shift-c");
     assert_eq!(app.copied().0, 0, "a copy right after moving there");
     advance(cx, 299);
@@ -737,6 +820,72 @@ fn a_wait_for_the_next_code_ends_with_escape_or_another_selection(cx: &mut TestA
         app.vm(cx).update(cx, |vm, _| vm.forget());
         cx.run_until_parked();
     }
+}
+
+/// The key that started the wait was allowed seconds ago. When the next code
+/// starts the panel asks again: a row that is scrolled away by then gives
+/// nothing, however long it was in view before. The footer says so, the row
+/// comes back, and the code is not made up for later. A row that is back in
+/// time gets its code.
+#[gpui::test]
+fn the_next_code_is_copied_only_with_its_row_in_view(cx: &mut TestAppContext) {
+    let entries: Vec<Fixture> = (1..=9)
+        .map(|number| &*Box::leak(format!("Service {number}").into_boxed_str()))
+        .map(|title| entry(title).user(title).password(title).field("otp", OTP))
+        .collect();
+    let app = open_app(cx, &entries);
+    cx.update(|cx| crate::ui::ds::init(ThemeChoice::Light, TextSize::Large, cx));
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "service");
+    look(cx, panel);
+    let first = app.selected_title(cx).expect("a selected row");
+    let vm = app.vm(cx);
+    let seen = |cx: &mut TestAppContext| vm.read_with(cx, |vm, _| vm.in_view().since(0).is_some());
+
+    cx.update(|cx| test_clock::start_with(Duration::from_millis(3_000), cx));
+    keys_at_once(cx, panel, "alt-cmd-c");
+    scroll(cx, panel, -400.);
+    advance(cx, 2_900);
+    assert!(!seen(cx), "the test needs the row out of view");
+    assert!(waits(&app, cx), "scrolling away alone ends nothing");
+    advance(cx, 200);
+    assert_eq!(app.copied(), (0, None), "a code from a row out of view");
+    assert!(!waits(&app, cx), "the wait is over");
+    assert_eq!(
+        refused(&app, cx),
+        Some(tr!("quick.footer.nothing_copied.again"))
+    );
+    assert_eq!(footer_note(&app, cx), None, "the footer still promises it");
+    assert!(seen(cx), "the row comes back");
+    advance(cx, 5_000);
+    assert_eq!(app.copied(), (0, None), "the code came later");
+
+    cx.update(|cx| test_clock::start_with(Duration::from_millis(3_000), cx));
+    keys_at_once(cx, panel, "alt-cmd-c");
+    scroll(cx, panel, -400.);
+    advance(cx, 1_000);
+    assert!(!seen(cx), "the test needs the row out of view");
+    scroll(cx, panel, 400.);
+    advance(cx, 2_100);
+    assert_eq!(app.copied(), (1, Some(code_now(&app, cx, &first))));
+}
+
+/// The vault changes under the open panel, as after a sync, and the results
+/// are read again. As long as the same entry stands in the same place the
+/// wait goes on, also when that happens right before the next code starts.
+#[gpui::test]
+fn reading_the_same_results_again_does_not_end_the_wait(cx: &mut TestAppContext) {
+    let app = code_app(cx);
+    let panel = code_ending(&app, cx, Duration::from_millis(3_000));
+    keys_at_once(cx, panel, "alt-cmd-c");
+    for pause in [1_000, 1_000, 950] {
+        advance(cx, pause);
+        app.state.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert!(waits(&app, cx), "the wait ended early");
+    }
+    advance(cx, 100);
+    assert_eq!(app.copied(), (1, Some(code_now(&app, cx, "Salesforce"))));
 }
 
 /// The main window waits for a code, and a password is copied in quick

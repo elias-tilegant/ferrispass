@@ -18,9 +18,14 @@
 //!   gone or FerrisPass does not read it, there is neither a field nor a way
 //!   in, only the button that chooses another vault.
 //! - A vault that takes long to unlock is asked about first. Every button
-//!   that unlocks it then says that it allows it as well.
+//!   that unlocks it then says that it allows it as well. The question comes
+//!   up by itself, so a key pressed before anyone could read it is no answer
+//!   ([`CostOnScreen`]).
 //! - What went wrong is one sentence of the catalogue, chosen here from the
 //!   typed failure. No text of macOS or of a library reaches the screen.
+
+use std::path::{Component, Path};
+use std::time::{Duration, Instant};
 
 use gpui::SharedString;
 
@@ -28,11 +33,15 @@ use crate::app::unlock::failure::UnlockFailure;
 use crate::biometric::BiometricError;
 use crate::i18n::{self, fmt};
 use crate::keepass::limits::{Argon2Variant, KdfCost, LimitExceeded};
+use crate::ui::vm::panel::{display_untrusted, vault_name};
 use crate::{tp, tr};
 
 /// From this wrong password on, the screen says that nobody can look the
 /// master password up.
 pub const WRONG_PASSWORDS_BEFORE_HINT: u32 = 3;
+
+/// How long a cost question stands on the screen before a key answers it.
+pub const COST_READ_AFTER: Duration = Duration::from_secs(1);
 
 /// A way to unlock the vault.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,8 +144,11 @@ pub struct Ask {
 /// The password field and what stands below it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PasswordField {
-    /// The error is about what was typed: the field's edge shows it too.
+    /// The error is about the password: the field's edge shows it too.
     pub wrong: bool,
+    /// The error is about the key file: it stands at that field, and this one
+    /// shows nothing of it.
+    pub key_file_wrong: bool,
     pub caps_lock: bool,
     /// Several wrong passwords in a row.
     pub written_down: bool,
@@ -161,10 +173,64 @@ pub enum KeyFile {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CostQuestion {
     pub sentence: SharedString,
-    /// What exactly is allowed, and that a change asks again.
+    /// Why it takes so long, and that a change asks again.
     pub exact: SharedString,
     /// The four values that are remembered.
     pub settings: SharedString,
+}
+
+/// How long a cost question has been on the screen, for the keys that answer
+/// it.
+///
+/// The question comes up as soon as the vault's file has been read, which can
+/// be in the middle of a password. The Return at its end is about the
+/// password and not about a question nobody has read, so it allows nothing,
+/// and the question stays. A click needs no such rule: the question takes the
+/// place of the button, so a click that was meant for the old one misses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CostOnScreen {
+    cost: KdfCost,
+    since: Instant,
+    /// It came up over a password that was being typed, and no key has been
+    /// turned away since.
+    over_typing: bool,
+}
+
+impl CostOnScreen {
+    /// What `before` becomes when `cost` is what the screen asks about now.
+    /// `typing`: whether something stands in the password field.
+    pub fn next(
+        before: Option<Self>,
+        cost: Option<KdfCost>,
+        typing: bool,
+        now: Instant,
+    ) -> Option<Self> {
+        let cost = cost?;
+        Some(before.filter(|before| before.cost == cost).unwrap_or(Self {
+            cost,
+            since: now,
+            over_typing: typing,
+        }))
+    }
+
+    /// The window was in the background, where nobody read the question.
+    pub fn back_in_front(&mut self, now: Instant) {
+        self.since = now;
+    }
+
+    /// Whether a key pressed now answers the question. `in_field`: the caret
+    /// is in a field, so that the key may belong to what was typed there. One
+    /// that is turned away begins the second anew, which also turns away its
+    /// repetitions while it is held.
+    pub fn takes_key(&mut self, in_field: bool, now: Instant) -> bool {
+        let read = now.saturating_duration_since(self.since) >= COST_READ_AFTER;
+        if read && !(in_field && self.over_typing) {
+            return true;
+        }
+        self.since = now;
+        self.over_typing = false;
+        false
+    }
 }
 
 impl Facts {
@@ -197,15 +263,22 @@ impl Facts {
             return Stage::Unusable { why, error: kept };
         }
 
-        let about_typing = self.failure.is_some_and(is_about_what_was_typed);
+        let about_password = self.failure.is_some_and(is_about_the_password);
+        let about_key_file = self.failure == Some(UnlockFailure::KeyFile);
         // A key file that is only known to lie next to the vault does not
         // bring up the fields: Touch ID uses it without them.
         let password = way == Way::MasterPassword
             || self.password_wanted
             || self.key_file_wanted
-            || about_typing;
+            || about_password
+            || about_key_file;
         // The last thing that was pressed comes first.
         let error = kept.or_else(|| match (&self.failure, &self.touch_id_failure) {
+            // Touch ID was asked while something stood in a field, so the
+            // field is still there.
+            (Some(UnlockFailure::FileMissing), _) if self.file_missing => {
+                Some(self.file_missing_sentence())
+            }
             (Some(failure), _) => failure_sentence(*failure),
             (None, Some(failure)) => touch_id_sentence(failure),
             (None, None) => None,
@@ -219,14 +292,12 @@ impl Facts {
             way: if password { Way::MasterPassword } else { way },
             second,
             password: password.then(|| PasswordField {
-                wrong: about_typing && !self.touch_id_kept,
+                wrong: about_password && !self.touch_id_kept,
+                key_file_wrong: about_key_file && !self.touch_id_kept,
                 caps_lock: self.caps_lock && self.password_focused,
                 written_down: self.wrong_passwords >= WRONG_PASSWORDS_BEFORE_HINT
                     && self.failure.is_some_and(UnlockFailure::is_wrong_password),
-                key_file: if self.key_file_known
-                    || self.key_file_wanted
-                    || self.failure == Some(UnlockFailure::KeyFile)
-                {
+                key_file: if self.key_file_known || self.key_file_wanted || about_key_file {
                     KeyFile::Field
                 } else if second.is_some() {
                     KeyFile::Hidden
@@ -252,19 +323,23 @@ impl Facts {
         // Never a field away from under someone who types into it: sending it
         // finds out about the file as well.
         (self.file_missing && !self.password_wanted && !self.key_file_wanted)
-            .then(|| tr!("quick.locked.file_missing", vault = &self.vault))
+            .then(|| self.file_missing_sentence())
+    }
+
+    fn file_missing_sentence(&self) -> SharedString {
+        tr!("quick.locked.file_missing", vault = &self.vault)
     }
 }
 
-/// Whether `failure` is about the password or the key file, rather than
-/// about the vault's file.
-fn is_about_what_was_typed(failure: UnlockFailure) -> bool {
+/// Whether `failure` is about the password, rather than about the key file or
+/// the vault's file. One that may be about either of the first two counts:
+/// both have to be typed again.
+fn is_about_the_password(failure: UnlockFailure) -> bool {
     matches!(
         failure,
         UnlockFailure::NothingEntered
             | UnlockFailure::WrongPassword { .. }
             | UnlockFailure::SavedPassword
-            | UnlockFailure::KeyFile
     )
 }
 
@@ -290,7 +365,7 @@ fn failure_sentence(failure: UnlockFailure) -> Option<SharedString> {
             | LimitExceeded::AesRounds => tr!("lock.error.too_long"),
         },
         // The question is on the screen. A file that was missing is back, or
-        // the screen would say so instead of this.
+        // the screen would have said so before it came to this.
         UnlockFailure::CostQuestion | UnlockFailure::FileMissing => return None,
     })
 }
@@ -327,7 +402,7 @@ fn cost_question(cost: &KdfCost) -> CostQuestion {
             "lock.tech.settings",
             variant = variant,
             memory = memory(cost.memory, language),
-            iterations = fmt::integer(cost.iterations, language),
+            iterations = tp!("lock.tech.iterations", cost.iterations as usize),
             threads = tp!("lock.tech.threads", cost.parallelism as usize),
         ),
     }
@@ -346,6 +421,40 @@ fn memory(bytes: u64, language: i18n::Language) -> String {
         (bytes, "B")
     };
     format!("{} {unit}", fmt::integer(count, language))
+}
+
+/// The name of the vault at `path` as the screen shows it. When one of the
+/// `known` vaults in another folder has the same name, the folder stands next
+/// to it: whoever types a password has to see which vault it is for.
+pub fn shown_name<'a>(path: &Path, known: impl IntoIterator<Item = &'a Path>) -> SharedString {
+    let name = vault_name(path);
+    let folders = |path: &Path| -> Vec<String> {
+        let folders = path.parent().into_iter().flat_map(Path::components);
+        folders
+            .filter(|folder| matches!(folder, Component::Normal(_)))
+            .map(|folder| folder.as_os_str().to_string_lossy().into_owned())
+            .collect()
+    };
+    let own = folders(path);
+    // As many folders as it takes to tell it from every other one.
+    let needed = known
+        .into_iter()
+        .filter(|other| *other != path && vault_name(other) == name)
+        .map(|other| {
+            let theirs = folders(other);
+            let pairs = own.iter().rev().zip(theirs.iter().rev());
+            pairs.take_while(|(own, theirs)| own == theirs).count() + 1
+        })
+        .max();
+    let Some(needed) = needed.filter(|_| !own.is_empty()) else {
+        return name;
+    };
+    let folder = own[own.len().saturating_sub(needed)..].join("/");
+    tr!(
+        "lock.vault_in_folder",
+        vault = name,
+        folder = display_untrusted(&folder)
+    )
 }
 
 impl Way {
@@ -416,6 +525,60 @@ mod tests {
         iterations: 40,
         parallelism: 4,
     };
+
+    #[test]
+    fn a_key_answers_the_cost_question_once_it_has_stood_for_a_second() {
+        let start = Instant::now();
+        let after = |ms| start + Duration::from_millis(ms);
+        let asked = || CostOnScreen::next(None, Some(COST), false, start).expect("a question");
+        for in_field in [false, true] {
+            assert!(!asked().takes_key(in_field, start));
+            assert!(!asked().takes_key(in_field, after(999)));
+            assert!(asked().takes_key(in_field, after(1_000)));
+        }
+        // One that came too early does not count towards the next, and
+        // neither do its repetitions while the key is held.
+        let mut held = asked();
+        for ms in (900..5_000).step_by(90) {
+            assert!(!held.takes_key(true, after(ms)), "held for {ms} ms");
+        }
+        assert!(held.takes_key(true, after(6_000)));
+    }
+
+    /// Someone types for as long as they like and does not look up.
+    #[test]
+    fn the_return_after_a_password_is_no_answer_to_a_question_that_came_up_meanwhile() {
+        let start = Instant::now();
+        let after = |ms| start + Duration::from_millis(ms);
+        let asked = CostOnScreen::next(None, Some(COST), true, start).expect("a question");
+        let mut typing = asked;
+        assert!(!typing.takes_key(true, after(20_000)));
+        assert!(!typing.takes_key(true, after(20_999)));
+        assert!(typing.takes_key(true, after(22_000)), "the next one is");
+        // Whoever went on to a button has seen what it says.
+        let mut on_a_button = asked;
+        assert!(on_a_button.takes_key(false, after(1_000)));
+    }
+
+    #[test]
+    fn the_second_begins_with_the_question() {
+        let start = Instant::now();
+        let after = |ms| start + Duration::from_millis(ms);
+        let first = CostOnScreen::next(None, Some(COST), false, start);
+        let same = CostOnScreen::next(first, Some(COST), true, after(700));
+        assert_eq!(same, first, "it is the same question");
+        let other = KdfCost {
+            iterations: 41,
+            ..COST
+        };
+        let mut next = CostOnScreen::next(first, Some(other), false, after(700)).expect("another");
+        assert!(!next.takes_key(false, after(1_100)), "another question");
+        assert_eq!(CostOnScreen::next(first, None, false, after(700)), None);
+        // Nobody read it while another window was in front.
+        let mut behind = first.expect("a question");
+        behind.back_in_front(after(9_000));
+        assert!(!behind.takes_key(false, after(9_500)));
+    }
 
     #[test]
     fn the_one_button_is_the_way_that_works_right_now() {
@@ -678,7 +841,11 @@ mod tests {
                 ..facts()
             };
             let why = tr!("quick.locked.file_missing", vault = "Team");
-            assert_eq!(gone.stage(), Stage::Unusable { why, error: None });
+            let stage = Stage::Unusable {
+                why: why.clone(),
+                error: None,
+            };
+            assert_eq!(gone.stage(), stage);
             // Not away from under someone who types.
             for typing in [
                 Facts {
@@ -691,6 +858,13 @@ mod tests {
                 },
             ] {
                 assert!(ask(&typing).password.is_some());
+                // Touch ID was asked instead, and found no file.
+                let asked = Facts {
+                    failure: Some(UnlockFailure::FileMissing),
+                    ..typing
+                };
+                assert_eq!(ask(&asked).error, Some(why.clone()));
+                assert!(!field(&asked).wrong, "nothing typed is wrong");
             }
         }
     }
@@ -721,6 +895,55 @@ mod tests {
         assert!(!field(&other).written_down);
         assert!(!field(&other).wrong, "nothing typed is wrong");
         assert_eq!(ask(&other).error, Some(tr!("msg.file_incomplete")));
+    }
+
+    /// The sentence stands at the field it is about, and the edge of the
+    /// other one shows nothing.
+    #[test]
+    fn a_key_file_that_cannot_be_read_is_said_at_its_field() {
+        let unreadable = Facts {
+            failure: Some(UnlockFailure::KeyFile),
+            ..facts()
+        };
+        assert_eq!(ask(&unreadable).error, Some(tr!("lock.error.key_file")));
+        let shown = field(&unreadable);
+        assert_eq!(shown.key_file, KeyFile::Field);
+        assert!(shown.key_file_wrong && !shown.wrong);
+        // It may be either of the two, and the password was typed last.
+        let one_of_them = field(&Facts {
+            failure: Some(UnlockFailure::WrongPassword { key_file: true }),
+            ..facts()
+        });
+        assert!(one_of_them.wrong && !one_of_them.key_file_wrong);
+        let kept = field(&Facts {
+            touch_id_kept: true,
+            ..unreadable
+        });
+        assert!(!kept.key_file_wrong, "the sentence is about Touch ID");
+    }
+
+    #[test]
+    fn a_vault_with_the_name_of_another_shows_its_folder() {
+        let work = Path::new("/Users/me/Clients/Work.kdbx");
+        let shown = |others: &[&str]| shown_name(work, others.iter().map(Path::new));
+        let name = SharedString::from("Work");
+        assert_eq!(shown(&[]), name);
+        for no_twin in [
+            "/Users/me/Clients/Work.kdbx",
+            "/Users/me/Private/Home.kdbx",
+            "/Users/me/Private/work notes.kdbx",
+        ] {
+            assert_eq!(shown(&[no_twin]), name, "{no_twin}");
+        }
+        assert_eq!(shown(&["/Users/me/Work.kdbx"]), "Work in Clients");
+        // As many folders as it takes.
+        let twins = ["/Volumes/Share/Clients/Work.kdbx", "/Users/me/Work.kdbx"];
+        assert_eq!(shown(&twins), "Work in me/Clients");
+        let deeper = ["/Backup/Users/me/Clients/Work.kdbx"];
+        assert_eq!(shown(&deeper), "Work in Users/me/Clients");
+        // A folder's name is text from the disk like the file's.
+        let turned = Path::new("/a/gro\u{202E}up/Work.kdbx");
+        assert_eq!(shown_name(turned, [work]), "Work in group");
     }
 
     #[test]
@@ -766,6 +989,12 @@ mod tests {
         assert_eq!(memory(1024 * 1024 * 1024, Language::German), "1.024 MiB");
         assert_eq!(memory(1024 * 1024 + 1024, Language::English), "1,025 KiB");
         assert_eq!(memory(1025, Language::English), "1,025 B");
+        let settings = |iterations| {
+            let cost = KdfCost { iterations, ..COST };
+            cost_question(&cost).settings
+        };
+        assert!(settings(1).contains("1 iteration,"), "{}", settings(1));
+        assert!(settings(4000).contains("4,000 iterations,"));
     }
 
     #[test]

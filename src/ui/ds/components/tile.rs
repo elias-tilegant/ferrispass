@@ -129,7 +129,6 @@ impl Tile {
         }
         let (surface, ink) = match &self.face {
             Face::Monogram(_) if !self.bare => (colors.tile_sid_bg, colors.tile_sid_text),
-            // The ink is for the globe, when the icon is too small to show.
             Face::Website(_) => (colors.tile_icon_bg, colors.tile_glyph),
             _ if self.selected => (colors.tile_selected_bg, colors.tile_selected_glyph),
             _ => (colors.tile_bg, colors.tile_glyph),
@@ -143,7 +142,15 @@ impl Tile {
 }
 
 impl RenderOnce for Tile {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // An icon too small to be drawn leaves the globe, on the globe's tile.
+        if let Face::Website(icon) = &self.face
+            && icon
+                .fitted(u(GLYPH).to_pixels(window.rem_size()), window.scale_factor())
+                .is_none()
+        {
+            self.face = Face::Glyph(Box::new(FpIcon::TypeWeb.into()));
+        }
         let look = self.look(cx.ds().colors);
         let glyph = |icon: Icon| icon.size(u(GLYPH)).text_color(look.ink);
         let face: AnyElement = match self.face {
@@ -205,6 +212,11 @@ mod tests {
         Tile::website(decode(&png(64, 64)))
     }
 
+    /// An icon that is never drawn at the size of a tile.
+    fn too_small() -> Tile {
+        Tile::website(decode(&png(64, 8)))
+    }
+
     type Build = fn() -> Tile;
 
     /// Every face, by name.
@@ -257,6 +269,7 @@ mod tests {
             (with_icon, false, false, true),
             (with_icon, true, false, true),
             (|| Tile::website(None), false, false, false),
+            (too_small, false, false, false),
         ] {
             let cx = probe::window(cx, move |_, _| build().bare(bare).into_any_element());
             assert_eq!(cx.debug_bounds("fp-tile-monogram").is_some(), letters);

@@ -73,6 +73,11 @@ impl InMemoryBiometricStore {
         }
     }
 
+    /// Opens or closes the lid.
+    pub fn set_available(&self, available: bool) {
+        self.inner.lock().unwrap().available = available;
+    }
+
     /// Force the next `retrieve` call to fail with `err`. Cleared after
     /// one call.
     pub fn fail_next_retrieve(&self, err: BiometricError) {

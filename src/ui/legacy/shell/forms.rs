@@ -6,12 +6,17 @@ use super::*;
 
 impl AppShell {
     pub(super) fn clear_unlock_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_typed_password(window, cx);
+        self.keyfile_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+    }
+
+    /// Empties the master password field, which shows dots again.
+    pub(super) fn clear_typed_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.password_input.update(cx, |input, cx| {
             input.set_masked(true, window, cx);
             input.set_value("", window, cx);
         });
-        self.keyfile_input
-            .update(cx, |input, cx| input.set_value("", window, cx));
     }
 
     pub fn arm_perma_delete(&mut self, entry_id: String, cx: &mut Context<Self>) {

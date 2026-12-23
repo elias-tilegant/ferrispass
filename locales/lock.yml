@@ -8,6 +8,10 @@ lock:
   title:
     en: FerrisPass is locked
     de: FerrisPass ist gesperrt
+  # The vault's name, when another one the app knows has the same name.
+  vault_in_folder:
+    en: "%{vault} in %{folder}"
+    de: "%{vault} in %{folder}"
   unlock:
     en: Unlock
     de: Entsperren
@@ -18,8 +22,8 @@ lock:
   key_file:
     # The button that brings up the field, for a vault that may need one.
     use:
-      en: Unlock with a key file
-      de: Mit Schlüsseldatei entsperren
+      en: Use a key file
+      de: Schlüsseldatei verwenden
     label:
       en: Key file
       de: Schlüsseldatei
@@ -51,8 +55,8 @@ lock:
       en: Unlocking takes more than a minute.
       de: Entsperren dauert länger als eine Minute.
     exact:
-      en: This vault is protected more strongly than usual. You allow exactly these settings. If they go up, you are asked again.
-      de: Dieser Tresor ist stärker gesichert als üblich. Du erlaubst genau diese Einstellungen. Steigen sie, wirst du wieder gefragt.
+      en: This vault is protected more strongly than usual. If these settings change, you are asked again.
+      de: Dieser Tresor ist stärker gesichert als üblich. Ändern sich diese Einstellungen, wirst du wieder gefragt.
     allow:
       en: Allow and unlock
       de: Erlauben und entsperren
@@ -65,8 +69,15 @@ lock:
   # The settings a cost question is about, in the words KeePassXC shows them.
   tech:
     settings:
-      en: "%{variant}, %{memory}, %{iterations} iterations, %{threads}"
-      de: "%{variant}, %{memory}, %{iterations} Durchläufe, %{threads}"
+      en: "%{variant}, %{memory}, %{iterations}, %{threads}"
+      de: "%{variant}, %{memory}, %{iterations}, %{threads}"
+    iterations:
+      one:
+        en: "%{count} iteration"
+        de: "%{count} Durchlauf"
+      other:
+        en: "%{count} iterations"
+        de: "%{count} Durchläufe"
     threads:
       one:
         en: "%{count} thread"
@@ -98,7 +109,7 @@ lock:
     # Said over the vault, which is unlocked by then.
     enable_failed:
       en: Touch ID couldn't be enabled. Try again the next time you unlock this vault.
-      de: Touch ID ließ sich nicht einschalten. Versuch es beim nächsten Entsperren noch einmal.
+      de: Touch ID ließ sich nicht einschalten. Versuch es beim nächsten Entsperren dieses Tresors noch einmal.
   # macOS shields what is typed into the field from other apps, unless it
   # refuses to.
   secure_input_refused:

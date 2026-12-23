@@ -572,10 +572,7 @@ impl AppShell {
                     shell.automatic_biometric_attempted_for = None;
                 }
                 shell.schedule_automatic_biometric_unlock(window, cx);
-                shell.put_caret_into_password(window, cx);
-                // The file may be back, and Caps Lock may have changed.
-                shell.look_for_vault_file(window, cx);
-                shell.note_modifiers(window, cx);
+                shell.lock_screen_is_back(window, cx);
             }),
             // "System" has to mean "follow the system", not "read it once at
             // startup": macOS switches appearance at sunset for a lot of

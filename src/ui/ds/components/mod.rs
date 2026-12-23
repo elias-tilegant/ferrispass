@@ -96,7 +96,7 @@ pub use search_group::SearchGroup;
 pub use secret_field::{CopyState, SecretField};
 pub use shortcut::Shortcut;
 pub use switch::Switch;
-pub use text_field::{CapsuleField, NoteTone, TextField, field_box, field_note};
+pub use text_field::{CapsuleField, NoteTone, TextField, field_box, field_note, field_with_notes};
 pub use tile::Tile;
 pub use vault_badge::{VaultBadge, initial_for};
 
