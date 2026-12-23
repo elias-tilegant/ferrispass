@@ -12,14 +12,14 @@ glossary:
       en: Remote access
       de: Fernzugang
     web_login:
-      en: Web login
-      de: Web-Zugang
+      en: Login
+      de: Login
     server:
       en: Server
       de: Server
     secure_note:
-      en: Secure note
-      de: Sichere Notiz
+      en: Note
+      de: Notiz
   vault:
     personal:
       en: Personal vault

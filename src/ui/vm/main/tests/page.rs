@@ -856,7 +856,7 @@ fn the_line_under_the_title_names_kind_folder_and_vault() {
             line("Nordhafen AG/Nordhafen VPN"),
             said("Fernzugang", Some("Nordhafen AG"))
         );
-        assert_eq!(line("Postfach"), said("Web-Zugang", None));
+        assert_eq!(line("Postfach"), said("Login", None));
     });
 }
 
@@ -964,7 +964,10 @@ fn a_folder_without_a_readable_name_leaves_no_hole_in_the_path() {
     window.search("nhp");
     window.vm.pick_first();
     window.refresh();
-    assert_eq!(window.entry().folder.as_deref(), Some("Werk"));
+    assert_eq!(
+        window.entry().folder.as_deref(),
+        Some("Werk, Untitled folder")
+    );
 }
 
 /// A system whose client only the title says, and one without a system id.
@@ -1055,7 +1058,12 @@ fn an_entry_says_no_kind_it_does_not_have() {
         }
         assert_eq!(
             said("Alarmanlage"),
-            entry(ListKind::Note, None, None, "Alarmanlage, Privat")
+            entry(
+                ListKind::Note,
+                Some("Notiz"),
+                Some("Notiz"),
+                "Notiz Alarmanlage, Privat"
+            )
         );
         assert_eq!(
             said("WLAN"),
@@ -1379,5 +1387,349 @@ fn ferris_stands_under_no_match_only_when_every_vault_was_searched() {
         let page = no_match(&[], true);
         assert!(!page.ferris, "an unlocked vault he did not look into");
         assert_eq!(names(&page.not_searched), ["Privat"]);
+    });
+}
+
+// ------------------------------------------- what a protected field says --
+
+/// Every field of the system is protected. What it is, its role and that it
+/// is production come from them all the same, and nothing they hold does.
+#[test]
+fn protected_fields_say_what_an_entry_is_and_nothing_else() {
+    in_german(|| {
+        let mut window = open(vault(|root| {
+            folder(root, "Werk", |werk| {
+                new("Finanzen")
+                    .login("N.WEISS")
+                    .secret("SAP_HOST", "geheim.example")
+                    .secret("SAP_INSTANCE", "00")
+                    .secret("SAP_SID", "QXP")
+                    .secret("SAP_CLIENT", "815")
+                    .secret("SAP_LINE", "Geheimlinie")
+                    .add(werk);
+                system("QXD 815").add(werk);
+                new("Zugang")
+                    .login("nora")
+                    .secret("REMOTE_CLIENT", "Geheimprogramm")
+                    .add(werk);
+            });
+        }));
+        let row = window.row("Werk/Finanzen").clone();
+        assert_eq!(row.kind, ListKind::Sap);
+        assert_eq!(row.role, Some(SystemRole::Production));
+        assert!(row.production);
+        assert_eq!(row.sid, None);
+        assert_eq!(
+            row.accessible_name(&"Beratung".into()),
+            "SAP-System Finanzen, Produktivsystem, Werk, N.WEISS, Beratung"
+        );
+
+        window.pick("Werk/Finanzen");
+        let page = window.entry();
+        assert_eq!(page.what.as_deref(), Some("Produktivsystem"));
+        assert_eq!(
+            labels(page),
+            said("In Finanzen anmelden", None, None),
+            "the launch reads them too"
+        );
+        let first = page.first_step.as_ref().expect("a first step");
+        assert_eq!(first.name, "Zugang");
+        assert!(page.facts.is_empty());
+
+        // It may be the production system of the one beside it.
+        window.pick("Werk/QXD 815");
+        assert_eq!(window.entry().line, None);
+
+        window.pick("Werk/Zugang");
+        let page = window.entry();
+        assert_eq!(page.kind, ListKind::Remote);
+        assert_eq!(page.what.as_deref(), Some("Fernzugang"));
+        assert!(page.facts.is_empty(), "the program is not said");
+
+        for path in ["Werk/Finanzen", "Werk/QXD 815", "Werk/Zugang"] {
+            window.pick(path);
+            for text in secrets::texts(&window.vm) {
+                for secret in ["geheim", "Geheim", "QXP"] {
+                    assert!(!text.contains(secret), "{secret} in {text}");
+                }
+            }
+        }
+    });
+}
+
+/// A title is a guess, a protected field is not. Where the two differ the
+/// window says nothing rather than something wrong.
+#[test]
+fn a_title_that_a_protected_field_contradicts_is_not_repeated_as_a_fact() {
+    in_german(|| {
+        let facts = |entry: New| -> Vec<String> {
+            let window = page_of(entry);
+            let facts = window.entry().facts.iter();
+            facts
+                .filter(|fact| fact.label == "Mandant")
+                .map(|fact| fact.value.to_string())
+                .collect()
+        };
+        let entry = || new("NHP 100").login("N.WEISS");
+        assert!(facts(entry().secret("SAP_CLIENT", "200")).is_empty());
+        assert_eq!(facts(entry().secret("SAP_CLIENT", "100")), ["100"]);
+        assert_eq!(facts(entry().field("SAP_CLIENT", "200")), ["200"]);
+        assert_eq!(facts(entry()), ["100"], "the title says it");
+
+        let window = page_of(entry().secret("SAP_SID", "NHD"));
+        let page = window.entry();
+        assert_eq!(page.sid, None);
+        assert_eq!(page.what.as_deref(), Some("Entwicklungssystem"));
+        assert!(!page.production);
+
+        let window = page_of(entry().secret("SAP_ROLE", "QAS"));
+        assert_eq!(window.entry().what.as_deref(), Some("Qualitätssystem"));
+
+        let vpn = new("Cisco VPN")
+            .login("nora")
+            .secret("REMOTE_CLIENT", "Forti");
+        let mut window = page_of(vpn);
+        window.around.typing = true;
+        window.refresh();
+        assert!(window.entry().facts.is_empty());
+        assert_eq!(
+            labels(window.entry()),
+            said("Passwort kopieren", None, Some("Eintippen ...")),
+            "nor does a button name another program"
+        );
+    });
+}
+
+// ------------------------------------- what lies loose says nothing --
+
+/// In the vault itself and in the folder that holds the customers everything
+/// lies beside everything. A VPN there leads to nothing in particular.
+#[test]
+fn what_lies_loose_beside_a_vpn_is_not_behind_it() {
+    let loose = |group: &mut GroupMut<'_>| {
+        new("Mullvad VPN").login("nora").add(group);
+        new("Zugang")
+            .login("nora")
+            .field("REMOTE_CLIENT", "GlobalProtect")
+            .add(group);
+        new("Raspberry Pi")
+            .login("pi")
+            .url("ssh://10.0.0.7")
+            .add(group);
+        system("NHP 100").add(group);
+    };
+    for customers in [None, Some("Kunden")] {
+        let mut window = open(vault(|root| match customers {
+            None => loose(root),
+            Some(name) => folder(root, name, |group| {
+                loose(group);
+                folder(group, "Nordhafen AG", |_| {});
+            }),
+        }));
+        let path = |title: &str| match customers {
+            None => title.to_string(),
+            Some(name) => format!("{name}/{title}"),
+        };
+        for title in ["Raspberry Pi", "NHP 100"] {
+            window.pick(&path(title));
+            assert_eq!(window.entry().first_step, None, "{title}, {customers:?}");
+        }
+        for title in ["Mullvad VPN", "Zugang"] {
+            window.pick(&path(title));
+            assert_eq!(window.entry().line, None, "{title}, {customers:?}");
+        }
+    }
+}
+
+/// A loose system may be anybody's, so what any customer has may be the one
+/// that seems to be missing beside it. And what is in the trash has no line.
+#[test]
+fn a_loose_system_claims_no_gap_a_customer_may_fill() {
+    in_german(|| {
+        let mut window = open(vault(|root| {
+            folder(root, "Kunden", |customers| {
+                system("NHD 100").add(customers);
+                system("NHP 100").add(customers);
+                folder(customers, "Nordhafen AG", |nordhafen| {
+                    system("NHQ 100").add(nordhafen);
+                });
+            });
+        }));
+        window.pick("Kunden/NHP 100");
+        let line = window.entry().line.clone().expect("a line");
+        assert_eq!(
+            columns(&line),
+            ["Entwicklung: NHD 100", "Produktion: NHP 100*"]
+        );
+        window.delete("Kunden/NHP 100");
+        window.go_to(Place::Trash);
+        window.pick("trash/NHP 100");
+        assert_eq!(window.entry().line, None);
+    });
+}
+
+// ------------------------------------- two that look the same --
+
+/// Two people sign in to one system. The line says who is who.
+#[test]
+fn two_users_of_one_system_are_told_apart_in_its_line() {
+    let mut window = open(vault(|root| {
+        folder(root, "SAP", |sap| {
+            system("NHD 100").add(sap);
+            for user in ["N.WEISS", "BASIS"] {
+                system("NHP 100").user(user).add(sap);
+            }
+            system("NHQ 100").user("").add(sap);
+            system("NHQ 100").user("DDIC").add(sap);
+        });
+        folder(root, "Allein", |alone| {
+            for user in ["N.WEISS", "BASIS"] {
+                system("BWP 200").user(user).add(alone);
+            }
+        });
+    }));
+    window.pick("SAP/NHD 100");
+    let line = window.entry().line.clone().expect("a line");
+    let mut said = columns(&line);
+    for column in &mut said {
+        let (role, systems) = column.split_once(": ").expect("a role");
+        let mut systems: Vec<&str> = systems.split("NHP 100, ").collect();
+        systems.sort();
+        *column = format!("{role}: {}", systems.join("|"));
+    }
+    assert_eq!(said[0], "Development: NHD 100*");
+    assert!(said[1].contains("NHQ 100, DDIC"), "{said:?}");
+    assert!(
+        said[2].contains("BASIS") && said[2].contains("N.WEISS"),
+        "{said:?}"
+    );
+    window.pick("Allein/BWP 200");
+    assert_eq!(window.entry().line, None, "one system is no line");
+}
+
+/// The entries used last stand outside every folder, so each says where it
+/// is and whose it is.
+#[test]
+fn two_entries_used_last_are_told_apart() {
+    let mut window = open(vault(|root| {
+        folder(root, "Work", |work| {
+            for user in ["nora", "nora-admin"] {
+                new("GitHub")
+                    .login(user)
+                    .url("https://git.example")
+                    .add(work);
+            }
+        });
+        new("Mail").login("nora").add(root);
+    }));
+    let keys: Vec<EntryKey> = window.list().rows().map(|row| row.key.clone()).collect();
+    for key in keys {
+        window.state.use_entry_for_test(key.as_str(), now());
+    }
+    window.refresh();
+    let Page::NothingSelected(page) = window.page() else {
+        panic!("{:?}", window.page());
+    };
+    let mut lines: Vec<&str> = page.days[0]
+        .rows
+        .iter()
+        .filter_map(|row| row.second_line.as_deref())
+        .collect();
+    lines.sort();
+    assert_eq!(lines, ["Work · nora", "Work · nora-admin", "nora"]);
+}
+
+/// Each customer has a vault, and an NHP 100 in it.
+#[test]
+fn the_question_names_the_vault_where_no_folder_tells_whose_it_is() {
+    in_german(|| {
+        let question = |in_folder: bool, others: bool| {
+            let mut window = open(vault(|root| {
+                let entry = system("NHP 100").field("SAP_CLIENT", "100");
+                if in_folder {
+                    folder(root, "SAP", |sap| {
+                        entry.add(sap);
+                    });
+                } else {
+                    entry.add(root);
+                }
+            }));
+            if others {
+                window.state.remember_for_test(LOCKED_VAULT);
+            }
+            window.refresh();
+            window.vm.pick_first();
+            window.refresh();
+            window.vm.press(PressedBy::Click, std::time::Instant::now());
+            window.refresh();
+            let asked = window.entry().question.clone().expect("a question");
+            asked
+                .strip_prefix("Du meldest dich in einem Produktivsystem an: ")
+                .expect("the question")
+                .to_string()
+        };
+        assert_eq!(question(false, false), "Beratung, NHP, Mandant 100.");
+        assert_eq!(question(true, false), "SAP, NHP, Mandant 100.");
+        assert_eq!(question(true, true), "Beratung, SAP, NHP, Mandant 100.");
+    });
+}
+
+/// A vault has one name, and it is the same in the sidebar, under a search,
+/// on the page, in the question and on the lock screen.
+#[test]
+fn a_vault_has_the_same_name_wherever_it_is_said() {
+    in_german(|| {
+        let mut window = open(vault(|root| {
+            system("NHP 100").add(root);
+        }));
+        window.refresh();
+        assert_eq!(
+            window.vm.sidebar().expect("a sidebar").rows[4].name,
+            "Beratung"
+        );
+        window.vm.pick_first();
+        window.refresh();
+        assert_eq!(window.entry().vault, "Beratung");
+
+        // Another one of that name is opened somewhere else meanwhile.
+        for twin in [
+            "/nonexistent/a/Beratung.kdbx",
+            "/other/ferrispass-window-tests/beratung.kdbx",
+        ] {
+            window.state.remember_for_test(twin);
+        }
+        window.refresh();
+        let name = "Beratung in nonexistent/ferrispass-window-tests";
+        assert_eq!(window.entry().vault, name);
+        window.vm.press(PressedBy::Click, std::time::Instant::now());
+        window.refresh();
+        let question = window.entry().question.clone().expect("a question");
+        assert!(question.starts_with(name), "{question}");
+        let vaults = |window: &Window| -> Vec<String> {
+            let rows = &window.vm.sidebar().expect("a sidebar").rows;
+            rows.iter()
+                .filter(|row| matches!(row.item, SidebarItem::Vault { .. }))
+                .map(|row| row.name.to_string())
+                .collect()
+        };
+        let mut all = vaults(&window);
+        all.sort();
+        assert_eq!(
+            all,
+            [
+                "Beratung in a",
+                name,
+                "beratung in other/ferrispass-window-tests",
+            ]
+        );
+        window.search("nhp");
+        let scope = window.list().head.scope.clone().expect("a scope");
+        assert_eq!(scope, format!("In {name}"));
+        window.search("no such thing");
+        let Page::NoMatch(page) = window.page() else {
+            panic!("{:?}", window.page());
+        };
+        assert_eq!(page.searched[0].name, name);
+        assert_eq!(page.locked.len(), 2);
     });
 }

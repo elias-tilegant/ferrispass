@@ -10,7 +10,10 @@
 use gpui::SharedString;
 use url::Url;
 
-use crate::ui::vm::panel::{NAME_MAX, display_untrusted};
+use crate::app::kinds::{KEY_LINE, KEY_ROLE, KEY_SID};
+use crate::domain::VaultEntry;
+use crate::launch::sap::{KEY_CLIENT, KEY_EXPERT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER};
+use crate::ui::vm::panel::{NAME_MAX, display_untrusted, shown_fields};
 
 /// The most characters of a title, a user or a host this window holds. The
 /// view cuts to the width it has and VoiceOver reads the whole name, so this
@@ -66,45 +69,88 @@ pub(super) fn notes(text: &str) -> Option<SharedString> {
 }
 
 /// An address as the window shows it: the host of a website, with its port
-/// when it has one of its own. Any other address stands there up to its path,
-/// but without the user and the password an address can carry
-/// (`ssh://root:secret@host`) and without what follows a `?` or `#`: a
-/// password there belongs to nobody's screen. `None` when there is no address,
-/// and when nobody can tell which part of it is the login.
+/// when it has one of its own, and the scheme before the host of any other
+/// address. Nothing else of it is shown. A user, a password, a seed or a
+/// token can stand in every other part, and a password there belongs to
+/// nobody's screen.
+///
+/// `None` when there is no address, and when nobody can tell for certain
+/// which part of it is the host. The page then says that there is an address
+/// and hides it like a password.
 pub(super) fn address(url: &str) -> Option<SharedString> {
     let url = url.trim();
-    if url.is_empty() {
+    if url.is_empty() || is_a_seed(url) {
         return None;
     }
     let (start, end) = authority(url);
-    if url[end..].contains('@') {
-        return host_before_a_stray_at(&url[start..end]);
+    if start == end {
+        return None;
+    }
+    // In `https://nas.example:5001/of/n@example` this `@` belongs to the
+    // path. In `https://nora:12/secret@nas.example` it ends a login whose
+    // password has a `/` nobody escaped, and what looks like the host and its
+    // port is the user and the start of the password.
+    if url[end..].contains('@') && !only_names_a_profile(&url[start..end], &url[end..]) {
+        return None;
     }
     let parsed = match Url::parse(url) {
         Err(url::ParseError::RelativeUrlWithoutBase) => Url::parse(&format!("https://{url}")),
         parsed => parsed,
-    };
-    let Ok(mut parsed) = parsed else {
-        return some_name(&without_login(url));
-    };
-    let Some(host) = parsed.host_str().map(str::to_string) else {
-        return some_name(&without_login(url));
-    };
-    if matches!(parsed.scheme(), "http" | "https") {
-        return some_name(&match parsed.port() {
-            Some(port) => format!("{host}:{port}"),
-            None => host,
-        });
     }
-    // Both fail only for an address that cannot carry a login at all.
-    let _ = parsed.set_username("");
-    let _ = parsed.set_password(None);
-    parsed.set_query(None);
-    parsed.set_fragment(None);
-    some_name(parsed.as_str())
+    .ok()?;
+    let Some(host) = parsed.host_str() else {
+        // `sap.example:8000/start` reads like the scheme `sap.example`. The
+        // number is a port or a PIN, so only what is before it is shown.
+        let (host, port) = url[start..end].split_once(':')?;
+        let is_port = !port.is_empty() && port.bytes().all(|digit| digit.is_ascii_digit());
+        return some_name(host).filter(|_| start == 0 && is_port && is_host(host));
+    };
+    if !is_host(host) {
+        return None;
+    }
+    let host = match parsed.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_string(),
+    };
+    some_name(&match parsed.scheme() {
+        "http" | "https" => host,
+        scheme => format!("{scheme}://{host}"),
+    })
+}
+
+/// Whether each `@` after the host starts a part of the path, as in
+/// `https://video.example/@nora`. Many websites write a profile like this.
+/// The host has to be one beyond doubt: it has a dot, and nothing in it can
+/// be the end of a user or the start of a password.
+fn only_names_a_profile(host: &str, rest: &str) -> bool {
+    host.contains('.')
+        && !host.contains([':', '@'])
+        && rest
+            .match_indices('@')
+            .all(|(at, _)| rest[..at].ends_with('/'))
+}
+
+/// Whether a host is made of what hosts are made of. The parser also takes
+/// `server=db;password=secret` for one.
+fn is_host(host: &str) -> bool {
+    let address = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'));
+    match address {
+        Some(address) => address
+            .chars()
+            .all(|sign| sign.is_ascii_hexdigit() || ".:".contains(sign)),
+        None => {
+            !host.is_empty()
+                && host
+                    .chars()
+                    .all(|sign| sign.is_alphanumeric() || "-._".contains(sign))
+        }
+    }
 }
 
 /// Where the part of an address that names the host begins and ends.
+/// Browsers take a backslash for a slash.
 fn authority(text: &str) -> (usize, usize) {
     let is_scheme = |text: &str| {
         text.is_empty()
@@ -117,54 +163,346 @@ fn authority(text: &str) -> (usize, usize) {
         .find("//")
         .filter(|at| is_scheme(&text[..*at]))
         .map_or(0, |at| at + 2);
-    (start, start + host_part(&text[start..]).len())
+    let end = text[start..]
+        .find(['/', '\\', '?', '#'])
+        .map_or(text.len(), |at| start + at);
+    (start, end)
 }
 
-/// `text` up to the first sign that ends the host part of an address.
-/// Browsers take a backslash for a slash.
-fn host_part(text: &str) -> &str {
-    let end = text.find(['/', '\\', '?', '#']).unwrap_or(text.len());
-    &text[..end]
+// ---------------------------------------------- secrets nobody marked --
+
+/// What the window shows of an entry: `shown_fields`, and of the fields
+/// somebody added only those that hold no secret. An SAP system without a
+/// protected password in its host reads the same as one whose host is
+/// protected.
+pub(super) fn shown(entry: &VaultEntry) -> VaultEntry {
+    let mut shown = shown_fields(entry);
+    shown
+        .custom_fields
+        .retain(|field| !holds_a_secret(&field.key, &field.value));
+    shown
 }
 
-/// The host of an address that has an `@` behind its host part.
+/// Whether a field somebody added has to stay hidden although the vault does
+/// not mark it as protected: it is called a password, a key or a seed, or a
+/// text in it looks like one or carries one.
 ///
-/// Two addresses look like that. In `https://nas.example:5001/of/n@example`
-/// it belongs to the path. In `https://nora:12/secret@nas.example` it ends a
-/// login whose password has a `/` nobody escaped, and what looks like a port
-/// is the start of the password. They cannot be told apart, so only what is
-/// harmless in both is shown: the piece before the colon, which is a host or
-/// a user, and only when it can be a host.
-fn host_before_a_stray_at(authority: &str) -> Option<SharedString> {
-    let (login, rest) = authority.rsplit_once('@').unwrap_or(("", authority));
-    let (host, port) = rest.split_once(':').unwrap_or((rest, "0"));
-    let is_port = !port.is_empty() && port.bytes().all(|digit| digit.is_ascii_digit());
-    if login.contains(':') || !is_port || !host.contains('.') {
-        return None;
-    }
-    some_name(host)
+/// Where nobody can tell it is hidden. The page treats it like a password, so
+/// the eye still shows it and a copy still takes it; a password that was
+/// shown cannot be taken back.
+pub(super) fn holds_a_secret(key: &str, value: &str) -> bool {
+    !is_read_for_sap(key) && names_a_secret(key)
+        || !is_plain(value)
+            && (is_a_seed(value)
+                || carries_a_login(value)
+                || carries_a_token(value)
+                || names_its_secret(value)
+                || is_a_command_with_a_password(value)
+                || is_a_route_with_a_password(value))
 }
 
-/// Text that is no address the parser knows, without what stands in front of
-/// the `@` in its host part.
-fn without_login(text: &str) -> String {
-    let (start, end) = authority(text);
-    match text[start..end].rfind('@') {
-        Some(at) => format!("{}{}", &text[..start], &text[start + at + 1..]),
-        None => text.to_string(),
+/// Whether `key` is one of the fields FerrisPass keeps an SAP system in. None
+/// of them is called what a secret is called.
+pub(super) fn is_read_for_sap(key: &str) -> bool {
+    [
+        KEY_HOST,
+        KEY_INSTANCE,
+        KEY_USER,
+        KEY_LANG,
+        KEY_CLIENT,
+        KEY_EXPERT,
+        KEY_SID,
+        KEY_ROLE,
+        KEY_LINE,
+    ]
+    .contains(&key)
+}
+
+/// Whether a value is a short word, a number or a host: too short for a seed
+/// or a token, and without the signs that every other form of a secret has.
+/// Most values are. Every field of every entry is looked at when a vault
+/// changes, and this keeps that short.
+fn is_plain(value: &str) -> bool {
+    let is_plain = |sign: u8| sign.is_ascii_alphanumeric() || b" ._".contains(&sign);
+    value.len() < 16 && value.bytes().all(is_plain)
+}
+
+/// Whether a field, or a part of a text, is called what secrets are called,
+/// the seed of a one-time code above all. KeePassXC, KeePass, KeeOtp,
+/// KeeTrayTOTP, 1Password and Bitwarden each have their own names for it, so
+/// this looks at the words in them. A short word counts only as a whole one:
+/// "Shipping" has no PIN in it and a "Secretary" keeps no secret.
+fn names_a_secret(name: &str) -> bool {
+    /// No other word has one of these in it.
+    const ANYWHERE: [&str; 7] = [
+        "password",
+        "passwort",
+        "passwört",
+        "passphrase",
+        "passcode",
+        "passwd",
+        "kennwort",
+    ];
+    /// Also written in one with what they open: "clientsecret".
+    const AT_THE_END: [&str; 8] = [
+        "secret",
+        "token",
+        "apikey",
+        "accesskey",
+        "authkey",
+        "privatekey",
+        "secretkey",
+        "otp",
+    ];
+    const WHOLE: [&str; 20] = [
+        "pass",
+        "pw",
+        "pwd",
+        "pin",
+        "pincode",
+        "puk",
+        "2fa",
+        "mfa",
+        "authenticator",
+        "authorization",
+        "credential",
+        "credentials",
+        "secrets",
+        "tokens",
+        "seed",
+        "geheim",
+        "geheimnis",
+        "geheimzahl",
+        "schlüssel",
+        "schluessel",
+    ];
+    /// Written with or without a space or a dash between them.
+    const TOGETHER: [&str; 6] = [
+        "twofactor",
+        "zweifaktor",
+        "onetimecode",
+        "einmalcode",
+        "recoverycode",
+        "backupcode",
+    ];
+    let mut words = words_of(name);
+    // "Password 2" and "PIN1" are called what they are called without it.
+    for word in &mut words {
+        let length = word
+            .trim_end_matches(|sign: char| sign.is_ascii_digit())
+            .len();
+        word.truncate(length);
+    }
+    words.retain(|word| !word.is_empty());
+    let Some(last) = words.last() else {
+        return false;
+    };
+    // "TimeOtp-Period", "TOTP Settings": how the code is made, not from what.
+    if ["settings", "period", "length", "algorithm", "counter"].contains(&last.as_str()) {
+        return false;
+    }
+    // Somebody can be the "Key User", so this one has to be what it is about.
+    last == "key"
+        || words.iter().any(|word| {
+            ANYWHERE.iter().any(|part| word.contains(part))
+                || AT_THE_END.iter().any(|end| word.ends_with(end))
+                || WHOLE.contains(&word.as_str())
+                || word.starts_with("otp")
+                || word.starts_with("totp")
+        })
+        || TOGETHER.iter().any(|part| words.concat().contains(part))
+}
+
+/// The words of a name in small letters: "TimeOtp-Secret" has three.
+fn words_of(name: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut after_small = false;
+    for sign in name.chars() {
+        if !sign.is_alphanumeric() || (after_small && sign.is_uppercase()) {
+            words.push(String::new());
+        }
+        if sign.is_alphanumeric()
+            && let Some(word) = words.last_mut()
+        {
+            word.extend(sign.to_lowercase());
+        }
+        after_small = sign.is_lowercase();
+    }
+    words.retain(|word| !word.is_empty());
+    words
+}
+
+/// Whether a text holds the seed of a one-time code, or is one: the address
+/// most programs write, Google Authenticator's export, Steam's and mOTP's
+/// forms of it, or the bare seed in Base32.
+fn is_a_seed(text: &str) -> bool {
+    let small = text.to_lowercase();
+    ["otpauth", "steam://", "motp://"]
+        .iter()
+        .any(|form| small.contains(form))
+        || is_base32(text)
+}
+
+/// Whether a text reads like a seed in Base32: at least 16 of its signs, in
+/// one piece or in groups of one size as they are shown for typing. Ordinary
+/// words have the same letters, so in small letters it needs a digit inside or
+/// the groups of four that seeds are shown in.
+fn is_base32(text: &str) -> bool {
+    let groups: Vec<&str> = text
+        .trim()
+        .trim_end_matches('=')
+        .split([' ', '-'])
+        .collect();
+    let signs = || groups.iter().flat_map(|group| group.chars());
+    let size = groups[0].len();
+    let alike = groups
+        .iter()
+        .enumerate()
+        .all(|(at, group)| group.len() == size || at + 1 == groups.len() && group.len() < size);
+    let is_seed = |sign: char| sign.is_ascii_alphabetic() || ('2'..='7').contains(&sign);
+    if signs().count() < 16 || !alike || size < 3 || !signs().all(is_seed) {
+        return false;
+    }
+    let small = signs().any(|sign| sign.is_ascii_lowercase());
+    let large = signs().any(|sign| sign.is_ascii_uppercase());
+    let digit_inside = || {
+        text.as_bytes()
+            .windows(2)
+            .any(|pair| pair[0].is_ascii_digit() && pair[1].is_ascii_alphabetic())
+    };
+    match (small, large) {
+        (false, true) => true,
+        (true, false) => groups.len() > 1 && size == 4 || digit_inside(),
+        _ => false,
     }
 }
 
-/// Whether a text may hold an address with a login in it. It is wide on
-/// purpose: a text that is hidden for nothing can still be shown with the
-/// eye, a password that was shown cannot be taken back.
-pub(super) fn may_hold_a_login(text: &str) -> bool {
-    text.split_once("://").is_some_and(|(_, rest)| {
-        host_part(rest).contains('@')
-            || rest
-                .rsplit_once('@')
-                .is_some_and(|(before, _)| before.contains(':'))
+/// Whether an `@` in a text may end a login: `https://nora:secret@host`,
+/// `nora:secret@host`, `scott/tiger@db`. An address to write to has neither
+/// a colon nor a slash in front of it.
+fn carries_a_login(text: &str) -> bool {
+    let Some((before, after)) = text.rsplit_once('@') else {
+        return false;
+    };
+    let before = before.trim_start();
+    let before = before.strip_prefix("mailto:").unwrap_or(before);
+    let word = before.split_whitespace().next_back().unwrap_or_default();
+    !after.trim().is_empty()
+        && (before.contains("//")
+            || word.contains(['/', '\\'])
+            || word.to_lowercase().contains("%3a")
+            || before
+                .split(':')
+                .skip(1)
+                .any(|part| !part.starts_with(char::is_whitespace)))
+}
+
+/// Whether an address in a text carries a secret behind its host: a value
+/// that is called one, `?token=...`, `?sig=...`, `/reset-password/8f3k2`, or a
+/// long one that nobody made up by hand. `?lang=de` is none.
+fn carries_a_token(text: &str) -> bool {
+    /// What only the values in an address are called.
+    const NAMES: [&str; 6] = ["code", "sig", "auth", "ticket", "jwt", "hmac"];
+    let is_name = |name: &str| {
+        names_a_secret(name)
+            || words_of(name).iter().any(|word| {
+                NAMES.contains(&word.as_str())
+                    || word.contains("session")
+                    || word.contains("signature")
+            })
+    };
+    text.split_whitespace().any(|word| {
+        // An address in the query of another one is escaped.
+        let tail = word[authority(word).1..]
+            .replace("%3D", "=")
+            .replace("%3d", "=")
+            .replace("%26", "&")
+            .replace("%2F", "/")
+            .replace("%2f", "/")
+            .replace("%3F", "?")
+            .replace("%3f", "?");
+        let parts: Vec<&str> = tail
+            .split(['/', '\\', '?', '#', '&', ';', ',', ':', '='])
+            .collect();
+        let said = |(at, _): (usize, &str)| {
+            let value = tail[at + 1..].split(['&', ';', '#']).next();
+            value.is_some_and(|value| !value.is_empty()) && is_name(name_before(&tail, at))
+        };
+        parts
+            .iter()
+            .any(|part| is_random(part) || !part.contains('-') && is_base32(part))
+            || tail.match_indices('=').any(said)
+            || parts.windows(2).any(|pair| {
+                is_name(pair[0]) && pair[1].contains(|sign: char| sign.is_ascii_digit())
+            })
     })
+}
+
+/// Whether a part of an address is a long value from a machine: at least 16
+/// signs that change again and again between letters and digits, or from small
+/// letters to large ones. Words, numbers and years between dashes do not.
+fn is_random(part: &str) -> bool {
+    let signs: Vec<char> = part.chars().collect();
+    let count = signs.iter().filter(|sign| sign.is_alphanumeric()).count();
+    let changes = signs
+        .windows(2)
+        .filter(|pair| {
+            let (one, next) = (pair[0], pair[1]);
+            one.is_alphabetic() && next.is_ascii_digit()
+                || one.is_ascii_digit() && next.is_alphabetic()
+                || one.is_lowercase() && next.is_uppercase()
+        })
+        .count();
+    count >= 16 && changes * 5 >= count
+}
+
+/// Whether a text names a secret and says it: `password=secret`,
+/// `Password: secret`, `key=...&step=30`, or a private key.
+fn names_its_secret(text: &str) -> bool {
+    text.to_lowercase().contains("private key")
+        || text.match_indices(['=', ':']).any(|(at, _)| {
+            !text[at + 1..].trim().is_empty() && names_a_secret(name_before(text, at))
+        })
+}
+
+/// The name in front of the sign at `at`: "Password" of `Password = secret`.
+fn name_before(text: &str, at: usize) -> &str {
+    let before = text[..at].trim_end_matches([' ', '"', '\'']);
+    let is_name = |sign: char| sign.is_alphanumeric() || "-_.".contains(sign);
+    let start = before
+        .char_indices()
+        .rev()
+        .take_while(|(_, sign)| is_name(*sign))
+        .last()
+        .map_or(before.len(), |(start, _)| start);
+    &before[start..]
+}
+
+/// Whether a text is a command with a password in it: `-pw secret`,
+/// `--password secret`, `-psecret`, `/p:secret`, `-u nora:secret`.
+fn is_a_command_with_a_password(text: &str) -> bool {
+    let mut words = text.split_whitespace().peekable();
+    while let Some(word) = words.next() {
+        let next = words.peek().copied().unwrap_or_default();
+        let small = word.to_lowercase();
+        let name = small.trim_start_matches(['-', '/']);
+        let is_option = small.starts_with('-') && !name.is_empty();
+        let gives_password = is_option
+            && (names_a_secret(name) || !small.starts_with("--") && name.starts_with('p'))
+            && (!next.is_empty() || name.len() > 2);
+        let gives_login = is_option && ["u", "user"].contains(&name) && next.contains(':');
+        if gives_password || gives_login || small.starts_with("/p:") {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a text is a route through SAProuters that gives one of them its
+/// password: `/H/host/S/3299/W/secret/H/host`, in older ones `/P/secret`.
+fn is_a_route_with_a_password(text: &str) -> bool {
+    let small = text.to_lowercase();
+    small.contains("/h/") && ["/w/", "/p/"].iter().any(|part| small.contains(part))
 }
 
 /// The scheme of an address, `ssh` or `https`, in lower case.
@@ -201,34 +539,38 @@ mod tests {
     }
 
     #[test]
-    fn an_address_shows_no_login_it_carries() {
+    fn an_address_shows_its_host_and_nothing_else() {
         for (url, shown) in [
             (
                 "https://n.weiss:geheim@service.brenner.example/start?a=1",
                 "service.brenner.example",
             ),
             ("service.brenner.example/start", "service.brenner.example"),
+            ("nora@service.brenner.example", "service.brenner.example"),
             ("https://nhp.example:8443/", "nhp.example:8443"),
+            ("https://[2001:db8::1]:8443/", "[2001:db8::1]:8443"),
             ("ssh://root:geheim@mw-db02:22", "ssh://mw-db02:22"),
             ("rdp://br-app01", "rdp://br-app01"),
-            ("https://n.weiss:geheim@:bad", "https://:bad"),
             ("https://nora:ge:he@im@host.example/", "host.example"),
-            (
-                "ssh://host.example/srv?key=geheim#geheim",
-                "ssh://host.example/srv",
-            ),
-            ("otpauth://totp/x?secret=GEHEIM", "otpauth://totp/x"),
+            ("ssh://host.example/srv?key=geheim#x", "ssh://host.example"),
+            ("smb://files.example/share;pw=geheim", "smb://files.example"),
+            ("https://video.example/@nora", "video.example"),
+            ("social.example/@nora/4711", "social.example"),
+            // The number may be a PIN and no port.
+            ("sap.example:8000/start?pw=geheim", "sap.example"),
+            ("nora:4711", "nora"),
         ] {
             assert_eq!(address(url).as_deref(), Some(shown), "{url}");
         }
-        assert_eq!(address("  "), None);
     }
 
     /// A password with a `/`, `?` or `#` that nobody escaped ends the host
-    /// part for every parser, and its first characters look like a port.
+    /// part for every parser, and its first characters look like a port. And
+    /// not every text in the place of an address is one.
     #[test]
-    fn an_address_whose_login_has_no_certain_end_shows_no_part_of_it() {
+    fn an_address_without_a_certain_host_is_not_shown_at_all() {
         for url in [
+            "  ",
             "https://nora:ge/heim@host.example",
             "https://nora:ge#heim@host.example",
             "https://nora:ge?heim@host.example",
@@ -237,56 +579,31 @@ mod tests {
             "https://nora:/geheim@host.example",
             "https://nora:ge@he.im/geheim@host.example",
             "https://nora@firma.example:ge/heim@host.example",
+            "https://nora@firma.example:12/geheim@host.example",
             "https://n.weiss:ge/heim@host.example",
             "https://geheim/geheim@host.example",
+            "https://nas.example:5001/of/nora@example.org",
+            "https://nas.example/of/nora@example.org",
+            "https://nora/@host.example",
+            "https://nora:12/@host.example",
+            "https://nora@firma.example/@host.example",
+            "https://nas.example/@nora/geheim@host.example",
             "ssh://root:ge/heim@host.example",
             "nora:ge/heim@host.example",
             "nora:ge//heim@host.example",
             "//nora:ge/heim@host.example",
+            "nora:geheim@host.example",
+            "nora:4711@host.example",
+            "https://n.weiss:geheim@:bad",
+            "otpauth://totp/x?secret=GEHEIM",
+            "jdbc:mysql://db.example/shop?password=geheim",
+            "Server=db.example;Password=geheim",
+            "sqlserver://db.example;password=geheim",
+            "cmd://putty.exe -ssh root@mw-db02 -pw geheim",
+            "file:///Users/nora/geheim.txt",
+            "https://{S:HOST}/start",
         ] {
             assert_eq!(address(url), None, "{url}");
-        }
-        // The first characters of the password would stand in the port.
-        for (url, shown) in [
-            (
-                "https://nas.example:5001/of/nora@example.org",
-                "nas.example",
-            ),
-            ("https://nas.example/@nora", "nas.example"),
-            (
-                "https://nora@nas.example/of/nora@example.org",
-                "nas.example",
-            ),
-            (
-                "https://nora@firma.example:12/geheim@host.example",
-                "firma.example",
-            ),
-        ] {
-            assert_eq!(address(url).as_deref(), Some(shown), "{url}");
-        }
-    }
-
-    #[test]
-    fn a_text_with_a_login_in_an_address_is_found() {
-        for text in [
-            "https://nora:geheim@b.example",
-            "https://geheim@b.example/start",
-            "https://nora:ge/heim@b.example",
-            "ssh://root:ge?heim@b.example",
-            "Zugang: https://nora:geheim@b.example, nur intern",
-            "https://a.example und https://nora:geheim@b.example",
-        ] {
-            assert!(may_hold_a_login(text), "{text}");
-        }
-        for text in [
-            "https://b.example/start?a=1",
-            "https://b.example:8443/",
-            "https://b.example/@nora",
-            "nora@example.org",
-            "Raum 4.12: links",
-            "",
-        ] {
-            assert!(!may_hold_a_login(text), "{text}");
         }
     }
 }

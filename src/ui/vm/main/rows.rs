@@ -80,9 +80,10 @@ pub struct EntryRow {
     /// The whole title. The view cuts it to the width there is.
     pub title: SharedString,
     /// What stands under the title: the folders where nothing else says
-    /// them, the line or the program, and the user. An entry with none of
-    /// them says its address or its kind. `None` when that is not known
-    /// either; the title stands alone then.
+    /// them, the line or the program, the client where the title does not say
+    /// it, and the user. An entry with none of them says its address or its
+    /// kind. `None` when that is not known either; the title stands alone
+    /// then.
     pub second_line: Option<SharedString>,
     pub role: Option<SystemRole>,
     pub production: bool,
@@ -126,7 +127,7 @@ impl EntryRow {
             parts = parts.customer(folder.clone());
         }
         if let Some(client) = &self.client {
-            parts = parts.client(format!("{} {client}", tr!("glossary.sap_client")));
+            parts = parts.client(client_words(client));
         }
         if let Some(user) = &self.user {
             parts = parts.user(user.clone());
@@ -189,7 +190,9 @@ pub struct KindCount {
 /// What stands above the rows.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ListHead {
-    /// The place. While a search is shown the kinds stand in its stead.
+    /// The place. A folder is named with the ones above it, as an entry in it
+    /// is: every customer can have a folder "SAP". While a search is shown the
+    /// kinds stand in its stead.
     pub name: SharedString,
     /// How many entries the list shows.
     pub count: usize,
@@ -229,6 +232,8 @@ impl ListVm {
 /// What decides on the list besides the vault.
 pub(super) struct Asked<'a> {
     pub place: &'a Place,
+    /// The name of the vault, see `sidebar::named`.
+    pub vault: &'a SharedString,
     pub query: &'a str,
     pub filter: Option<ListKind>,
     pub now: DateTime<Local>,
@@ -286,10 +291,10 @@ pub(super) fn build(index: &Index, vault: &OpenVault<'_>, asked: &Asked<'_>) -> 
     };
     ListVm {
         head: ListHead {
-            name: place_name(index, asked.place),
+            name: place_name(index, asked.place, asked.vault),
             count: shown.len(),
             searching,
-            scope: searching.then(|| tr!("main.search.scope", vault = index.vault)),
+            scope: searching.then(|| tr!("main.search.scope", vault = asked.vault)),
             kinds,
         },
         items,
@@ -320,7 +325,7 @@ fn listed<'i>(
     let found = vault
         .entries_in(asked.place, asked.query)
         .into_iter()
-        .map(|entry| EntryKey::new(&entry.id));
+        .map(|entry| index.key(&entry.id));
     if searching || matches!(asked.place, Place::RecentlyUsed) {
         return found.filter_map(|key| index.get(&key)).collect();
     }
@@ -358,7 +363,7 @@ fn grouped(index: &Index, shown: &[&Indexed], asked: &Asked<'_>) -> Rc<[ListItem
                 items.push(ListItem::Head(if group == 0 {
                     tr!("main.group.loose")
                 } else {
-                    index.folders[group].name.clone()
+                    index.folders[group].name()
                 }));
             }
             let said = Said::Folder(index.folders[group].depth);
@@ -366,17 +371,17 @@ fn grouped(index: &Index, shown: &[&Indexed], asked: &Asked<'_>) -> Rc<[ListItem
         }
         return items.into();
     }
-    // Beside SAP systems and the way to them a website is somebody's portal.
-    let at_work = shown
-        .iter()
-        .any(|entry| matches!(entry.kind, ListKind::Remote | ListKind::Sap));
+    // Beside SAP systems a website is somebody's portal. A VPN alone says
+    // nothing about work.
+    let at_work = shown.iter().any(|entry| entry.kind == ListKind::Sap);
     let mut last = None;
     let mut heads = 0;
     for entry in shown {
-        let head = kind_head(entry, at_work);
-        if last.as_ref() != Some(&head) {
-            items.push(ListItem::Head(head.clone()));
-            last = Some(head);
+        // Not by the words of the head: a line can be called like a kind.
+        let group = (entry.kind, &entry.line);
+        if last != Some(group) {
+            items.push(ListItem::Head(kind_head(entry, at_work)));
+            last = Some(group);
             heads += 1;
         }
         items.push(ListItem::Entry(row(index, entry, Said::Line, &asked.now)));
@@ -442,13 +447,18 @@ fn row(index: &Index, entry: &Indexed, said: Said, now: &DateTime<Local>) -> Ent
         | ListKind::Note
         | ListKind::Other => None,
     };
-    // A search has room for the folder and the user; what the line is can be
-    // read in the entry.
+    // A search has room for the folder, the client and the user; what the
+    // line is can be read in the entry.
     let what = what.filter(|_| said != Said::Nothing || folder.is_none());
-    let parts: Vec<SharedString> = [folder_unsaid, what, entry.user.clone()]
-        .into_iter()
-        .flatten()
-        .collect();
+    let parts: Vec<SharedString> = [
+        folder_unsaid,
+        what,
+        unsaid_client(entry),
+        entry.user.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     EntryRow {
         key: entry.key.clone(),
         kind: entry.kind,
@@ -473,15 +483,26 @@ fn row(index: &Index, entry: &Indexed, said: Said, now: &DateTime<Local>) -> Ent
     }
 }
 
-/// A row outside the list, for the entries used last.
+/// A row outside the list, for the entries used last. Nothing above it says
+/// where it is, as under a search.
 pub(super) fn lone_row(index: &Index, entry: &Indexed, now: &DateTime<Local>) -> EntryRow {
-    let mut row = row(index, entry, Said::Nothing, now);
-    row.second_line = row
-        .folder
-        .clone()
-        .or_else(|| row.user.clone())
-        .or_else(|| instead(entry));
-    row
+    row(index, entry, Said::Nothing, now)
+}
+
+/// The client of an SAP system in words, unless its title has the number.
+fn unsaid_client(entry: &Indexed) -> Option<SharedString> {
+    let client = entry.client.as_ref()?;
+    let said = entry.own_title.as_ref().is_some_and(|title| {
+        title
+            .split(|sign: char| !sign.is_alphanumeric())
+            .any(|word| word == &client[..])
+    });
+    (!said).then(|| client_words(client))
+}
+
+/// "Client 100".
+fn client_words(client: &str) -> SharedString {
+    format!("{} {client}", tr!("glossary.sap_client")).into()
 }
 
 /// What stands under a title when there is no folder and no user to name.
@@ -494,7 +515,7 @@ fn instead(entry: &Indexed) -> Option<SharedString> {
         .or_else(|| entry.has_code.then(|| tr!("glossary.one_time_code")))
 }
 
-pub(super) fn place_name(index: &Index, place: &Place) -> SharedString {
+fn place_name(index: &Index, place: &Place, vault: &SharedString) -> SharedString {
     match place {
         Place::AllItems => tr!("main.place.all"),
         Place::Favorites => tr!("main.place.favorites"),
@@ -504,9 +525,8 @@ pub(super) fn place_name(index: &Index, place: &Place) -> SharedString {
         Place::Tag(tag) => super::names::name(tag),
         Place::Group(id) => index
             .folder(id)
-            .map(|folder| folder.name.clone())
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| index.vault.clone()),
+            .and_then(|folder| index.path_below(folder, 0))
+            .unwrap_or_else(|| vault.clone()),
     }
 }
 

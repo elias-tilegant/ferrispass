@@ -425,7 +425,9 @@ fn memory(bytes: u64, language: i18n::Language) -> String {
 
 /// The name of the vault at `path` as the screen shows it. When one of the
 /// `known` vaults in another folder has the same name, the folder stands next
-/// to it: whoever types a password has to see which vault it is for.
+/// to it: whoever types a password has to see which vault it is for. Large
+/// and small letters make no difference, neither to most disks nor to
+/// somebody who reads in a hurry.
 pub fn shown_name<'a>(path: &Path, known: impl IntoIterator<Item = &'a Path>) -> SharedString {
     let name = vault_name(path);
     let folders = |path: &Path| -> Vec<String> {
@@ -435,15 +437,16 @@ pub fn shown_name<'a>(path: &Path, known: impl IntoIterator<Item = &'a Path>) ->
             .map(|folder| folder.as_os_str().to_string_lossy().into_owned())
             .collect()
     };
+    let alike = |one: &str, other: &str| one.to_lowercase() == other.to_lowercase();
     let own = folders(path);
     // As many folders as it takes to tell it from every other one.
     let needed = known
         .into_iter()
-        .filter(|other| *other != path && vault_name(other) == name)
+        .filter(|other| *other != path && alike(&vault_name(other), &name))
         .map(|other| {
             let theirs = folders(other);
             let pairs = own.iter().rev().zip(theirs.iter().rev());
-            pairs.take_while(|(own, theirs)| own == theirs).count() + 1
+            pairs.take_while(|(own, theirs)| alike(own, theirs)).count() + 1
         })
         .max();
     let Some(needed) = needed.filter(|_| !own.is_empty()) else {
@@ -944,6 +947,16 @@ mod tests {
         // A folder's name is text from the disk like the file's.
         let turned = Path::new("/a/gro\u{202E}up/Work.kdbx");
         assert_eq!(shown_name(turned, [work]), "Work in group");
+    }
+
+    /// Most disks take "Work" and "work" for one name, and so does an eye in
+    /// a hurry.
+    #[test]
+    fn a_name_that_differs_in_large_and_small_letters_only_is_the_same() {
+        let work = Path::new("/Users/me/Clients/Work.kdbx");
+        let shown = |other: &str| shown_name(work, [Path::new(other)]);
+        assert_eq!(shown("/Users/me/Private/work.kdbx"), "Work in Clients");
+        assert_eq!(shown("/Users/you/CLIENTS/WORK.kdbx"), "Work in me/Clients");
     }
 
     #[test]

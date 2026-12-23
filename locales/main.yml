@@ -32,14 +32,15 @@ main:
     folders:
       en: Folders
       de: Ordner
-    # Over the folders in a folder somebody called "Customers". Never a
-    # guess from what the entries hold.
-    customers:
-      en: Customers
-      de: Kunden
+    # Above the customers, for the entries beside them. The head over both is
+    # the name of the folder they are in.
     all_customers:
       en: All customers
       de: Alle Kunden
+    # For a folder whose name has no sign that can be shown.
+    unnamed_folder:
+      en: Untitled folder
+      de: Ordner ohne Namen
     vaults:
       en: Vaults
       de: Tresore
@@ -56,10 +57,6 @@ main:
     personal:
       en: Personal
       de: Persönlich
-    # Two vaults with files of the same name: the folder the file is in.
-    vault_in_folder:
-      en: "%{vault} (%{folder})"
-      de: "%{vault} (%{folder})"
     # What VoiceOver says after the name of a vault.
     vault_locked:
       en: locked

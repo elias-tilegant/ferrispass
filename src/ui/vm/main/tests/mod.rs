@@ -350,7 +350,7 @@ impl Window {
             .iter()
             .find(|entry| {
                 entry.title() == title
-                    && (index.folders[entry.folder].name == folder
+                    && (index.folders[entry.folder].own_name == folder
                         || entry.in_trash && folder == "trash")
             })
             .map(|entry| entry.key.clone())
@@ -362,7 +362,7 @@ impl Window {
         index
             .folders
             .iter()
-            .find(|folder| folder.name == name)
+            .find(|folder| folder.own_name == name)
             .map(|folder| Place::Group(folder.id.to_string()))
             .unwrap_or_else(|| panic!("no folder {name}"))
     }

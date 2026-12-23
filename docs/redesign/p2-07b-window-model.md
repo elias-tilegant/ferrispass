@@ -29,7 +29,15 @@ Inside a folder the way into the network comes first, then the system lines by n
 
 A search has no groups and no order of its own. It lists what `rank` finds, which is what the old window lists. `read.rs` has a second implementation of the old window's `entries_for_selection`, because that one copies every entry it returns, protected values included, and this one lends them. `lists_what_the_old_window_lists` compares the two for every place and 18 searches, and `the_old_window_shows_the_same_rows_for_the_same_words` compares the finished lists. Once the old window goes, so does the first implementation.
 
-The second line of a row names the folders wherever nothing above the row does, from the customer or the folder of the first level down: "Nordhafen AG, SAP". Two customers can both have an NHP 100, and each can have it in a folder "SAP". Under a head the row names only the folders below that head. A folder "Kunden" is left out of the name, since every customer is in it. The page, the name VoiceOver reads and the question before a production system always have all of them.
+The second line of a row names the folders wherever nothing above the row does, from the customer or the folder of the first level down: "Nordhafen AG, SAP". Two customers can both have an NHP 100, and each can have it in a folder "SAP". Under a head the row names only the folders below that head. A folder "Kunden" is left out of the name, since every customer is in it. The page, the name VoiceOver reads, the head of the list and the question before a production system always have all of them. A folder without a name that can be shown is an "Untitled folder" everywhere.
+
+After the folder, the line or the program come the client and the user. The client stands there when the title does not have its number: three entries "SAP ERP PRD" for the clients 000, 100 and 200 would otherwise look the same.
+
+The groups of a folder go by kind and line, not by the words of their heads. Somebody can call a line "SAP systems".
+
+"Recently used" does not move the row somebody copies from. It puts itself in order once nothing is selected and when somebody opens it again.
+
+A kind that was chosen never makes a place or a search look empty. While there is nothing of that kind the list shows all of them, and the choice in the head says so.
 
 ### Kinds
 
@@ -38,18 +46,24 @@ The second line of a row names the folders wherever nothing above the row does, 
 | Kind | Has | Says |
 |---|---|---|
 | Server | an `rdp://`, `ssh://` or `vnc://` address | "Server" |
-| Website | an address a browser opens | "Web login" |
+| Website | an address a browser opens | "Login" |
 | Password | a password, and none of the above | "Password" |
-| Note | a note and nothing else | nothing |
+| Note | a note and nothing else | "Note" |
 | Other | none of these: a customer number, a passport number in a field, a one-time code alone | nothing |
 
-A Wi-Fi password is therefore a "Password" and not a "Web login". The last two are told by what is not there, which is no certain sign, so neither the row nor the page names a kind for them. A row with nothing else to say has no second line. The rule belongs into `app::kinds`, so that quick access says the same; it stands in `ListKind::of` until then.
+Cisco and Citrix make a lot besides ways into a network, and `app::kinds` calls every entry that names one of them a remote access. With the address of a website, and without the word VPN or AnyConnect in the title, the address or a tag, it is a website here: "Cisco Webex", "Citrix ShareFile". What somebody wrote down in `REMOTE_CLIENT` always holds. Quick access still says "Remote access" for the two.
+
+The kind, the role of a system and whether it is production come from every field, protected ones included. Every text comes from what the page may show. Where a field is protected and the title says a system, a client or a program instead, the title counts only while it says the same as the field.
+
+A Wi-Fi password is therefore a "Password" and not a "Login". The last one is told by what is not there, which is no certain sign, so neither the row nor the page names a kind for it. A row with nothing else to say has no second line. Each kind has one key in `locales/glossary.yml`, so its word changes in one place for the whole app. The rule belongs into `app::kinds`, so that quick access says the same; it stands in `ListKind::of` until then.
 
 SAP systems are still recognised by a title of the form "SID client" alone. In a private vault "BMW 320" has that form and is shown as an SAP system. That too is for `app::kinds` to settle, for every window at once.
 
 ### Customers and folders
 
-The standard word is "Folders". "Customers" appears only when somebody called a folder of the first level "Customers" or "Kunden": the folders in it then stand under that head, in front of the others, and are groups of their own in the list. It is never guessed from what the entries hold. `holds_customers` in `index.rs` is the one place that decides it, and the place to read a mark on a single folder once the vault has one.
+The standard word is "Folders". When somebody called a folder of the first level "Customers" or "Kunden", the folders in it stand under a head of their own, in front of the others, and are groups of their own in the list. The head says what that folder is called, so it is the person's word and not one of ours. It is never guessed from what the entries hold. `holds_customers` in `index.rs` is the one place that decides it, and the place to read a mark on a single folder once the vault has one.
+
+Websites stand under "Portals" only beside SAP systems. A VPN or a video call says nothing about work, so in a private vault they stay "Websites".
 
 A vault without SAP says no word about it. `a_private_vault_says_no_word_about_sap` goes through a household's vault in both languages.
 
@@ -60,15 +74,17 @@ Two rules put systems into a line, and both hold inside one folder only:
 1. The systems name the same line in `SAP_LINE`, in any case.
 2. Without a line of their own: the same client, and system ids equal in the first two characters.
 
-A system without `SAP_LINE` joins a named line when the second rule leads to exactly one. A role nobody has is a gap. "Missing" is a claim about the customer, so it is made only when the role of every system in the line is known and no other system of the customer may be the one. That search is wide where the two rules are strict: it goes through all folders of the customer or the first level, and the first two characters of the system id or the name of the line are enough, whatever the client says. With such a system around, the line leaves the role out. The function takes five roles; `SAP_ROLE` knows four, so nothing is a pre-production system yet.
+A system without `SAP_LINE` joins a named line when the second rule leads to exactly one. A role nobody has is a gap. "Missing" is a claim about the customer, so it is made only when the role of every system in the line is known and no other system of the customer may be the one. That search is wide where the two rules are strict: it goes through all folders of the customer or the first level, and the first two characters of the system id or the name of the line are enough, whatever the client says. With such a system around, the line leaves the role out. Several users of one system, or several clients in it, are no line when there is nothing else beside them. Two entries for one system in a line are told apart by the title, then the user, then the folder. The function takes five roles; `SAP_ROLE` knows four, so nothing is a pre-production system yet.
 
 ## The page of an entry
 
 The main action goes by the kind: sign in to an SAP system, open a website, copy the password of everything else. A button that cannot act stays and says why: the names of the fields that are missing, or that SAP GUI is not installed. The button names a client only when the launch file will hold it.
 
-The question before a production system says whose it is: "Nordhafen AG, SAP, NHP, client 100".
+The question before a production system says whose it is: "Nordhafen AG, SAP, NHP, client 100". The vault stands in front of that when the system is in no folder, and when FerrisPass knows more than one vault: somebody can keep one for each customer.
 
-"Connect first" needs exactly one way into the network in the folder of the system or, when that has none, in the folder above. Two candidates mean no line. Only SAP systems and servers have it. The way in is an entry with `REMOTE_CLIENT`; without one, a remote access with the word VPN in its title. The name of a program alone is not enough, since "Cisco Webex" and "Citrix ShareFile" are websites. The vault itself and a folder "Kunden" are never the folder above: a private VPN that lies loose there belongs to no customer.
+A vault has one name, in the sidebar, under a search, on the page, in the question and on the lock screen: `lock::shown_name`. When another vault FerrisPass knows has the same one, the folder stands next to it, "Work in Clients". Large and small letters make no difference there.
+
+"Connect first" needs exactly one way into the network in the folder of the system or, when that has none, in the folder above. Two candidates mean no line. Only SAP systems and servers have it. The way in is an entry with `REMOTE_CLIENT`; without one, a remote access with the word VPN in its title. The name of a program alone is not enough. What lies loose in the vault itself or in a folder "Kunden" lies beside everything else there. It has no first step and is none, neither for its neighbors nor for the folders below.
 
 An SAP system whose `SAP_USER` differs from the user of the entry has both, "SAP user" and "User". Each field has the id its value is read by, so a copy gives what the line shows.
 
@@ -81,15 +97,34 @@ An entry is selected because somebody picked it, because a search put it first, 
 - The first match of a search waits when it is a production system. ↓ picks it, then Return acts.
 - The neighbor of an entry that was deleted, here or by a sync, always waits. A copy that was on its way must not take the neighbor's password. An entry that only moved is still the same entry and stays picked.
 
-A click is not held, since it is on the thing it means, and a click on the main button picks the entry: Return can then answer the question. Before the first sign-in to a production system since the vault was unlocked the page asks, once for each system, and takes no answer for 300 ms, so that a held Return is none.
+When a search has nothing left next to the entry that is gone, because it was the last one of the chosen kind, its first match is selected. It waits like a neighbor.
+
+A click is not held, since it is on the thing it means, and a click on the main button picks the entry: Return can then answer the question.
+
+Before the first sign-in to a production system since the vault was unlocked the page asks, once for each system. A second press is the answer only when the question has been on the screen for 300 ms, so that neither a held Return nor a slow frame answers it. The model cannot see the screen, so the view says when it has drawn the question (`question_drawn`). Without that call no press signs in to a production system, and a debug build stops at the first press that comes a second later and says what is missing.
+
+The question is about the entry as it was when the button was pressed. Any change of the vault takes it back, also one by a sync, and so do another selection, the same entry suggested by another search, and SAP GUI that turns out to be missing. The next press asks again.
+
+An `EntryKey` names the vault it is from for as long as that is unlocked, besides the id. A copy of a vault has the same ids, and a key left over from the one matches nothing in the other.
 
 A secret is shown for 60 seconds by the button and 6 by the key; the key never cuts short what the button started. It ends with another selection, a new search, a lock and when the view says so (`hide_secret`: another app in front, a dialog). An entry can be taken back for 8 seconds, once, and only while it is in the trash. Times are passed in, so the view owns the one timer, and `revealed` and `undoable` compare the time themselves: a late timer shows nothing for longer.
 
 ## No secret
 
-No type of the model can hold a password, a one-time code or the value of a protected extra field. The page says that there is one; the view reads it by the entry's key while it draws. Also hidden: an unprotected field that other programs keep the seed of a one-time code in, and one with an address that may hold a login.
+No type of the model can hold a password, a one-time code or the value of a protected extra field. The page says that there is one; the view reads it by the entry's key while it draws.
 
-An address is shown without the user and the password in it. When a password has a `/`, `?` or `#` that nobody escaped, no program can tell where the login ends. The page then shows the host only if it cannot be a part of the login, and otherwise hides the whole address like a password.
+An address is shown as its host, with a port when it has one, and with its scheme unless it is a website. A user, a password or a token can stand in every other part. When nobody can tell for certain which part is the host, the page says that there is an address and hides it. A password with a `/`, `?` or `#` that nobody escaped does that, and so do an address of a database, a command, and an `@` behind the host. The one exception is an `@` right after a slash, as in `https://video.example/@nora`: it names a profile, and the host is shown as long as the host has a dot and neither a login nor a port.
+
+A field somebody added can hold a secret although the vault does not mark it as protected. It is hidden when
+
+- it is called a password, a PIN, a key, a token or a seed, by the names KeePassXC, KeePass, KeeOtp, KeeTrayTOTP, 1Password and Bitwarden give the seed of a one-time code among them. Short words count only as whole ones: "Shipping" has no PIN in it, and a "Key User" is a person;
+- its value is or holds a seed: `otpauth:`, Google Authenticator's export, `steam://`, or Base32 in one piece or in the groups it is shown in;
+- its value holds a login (`nora:...@host`, `scott/...@db`), names a secret and says it (`password=...`, `Password: ...`), or is a command or a SAProuter string with a password;
+- an address in it carries, behind the host, something called token, key, sig, code, session or password, or a long value from a machine. `?a=1`, `?lang=de` and the words of a title in a path do not hide it.
+
+The same holds for the fields of an SAP system and a remote access the page reads, `SAP_HOST` and `REMOTE_CLIENT` among them: hidden, they give no fact, no name and no line. Nobody asked for such a field to be hidden, so it stays in reach. It has a line that says it is there, the eye shows it, and a copy takes it, as for a password.
+
+These are guesses from known forms, and no list of them is complete. Whoever wants a field to be hidden for certain marks it as protected. The forms stand in one table in `tests/secrets.rs`, which goes through every field that is read; a new form belongs there first.
 
 A vault can store title, user, address and notes as protected too. They are shown all the same, as in the old window and in quick access: they are what the window is for.
 
@@ -125,7 +160,8 @@ To measure again: `cargo test --release --lib measure_building -- --ignored --no
 - The value of a secret, the one-time code and its ring, and how long a copy lasts. They change by the second and would build the list with them. `copy_shown` says where a running copy is mentioned.
 - What happened after a press: "Handed to SAP GUI", "Typed in".
 - The editor. `esc` knows it, the model does not.
-- Focus, and when to call `hide_secret`, `end` and `refresh`.
+- Focus, and when to call `hide_secret`, `end` and `refresh`. A press wants a `refresh` before it as well, so that a change of the vault counts.
+- To call `question_drawn` each time it draws a page with a question.
 
 ## What has no source yet
 
@@ -145,17 +181,27 @@ None of these has a row, a zero or a guess in its place. Their words are in `loc
 
 ## Tests that fail when a rule is taken out
 
-Each rule was taken out once on 2026-12-23, and at least one test failed each time. 56 were tried; these are the ones that matter most.
+Each rule was taken out once on 2026-12-23, and at least one test failed each time. More than 100 were tried; these are the ones that matter most.
 
 | Taken out | Fails |
 |---|---|
 | A protected field shows its value | `no_text_of_the_model_is_a_secret`, `a_protected_field_and_a_seed_say_only_that_they_are_there` |
 | The index reads the whole entry instead of what may be shown | `no_text_of_the_model_is_a_secret` |
-| An address keeps its login | `no_text_of_the_model_is_a_secret`, `an_address_shows_no_login_it_carries` |
-| `Debug` prints a title | `debug_names_no_secret_and_nobodys_data` |
+| An address keeps its login | `no_text_of_the_model_is_a_secret`, `an_address_shows_its_host_and_nothing_else` |
+| A form of a password, a token or a seed is not known: each rule in turn | `no_form_of_a_password_or_a_seed_is_shown_in_any_field` |
+| A short word for a secret counts inside of another word, or every query counts | `a_field_without_a_secret_keeps_its_text` |
+| The fields of an SAP system are read whatever they hold | `no_form_of_a_password_or_a_seed_is_shown_in_any_field` |
+| What is hidden out of caution cannot be reached any more | `what_is_hidden_out_of_caution_is_as_easy_to_use_as_a_password` |
+| `Debug` prints a title | `debug_names_no_secret_and_nobodys_data`, `debug_of_a_button_names_no_system_and_no_program` |
 | The neighbor of an entry that is gone counts as picked | `a_deleted_entry_gives_way_to_its_neighbor_and_the_keys_wait` |
 | A production system a search suggested does not wait | `return_after_a_search_waits_for_a_choice_in_production` |
 | Production is not asked about | `the_first_sign_in_to_a_production_system_is_asked_about` |
+| The time of the question counts from the press and not from when it was drawn | `a_question_nobody_saw_takes_no_answer` |
+| The question stays after a change of the vault, of the selection or of SAP GUI | `a_change_takes_the_question_back` |
+| A view may forget `question_drawn` | `a_view_that_never_says_what_it_drew_is_stopped` |
+| The question names no vault | `the_question_names_the_vault_where_no_folder_tells_whose_it_is` |
+| The kind and production come from the shown fields only | `protected_fields_say_what_an_entry_is_and_nothing_else` |
+| A title counts although a protected field says something else | `a_title_that_a_protected_field_contradicts_is_not_repeated_as_a_fact` |
 | Systems of two folders mix | `two_customers_with_the_same_systems_never_mix` |
 | An outdated list still hands out an earlier password | `an_earlier_password_is_read_only_from_the_list_it_was_pointed_at_in` |
 | A late timer shows a secret for longer | `a_secret_is_shown_for_60_seconds_by_the_button_and_6_by_the_key` |
@@ -166,10 +212,15 @@ Each rule was taken out once on 2026-12-23, and at least one test failed each ti
 | The question leaves out whose system it is | `the_first_sign_in_to_a_production_system_is_asked_about`, `the_plain_question_names_the_customer_too` |
 | A gap is claimed although another folder may hold the system | `no_gap_is_claimed_for_a_system_the_customer_may_have` |
 | Any remote access counts as the way in | `only_a_vpn_that_is_told_for_certain_is_a_first_step` |
-| A VPN in no folder counts as the way in | `a_vpn_in_no_folder_is_nobodys_first_step` |
+| A VPN in no folder counts as the way in | `a_vpn_in_no_folder_is_nobodys_first_step`, `what_lies_loose_beside_a_vpn_is_not_behind_it` |
+| A VPN or the name of Cisco or Citrix changes what a website is called | `a_vpn_or_a_video_call_does_not_make_portals_of_websites` |
+| A row leaves out a client the title does not say | `systems_that_differ_only_by_client_are_told_apart` |
+| The head of the list names the innermost folder only | `the_head_of_a_folder_says_whose_it_is` |
+| Two vaults of one name look the same somewhere | `a_vault_has_the_same_name_wherever_it_is_said` |
+| The selection is lost with the last match of a kind | `a_chosen_kind_never_makes_a_place_or_a_search_look_empty` |
 | `SAP_USER` is shown under the id of the user | `a_copy_gives_what_the_line_shows` |
-| An address is parsed although its login has no certain end | `an_address_whose_login_has_no_certain_end_shows_no_part_of_it`, `no_text_of_the_model_is_a_secret` |
-| Another vault with the same ids counts as the same | `another_copy_of_the_same_vault_starts_anew` |
+| An address is parsed although its login has no certain end | `an_address_without_a_certain_host_is_not_shown_at_all`, `no_text_of_the_model_is_a_secret` |
+| Another vault with the same ids counts as the same | `another_copy_of_the_same_vault_starts_anew`, `a_key_of_another_vault_matches_nothing` |
 | An entry deleted during a search is selected after it | `an_entry_deleted_during_a_search_does_not_come_back_with_its_end` |
 | An entry with nothing but a user is a password | `an_entry_says_no_kind_it_does_not_have` |
 | Earlier versions go by the order of the file | `earlier_versions_go_by_their_time_whichever_program_wrote_them`, `the_history_limit_drops_the_oldest_version_whichever_program_wrote_it` |

@@ -309,7 +309,7 @@ fn reading_moves_nothing_in_the_old_window(cx: &mut TestAppContext) {
             vault.entries_in(&place, "brenner");
         }
         vault.entry_times();
-        vault.latest_use();
+        vault.use_mark();
         state.known_vaults();
         let (seen, _) = state.versions(&id).expect("open");
         state.version_secret(&id, 0, seen);

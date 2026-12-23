@@ -71,8 +71,8 @@ en = ["Unlock", "Lock", "Open"]
 
 [[term]]
 id = "entry_types"
-de = ["SAP-System", "Fernzugang", "Web-Zugang", "Server", "Sichere Notiz"]
-en = ["SAP system", "Remote access", "Web login", "Server", "Secure note"]
+de = ["SAP-System", "Fernzugang", "Login", "Server", "Notiz"]
+en = ["SAP system", "Remote access", "Login", "Server", "Note"]
 
 [[term]]
 id = "order"

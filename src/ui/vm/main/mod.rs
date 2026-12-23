@@ -74,24 +74,36 @@ use chrono::{DateTime, Local, NaiveDate, Utc};
 use gpui::SharedString;
 
 use crate::app::AppState;
-use crate::app::read::{KnownVault, OpenVault, SnapshotId};
+use crate::app::read::{KnownVault, OpenVault, SnapshotId, VaultSession};
 use crate::i18n::{Language, current_language};
 use crate::ui::ds::components::{ListSelection, move_selection};
 use index::{Index, Indexed};
 
-/// Which entry something is about. The one place that knows it is the
-/// entry's id; with several vaults open it will name the vault as well.
+/// Which entry something is about: its id, and the vault it is in for as long
+/// as that is unlocked. A copy of a vault has the same ids, so a key that is
+/// left over from another vault, or from before a lock, equals none of this
+/// one.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct EntryKey(SharedString);
+pub struct EntryKey {
+    vault: VaultSession,
+    id: SharedString,
+}
 
 impl EntryKey {
-    pub fn new(id: &str) -> Self {
-        Self(id.to_string().into())
+    /// `vault` is [`SnapshotId::session`] of the open vault.
+    pub fn new(vault: VaultSession, id: &str) -> Self {
+        Self {
+            vault,
+            id: id.to_string().into(),
+        }
     }
 
-    /// The id the functions of `AppState` take.
+    /// The id the functions of `AppState` take. They act on the open vault,
+    /// whichever that is, so it belongs to a key the model gives now
+    /// ([`MainWindowVm::selected`], [`Press::Run`]) and not to one that was
+    /// kept.
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.id
     }
 }
 
@@ -135,7 +147,8 @@ enum How {
     Picked,
     /// It is the first match of a search.
     Suggested,
-    /// It is next to the entry that was selected and is gone.
+    /// It is next to the entry that was selected and is gone, or the first
+    /// match when a search has none next to it.
     Neighbor,
 }
 
@@ -162,7 +175,7 @@ enum Follow {
     BeforeSearch,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct SidebarKey {
     snapshot: SnapshotId,
     language: Language,
@@ -171,23 +184,25 @@ struct SidebarKey {
     sync: SyncState,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct ListKey {
     snapshot: SnapshotId,
     language: Language,
+    /// The name of the vault, which another vault of that name changes.
+    vault: SharedString,
     place: Place,
     query: String,
     filter: Option<ListKind>,
-    /// When an entry was last used, for the list of those. It stays as it is
-    /// while an entry is selected: the row somebody copies from does not
-    /// jump to the top under the pointer.
-    used: Option<DateTime<Local>>,
+    /// Which entries were used and when, for the list of those. It stays as
+    /// it is while an entry is selected: the row somebody copies from does
+    /// not jump to the top under the pointer.
+    used: Option<u64>,
     /// The state words go by the day and by what has expired.
     day: NaiveDate,
     expired: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct PageKey {
     /// Everything a new list means for the page: which entry it finds, and
     /// that it finds none.
@@ -197,8 +212,9 @@ struct PageKey {
     typing: bool,
     not_saved: bool,
     question: bool,
+    several_vaults: bool,
     /// Only while no entry is shown.
-    latest_use: Option<DateTime<Local>>,
+    used: Option<u64>,
     vaults: Vec<KnownVault>,
     evening: Option<NaiveDate>,
     says_evening: bool,
@@ -222,15 +238,40 @@ pub enum PressedBy {
     Click,
 }
 
-/// How long the question before a production system has to stand there
-/// before it takes an answer. A second Return that was on its way already
-/// does not sign in.
+/// How long the question before a production system has to stand on the
+/// screen before it takes an answer. A second Return that was on its way
+/// already does not sign in.
 const QUESTION_RESTS: Duration = Duration::from_millis(300);
 
+/// By when a view has drawn a question for certain. A press that comes later
+/// and finds it not drawn means that the view does not say so.
+#[cfg(debug_assertions)]
+const DRAWN_BY_NOW: Duration = Duration::from_secs(1);
+
+/// The question before a production system. It is about the entry as it was
+/// when somebody pressed the button.
 #[derive(Clone, Debug)]
 struct Question {
     key: EntryKey,
+    about: SnapshotId,
+    #[cfg(debug_assertions)]
     asked_at: Instant,
+    /// `None` until the view has drawn it.
+    drawn_at: Option<Instant>,
+}
+
+impl Question {
+    /// Stops a debug build whose view never calls
+    /// [`MainWindowVm::question_drawn`]. Nobody could sign in to a production
+    /// system with it, and the button would only seem dead.
+    #[cfg(debug_assertions)]
+    fn expect_drawn(&self, now: Instant) {
+        assert!(
+            self.drawn_at.is_some() || now.saturating_duration_since(self.asked_at) < DRAWN_BY_NOW,
+            "the view has to call MainWindowVm::question_drawn when it draws a page \
+             with a question, or no press signs in to a production system"
+        );
+    }
 }
 
 /// The main window's model. See the module's documentation.
@@ -317,6 +358,9 @@ impl MainWindowVm {
         !self.query.trim().is_empty()
     }
 
+    /// The kind somebody chose. The list shows all kinds while it has none of
+    /// this one, and says so in its head, so a choice never makes a place or a
+    /// search look empty.
     pub fn filter(&self) -> Option<ListKind> {
         self.filter
     }
@@ -340,10 +384,15 @@ impl MainWindowVm {
     // ------------------------------------------------- what people do --
 
     /// Shows a place. It ends a search and the choice of a kind. The
-    /// selected entry stays selected when the place lists it.
+    /// selected entry stays selected when the place lists it. The place that
+    /// is shown already stays as it is, but the entries used last are put in
+    /// order again.
     pub fn go_to(&mut self, place: Place) {
-        let searching = self.is_searching();
-        if self.place == place && !searching && self.filter.is_none() {
+        if place == Place::RecentlyUsed
+            && let Some((shown, _)) = &mut self.list
+        {
+            shown.used = None;
+        } else if self.place == place && !self.is_searching() && self.filter.is_none() {
             return;
         }
         self.place = place;
@@ -458,7 +507,9 @@ impl MainWindowVm {
     /// reads the vault itself, since a new entry is in no list yet.
     pub fn show_entry(&mut self, state: &AppState, around: &Surroundings, id: &str) {
         self.refresh(state, around);
-        let key = EntryKey::new(id);
+        let Some(key) = self.index.as_ref().map(|index| index.key(id)) else {
+            return;
+        };
         let Some(in_trash) = self.indexed(&key).map(|entry| entry.in_trash) else {
             return;
         };
@@ -497,11 +548,16 @@ impl MainWindowVm {
         }
     }
 
-    /// The main button was pressed, at `now`. The view runs what comes back
-    /// and refreshes. Before the first sign-in to a production system since
-    /// the vault was unlocked the page asks, and the answer is a second
-    /// press. A click that does something also picks the entry, as a click on
-    /// its row does: the answer to the question can then be Return.
+    /// The main button was pressed, at `now`. The view refreshes first, so
+    /// that a change of the vault counts, runs what comes back and refreshes
+    /// again. A click that does something also picks the entry, as a click on
+    /// its row does.
+    ///
+    /// Before the first sign-in to a production system since the vault was
+    /// unlocked the page asks, and the answer is a second press. It counts
+    /// only once the question has been on the screen for a moment, which
+    /// [`Self::question_drawn`] says: without that call no press signs in to
+    /// a production system, and a debug build stops and says so.
     pub fn press(&mut self, by: PressedBy, now: Instant) -> Press {
         let Some(page) = self.page().and_then(Page::entry) else {
             return Press::Nothing;
@@ -524,12 +580,26 @@ impl MainWindowVm {
         if does == Does::SignIn && production && !self.confirmed.contains(&key) {
             match &self.question {
                 Some(question) if question.key == key => {
-                    if now.saturating_duration_since(question.asked_at) < QUESTION_RESTS {
+                    let rested = question.drawn_at.is_some_and(|drawn_at| {
+                        now.saturating_duration_since(drawn_at) >= QUESTION_RESTS
+                    });
+                    if !rested {
+                        #[cfg(debug_assertions)]
+                        question.expect_drawn(now);
                         return Press::Nothing;
                     }
                 }
                 _ => {
-                    self.question = Some(Question { key, asked_at: now });
+                    let Some(about) = self.index.as_ref().map(|index| index.id) else {
+                        return Press::Nothing;
+                    };
+                    self.question = Some(Question {
+                        key,
+                        about,
+                        #[cfg(debug_assertions)]
+                        asked_at: now,
+                        drawn_at: None,
+                    });
                     return Press::Asked;
                 }
             }
@@ -539,6 +609,22 @@ impl MainWindowVm {
             self.confirmed.insert(key.clone());
         }
         Press::Run(key, does)
+    }
+
+    /// The view has put a page on the screen at `now`. It says so each time it
+    /// draws a page with [`DetailVm::question`]; only the first time counts,
+    /// and only for the question that is asked now.
+    pub fn question_drawn(&mut self, now: Instant) {
+        let on_the_page = self
+            .page()
+            .and_then(Page::entry)
+            .filter(|page| page.question.is_some())
+            .map(|page| page.key.clone());
+        if let Some(question) = &mut self.question
+            && on_the_page.as_ref() == Some(&question.key)
+        {
+            question.drawn_at.get_or_insert(now);
+        }
     }
 
     /// Whether the page asks about a production system.
@@ -662,9 +748,12 @@ impl MainWindowVm {
         let vaults = state.known_vaults();
         let sync = SyncState::of(state.save_status(), state.sync_status());
         let language = current_language();
+        let sidebar = self.refresh_sidebar(&index, language, &vaults, sync);
+        let name = self.sidebar().map(|sidebar| sidebar.vault.clone());
+        let name = name.unwrap_or_default();
         Refreshed {
-            sidebar: self.refresh_sidebar(&index, language, &vaults, sync),
-            list: self.refresh_list(&index, &vault, language, around),
+            sidebar,
+            list: self.refresh_list(&index, &vault, name, language, around),
             page: self.refresh_page(&index, &vault, vaults, sync, around),
         }
     }
@@ -757,6 +846,7 @@ impl MainWindowVm {
         &mut self,
         index: &Index,
         vault: &OpenVault<'_>,
+        name: SharedString,
         language: Language,
         around: &Surroundings,
     ) -> bool {
@@ -765,15 +855,17 @@ impl MainWindowVm {
         let shown = self.list.as_ref().map(|(key, _)| key);
         let used = match &self.place {
             Place::RecentlyUsed if self.is_searching() => None,
-            Place::RecentlyUsed if self.choice.is_none() => vault.latest_use(),
             Place::RecentlyUsed => shown
                 .filter(|key| key.place == self.place && key.query.is_empty())
-                .map_or_else(|| vault.latest_use(), |key| key.used),
+                .filter(|_| self.choice.is_some())
+                .and_then(|key| key.used)
+                .or_else(|| Some(vault.use_mark())),
             _ => None,
         };
         if let Some(key) = shown
             && key.snapshot == index.id
             && key.language == language
+            && key.vault == name
             && key.place == self.place
             && key.query == self.query.trim()
             && key.filter == self.filter
@@ -790,6 +882,7 @@ impl MainWindowVm {
             vault,
             &rows::Asked {
                 place: &self.place,
+                vault: &name,
                 query: &self.query,
                 filter: self.filter,
                 now: around.now,
@@ -799,6 +892,7 @@ impl MainWindowVm {
         let key = ListKey {
             snapshot: index.id,
             language,
+            vault: name,
             place: self.place.clone(),
             query: self.query.trim().to_string(),
             filter: self.filter,
@@ -828,6 +922,12 @@ impl MainWindowVm {
             Follow::Settle => match choice {
                 Some(choice) if !lives(&choice) => before
                     .and_then(|before| neighbor(before, list, &choice.key))
+                    // The last match of the chosen kind can go with it, and
+                    // the list then shows matches of other kinds.
+                    .or_else(|| {
+                        let first = list.rows().next().filter(|_| self.is_searching())?;
+                        Some(first.key.clone())
+                    })
                     .and_then(|key| {
                         let in_trash = index.get(&key)?.in_trash;
                         Some(Choice {
@@ -858,7 +958,9 @@ impl MainWindowVm {
     }
 
     /// The one place that changes the selection. What belongs to the entry
-    /// that was selected ends with it.
+    /// that was selected ends with it, and the question also when the same
+    /// entry is selected in another way: nobody chose the first match of a
+    /// search.
     fn select(&mut self, choice: Option<Choice>) {
         let same = match (&self.choice, &choice) {
             (Some(now), Some(next)) => now.key == next.key,
@@ -867,6 +969,8 @@ impl MainWindowVm {
         };
         if !same {
             self.reveal = None;
+        }
+        if self.choice != choice {
             self.question = None;
         }
         self.choice = choice;
@@ -887,6 +991,11 @@ impl MainWindowVm {
         else {
             return false;
         };
+        // The question goes with any change of the vault, which may be one of
+        // the entry, and when signing in cannot work any more. A change of the
+        // selection has taken it already.
+        self.question
+            .take_if(|question| question.about != index.id || around.sap_gui == SapGui::Missing);
         let entry = self
             .choice
             .as_ref()
@@ -907,7 +1016,8 @@ impl MainWindowVm {
             typing: around.typing,
             not_saved: sync == SyncState::NotSaved,
             question: self.question.is_some(),
-            latest_use: vault.latest_use().filter(|_| idle),
+            several_vaults: vaults.len() > 1,
+            used: idle.then(|| vault.use_mark()),
             vaults: if idle { vaults } else { Vec::new() },
             evening,
             says_evening,
@@ -916,7 +1026,7 @@ impl MainWindowVm {
             return false;
         }
         let page = match entry {
-            Some(entry) => self.entry_page(index, vault, entry, sync, around),
+            Some(entry) => self.entry_page(index, vault, entry, sync, around, &key),
             None => None,
         };
         let page = page.unwrap_or_else(|| {
@@ -947,6 +1057,7 @@ impl MainWindowVm {
         entry: &Indexed,
         sync: SyncState,
         around: &Surroundings,
+        key: &PageKey,
     ) -> Option<Page> {
         let whole = vault.snapshot().find_entry(entry.key.as_str())?;
         let mut page = detail::build(
@@ -959,6 +1070,7 @@ impl MainWindowVm {
                 typing: around.typing,
                 hold: self.hold(),
                 sync,
+                vault: key.list.vault.clone(),
             },
         );
         if self
@@ -966,7 +1078,7 @@ impl MainWindowVm {
             .as_ref()
             .is_some_and(|question| question.key == entry.key)
         {
-            detail::ask(&mut page, entry, whole);
+            detail::ask(&mut page, entry, whole, key.several_vaults);
         }
         Some(Page::Entry(Box::new(page)))
     }

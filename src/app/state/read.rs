@@ -30,7 +30,18 @@ impl SnapshotId {
     pub fn same_session(self, other: SnapshotId) -> bool {
         self.session == other.session
     }
+
+    /// The vault it was read from, whatever its state.
+    pub fn session(self) -> VaultSession {
+        VaultSession(self.session)
+    }
 }
+
+/// One vault for as long as it is unlocked. Two files can hold the same
+/// entries under the same ids, a copy above all, so an id says which entry
+/// is meant only together with this. The default is no vault at all.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct VaultSession(Option<VaultSessionId>);
 
 /// The vault that is open, to read from.
 #[derive(Clone, Copy)]
@@ -75,9 +86,17 @@ impl<'a> OpenVault<'a> {
         self.last_used.get(entry_id).copied()
     }
 
-    /// When any entry was last used, to see that one has been since.
-    pub fn latest_use(&self) -> Option<DateTime<Local>> {
-        self.last_used.values().max().copied()
+    /// A number that is another one once any entry was used since. The latest
+    /// time does not say that: two uses can have the same one, and a clock
+    /// that was set back gives an earlier one.
+    pub fn use_mark(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        // Added up, because a map has no order.
+        self.last_used.iter().fold(0, |mark, used| {
+            let mut hasher = DefaultHasher::new();
+            used.hash(&mut hasher);
+            mark.wrapping_add(hasher.finish())
+        })
     }
 }
 

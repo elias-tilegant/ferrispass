@@ -11,7 +11,7 @@ use SystemRole::{Development, PreProduction, Production, Quality, Sandbox};
 /// A system by folder, id, client and role, without a line of its own.
 fn system(Sys(folder, sid, client, role): Sys) -> System {
     System {
-        key: EntryKey::new(&format!("{folder}/{sid} {client}")),
+        key: EntryKey::new(Default::default(), &format!("{folder}/{sid} {client}")),
         folder: folder.into(),
         sid: Sid::parse(sid),
         client: (!client.is_empty()).then(|| client.into()),
@@ -252,4 +252,30 @@ fn client_000_comes_after_the_ones_people_work_in() {
         system.line = Some("ERP".into());
     }
     assert_eq!(read(&all), ["ERP: Werk/NHP 100, Werk/NHP 000"]);
+}
+
+/// Two users of one system are one system. Nothing belongs together there,
+/// so nothing is missing either.
+#[test]
+fn two_entries_for_one_system_are_no_line_with_gaps() {
+    let twins = systems([
+        Sys("Werk", "NHP", "100", Some(Production)),
+        Sys("Werk", "NHP", "100", Some(Production)),
+    ]);
+    assert!(columns(&twins).is_empty());
+    let mut named = twins.clone();
+    named
+        .iter_mut()
+        .for_each(|system| system.line = Some("ERP".into()));
+    assert!(columns(&named).is_empty());
+    assert_eq!(
+        columns(&systems([
+            Sys("Werk", "NHP", "100", Some(Production)),
+            Sys("Werk", "NHP", "100", Some(Production)),
+            Sys("Werk", "NHD", "100", Some(Development)),
+        ]))
+        .len(),
+        3,
+        "beside another system it is a line"
+    );
 }

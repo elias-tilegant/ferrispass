@@ -18,10 +18,12 @@
 //! # What it holds
 //!
 //! Nothing here is a password, a one-time code or the value of a protected
-//! extra field. An entry is read through `shown_fields`, which copies neither
-//! its notes nor its protected fields. The whole entry is asked for yes or no
-//! only: whether a protected role makes it a production system, and whether
-//! it holds a note and nothing else.
+//! extra field. Every text is read through [`names::shown`], which copies
+//! neither the notes nor the protected fields nor those that hold a secret
+//! nobody marked. From the whole entry come its kind, the role of the system
+//! and yes or no: whether it is a production system, whether somebody wrote
+//! down that it is a remote access, whether a title says the same as the
+//! fields, and whether it is a note and nothing else.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -31,14 +33,13 @@ use gpui::SharedString;
 
 use super::landscape::{self, System, SystemRole};
 use super::{EntryKey, names};
-use crate::app::kinds::{self, EntryKind, RemoteAccess, RemoteProgram, SapRole, Sid};
+use crate::app::kinds::{self, EntryKind, RemoteAccess, RemoteProgram, Sid};
 use crate::app::read::{OpenVault, SnapshotId};
 use crate::app::registry::UrlKind;
 use crate::domain::{FaviconImage, VaultEntry, VaultGroup};
 use crate::keepass::EntryTimes;
 use crate::keepass::repository::UNTITLED;
 use crate::tr;
-use crate::ui::vm::panel::{shown_fields, vault_name};
 
 /// What an entry is, in the order the list shows the kinds of one folder.
 ///
@@ -79,7 +80,12 @@ impl ListKind {
             EntryKind::Sap(_) => Self::Sap,
             // A word in the title makes a remote access only while the
             // address does not say what it really is.
-            EntryKind::Remote(remote) if !(server && remote.source.is_recognised()) => Self::Remote,
+            EntryKind::Remote(remote)
+                if !(remote.source.is_recognised()
+                    && (server || only_names_a_maker(remote, entry))) =>
+            {
+                Self::Remote
+            }
             EntryKind::Remote(_) | EntryKind::Web(_) => {
                 if server {
                     Self::Server
@@ -108,7 +114,7 @@ pub(super) enum WayIn {
 
 impl WayIn {
     /// `None` for an entry that only names a program, or says VPN in its
-    /// address or a tag. "Cisco Webex" and "Citrix ShareFile" are websites.
+    /// address or a tag.
     fn of(remote: &RemoteAccess, title: &str) -> Option<Self> {
         let says_vpn = || {
             title
@@ -170,8 +176,9 @@ pub(super) struct Indexed {
 #[derive(Clone)]
 pub(super) struct Folder {
     pub id: SharedString,
-    /// Empty for the vault itself.
-    pub name: SharedString,
+    /// Empty for the vault itself, and for a name nothing is left of once it
+    /// is cleaned. [`Self::name`] says what the window calls it.
+    pub(super) own_name: SharedString,
     pub parent: Option<usize>,
     /// 0 for the vault itself, 1 for the folders of the first level.
     pub depth: usize,
@@ -187,9 +194,20 @@ pub(super) struct Folder {
     pub all: Range<usize>,
 }
 
+impl Folder {
+    /// The name, or the words for a folder without one that can be read. They
+    /// are not kept here: the index stays when the language changes.
+    pub fn name(&self) -> SharedString {
+        if self.own_name.is_empty() {
+            tr!("main.place.unnamed_folder")
+        } else {
+            self.own_name.clone()
+        }
+    }
+}
+
 pub(super) struct Index {
     pub id: SnapshotId,
-    pub vault: SharedString,
     /// The entries in the order of the list, then the ones in the trash in
     /// the order of the vault.
     pub entries: Vec<Indexed>,
@@ -206,7 +224,6 @@ impl Index {
         let times = vault.entry_times();
         let mut index = Self {
             id: vault.id(),
-            vault: vault_name(vault.path()),
             entries: Vec::new(),
             live: 0,
             folders: Vec::new(),
@@ -219,7 +236,8 @@ impl Index {
         for entry in snapshot.trashed_entries() {
             // Where a deleted entry was is not where it is. It belongs to no
             // folder of the window, so it says the vault.
-            index.entries.push(Indexed::read(entry, 0, &times));
+            let key = index.key(&entry.id);
+            index.entries.push(Indexed::read(key, entry, 0, &times));
         }
         index.by_key = index
             .entries
@@ -249,14 +267,14 @@ impl Index {
             .entries
             .iter()
             .filter(|entry| !entry.in_recycle_bin)
-            .map(|entry| Indexed::read(entry, at, times))
+            .map(|entry| Indexed::read(self.key(&entry.id), entry, at, times))
             .collect();
         put_in_order(&mut own);
         self.entries.append(&mut own);
         let own = start..self.entries.len();
         self.folders.push(Folder {
             id: group.id.clone().into(),
-            name: if depth == 0 {
+            own_name: if depth == 0 {
                 SharedString::default()
             } else {
                 names::name(&group.name)
@@ -286,6 +304,11 @@ impl Index {
         folder.end = end;
     }
 
+    /// The key of an entry of this vault.
+    pub fn key(&self, id: &str) -> EntryKey {
+        EntryKey::new(self.id.session(), id)
+    }
+
     pub fn get(&self, key: &EntryKey) -> Option<&Indexed> {
         self.by_key.get(key).map(|at| &self.entries[*at])
     }
@@ -312,13 +335,16 @@ impl Index {
         if entry.in_trash {
             return None;
         }
+        self.path_below(&self.folders[entry.folder], depth)
+    }
+
+    /// The names from the customer or the folder of the first level down to
+    /// `folder`, without those down to `depth`.
+    pub fn path_below(&self, folder: &Folder, depth: usize) -> Option<SharedString> {
         let mut names = Vec::new();
-        let mut at = &self.folders[entry.folder];
+        let mut at = folder;
         while at.depth > depth && !(at.holds_customers && !names.is_empty()) {
-            // Nothing is left of a name that was only control characters.
-            if !at.name.is_empty() {
-                names.push(at.name.clone());
-            }
+            names.push(at.name());
             at = &self.folders[at.parent?];
         }
         names.reverse();
@@ -336,18 +362,24 @@ impl Index {
     /// folder above. Two of them say nothing, and neither does one further
     /// away. Only SAP systems and servers stand behind a network of their
     /// own as a rule; a website does not.
+    ///
+    /// The vault itself and the folder with the customers are above
+    /// everybody. What lies loose in them lies beside everything else there,
+    /// and a private VPN is no more this system's than anybody else's: there
+    /// is no first step to or from any of it.
     pub fn first_step(&self, entry: &Indexed) -> Option<&Indexed> {
         if entry.in_trash || !matches!(entry.kind, ListKind::Sap | ListKind::Server) {
             return None;
         }
+        let above_everybody = |folder: &Folder| folder.depth == 0 || folder.holds_customers;
         let folder = &self.folders[entry.folder];
+        if above_everybody(folder) {
+            return None;
+        }
         let mut ways = self.ways_in(folder);
         if ways.is_empty() {
-            // The vault itself and the folder with the customers are above
-            // everybody. What lies loose in them, a private VPN say, is no
-            // more this system's than anybody else's.
             let above = &self.folders[folder.parent?];
-            if above.depth == 0 || above.holds_customers {
+            if above_everybody(above) {
                 return None;
             }
             ways = self.ways_in(above);
@@ -461,25 +493,29 @@ fn put_in_order(entries: &mut [Indexed]) {
 }
 
 impl Indexed {
-    fn read(entry: &VaultEntry, folder: usize, times: &HashMap<String, EntryTimes>) -> Self {
-        let shown = shown_fields(entry);
-        let kind = kinds::classify(&shown, None);
-        // A production role in a protected field makes a production system
-        // and nothing takes it away, as in quick access.
-        let production = kind.is_production() || kinds::classify(entry, None).is_production();
-        let list_kind = ListKind::of(&kind, entry);
+    /// `whole` is the entry with everything in it. It says the kind, the role
+    /// and yes or no, and every text comes from what is shown of it.
+    fn read(
+        key: EntryKey,
+        whole: &VaultEntry,
+        folder: usize,
+        times: &HashMap<String, EntryTimes>,
+    ) -> Self {
+        let entry = &names::shown(whole);
+        let kind = kinds::classify(whole, None);
+        let list_kind = ListKind::of(&kind, whole);
         let mut indexed = Self {
-            key: EntryKey::new(&entry.id),
+            key,
             folder,
             kind: list_kind,
-            own_title: names::some_name(&shown.title).filter(|_| shown.title != UNTITLED),
-            user: names::some_name(&shown.username),
+            own_title: names::some_name(&entry.title).filter(|_| entry.title != UNTITLED),
+            user: names::some_name(&entry.username),
             address: None,
             sid: None,
             client: None,
             role: None,
             line: None,
-            production,
+            production: kind.is_production(),
             program: None,
             way_in: None,
             icon: None,
@@ -490,30 +526,38 @@ impl Indexed {
             times: times.get(&entry.id).copied().unwrap_or_default(),
             in_lines: 0,
         };
-        match kind {
+        // What is shown is read as the kind the whole entry is. Where a field
+        // is not shown the title says the system or the program instead, and
+        // that is a guess: it counts only while the field says the same.
+        match &kind {
             EntryKind::Sap(sap) => {
                 indexed.role = sap.role.map(SystemRole::from);
-                if production {
-                    indexed.role = Some(SapRole::Prd.into());
+                if let EntryKind::Sap(said) = kinds::classify(entry, Some("sap")) {
+                    if said.client == sap.client {
+                        indexed.client = said.client.as_deref().and_then(names::some_name);
+                    }
+                    if let Some(user) = said.user.as_deref().and_then(names::some_name) {
+                        indexed.user = Some(user);
+                    }
+                    indexed.line = said.line.as_deref().and_then(names::some_name);
+                    indexed.sid = said.sid.filter(|sid| Some(sid) == sap.sid.as_ref());
                 }
-                indexed.client = sap.client.as_deref().and_then(names::some_name);
-                if let Some(user) = sap.user.as_deref().and_then(names::some_name) {
-                    indexed.user = Some(user);
+            }
+            EntryKind::Remote(remote) if list_kind == ListKind::Remote => {
+                indexed.way_in = WayIn::of(remote, &entry.title);
+                if let EntryKind::Remote(said) = kinds::classify(entry, Some("remote"))
+                    && said.program == remote.program
+                {
+                    indexed.program = said.program.as_ref().and_then(program_name);
                 }
-                indexed.line = sap.line.as_deref().and_then(names::some_name);
-                indexed.sid = sap.sid;
             }
-            EntryKind::Remote(remote) => {
-                indexed.way_in = WayIn::of(&remote, &shown.title);
-                indexed.program = remote.program.as_ref().and_then(program_name);
-            }
-            EntryKind::Web(_) => {}
+            EntryKind::Remote(_) | EntryKind::Web(_) => {}
         }
         if list_kind == ListKind::Web {
-            indexed.icon = shown.favicon.image;
+            indexed.icon = entry.favicon.image.clone();
         }
         if indexed.user.is_none() {
-            indexed.address = names::address(&shown.url);
+            indexed.address = names::address(&entry.url);
         }
         indexed
     }
@@ -559,6 +603,27 @@ fn program_name(program: &RemoteProgram) -> Option<SharedString> {
         RemoteProgram::Other(name) => return names::some_name(name),
     };
     Some(SharedString::new_static(name))
+}
+
+/// Whether an entry with the address of a website says no more of a remote
+/// access than the name of Cisco or Citrix. Both make a lot besides ways into
+/// a network: "Cisco Webex" and "Citrix ShareFile" are websites.
+fn only_names_a_maker(remote: &RemoteAccess, entry: &VaultEntry) -> bool {
+    let says_it = |text: &str| {
+        text.split(|sign: char| !sign.is_alphanumeric())
+            .any(|word| {
+                ["vpn", "anyconnect"]
+                    .iter()
+                    .any(|known| word.eq_ignore_ascii_case(known))
+            })
+    };
+    matches!(
+        remote.program,
+        Some(RemoteProgram::Cisco | RemoteProgram::Citrix)
+    ) && opens_as_website(entry)
+        && !says_it(&entry.title)
+        && !says_it(&entry.url)
+        && !entry.tags.iter().any(|tag| says_it(tag))
 }
 
 /// Whether the address of an entry opens as a website.

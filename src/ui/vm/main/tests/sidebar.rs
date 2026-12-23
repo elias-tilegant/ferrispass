@@ -102,8 +102,8 @@ fn only_an_unfolded_folder_shows_what_is_in_it() {
     assert_eq!(rows(&window)[4..6], ["Reisen 2 Folded", "[Vaults]"]);
 }
 
-/// Customers are what somebody called that. The word never comes from what
-/// the entries hold.
+/// Customers are what somebody called that, and the head says their word for
+/// it. It never comes from what the entries hold.
 #[test]
 fn customers_stand_under_their_own_head_only_when_a_folder_is_called_that() {
     in_german(|| {
@@ -124,10 +124,11 @@ fn customers_stand_under_their_own_head_only_when_a_folder_is_called_that() {
             }))
         };
         for name in ["Kunden", "kunden", "Customers"] {
+            let head = format!("[{name}]");
             assert_eq!(
                 rows(&with(name, false))[3..8],
                 [
-                    "[Kunden]",
+                    head.as_str(),
                     "Nordhafen AG 1 Unfolded",
                     "  Archiv 0",
                     "[Ordner]",
@@ -201,9 +202,9 @@ fn two_vaults_of_one_name_say_the_folder_they_are_in() {
     assert_eq!(
         names,
         [
-            "Beratung (a) ShutChest",
-            "Beratung (b) ShutChest",
-            "Beratung (ferrispass-window-tests)",
+            "Beratung in a ShutChest",
+            "Beratung in b ShutChest",
+            "Beratung in ferrispass-window-tests",
         ]
     );
 }
