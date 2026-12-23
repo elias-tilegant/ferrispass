@@ -14,21 +14,30 @@
 //! they lie on, the medium weight, and the keys, which stand beside the word
 //! as plain text and not on a cap: the window has many verbs, and one of them
 //! speaks up.
+//!
+//! Many controls stand in something that takes a click as well: a tool in a
+//! line, a chevron in a row. The inner one keeps the whole press, from the
+//! moment the button goes down, [`keep_press`]. Someone who presses it, thinks
+//! better of it and lets go beside it has pressed nothing.
+//!
+//! A verb never says less than its name without a way to read it. Where a
+//! narrow entry gives it fewer words or its glyph alone, and where even those
+//! do not fit, a tooltip has the name and its keys.
 
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, RenderOnce, Role, SharedString, Stateful,
+    IntoElement, MouseButton, ParentElement as _, RenderOnce, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::tooltip::Tooltip;
 
 use super::super::AccessibilityId;
 use super::super::button::{ClickHandler, PRESSED_OPACITY, voiceover_press};
 use super::super::keycap::{keys_text, parse_keys};
 use super::EntryShape;
+use super::name::{CutValue, tip};
 use super::nodes::spoken;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -129,25 +138,41 @@ impl Press {
         self
     }
 
-    /// `element` as a button, and whether it shows its focus ring.
-    pub fn make(self, element: Div, window: &mut Window, cx: &mut App) -> (Stateful<Div>, bool) {
-        let focus = self.focus.unwrap_or_else(|| {
+    /// The focus handle of the control, for a part that asks for it before the
+    /// control is made.
+    pub fn focus_or_own(&mut self, window: &mut Window, cx: &mut App) -> FocusHandle {
+        let own = || {
             window
                 .use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
                 .read(cx)
                 .clone()
-        });
+        };
+        self.focus.get_or_insert_with(own).clone()
+    }
+
+    /// `element` as a button, and whether it shows its focus ring. Without a
+    /// handler there is nothing to press: Tab passes it by, and the pointer
+    /// stays an arrow.
+    pub fn make(
+        mut self,
+        element: Div,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (Stateful<Div>, bool) {
+        let focus = self.focus_or_own(window, cx);
         let ringed = focus.is_focused(window) && window.last_input_was_keyboard();
+        let presses = self.handler.is_some();
         let element = element
             .id(self.id)
             .role(self.role)
             .aria_label(self.name)
             .when_some(self.description, |this, text| this.aria_description(text))
             .when_some(self.accessibility_id, |this, id| id.apply(this))
-            .track_focus(&focus.tab_stop(true))
-            .cursor_pointer()
+            .track_focus(&focus.clone().tab_stop(presses))
             .when_some(self.handler, |this, handler| {
-                this.on_a11y_action(accesskit::Action::Click, voiceover_press(handler.clone()))
+                keep_press(this, focus)
+                    .cursor_pointer()
+                    .on_a11y_action(accesskit::Action::Click, voiceover_press(handler.clone()))
                     .on_click(move |event, window, cx| {
                         // A control inside a row or a line that takes a click
                         // of its own keeps its click to itself.
@@ -157,6 +182,25 @@ impl Press {
             });
         (element, ringed)
     }
+}
+
+/// `control` keeps a press on it from what it stands in, from the moment the
+/// button goes down. GPUI runs a click where the button went down and came up
+/// again, so a press that starts on a control and ends beside it would click
+/// the row around it. `focus` gets the focus, as it does by itself without
+/// this: the control's own, or that of the zone it stands in.
+pub(super) fn keep_press<E: gpui::InteractiveElement>(
+    control: E,
+    focus: impl Into<Option<FocusHandle>>,
+) -> E {
+    let focus = focus.into();
+    control.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+        if let Some(focus) = &focus {
+            window.focus(focus, cx);
+            window.prevent_default();
+        }
+        cx.stop_propagation();
+    })
 }
 
 /// The focus ring of a row or a field, inside its edge.
@@ -193,6 +237,14 @@ pub(super) fn outside_ring(color: Hsla, radius: Option<f32>) -> Div {
             Some(radius) => this.rounded(px(radius + outset)),
             None => this.rounded_full(),
         })
+}
+
+/// `name` and the keys that do the same, for a tooltip.
+fn with_keys(name: &SharedString, keys: Option<&SharedString>) -> SharedString {
+    match keys {
+        Some(keys) => format!("{name} {keys}").into(),
+        None => name.clone(),
+    }
 }
 
 /// What a tool shows.
@@ -320,8 +372,7 @@ impl Tool {
             dimension::HEIGHT_CONTROL
         };
         let keys = self.keys.map(|keys| keys_text(&parse_keys(keys)));
-        let tip = self.press.name.clone();
-        let tip_keys = keys.clone();
+        let whole = with_keys(&self.press.name, keys.as_ref());
         let body = div()
             .debug_selector(|| "fp-tool".into())
             .group(GROUP)
@@ -345,13 +396,7 @@ impl Tool {
         let (button, ringed) = self.press.make(body, window, cx);
         let button = button
             .active(|style| style.opacity(PRESSED_OPACITY))
-            .tooltip(move |window, cx| {
-                let line = match &tip_keys {
-                    Some(keys) => format!("{tip} {keys}").into(),
-                    None => tip.clone(),
-                };
-                Tooltip::new(line).build(window, cx)
-            })
+            .tooltip(tip(whole))
             .when_some(keys, |this, keys| this.aria_keyshortcuts(keys))
             .when_some(self.toggled, |this, on| {
                 this.aria_toggled(if on {
@@ -405,7 +450,7 @@ pub struct QuietVerb {
     chevron: Option<FpIcon>,
     expanded: Option<bool>,
     short: Option<SharedString>,
-    shaped: bool,
+    narrow: bool,
     wordless: bool,
 }
 
@@ -422,25 +467,23 @@ impl QuietVerb {
             chevron: None,
             expanded: None,
             short: None,
-            shaped: false,
+            narrow: false,
             wordless: false,
         }
     }
 
-    /// Fewer words for a narrow entry. VoiceOver reads the label.
+    /// Fewer words, for a narrow entry and for wherever the label does not
+    /// fit. VoiceOver reads the label, and a tooltip shows it.
     pub fn short(mut self, words: impl Into<SharedString>) -> Self {
         self.short = Some(words.into());
         self
     }
 
     /// The verb as it stands in an entry of `shape`: with the short words
-    /// where the entry is narrow, and in a field with its glyph alone. The
-    /// part it stands in sets it.
+    /// where the entry is narrow, and in a field with its glyph alone. Every
+    /// part of the entry sets it for the verbs it is given.
     pub(super) fn in_shape(mut self, shape: EntryShape) -> Self {
-        if !shape.narrow() {
-            self.short = None;
-        }
-        self.shaped = true;
+        self.narrow = shape.narrow();
         self.wordless = shape.narrow() && self.size == VerbSize::Field && self.icon.is_some();
         self
     }
@@ -527,10 +570,17 @@ impl QuietVerb {
         };
         let small = self.size == VerbSize::Head;
         let keys = self.keys.map(|keys| keys_text(&parse_keys(keys)));
-        let label = self
-            .short
-            .filter(|_| self.shaped)
-            .unwrap_or_else(|| self.press.name.clone());
+        // Short from the start in a narrow entry, or only if it has to be.
+        let (short, fewer) = if self.narrow {
+            (self.short, None)
+        } else {
+            (None, self.short)
+        };
+        // The keys take room as well, so a verb without its word loses them.
+        let shown_keys = keys.clone().filter(|_| !self.wordless);
+        let whole =
+            (self.wordless || short.is_some()).then(|| with_keys(&self.press.name, keys.as_ref()));
+        let label = short.unwrap_or_else(|| self.press.name.clone());
         let drawn = |icon, size| {
             glyph(icon, size)
                 .flex_none()
@@ -542,7 +592,8 @@ impl QuietVerb {
             .group(GROUP)
             .relative()
             .flex()
-            .flex_none()
+            // What stands beside it gives way first.
+            .min_w(px(0.))
             .items_center()
             .gap(u(dimension::SPACE_6))
             .h(u(height))
@@ -559,7 +610,7 @@ impl QuietVerb {
             .text_color(ink)
             .hover(move |style| style.bg(hover).text_color(primary))
             .children(self.icon.map(|icon| drawn(icon, IconSize::Standard16)))
-            .children((!self.wordless).then_some(label))
+            .children((!self.wordless).then(|| CutValue::at_end(label).or(fewer)))
             // The chevron stands 2 closer than a word would, on both sides.
             // Its box is that much smaller: a negative margin would be left
             // out of the width the verb asks for.
@@ -576,8 +627,9 @@ impl QuietVerb {
                             .left(u(-dimension::SPACE_2)),
                     )
             }))
-            .children(keys.clone().map(|keys| {
+            .children(shown_keys.map(|keys| {
                 div()
+                    .flex_none()
                     .text_style(TextStyle::Caption)
                     .text_color(match self.on {
                         Underlay::Ground => secondary,
@@ -589,6 +641,7 @@ impl QuietVerb {
         spoken(
             button
                 .active(|style| style.opacity(PRESSED_OPACITY))
+                .when_some(whole, |this, whole| this.tooltip(tip(whole)))
                 .when_some(keys, |this, keys| this.aria_keyshortcuts(keys))
                 .when_some(self.expanded, |this, open| this.aria_expanded(open)),
         )
@@ -609,8 +662,8 @@ mod tests {
     use gpui::{Modifiers, TestAppContext};
 
     use super::super::super::probe;
-    use super::super::EntryStep;
     use super::super::nodes::heard;
+    use super::super::{EntryStep, KindWord, MainAction};
     use super::*;
 
     /// A tool says its name and its state, never the name of its glyph.
@@ -649,7 +702,7 @@ mod tests {
     #[gpui::test]
     fn the_controls_work_from_the_keyboard(cx: &mut TestAppContext) {
         type Build = fn(Rc<Cell<usize>>) -> AnyElement;
-        let builds: [(&str, Build); 2] = [
+        let builds: [(&str, Build); 4] = [
             ("fp-tool", |count| {
                 Tool::new("copy", FpIcon::Copy, "Copy")
                     .on_click(move |_, _, _| count.set(count.get() + 1))
@@ -657,6 +710,16 @@ mod tests {
             }),
             ("fp-quiet-verb", |count| {
                 QuietVerb::new("show", "Show")
+                    .on_click(move |_, _, _| count.set(count.get() + 1))
+                    .into_any_element()
+            }),
+            ("fp-kind-word", |count| {
+                KindWord::new("kind", "Logins", 12)
+                    .on_click(move |_, _, _| count.set(count.get() + 1))
+                    .into_any_element()
+            }),
+            ("fp-main-action", |count| {
+                MainAction::new("act", EntryShape::default(), "Sign in")
                     .on_click(move |_, _, _| count.set(count.get() + 1))
                     .into_any_element()
             }),
@@ -679,6 +742,133 @@ mod tests {
             heard::press(cx, "space");
             cx.simulate_click(control.center(), Modifiers::default());
             assert_eq!(runs.get(), before + 3, "{part}");
+        }
+    }
+
+    /// A verb without its word has its name and its keys in a tooltip, and so
+    /// has one with fewer words. A verb that says its name has none. The keys
+    /// do not take the room the word gave up.
+    #[gpui::test]
+    fn a_verb_that_says_less_has_a_tooltip(cx: &mut TestAppContext) {
+        type Look = fn(QuietVerb) -> QuietVerb;
+        let looks: [(&str, bool, f32, Look); 4] = [
+            ("all of it", false, 90., |verb| verb),
+            ("short", true, 50., |verb| verb.short("Roll")),
+            ("a glyph alone", true, 16., |verb| {
+                verb.size(VerbSize::Field).icon(FpIcon::Dice)
+            }),
+            ("a glyph, not in a field", false, 90., |verb| {
+                verb.icon(FpIcon::Dice)
+            }),
+        ];
+        for (what, tips, widest, look) in looks {
+            let cx = probe::window(cx, move |_, _| {
+                let verb = QuietVerb::new("roll", "Roll a new password").keys("cmd-r");
+                div()
+                    .flex()
+                    .child(look(verb).in_shape(EntryShape::of(EntryStep::Narrow)))
+                    .into_any_element()
+            });
+            let verb = cx.debug_bounds("fp-quiet-verb").expect("the verb");
+            if tips {
+                // Its padding is 8 on both sides.
+                assert!(verb.size.width <= px(widest + 34.), "{what}: {verb:?}");
+            }
+            let tip = heard::tooltip_at(cx, verb.center());
+            assert_eq!(tip.is_some(), tips, "{what}");
+        }
+    }
+
+    /// A verb that is longer than its place ends there, with a tooltip.
+    #[gpui::test]
+    fn a_verb_never_leaves_its_place(cx: &mut TestAppContext) {
+        for short in [None, Some("Type in")] {
+            let cx = probe::window(cx, move |_, _| {
+                let verb = QuietVerb::new("open", "Open in the browser and type");
+                let verb = match short {
+                    Some(short) => verb.short(short),
+                    None => verb,
+                };
+                div()
+                    .w(px(100.))
+                    .flex()
+                    .child(verb.keys("shift-enter"))
+                    .into_any_element()
+            });
+            let verb = cx.debug_bounds("fp-quiet-verb").expect("the verb");
+            assert!(verb.right() <= px(100.), "{verb:?}");
+            let at = verb.left() + px(20.);
+            let tip = heard::tooltip_at(cx, gpui::point(at, verb.center().y));
+            assert!(tip.is_some(), "{short:?}");
+        }
+    }
+
+    /// Without something to do there is nothing to press: Tab passes by.
+    #[gpui::test]
+    fn a_control_without_a_handler_is_no_stop(cx: &mut TestAppContext) {
+        let cx = probe::window(cx, |_, _| {
+            div()
+                .child(QuietVerb::new("nothing", "Nothing"))
+                .child(QuietVerb::new("one", "One").on_click(|_, _, _| {}))
+                .into_any_element()
+        });
+        let mut stops = Vec::new();
+        for _ in 0..4 {
+            cx.update(|window, cx| window.focus_next(cx));
+            let stop = cx.update(|window, cx| window.focused(cx)).expect("a stop");
+            if !stops.contains(&stop) {
+                stops.push(stop);
+            }
+        }
+        assert_eq!(stops.len(), 1);
+    }
+
+    /// Someone who presses a control in a row and lets go on the row beside
+    /// it has pressed neither. The control still takes the focus.
+    #[gpui::test]
+    fn a_press_that_leaves_a_control_is_none(cx: &mut TestAppContext) {
+        type Build = fn(FocusHandle, Rc<Cell<usize>>) -> AnyElement;
+        let builds: [(&str, Build); 2] = [
+            ("fp-tool", |focus, runs| {
+                Tool::new("copy", FpIcon::Copy, "Copy")
+                    .focus_handle(focus)
+                    .on_click(move |_, _, _| runs.set(runs.get() + 1))
+                    .into_any_element()
+            }),
+            ("fp-quiet-verb", |focus, runs| {
+                QuietVerb::new("clear", "Clear")
+                    .focus_handle(focus)
+                    .on_click(move |_, _, _| runs.set(runs.get() + 1))
+                    .into_any_element()
+            }),
+        ];
+        for (part, build) in builds {
+            let [row, control] = [(); 2].map(|()| Rc::new(Cell::new(0)));
+            let (opened, ran) = (row.clone(), control.clone());
+            let focus = cx.update(|cx| cx.focus_handle());
+            let inner = focus.clone();
+            let cx = probe::window(cx, move |_, _| {
+                let opened = opened.clone();
+                div()
+                    .id("row")
+                    .w(px(300.))
+                    .p(px(20.))
+                    .on_click(move |_, _, _| opened.set(opened.get() + 1))
+                    .child(build(inner.clone(), ran.clone()))
+                    .into_any_element()
+            });
+            let at = cx.debug_bounds(part).expect("the control").center();
+            let beside = gpui::point(px(280.), at.y);
+            let none = Modifiers::default();
+            cx.simulate_mouse_down(at, MouseButton::Left, none);
+            cx.simulate_mouse_move(beside, Some(MouseButton::Left), none);
+            cx.simulate_mouse_up(beside, MouseButton::Left, none);
+            assert_eq!((row.get(), control.get()), (0, 0), "{part}");
+            assert!(cx.update(|window, _| focus.is_focused(window)), "{part}");
+            cx.simulate_click(at, none);
+            assert_eq!((row.get(), control.get()), (0, 1), "{part}");
+            cx.simulate_click(beside, none);
+            assert_eq!((row.get(), control.get()), (1, 1), "{part}");
         }
     }
 

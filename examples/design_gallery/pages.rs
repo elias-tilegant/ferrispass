@@ -104,6 +104,7 @@ pub enum Page {
     MainWindowPrivate,
     MainWindowNoFolders,
     MainWindowEditor,
+    MainWindowHardCases,
     Glyphs,
     StatusShapes,
     KitGlyphs,
@@ -137,6 +138,7 @@ impl Page {
         Page::MainWindowPrivate,
         Page::MainWindowNoFolders,
         Page::MainWindowEditor,
+        Page::MainWindowHardCases,
         Page::Glyphs,
         Page::StatusShapes,
         Page::KitGlyphs,
@@ -170,6 +172,7 @@ impl Page {
             Page::MainWindowPrivate => "Main window, a private vault",
             Page::MainWindowNoFolders => "Main window, no folders",
             Page::MainWindowEditor => "Main window, the editor",
+            Page::MainWindowHardCases => "Main window, long names",
             Page::Glyphs => "glyphs",
             Page::StatusShapes => "status shapes",
             Page::KitGlyphs => "Kit glyphs",
@@ -203,7 +206,8 @@ impl Page {
             | Page::MainWindowManyFolders
             | Page::MainWindowPrivate
             | Page::MainWindowNoFolders
-            | Page::MainWindowEditor => &["main_window"],
+            | Page::MainWindowEditor
+            | Page::MainWindowHardCases => &["main_window"],
             Page::Glyphs | Page::StatusShapes | Page::KitGlyphs => &[],
         }
     }
@@ -252,6 +256,7 @@ impl Page {
             Page::MainWindowPrivate => "gallery-main-window-private",
             Page::MainWindowNoFolders => "gallery-main-window-no-folders",
             Page::MainWindowEditor => "gallery-main-window-editor",
+            Page::MainWindowHardCases => "gallery-main-window-hard-cases",
             Page::Glyphs => "gallery-glyphs",
             Page::StatusShapes => "gallery-status-shapes",
             Page::KitGlyphs => "gallery-kit-glyphs",
@@ -390,6 +395,7 @@ pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
             |shape| main_window::count_bar("bar", shape, None),
             cx,
         ),
+        Page::MainWindowHardCases => main_window::hard_cases::page(&samples.window, cx),
         Page::Glyphs => glyphs(cx),
         Page::StatusShapes => status_shapes(cx),
         Page::KitGlyphs => kit_glyph_page(samples, cx),

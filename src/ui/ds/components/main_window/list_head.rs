@@ -30,10 +30,10 @@ use super::super::button::{ClickHandler, PRESSED_OPACITY};
 use super::super::copy_thread::{CopyThread, ThreadState};
 use super::super::keycap::{keys_text, parse_keys};
 use super::control::{
-    Press, QuietVerb, Tool, Underlay, VerbSize, VerbTone, inside_ring, outside_ring,
+    Press, QuietVerb, Tool, Underlay, VerbSize, VerbTone, inside_ring, keep_press, outside_ring,
 };
 use super::mark::VaultMark;
-use super::name::FadingName;
+use super::name::{CutValue, FadingName, Fitting, Yielding};
 use super::nodes::{announced, spoken};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -107,7 +107,8 @@ impl SearchCapsule {
 impl RenderOnce for SearchCapsule {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
-        let focused = self.state.focus_handle(cx).is_focused(window);
+        let focus = self.state.focus_handle(cx);
+        let focused = focus.is_focused(window);
         let empty = self.state.read(cx).value().is_empty();
         let on = focused || !empty;
         let input = Input::new(&self.state)
@@ -119,7 +120,9 @@ impl RenderOnce for SearchCapsule {
                 id.apply_to_input(input)
             });
         let input = input.px_0().text_style(TextStyle::Body);
-        div()
+        // All of the capsule is the field: the glyph, the keys and the edge.
+        keep_press(div(), focus.clone())
+            .cursor_text()
             .debug_selector(|| "fp-search-capsule".into())
             .relative()
             .flex()
@@ -155,10 +158,17 @@ impl RenderOnce for SearchCapsule {
             })
             .when(!empty, |this| {
                 this.children(self.clear.map(|(name, handler)| {
-                    div().flex_none().mr(u(-dimension::SPACE_8)).child(
+                    div().flex_none().mr(u(-dimension::SPACE_6)).child(
                         Tool::new((self.id, "clear"), FpIcon::Close, name)
-                            .on(Underlay::List)
-                            .on_click(move |event, window, cx| handler(event, window, cx)),
+                            .in_field()
+                            .on(Underlay::Entry)
+                            .on_click(move |event, window, cx| {
+                                // The button goes with the text, so the focus
+                                // goes to the field, unless the caller moves
+                                // it on.
+                                window.focus(&focus, cx);
+                                handler(event, window, cx)
+                            }),
                     )
                 }))
             })
@@ -327,7 +337,7 @@ impl RenderOnce for KindWord {
             .debug_selector(|| "fp-kind-word".into())
             .relative()
             .flex()
-            .flex_none()
+            .max_w_full()
             .whitespace_nowrap()
             .text_style(TextStyle::Body)
             .line_height(u(20.))
@@ -337,20 +347,24 @@ impl RenderOnce for KindWord {
             .hover(|style| style.text_color(colors.text_primary.hsla))
             .child(
                 div()
+                    .flex()
+                    .min_w(px(0.))
                     .when(self.chosen, |this| {
                         this.font_weight(TextStyle::Headline.weight())
                             .text_color(colors.text_primary.hsla)
                     })
-                    .child(word),
+                    .child(CutValue::at_end(word)),
             )
-            .child(
+            // The word says more than the count, which is part of the name
+            // for VoiceOver.
+            .child(Yielding::new(
                 div()
                     .pl(u(dimension::SPACE_4))
                     .when(self.chosen, |this| {
                         this.text_color(colors.text_primary.hsla)
                     })
                     .child(self.count.to_string()),
-            );
+            ));
         let (button, ringed) = self.press.make(body, window, cx);
         spoken(
             button
@@ -373,7 +387,9 @@ enum Title {
 
 /// What the list has to say, on the second line of its head.
 pub enum Voice {
-    /// The marks of the vaults with their names and counts.
+    /// The marks of the vaults with their names and counts. Those that have no
+    /// room are left out from the end, with how many they are and a tooltip
+    /// with all of them.
     Legend(Vec<(VaultMark, SharedString)>),
     /// A sentence, such as "In all open vaults".
     Words(SharedString),
@@ -503,21 +519,22 @@ impl RenderOnce for VoiceLine {
             .font_features(tabular_figures())
             .text_color(colors.text_secondary.hsla);
         match self.voice {
-            Voice::Legend(marks) => line
-                .overflow_hidden()
-                .children(marks.into_iter().map(|(mark, words)| {
-                    div()
-                        .flex()
-                        .min_w(px(0.))
-                        .items_center()
-                        .gap(u(dimension::SPACE_6))
-                        .child(mark)
-                        .child(FadingName::new(words, surface))
-                }))
-                .into_any_element(),
-            Voice::Words(words) => line
-                .child(FadingName::new(words, surface).fill())
-                .into_any_element(),
+            Voice::Legend(marks) => {
+                let marks: Vec<_> = marks
+                    .into_iter()
+                    .filter(|(_, words)| !words.is_empty())
+                    .collect();
+                let words: Vec<&str> = marks.iter().map(|(_, words)| words.as_ref()).collect();
+                let whole: SharedString = words.join(", ").into();
+                spoken(line.id(self.id).role(Role::Label).aria_value(whole.clone()))
+                    .child(legend(&marks, whole, surface))
+                    .into_any_element()
+            }
+            Voice::Words(words) => {
+                spoken(line.id(self.id).role(Role::Label).aria_value(words.clone()))
+                    .child(FadingName::new(words, surface).fill())
+                    .into_any_element()
+            }
             Voice::News(words, verb) => {
                 read_out(line, self.id, words.clone(), words, verb, surface).into_any_element()
             }
@@ -526,6 +543,38 @@ impl RenderOnce for VoiceLine {
             }
         }
     }
+}
+
+/// The most vaults a legend is tried with. A list is never wide enough for
+/// more.
+const LEGEND_MAX: usize = 10;
+
+/// The vaults of `marks`, as many as there is room for from the first on, and
+/// how many are left out. The last one left fades.
+fn legend(marks: &[(VaultMark, SharedString)], whole: SharedString, surface: Hsla) -> Fitting {
+    let most = marks.len().min(LEGEND_MAX);
+    let first = |shown: usize| {
+        let rest = marks.len() - shown;
+        div()
+            .flex()
+            .items_center()
+            .gap(u(dimension::SPACE_16))
+            .children(marks[..shown].iter().map(|(mark, words)| {
+                div()
+                    .debug_selector(|| "fp-legend-vault".into())
+                    .flex()
+                    .min_w(px(0.))
+                    .items_center()
+                    .gap(u(dimension::SPACE_6))
+                    .child(*mark)
+                    .child(FadingName::new(words.clone(), surface))
+            }))
+            .when(rest > 0, |this| {
+                this.child(div().flex_none().child(format!("+{rest}")))
+            })
+    };
+    let height = u(TextStyle::Callout.line_height());
+    Fitting::of((1..=most).rev().map(first), whole, height)
 }
 
 /// `line` with a sentence that VoiceOver reads out as `says`, and its verb.
@@ -585,7 +634,8 @@ fn kinds_with_room(
 }
 
 /// The kinds of a head in one line: as many as there is room for, and the
-/// pick for all of them at the end when some are left out.
+/// pick for all of them at the end when some are left out. The last one left
+/// is cut before it reaches the pick.
 struct KindLine {
     kinds: Vec<AnyElement>,
     chosen: Option<usize>,
@@ -671,6 +721,14 @@ impl Element for KindLine {
         self.picks = self.shown.len() < self.kinds.len();
         let middle = |height: Pixels| bounds.top() + (bounds.size.height - height) / 2.;
         let mut left = bounds.left();
+        if let [only] = self.shown[..] {
+            // Alone it may still be too long, and then its word is cut.
+            let room = bounds.size.width - if self.picks { pick.width } else { px(0.) };
+            if widths[only] > room {
+                let room = size(AvailableSpace::Definite(room.max(px(0.))), free.height);
+                self.kinds[only].layout_as_root(room, window, cx);
+            }
+        }
         for at in &self.shown {
             let origin = point(left, middle(sizes[*at].height));
             self.kinds[*at].prepaint_at(origin, window, cx);
@@ -712,8 +770,11 @@ impl RenderOnce for ListHead {
             .items_center()
             .h(u(LINE));
         let one = match self.title {
+            // Nothing to show is nothing to read out.
+            Title::Named(name, None) if name.is_empty() => one,
             Title::Named(name, count) => {
                 let says: SharedString = match &count {
+                    Some(count) if name.is_empty() => count.clone(),
                     Some(count) => format!("{name}, {count}").into(),
                     None => name.clone(),
                 };
@@ -780,6 +841,10 @@ pub const GROUP_HEAD_STICKS: f32 = dimension::SPACE_12 - dimension::SPACE_6;
 /// in points.
 pub const GROUP_HEAD: (f32, f32) = (34., 28.);
 
+/// How far down a head that sticks hides the rows under it, in points. Below
+/// it fades.
+const SOLID: f32 = 22.44;
+
 impl GroupHead {
     pub fn new(name: impl Into<SharedString>) -> Self {
         Self {
@@ -798,7 +863,7 @@ impl GroupHead {
 
     /// The head as it stands at the top of the rows while its group is under
     /// it: over a short fade, in the color of a label. It lies over the rows,
-    /// as wide as the list.
+    /// as wide as the list, and a press on it is not one on the row it hides.
     pub fn sticks(mut self) -> Self {
         self.sticks = true;
         self
@@ -824,6 +889,8 @@ impl RenderOnce for GroupHead {
             .debug_selector(|| "fp-group-head".into())
             .flex()
             .flex_none()
+            // The fade of a long name is as high as the name and no higher.
+            .items_start()
             .text_style(TextStyle::Caption)
             .map(|this| {
                 if self.sticks {
@@ -831,7 +898,7 @@ impl RenderOnce for GroupHead {
                         .top(-self.pushed)
                         .left_0()
                         .right_0()
-                        .h(u(GROUP_HEAD.0))
+                        .h(u(height))
                         .pt(u(dimension::SPACE_6))
                         .px(px(TEXT_EDGE))
                         .text_color(colors.text_secondary.hsla)
@@ -839,8 +906,19 @@ impl RenderOnce for GroupHead {
                         .bg(linear_gradient(
                             0.,
                             linear_color_stop(surface.opacity(0.), 0.),
-                            linear_color_stop(surface, 0.34),
+                            linear_color_stop(surface, 1. - SOLID / height),
                         ))
+                        // The wheel still scrolls the rows.
+                        .child(
+                            div()
+                                .debug_selector(|| "fp-group-band".into())
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .w_full()
+                                .h(u(SOLID))
+                                .block_mouse_except_scroll(),
+                        )
                 } else {
                     this.w_full()
                         .h(u(height))
@@ -863,9 +941,9 @@ mod tests {
     use super::super::nodes::heard;
     use super::*;
 
-    /// The head says the name with the count and what is new. The marks of
-    /// the vaults explain dots, and dots say nothing: the rows name their
-    /// vault. A group head says nothing either.
+    /// The head says the name with the count and what is new, and a legend the
+    /// names and counts it shows: the dots say nothing. A group head says
+    /// nothing either, since the rows say what the group does.
     #[gpui::test]
     fn the_head_says_its_name_and_what_is_new(cx: &mut TestAppContext) {
         let said = heard::of(cx, |_, _| {
@@ -896,11 +974,121 @@ mod tests {
             said,
             [
                 (Role::Heading, "Nordhafen AG, 10"),
+                (Role::Label, ""),
                 (Role::Heading, "All entries"),
                 (Role::Label, ""),
                 (Role::Button, "Show"),
             ]
         );
+    }
+
+    /// The second line is there for VoiceOver too, whatever it says, and only
+    /// what happens is read out by itself. A name that is missing leaves no
+    /// comma behind.
+    #[gpui::test]
+    fn the_second_line_is_heard(cx: &mut TestAppContext) {
+        let said = heard::of(cx, |_, _| {
+            let legend = ["Personal 1", "", "Team Hafen 8"];
+            let legend = legend.map(|words| (VaultMark::own(), words.into()));
+            div()
+                .child(VoiceLine::new("legend", Voice::Legend(legend.into())))
+                .child(VoiceLine::new(
+                    "words",
+                    Voice::Words("In all open vaults".into()),
+                ))
+                .child(ListHead::new("head", "").count(12))
+                .child(ListHead::new("none", ""))
+                .into_any_element()
+        });
+        let values: Vec<_> = said.iter().map(|node| node.value.as_str()).collect();
+        assert_eq!(
+            values,
+            ["Personal 1, Team Hafen 8", "In all open vaults", ""]
+        );
+        assert!(said[..2].iter().all(|node| node.role == Role::Label));
+        assert_eq!(said[2].name, "12");
+        assert_eq!(heard::read_out(&said), []);
+    }
+
+    /// A legend shows whole names, as many as there is room for, and says how
+    /// many are left out. All of them are in the tooltip. One vault with a
+    /// long name fades.
+    #[gpui::test]
+    fn a_legend_leaves_vaults_out_and_crushes_none(cx: &mut TestAppContext) {
+        let names = ["Privat 12", "Team Beratung 148", "Familie 9", "Verein 31"];
+        let long = "Gemeinschaftstresor Hauptverwaltung Nord 1204";
+        for (vaults, width, tips) in [
+            (names.to_vec(), 600., false),
+            (names.to_vec(), 300., true),
+            (names.repeat(4), 300., true),
+            (names.repeat(4), 90., true),
+            (vec![long], 160., true),
+            (vec![long, long], 160., true),
+        ] {
+            let count = vaults.len();
+            let cx = probe::window(cx, move |_, _| {
+                let marks = vaults.iter().map(|name| (VaultMark::own(), (*name).into()));
+                let voice = Voice::Legend(marks.collect());
+                div()
+                    .w(px(width))
+                    .child(VoiceLine::new("legend", voice))
+                    .into_any_element()
+            });
+            let last = cx.debug_bounds("fp-legend-vault").expect("a vault");
+            assert!(last.right() <= px(width), "{count} in {width}: {last:?}");
+            assert!(last.size.width > px(40.), "{count} in {width}: {last:?}");
+            let line = cx.debug_bounds("fp-list-voice").expect("the line");
+            let at = point(px(20.), line.center().y);
+            let tip = heard::tooltip_at(cx, at);
+            assert_eq!(tip.is_some(), tips, "{count} in {width}");
+        }
+    }
+
+    /// A press anywhere in the capsule is one in the field, and the button
+    /// that empties it gives the focus back to it, also from the keyboard.
+    #[gpui::test]
+    fn the_search_keeps_the_focus(cx: &mut TestAppContext) {
+        type Kept = Rc<std::cell::RefCell<Option<Entity<InputState>>>>;
+        let kept: Kept = Rc::default();
+        let slot = kept.clone();
+        let cx = probe::window(cx, move |window, cx| {
+            let search = window.use_keyed_state("search", cx, InputState::new);
+            slot.replace(Some(search.clone()));
+            let state = search.clone();
+            div()
+                .w(px(320.))
+                .child(
+                    SearchCapsule::new("search", "Search", &search)
+                        .keys("cmd-f")
+                        .on_clear("Clear", move |_, window, cx| {
+                            state.update(cx, |state, cx| state.set_value("", window, cx));
+                        }),
+                )
+                .into_any_element()
+        });
+        let state = kept.borrow().clone().expect("the field");
+        let focused = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| state.focus_handle(cx).is_focused(window))
+        };
+        let capsule = cx.debug_bounds("fp-search-capsule").expect("the field");
+        for x in [capsule.left() + px(4.), capsule.right() - px(4.)] {
+            cx.update(|window, cx| window.blur(cx));
+            cx.simulate_click(point(x, capsule.center().y), Modifiers::default());
+            assert!(focused(cx), "at {x:?}");
+        }
+        cx.simulate_input("ewm");
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        let clear = cx.debug_bounds("fp-tool").expect("the button");
+        let unit = cx.update(|window, _| u(1.).to_pixels(window.rem_size()));
+        assert!(clear.size.height <= unit * 24.5, "it fits the capsule");
+        cx.update(|window, cx| window.focus_next(cx));
+        assert!(!focused(cx), "the button is a stop");
+        heard::press(cx, "enter");
+        assert!(focused(cx), "back in the field");
+        assert!(cx.update(|_, cx| state.read(cx).value().is_empty()));
     }
 
     /// A copy that counts down in the head is read out once. The seconds only
@@ -979,6 +1167,36 @@ mod tests {
             if let Some(pick) = pick {
                 assert!(pick.right() <= list.right(), "{width}, {chosen}: {pick:?}");
             }
+        }
+    }
+
+    /// The last kind left never lies under the pick, however long its word
+    /// is. Then it is cut, with a tooltip.
+    #[gpui::test]
+    fn a_long_kind_keeps_off_the_pick(cx: &mut TestAppContext) {
+        for (count, width) in [(1_usize, 160.), (2, 220.), (3, 180.)] {
+            let cx = probe::window(cx, move |_, _| {
+                let kinds = (0..count).map(|at| {
+                    KindWord::new(("kind", at), "Zugangsdaten und Zertifikate", 10_000)
+                        .chosen(at == 0)
+                });
+                let all = QuietVerb::new("all-kinds", "Alle Typen").opens(false);
+                div()
+                    .w(px(width))
+                    .child(ListHead::kinds("kinds", kinds, all))
+                    .into_any_element()
+            });
+            let kind = cx.debug_bounds("fp-kind-word").expect("a kind");
+            let end = match cx.debug_bounds("fp-quiet-verb") {
+                Some(pick) => pick.left(),
+                None => px(width - TEXT_EDGE),
+            };
+            assert!(
+                kind.right() <= end + px(0.5),
+                "{count} in {width}: {kind:?}"
+            );
+            let at = point(kind.left() + px(8.), kind.center().y);
+            assert!(heard::tooltip_at(cx, at).is_some(), "{count} in {width}");
         }
     }
 

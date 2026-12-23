@@ -11,13 +11,21 @@
 //! A user or an address that is too long loses its middle, and then a tooltip
 //! has all of it. A secret has none, however long it is.
 //!
+//! Nothing in a line lies on something else. What a copy says keeps to the
+//! room before the tools: a value gives way to it, the ring of a code does
+//! where there is no room for both, and where the long words do not fit there
+//! are the short ones. Only a shown secret gives way to nothing. Beside it
+//! the words and the verb that clears are there where it leaves room for
+//! them, so that no line of it moves when it is copied.
+//!
 //! A hidden secret is twelve dots whatever its length, and the code of a
 //! one-time password is three and three. The dots are drawn, not text, and
 //! for VoiceOver the line is "Password, hidden": neither says how long the
 //! secret is. A shown secret takes as many lines as it needs, its digits and
 //! symbols in colors of their own. It reaches the accessibility tree only
 //! while it is shown and assistive technology is running, which the caller
-//! says through [`FieldLine::assistive`]. A one-time code never reaches this
+//! says through [`FieldLine::assistive`]: as a text of its own after the
+//! button that copies it, since VoiceOver reads no value on a button. A one-time code never reaches this
 //! part at all: the line shows how long it holds, and the caller copies it.
 
 use std::ops::Range;
@@ -36,10 +44,9 @@ use super::super::AccessibilityId;
 use super::super::button::ClickHandler;
 use super::super::otp::{announced_seconds, ring_canvas, seconds_text};
 use super::EntryShape;
-use super::axis::{Hairline, REACH, line};
+use super::axis::{Hairline, REACH, label, line};
 use super::control::{Press, QuietVerb, Tool, inner_ring};
-use super::measure::wording;
-use super::name::CutValue;
+use super::name::{CutValue, Fitting, Yielding, joins, yields};
 use super::nodes::{announced, spoken};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::FpIcon;
@@ -55,6 +62,9 @@ const CODE_DOTS: usize = 3;
 
 /// The diameter of the ring of a code, in points.
 const RING: f32 = 18.;
+
+/// Between a value and what a copy of it says, in points.
+const SAID_GAP: f32 = 14.;
 
 /// What the line shows of its value.
 enum Shown {
@@ -107,7 +117,7 @@ pub struct FieldLine {
 }
 
 impl FieldLine {
-    /// A value people read, such as a user.
+    /// A value people read, such as a user or a website.
     pub fn text(
         id: impl Into<ElementId>,
         shape: EntryShape,
@@ -117,8 +127,8 @@ impl FieldLine {
         Self::of(id, shape, label, Shown::Text(value.into()))
     }
 
-    /// A value people compare, such as an address. A long one loses its
-    /// middle, since both of its ends say something.
+    /// A value people compare letter by letter, such as the host of a server.
+    /// A long one loses its middle, since both of its ends say something.
     pub fn identifier(
         id: impl Into<ElementId>,
         shape: EntryShape,
@@ -272,8 +282,10 @@ impl FieldLine {
         self
     }
 
-    /// `name` is the name of the button that shows the secret, or hides it
-    /// again: "Show password".
+    /// `name` is the name of the button that shows the secret: "Show
+    /// password". It stays the same while the secret shows. VoiceOver reads a
+    /// switch and whether it is on, and "Hide password, on" would say the
+    /// opposite.
     pub fn on_reveal(
         mut self,
         name: impl Into<SharedString>,
@@ -320,9 +332,9 @@ impl FieldLine {
 }
 
 /// A value everybody may see, which loses its middle where there is no room
-/// for all of it.
+/// for all of it, and gives way to what a copy says.
 fn cut(value: SharedString, style: TextStyle) -> Div {
-    div()
+    yields(div())
         .debug_selector(|| "fp-field-value".into())
         .flex()
         .min_w(px(0.))
@@ -359,24 +371,36 @@ pub(super) fn hidden_dots(colors: &ColorSet) -> Div {
 }
 
 /// The colors of a shown secret by the place in its text: digits and symbols
-/// stand apart from letters.
+/// stand apart from letters. An accent of its own belongs to its letter, and
+/// what makes up one emoji stays together.
 fn secret_colors(secret: &str, colors: &ColorSet) -> Vec<(Range<usize>, HighlightStyle)> {
-    secret
-        .char_indices()
-        .filter(|(_, c)| !c.is_alphabetic())
-        .map(|(at, c)| {
-            let color = if c.is_numeric() {
-                colors.secret_digit.hsla
-            } else {
-                colors.secret_symbol.hsla
-            };
-            let style = HighlightStyle {
-                color: Some(color),
-                ..HighlightStyle::default()
-            };
-            (at..at + c.len_utf8(), style)
-        })
-        .collect()
+    let mut marks: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+    // Whether the character before has a color, and whether it joins the next.
+    let (mut apart, mut joined) = (false, false);
+    for (at, c) in secret.char_indices() {
+        let end = at + c.len_utf8();
+        if joined || joins(c) {
+            if let Some((range, _)) = marks.last_mut().filter(|_| apart) {
+                range.end = end;
+            }
+        } else {
+            apart = !c.is_alphabetic();
+            if apart {
+                let color = if c.is_numeric() {
+                    colors.secret_digit.hsla
+                } else {
+                    colors.secret_symbol.hsla
+                };
+                let style = HighlightStyle {
+                    color: Some(color),
+                    ..HighlightStyle::default()
+                };
+                marks.push((at..end, style));
+            }
+        }
+        joined = c == '\u{200D}';
+    }
+    marks
 }
 
 impl RenderOnce for FieldLine {
@@ -393,7 +417,14 @@ impl RenderOnce for FieldLine {
             Copied::Running { .. } => shape.copied_dots(),
             Copied::Cleared { .. } => !shape.narrow(),
         };
-        let mut ring: Option<AnyElement> = None;
+        // Fewer dots rather than a cut word or verb. They say no length.
+        let dotted = |dots: Div| {
+            yields(dots)
+                .min_w(px(0.))
+                .overflow_hidden()
+                .into_any_element()
+        };
+        let mut ring: Option<Div> = None;
         let shown: Option<AnyElement> = match self.shown {
             Shown::Text(value) => Some(cut(value, TextStyle::Body).into_any_element()),
             Shown::Identifier(value) => Some(cut(value, TextStyle::Identifier).into_any_element()),
@@ -409,7 +440,7 @@ impl RenderOnce for FieldLine {
                         .into_any_element(),
                 )
             }
-            Shown::Secret(None) => dots_fit.then(|| hidden_dots(colors).into_any_element()),
+            Shown::Secret(None) => dots_fit.then(|| dotted(hidden_dots(colors))),
             Shown::Code { left, period } => {
                 ring = Some(
                     div()
@@ -418,39 +449,48 @@ impl RenderOnce for FieldLine {
                         .flex_none()
                         .items_center()
                         .gap(u(dimension::SPACE_8))
+                        .pl(u(dimension::SPACE_2))
                         .pr(u(dimension::SPACE_6))
                         .text_style(TextStyle::Callout)
                         .font_features(tabular_figures())
                         .text_color(colors.text_secondary.hsla)
                         .child(ring_canvas(left, period, RING, colors))
-                        .child(seconds_text(left))
-                        .into_any_element(),
+                        .child(seconds_text(left)),
                 );
-                dots_fit.then(|| dots(&[CODE_DOTS, CODE_DOTS], colors).into_any_element())
+                dots_fit.then(|| dotted(dots(&[CODE_DOTS, CODE_DOTS], colors)))
             }
         };
 
         // One node for both, so that clearing is a change of what it says.
-        let say = |words: SharedString, says, color| {
+        let say = |words: Vec<SharedString>, says, color| {
+            let words = Fitting::new(words, u(TextStyle::Callout.line_height()));
             let line = div()
                 .id("copied")
                 .debug_selector(|| "fp-field-copied".into())
-                .flex_none()
-                .whitespace_nowrap()
+                .flex()
+                .min_w(px(0.))
                 .text_style(TextStyle::Callout)
                 .font_features(tabular_figures())
                 .text_color(color)
-                .child(words);
+                .map(|this| {
+                    if revealed {
+                        this.flex_1().child(words.or_nothing(u(SAID_GAP)))
+                    } else {
+                        this.flex_auto().child(words.asking())
+                    }
+                });
             announced(line, says, Live::Polite)
         };
         let said = match self.copied {
             Copied::No => None,
-            Copied::Running { words, short, says } => Some(say(
-                wording(shape, words, Some(short)),
-                says,
-                colors.text_secondary.hsla,
-            )),
-            Copied::Cleared { words, says } => Some(say(words, says, colors.status_ok_text.hsla)),
+            Copied::Running { words, short, says } => {
+                let long = (!shape.narrow()).then_some(words);
+                let words = long.into_iter().chain([short]).collect();
+                Some(say(words, says, colors.text_secondary.hsla))
+            }
+            Copied::Cleared { words, says } => {
+                Some(say(vec![words], says, colors.status_ok_text.hsla))
+            }
         };
 
         // What the pointer and the flash light up: the value, 8 further out
@@ -484,7 +524,7 @@ impl RenderOnce for FieldLine {
             .group("fp-field-value-area")
             .relative()
             .flex()
-            .flex_1()
+            .flex_auto()
             .min_w(px(0.))
             .min_h(u(height))
             .items_center()
@@ -493,15 +533,20 @@ impl RenderOnce for FieldLine {
                 div()
                     .relative()
                     .flex()
-                    .flex_1()
+                    .flex_auto()
                     .min_w(px(0.))
                     .items_center()
-                    .gap(u(14.))
+                    .when(!revealed, |this| this.gap(u(SAID_GAP)))
                     // The room over and under several lines of a long secret.
                     .when(revealed && !shape.stacked(), |this| {
                         this.py(u(dimension::SPACE_12))
                     })
                     .children(shown)
+                    // The room beside a shown secret is there without words
+                    // in it too, or its lines would break elsewhere.
+                    .when(revealed && said.is_none(), |this| {
+                        this.child(div().flex_1().min_w(px(0.)))
+                    })
                     .children(said),
             );
         let copy = self.copy.clone().map(|(_, handler)| handler);
@@ -515,16 +560,36 @@ impl RenderOnce for FieldLine {
                 None => press,
             };
             let (area, focused) = press.make(area, window, cx);
-            let area = area.when_some(in_tree, |this, secret| this.aria_value(secret));
             (spoken(area), focused)
         } else {
             let area = area
                 .id("value")
                 .role(Role::Group)
                 .aria_label(name)
-                .when_some(in_tree, |this, secret| this.aria_value(secret));
+                .when_some(self.accessibility_id, |this, id| id.apply(this));
             (spoken(area), false)
         };
+        // Beside the button and not on it: macOS hands a value of a button
+        // on, and VoiceOver does not read it. A text it reads, also letter by
+        // letter.
+        let area = div()
+            .relative()
+            .flex()
+            .flex_auto()
+            .min_w(px(0.))
+            .child(area)
+            .children(in_tree.map(|secret| {
+                spoken(
+                    div()
+                        .id("shown")
+                        .role(Role::Label)
+                        .aria_value(secret)
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                )
+            }));
 
         let clear = self.clear.filter(|_| running).map(|(words, handler)| {
             QuietVerb::new("clear", words)
@@ -547,6 +612,30 @@ impl RenderOnce for FieldLine {
                 .on_click(move |event, window, cx| handler(event, window, cx))
         });
         let has_tools = reveal.is_some() || copy.is_some();
+        // Each of the tools stands 2 after what is before it, and lower than
+        // it is, so that a stacked line is not higher for them.
+        let aside = |tool: AnyElement| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(u(dimension::HEIGHT_CONTROL_SM))
+                .pl(u(dimension::SPACE_2))
+                .child(tool)
+        };
+        let ring = ring.map(Yielding::new);
+        let clear = clear.map(|verb| {
+            let verb = aside(verb.into_any_element());
+            if revealed {
+                Yielding::new(verb).into_any_element()
+            } else if dots_fit {
+                // The dots give way, and then there is room for both.
+                verb.into_any_element()
+            } else {
+                // The words say what happened, so they stay whole.
+                yields(verb).min_w(px(0.)).into_any_element()
+            }
+        });
         let ring_shows = focused || self.ringed;
         let value = div()
             .id(self.id)
@@ -555,23 +644,12 @@ impl RenderOnce for FieldLine {
             .flex()
             .items_center()
             .min_h(u(height))
-            .gap(u(dimension::SPACE_2))
             .when(shape.stacked(), |this| this.pb(u(dimension::SPACE_6)))
             .child(area)
-            .child(
-                // Lower than a tool, so that a stacked line is not higher
-                // for its tools.
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .h(u(dimension::HEIGHT_CONTROL_SM))
-                    .gap(u(dimension::SPACE_2))
-                    .children(ring)
-                    .children(clear)
-                    .children(reveal)
-                    .children(copy),
-            )
+            .children(ring)
+            .children(clear)
+            .children(reveal.map(|tool| aside(tool.into_any_element())))
+            .children(copy.map(|tool| aside(tool.into_any_element())))
             // The glyph of the last tool ends where the column ends.
             .when(has_tools, |this| this.mr(u(-dimension::SPACE_6)))
             .children(ring_shows.then(|| {
@@ -584,7 +662,7 @@ impl RenderOnce for FieldLine {
             }));
         line(
             shape,
-            Some(div().child(self.label)),
+            Some(label(shape, self.label)),
             // The label stands level with the value.
             if shape.narrow() { 15. } else { 17. },
             div().child(value),
@@ -672,6 +750,8 @@ mod tests {
         for (shown, assistive) in [(false, false), (false, true), (true, false), (true, true)] {
             let said = says(cx, move || password(shown, assistive));
             let told: Vec<_> = said.iter().filter(|node| node.value == SECRET).collect();
+            // On a text, the one role whose value VoiceOver reads.
+            assert!(told.iter().all(|node| node.role == Role::Label));
             assert_eq!(
                 told.len(),
                 usize::from(shown && assistive),
@@ -730,6 +810,23 @@ mod tests {
                 (3..4, Some(colors.secret_symbol.hsla)),
             ]
         );
+    }
+
+    /// An accent that macOS writes as a character of its own has the color of
+    /// its letter, and the parts of one emoji stay one part of the text.
+    #[test]
+    fn an_accent_has_the_color_of_its_letter() {
+        let colors = &crate::ui::ds::tokens::LIGHT;
+        let places = |secret: &str| -> Vec<_> {
+            let marks = secret_colors(secret, colors);
+            let ends = |(place, _): (Range<usize>, _)| (place.start, place.end);
+            marks.into_iter().map(ends).collect()
+        };
+        assert_eq!(places("u\u{308}ber"), []);
+        assert_eq!(places("\u{308}a"), []);
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        assert_eq!(places(&format!("a{family}b")), [(1, 1 + family.len())]);
+        assert_eq!(places("1\u{20E3}2"), [(0, 4), (4, 5)]);
     }
 
     /// That a copy was made and that it was cleared are read out once each,
@@ -930,6 +1027,165 @@ mod tests {
                 heights.iter().all(|height| *height == heights[0]),
                 "{step:?}: {heights:?}"
             );
+        }
+    }
+
+    /// A shown secret keeps its lines as well, however long it is and however
+    /// little room there is: the words and the verb that clears are there
+    /// only if it leaves room for them.
+    #[gpui::test]
+    fn a_shown_secret_does_not_move_when_it_is_copied(cx: &mut TestAppContext) {
+        let (mut with, mut without) = (0, 0);
+        for width in [340., 350., 521., 551., 601., 628.] {
+            for letters in (4..64).step_by(3) {
+                let looks: [fn(FieldLine) -> FieldLine; 3] = [
+                    |line| line,
+                    |line| line.copied("Copied, 7 s left", "7 s", "Copied"),
+                    |line| line.cleared("Clipboard cleared", "Clipboard cleared"),
+                ];
+                let mut seen = Vec::new();
+                for look in looks {
+                    let cx = probe::window(cx, move |_, _| {
+                        let shape = EntryShape::for_width(px(width), px(13.));
+                        let line = FieldLine::secret("password", shape, "Password")
+                            .revealed(Zeroizing::new("m".repeat(letters)))
+                            .on_copy("Copy password", |_, _, _| {})
+                            .on_clear("Clear now", |_, _, _| {})
+                            .on_reveal("Show password", |_, _, _| {});
+                        div()
+                            .w(u(width - 2. * shape.margin()))
+                            .child(look(line))
+                            .into_any_element()
+                    });
+                    seen.push(cx.debug_bounds("fp-field-secret").expect("the secret"));
+                    if seen.len() == 2 {
+                        match cx.debug_bounds("fp-quiet-verb") {
+                            Some(verb) => {
+                                with += 1;
+                                assert!(seen[1].right() <= verb.left(), "{width}, {letters}");
+                            }
+                            None => without += 1,
+                        }
+                    }
+                }
+                assert_eq!(seen[0], seen[1], "{letters} letters at {width}, copied");
+                assert_eq!(seen[0], seen[2], "{letters} letters at {width}, cleared");
+            }
+        }
+        assert!(with > 0 && without > 0, "both happen: {with}, {without}");
+    }
+
+    /// What a copy says never lies on a tool, on the ring of a code or on the
+    /// verb that clears, in German and at every width an entry changes at.
+    #[gpui::test]
+    fn the_words_of_a_copy_keep_to_their_room(cx: &mut TestAppContext) {
+        const LONG: &str = "nathalie.weissenberger-extern@service.nordhafen.example";
+        type Look = fn(EntryShape) -> FieldLine;
+        let looks: [Look; 3] = [
+            |shape| FieldLine::text("line", shape, "Benutzer", LONG),
+            |shape| {
+                FieldLine::secret("line", shape, "Passwort")
+                    .on_reveal("Passwort anzeigen", |_, _, _| {})
+            },
+            |shape| {
+                let half = Duration::from_secs(15);
+                FieldLine::code("line", shape, "Einmalcode", half, half * 2)
+            },
+        ];
+        let [short, cleared] = ["noch 10 s", "Zwischenablage geleert"].map(|words| {
+            let cx = probe::window(cx, move |_, _| {
+                let words = div()
+                    .debug_selector(|| "whole".into())
+                    .text_style(TextStyle::Callout)
+                    .font_features(tabular_figures())
+                    .child(words);
+                div().flex().child(words).into_any_element()
+            });
+            cx.debug_bounds("whole").expect("the words").size.width
+        });
+        let cx = probe::window(cx, |_, _| {
+            let verb = QuietVerb::new("clear", "Jetzt löschen").on_click(|_, _, _| {});
+            div().flex().child(verb).into_any_element()
+        });
+        let clear = cx
+            .debug_bounds("fp-quiet-verb")
+            .expect("the verb")
+            .size
+            .width;
+        for width in [320., 341., 350., 360., 521., 551., 601., 610., 628.] {
+            for look in looks {
+                for running in [true, false] {
+                    let cx = probe::window(cx, move |_, _| {
+                        let shape = EntryShape::for_width(px(width), px(13.));
+                        let line = look(shape)
+                            .on_copy("Kopieren", |_, _, _| {})
+                            .on_clear("Jetzt löschen", |_, _, _| {});
+                        let line = if running {
+                            line.copied("Kopiert, noch 10 s übrig", "noch 10 s", "Kopiert")
+                        } else {
+                            line.cleared("Zwischenablage geleert", "Zwischenablage geleert")
+                        };
+                        div()
+                            .w(u(width - 2. * shape.margin()))
+                            .child(line)
+                            .into_any_element()
+                    });
+                    let at = format!("{width}, running {running}");
+                    let line = cx.debug_bounds("fp-field-line").expect("the line");
+                    let words = cx
+                        .debug_bounds("fp-wording-0")
+                        .or(cx.debug_bounds("fp-wording-last"))
+                        .expect("the words");
+                    let mut row = vec![("words", words)];
+                    for part in ["fp-field-ring", "fp-quiet-verb", "fp-tool"] {
+                        row.extend(cx.debug_bounds(part).map(|place| (part, place)));
+                    }
+                    for pair in row.windows(2) {
+                        let [(one, left), (other, right)] = pair else {
+                            unreachable!()
+                        };
+                        assert!(left.right() <= right.left(), "{at}: {one} on {other}");
+                    }
+                    let (_, last) = row[row.len() - 1];
+                    assert!(last.right() <= line.right() + px(0.5), "{at}: {last:?}");
+                    // All of the words, and not their beginning. That it was
+                    // cleared has no shorter words, so in the narrowest entry
+                    // a tooltip may have to say it.
+                    let whole = if running { short } else { cleared };
+                    if words.size.width < whole - px(0.5) {
+                        assert!(!running && width <= 350., "{at}: {words:?}");
+                        assert!(heard::tooltip_at(cx, words.center()).is_some());
+                    }
+                    // The verb is only cut when there is no room left.
+                    if let Some(verb) = cx.debug_bounds("fp-quiet-verb")
+                        && verb.size.width < clear - px(0.5)
+                    {
+                        let empty = verb.left() - words.right();
+                        assert!(empty < px(16.), "{at}: {empty:?} beside {verb:?}");
+                        assert!(width <= 600., "{at}: dots beside a cut verb");
+                    }
+                    if let Some(dots) = cx.debug_bounds("fp-field-dots") {
+                        assert!(dots.right() <= words.left(), "{at}: {dots:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The id for tests stands on the line also when nothing copies it.
+    #[gpui::test]
+    fn a_line_without_a_copy_keeps_its_id(cx: &mut TestAppContext) {
+        for copies in [true, false] {
+            let said = says(cx, move || {
+                let line = FieldLine::text("user", EntryShape::default(), "User", "N.WEISS")
+                    .accessibility_id(AccessibilityId::new("main", "user", 0));
+                if copies {
+                    line.on_copy("Copy user", |_, _, _| {})
+                } else {
+                    line
+                }
+            });
+            assert_eq!(said[0].id, "fp.main.user.0", "copies {copies}");
         }
     }
 

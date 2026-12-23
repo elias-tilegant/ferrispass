@@ -571,6 +571,7 @@ impl Render for RowsPane {
         let measured = (!known).then(|| Measured::of(&list.items, text_size));
         let selected = main.vm.selected().and_then(|key| list.position(key));
         let focus = main.list_focus.clone();
+        let empty = list.rows().next().is_none();
         if let Some(measured) = measured {
             self.measured = Some(measured);
         }
@@ -594,6 +595,8 @@ impl Render for RowsPane {
             EntryList::new("main-entries", tr!("main.region.entries"), focus)
                 .more(move || more_below(&follows))
                 .sticky(head)
+                .empty(empty)
+                .unselected(selected.is_none())
                 .child(rows),
         )
     }

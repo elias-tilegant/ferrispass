@@ -195,14 +195,6 @@ impl EntryShape {
     }
 }
 
-/// `long` in the full entry, `short` in the narrow one.
-pub(super) fn wording<T>(shape: EntryShape, long: T, short: Option<T>) -> T {
-    match short {
-        Some(short) if shape.narrow() => short,
-        _ => long,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

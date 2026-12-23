@@ -37,6 +37,8 @@ use zeroize::Zeroizing;
 
 use crate::pages::{SECRET, caption};
 
+pub mod hard_cases;
+
 /// `de` while the gallery shows German, `en` otherwise.
 fn say(de: &'static str, en: &'static str) -> SharedString {
     if &*rust_i18n::locale() == "de" {
@@ -948,7 +950,7 @@ fn films_entry(samples: &Samples, shape: EntryShape, _: &App) -> EntryColumn {
             .on_copy(say("Benutzer kopieren", "Copy user"), |_, _, _| {}),
         password_line("password", shape),
         code_line("code", shape, 18),
-        FieldLine::identifier("website", shape, "Website", "filmkiste.example")
+        FieldLine::text("website", shape, "Website", "filmkiste.example")
             .on_copy(say("Website kopieren", "Copy website"), |_, _, _| {}),
     ];
     let notes = NoteText::notes(
@@ -1718,6 +1720,16 @@ fn value_parts(shape: EntryShape) -> Vec<Div> {
             "an identifier, cut in the middle",
             FieldLine::identifier(
                 "v12",
+                shape,
+                "Server",
+                "nhp-ascs-lb.prod.rechenzentrum-nord.service.nordhafen.example",
+            )
+            .on_copy(say("Server kopieren", "Copy server"), |_, _, _| {}),
+        ),
+        part(
+            "a website, cut in the middle",
+            FieldLine::text(
+                "v12-website",
                 shape,
                 say("Website", "Website"),
                 "https://service.nordhafen.example/portal/lieferanten/anmeldung?mandant=100",

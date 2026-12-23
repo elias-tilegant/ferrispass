@@ -55,6 +55,25 @@ fn ferris_waits_until_the_typing_rests(cx: &mut TestAppContext) {
     assert!(rested(cx) && app.at(cx, "fp-ferris").is_some());
 }
 
+/// Tab goes from the search into the list, and past a list without a row.
+#[gpui::test]
+fn a_list_without_a_row_is_no_stop(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let in_list = |cx: &mut TestAppContext| {
+        app.with(cx, |view, window, _| view.list_focus.is_focused(window))
+    };
+    let goes_in = |cx: &mut TestAppContext| {
+        (0..8).any(|_| {
+            app.keys(cx, "tab");
+            in_list(cx)
+        })
+    };
+    app.keys(cx, "cmd-f n h q");
+    assert!(goes_in(cx), "one match");
+    app.keys(cx, "cmd-f z z q");
+    assert!(!goes_in(cx), "none");
+}
+
 /// Every way out of the window's own screens leaves the keyboard in the
 /// list: a dialog that closes, and an unlock.
 #[gpui::test]

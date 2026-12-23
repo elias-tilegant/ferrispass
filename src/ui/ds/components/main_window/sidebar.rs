@@ -7,7 +7,10 @@
 //! A place is one row of 28: a glyph or the mark of a vault, or neither, the
 //! name, and on the right one thing at most, a count, a few words, or a sign.
 //! The row of the place that is shown is raised, not colored. A name that is
-//! too long fades, and the tooltip has all of it.
+//! too long fades, and the tooltip has all of it. A folder stands further in
+//! than the one it is in, down to [`DEEPEST`]; deeper ones share a place, and
+//! VoiceOver reads how deep each is. With a large text the steps get smaller,
+//! so that the name keeps [`NAME_MIN`].
 //!
 //! A zone is one stop for Tab. The arrow keys, Home and End move a cursor in
 //! it, Return and Space open the row it stands on, and the left and right
@@ -22,16 +25,16 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, Hsla, InteractiveElement as _,
     IntoElement, KeyDownEvent, ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
-    point, prelude::FluentBuilder as _, px, transparent_black,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, accesskit,
+    canvas, div, point, prelude::FluentBuilder as _, px, transparent_black,
 };
 
 use super::super::AccessibilityId;
 use super::super::button::{ClickHandler, PRESSED_OPACITY, voiceover_press};
-use super::control::{Press, Tool, Underlay, inside_ring, outside_ring};
+use super::control::{Press, Tool, Underlay, inside_ring, keep_press, outside_ring};
 use super::fold::{FOLD, fold, more_below};
 use super::mark::{MarkOn, VaultMark};
-use super::name::FadingName;
+use super::name::{FadingName, yields};
 use super::nodes::spoken;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -43,6 +46,15 @@ const ROW: f32 = 28.;
 
 /// How much deeper a folder stands than the one it is in, in points.
 const DEPTH: f32 = 16.;
+
+/// The deepest a folder stands further in. More would leave no room for its
+/// name.
+const DEEPEST: usize = 4;
+
+/// What the name of a place keeps, in pixels: the sidebar is no wider with a
+/// large text. The words behind the name give way first, then the steps
+/// before it.
+const NAME_MIN: f32 = 40.;
 
 /// The room over and under the head of a group, in points.
 const HEAD_ROOM: (f32, f32) = (dimension::SPACE_20, dimension::SPACE_6);
@@ -69,9 +81,16 @@ enum End {
 /// Whether the folders in a place show, and what changes that.
 type Fold = (bool, ClickHandler);
 
+/// What a drop needs of the name of a row, and of the row itself.
+type OverName = Box<dyn FnOnce(FadingName, SharedString, Hsla) -> FadingName>;
+type OverRow = Box<dyn FnOnce(Stateful<Div>, SharedString, Hsla, Hsla) -> Stateful<Div>>;
+
 /// Makes a row take what is dropped on it. The group is the row's own; the
 /// colors are its surface and its edge while something is over it.
-type Accept = Box<dyn FnOnce(Stateful<Div>, SharedString, Hsla, Hsla) -> Stateful<Div>>;
+struct Accept {
+    name: OverName,
+    row: OverRow,
+}
 
 /// A place in the sidebar.
 #[derive(IntoElement)]
@@ -88,6 +107,7 @@ pub struct PlaceRow {
     accept: Option<Accept>,
     ringed: bool,
     cursor: bool,
+    zone: Option<FocusHandle>,
     place: Option<(usize, usize)>,
     on_open: Option<ClickHandler>,
     accessibility_id: Option<AccessibilityId>,
@@ -112,6 +132,7 @@ impl PlaceRow {
             accept: None,
             ringed: false,
             cursor: false,
+            zone: None,
             place: None,
             on_open: None,
             accessibility_id: None,
@@ -135,7 +156,12 @@ impl PlaceRow {
 
     /// A few words, such as "3 notices".
     pub fn words(mut self, words: impl Into<SharedString>) -> Self {
-        self.end = End::Words(words.into());
+        let words = words.into();
+        self.end = if words.is_empty() {
+            End::Nothing
+        } else {
+            End::Words(words)
+        };
         self
     }
 
@@ -153,7 +179,8 @@ impl PlaceRow {
         self
     }
 
-    /// How deep a folder stands: 0 beside the vaults, 1 in one of them.
+    /// How deep a folder stands: 0 beside the vaults, 1 in one of them. There
+    /// is no limit, but from the fifth on they stand no further in.
     pub fn depth(mut self, depth: usize) -> Self {
         self.depth = depth;
         self
@@ -195,15 +222,18 @@ impl PlaceRow {
         mut self,
         on_drop: impl Fn(&T, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.accept = Some(Box::new(move |row, group, surface, edge| {
-            row.drag_over::<T>(move |style, _, _, _| style.bg(surface))
-                .on_drop::<T>(on_drop)
-                .child(
-                    inside_ring(transparent_black(), Some(dimension::RADIUS_MD))
-                        .debug_selector(|| "fp-place-accept".into())
-                        .group_drag_over::<T>(group, move |style| style.border_color(edge)),
-                )
-        }));
+        self.accept = Some(Accept {
+            name: Box::new(|name, group, surface| name.dragged_over::<T>(group, surface)),
+            row: Box::new(move |row, group, surface, edge| {
+                row.drag_over::<T>(move |style, _, _, _| style.bg(surface))
+                    .on_drop::<T>(on_drop)
+                    .child(
+                        inside_ring(transparent_black(), Some(dimension::RADIUS_MD))
+                            .debug_selector(|| "fp-place-accept".into())
+                            .group_drag_over::<T>(group, move |style| style.border_color(edge)),
+                    )
+            }),
+        });
         self
     }
 
@@ -230,10 +260,10 @@ impl PlaceRow {
     /// The name with what stands at its end.
     fn spoken_name(&self) -> SharedString {
         match &self.end {
-            End::Nothing => self.name.clone(),
-            End::Words(says) | End::Attention(says) | End::Drawn(_, says) => {
+            End::Words(says) | End::Attention(says) | End::Drawn(_, says) if !says.is_empty() => {
                 format!("{}{SEPARATOR}{says}", self.name).into()
             }
+            _ => self.name.clone(),
         }
     }
 }
@@ -243,8 +273,17 @@ impl RenderOnce for PlaceRow {
         let colors = cx.ds().colors;
         let spoken_name = self.spoken_name();
         let hover = colors.ground_hover.hsla;
-        let edge = colors.ground_text.hsla;
         let over = self.held || self.dropping;
+        // What a row looks like with something over it that it takes. The
+        // current one keeps its surface, which its colors are made for.
+        let (landing, edge) = if self.current {
+            (
+                colors.ground_selected.hsla,
+                colors.ground_selected_text.hsla,
+            )
+        } else {
+            (hover, colors.ground_text.hsla)
+        };
         let (surface, text, quiet) = if self.current {
             (
                 colors.ground_selected.hsla,
@@ -267,17 +306,23 @@ impl RenderOnce for PlaceRow {
         } else {
             name.hover(group.clone(), hover)
         };
+        let (accept_name, accept) = self.accept.map(|it| (it.name, it.row)).unzip();
+        let name = match accept_name {
+            Some(accept) => accept(name, group.clone(), landing),
+            None => name,
+        };
         let mark_on = if self.current {
             MarkOn::GroundSelected
         } else {
             MarkOn::Ground
         };
+        let glyph_width = IconSize::Standard16.points();
         let lead = div()
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
-            .w(u(IconSize::Standard16.points()))
+            .w(u(glyph_width))
             .map(|this| match self.lead {
                 Lead::Nothing => this,
                 Lead::Glyph(icon) => {
@@ -285,20 +330,37 @@ impl RenderOnce for PlaceRow {
                 }
                 Lead::Vault(mark) => this.child(mark.on(mark_on)),
             });
+        // How far in the place stands, with the glyph at the end.
+        let lead = div()
+            .flex()
+            .justify_end()
+            .w(u(DEPTH * self.depth.min(DEEPEST) as f32 + glyph_width))
+            .min_w(u(glyph_width))
+            .child(lead);
         let end = match self.end {
             End::Nothing => None,
-            End::Words(words) => Some(
-                div()
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .text_style(TextStyle::Caption)
-                    .font_features(tabular_figures())
-                    .text_color(quiet)
-                    .child(words)
-                    .into_any_element(),
-            ),
+            End::Words(words) => {
+                let words = FadingName::new(words, surface);
+                let words = if self.current {
+                    words
+                } else {
+                    words.hover(group.clone(), hover)
+                };
+                Some(
+                    yields(div())
+                        .debug_selector(|| "fp-place-end".into())
+                        .flex()
+                        .min_w(px(0.))
+                        .text_style(TextStyle::Caption)
+                        .font_features(tabular_figures())
+                        .text_color(quiet)
+                        .child(words)
+                        .into_any_element(),
+                )
+            }
             End::Attention(_) => Some(
                 glyph(FpIcon::StatusAttention, IconSize::Chip12)
+                    .flex_none()
                     .text_color(if self.current {
                         colors.status_attention_text.hsla
                     } else {
@@ -310,8 +372,9 @@ impl RenderOnce for PlaceRow {
         };
         let unfolds = self.fold.as_ref().map(|(open, _)| *open);
         let toggle = self.fold.as_ref().map(|(_, toggle)| toggle.clone());
+        let zone = self.zone;
         let chevron = self.fold.map(|(open, toggle)| {
-            div()
+            keep_press(div(), zone)
                 .id("fold")
                 .debug_selector(|| "fp-place-fold".into())
                 .flex()
@@ -354,8 +417,7 @@ impl RenderOnce for PlaceRow {
             .gap(u(10.))
             .w_full()
             .h(u(ROW))
-            .pl(u(10. + DEPTH * self.depth as f32))
-            .pr(u(10.))
+            .px(u(10.))
             .rounded(px(dimension::RADIUS_MD))
             .text_style(if self.current {
                 TextStyle::Headline
@@ -392,7 +454,14 @@ impl RenderOnce for PlaceRow {
                     .on_click(move |event, window, cx| open(event, window, cx))
             })
             .child(lead)
-            .child(name)
+            .child(
+                div()
+                    .debug_selector(|| "fp-place-name".into())
+                    .flex()
+                    .flex_1()
+                    .min_w(px(NAME_MIN))
+                    .child(name),
+            )
             .children(end)
             .children(chevron)
             .when(self.dropping, |this| {
@@ -404,8 +473,8 @@ impl RenderOnce for PlaceRow {
             .when(self.ringed, |this| {
                 this.child(inside_ring(ring, Some(dimension::RADIUS_MD)))
             });
-        let row = match self.accept {
-            Some(accept) => accept(row, group, hover, edge),
+        let row = match accept {
+            Some(accept) => accept(row, group, landing, edge),
             None => row,
         };
         spoken(row)
@@ -452,15 +521,34 @@ fn span(
     (top, top + row)
 }
 
+/// Which place among its neighbors each row of a group has and how many they
+/// are: the rows as deep as it is and in the same folder. `depths` has how
+/// deep each row stands.
+fn neighbors(depths: &[usize]) -> Vec<(usize, usize)> {
+    let deep = |at: usize| depths[at];
+    (0..depths.len())
+        .map(|at| {
+            let own = deep(at);
+            let near = |row: &usize| deep(*row) >= own;
+            let same = |row: &usize| deep(*row) == own;
+            let before = (0..at).rev().take_while(near).filter(same).count();
+            let after = (at + 1..depths.len()).take_while(near).filter(same);
+            (before, before + 1 + after.count())
+        })
+        .collect()
+}
+
 /// How far a zone of `height` has to be scrolled down so that a row from
-/// `top` to `bottom` stands free of both edges by `clear`. It stays at
-/// `scrolled` when the row does already.
+/// `top` to `bottom` stands free of both edges by `clear`, or in the middle
+/// if there is not that much room. It stays at `scrolled` when the row does
+/// already. Of a row higher than the zone the start shows.
 fn brought_into_view(
     scrolled: Pixels,
     height: Pixels,
     (top, bottom): (Pixels, Pixels),
     clear: Pixels,
 ) -> Pixels {
+    let clear = clear.min((height - (bottom - top)) / 2.).max(px(0.));
     scrolled
         .max(bottom + clear - height)
         .min(top - clear)
@@ -506,15 +594,17 @@ impl PlaceZone {
         self
     }
 
-    /// Rows under `head`, such as "Vaults". Without rows there is no head.
+    /// Rows under `head`, such as "Vaults". Without rows there is no head,
+    /// and without a word in it the rows stand as in [`Self::rows`].
     pub fn group(
         mut self,
         head: impl Into<SharedString>,
         rows: impl IntoIterator<Item = PlaceRow>,
     ) -> Self {
         let rows: Vec<PlaceRow> = rows.into_iter().collect();
+        let head = Some(head.into()).filter(|head: &SharedString| !head.trim().is_empty());
         if !rows.is_empty() {
-            self.groups.push((Some(head.into()), rows));
+            self.groups.push((head, rows));
         }
         self
     }
@@ -546,42 +636,61 @@ impl RenderOnce for PlaceZone {
         let cursor = self.cursor.min(count.saturating_sub(1));
         let focused = self.focus.is_focused(window);
         let ringed = focused && window.last_input_was_keyboard();
-        if let Some(scroll) = &self.scroll {
+        let groups: Vec<_> = self
+            .groups
+            .iter()
+            .map(|(head, rows)| (head.is_some(), rows.len()))
+            .collect();
+        let follow = self.scroll.clone().map(|scroll| {
             // Once for each row the keys come to, so that somebody who
-            // scrolls away from it can.
+            // scrolls away from it can, and again in a zone of another
+            // height. How high it is is known once it is laid out, and it
+            // scrolls before its rows are drawn.
             let shown = window.use_keyed_state((self.id.clone(), "shown"), cx, |_, _| None);
-            let height = scroll.bounds().size.height;
-            if !ringed {
-                shown.update(cx, |shown, _| *shown = None);
-            } else if *shown.read(cx) != Some(cursor) && height > px(0.) {
-                // As layout does it: each height on its own on whole pixels,
-                // which adds up over many rows.
-                let whole = |points| window.pixel_snap(u(points).to_pixels(window.rem_size()));
-                let line = TextStyle::Caption.line_height();
-                let head = whole(HEAD_ROOM.0) + whole(line) + whole(HEAD_ROOM.1);
-                let groups = self.groups.iter();
-                let groups = groups.map(|(head, rows)| (head.is_some(), rows.len()));
-                let row = span(groups, cursor, whole(ROW), head);
-                let offset = scroll.offset();
-                let to = brought_into_view(-offset.y, height, row, whole(FOLD));
-                scroll.set_offset(point(offset.x, -to));
-                shown.update(cx, |shown, _| *shown = Some(cursor));
-            }
-        }
+            canvas(
+                move |bounds, window, cx| {
+                    let height = bounds.size.height;
+                    let now = ringed.then_some((cursor, height));
+                    if *shown.read(cx) == now {
+                        return;
+                    }
+                    shown.update(cx, |shown, _| *shown = now);
+                    if now.is_none() {
+                        return;
+                    }
+                    // As layout does it: each height on its own on whole
+                    // pixels, which adds up over many rows.
+                    let whole = |points| window.pixel_snap(u(points).to_pixels(window.rem_size()));
+                    let line = TextStyle::Caption.line_height();
+                    let head = whole(HEAD_ROOM.0) + whole(line) + whole(HEAD_ROOM.1);
+                    let row = span(groups, cursor, whole(ROW), head);
+                    let offset = scroll.offset();
+                    let to = brought_into_view(-offset.y, height, row, whole(FOLD));
+                    scroll.set_offset(point(offset.x, -to));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        });
         let mut open: Option<ClickHandler> = None;
         let mut fold_at: Option<Fold> = None;
         let mut at = 0;
         let mut content: Vec<AnyElement> = Vec::new();
-        for (head, rows) in self.groups {
+        for (index, (head, rows)) in self.groups.into_iter().enumerate() {
             let mut group = Vec::with_capacity(rows.len());
-            for mut row in rows {
+            let depths: Vec<_> = rows.iter().map(|row| row.depth).collect();
+            for (mut row, place) in rows.into_iter().zip(neighbors(&depths)) {
                 if at == cursor {
                     row.cursor = focused;
                     row.ringed |= ringed;
                     open = row.on_open.clone();
                     fold_at = row.fold.clone();
                 }
-                row.place = Some((at, count));
+                row.place = Some(place);
+                row.zone = Some(self.focus.clone());
                 at += 1;
                 group.push(row);
             }
@@ -589,7 +698,8 @@ impl RenderOnce for PlaceZone {
                 Some(head) => content.push(
                     spoken(
                         div()
-                            .id(head.clone())
+                            // Not by its name: two may have the same.
+                            .id(("fp-place-group", index))
                             .role(Role::Group)
                             .aria_label(head.clone())
                             .flex()
@@ -597,14 +707,14 @@ impl RenderOnce for PlaceZone {
                             .child(
                                 div()
                                     .debug_selector(|| "fp-place-head".into())
+                                    .flex()
                                     .pt(u(HEAD_ROOM.0))
                                     .pb(u(HEAD_ROOM.1))
                                     .pl(u(36.))
                                     .pr(u(10.))
-                                    .whitespace_nowrap()
                                     .text_style(TextStyle::Caption)
                                     .text_color(colors.ground_text_secondary.hsla)
-                                    .child(head),
+                                    .child(FadingName::new(head, colors.ground_bg.hsla).fill()),
                             )
                             .children(group),
                     )
@@ -620,7 +730,8 @@ impl RenderOnce for PlaceZone {
                 .id(self.id)
                 .role(Role::Tree)
                 .aria_label(self.name)
-                .track_focus(&self.focus.tab_stop(true))
+                // Without a row nothing would show the ring.
+                .track_focus(&self.focus.tab_stop(count > 0))
                 .on_key_down(move |event: &KeyDownEvent, window, cx| {
                     let stroke = &event.keystroke;
                     if stroke.modifiers.modified() {
@@ -628,18 +739,22 @@ impl RenderOnce for PlaceZone {
                     }
                     let click = ClickEvent::default();
                     let key = stroke.key.as_str();
+                    // Only the cursor runs on while a key is held down.
+                    let once = !event.is_held;
                     if let Some(to) = moved(key, cursor, count) {
                         if let Some(on_move) = &on_move {
                             on_move(to, window, cx);
                         }
                     } else if matches!(key, "enter" | "space") {
-                        if let Some(open) = &open {
+                        if let Some(open) = open.as_ref().filter(|_| once) {
                             open(&click, window, cx);
                         }
                     } else if let Some((unfolded, toggle)) = &fold_at
                         && ((key == "right" && !unfolded) || (key == "left" && *unfolded))
                     {
-                        toggle(&click, window, cx);
+                        if once {
+                            toggle(&click, window, cx);
+                        }
                     } else {
                         return;
                     }
@@ -660,6 +775,7 @@ impl RenderOnce for PlaceZone {
                 .relative()
                 .flex_1()
                 .min_h(px(0.))
+                .children(follow)
                 .child(zone)
                 .child(fold(colors.ground_bg.hsla, move || more_below(&scroll)))
                 .into_any_element(),
@@ -951,6 +1067,7 @@ mod tests {
     use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
 
     use super::super::super::probe;
+    use super::super::name::fade_right;
     use super::super::nodes::heard;
     use super::*;
 
@@ -982,8 +1099,8 @@ mod tests {
         assert_eq!(moved("down", 0, 0), None, "an empty zone");
     }
 
-    /// The sidebar is a region with three trees. A row says its place in the
-    /// zone, its level and what stands at its end, in full when the name is
+    /// The sidebar is a region with three trees. A row says its place among
+    /// the rows beside it, its level and what stands at its end, in full when the name is
     /// cut on the screen. Glyphs, dots and the chest's drawing say nothing.
     #[gpui::test]
     fn the_sidebar_reads_as_places(cx: &mut TestAppContext) {
@@ -1041,10 +1158,10 @@ mod tests {
             [
                 ("All entries", Some((1, 2)), Some(1)),
                 ("Trash, 4", Some((2, 2)), Some(1)),
-                (long, Some((1, 4)), Some(1)),
-                ("Hafen", Some((2, 4)), Some(2)),
-                ("Personal", Some((3, 4)), Some(1)),
-                ("Team Hafen, locked", Some((4, 4)), Some(1)),
+                (long, Some((1, 1)), Some(1)),
+                ("Hafen", Some((1, 1)), Some(2)),
+                ("Personal", Some((1, 2)), Some(1)),
+                ("Team Hafen, locked", Some((2, 2)), Some(1)),
             ]
         );
         let of = |role| -> Vec<&str> {
@@ -1161,6 +1278,201 @@ mod tests {
     }
 
     #[test]
+    fn a_row_counts_among_its_neighbors() {
+        assert_eq!(neighbors(&[]), []);
+        assert_eq!(
+            neighbors(&[0, 1, 2, 2, 1, 0, 1]),
+            [(0, 2), (0, 2), (0, 2), (1, 2), (1, 2), (1, 2), (0, 1)]
+        );
+    }
+
+    /// A key that is held down moves the cursor on and on, and opens and
+    /// folds once.
+    #[gpui::test]
+    fn a_key_that_is_held_opens_once(cx: &mut TestAppContext) {
+        let zone = focus(cx);
+        let log: Rc<RefCell<Vec<String>>> = Rc::default();
+        let (noted, handle) = (log.clone(), zone.clone());
+        let cx = probe::window(cx, move |_, _| {
+            let note = |what: &'static str| {
+                let log = noted.clone();
+                move || log.borrow_mut().push(what.to_string())
+            };
+            let (open, fold, moved) = (note("open"), note("fold"), note("move"));
+            let row = PlaceRow::new("a", "a")
+                .on_open(move |_, _, _| open())
+                .unfolded(false, move |_, _, _| fold());
+            PlaceZone::new("zone", "Zone", handle.clone())
+                .rows([row, PlaceRow::new("b", "b")])
+                .on_move(move |_, _, _| moved())
+                .into_any_element()
+        });
+        cx.update(|window, cx| window.focus(&zone, cx));
+        for key in ["enter", "space", "right", "down"] {
+            for is_held in [false, true, true] {
+                let keystroke = gpui::Keystroke::parse(key).expect("a key");
+                cx.simulate_event(KeyDownEvent {
+                    keystroke,
+                    is_held,
+                    prefer_character_input: false,
+                });
+            }
+        }
+        assert_eq!(
+            *log.borrow(),
+            ["open", "open", "fold", "move", "move", "move"]
+        );
+    }
+
+    /// A zone without rows is no stop: nothing in it could show the ring.
+    #[gpui::test]
+    fn an_empty_zone_is_no_stop(cx: &mut TestAppContext) {
+        for rows in [0_usize, 1] {
+            let zone = focus(cx);
+            let handle = zone.clone();
+            let cx = probe::window(cx, move |_, _| {
+                let places = (0..rows).map(|n| PlaceRow::new(("place", n), "Place"));
+                PlaceZone::new("zone", "Zone", handle.clone())
+                    .rows(places)
+                    .into_any_element()
+            });
+            cx.update(|window, cx| window.focus_next(cx));
+            let stops = cx.update(|window, _| zone.is_focused(window));
+            assert_eq!(stops, rows > 0, "{rows} rows");
+        }
+    }
+
+    /// A press that goes down on the chevron and up on the row is neither:
+    /// nothing opens and nothing folds. The focus goes to the zone, as it
+    /// does with a press on the row.
+    #[gpui::test]
+    fn a_press_that_leaves_the_chevron_opens_nothing(cx: &mut TestAppContext) {
+        let zone = focus(cx);
+        let log: Rc<RefCell<Vec<&str>>> = Rc::default();
+        let (noted, handle) = (log.clone(), zone.clone());
+        let cx = probe::window(cx, move |_, _| {
+            let (opened, folded) = (noted.clone(), noted.clone());
+            let row = PlaceRow::new("a", "a")
+                .on_open(move |_, _, _| opened.borrow_mut().push("open"))
+                .unfolded(false, move |_, _, _| folded.borrow_mut().push("fold"));
+            let zone = PlaceZone::new("zone", "Zone", handle.clone()).rows([row]);
+            div().w(px(224.)).child(zone).into_any_element()
+        });
+        let row = cx.debug_bounds("fp-place").expect("the row").center();
+        let fold = cx.debug_bounds("fp-place-fold").expect("the chevron");
+        let button = gpui::MouseButton::Left;
+        cx.simulate_mouse_down(fold.center(), button, Modifiers::default());
+        cx.simulate_mouse_move(row, button, Modifiers::default());
+        cx.simulate_mouse_up(row, button, Modifiers::default());
+        assert!(log.borrow().is_empty(), "{log:?}");
+        assert!(cx.update(|window, _| zone.is_focused(window)));
+        cx.simulate_click(fold.center(), Modifiers::default());
+        cx.simulate_click(row, Modifiers::default());
+        assert_eq!(*log.borrow(), ["fold", "open"]);
+    }
+
+    /// However deep a folder is and whatever stands at the end of its row, the
+    /// name keeps some room, and nothing leaves the row. Up to four deep each
+    /// folder stands further in than the one it is in.
+    #[gpui::test]
+    fn a_name_keeps_its_room_at_every_depth(cx: &mut TestAppContext) {
+        for points in [13., 19.5, 26.] {
+            let mut starts = Vec::new();
+            for depth in [0, 1, 2, 3, 4, 8, 30] {
+                for (at, words) in ["12", "Anmeldung nötig, seit gestern"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let cx = probe::window(cx, move |window, _| {
+                        window.set_rem_size(px(points));
+                        let row = PlaceRow::new("folder", "Musterhandel Verwaltungsgesellschaft")
+                            .depth(depth)
+                            .words(words)
+                            .unfolded(false, |_, _, _| {});
+                        // As wide as in the sidebar, at every size.
+                        div().w(px(208.)).child(row).into_any_element()
+                    });
+                    let row = cx.debug_bounds("fp-place").expect("the row");
+                    let name = cx.debug_bounds("fp-place-name").expect("the name");
+                    let end = cx.debug_bounds("fp-place-end").expect("the words");
+                    let fold = cx.debug_bounds("fp-place-fold").expect("the chevron");
+                    let what = format!("{depth} deep at {points}");
+                    assert!(fold.right() <= row.right(), "{what}: {fold:?}");
+                    assert!(end.right() <= fold.right(), "{what}: {end:?}");
+                    assert!(end.left() >= name.right(), "{what}: {name:?} {end:?}");
+                    let width = name.size.width;
+                    assert!(width >= px(NAME_MIN - 0.5), "{what}: {name:?}");
+                    if at == 0 {
+                        starts.push(name.left());
+                    }
+                }
+            }
+            assert!(starts.is_sorted(), "{points}: {starts:?}");
+            if points == 13. {
+                assert!(starts[..5].is_sorted_by(|a, b| a < b), "{starts:?}");
+            }
+            assert_eq!(starts[5], starts[6], "from some depth on in one place");
+        }
+    }
+
+    /// The line of the sync runs with Return, Space and a click, with the ring
+    /// of the ground. Without a handler there is nothing to press.
+    #[gpui::test]
+    fn the_line_of_the_sync_works_from_the_keyboard(cx: &mut TestAppContext) {
+        let runs = Rc::new(Cell::new(0));
+        let count = runs.clone();
+        let cx = probe::window(cx, move |_, _| {
+            let count = count.clone();
+            let line = SyncLine::new("sync", SyncState::UpToDate, "Up to date")
+                .on_click(move |_, _, _| count.set(count.get() + 1));
+            div().flex().p(px(20.)).child(line).into_any_element()
+        });
+        cx.simulate_keystrokes("a");
+        cx.update(|window, cx| window.focus_next(cx));
+        draw(cx);
+        assert!(cx.debug_bounds("fp-focus-ring").is_some());
+        heard::press(cx, "enter");
+        heard::press(cx, "space");
+        let line = cx.debug_bounds("fp-sync-line").expect("the line");
+        cx.simulate_click(line.center(), Modifiers::default());
+        assert_eq!(runs.get(), 3);
+    }
+
+    /// The head of a group that is too long fades with a tooltip, two groups
+    /// may have the same one, and one without a word has no head.
+    #[gpui::test]
+    fn a_head_can_be_any_name(cx: &mut TestAppContext) {
+        let handle = focus(cx);
+        let zone = move |heads: [&'static str; 2]| {
+            let mut zone = PlaceZone::new("zone", "Zone", handle.clone());
+            for (at, head) in heads.into_iter().enumerate() {
+                zone = zone.group(head, [PlaceRow::new(("place", at), "Place")]);
+            }
+            div().w(px(224.)).child(zone).into_any_element()
+        };
+        const LONG: &str = "Gemeinschaftstresor Hauptverwaltung Nord";
+        let build = zone.clone();
+        let said = heard::of(cx, move |_, _| build([LONG, LONG]));
+        let groups: Vec<_> = said
+            .iter()
+            .filter(|node| node.role == Role::Group)
+            .collect();
+        let [one, two] = groups[..] else {
+            panic!("two groups: {groups:?}")
+        };
+        assert_eq!([&one.name, &two.name], [LONG; 2]);
+        assert_ne!(one.key, two.key, "VoiceOver gets both");
+        let build = zone.clone();
+        let cx2 = probe::window(cx, move |_, _| build([LONG, LONG]));
+        let head = cx2.debug_bounds("fp-place-head").expect("a head");
+        let at = point(head.left() + px(60.), head.bottom() - px(14.));
+        assert!(heard::tooltip_at(cx2, at).is_some());
+        let said = heard::of(cx, move |_, _| zone(["", " "]));
+        assert!(said.iter().all(|node| node.role != Role::Group));
+        assert_eq!(said.len(), 3, "the zone and its two rows");
+    }
+
+    #[test]
     fn a_row_is_brought_clear_of_both_edges() {
         // Two rows without a head, then a head and its rows.
         let groups = [(false, 2), (true, 3)];
@@ -1178,6 +1490,51 @@ mod tests {
             let row = (px(top), px(top + 28.));
             let view = brought_into_view(px(scrolled), px(200.), row, px(28.));
             assert_eq!(view, px(to), "{top} from {scrolled}");
+        }
+        // In a zone too low for a row with room on both sides it is still in
+        // view, whole if it fits.
+        for height in [84., 60., 28., 20.] {
+            for scrolled in [0., 500.] {
+                let row = (px(336.), px(364.));
+                let view = brought_into_view(px(scrolled), px(height), row, px(28.));
+                assert!(view <= row.0, "{height} high: {view:?}");
+                assert!(view + px(height) >= row.1.min(row.0 + px(height)));
+            }
+        }
+    }
+
+    /// The first frame of a sidebar that comes back shows the row the keys
+    /// stand on, and so does the first in a window that got lower.
+    #[gpui::test]
+    fn the_first_frame_has_the_row_in_view(cx: &mut TestAppContext) {
+        let zone = focus(cx);
+        let (shows, height) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(400.)));
+        let scroll = ScrollHandle::new();
+        let (handle, there, high) = (zone.clone(), shows.clone(), height.clone());
+        let cx = probe::window(cx, move |_, _| {
+            let place = |n: usize| PlaceRow::new(("place", n), format!("Folder {n}"));
+            let middle = PlaceZone::new("middle", "Folders", handle.clone())
+                .scrolls(&scroll)
+                .rows((0..30).map(place))
+                .cursor(22);
+            let side = Sidebar::new("side", "Places").middle(middle);
+            div()
+                .w(px(224.))
+                .h(px(high.get()))
+                .children(there.get().then_some(side))
+                .into_any_element()
+        });
+        cx.simulate_keystrokes("a");
+        cx.update(|window, cx| window.focus(&zone, cx));
+        shows.set(true);
+        for points in [400., 260., 200., 500.] {
+            height.set(points);
+            draw(cx);
+            let zone = cx.debug_bounds("fp-place-middle").expect("the zone");
+            let ring = cx.debug_bounds("fp-focus-ring-inside").expect("a ring");
+            assert!(ring.top() >= zone.top(), "{points}: {ring:?} in {zone:?}");
+            let below = ring.bottom() - zone.bottom();
+            assert!(below <= px(1.), "{points}: {ring:?} in {zone:?}");
         }
     }
 
@@ -1321,6 +1678,50 @@ mod tests {
     impl gpui::Render for Dragged {
         fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
             div()
+        }
+    }
+
+    /// While something is over a row it takes, the end of a long name fades
+    /// into what the row looks like then. The current row keeps its surface.
+    #[gpui::test]
+    fn a_name_fades_into_the_row_something_is_over(cx: &mut TestAppContext) {
+        use crate::ui::ds::tokens::LIGHT;
+        for (current, surface) in [
+            (false, LIGHT.ground_hover.hsla),
+            (true, LIGHT.ground_selected.hsla),
+        ] {
+            let cx = probe::window(cx, move |_, _| {
+                let name = "Musterhandel Verwaltungsgesellschaft mbH und Co. KG";
+                let row = PlaceRow::new("folder", name)
+                    .current(current)
+                    .accepts::<u32>(|_, _, _| {});
+                let entry = div()
+                    .id("entry")
+                    .debug_selector(|| "entry".into())
+                    .size(px(40.))
+                    .on_drag(7_u32, |_, _, _, cx| cx.new(|_| Dragged));
+                div().w(px(224.)).child(row).child(entry).into_any_element()
+            });
+            let row = cx.debug_bounds("fp-place").expect("the row").center();
+            let entry = cx.debug_bounds("entry").expect("the entry").center();
+            let button = gpui::MouseButton::Left;
+            cx.simulate_mouse_down(entry, button, Modifiers::default());
+            let near = entry + gpui::point(px(5.), px(5.));
+            cx.simulate_mouse_move(near, button, Modifiers::default());
+            cx.simulate_mouse_move(row, button, Modifiers::default());
+            draw(cx);
+            let painted = cx.update(|window, _| {
+                let quads = window.painted_quads();
+                quads.iter().map(|quad| quad.background).collect::<Vec<_>>()
+            });
+            for want in [gpui::Background::from(surface), fade_right(surface)] {
+                assert!(painted.contains(&want), "current {current}: {want:?}");
+            }
+            let other = LIGHT.ground_hover.hsla;
+            if current {
+                assert!(!painted.contains(&other.into()));
+            }
+            cx.simulate_mouse_up(entry, button, Modifiers::default());
         }
     }
 

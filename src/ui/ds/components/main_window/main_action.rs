@@ -24,6 +24,7 @@ use super::super::keycap::{Keycap, keys_text, parse_keys};
 use super::EntryShape;
 use super::axis::{Hairline, line, thirds};
 use super::control::{Press, QuietVerb, outside_ring};
+use super::name::CutValue;
 use super::nodes::{announced, spoken};
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
@@ -233,7 +234,8 @@ impl RenderOnce for MainAction {
             .text_style(TextStyle::Headline)
             .text_color(ink)
             .hover(move |style| style.bg(hover))
-            .child(div().min_w(px(0.)).truncate().child(label))
+            // The name of a system can be longer than the capsule.
+            .child(CutValue::at_end(label))
             .when(!self.calm, |this| {
                 this.children(keys.iter().map(|key| Keycap::new(key).on_accent(true)))
             })
@@ -250,6 +252,7 @@ impl RenderOnce for MainAction {
                 )
             });
         let (capsule, ringed) = self.press.make(capsule, window, cx);
+        let second = self.second.map(|second| second.in_shape(self.shape));
         let calm = self.calm;
         let capsule = spoken(
             capsule
@@ -265,7 +268,7 @@ impl RenderOnce for MainAction {
                 .flex()
                 .flex_col()
                 .child(capsule)
-                .children(self.second.map(|second| {
+                .children(second.map(|second| {
                     div()
                         .flex()
                         .mt(u(dimension::SPACE_4))
@@ -278,10 +281,7 @@ impl RenderOnce for MainAction {
                 )
         } else {
             div()
-                .child(thirds(
-                    capsule,
-                    self.second.map(IntoElement::into_any_element),
-                ))
+                .child(thirds(capsule, second.map(IntoElement::into_any_element)))
                 .child(
                     div()
                         .min_h(u(16.))
@@ -306,7 +306,11 @@ mod tests {
     fn action(calm: bool) -> MainAction {
         MainAction::new("act", EntryShape::default(), "Sign in to NHP 100")
             .calm(calm)
-            .second(QuietVerb::new("type", "Type in").keys("shift-enter"))
+            .second(
+                QuietVerb::new("type", "Type in")
+                    .keys("shift-enter")
+                    .on_click(|_, _, _| {}),
+            )
     }
 
     /// The button says what it does and why not or what then, from the line
@@ -388,6 +392,38 @@ mod tests {
         });
         heights.sort_by(|a, b| a.partial_cmp(b).expect("a height"));
         assert_eq!(heights[0], heights[1]);
+    }
+
+    /// A label that is longer than the button is cut, and a tooltip has all of
+    /// it: the name of the system is at its end. The second verb stays in its
+    /// place beside or under the button, however long it is.
+    #[gpui::test]
+    fn long_words_stay_in_the_button_and_beside_it(cx: &mut TestAppContext) {
+        let long = "Bei Produktionssystem Buchhaltung Nordhafen AG anmelden";
+        for width in [320., 350., 521., 551., 601., 644.] {
+            for (label, second, tips) in [
+                ("Anmelden", "Eintippen", false),
+                (long, "Im Browser öffnen und dort eintippen", true),
+            ] {
+                let shape = EntryShape::for_width(px(width), px(13.));
+                let cx = probe::window(cx, move |_, _| {
+                    let second = QuietVerb::new("type", second).keys("shift-enter");
+                    let action = MainAction::new("act", shape, label).second(second);
+                    div()
+                        .debug_selector(|| "whole".into())
+                        .w(u(width - 2. * shape.margin()))
+                        .child(action)
+                        .into_any_element()
+                });
+                let whole = cx.debug_bounds("whole").expect("the action");
+                let button = cx.debug_bounds("fp-main-action").expect("the button");
+                let verb = cx.debug_bounds("fp-quiet-verb").expect("the verb");
+                assert!(verb.right() <= whole.right() + px(0.5), "{width}: {verb:?}");
+                assert!(!verb.intersects(&button), "{width}: {verb:?} {button:?}");
+                let tip = heard::tooltip_at(cx, button.center());
+                assert_eq!(tip.is_some(), tips, "{width}, {label}");
+            }
+        }
     }
 
     #[gpui::test]

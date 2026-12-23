@@ -8,7 +8,12 @@
 //! A field shows its ring whenever it has the focus, also after a click: a
 //! text field always says where the letters go. A wrong value has a carmine
 //! edge and one sentence under the field that says what is right. The save
-//! button is calm then, and pressing it leads to the field.
+//! button is calm then, and pressing it leads to the field. A press beside the
+//! text of a field, on its edge or below its last line, is one on the field.
+//!
+//! Where a line has no room for its fields, the last ones go on below, each
+//! with its label. The bar does the same: its question is never cut, and the
+//! verbs that answer it stay where the verbs of an entry are.
 //!
 //! A hidden secret is twelve dots here too, [`HiddenField`]. It takes no
 //! input: the caller puts an input in its place when somebody starts to type
@@ -31,11 +36,12 @@ use super::super::AccessibilityId;
 use super::super::button::PRESSED_OPACITY;
 use super::super::keycap::{keys_text, parse_keys};
 use super::EntryShape;
-use super::control::{Press, QuietVerb, Tool, VerbSize, outside_ring};
+use super::axis::{SPILL, label};
+use super::control::{Press, QuietVerb, Tool, VerbSize, keep_press, outside_ring};
 use super::field_line::hidden_dots;
 use super::list_head::ZONE;
 use super::mark::VaultMark;
-use super::name::{FadingName, Fitting};
+use super::name::{CutValue, FadingName, Fitting, wrapped};
 use super::nodes::{announced, spoken};
 use super::tile::EntryTile;
 use crate::tr;
@@ -55,39 +61,46 @@ const TITLE: f32 = 40.;
 const TITLE_NARROW: f32 = 36.;
 const AREA: f32 = 68.;
 
+/// Between two fields of one line, in points.
+const BESIDE: f32 = 10.;
+
+/// The least of a field that shares its line with others, in points, before it
+/// goes to a line of its own.
+const FIELD_MIN: f32 = 96.;
+
 /// Between a label and the text of its field while the entry is edited, in
 /// points, and how far the labels move to the left for it.
 fn gap(shape: EntryShape) -> (f32, f32) {
     if shape.narrow() { (20., 6.) } else { (26., 6.) }
 }
 
-/// A label and a value on the axis of the editor.
-fn edit_line(shape: EntryShape, label: Option<Div>, top: f32, value: Div, cx: &App) -> Div {
+/// A label and a value on the axis of the editor. `before` is what
+/// [`label`] returns, or the tile.
+fn edit_line(shape: EntryShape, before: Option<Div>, top: f32, value: Div, cx: &App) -> Div {
     let colors = cx.ds().colors;
-    let label = label.map(|label| label.text_style(TextStyle::Callout).whitespace_nowrap());
     if shape.stacked() {
         return div()
             .flex()
             .flex_col()
             .w_full()
             .text_color(colors.text_secondary.hsla)
-            .children(label.map(|label| label.pb(u(3.))))
+            .children(before.map(|before| div().flex().pb(u(3.)).child(before)))
             .child(value.w_full().text_color(colors.text_primary.hsla));
     }
     let (gap, out) = gap(shape);
     div()
         .flex()
-        .ml(u(-out))
+        .ml(u(-out - SPILL))
         .gap(u(gap))
         .child(
             div()
                 .flex()
                 .flex_none()
                 .justify_end()
-                .w(u(shape.label()))
+                .w(u(shape.label() + SPILL))
                 .pt(u(top))
                 .text_color(colors.text_secondary.hsla)
-                .children(label),
+                .children(before),
         )
         .child(value.flex_1().min_w(px(0.)))
 }
@@ -283,6 +296,8 @@ impl EditField {
         self
     }
 
+    /// The id of the input for UI tests. An input the caller brings,
+    /// [`Self::framing`], has its own.
     pub fn accessibility_id(mut self, id: AccessibilityId) -> Self {
         self.accessibility_id = Some(id);
         self
@@ -292,9 +307,24 @@ impl EditField {
 /// `field` as wide as `width` points, or as wide as there is room.
 fn sized(field: Div, width: Option<f32>) -> Div {
     match width {
-        Some(width) => field.flex_none().w(u(width)),
-        None => field.flex_1(),
+        Some(width) => field.flex_none().w(u(width)).max_w_full(),
+        None => field.flex_1().min_w(u(FIELD_MIN)),
     }
+}
+
+/// The tools and verbs at the end of the field `id`. They have ids of their
+/// own in every field, so that the tool that shows the secret of one is not
+/// that of the next.
+fn ends(id: &ElementId, ends: Vec<AnyElement>) -> Option<impl IntoElement + use<>> {
+    (!ends.is_empty()).then(|| {
+        div()
+            .id((id.clone(), "ends"))
+            .flex()
+            .min_w(px(0.))
+            .items_center()
+            .gap(u(dimension::SPACE_2))
+            .children(ends)
+    })
 }
 
 impl RenderOnce for EditField {
@@ -307,11 +337,16 @@ impl RenderOnce for EditField {
             TextStyle::Body
         };
         let area = matches!(self.content, Content::Area(_));
+        let focus = match &self.content {
+            Content::Text(state) => Some(state.focus_handle(cx)),
+            Content::Area(state) => Some(state.focus_handle(cx)),
+            Content::Framed(..) => None,
+        };
+        let focused = focus.as_ref().is_some_and(|focus| focus.is_focused(window));
         let (input, focused) = match self.content {
             Content::Text(state) => {
-                let focused = state.focus_handle(cx).is_focused(window);
                 let input = Input::new(&state)
-                    .id((self.id, "input"))
+                    .id((self.id.clone(), "input"))
                     .aria_label(self.name)
                     .appearance(false)
                     .focus_ring(false)
@@ -322,10 +357,12 @@ impl RenderOnce for EditField {
                 (input.into_any_element(), focused)
             }
             Content::Area(state) => {
-                let focused = state.focus_handle(cx).is_focused(window);
                 let input = Textarea::new(&state)
                     .aria_label(self.name)
                     .appearance(false)
+                    .when_some(self.accessibility_id.as_ref(), |input, id| {
+                        id.apply_to_textarea(input)
+                    })
                     .p_0()
                     .text_style(style);
                 // The Kit pads several lines by itself, whatever it is told.
@@ -342,8 +379,10 @@ impl RenderOnce for EditField {
             area,
         };
         sized(frame(look, self.shape, cx), self.width)
+            // The input itself is only as high as its lines.
+            .when_some(focus, |this, focus| keep_press(this, focus).cursor_text())
             .child(div().flex_1().min_w(px(0.)).child(input))
-            .children(self.ends)
+            .children(ends(&self.id, self.ends))
     }
 }
 
@@ -420,15 +459,21 @@ impl RenderOnce for HiddenField {
             .min_w(px(0.))
             .h(u(FIELD - 2.))
             .items_center()
+            // Fewer dots rather than some under a verb. They say no length.
+            .overflow_hidden()
             .child(hidden_dots(colors));
-        let (dots, focused) = self.press.make(dots, window, cx);
+        let mut press = self.press;
+        // A field shows where the letters go, however the focus got there.
+        let focused = press.focus_or_own(window, cx).is_focused(window);
+        let id = press.id.clone();
+        let (dots, _) = press.make(dots, window, cx);
         let look = Framed {
             focused: focused || self.ringed,
             ..Framed::default()
         };
         sized(frame(look, self.shape, cx), None)
             .child(spoken(dots))
-            .children(self.ends)
+            .children(ends(&id, self.ends))
     }
 }
 
@@ -476,6 +521,13 @@ impl SelectField {
     /// See [`EditField::width`].
     pub fn width(mut self, points: f32) -> Self {
         self.width = Some(points);
+        self
+    }
+
+    /// The focus handle of the caller, so that it can bring the focus back
+    /// once the pick closes, or to a field that needs another value.
+    pub fn focus_handle(mut self, focus: FocusHandle) -> Self {
+        self.press = self.press.focus(Some(focus));
         self
     }
 
@@ -529,14 +581,17 @@ impl RenderOnce for SelectField {
     }
 }
 
-/// A line of the editor: a label and one field, or several beside each other.
+/// A line of the editor: a label and one field, or several beside each other
+/// as long as there is room.
 #[derive(IntoElement)]
 pub struct EditLine {
     shape: EntryShape,
     label: Option<SharedString>,
     changed: bool,
     part: bool,
-    fields: Vec<AnyElement>,
+    fields: Vec<(Option<InlineLabel>, AnyElement)>,
+    /// A label that waits for its field.
+    next: Option<InlineLabel>,
 }
 
 impl EditLine {
@@ -547,6 +602,7 @@ impl EditLine {
             changed: false,
             part: false,
             fields: Vec::new(),
+            next: None,
         }
     }
 
@@ -563,33 +619,33 @@ impl EditLine {
     }
 
     pub fn field(mut self, field: impl IntoElement) -> Self {
-        self.fields.push(field.into_any_element());
+        let label = self.next.take();
+        self.fields.push((label, field.into_any_element()));
         self
     }
 
     /// What the field after it is, between two fields of one line, and
-    /// whether the value of that field is not what is saved.
+    /// whether the value of that field is not what is saved. The two stay
+    /// together, so that field has a [`width`](EditField::width).
     pub fn label(mut self, words: impl Into<SharedString>, changed: bool) -> Self {
-        let label = InlineLabel {
+        self.next = Some(InlineLabel {
             words: words.into(),
             changed,
-        };
-        self.fields.push(label.into_any_element());
+        });
         self
     }
 }
 
-/// The words of a label. A value that is not what is saved shows here, in the
+/// The look of a label. A value that is not what is saved shows here, in the
 /// weight and the color of the label.
-fn label_words(words: SharedString, changed: bool, colors: &ColorSet) -> Div {
-    div()
+fn label_words(label: Div, changed: bool, colors: &ColorSet) -> Div {
+    label
         .text_style(TextStyle::Callout)
         .text_color(colors.text_secondary.hsla)
         .when(changed, |this| {
             this.font_weight(MEDIUM)
                 .text_color(colors.text_primary.hsla)
         })
-        .child(words)
 }
 
 /// A label between two fields.
@@ -601,10 +657,10 @@ struct InlineLabel {
 
 impl RenderOnce for InlineLabel {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        label_words(self.words, self.changed, cx.ds().colors)
-            .flex_none()
+        label_words(wrapped(self.words), self.changed, cx.ds().colors)
+            .debug_selector(|| "fp-inline-label".into())
+            .min_w(px(0.))
             .pl(u(dimension::SPACE_6))
-            .whitespace_nowrap()
     }
 }
 
@@ -612,16 +668,32 @@ impl RenderOnce for EditLine {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
         let changed = self.changed;
+        let shape = self.shape;
         let value = div()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap(u(10.))
+            .gap_x(u(BESIDE))
+            .gap_y(u(dimension::SPACE_8))
             .pb(u(10.))
-            .when(!self.shape.stacked(), |this| this.ml(px(-INSET)))
-            .children(self.fields);
+            .when(!shape.stacked(), |this| this.ml(px(-INSET)))
+            .children(self.fields.into_iter().map(|(label, field)| {
+                match label {
+                    None => field,
+                    Some(label) => div()
+                        .flex()
+                        .flex_none()
+                        .max_w_full()
+                        .items_center()
+                        .gap(u(BESIDE))
+                        .child(label)
+                        .child(field)
+                        .into_any_element(),
+                }
+            }));
         let label = self
             .label
-            .map(|label| div().child(label_words(label, changed, colors)));
+            .map(|words| label_words(label(shape, words), changed, colors));
         edit_line(self.shape, label, dimension::SPACE_8, value, cx)
             .when(self.part, |this| this.mt(u(14.)))
     }
@@ -660,7 +732,7 @@ impl RenderOnce for EditTitle {
             div()
                 .flex()
                 .when(shape.narrow(), |this| this.flex_col())
-                .gap(u(10.))
+                .gap(u(BESIDE))
                 .mt(u(10.))
                 .children(self.picks)
         });
@@ -756,7 +828,7 @@ impl RenderOnce for EditNote {
             .debug_selector(|| "fp-edit-note".into())
             .flex();
         let says = self.words.clone();
-        let words = div().flex_1().min_w(px(0.)).child(self.words);
+        let words = wrapped(self.words).flex_1().min_w(px(0.));
         let note = match self.kind {
             NoteKind::Wrong => note
                 .gap(u(dimension::SPACE_6))
@@ -826,16 +898,16 @@ impl RenderOnce for MoreFields {
             .when(!self.shape.stacked(), |this| {
                 this.ml(u(-dimension::SPACE_8))
             })
-            .child(self.verb)
+            .child(self.verb.in_shape(self.shape))
             .when(!self.shape.narrow(), |this| {
                 this.child(
                     div()
+                        .flex()
                         .flex_1()
                         .min_w(px(0.))
-                        .truncate()
                         .text_style(TextStyle::Callout)
                         .text_color(colors.text_secondary.hsla)
-                        .child(self.names),
+                        .child(CutValue::at_end(self.names)),
                 )
             });
         edit_line(self.shape, None, 0., value, cx)
@@ -1029,16 +1101,18 @@ impl RenderOnce for EditBar {
             .debug_selector(|| "fp-edit-count".into())
             .flex()
             .min_w(px(0.));
-        let row = || {
-            div()
-                .flex()
-                .w_full()
-                .items_center()
-                .justify_end()
-                .gap(u(dimension::SPACE_4))
-        };
         let save = div().flex_none().ml(u(dimension::SPACE_4)).child(self.save);
-        let bar = |bar: Div| bar.debug_selector(|| "fp-edit-bar".into());
+        // The verbs keep their place in the title zone. What has no room
+        // beside them goes on below, the first in the bar last.
+        let bar = div()
+            .debug_selector(|| "fp-edit-bar".into())
+            .flex()
+            .w_full()
+            .items_center()
+            .justify_end()
+            .gap_x(u(dimension::SPACE_4));
+        let verbs = verbs.into_iter().map(IntoElement::into_any_element);
+        let verbs = verbs.chain([save.into_any_element()]);
         match self.says {
             Says::Count(words, short) => {
                 let says = spoken(says.role(Role::Status).aria_label(words.clone()))
@@ -1053,36 +1127,43 @@ impl RenderOnce for EditBar {
                         this.child(div().flex_none().w(u(left)))
                             .child(Fitting::new(long.into_iter().chain([short]), height))
                     });
-                bar(row()).child(says).children(verbs).child(save)
+                bar.child(says).children(verbs)
             }
             Says::Asks(question) => {
+                let words = wrapped(question.clone())
+                    .debug_selector(|| "fp-edit-question".into())
+                    .min_w(px(0.));
+                // The question is what the verbs answer, so it is never left
+                // out and never cut. It comes first for VoiceOver, wherever
+                // it stands.
                 let says = says
                     .text_style(TextStyle::Headline)
-                    .text_color(colors.text_primary.hsla);
-                let words = div()
-                    .debug_selector(|| "fp-edit-question".into())
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .child(question.clone());
-                if stacked {
-                    // The question is what the three verbs answer, so it is
-                    // never left out: it gets a line of its own under them.
-                    // It comes first all the same for VoiceOver.
-                    let says = says.pb(u(dimension::SPACE_8)).child(words);
-                    let says = announced(says, question, Live::Assertive);
-                    return bar(div().flex().flex_col_reverse().w_full())
-                        .child(says)
-                        .child(row().h(u(ZONE)).children(verbs).child(save));
-                }
-                // The question is never cut. What is before it gives way.
-                let says = says
-                    .flex_1()
-                    .child(div().flex_shrink_1().min_w(px(0.)).w(u(left)))
+                    .text_color(colors.text_primary.hsla)
+                    .max_w_full()
+                    .map(|this| {
+                        if stacked {
+                            this.w_full().pb(u(dimension::SPACE_8))
+                        } else {
+                            // What is before the words gives way first.
+                            this.flex_auto()
+                                .child(div().flex_1().min_w(px(0.)).max_w(u(left)))
+                        }
+                    })
                     .child(words);
-                bar(row())
+                let verbs = div()
+                    .debug_selector(|| "fp-edit-verbs".into())
+                    .flex()
+                    .flex_wrap()
+                    .max_w_full()
+                    .min_h(u(ZONE))
+                    .items_center()
+                    .content_center()
+                    .justify_end()
+                    .gap(u(dimension::SPACE_4))
+                    .children(verbs);
+                bar.flex_wrap_reverse()
                     .child(announced(says, question, Live::Assertive))
-                    .children(verbs)
-                    .child(save)
+                    .child(verbs)
             }
         }
     }
@@ -1280,7 +1361,8 @@ mod tests {
         for (width, points, under) in [
             (628., 13., false),
             (628., 15., false),
-            (360., 13., false),
+            (400., 13., false),
+            (360., 13., true),
             (360., 15., true),
             (320., 13., true),
         ] {
@@ -1288,15 +1370,224 @@ mod tests {
             let question = cx.debug_bounds("fp-edit-question").expect("the question");
             let zone = cx.debug_bounds("fp-entry-zone").expect("the zone");
             let save = cx.debug_bounds("fp-save-button").expect("the button");
-            let verb = cx.debug_bounds("fp-quiet-verb").expect("the last verb");
-            let step = format!("{width} at {points}");
+            let verbs = cx.debug_bounds("fp-edit-verbs").expect("the answers");
+            let step = format!("{width} at {points}: {question:?} {verbs:?}");
             assert!(question.bottom() <= zone.bottom(), "{step}: {question:?}");
             assert!(save.right() <= px(width), "{step}: {save:?}");
             assert_eq!(question.top() >= save.bottom(), under, "{step}");
             if !under {
-                assert!(question.right() <= verb.left(), "{step}: {question:?}");
+                assert!(question.right() <= verbs.left(), "{step}");
             }
         }
+    }
+
+    /// A long question and long German verbs, at every width: the question
+    /// takes as many lines as it needs and the verbs go on below each other
+    /// before one lies on another.
+    #[gpui::test]
+    fn the_bar_has_room_for_long_words(cx: &mut TestAppContext) {
+        for width in [250., 320., 350., 400., 521., 551., 601., 628.] {
+            let cx = probe::window(cx, move |_, _| {
+                let shape = EntryShape::for_width(px(width), px(13.));
+                let bar = EditBar::asks(
+                    "bar",
+                    shape,
+                    "Sollen die Änderungen an diesem Eintrag gesichert werden?",
+                    QuietVerb::new("discard", "Verwerfen"),
+                    QuietVerb::new("keep", "Weiterbearbeiten"),
+                    SaveButton::new("save", "Speichern"),
+                );
+                div()
+                    .debug_selector(|| "whole".into())
+                    .ml(px(100.))
+                    .w(u(width - 2. * shape.margin()))
+                    .child(bar)
+                    .into_any_element()
+            });
+            let whole = cx.debug_bounds("whole").expect("the bar");
+            let question = cx.debug_bounds("fp-edit-question").expect("the question");
+            let save = cx.debug_bounds("fp-save-button").expect("the button");
+            let verb = cx.debug_bounds("fp-quiet-verb").expect("the last verb");
+            let verbs = cx.debug_bounds("fp-edit-verbs").expect("the answers");
+            for part in [question, verbs, save, verb] {
+                assert!(part.left() >= whole.left(), "{width}: {part:?}");
+                assert!(part.right() <= whole.right() + px(0.5), "{width}: {part:?}");
+                assert!(part.bottom() <= whole.bottom() + px(0.5), "{width}");
+            }
+            assert!(!question.intersects(&verbs), "{width}: {question:?}");
+            assert!(!verb.intersects(&save), "{width}: {verb:?} {save:?}");
+        }
+    }
+
+    /// Several short fields go on in the next line where the entry has no
+    /// room for them, each beside its label and all of it inside.
+    #[gpui::test]
+    fn fields_go_on_below_with_their_labels(cx: &mut TestAppContext) {
+        let mut lines = std::collections::BTreeSet::new();
+        for width in [250., 320., 350., 521., 601.] {
+            let shape = EntryShape::for_width(px(width), px(13.));
+            let cx = probe::window(cx, move |_, _| {
+                let field = |id: &'static str, name: &'static str, width| {
+                    SelectField::new(id, shape, name, "100").width(width)
+                };
+                let line = EditLine::new(shape, "Systemkennung und Mandant")
+                    .field(field("sid", "SID", 64.))
+                    .label("Mandant", false)
+                    .field(field("client", "Mandant", 52.))
+                    .label("Instanznummer", true)
+                    .field(field("number", "Instanznummer", 52.));
+                div()
+                    .debug_selector(|| "whole".into())
+                    .ml(px(100.))
+                    .w(u(width - 2. * shape.margin()))
+                    .child(line)
+                    .into_any_element()
+            });
+            let whole = cx.debug_bounds("whole").expect("the line");
+            let label = cx.debug_bounds("fp-label").expect("the first label");
+            let inline = cx.debug_bounds("fp-inline-label").expect("the last label");
+            let field = cx.debug_bounds("fp-edit-field").expect("the last field");
+            let out = cx.update(|window, _| u(gap(shape).1 + SPILL).to_pixels(window.rem_size()));
+            assert!(
+                label.left() >= whole.left() - out - px(0.5),
+                "{width}: {label:?}"
+            );
+            assert!(
+                field.right() <= whole.right() + px(0.5),
+                "{width}: {field:?}"
+            );
+            assert!(inline.right() <= field.left(), "{width}: {inline:?}");
+            let level = (inline.center().y - field.center().y).abs();
+            assert!(level < px(2.), "{width}: {inline:?} beside {field:?}");
+            lines.insert(field.top() > whole.top() + px(20.));
+        }
+        assert_eq!(lines.len(), 2, "in one line and in several");
+    }
+
+    /// The dots of a hidden secret end before a long verb, which stays whole.
+    /// The ring shows with the focus however it got there.
+    #[gpui::test]
+    fn a_hidden_field_shows_its_focus_and_covers_no_verb(cx: &mut TestAppContext) {
+        let focus = cx.update(|cx| cx.focus_handle());
+        let handle = focus.clone();
+        let cx = probe::window(cx, move |_, _| {
+            let shape = EntryShape::of(EntryStep::Narrow);
+            let field = HiddenField::new("password", shape, "Passwort")
+                .focus_handle(handle.clone())
+                .verb(QuietVerb::new("roll", "Neu erzeugen").on_click(|_, _, _| {}))
+                .on_start(|_, _, _| {});
+            div()
+                .p(px(20.))
+                .w(u(226.))
+                .flex()
+                .child(field)
+                .into_any_element()
+        });
+        let verb = cx.debug_bounds("fp-quiet-verb").expect("the verb");
+        let dots = cx.debug_bounds("fp-field-dots").expect("the dots");
+        assert!(dots.right() > verb.left(), "there is not enough room");
+        let color = crate::ui::ds::tokens::LIGHT.text_secondary.hsla;
+        let ends = cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let quads = window.painted_quads().into_iter();
+            let dots = quads.filter(|quad| quad.background == color.into());
+            dots.map(|dot| dot.bounds.intersect(&dot.content_mask.bounds).right().0 / scale)
+                .collect::<Vec<_>>()
+        });
+        assert!(ends.len() > 4, "{ends:?}");
+        let left = f32::from(verb.left());
+        assert!(ends.iter().all(|end| *end <= left), "{ends:?}, {left}");
+
+        assert_eq!(cx.debug_bounds("fp-focus-ring"), None);
+        cx.simulate_mouse_move(verb.center(), None, Modifiers::default());
+        cx.update(|window, cx| window.focus(&focus, cx));
+        draw(cx);
+        assert!(!cx.update(|window, _| window.last_input_was_keyboard()));
+        assert!(cx.debug_bounds("fp-focus-ring").is_some());
+    }
+
+    /// Two fields may each have a tool with the same id: they are two stops.
+    #[gpui::test]
+    fn the_tools_of_two_fields_are_apart(cx: &mut TestAppContext) {
+        let cx = probe::window(cx, |_, _| {
+            let shape = EntryShape::default();
+            let field = |id: &'static str| {
+                let eye = Tool::new("reveal", FpIcon::Eye, "Show").on_click(|_, _, _| {});
+                HiddenField::new(id, shape, "Password").tool(eye)
+            };
+            div()
+                .w(px(400.))
+                .child(field("one"))
+                .child(field("two"))
+                .into_any_element()
+        });
+        let mut stops = Vec::new();
+        for _ in 0..4 {
+            cx.update(|window, cx| window.focus_next(cx));
+            let stop = cx.update(|window, cx| window.focused(cx)).expect("a stop");
+            if !stops.contains(&stop) {
+                stops.push(stop);
+            }
+        }
+        assert_eq!(stops.len(), 2);
+    }
+
+    /// The caller can bring the focus back to a pick that closed.
+    #[gpui::test]
+    fn a_pick_takes_the_focus_back(cx: &mut TestAppContext) {
+        let focus = cx.update(|cx| cx.focus_handle());
+        let handle = focus.clone();
+        let cx = probe::window(cx, move |_, _| {
+            let shape = EntryShape::default();
+            let field = SelectField::new("folder", shape, "Folder", "Nordhafen AG")
+                .focus_handle(handle.clone())
+                .on_open(|_, _, _| {});
+            div().p(px(20.)).w(px(300.)).child(field).into_any_element()
+        });
+        cx.simulate_keystrokes("a");
+        cx.update(|window, cx| window.focus(&focus, cx));
+        draw(cx);
+        assert!(cx.debug_bounds("fp-focus-ring").is_some());
+    }
+
+    /// A press below the last line of the notes, or on the edge of any field,
+    /// is one on the field.
+    #[gpui::test]
+    fn all_of_a_field_takes_a_press(cx: &mut TestAppContext) {
+        type States = (Entity<InputState>, Entity<TextareaState>);
+        let kept: Rc<RefCell<Option<States>>> = Rc::default();
+        let slot = kept.clone();
+        let cx = probe::window(cx, move |window, cx| {
+            let mut slot = slot.borrow_mut();
+            let (line, notes) = slot.get_or_insert_with(|| {
+                let line = cx.new(|cx| InputState::new(window, cx));
+                (line, cx.new(|cx| TextareaState::new(window, cx)))
+            });
+            let shape = EntryShape::default();
+            div()
+                .p(px(20.))
+                .w(px(400.))
+                .child(EditField::new("user", shape, "User", line))
+                .child(EditField::area("notes", shape, "Notes", notes))
+                .into_any_element()
+        });
+        let area = cx.debug_bounds("fp-edit-field").expect("the notes");
+        let (line, notes) = kept.borrow().clone().expect("the states");
+        let low = gpui::point(area.center().x, area.bottom() - px(6.));
+        cx.simulate_click(low, Modifiers::default());
+        assert!(cx.update(|window, cx| notes.focus_handle(cx).is_focused(window)));
+        // The field before it, on its edge at the left.
+        let edge = gpui::point(area.left() + px(3.), area.top() - px(8.));
+        cx.simulate_click(edge, Modifiers::default());
+        assert!(cx.update(|window, cx| line.focus_handle(cx).is_focused(window)));
+    }
+
+    /// The id for tests reaches the input of the notes. The Kit makes an input
+    /// of its text area only while it draws, so no test can read the node.
+    #[test]
+    fn the_notes_have_their_id() {
+        let ids = probe::calls_in("main_window/editor.rs", "id.apply_to_textarea(input)");
+        assert_eq!(ids.len(), 1, "{ids:?}");
     }
 
     /// A label shows by its weight and its color that the value is not what
@@ -1312,7 +1603,7 @@ mod tests {
             ),
             (true, MEDIUM, colors.text_primary.hsla),
         ] {
-            let mut label = label_words("System number".into(), changed, colors);
+            let mut label = label_words(div(), changed, colors);
             let look = &label.style().text;
             assert_eq!(look.font_weight, Some(weight), "changed: {changed}");
             assert_eq!(look.color, Some(color), "changed: {changed}");

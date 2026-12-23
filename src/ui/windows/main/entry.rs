@@ -341,7 +341,13 @@ impl On<'_> {
         let id = ("main-field", at);
         let (shape, label) = (self.shape, field.label.clone());
         let line = match &field.value {
-            FieldValue::Text(value) => FieldLine::text(id, shape, label, value.clone()),
+            // A website is read as a name, and the host of a server letter by
+            // letter.
+            FieldValue::Text(value)
+            | FieldValue::Address {
+                shown: value,
+                opens: true,
+            } => FieldLine::text(id, shape, label, value.clone()),
             FieldValue::Address { shown, .. } => {
                 FieldLine::identifier(id, shape, label, shown.clone())
             }
@@ -441,7 +447,7 @@ impl On<'_> {
     fn notes(&self) -> Option<NoteText> {
         let notes = self.page.notes.as_ref()?;
         Some(if self.page.kind == ListKind::Note {
-            NoteText::secure("main-notes", self.shape, notes)
+            NoteText::secure("main-notes", self.shape, notes).assistive(self.main.assistive)
         } else {
             NoteText::notes("main-notes", self.shape, tr!("main.facts.notes"), notes)
         })

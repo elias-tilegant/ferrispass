@@ -32,7 +32,8 @@ pub const LEAST_SIZE: (f32, f32) = (900., 600.);
 
 /// Where the first button begins, how high one is, and where the third one
 /// ends, in pixels. macOS draws them, at the same size whatever the text is.
-const BUTTONS_LEFT: f32 = 20.;
+/// The first one stands in the middle over the glyphs of the places.
+const BUTTONS_LEFT: f32 = 19.;
 const BUTTON_HEIGHT: f32 = 14.;
 pub(super) const BUTTONS_END: f32 = BUTTONS_LEFT + 54.;
 

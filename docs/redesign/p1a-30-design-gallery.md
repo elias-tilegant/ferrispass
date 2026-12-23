@@ -54,6 +54,7 @@ Each page has the component's name and its source file at the top, then the stat
 | Main window, 1180 by 760 and 900 by 600 | The parts put together as the window, with an SAP system open. |
 | Main window, many folders, a private vault, no folders | The same window around other vaults: with more folders than the sidebar has room for, a private person's, and one without any folder. |
 | Main window, the editor | The same window while the entry is edited. |
+| Main window, long names | The parts with words that are too long, missing, or written from right to left, in four widths of the entry. |
 | glyphs | Every glyph in `icons::all()` at 12, 16 and 20 points, with its name under it. |
 | status shapes | The four status glyphs side by side at 64 points in the text color, so the shape alone tells them apart, and at 20 points in the color of each status. |
 | Kit glyphs | Each Lucide glyph of the Kit that the app draws again under `assets/icons/`: the app's drawing, which every Kit control shows, next to the Kit's own, at 16 and 32 points. |

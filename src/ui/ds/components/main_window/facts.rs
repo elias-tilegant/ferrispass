@@ -4,6 +4,11 @@
 //!
 //! A fact that has no source is left out by the caller. There is no row with
 //! nothing in it, no zero and no guess.
+//!
+//! The text of a secure note is what the entry keeps secret. It reaches the
+//! accessibility tree only while assistive technology is running, which the
+//! caller says through [`NoteText::assistive`]. Notes beside other fields are
+//! in the tree as a user or a host is.
 
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -12,9 +17,9 @@ use gpui::{
 };
 
 use super::EntryShape;
-use super::axis::{Hairline, line};
+use super::axis::{Hairline, label, line};
 use super::control::QuietVerb;
-use super::name::CutValue;
+use super::name::{CutValue, wrapped};
 use super::nodes::spoken;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
@@ -22,6 +27,10 @@ use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
 
 /// The height of a fact, in points.
 const ROW: f32 = 24.;
+
+/// The room over and under the first line of a label, so that it stands level
+/// with the value beside it.
+const LEVEL: f32 = (ROW - TextStyle::Callout.line_height()) / 2.;
 
 /// What a fact is called and what it is.
 pub struct Fact {
@@ -109,16 +118,17 @@ impl RenderOnce for Facts {
                         .id(("fact", at))
                         .role(Role::Label)
                         .aria_value(name)
-                        .min_w(px(0.)),
+                        .flex()
+                        .min_w(px(0.))
+                        .max_w_full(),
                 )
                 .font_features(tabular_figures())
                 .map(|this| {
                     if fact.identifier {
-                        this.flex()
-                            .text_style(TextStyle::Identifier)
+                        this.text_style(TextStyle::Identifier)
                             .child(CutValue::new(fact.value))
                     } else {
-                        this.truncate().child(fact.value)
+                        this.child(CutValue::at_end(fact.value))
                     }
                 });
                 let value = div()
@@ -126,13 +136,24 @@ impl RenderOnce for Facts {
                     .flex()
                     .w_full()
                     .items_center()
-                    .h(u(ROW))
-                    .gap(u(dimension::SPACE_8))
+                    .min_h(u(ROW))
+                    .gap_x(u(dimension::SPACE_8))
+                    // A date and the verb beside it do not always fit into a
+                    // narrow entry. Then the verb has a line of its own.
+                    .when(shape.narrow() && fact.verb.is_some(), |this| {
+                        this.flex_wrap()
+                    })
                     .children(fact.before)
                     .child(text)
                     .children(fact.verb.map(|verb| {
+                        // The verb is higher than the row and does not
+                        // make it higher.
                         div()
-                            .flex_none()
+                            .flex()
+                            .h(u(ROW))
+                            .items_center()
+                            .min_w(px(0.))
+                            .max_w_full()
                             .ml_auto()
                             .mr(u(-dimension::SPACE_8))
                             .child(verb.in_shape(shape))
@@ -142,12 +163,9 @@ impl RenderOnce for Facts {
                     .when(first && !stacked, |this| this.pt(u(dimension::SPACE_8)))
                     .when(at == last, |this| this.pb(u(10.)))
                     .child(value);
-                let label = div()
-                    .flex()
-                    .items_center()
-                    .when(!stacked, |this| this.h(u(ROW)))
-                    .when(stacked && !first, |this| this.pt(u(dimension::SPACE_4)))
-                    .child(fact.label);
+                let label = label(shape, fact.label)
+                    .when(!stacked, |this| this.py(u(LEVEL)))
+                    .when(stacked && !first, |this| this.pt(u(dimension::SPACE_4)));
                 line(
                     shape,
                     has_label.then_some(label),
@@ -179,6 +197,7 @@ pub struct NoteText {
     shape: EntryShape,
     label: Option<SharedString>,
     paragraphs: Vec<SharedString>,
+    assistive: bool,
 }
 
 impl NoteText {
@@ -209,7 +228,15 @@ impl NoteText {
             shape,
             label,
             paragraphs: paragraphs(text),
+            assistive: false,
         }
+    }
+
+    /// Whether assistive technology such as VoiceOver is running. Only then
+    /// does the text of a secure note go into the tree.
+    pub fn assistive(mut self, assistive: bool) -> Self {
+        self.assistive = assistive;
+        self
     }
 }
 
@@ -244,15 +271,15 @@ impl RenderOnce for NoteText {
             .collect::<Vec<_>>()
             .join("\n");
         let says = match &self.label {
-            Some(label) => format!("{label}, {whole}"),
-            None => whole,
+            Some(label) => Some(format!("{label}, {whole}")),
+            None => self.assistive.then_some(whole),
         };
         let value = spoken(
             div()
                 .id(self.id)
                 .debug_selector(|| "fp-note".into())
                 .role(Role::Label)
-                .aria_value(says)
+                .when_some(says, |this, says| this.aria_value(says))
                 .flex()
                 .flex_col()
                 .gap(u(9.))
@@ -267,10 +294,15 @@ impl RenderOnce for NoteText {
         .text_style(TextStyle::Body)
         .when(secure, |this| this.line_height(u(20.)))
         .text_color(cx.ds().colors.text_primary.hsla)
-        .children(self.paragraphs.into_iter().map(|text| div().child(text)));
+        // Each line by itself: they may be read from different sides.
+        .children(
+            self.paragraphs
+                .into_iter()
+                .map(|text| div().children(text.lines().map(|line| wrapped(line.to_string())))),
+        );
         line(
             shape,
-            self.label.map(|label| div().child(label)),
+            self.label.map(|words| label(shape, words)),
             14.,
             div().child(value),
             Hairline::Above,
@@ -283,6 +315,8 @@ impl RenderOnce for NoteText {
 mod tests {
     use gpui::TestAppContext;
 
+    use super::super::super::probe;
+    use super::super::EntryStep;
     use super::super::nodes::heard;
     use super::*;
 
@@ -310,7 +344,7 @@ mod tests {
                     ],
                 ))
                 .child(NoteText::notes("notes", shape, "Notes", "One.\n\nTwo."))
-                .child(NoteText::secure("text", shape, "Three."))
+                .child(NoteText::secure("text", shape, "Three.").assistive(true))
                 .into_any_element()
         });
         let labels: Vec<_> = said
@@ -332,5 +366,74 @@ mod tests {
             verbs.map(|node| node.name.as_str()).collect::<Vec<_>>(),
             ["Versions"]
         );
+    }
+
+    /// The text of a secure note is a secret: it is on the screen, and in the
+    /// tree only for somebody who cannot see it.
+    #[gpui::test]
+    fn the_tree_gets_a_secure_note_only_for_assistive_technology(cx: &mut TestAppContext) {
+        for assistive in [false, true] {
+            let said = heard::of(cx, move |_, _| {
+                NoteText::secure("text", EntryShape::default(), "Safe: 48 11 02")
+                    .assistive(assistive)
+                    .into_any_element()
+            });
+            let told = said
+                .iter()
+                .filter(|node| node.texts().iter().any(|text| text.contains("48 11")))
+                .count();
+            assert_eq!(told, usize::from(assistive), "assistive {assistive}");
+        }
+    }
+
+    /// Whatever is cut in a fact has a tooltip, also when it is no
+    /// identifier. In a narrow entry a verb goes to a line of its own before
+    /// the value beside it is cut.
+    #[gpui::test]
+    fn a_fact_can_be_read_whole(cx: &mut TestAppContext) {
+        const LONG: &str = "Musterhandel Verwaltungsgesellschaft mbH und Co. KG Nordwest";
+        for (value, tips) in [("today", false), (LONG, true)] {
+            let cx = probe::window(cx, move |_, _| {
+                let facts = Facts::new("facts", EntryShape::default(), [Fact::new("", value)]);
+                div().w(px(400.)).child(facts).into_any_element()
+            });
+            let fact = cx.debug_bounds("fp-fact").expect("the fact");
+            let at = gpui::point(fact.left() + px(12.), fact.center().y);
+            assert_eq!(heard::tooltip_at(cx, at).is_some(), tips, "{value}");
+        }
+        let shape = EntryShape::of(EntryStep::Narrow);
+        let cx = probe::window(cx, move |_, _| {
+            let verb = QuietVerb::new("old", "124 earlier versions");
+            let fact = Fact::new("Changed", "December 23, 2026, 15:31").verb(verb);
+            div()
+                .w(px(420.))
+                .child(Facts::new("facts", shape, [fact]))
+                .into_any_element()
+        });
+        let fact = cx.debug_bounds("fp-fact").expect("the fact");
+        let verb = cx.debug_bounds("fp-quiet-verb").expect("the verb");
+        assert!(verb.top() > fact.top() + px(12.), "{verb:?} in {fact:?}");
+        let at = gpui::point(fact.left() + px(12.), fact.top() + px(12.));
+        assert_eq!(heard::tooltip_at(cx, at), None, "all of the date shows");
+    }
+
+    /// A verb is higher than the row it stands in, and the row stays as high
+    /// as one without.
+    #[gpui::test]
+    fn a_verb_makes_no_fact_higher(cx: &mut TestAppContext) {
+        let heights = [false, true].map(|verb| {
+            let cx = probe::window(cx, move |_, _| {
+                let fact = Fact::new("Changed", "October 2");
+                let fact = if verb {
+                    fact.verb(QuietVerb::new("old", "4 earlier versions"))
+                } else {
+                    fact
+                };
+                let facts = Facts::new("facts", EntryShape::default(), [fact]);
+                div().w(px(600.)).child(facts).into_any_element()
+            });
+            cx.debug_bounds("fp-fact").expect("the fact").size.height
+        });
+        assert_eq!(heights[0], heights[1]);
     }
 }
