@@ -19,6 +19,8 @@
 mod axis;
 mod blank;
 mod control;
+mod edit_bar;
+mod edit_head;
 mod editor;
 mod entry_head;
 mod entry_list;
@@ -41,9 +43,10 @@ mod tile;
 pub use axis::EntryColumn;
 pub use blank::{AxisLine, BlankTitle, Shelf, Welcome};
 pub use control::{QuietVerb, Tool, Underlay, VerbSize, VerbTone};
+pub use edit_bar::{EditBar, SaveButton};
+pub use edit_head::EditTitle;
 pub use editor::{
-    EditBar, EditField, EditLine, EditNote, EditTitle, HiddenField, MoreFields, SaveButton,
-    SelectField,
+    EditField, EditLine, EditNote, EditPart, HiddenField, RemovedField, Replaced, SelectField,
 };
 pub use entry_head::{EntryTitle, EntryTop, FirstStep, Notice, NoticeTone};
 pub use entry_list::EntryList;

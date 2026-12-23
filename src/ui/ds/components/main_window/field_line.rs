@@ -55,7 +55,11 @@ use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
 use crate::{tp, tr};
 
 /// How many dots a hidden secret is, whatever its length.
-const DOTS: usize = 12;
+pub(super) const DOTS: usize = 12;
+
+/// The height of a line of dots, and how far they stand apart, in points.
+const DOTS_LINE: f32 = 18.;
+pub(super) const DOT_GAP: f32 = 4.5;
 
 /// How many dots each half of a hidden code is.
 const CODE_DOTS: usize = 3;
@@ -344,29 +348,54 @@ fn cut(value: SharedString, style: TextStyle) -> Div {
 
 /// `groups` of round dots, a little apart. They are shapes, so nothing can
 /// read or count them as text.
-pub(super) fn dots(groups: &[usize], colors: &ColorSet) -> Div {
-    let color = colors.text_secondary.hsla;
+fn dots(groups: &[usize], colors: &ColorSet) -> Div {
     div()
         .debug_selector(|| "fp-field-dots".into())
         .flex()
         .flex_none()
         .items_center()
-        .h(u(18.))
-        .gap(u(4.5))
+        .h(u(DOTS_LINE))
+        .gap(u(DOT_GAP))
         .children(groups.iter().enumerate().flat_map(move |(at, count)| {
             let gap = (at > 0).then(|| div().flex_none().w(u(5.)));
-            gap.into_iter().chain((0..*count).map(move |_| {
-                div()
-                    .flex_none()
-                    .size(u(dimension::SPACE_6))
-                    .rounded_full()
-                    .bg(color)
-            }))
+            gap.into_iter().chain((0..*count).map(move |_| dot(colors)))
+        }))
+}
+
+/// One dot.
+fn dot(colors: &ColorSet) -> Div {
+    div()
+        .flex_none()
+        .size(u(dimension::SPACE_6))
+        .rounded_full()
+        .bg(colors.text_secondary.hsla)
+}
+
+/// Up to `most` dots `gap` points apart, as many as have room: none of them is
+/// cut, and none goes on below.
+pub(super) fn dots_with_room(most: usize, gap: f32, colors: &ColorSet) -> Div {
+    let line = u(DOTS_LINE);
+    // The ones without room go to a second line, which does not show.
+    div()
+        .debug_selector(|| "fp-field-dots".into())
+        .flex()
+        .flex_wrap()
+        .min_w(px(0.))
+        .h(line)
+        .overflow_hidden()
+        .gap_x(u(gap))
+        .children((0..most).map(|_| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(line)
+                .child(dot(colors))
         }))
 }
 
 /// The dots of a hidden secret, as many for each.
-pub(super) fn hidden_dots(colors: &ColorSet) -> Div {
+fn hidden_dots(colors: &ColorSet) -> Div {
     dots(&[DOTS], colors)
 }
 

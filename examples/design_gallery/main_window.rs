@@ -17,12 +17,11 @@ use ferrispass::custom_icon;
 use ferrispass::domain::FaviconImage;
 use ferrispass::ui::ds::ActiveTokens as _;
 use ferrispass::ui::ds::components::main_window::{
-    EditBar, EditField, EditLine, EditNote, EditTitle, EntryColumn, EntryList, EntryRow,
-    EntryShape, EntryStep, EntryTile, EntryTitle, EntryTop, Fact, Facts, FieldLine, FirstStep,
-    GroupHead, HiddenField, KindWord, ListHead, ListZone, MainAction, MoreFields, NoteText, Notice,
-    NoticeTone, PlaceRow, PlaceZone, QuietVerb, RowName, RowWord, SaveButton, SearchCapsule,
-    SelectField, Sidebar, StateLine, SyncLine, SyncState, SystemLine, SystemRole, SystemStop, Tool,
-    Underlay, VaultMark, Voice, WindowGround, WindowThread, entry_width, list_width,
+    EntryColumn, EntryList, EntryRow, EntryShape, EntryStep, EntryTile, EntryTitle, EntryTop, Fact,
+    Facts, FieldLine, FirstStep, GroupHead, KindWord, ListHead, ListZone, MainAction, NoteText,
+    Notice, NoticeTone, PlaceRow, PlaceZone, QuietVerb, RowName, RowWord, SearchCapsule, Sidebar,
+    StateLine, SyncLine, SyncState, SystemLine, SystemRole, SystemStop, Tool, Underlay, VaultMark,
+    Voice, WindowGround, WindowThread, entry_width, list_width,
 };
 use ferrispass::ui::ds::components::{Chest, RowParts, ThreadState};
 use ferrispass::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -32,11 +31,13 @@ use gpui::{
     AnyElement, App, AppContext as _, Div, Entity, FocusHandle, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, ScrollHandle, SharedString, Styled as _, Window, div, px,
 };
-use gpui_component::input::{InputState, TextareaState};
+use gpui_component::input::InputState;
 use zeroize::Zeroizing;
 
 use crate::pages::{SECRET, caption};
 
+pub mod editor;
+pub mod editor_parts;
 pub mod hard_cases;
 
 /// `de` while the gallery shows German, `en` otherwise.
@@ -49,66 +50,36 @@ fn say(de: &'static str, en: &'static str) -> SharedString {
     .into()
 }
 
-/// What the pages of this file keep between frames: the inputs, the stops for
-/// Tab, where each part is scrolled to, and the two icons.
+/// What a window of these pages keeps between frames: the inputs, the stops
+/// for Tab, where each part is scrolled to, and the icons. Two windows on one
+/// page have one of these each.
 pub struct Samples {
     search: Entity<InputState>,
     searched: Entity<InputState>,
-    title: Entity<InputState>,
-    user: Entity<InputState>,
-    host: Entity<InputState>,
-    sid: Entity<InputState>,
-    client: Entity<InputState>,
-    number: Entity<InputState>,
-    wrong: Entity<InputState>,
-    /// For the wide and for the narrow editor: a text wraps in one width.
-    notes: [Entity<TextareaState>; 2],
+    /// The fields of the editor.
+    fields: editor::Fields,
     focus: [FocusHandle; 5],
     scroll: [ScrollHandle; 3],
+    /// Whether a state of the editor shows a ring where the keyboard is in it.
+    /// Not for somebody who goes through the window with Tab.
+    pub rings: bool,
     icons: [Option<FaviconImage>; Site::ALL.len()],
 }
 
 impl Samples {
-    pub fn new(window: &mut Window, cx: &mut App) -> Self {
+    /// `narrow` is for a window whose entry is narrow: its fields have less
+    /// room for what they say while they are empty.
+    pub fn new(narrow: bool, window: &mut Window, cx: &mut App) -> Self {
         let mut input =
             |text: &'static str| cx.new(|cx| InputState::new(window, cx).default_value(text));
-        let [
-            search,
-            searched,
-            title,
-            user,
-            host,
-            sid,
-            client,
-            number,
-            wrong,
-        ] = [
-            "",
-            "mwp",
-            "NHP 100",
-            "N.WEISS",
-            "nhp-ci.nordhafen.example",
-            "NHP",
-            "100",
-            "00",
-            "0",
-        ]
-        .map(&mut input);
+        let [search, searched] = ["", "mwp"].map(&mut input);
         Self {
             search,
             searched,
-            title,
-            user,
-            host,
-            sid,
-            client,
-            number,
-            wrong,
-            notes: std::array::from_fn(|_| {
-                cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8))
-            }),
+            fields: editor::Fields::new(narrow, window, cx),
             focus: std::array::from_fn(|_| cx.focus_handle()),
             scroll: std::array::from_fn(|_| ScrollHandle::new()),
+            rings: true,
             icons: Site::ALL.map(|site| custom_icon::decode(&site_icon(site))),
         }
     }
@@ -126,9 +97,7 @@ impl Samples {
                 state.set_placeholder(words, window, cx)
             });
         }
-        for area in &self.notes {
-            area.update(cx, |state, cx| state.set_value(notes(), window, cx));
-        }
+        self.fields.follow_language(window, cx);
     }
 }
 
@@ -142,16 +111,24 @@ enum Site {
     Films,
     Books,
     Bank,
+    Service,
+    Club,
+    Doctor,
+    Purchases,
 }
 
 impl Site {
-    const ALL: [Site; 6] = [
+    const ALL: [Site; 10] = [
         Site::Supplier,
         Site::Tickets,
         Site::Mail,
         Site::Films,
         Site::Books,
         Site::Bank,
+        Site::Service,
+        Site::Club,
+        Site::Doctor,
+        Site::Purchases,
     ];
 }
 
@@ -168,6 +145,10 @@ fn site_icon(site: Site) -> Vec<u8> {
         Site::Films => (150, 38, 62),
         Site::Books => (122, 82, 36),
         Site::Bank => (30, 110, 92),
+        Site::Service => (42, 92, 168),
+        Site::Club => (61, 122, 87),
+        Site::Doctor => (45, 127, 140),
+        Site::Purchases => (107, 78, 122),
     };
     picture.fill(tiny_skia::Color::from_rgba8(r, g, b, 255));
     let mut path = tiny_skia::PathBuilder::new();
@@ -217,11 +198,41 @@ fn site_icon(site: Site) -> Vec<u8> {
                 line(&[(x, 17.), (x, 22.5)]);
             }
         }
+        // A flame.
+        Site::Service => {
+            path.move_to(16.6, 8.);
+            path.cubic_to(17., 12., 21.6, 13.6, 21.6, 18.2);
+            path.cubic_to(21.6, 21.4, 19.2, 23.6, 16., 23.6);
+            path.cubic_to(12.800, 23.6, 10.4, 21.4, 10.4, 18.4);
+            path.cubic_to(10.4, 16.4, 11.4, 15., 12.8, 14.);
+            path.cubic_to(13., 15.4, 13.6, 16.2, 14.6, 16.4);
+            path.cubic_to(14.300, 13.2, 14.800, 10.2, 16.6, 8.);
+        }
+        // Hills.
+        Site::Club => line(&[
+            (9., 20.5),
+            (14., 12.5),
+            (18., 18.5),
+            (20., 15.5),
+            (23., 20.5),
+        ]),
+        // A cross.
+        Site::Doctor => {
+            line(&[(16., 9.5), (16., 22.5)]);
+            line(&[(9.5, 16.), (22.5, 16.)]);
+        }
+        // An M.
+        Site::Purchases => line(&[
+            (9.5, 22.),
+            (9.5, 10.5),
+            (16., 17.5),
+            (22.5, 10.5),
+            (22.5, 22.),
+        ]),
     }
-    let width = if matches!(site, Site::Supplier) {
-        3.
-    } else {
-        2.4
+    let width = match site {
+        Site::Supplier | Site::Doctor => 3.,
+        _ => 2.4,
     };
     let mut white = tiny_skia::Paint::default();
     white.set_color_rgba8(255, 255, 255, 255);
@@ -307,11 +318,21 @@ fn sid_tile(sid: &str, role: Role) -> EntryTile {
 
 /// The row of a sample system.
 fn system(id: impl std::fmt::Display, sid: &str, role: Role) -> EntryRow {
-    let name = format!("{sid} 100");
+    system_at(id, sid, "100", role, CUSTOMER)
+}
+
+fn system_at(
+    id: impl std::fmt::Display,
+    sid: &str,
+    client: &str,
+    role: Role,
+    customer: &'static str,
+) -> EntryRow {
+    let name = format!("{sid} {client}");
     let parts = RowParts::new(say("SAP-System", "SAP system"), name.clone())
         .role_word(role.spoken())
-        .customer("Nordhafen AG")
-        .client(say("Mandant 100", "Client 100"))
+        .customer(customer)
+        .client(format!("{} {client}", say("Mandant", "Client")))
         .user("N.WEISS")
         .vault(team());
     EntryRow::new(
@@ -386,33 +407,14 @@ pub fn window(samples: &Samples, scene: Scene, width: f32, height: f32, cx: &App
         Scene::NoFolders => wifi_entry,
     };
     let list = entries(samples, scene, true, cx);
-    around(samples, scene, list, (width, height), entry, cx)
+    let sidebar = sidebar(samples, scene, cx);
+    around(samples, sidebar, list, (width, height), entry, cx)
 }
 
-/// The window of the consultant with its entry in the editor. `bar` is what
-/// the title zone of the entry says. The row in the list is neutral, since
-/// the keyboard is in the entry; `ringed` draws the focus ring of the field
-/// with the password, as a picture needs it.
-pub fn editing(
-    samples: &Samples,
-    size: (f32, f32),
-    ringed: bool,
-    bar: impl Fn(EntryShape) -> EditBar,
-    cx: &App,
-) -> Div {
-    let list = entries(samples, Scene::Work, false, cx);
-    let entry = |samples: &Samples, shape, cx: &App| {
-        EntryColumn::new("entry", say("Eintrag", "Entry"), shape)
-            .bar(bar(shape))
-            .child(editor("edit", shape, ringed, samples, cx))
-    };
-    around(samples, Scene::Work, list, size, entry, cx)
-}
-
-/// The sidebar and `list` around an entry.
+/// `sidebar` and `entries` around an entry.
 fn around(
     samples: &Samples,
-    scene: Scene,
+    sidebar: Sidebar,
     entries: Div,
     (width, height): (f32, f32),
     entry: impl Fn(&Samples, EntryShape, &App) -> EntryColumn,
@@ -423,7 +425,7 @@ fn around(
     let shape = EntryShape::for_width(room, px(cx.ds().text_size));
     let ground = WindowGround::new(entry(samples, shape, cx))
         .list(list, entries)
-        .sidebar(sidebar(samples, scene, cx));
+        .sidebar(sidebar);
     div()
         .flex_none()
         .relative()
@@ -486,39 +488,77 @@ const MANY: [&str; 14] = [
     "Westermuster Textil",
 ];
 
+/// What the sidebar of a window says.
+struct Places {
+    /// The folders, each with an id.
+    folders: Vec<(&'static str, SharedString)>,
+    /// The id of the folder that is open. Without one it is all entries.
+    open: Option<&'static str>,
+    /// Whether there is the vault of a team beside one's own.
+    team: bool,
+    /// Whether "Security" has something to say.
+    notices: bool,
+    /// The sync, for a vault that has one.
+    sync: Option<(SyncState, SharedString)>,
+}
+
+fn up_to_date() -> Option<(SyncState, SharedString)> {
+    let words = say("Aktuell, 10:42", "Up to date, 10:42");
+    Some((SyncState::UpToDate, words))
+}
+
 pub fn sidebar(samples: &Samples, scene: Scene, cx: &App) -> Sidebar {
+    let folders = match scene {
+        Scene::Work => ["Brenner Antriebe", "Musterwerk GmbH", CUSTOMER]
+            .map(|name| (name, name.into()))
+            .to_vec(),
+        Scene::ManyFolders => MANY.map(|name| (name, name.into())).to_vec(),
+        Scene::Private => vec![
+            ("family", say("Familie", "Family")),
+            ("money", say("Finanzen", "Finances")),
+        ],
+        Scene::NoFolders => Vec::new(),
+    };
+    let places = Places {
+        folders,
+        open: scene.is_work().then_some(CUSTOMER),
+        team: scene.is_work(),
+        notices: true,
+        sync: up_to_date().filter(|_| scene != Scene::NoFolders),
+    };
+    sidebar_of(samples, places, cx)
+}
+
+fn sidebar_of(samples: &Samples, shown: Places, cx: &App) -> Sidebar {
     let place =
         |id: &'static str, name: SharedString| PlaceRow::new(id, name).on_open(|_, _, _| {});
-    let work = scene.is_work();
     let [top, middle, bottom, ..] = &samples.focus;
-    let customers: &[&'static str] = match scene {
-        Scene::Work => &["Brenner Antriebe", "Musterwerk GmbH", CUSTOMER],
-        Scene::ManyFolders => &MANY,
-        Scene::Private | Scene::NoFolders => &[],
-    };
-    let mut folders: Vec<_> = customers
-        .iter()
-        .map(|name| place(name, (*name).into()).current(*name == CUSTOMER))
+    let open = shown.open;
+    let cursor = shown.folders.iter().position(|(id, _)| Some(*id) == open);
+    let folders: Vec<_> = shown
+        .folders
+        .into_iter()
+        .map(|(id, name)| place(id, name).current(Some(id) == open))
         .collect();
-    if scene == Scene::Private {
-        folders.push(place("family", say("Familie", "Family")));
-        folders.push(place("money", say("Finanzen", "Finances")));
-    }
     let mut places = PlaceZone::new(
         "middle",
         say("Ordner und Tresore", "Folders and vaults"),
         middle.clone(),
     )
     .scrolls(&samples.scroll[0]);
-    if let Some(open) = customers.iter().position(|name| *name == CUSTOMER) {
-        places = places.cursor(open);
+    if let Some(cursor) = cursor {
+        places = places.cursor(cursor);
     }
     if !folders.is_empty() {
         places = places.group(say("Ordner", "Folders"), folders);
     }
     let mut vaults = vec![place("own", personal()).vault(VaultMark::own())];
-    if work {
+    let mut security = place("security", say("Sicherheit", "Security")).glyph(FpIcon::Security);
+    if shown.team {
         vaults.push(place("team", team()).vault(team_mark(cx)));
+    }
+    if shown.notices {
+        security = security.words(say("3 Hinweise", "3 notices"));
     }
     let bar = Sidebar::new("sidebar", say("Orte", "Places"))
         .tool(
@@ -534,7 +574,7 @@ pub fn sidebar(samples: &Samples, scene: Scene, cx: &App) -> Sidebar {
             PlaceZone::new("top", say("Übersicht", "Overview"), top.clone()).rows([
                 place("all", say("Alle Einträge", "All entries"))
                     .glyph(FpIcon::AllEntries)
-                    .current(!work),
+                    .current(open.is_none()),
                 place("favorites", say("Favoriten", "Favorites")).glyph(FpIcon::Star),
                 place("recent", say("Zuletzt benutzt", "Recently used")).glyph(FpIcon::Clock),
             ]),
@@ -547,18 +587,17 @@ pub fn sidebar(samples: &Samples, scene: Scene, cx: &App) -> Sidebar {
                 bottom.clone(),
             )
             .rows([
-                place("security", say("Sicherheit", "Security"))
-                    .glyph(FpIcon::Security)
-                    .words(say("3 Hinweise", "3 notices")),
+                security,
                 place("trash", say("Papierkorb", "Trash")).glyph(FpIcon::Trash),
             ]),
         )
         .lock(lock("lock", cx));
-    if scene == Scene::NoFolders {
-        return bar;
+    match shown.sync {
+        Some((state, words)) => {
+            bar.sync(SyncLine::new("sync", state, words).on_click(|_, _, _| {}))
+        }
+        None => bar,
     }
-    let words = say("Aktuell, 10:42", "Up to date, 10:42");
-    bar.sync(SyncLine::new("sync", SyncState::UpToDate, words).on_click(|_, _, _| {}))
 }
 
 fn search(id: &'static str, state: &Entity<InputState>) -> SearchCapsule {
@@ -603,7 +642,7 @@ fn private_groups(samples: &Samples, scene: Scene) -> Vec<(SharedString, Vec<Ent
         wifi_name(),
         "Hausboot-5G".into(),
         "".into(),
-        EntryTile::new(FpIcon::Key),
+        EntryTile::new(FpIcon::TypeWifi),
     );
     let note = mine(
         say("Schließfach am Bahnhof", "Locker at the station"),
@@ -625,8 +664,9 @@ fn private_groups(samples: &Samples, scene: Scene) -> Vec<(SharedString, Vec<Ent
     }
 }
 
-/// The groups of the consultant's list with their rows.
-fn groups(samples: &Samples) -> Vec<(SharedString, Vec<EntryRow>)> {
+/// The groups of the consultant's list with their rows, the production system
+/// `open` or nothing.
+fn groups(samples: &Samples, open: bool) -> Vec<(SharedString, Vec<EntryRow>)> {
     let web = SharedString::from("Login");
     let account = SharedString::from("n.weiss@nordhafen.example");
     vec![
@@ -645,7 +685,7 @@ fn groups(samples: &Samples) -> Vec<(SharedString, Vec<EntryRow>)> {
                 system("row", "NHD", Role::Development)
                     .word(RowWord::Vault(VaultMark::own(), personal())),
                 system("row", "NHQ", Role::Quality),
-                system("row", "NHP", Role::Production).selected(true),
+                system("row", "NHP", Role::Production).selected(open),
             ],
         ),
         (
@@ -690,10 +730,33 @@ fn groups(samples: &Samples) -> Vec<(SharedString, Vec<EntryRow>)> {
 pub fn entries(samples: &Samples, scene: Scene, focused: bool, cx: &App) -> Div {
     let work = scene.is_work();
     let groups = if work {
-        groups(samples)
+        groups(samples, true)
     } else {
         private_groups(samples, scene)
     };
+    let count = groups.iter().map(|(_, rows)| rows.len()).sum();
+    let head = if work {
+        ListHead::new("list-name", CUSTOMER)
+            .count(count)
+            .voice(legend(9, 1, cx))
+    } else {
+        // One vault needs no legend.
+        ListHead::new("list-name", say("Alle Einträge", "All entries"))
+            .count(count)
+            .pick(all_kinds("pick-kind"))
+    };
+    list_of(samples, head, groups, true, focused)
+}
+
+/// A list of `groups` under `head`, with one of the rows open or none. A group
+/// without a name has no head.
+fn list_of(
+    samples: &Samples,
+    head: ListHead,
+    groups: Vec<(SharedString, Vec<EntryRow>)>,
+    open: bool,
+    focused: bool,
+) -> Div {
     let count = groups.iter().map(|(_, rows)| rows.len()).sum();
     let mut at = 0;
     let mut list = EntryList::new(
@@ -701,6 +764,7 @@ pub fn entries(samples: &Samples, scene: Scene, focused: bool, cx: &App) -> Div 
         say("Einträge", "Entries"),
         samples.focus[3].clone(),
     )
+    .unselected(!open)
     .scroll(&samples.scroll[1]);
     for (name, rows) in groups {
         if !name.is_empty() {
@@ -724,16 +788,6 @@ pub fn entries(samples: &Samples, scene: Scene, focused: bool, cx: &App) -> Div 
             at += 1;
         }
     }
-    let head = if work {
-        ListHead::new("list-name", CUSTOMER)
-            .count(count)
-            .voice(legend(9, 1, cx))
-    } else {
-        // One vault needs no legend.
-        ListHead::new("list-name", say("Alle Einträge", "All entries"))
-            .count(count)
-            .pick(all_kinds("pick-kind"))
-    };
     div()
         .flex()
         .flex_col()
@@ -751,13 +805,18 @@ fn all_kinds(id: &'static str) -> QuietVerb {
 
 // ------------------------------------------------------------- entry --
 
-fn verbs() -> Vec<AnyElement> {
+fn verbs(favorite: bool) -> Vec<AnyElement> {
+    let star = if favorite {
+        FpIcon::StarFill
+    } else {
+        FpIcon::Star
+    };
     vec![
         QuietVerb::new("edit", say("Bearbeiten", "Edit"))
             .on_click(|_, _, _| {})
             .into_any_element(),
-        Tool::new("favorite", FpIcon::StarFill, say("Favorit", "Favorite"))
-            .toggled(true)
+        Tool::new("favorite", star, say("Favorit", "Favorite"))
+            .toggled(favorite)
             .on_click(|_, _, _| {})
             .into_any_element(),
         Tool::new(
@@ -895,7 +954,7 @@ fn changed(id: &'static str, shape: EntryShape) -> Facts {
 
 fn sap_entry(samples: &Samples, shape: EntryShape, cx: &App) -> EntryColumn {
     EntryColumn::new("entry", say("Eintrag", "Entry"), shape)
-        .verbs(verbs())
+        .verbs(verbs(true))
         .scroll(&samples.scroll[2])
         .child(
             EntryTop::new(sap_title("title", shape, cx))
@@ -963,7 +1022,7 @@ fn films_entry(samples: &Samples, shape: EntryShape, _: &App) -> EntryColumn {
         ),
     );
     EntryColumn::new("entry", say("Eintrag", "Entry"), shape)
-        .verbs(verbs())
+        .verbs(verbs(true))
         .scroll(&samples.scroll[2])
         .child(EntryTop::new(title).action(open))
         .child(values(
@@ -978,14 +1037,24 @@ fn films_entry(samples: &Samples, shape: EntryShape, _: &App) -> EntryColumn {
 
 /// An entry whose kind is not certain, so that nothing says a kind.
 fn wifi_entry(samples: &Samples, shape: EntryShape, _: &App) -> EntryColumn {
-    let title = EntryTitle::new("title", shape, EntryTile::new(FpIcon::Key), wifi_name())
-        .who(VaultMark::own(), only_mine());
+    let title = EntryTitle::new(
+        "title",
+        shape,
+        EntryTile::new(FpIcon::TypeWifi),
+        wifi_name(),
+    )
+    .who(VaultMark::own(), only_mine());
     let copy = MainAction::new("copy", shape, say("Passwort kopieren", "Copy password"))
         .second(type_in())
         .on_click(|_, _, _| {});
     let lines = vec![
-        FieldLine::text("user", shape, user(), "Hausboot-5G")
-            .on_copy(say("Benutzer kopieren", "Copy user"), |_, _, _| {}),
+        FieldLine::text(
+            "network",
+            shape,
+            ferrispass::tr!("main.edit.network"),
+            "Hausboot-5G",
+        )
+        .on_copy(say("Netzwerk kopieren", "Copy network"), |_, _, _| {}),
         password_line("password", shape),
     ];
     let notes = NoteText::notes(
@@ -998,7 +1067,7 @@ fn wifi_entry(samples: &Samples, shape: EntryShape, _: &App) -> EntryColumn {
         ),
     );
     EntryColumn::new("entry", say("Eintrag", "Entry"), shape)
-        .verbs(verbs())
+        .verbs(verbs(true))
         .scroll(&samples.scroll[2])
         .child(EntryTop::new(title).action(copy))
         .child(values(
@@ -1089,19 +1158,6 @@ pub fn parts(samples: &Samples, cx: &App) -> Div {
                     on(entry, 644., 32.)
                         .id("values")
                         .children(value_parts(wide)),
-                ),
-        )
-        .child(
-            across()
-                .child(
-                    on(entry, 644., 32.)
-                        .id("editor")
-                        .children(editor_parts("edit", wide, samples, cx)),
-                )
-                .child(
-                    on(entry, 360., 20.)
-                        .id("editor-narrow")
-                        .children(editor_parts("edit", narrow, samples, cx)),
                 ),
         )
         .child(
@@ -1788,222 +1844,4 @@ fn secure_note() -> SharedString {
         "Basis und Datenbank: 030 23125 014, rund um die Uhr. Nenn zuerst das System und den Mandanten, dann die Uhrzeit des ersten Fehlers.\n\nVor einem Neustart immer die Leitstelle fragen. Sie weiß, ob gerade ein Schiff gelöscht wird.",
         "Basis and database: 030 23125 014, around the clock. First give the system and the client, then the time of the first error.\n\nAlways ask the control room before a restart. They know whether a ship is being unloaded.",
     )
-}
-
-fn cancel() -> QuietVerb {
-    QuietVerb::new("cancel", say("Abbrechen", "Cancel")).on_click(|_, _, _| {})
-}
-
-fn save() -> SaveButton {
-    SaveButton::new("save", say("Sichern", "Save")).on_click(|_, _, _| {})
-}
-
-/// The bar with the count, which can save unless something is `wrong`.
-pub fn count_bar(id: &'static str, shape: EntryShape, wrong: Option<SharedString>) -> EditBar {
-    let save = match wrong {
-        Some(reason) => save().calm(reason),
-        None => save(),
-    };
-    EditBar::new(
-        id,
-        shape,
-        say(
-            "Zwei Änderungen, noch nicht gesichert",
-            "Two changes, not saved yet",
-        ),
-        say("Zwei Änderungen", "Two changes"),
-        cancel(),
-        save,
-    )
-}
-
-/// The question in the bar when somebody leaves with changes.
-pub fn leave_bar(id: &'static str, shape: EntryShape) -> EditBar {
-    EditBar::asks(
-        id,
-        shape,
-        say("Erst sichern?", "Save first?"),
-        QuietVerb::new("discard", say("Verwerfen", "Discard")).on_click(|_, _, _| {}),
-        QuietVerb::new("keep", say("Weiter bearbeiten", "Keep editing"))
-            .short(say("Zurück", "Back"))
-            .on_click(|_, _, _| {}),
-        save(),
-    )
-}
-
-fn wrong_number() -> SharedString {
-    say(
-        "Die Systemnummer hat zwei Ziffern, zum Beispiel 00.",
-        "The system number has two digits, for example 00.",
-    )
-}
-
-/// The system, its client and its number, with `number` in the last field. A
-/// narrow entry gives each a line of its own.
-fn system_fields(
-    id: &'static str,
-    shape: EntryShape,
-    samples: &Samples,
-    number: &Entity<InputState>,
-    wrong: bool,
-) -> Vec<EditLine> {
-    let client = say("Mandant", "SAP client");
-    let word = say("Systemnummer", "System number");
-    let field = |id: (&'static str, &'static str), name: &SharedString, state| {
-        EditField::new(
-            SharedString::from(id.0.to_owned() + id.1),
-            shape,
-            name.clone(),
-            state,
-        )
-        .identifier()
-    };
-    let sid_field = field((id, "-sid"), &"SID".into(), &samples.sid).width(64.);
-    let client_field = field((id, "-client"), &client, &samples.client).width(60.);
-    let number_field = field((id, "-number"), &word, number)
-        .width(52.)
-        .wrong(wrong);
-    if shape.narrow() {
-        vec![
-            EditLine::new(shape, "SID").field(sid_field),
-            EditLine::new(shape, client).field(client_field),
-            EditLine::new(shape, word)
-                .changed(wrong)
-                .field(number_field),
-        ]
-    } else {
-        vec![
-            EditLine::new(shape, "SID")
-                .field(sid_field)
-                .label(client, false)
-                .field(client_field)
-                .label(word, wrong)
-                .field(number_field),
-        ]
-    }
-}
-
-/// The entry of the window while it is edited.
-fn editor(id: &'static str, shape: EntryShape, ringed: bool, samples: &Samples, cx: &App) -> Div {
-    let pick = |id: &'static str, name: SharedString, value: SharedString| {
-        SelectField::new(id, shape, name, value).on_open(|_, _, _| {})
-    };
-    let role = say("Rolle", "Role");
-    let folder = say("Ordner", "Folder");
-    let first = say("Erst verbinden", "Connect first");
-    let line = say("Systemlinie", "System line");
-    let notes = say("Notizen", "Notes");
-    let password_field = HiddenField::new("edit-password", shape, password())
-        .ringed(ringed)
-        .tool(
-            Tool::new(
-                "edit-show",
-                FpIcon::Eye,
-                say("Passwort zeigen", "Show password"),
-            )
-            .on_click(|_, _, _| {}),
-        )
-        .verb(
-            QuietVerb::new("edit-roll", say("Würfeln", "Roll"))
-                .icon(FpIcon::Dice)
-                .on_click(|_, _, _| {}),
-        )
-        .on_start(|_, _, _| {});
-    let scope = say(
-        "Gilt nach dem Sichern für alle in Team Beratung",
-        "Once saved, this applies to all in Team Beratung",
-    );
-    div()
-        .child(
-            EditTitle::new(
-                shape,
-                sid_tile("NHP", Role::Production),
-                EditField::new("edit-title", shape, "Name", &samples.title),
-            )
-            .pick(pick("edit-role", role, Role::Production.spoken()).production(true))
-            .pick(pick("edit-folder", folder, "Nordhafen AG".into())),
-        )
-        .child(EditNote::scope("scope", shape, team_mark(cx), scope))
-        .child(EditLine::new(shape, first.clone()).field(pick(
-            "edit-first",
-            first,
-            "Nordhafen GP".into(),
-        )))
-        .child(
-            EditLine::new(shape, user())
-                .opens_part()
-                .field(EditField::new("edit-user", shape, user(), &samples.user)),
-        )
-        .child(
-            EditLine::new(shape, password())
-                .changed(true)
-                .field(password_field),
-        )
-        .children(system_fields(id, shape, samples, &samples.number, false))
-        .child(
-            EditLine::new(shape, line.clone())
-                .field(pick("edit-line", line, "EWM".into()).width(140.)),
-        )
-        .child(
-            EditLine::new(shape, "Server")
-                .changed(true)
-                .field(EditField::new("edit-host", shape, "Server", &samples.host).identifier()),
-        )
-        .child(
-            EditLine::new(shape, notes.clone())
-                .opens_part()
-                .field(EditField::area(
-                    "edit-notes",
-                    shape,
-                    notes,
-                    &samples.notes[usize::from(shape.narrow())],
-                )),
-        )
-        .child(MoreFields::new(
-            shape,
-            QuietVerb::new("more-fields", say("Weitere Felder", "More fields"))
-                .on_click(|_, _, _| {}),
-            say(
-                "Gültig bis, Schlagwörter, Einmalcode",
-                "Valid until, tags, one-time code",
-            ),
-        ))
-        .child(EditNote::ready(
-            "ready",
-            shape,
-            say(
-                "Alles da, um dich anzumelden.",
-                "Everything is there to sign in.",
-            ),
-        ))
-}
-
-fn editor_parts(id: &'static str, shape: EntryShape, samples: &Samples, cx: &App) -> Vec<Div> {
-    let missing = say(
-        "Zum Anmelden fehlt noch die Systemnummer.",
-        "The system number is still missing to sign in.",
-    );
-    let wrong = div()
-        .children(system_fields("wrong", shape, samples, &samples.wrong, true))
-        .child(EditNote::wrong("wrong-note", shape, wrong_number()))
-        .child(EditNote::missing("missing", shape, missing));
-    // The focus is drawn here, so that the picture has it without a click.
-    let focused = |id: &'static str, value: &'static str| {
-        let value = div().text_style(TextStyle::Body).child(value);
-        EditField::framing(id, shape, user(), value, true)
-    };
-    let focus = div()
-        .child(EditLine::new(shape, user()).field(focused("focused", "N.WEISS")))
-        .child(EditLine::new(shape, user()).field(focused("focused-wrong", "N WEISS").wrong(true)));
-    vec![
-        part("the bar", count_bar("bar-1", shape, None)),
-        part("the question on leaving", leave_bar("bar-2", shape)),
-        part(
-            "something is wrong",
-            count_bar("bar-3", shape, Some(wrong_number())),
-        ),
-        part("the editor", editor(id, shape, false, samples, cx)),
-        part("a wrong value", wrong),
-        part("typing, and typing in a wrong one", focus),
-    ]
 }

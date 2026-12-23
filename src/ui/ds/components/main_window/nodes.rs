@@ -257,4 +257,24 @@ mod tests {
             assert_eq!(roles, heard, "{file}");
         }
     }
+
+    /// The editor lies on the sheet: with another ground nothing in it
+    /// changes, so its files know no color of the ground.
+    #[test]
+    fn the_editor_takes_nothing_from_the_ground() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/ds/components/main_window");
+        let mut files = Vec::new();
+        probe::rust_files(&folder, &mut files);
+        files.retain(|path| {
+            let name = path.file_name().expect("a name").to_string_lossy();
+            name.starts_with("edit") || name == "drop_list.rs"
+        });
+        assert_eq!(files.len(), 3, "{files:?}");
+        for path in files {
+            let source = std::fs::read_to_string(&path).expect("the source");
+            for color in ["ground_", "Underlay::Ground", "MarkOn::Ground"] {
+                assert!(!source.contains(color), "{path:?}: {color}");
+            }
+        }
+    }
 }

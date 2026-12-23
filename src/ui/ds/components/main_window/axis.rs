@@ -44,8 +44,9 @@ pub(super) const SPILL: f32 = 4.;
 /// What a value is called, in the room `shape` has for it: as many lines as
 /// it takes, set from the axis, or from the left in a stacked entry.
 pub(super) fn label(shape: EntryShape, words: impl Into<SharedString>) -> Div {
-    let words = wrapped(words)
-        .debug_selector(|| "fp-label".into())
+    let words = words.into();
+    let words = wrapped(words.clone())
+        .debug_selector(move || format!("fp-label {words}"))
         .min_w(px(0.))
         .max_w_full()
         .text_style(TextStyle::Callout);
@@ -210,6 +211,10 @@ impl RenderOnce for EntryColumn {
         let (points, pixels) = shape.column_max();
         let widest = u(points).to_pixels(window.rem_size()) + px(pixels);
         let column = || div().ml(shape.left()).max_w(widest).px(px(shape.margin()));
+        // The ring around the name of an entry that is edited reaches into the
+        // room over it, so what scrolls starts that much higher. The name
+        // itself stays.
+        let edits = self.bar.is_some();
         let zone = column()
             .debug_selector(|| "fp-entry-zone".into())
             .flex_none()
@@ -233,7 +238,11 @@ impl RenderOnce for EntryColumn {
             .child(
                 column()
                     .debug_selector(|| "fp-entry-body".into())
-                    .pt(u(dimension::SPACE_8))
+                    .pt(u(if edits {
+                        dimension::SPACE_16
+                    } else {
+                        dimension::SPACE_8
+                    }))
                     .pb(u(dimension::SPACE_24))
                     .children(self.children),
             );
@@ -255,6 +264,7 @@ impl RenderOnce for EntryColumn {
                 .relative()
                 .flex_1()
                 .min_h(px(0.))
+                .when(edits, |this| this.mt(u(-dimension::SPACE_8)))
                 .child(body)
                 .child(fold(colors.bg_entry.hsla, move || more_below(&scroll))),
         )
@@ -300,7 +310,8 @@ mod tests {
                         .into_any_element()
                 });
                 let whole = cx.debug_bounds("whole").expect("the line");
-                let label = cx.debug_bounds("fp-label").expect("the label");
+                let label = format!("fp-label {words}").leak();
+                let label = cx.debug_bounds(label).expect("the label");
                 let value = cx.debug_bounds("value").expect("the value");
                 let at = format!("{words} at {width}: {label:?} in {whole:?}");
                 let spill = cx.update(|window, _| u(SPILL).to_pixels(window.rem_size()));

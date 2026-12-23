@@ -628,13 +628,66 @@ main:
     roll_name:
       en: Roll a new password
       de: Neues Passwort würfeln
-    new:
-      en: New password
-      de: Neues Passwort
   edit:
+    name:
+      en: Name
+      de: Name
+    one_time_code:
+      en: One-time code
+      de: Einmalcode
+    tags:
+      en: Tags
+      de: Schlagwörter
+    own_field:
+      en: Custom field
+      de: Eigenes Feld
+    file:
+      en: File
+      de: Datei
+    field_menu:
+      en: Rename, hide, remove
+      de: Umbenennen, verbergen, entfernen
+    remove:
+      en: Remove %{field}
+      de: "%{field} entfernen"
+    user_empty:
+      en: Name or email
+      de: Name oder E-Mail
+    network:
+      en: Network
+      de: Netzwerk
+    role:
+      en: Role
+      de: Rolle
+    in_days:
+      one:
+        en: in %{count} day
+        de: in %{count} Tag
+      other:
+        en: in %{count} days
+        de: in %{count} Tagen
+    key_found:
+      en: Key recognized. Once saved, you can copy the code.
+      de: Schlüssel erkannt. Nach dem Sichern kannst du den Code kopieren.
+    key_is_a_code:
+      en: This is a code, not the key. The key is on the website next to the QR code, and it is longer.
+      de: Das ist ein Code, nicht der Schlüssel. Der steht auf der Website beim QR-Code und ist länger.
+    complete:
+      en: Everything is there to sign in.
+      de: Alles da zum Anmelden.
     applies_to:
-      en: Once saved, this applies to all in %{vault}
-      de: Gilt nach dem Sichern für alle in %{vault}
+      en: Once saved, this applies to all in %{vault}.
+      de: Gilt nach dem Sichern für alle in %{vault}.
+    system_number_wrong:
+      en: Two digits, for example 00, or the whole port, for example 3200.
+      de: Zwei Ziffern, zum Beispiel 00, oder der ganze Port, zum Beispiel 3200.
+    # Something is not what is saved, and the way back.
+    changed:
+      en: changed
+      de: geändert
+    undo:
+      en: "Take this change back: %{field}"
+      de: "Diese Änderung zurücknehmen: %{field}"
     changes:
       one:
         en: One change, not saved yet
@@ -644,14 +697,18 @@ main:
         de: "%{count} Änderungen, noch nicht gesichert"
     changes_short:
       one:
-        en: One change
-        de: Eine Änderung
+        en: "%{count} change"
+        de: "%{count} Änderung"
       other:
         en: "%{count} changes"
         de: "%{count} Änderungen"
+    cancel:
+      en: Cancel
+      de: Abbrechen
     save:
       en: Save
       de: Sichern
+    # Somebody leaves with changes.
     save_first:
       en: Save first?
       de: Erst sichern?
@@ -661,18 +718,15 @@ main:
     keep_editing:
       en: Keep editing
       de: Weiter bearbeiten
-    more_fields:
-      en: More fields
-      de: Weitere Felder
-    more_fields_hint:
-      en: Valid until, tags, one-time code
-      de: Gültig bis, Schlagwörter, Einmalcode
-    complete:
-      en: Everything is there to sign in.
-      de: Alles da, um dich anzumelden.
-    system_number_wrong:
-      en: The system number has two digits, for example 00.
-      de: Die Systemnummer hat zwei Ziffern, zum Beispiel 00.
+    keep_editing_short:
+      en: Back
+      de: Zurück
+    close:
+      en: Close
+      de: Schließen
+    save_again:
+      en: Save again
+      de: Erneut sichern
 # The question before the first sign-in to a production system since the
 # vault was unlocked. "SAP client" is a word of SAP entries. The system comes
 # with the folders it is in, "Nordhafen AG, SAP, NHP": two customers can both

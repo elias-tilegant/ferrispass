@@ -21,7 +21,7 @@ use ferrispass::app::settings::TextSize;
 use ferrispass::i18n::Language;
 use ferrispass::tr;
 use ferrispass::ui::ds::components::main_window::{
-    EditBar, EntryColumn, EntryShape, FieldLine, LiveLine, WindowGround,
+    EntryColumn, EntryShape, FieldLine, LiveLine, WindowGround,
 };
 use ferrispass::ui::ds::{self, ActiveTokens as _, Mode};
 use gpui::{
@@ -122,19 +122,13 @@ fn every_page_renders_in_every_mode_size_and_language(cx: &mut TestAppContext) {
 enum Shown {
     /// An entry of the vault of a page.
     Open(Scene),
-    /// The entry in the editor.
-    Edited,
-    /// The question while somebody leaves the editor.
-    Leaving,
 }
 
-const SHOWN: [Shown; 6] = [
+const SHOWN: [Shown; 4] = [
     Shown::Open(Scene::Work),
     Shown::Open(Scene::ManyFolders),
     Shown::Open(Scene::Private),
     Shown::Open(Scene::NoFolders),
-    Shown::Edited,
-    Shown::Leaving,
 ];
 
 /// Both sizes of the design, with everything a window shows.
@@ -158,13 +152,8 @@ impl Render for Composed {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.draws.set(self.draws.get() + 1);
         let (width, height) = self.size;
-        let edit = |bar: fn(EntryShape) -> EditBar| {
-            main_window::editing(&self.samples, self.size, false, bar, cx)
-        };
         match self.shown {
             Shown::Open(scene) => main_window::window(&self.samples, scene, width, height, cx),
-            Shown::Edited => edit(|shape| main_window::count_bar("bar", shape, None)),
-            Shown::Leaving => edit(|shape| main_window::leave_bar("bar", shape)),
         }
     }
 }
@@ -177,7 +166,7 @@ fn compose(
     let count = draws.clone();
     let cx = shown_in_a_window(cx, |window, cx| {
         cx.new(|cx| Composed {
-            samples: main_window::Samples::new(window, cx),
+            samples: main_window::Samples::new(false, window, cx),
             size,
             shown,
             draws: count,
@@ -204,8 +193,7 @@ fn shown_in_a_window<V: Render>(
     cx
 }
 
-/// A window has one copper surface: the main action, or in the editor the
-/// button that saves, also while the bar asks. Selection, focus and the
+/// A window has one copper surface, the main action. Selection, focus and the
 /// thread of a copy do not count themselves.
 #[cfg(debug_assertions)]
 #[gpui::test]
@@ -272,7 +260,7 @@ fn a_countdown_leaves_the_sidebar_and_the_list_alone(cx: &mut TestAppContext) {
     let draws: [Rc<Cell<usize>>; 3] = Default::default();
     let counts = draws.clone();
     let cx = shown_in_a_window(cx, |window, cx| {
-        let samples = Rc::new(main_window::Samples::new(window, cx));
+        let samples = Rc::new(main_window::Samples::new(false, window, cx));
         let until = cx.background_executor().now() + Duration::from_secs(10);
         let line = LiveLine::seconds(
             until,
@@ -326,7 +314,6 @@ fn every_control_of_a_composed_window_shows_its_ring(cx: &mut TestAppContext) {
         let inside = 5 + match composed.1 {
             Shown::Open(Scene::Work | Scene::ManyFolders | Scene::NoFolders) => 2,
             Shown::Open(Scene::Private) => 4,
-            Shown::Edited | Shown::Leaving => 0,
         };
         let (_, cx) = compose(cx, composed);
         cx.simulate_keystrokes("tab");

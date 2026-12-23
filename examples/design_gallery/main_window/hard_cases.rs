@@ -10,6 +10,8 @@
 use ferrispass::ui::ds::components::main_window::*;
 use gpui::Stateful;
 
+use super::editor::Ed;
+use super::editor_parts::head;
 use super::*;
 
 /// The widths of the entry this page shows, in points of the text: each is
@@ -17,7 +19,7 @@ use super::*;
 pub const WIDTHS: [f32; 4] = [350., 521., 551., 601.];
 
 /// Sixty characters, the longest name of a vault the app shows whole.
-const LONG: &str = "Musterhandel Verwaltungsgesellschaft mbH und Co. KG Nordwest";
+pub const LONG: &str = "Musterhandel Verwaltungsgesellschaft mbH und Co. KG Nordwest";
 
 /// "The main bank account of the world trading company", in Arabic.
 const ARABIC: &str = "حساب البنك الرئيسي للشركة العالمية للتجارة";
@@ -25,7 +27,7 @@ const ARABIC: &str = "حساب البنك الرئيسي للشركة العال
 /// A family and a house, each more than one character to a computer.
 const EMOJI: &str = "👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦🏡";
 
-const HOST: &str = "nhp-ascs-lb.prod.rechenzentrum-nord.nordhafen.example";
+pub const HOST: &str = "nhp-ascs-lb.prod.rechenzentrum-nord.nordhafen.example";
 
 /// Every name of this page, with what it is.
 const NAMES: [(&str, &str); 4] = [
@@ -466,104 +468,38 @@ pub fn entry(samples: &Samples, width: f32, cx: &App) -> Stateful<Div> {
 }
 
 fn hard_editor(samples: &Samples, shape: EntryShape, cx: &App) -> Vec<Div> {
-    let field = |id: &'static str, name: SharedString, state| {
-        EditField::new(id, shape, name, state).identifier()
-    };
-    let client = say("Mandant", "SAP client");
-    let number = say("Systemnummer", "System number");
-    let password_field = HiddenField::new("edit-password", shape, password())
-        .tool(Tool::new("show", FpIcon::Eye, "Show").on_click(|_, _, _| {}))
-        .verb(QuietVerb::new("roll", say("Neu erzeugen", "Make a new one")).on_click(|_, _, _| {}))
-        .on_start(|_, _, _| {});
-    let rolled = HiddenField::new("edit-rolled", shape, password())
-        .verb(
-            QuietVerb::new("roll-2", say("Würfeln", "Roll"))
-                .icon(FpIcon::Dice)
-                .keys("cmd-r")
-                .on_click(|_, _, _| {}),
-        )
-        .on_start(|_, _, _| {});
+    let ed = Ed { samples, shape, cx };
+    let label = "Rechnungsempfängerkennzeichen";
     vec![
+        part("the bar", ed.bar(1_234)),
+        part("the bar, not saved", ed.bar_failed(1_234)),
+        part("the question on leaving", ed.bar_asks()),
         part(
-            "the bar",
-            EditBar::new(
-                "bar",
+            "the head of the editor",
+            head(EditTitle::new(
                 shape,
-                say(
-                    "Dreiundzwanzig Änderungen, noch nicht gesichert",
-                    "Twenty-three changes, not saved yet",
-                ),
-                say("Dreiundzwanzig Änderungen", "Twenty-three changes"),
-                cancel(),
-                save(),
-            ),
+                EntryTile::new(FpIcon::Key),
+                ed.name("long-name").on_undo(|_, _, _| {}),
+            )),
         ),
         part(
-            "the question on leaving",
-            EditBar::asks(
-                "asks",
-                shape,
-                say("Änderungen vorher sichern?", "Save your changes first?"),
-                QuietVerb::new("discard", say("Verwerfen", "Discard")).on_click(|_, _, _| {}),
-                QuietVerb::new("keep", say("Weiterbearbeiten", "Keep editing"))
-                    .on_click(|_, _, _| {}),
-                save(),
-            ),
-        ),
-        part(
-            "the editor",
+            "the fields of the editor",
             div()
                 .child(
-                    EditTitle::new(
-                        shape,
-                        EntryTile::new(FpIcon::Key),
-                        EditField::new("edit-title", shape, "Name", &samples.title),
-                    )
-                    .pick(
-                        SelectField::new("edit-role", shape, say("Rolle", "Role"), quality())
+                    EditLine::new(shape, label).field(
+                        ed.text("long-host", label, "long-host")
+                            .identifier()
+                            .on_undo(|_, _, _| {}),
+                    ),
+                )
+                .child(
+                    EditLine::new(shape, label).field(
+                        SelectField::new("long-pick", label, LONG)
                             .production(true)
-                            .on_open(|_, _, _| {}),
-                    )
-                    .pick(
-                        SelectField::new("edit-folder", shape, say("Ordner", "Folder"), LONG)
+                            .on_undo(|_, _, _| {})
                             .on_open(|_, _, _| {}),
                     ),
-                )
-                .child(EditNote::scope("scope", shape, team_mark(cx), LONG))
-                .child(
-                    EditLine::new(shape, "SID")
-                        .field(field("sid", "SID".into(), &samples.sid).width(64.))
-                        .label(client.clone(), false)
-                        .field(field("client", client, &samples.client).width(60.))
-                        .label(number.clone(), true)
-                        .field(field("number", number, &samples.number).width(52.)),
-                )
-                .child(
-                    EditLine::new(
-                        shape,
-                        say("Wiederherstellungsschlüssel", "Recovery key of the account"),
-                    )
-                    .changed(true)
-                    .field(password_field),
-                )
-                .child(
-                    EditLine::new(shape, "Rechnungsempfängerkennzeichen")
-                        .opens_part()
-                        .field(rolled),
-                )
-                .child(MoreFields::new(
-                    shape,
-                    QuietVerb::new(
-                        "more",
-                        say("Weitere Felder hinzufügen", "Add more fields to the entry"),
-                    )
-                    .short(say("Weitere Felder", "More fields"))
-                    .on_click(|_, _, _| {}),
-                    say(
-                        "Gültig bis, Schlagwörter, Einmalcode, Anhänge, eigene Felder",
-                        "Valid until, tags, one-time code, attachments, own fields",
-                    ),
-                )),
+                ),
         ),
     ]
 }

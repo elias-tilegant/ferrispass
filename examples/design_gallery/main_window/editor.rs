@@ -1,0 +1,357 @@
+//! What the pages of the editor are put together from.
+//!
+//! The words come from the text keys. What somebody typed, such as the name of
+//! an entry, is made up and stands here in German and in English, [`Fields`].
+
+use ferrispass::ui::ds::components::main_window::{
+    EditBar, EditField, EditLine, EditNote, HiddenField, RemovedField, SaveButton,
+};
+use ferrispass::{tp, tr};
+use gpui_component::input::TextareaState;
+
+use super::*;
+
+/// The mail address of the private person.
+const MAIL: &str = "nele.weiss@post.example";
+
+// ------------------------------------------------------------ fields --
+
+type Words = fn() -> SharedString;
+
+fn nothing() -> SharedString {
+    SharedString::default()
+}
+
+fn silent(_: bool) -> SharedString {
+    SharedString::default()
+}
+
+fn mail() -> SharedString {
+    MAIL.into()
+}
+
+/// What a field says while it is empty, which in a narrow entry may be less.
+type WhileEmpty = fn(bool) -> SharedString;
+
+/// The fields of one line: the key of each, what is in it, and what it says
+/// while it is empty.
+const LINES: &[(&str, Words, WhileEmpty)] = &[
+    ("mail", mail, silent),
+    // The utility of the city.
+    ("city-name", || "Stadtwerke".into(), silent),
+    ("city-wrong-code", || "418 203".into(), silent),
+    (
+        "city-until",
+        || say("31. März 2027", "March 31, 2027"),
+        silent,
+    ),
+    (
+        "city-tags",
+        || say("Haushalt, Vertrag", "Household, contract"),
+        silent,
+    ),
+    (
+        "city-field",
+        || say("Kundennummer", "Customer number"),
+        silent,
+    ),
+    ("city-value", || "40 2231 78".into(), silent),
+    // A new login.
+    ("new-name", nothing, |_| tr!("main.edit.name")),
+    ("new-user", nothing, |_| tr!("main.edit.user_empty")),
+    // What hardly fits.
+    ("long-name", || super::hard_cases::LONG.into(), silent),
+    ("long-host", || super::hard_cases::HOST.into(), silent),
+];
+
+/// The fields of several lines, with how many each has at least.
+const AREAS: &[(&str, Words, usize)] = &[
+    ("empty", nothing, 2),
+    ("city", city_note, 2),
+    ("city-more", city_note_and_more, 2),
+];
+
+fn city_note() -> SharedString {
+    say(
+        "Zählerstand immer im Dezember melden. Kundennummer steht oben rechts auf der Rechnung.",
+        "Report the meter reading every December. The customer number is on the invoice, top right.",
+    )
+}
+
+fn city_note_and_more() -> SharedString {
+    let more = say(
+        "Abschlag seit Januar 84 Euro.",
+        "Monthly payment since January: 84 euros.",
+    );
+    format!("{} {more}", city_note()).into()
+}
+
+/// The inputs of the editor, each with what somebody typed in it.
+pub struct Fields {
+    narrow: bool,
+    lines: Vec<Entity<InputState>>,
+    areas: Vec<Entity<TextareaState>>,
+}
+
+impl Fields {
+    pub fn new(narrow: bool, window: &mut Window, cx: &mut App) -> Self {
+        let fields = Self {
+            narrow,
+            lines: LINES
+                .iter()
+                .map(|_| cx.new(|cx| InputState::new(window, cx)))
+                .collect(),
+            areas: AREAS
+                .iter()
+                .map(|(_, _, rows)| {
+                    cx.new(|cx| TextareaState::new(window, cx).auto_grow(*rows, 30))
+                })
+                .collect(),
+        };
+        fields.follow_language(window, cx);
+        fields
+    }
+
+    pub fn follow_language(&self, window: &mut Window, cx: &mut App) {
+        for ((_, text, empty), state) in LINES.iter().zip(&self.lines) {
+            state.update(cx, |state, cx| {
+                state.set_value(text(), window, cx);
+                state.set_placeholder(empty(self.narrow), window, cx);
+            });
+        }
+        for ((_, text, _), state) in AREAS.iter().zip(&self.areas) {
+            state.update(cx, |state, cx| state.set_value(text(), window, cx));
+        }
+    }
+
+    pub fn line(&self, key: &str) -> &Entity<InputState> {
+        let at = LINES.iter().position(|(known, ..)| *known == key);
+        &self.lines[at.unwrap_or_else(|| panic!("no field {key}"))]
+    }
+
+    pub fn area(&self, key: &str) -> &Entity<TextareaState> {
+        let at = AREAS.iter().position(|(known, ..)| *known == key);
+        &self.areas[at.unwrap_or_else(|| panic!("no area {key}"))]
+    }
+}
+
+// ------------------------------------------------------------- parts --
+
+/// What the parts of the editor need to be put together.
+pub struct Ed<'a> {
+    pub samples: &'a Samples,
+    pub shape: EntryShape,
+    pub cx: &'a App,
+}
+
+/// How many changes the bar counts.
+fn counted(count: usize) -> (SharedString, SharedString) {
+    (
+        tp!("main.edit.changes", count),
+        tp!("main.edit.changes_short", count),
+    )
+}
+
+pub fn cancel() -> QuietVerb {
+    QuietVerb::new("cancel", tr!("main.edit.cancel")).on_click(|_, _, _| {})
+}
+
+pub fn save() -> SaveButton {
+    SaveButton::new("save", tr!("main.edit.save")).on_click(|_, _, _| {})
+}
+
+impl Ed<'_> {
+    /// The bar with `says` or with how much changed. A `calm` one says why it
+    /// cannot save.
+    fn bar_of(&self, words: (SharedString, SharedString), calm: Option<SharedString>) -> EditBar {
+        let save = match calm {
+            Some(reason) => save().calm(reason),
+            None => save(),
+        };
+        EditBar::new("bar", self.shape, words.0, words.1, cancel(), save)
+    }
+
+    pub fn bar(&self, changes: usize) -> EditBar {
+        self.bar_of(counted(changes), None)
+    }
+
+    /// Nothing is changed yet.
+    pub fn bar_at_rest(&self) -> EditBar {
+        let reason = say("Noch nichts geändert", "Nothing changed yet");
+        self.bar_of((nothing(), nothing()), Some(reason))
+    }
+
+    /// The bar of a new entry, which waits for a `name`.
+    pub fn bar_new(&self, named: bool) -> EditBar {
+        let words = tr!("main.tools.new_entry");
+        let calm = (!named).then(|| say("Der Name fehlt noch", "The name is still missing"));
+        self.bar_of((words.clone(), words), calm)
+    }
+
+    pub fn bar_asks(&self) -> EditBar {
+        EditBar::asks(
+            "bar",
+            self.shape,
+            tr!("main.edit.save_first"),
+            QuietVerb::new("discard", tr!("main.edit.discard"))
+                .keys("cmd-backspace")
+                .on_click(|_, _, _| {}),
+            QuietVerb::new("keep", tr!("main.edit.keep_editing"))
+                .short(tr!("main.edit.keep_editing_short"))
+                .ringed(self.samples.rings)
+                .on_click(|_, _, _| {}),
+            save(),
+        )
+    }
+
+    pub fn bar_failed(&self, changes: usize) -> EditBar {
+        let (count, short) = counted(changes);
+        EditBar::failed(
+            "bar",
+            self.shape,
+            count,
+            short,
+            QuietVerb::new("discard", tr!("main.edit.discard")).on_click(|_, _, _| {}),
+            QuietVerb::new("close", tr!("main.edit.close")).on_click(|_, _, _| {}),
+            SaveButton::new("save", tr!("main.edit.save_again"))
+                .short(tr!("main.edit.save"))
+                .on_click(|_, _, _| {}),
+        )
+    }
+
+    pub fn name(&self, key: &str) -> EditField {
+        EditField::new("name", tr!("main.edit.name"), self.samples.fields.line(key))
+    }
+
+    /// A field of one line.
+    pub fn text(&self, id: &'static str, name: impl Into<SharedString>, key: &str) -> EditField {
+        EditField::new(id, name, self.samples.fields.line(key))
+    }
+
+    pub fn notes(&self, key: &str) -> EditLine {
+        let name = tr!("main.facts.notes");
+        let field = EditField::area("notes", name.clone(), self.samples.fields.area(key));
+        let field = if key == "city-more" {
+            field.on_undo(|_, _, _| {})
+        } else {
+            field
+        };
+        EditLine::new(self.shape, name).field(field)
+    }
+
+    fn remove(&self, id: &'static str, field: SharedString) -> Tool {
+        Tool::new(id, FpIcon::Close, tr!("main.edit.remove", field = field)).on_click(|_, _, _| {})
+    }
+
+    fn show(&self, id: &'static str, field: SharedString) -> Tool {
+        Tool::new(id, FpIcon::Eye, tr!("main.field.show", field = field)).on_click(|_, _, _| {})
+    }
+}
+
+/// What the editor says once a file is removed. The words are the caller's.
+pub fn file_stays() -> SharedString {
+    say(
+        "Die entfernte Datei bleibt unter Frühere Versionen.",
+        "The removed file stays under Earlier versions.",
+    )
+}
+
+// ------------------------------------------------ an entry that exists --
+
+impl Ed<'_> {
+    pub fn code_field(&self, key: &str) -> EditField {
+        let name = tr!("main.edit.one_time_code");
+        let field = self.text("code", name.clone(), key);
+        let field = if key == "city-wrong-code" {
+            field.identifier()
+        } else {
+            field
+        };
+        field.tool(self.remove("remove-code", name))
+    }
+
+    /// Everything an entry can have besides.
+    pub fn city_fields(&self) -> Div {
+        let shape = self.shape;
+        let code = tr!("main.edit.one_time_code");
+        let until = tr!("main.facts.valid_until");
+        let tags = tr!("main.edit.tags");
+        let own = tr!("main.edit.own_field");
+        let key = HiddenField::new("code", code.clone())
+            .changed(true)
+            .tool(self.show("show-code", say("Schlüssel", "Key")))
+            .tool(self.remove("remove-code", code.clone()));
+        let until_field = self
+            .text("until", until.clone(), "city-until")
+            .changed(true)
+            .width(144.)
+            .tool(self.remove("remove-until", until.clone()));
+        let tags_field = self
+            .text("tags", tags.clone(), "city-tags")
+            .changed(true)
+            .tool(self.remove("remove-tags", tags.clone()));
+        let own_name = say("Kundennummer", "Customer number");
+        let own_menu = Tool::new("own-menu", FpIcon::More, tr!("main.edit.field_menu"))
+            .expanded(false)
+            .on_click(|_, _, _| {});
+        let own_value = self
+            .text("own-value", own_name.clone(), "city-value")
+            .identifier()
+            .changed(true)
+            .ringed(self.samples.rings)
+            .tool(own_menu)
+            .tool(self.remove("remove-own", own_name));
+        div()
+            .child(
+                EditLine::new(shape, code)
+                    .field(key)
+                    .under(EditNote::new("code-says", tr!("main.edit.key_found"))),
+            )
+            .child(
+                EditLine::new(shape, until)
+                    .field(until_field)
+                    .after(tp!("main.edit.in_days", 98)),
+            )
+            .child(EditLine::new(shape, tags).field(tags_field))
+            .child(
+                EditLine::new(shape, own.clone())
+                    .field(
+                        self.text("own-name", own, "city-field")
+                            .width(144.)
+                            .changed(true),
+                    )
+                    .field(own_value)
+                    .below_when_narrow(),
+            )
+            .child(self.file(true))
+    }
+
+    /// A file that is with the entry.
+    pub fn file(&self, new: bool) -> EditLine {
+        let name = tr!("main.edit.file");
+        let size = div()
+            .text_style(TextStyle::Callout)
+            .text_color(self.cx.ds().colors.text_secondary.hsla)
+            .child("182 KB");
+        let shown = div()
+            .flex()
+            .items_center()
+            .gap(u(dimension::SPACE_8))
+            .text_style(TextStyle::Body)
+            .child(say("Vertrag 2024.pdf", "Contract 2024.pdf"))
+            .child(size);
+        let field = EditField::framing("file", name.clone(), shown, None)
+            .changed(new)
+            .tool(self.remove("remove-file", name.clone()));
+        EditLine::new(self.shape, name).field(field)
+    }
+
+    /// What stands there once the only file is removed.
+    pub fn no_file(&self) -> EditLine {
+        let name = tr!("main.edit.file");
+        let gone = RemovedField::new("file", name.clone(), file_stays()).on_undo(|_, _, _| {});
+        EditLine::new(self.shape, name).field(gone)
+    }
+}
+
+// ----------------------------------------------------------- reading --

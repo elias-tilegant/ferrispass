@@ -45,7 +45,7 @@ use gpui_component::tooltip::Tooltip;
 use crate::ui::ds::typography::u;
 
 /// How much of a long name fades, in points.
-const FADE: f32 = 24.;
+pub(super) const FADE: f32 = 24.;
 
 /// A name wider than its place by less than this still fits: layout rounds.
 const SLACK: f32 = 0.5;
