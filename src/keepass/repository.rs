@@ -409,9 +409,9 @@ fn synthesize_favicon(title: &str, url: &str, hash: u64) -> Favicon {
 /// it eagerly into a renderable `gpui::Image`. KeePass stores the bytes
 /// verbatim - clients put PNG, JPEG, ICO, etc. in there with no metadata -
 /// so we sniff once at DB-load time and cache the `Arc<Image>`; later
-/// renders just bump the refcount. Returns `None` when the buffer is empty
-/// or the format can't be identified (the renderer falls back to the
-/// synthesized letter favicon).
+/// renders just bump the refcount. Returns `None` when the buffer is empty,
+/// the format can't be identified or the decoder would panic on it (the
+/// renderer falls back to the synthesized letter favicon).
 fn favicon_image_from_bytes(bytes: &[u8]) -> Option<FaviconImage> {
     let format = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
         ImageFormat::Png
@@ -428,10 +428,32 @@ fn favicon_image_from_bytes(bytes: &[u8]) -> Option<FaviconImage> {
     } else {
         return None;
     };
+    // An ICO can hold a PNG.
+    if matches!(format, ImageFormat::Png | ImageFormat::Ico) && has_broken_palette(bytes) {
+        return None;
+    }
     Some(FaviconImage(Arc::new(Image::from_bytes(
         format,
         bytes.to_vec(),
     ))))
+}
+
+/// Whether a PNG in `bytes` has a palette that is not a list of whole colors
+/// of 3 bytes. The png crate (0.17.16 and 0.18.1) panics on one, and a panic
+/// ends the release build, so whoever can write to a shared vault could keep
+/// the others from opening it.
+///
+/// Every `PLTE` counts, whether or not a chunk starts there: that finds each
+/// palette the decoder can reach, however the file is put together. In other
+/// data the four letters are too rare to cost anybody an icon.
+fn has_broken_palette(bytes: &[u8]) -> bool {
+    bytes.windows(8).any(|chunk| {
+        let (length, name) = chunk.split_at(4);
+        let length = length
+            .iter()
+            .fold(0, |sum, byte| sum << 8 | u32::from(*byte));
+        name == b"PLTE" && !length.is_multiple_of(3)
+    })
 }
 
 const FAVICON_PALETTE_SIZE: u64 = 12;
@@ -502,6 +524,50 @@ mod tests {
             result,
             Err(DatabaseOpenError::Io(error)) if error.kind() == ErrorKind::InvalidData
         ));
+    }
+
+    /// A PNG of 9 by 7 pixels with a palette of `palette` bytes. The
+    /// checksums are right for 4 of them, which the decoder panics on.
+    fn png_with_palette(palette: u8) -> Vec<u8> {
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend(b"\0\0\0\x0dIHDR\0\0\0\x09\0\0\0\x07\x02\x03\0\0\x01\xd0\xf2\xbf\x65");
+        png.extend([0, 0, 0, palette]);
+        png.extend(b"PLTE");
+        png.extend(std::iter::repeat_n(90, palette.into()));
+        png.extend(b"\xba\xd2\xe7\xee");
+        png.extend(b"\0\0\0\x15IDAT\x78\x9c\xdd\xc0\x01\x09\0\0\0\x80\x20\xfc\x7f\xba\x1f\xc9");
+        png.extend(b"\x43\x4f\x4c\0\xc9\xb9\x06\x1f\x75\0\0\0\0IEND\xae\x42\x60\x82");
+        png
+    }
+
+    fn ico_with(picture: &[u8]) -> Vec<u8> {
+        let mut ico = vec![0, 0, 1, 0, 1, 0, 9, 7, 0, 0, 1, 0, 8, 0];
+        ico.extend(u32::try_from(picture.len()).unwrap().to_le_bytes());
+        ico.extend(22_u32.to_le_bytes());
+        ico.extend(picture);
+        ico
+    }
+
+    /// The decoder panics on such a palette, which would end the app each
+    /// time the vault is opened. The entry shows its letter instead.
+    #[test]
+    fn an_icon_with_a_broken_palette_is_never_decoded() {
+        for length in [1, 2, 4, 5, 7, 254] {
+            let png = png_with_palette(length);
+            assert!(favicon_image_from_bytes(&png).is_none(), "{length}");
+            assert!(
+                favicon_image_from_bytes(&ico_with(&png)).is_none(),
+                "{length} in an ICO"
+            );
+        }
+        for length in [3, 6, 255] {
+            let png = png_with_palette(length);
+            assert!(favicon_image_from_bytes(&png).is_some(), "{length}");
+            assert!(
+                favicon_image_from_bytes(&ico_with(&png)).is_some(),
+                "{length} in an ICO"
+            );
+        }
     }
 
     /// Adds a titled entry. The entry borrow ends when this returns, so the
