@@ -11,6 +11,11 @@
 //!   [`REDUCED_FADE`], and nothing changes place: no springs, no sliding.
 //!   [`springs_allowed`] says whether a spring or any move may run.
 //!
+//! A figure has a limit of its own. Ferris may move for up to
+//! [`FIGURE_LIMIT`] where nobody waits for him, and only after a click or
+//! the pointer: [`figure`] decides. The limit is his alone. A control takes a
+//! token, the die that turns next to "Roll" included.
+//!
 //! A copy is confirmed by a color that switches and switches back,
 //! [`HOLD_COPY_FLASH`] later. It is no motion, so it shows after a key press
 //! and with Reduce Motion as well.
@@ -37,21 +42,23 @@ use std::collections::HashSet;
 use std::f32::consts::TAU;
 use std::time::{Duration, Instant};
 
-use gpui::{App, Global};
+use gpui::{App, ClickEvent, Global, Window};
 use gpui_base::Spring;
+use gpui_component::{Root, WindowExt as _};
 
 /// The steps of the motion scale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Token {
     /// Selection, hover, filtering, the quick access panel: no motion.
     Instant,
-    /// A copy by click, a new password from the dice.
+    /// A copy by click, the lid of the lock button, the eyes of Ferris.
     Micro,
     /// Popovers, the HUD, a one-time code changing digits.
     Short,
     /// Unlocking, a version sliding into the history, the shell closing.
     Medium,
-    /// Onboarding and Ferris, such as waking up after an unlock.
+    /// Onboarding, Ferris waking up after an unlock, the die that rolls a
+    /// new password.
     Long,
 }
 
@@ -127,6 +134,66 @@ pub fn duration(token: Token, input: Input, cx: &App) -> Duration {
         return token.base().min(REDUCED_FADE);
     }
     token.base()
+}
+
+/// The longest a figure moves in one go. No control may take this long, and
+/// nothing may wait for it: what the figure is about has happened before it
+/// begins to move.
+pub const FIGURE_LIMIT: Duration = Duration::from_millis(1200);
+
+/// The time a motion of a figure is drawn for. It does not compile as a
+/// constant beyond [`FIGURE_LIMIT`].
+pub const fn figure_time(milliseconds: u64) -> Duration {
+    let time = Duration::from_millis(milliseconds);
+    assert!(
+        time.as_millis() <= FIGURE_LIMIT.as_millis(),
+        "a figure moves for 1200 ms at most"
+    );
+    time
+}
+
+/// How long a figure moves for `time` when `input` set it off, or `None`
+/// when it shows its still picture instead: after a key press, after
+/// something the person did not do, and with Reduce Motion.
+pub fn figure(time: Duration, input: Input, cx: &App) -> Option<Duration> {
+    (input == Input::Pointer && springs_allowed(cx)).then(|| time.min(FIGURE_LIMIT))
+}
+
+/// Whether something that moves for the pointer may move in `window` right
+/// now: the window is in front, no dialog or sheet of GPUI Kit lies over it,
+/// the last input was no key, and Reduce Motion is off. Asked in every frame,
+/// so that a motion under way ends with whatever comes in between.
+pub fn may_move(window: &mut Window, cx: &mut App) -> bool {
+    let covered = window.root::<Root>().flatten().is_some()
+        && (window.has_active_dialog(cx) || window.has_active_sheet(cx));
+    !covered
+        && window.is_window_active()
+        && !window.last_input_was_keyboard()
+        && springs_allowed(cx)
+}
+
+/// How far `at` is between `from` and `to`, from 0 to 1.
+pub(in crate::ui::ds) fn between(at: f32, from: f32, to: f32) -> f32 {
+    ((at - from) / (to - from)).clamp(0.0, 1.0)
+}
+
+/// Fast at first, then settling.
+pub(in crate::ui::ds) fn ease_out(x: f32) -> f32 {
+    1.0 - (1.0 - x).powi(3)
+}
+
+/// Slow at first, as something that falls.
+pub(in crate::ui::ds) fn ease_in(x: f32) -> f32 {
+    x * x
+}
+
+/// Slow at both ends.
+pub(in crate::ui::ds) fn ease_in_out(x: f32) -> f32 {
+    if x < 0.5 {
+        4.0 * x.powi(3)
+    } else {
+        1.0 - (-2.0 * x + 2.0).powi(3) / 2.0
+    }
 }
 
 /// The soft spring: sidebar, columns, the strength meter. Critically
@@ -208,6 +275,15 @@ pub fn note_input(input: Input, cx: &mut App) {
 pub fn last_input(cx: &App) -> Input {
     cx.try_global::<LastInput>()
         .map_or(Input::System, |last| last.0)
+}
+
+/// What pressed a button: the mouse, or a key and VoiceOver, for which
+/// nothing moves.
+pub fn input_of(click: &ClickEvent) -> Input {
+    match click {
+        ClickEvent::Mouse(_) => Input::Pointer,
+        _ => Input::Keyboard,
+    }
 }
 
 /// The occasions Ferris has a moment for.
@@ -320,6 +396,61 @@ mod tests {
                 assert_eq!(times, [0, 120, 180, 240, 320], "after {input:?}");
             }
         });
+    }
+
+    /// A figure moves after a click or the pointer, for 1200 ms at most, and
+    /// shows its still picture after everything else.
+    #[gpui::test]
+    fn a_figure_moves_only_for_the_pointer_and_within_its_limit(cx: &mut TestAppContext) {
+        assert_eq!(FIGURE_LIMIT, Duration::from_millis(1200));
+        cx.update(|cx| {
+            cx.set_reduce_motion(false);
+            let time = figure_time(640);
+            assert_eq!(figure(time, Input::Pointer, cx), Some(time));
+            assert_eq!(figure(time, Input::Keyboard, cx), None);
+            assert_eq!(figure(time, Input::System, cx), None);
+            let long = Duration::from_secs(3);
+            assert_eq!(figure(long, Input::Pointer, cx), Some(FIGURE_LIMIT));
+            cx.set_reduce_motion(true);
+            for input in INPUTS {
+                assert_eq!(figure(time, input, cx), None, "{input:?}");
+            }
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "1200 ms at most")]
+    fn no_figure_is_drawn_for_longer() {
+        let _ = figure_time(1201);
+    }
+
+    /// The longer limit is for Ferris. A control that took it would keep
+    /// somebody waiting.
+    #[test]
+    fn only_ferris_moves_as_a_figure() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        probe::rust_files(&root.join("src"), &mut files);
+        let mut takes_it = false;
+        for file in files {
+            let source = std::fs::read_to_string(&file).expect("read a source file");
+            let code = probe::code_only(&source);
+            let uses = [
+                concat!("motion::", "figure"),
+                concat!("figure_", "time("),
+                concat!("FIGURE_", "LIMIT"),
+            ]
+            .iter()
+            .any(|call| code.contains(call));
+            let name = file.strip_prefix(root).unwrap().display().to_string();
+            let ferris = name.starts_with("src/ui/ds/components/ferris");
+            assert!(
+                !uses || ferris || name == "src/ui/ds/motion.rs",
+                "{name} moves as long as a figure"
+            );
+            takes_it |= uses && ferris;
+        }
+        assert!(takes_it, "the scan finds Ferris");
     }
 
     /// The springs are the ones the design names, and with Reduce Motion

@@ -26,13 +26,18 @@ use ferrispass::domain::FaviconImage;
 use ferrispass::ui::ds::ActiveTokens as _;
 use ferrispass::ui::ds::components::{
     ActionBar, ActionKey, ActionList, Actions, BarNotice, BarStatus, Button, ButtonKind,
-    ButtonSize, CapsuleField, Chip, ChipTone, CopyState, CopyThread, Ferris, FieldCard, FooterTone,
+    ButtonSize, CapsuleField, Chip, ChipTone, CopyState, CopyThread, FieldCard, FooterTone,
     IconButton, NoteTone, OtpRing, OtpSize, PanelFooter, ResultList, Row, RowDensity, RowParts,
     SearchGroup, SecretField, Shortcut, Switch, TextField, ThreadState, Tile, VaultBadge,
     field_note, initial_for,
 };
+// What the page "Ferris" shows.
+use ferrispass::ui::ds::components::{
+    BreathPhase, Chest, DieFace, Ferris, FerrisMoment, Holds, LOCK_SCREEN_WIDTH, LockButton, Ride,
+    RollButton, WakeUp,
+};
 use ferrispass::ui::ds::icons::{self, FpIcon, IconSize, glyph};
-use ferrispass::ui::ds::motion::{HOLD_COPY_CHECK, HOLD_COPY_FLASH};
+use ferrispass::ui::ds::motion::{HOLD_COPY_CHECK, HOLD_COPY_FLASH, Moment, input_of, note_input};
 use ferrispass::ui::ds::tokens::{ColorSet, dimension};
 use ferrispass::ui::ds::typography::{TextStyle, TextStyled as _, u};
 use ferrispass::ui::widgets::secret_input::SecretInput;
@@ -40,7 +45,7 @@ use ferrispass::{tp, tr};
 use gpui::{
     AnyElement, App, AppContext as _, AssetSource as _, ClickEvent, Div, ElementId, Entity,
     FocusHandle, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
-    SharedString, Styled as _, Task, Window, div,
+    SharedString, Styled as _, Task, Window, div, px,
 };
 use gpui_component::Icon;
 use gpui_component::input::InputState;
@@ -191,7 +196,7 @@ impl Page {
             Page::ActionBar => &["action_bar"],
             Page::ActionList => &["action_list"],
             Page::PanelFooter => &["panel_footer"],
-            Page::Ferris => &["ferris"],
+            Page::Ferris => &["ferris", "chest", "die"],
             Page::MainWindowParts
             | Page::MainWindow
             | Page::MainWindowSmall
@@ -282,6 +287,10 @@ pub struct Samples {
     kit_glyphs: Vec<KitGlyph>,
     /// What the pages of the main window keep.
     pub window: main_window::Samples,
+    /// What the lock screen on the page "Ferris" shows, and how many vaults
+    /// were made there.
+    night: Night,
+    new_vaults: Rc<Cell<usize>>,
 }
 
 impl Samples {
@@ -313,6 +322,8 @@ impl Samples {
             last_run: Rc::new(RefCell::new("nothing yet".into())),
             kit_glyphs: kit_glyphs(),
             window: main_window::Samples::new(window, cx),
+            night: Night::default(),
+            new_vaults: Rc::default(),
         };
         samples.follow_language(window, cx);
         samples
@@ -365,7 +376,7 @@ pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
         Page::ActionBar => action_bars(),
         Page::ActionList => action_lists(samples, cx),
         Page::PanelFooter => panel_footers(),
-        Page::Ferris => ferris(),
+        Page::Ferris => ferris(samples),
         Page::MainWindowParts => main_window::parts(&samples.window, cx),
         Page::MainWindow => whole_window(samples, Scene::Work, 1180., 760., cx),
         Page::MainWindowSmall => whole_window(samples, Scene::Work, 900., 600., cx),
@@ -1776,28 +1787,269 @@ fn panel_footers() -> Div {
 
 // ------------------------------------------------------------- Ferris --
 
-/// The two frames, the breath, the wake-up as steps, and the figure at a
-/// smaller size. The wake-up itself plays over a vault that has just opened
-/// and has no place here.
-fn ferris() -> Div {
-    let steps = (0..=8).map(|step| {
-        let at = Duration::from_millis(step * 40);
-        cell(format!("{} ms", at.as_millis()), Ferris::waking(at))
+/// A small lock screen, and what plays on it.
+#[derive(Clone, Default)]
+struct Night {
+    open: Rc<Cell<bool>>,
+    ride: Ride,
+    breath: BreathPhase,
+    wakes: Rc<Cell<Option<WakeUp>>>,
+}
+
+impl Night {
+    fn lock(&self, click: &ClickEvent, window: &mut Window, cx: &mut App) {
+        self.open.set(false);
+        self.wakes.set(None);
+        self.ride.begin(input_of(click), cx);
+        window.refresh();
+    }
+
+    fn unlock(&self, click: &ClickEvent, window: &mut Window, cx: &mut App) {
+        if !self.open.replace(true) {
+            let wakes = WakeUp::begin(&mut Moment::new(), input_of(click), &self.breath, cx);
+            self.wakes.set(wakes);
+        }
+        window.refresh();
+    }
+}
+
+/// The lock screen, or the vault that has opened with the lock screen
+/// leaving on top of it.
+#[derive(IntoElement)]
+struct Stage(Night);
+
+impl RenderOnce for Stage {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let ground = cx.ds().colors.bg_window.hsla;
+        let middle = |figure: AnyElement| {
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(figure)
+        };
+        let sheet = sheet(300.0, 180.0, cx);
+        let night = self.0;
+        if !night.open.get() {
+            let figure = Ferris::breathing("ferris-night")
+                .noting(&night.breath)
+                .after(&night.ride);
+            return sheet.child(middle(figure.into_any_element()));
+        }
+        sheet
+            .child(middle(caption("the vault").into_any_element()))
+            .children(night.wakes.get().map(|wakes| {
+                let figure = wakes.figure(LOCK_SCREEN_WIDTH, cx).into_any_element();
+                wakes.over(ground, middle(figure), window, cx)
+            }))
+    }
+}
+
+/// A piece of a page, `width` by `height` points: his eyes follow the
+/// pointer as far as its edges.
+fn sheet(width: f32, height: f32, cx: &App) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .w(u(width))
+        .h(u(height))
+        .overflow_hidden()
+        .rounded(px(dimension::RADIUS_LG))
+        .border_1()
+        .border_color(cx.ds().colors.border_separator.hsla)
+}
+
+/// One of his moments in the main window, in the middle of a sheet of its
+/// own.
+#[derive(IntoElement)]
+struct OnASheet(FerrisMoment, f32);
+
+impl RenderOnce for OnASheet {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        sheet(self.1, 180.0, cx).child(
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(self.0),
+        )
+    }
+}
+
+/// Every scene as it plays, with what sets it off in its caption, then the
+/// steps of each motion as pictures that stay as they are, and the chest and
+/// the die, the two small ones beside him.
+fn ferris(samples: &Samples) -> Div {
+    let night = &samples.night;
+    let locks = night.clone();
+    let unlocks = night.clone();
+    let vaults = samples.new_vaults.clone();
+    let lock_screen = section(
+        "lock screen",
+        [cell(
+            "click the chest: he rides the lid down. Click the button: he wakes up. \
+             With Space both are over at once",
+            div()
+                .flex()
+                .flex_col()
+                .gap(u(dimension::SPACE_8))
+                .child(Stage(night.clone()))
+                .child(
+                    div()
+                        .flex()
+                        .gap(u(dimension::SPACE_8))
+                        .child(
+                            LockButton::new("ferris-lock")
+                                .shortcut("cmd-l")
+                                .on_click(move |click, window, cx| locks.lock(click, window, cx)),
+                        )
+                        .child(
+                            Button::new(
+                                "ferris-unlock",
+                                ButtonKind::Secondary,
+                                tr!("quick.locked.unlock_touch_id"),
+                            )
+                            .on_click(move |click, window, cx| unlocks.unlock(click, window, cx)),
+                        ),
+                ),
+        )],
+    );
+    let holds = [
+        ("plug", Holds::Plug),
+        ("globe", Holds::Globe),
+        ("key", Holds::Key),
+    ];
+    let waits = holds.map(|(name, holds)| {
+        let moment = FerrisMoment::back_to_where_you_were(id(format_args!("ferris-{name}")), holds);
+        cell(
+            format!("{name}: point anywhere, click him"),
+            OnASheet(moment, 240.0),
+        )
     });
-    sections([
+    let made = vaults.get();
+    let main_window = section(
+        "main window",
+        waits.into_iter().chain([
+            cell(
+                "late evening: point at him",
+                OnASheet(FerrisMoment::turned_in("ferris-evening"), 240.0),
+            ),
+            cell(
+                "nothing found: point at him",
+                OnASheet(FerrisMoment::upside_down("ferris-search"), 240.0),
+            ),
+            cell(
+                "no favorites: point at him",
+                OnASheet(FerrisMoment::star_is_taken("ferris-star"), 240.0),
+            ),
+            cell(
+                "a new vault: he waves once by himself, then point at him",
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(u(dimension::SPACE_8))
+                    .child(OnASheet(
+                        FerrisMoment::made_room(id(format_args!("ferris-room-{made}"))),
+                        340.0,
+                    ))
+                    .child(
+                        Button::new("ferris-new-vault", ButtonKind::Secondary, "New vault")
+                            .on_click(move |click, window, cx| {
+                                // The app's windows note this at their root.
+                                note_input(input_of(click), cx);
+                                vaults.set(vaults.get() + 1);
+                                window.refresh();
+                            }),
+                    ),
+            ),
+        ]),
+    );
+    let steps = |name: &str, times: &[u64], draw: &dyn Fn(Duration) -> AnyElement| {
         section(
-            "frames",
+            name.to_string(),
+            times.iter().map(|ms| {
+                let at = Duration::from_millis(*ms);
+                cell(format!("{ms} ms"), draw(at))
+            }),
+        )
+    };
+    let moment = |moment: FerrisMoment, at| moment.frame(at).into_any_element();
+    sections([
+        lock_screen,
+        main_window,
+        section(
+            "the chest and the die",
+            [
+                cell(
+                    "lock button",
+                    LockButton::new("chest-lock")
+                        .shortcut("cmd-l")
+                        .on_click(|_, _, _| {}),
+                ),
+                cell("open", Chest::new("chest-open").frame(0.0)),
+                cell("half way", Chest::new("chest-half").frame(0.5)),
+                cell("shut", Chest::new("chest-shut").frame(1.0)),
+                cell(
+                    "rolls on a click",
+                    RollButton::new("die-rolls", "Roll", "Roll a new password")
+                        .on_click(|_, _, _| {}),
+                ),
+                cell(
+                    "production: only the side changes",
+                    RollButton::new("die-still", "Roll", "Roll a new password")
+                        .still(true)
+                        .on_click(|_, _, _| {}),
+                ),
+            ],
+        ),
+        steps(
+            "the die rolls",
+            &[0, 40, 80, 120, 160, 200, 240, 280, 320],
+            &|at| DieFace::frame([5, 3, 6], at).into_any_element(),
+        ),
+        section(
+            "still pictures",
             [
                 cell("asleep", Ferris::asleep()),
                 cell("awake", Ferris::awake()),
-                cell("breathing", Ferris::breathing("ferris-breathing")),
+                cell("asleep, 64 wide", Ferris::asleep().width(64.0)),
+                cell(
+                    "waiting",
+                    FerrisMoment::back_to_where_you_were("", Holds::Plug).frame(Duration::ZERO),
+                ),
+                cell(
+                    "late evening",
+                    FerrisMoment::turned_in("").frame(Duration::ZERO),
+                ),
             ],
         ),
-        section("waking up", steps),
-        section(
-            "smaller",
-            [cell("asleep, 64 wide", Ferris::asleep().width(64.0))],
+        steps(
+            "riding the lid down",
+            &[0, 60, 130, 180, 240, 300, 380, 460, 520, 640],
+            &|at| Ferris::riding(at).into_any_element(),
         ),
+        steps(
+            "waking up",
+            &[0, 40, 80, 120, 160, 200, 240, 280, 320],
+            &|at| Ferris::waking(at).into_any_element(),
+        ),
+        steps("waving", &[0, 80, 160, 240, 320, 480, 640], &|at| {
+            moment(FerrisMoment::back_to_where_you_were("", Holds::Globe), at)
+        }),
+        steps(
+            "nothing found",
+            &[0, 40, 120, 200, 320, 420, 620, 860, 1200],
+            &|at| moment(FerrisMoment::upside_down(""), at),
+        ),
+        steps("no favorites", &[0, 80, 160, 240, 320, 480, 640], &|at| {
+            moment(FerrisMoment::star_is_taken(""), at)
+        }),
+        steps("a new vault", &[0, 120, 200, 320, 420, 640], &|at| {
+            moment(FerrisMoment::made_room(""), at)
+        }),
     ])
 }
 

@@ -44,8 +44,9 @@ use crate::ui::windows::panel;
 /// idle times, so the lock comes at most this much late.
 pub(crate) const IDLE_CHECK_SECS: u64 = 5;
 
-/// After an unlock, how long a wake-up report from macOS locks nothing. Such
-/// reports trail in seconds after the user is back.
+/// How long an unlock counts as a sign that the user is back, from its begin
+/// and again from its end. Wake-up reports from macOS trail in seconds after
+/// that, and lock nothing then.
 #[cfg(target_os = "macos")]
 const POST_UNLOCK_GRACE: Duration = Duration::from_secs(5);
 
@@ -73,6 +74,12 @@ impl LockReason {
     /// which would turn it off for anyone who left the editor open.
     fn is_automatic(self) -> bool {
         matches!(self, Self::Idle | Self::Session)
+    }
+
+    /// The main window's view locks from inside its own update. It can't be
+    /// asked anything then, and has looked at what it needs itself.
+    fn is_from_the_view(self) -> bool {
+        matches!(self, Self::Click | Self::Key | Self::UnlockCancelled)
     }
 }
 
@@ -122,16 +129,18 @@ pub fn install(state: &Entity<AppState>, cx: &mut App) -> Entity<LockService> {
 }
 
 /// Locks every vault and wipes what is secret, for `reason`. Not from inside
-/// an update of the state, the panel's window or, for an automatic lock, the
-/// main window's view.
+/// an update of the state, the panel's window or, unless the reason is one of
+/// its own, the main window's view.
 pub fn lock_all(reason: LockReason, cx: &mut App) {
     let Some(service) = cx.try_global::<SharedLock>().map(|shared| shared.0.clone()) else {
         return;
     };
     let state = service.read(cx).state.clone();
-    let lost_draft = reason.is_automatic()
-        && crate::app::with_shared_shell(cx, |shell, cx| shell.entry_form_is_dirty(cx))
-            == Some(true);
+    // While the vault is still there: which one is on the screen, and whether
+    // an entry is unsaved, can't be told any more afterwards.
+    let unsaved = !reason.is_from_the_view()
+        && crate::app::with_shared_shell(cx, |shell, cx| shell.before_lock(cx)) == Some(true);
+    let lost_draft = reason.is_automatic() && unsaved;
 
     secure_input::release_all(cx);
     state.update(cx, |state, _| state.rotate_auto_type_context());
@@ -312,22 +321,31 @@ impl LockService {
 }
 
 /// What a report from macOS does. A wake-up locks as well, in case the Mac
-/// went to sleep before the app heard of it, but not when the user is
-/// already back. They are if they have just unlocked, and the lock would
-/// close the vault while they type. They are too if the quick access panel is
-/// open: the lock would take the panel away and the next keys would go to the
-/// app in front. That one only counts with no vault unlocked or being opened,
-/// since the panel can have been open all along.
+/// went to sleep before the app heard of it, but only if it finds something
+/// that a lock would have closed. The report can come seconds after the user
+/// is back, and by then they may be typing a password on the lock screen or
+/// into the quick access panel, whose next keys would go to the app in front
+/// if a lock took it away.
+///
+/// So there has to be a vault that is unlocked, or one that is being opened
+/// for longer than a user who is back would have been at it. A vault that is
+/// locked and only waits for its last save gets another try at that save, but
+/// not at the price of an open panel. And whoever has unlocked just now is
+/// back, whatever else is there.
 #[cfg(target_os = "macos")]
 fn session_changed(event: SessionLockEvent, cx: &mut App) {
     let Some(shared) = cx.try_global::<SharedLock>() else {
         return;
     };
     let state = shared.0.read(cx).state.read(cx);
-    let at_risk =
-        state.has_any_unlocked() || matches!(state.vault_status(), VaultStatus::Opening { .. });
-    let user_is_back = state.unlocked_within(POST_UNLOCK_GRACE) || panel::is_open(cx) && !at_risk;
-    if event == SessionLockEvent::PostWake && user_is_back {
+    let something_to_lock = state.has_any_unlocked()
+        || match state.vault_status() {
+            VaultStatus::Opening { .. } => !state.began_to_open_within(POST_UNLOCK_GRACE),
+            VaultStatus::LockedPendingSave => !panel::is_open(cx),
+            _ => false,
+        };
+    let user_is_back = state.unlocked_within(POST_UNLOCK_GRACE);
+    if event == SessionLockEvent::PostWake && (user_is_back || !something_to_lock) {
         return;
     }
     lock_all(LockReason::Session, cx);

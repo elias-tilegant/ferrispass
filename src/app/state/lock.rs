@@ -216,13 +216,21 @@ impl AppState {
     /// this grace check the session-lock monitor would re-lock the vault
     /// mid-typing on every wake.
     pub fn unlocked_within(&self, window: std::time::Duration) -> bool {
-        // A backwards clock jump makes `duration_since` fail - treat that
-        // as "grace expired": the fail-safe direction is locking.
-        self.last_unlock_at.is_some_and(|at| {
-            std::time::SystemTime::now()
-                .duration_since(at)
-                .is_ok_and(|elapsed| elapsed < window)
-        })
+        is_within(self.last_unlock_at, window)
+    }
+
+    /// `true` when the newest unlock began less than `window` ago, for the
+    /// same check: someone who has just sent a password is back.
+    pub(crate) fn began_to_open_within(&self, window: std::time::Duration) -> bool {
+        is_within(self.last_open_began_at, window)
+    }
+
+    /// The last unlock is no longer recent, neither its begin nor its end,
+    /// for tests: the clock of these checks is the one of the system.
+    #[cfg(test)]
+    pub(crate) fn assume_unlocked_long_ago(&mut self) {
+        self.last_unlock_at = None;
+        self.last_open_began_at = None;
     }
 
     /// Whether the deferred-lock screen may offer "Discard changes and
@@ -354,4 +362,14 @@ impl AppState {
         cx.notify();
         true
     }
+}
+
+fn is_within(at: Option<std::time::SystemTime>, window: std::time::Duration) -> bool {
+    // A backwards clock jump makes `duration_since` fail - treat that as
+    // "grace expired": the fail-safe direction is locking.
+    at.is_some_and(|at| {
+        std::time::SystemTime::now()
+            .duration_since(at)
+            .is_ok_and(|elapsed| elapsed < window)
+    })
 }

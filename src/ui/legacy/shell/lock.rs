@@ -21,12 +21,23 @@ impl AppShell {
             .state
             .update(cx, |state, cx| state.rehydrate_most_recent_park(cx));
         if !rehydrated {
+            self.leave_lock_screen();
             lock_service::lock_all(LockReason::UnlockCancelled, cx);
         }
     }
 
+    /// What the lock service has to know, and this view to remember, while
+    /// the vault is still there: which one is on the screen, and whether the
+    /// lock takes an unsaved entry, which is the answer. A lock that begins
+    /// in this view sees to both itself.
+    pub(crate) fn before_lock(&mut self, cx: &App) -> bool {
+        self.note_vault_on_screen(cx);
+        self.entry_form_is_dirty(cx)
+    }
+
     /// The lock service has locked and wiped everything. This is what is left:
-    /// the main window's own fields, and what it shows.
+    /// the main window's own fields, and what it shows, which is the lock
+    /// screen of the vault that was on it.
     pub(super) fn on_locked(
         &mut self,
         _: &Entity<LockService>,
@@ -50,6 +61,8 @@ impl AppShell {
         if matches!(self.settings_tab, SettingsTab::Sync) {
             self.settings_tab = SettingsTab::General;
         }
+        self.show_what_was_locked(cx);
+        self.ride_the_lid_down(event.reason, cx);
         // An idle or screen lock doesn't wait for an answer, so the user is
         // told, rather than finding an empty editor and guessing.
         if event.lost_draft {

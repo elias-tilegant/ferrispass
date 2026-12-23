@@ -201,6 +201,7 @@ impl AppShell {
         if self.entry_draft_blocks_close(cx) {
             return;
         }
+        self.note_vault_on_screen(cx);
         lock_service::lock_all(LockReason::Key, cx);
     }
 

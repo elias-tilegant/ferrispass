@@ -74,6 +74,11 @@ pub mod text_field;
 pub mod tile;
 pub mod vault_badge;
 
+// The chest that locks and the die that rolls.
+pub mod chest;
+pub mod die;
+mod picture_button;
+
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -86,7 +91,7 @@ pub use button::{Button, ButtonKind, ButtonSize, IconButton};
 pub use chip::{Chip, ChipTone};
 pub use copy_thread::{CopyThread, ThreadState};
 pub use custom_icon::CustomIcon;
-pub use ferris::{BreathPhase, Ferris, LOCK_SCREEN_WIDTH, WakeUp};
+pub use ferris::{BreathPhase, Ferris, FerrisMoment, Holds, LOCK_SCREEN_WIDTH, Ride, WakeUp};
 pub use field_card::FieldCard;
 pub use otp::{OtpRing, OtpSize};
 pub use panel_footer::{FooterTone, PanelFooter};
@@ -100,6 +105,10 @@ pub use switch::Switch;
 pub use text_field::{CapsuleField, NoteTone, TextField, field_box, field_note, field_with_notes};
 pub use tile::Tile;
 pub use vault_badge::{VaultBadge, initial_for};
+pub use {
+    chest::{Chest, LockButton},
+    die::{Die, DieFace, RollButton},
+};
 
 /// A component shown on its own rather than inside a row, such as the type
 /// tile in the head of an entry's details: a node of its own, with a role

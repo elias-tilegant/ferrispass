@@ -2089,8 +2089,12 @@ fn menu_click_after_lock_waits_for_confirmation_with_main_in_front(cx: &mut Test
         let _ = state.lock_vault(cx);
     });
     cx.run_until_parked();
+    // The lock led to the lock screen, where Touch ID waits as well.
     assert!(app.state.read_with(cx, |s, _| !s.recents().is_empty()
-        && matches!(s.vault_status(), crate::app::VaultStatus::Empty)));
+        && matches!(
+            s.vault_status(),
+            crate::app::VaultStatus::AwaitingPassword { .. }
+        )));
     activate(cx, main);
     panel::tests::install_item(cx, app.state.clone());
     assert_eq!(app.retrieves(), 1);

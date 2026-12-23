@@ -12,8 +12,9 @@ const VAULT: &str = "/nonexistent/ferrispass-read-tests/sample.kdbx";
 const OTHER_VAULT: &str = "/nonexistent/ferrispass-read-tests/other.kdbx";
 const LOCKED_VAULT: &str = "/nonexistent/ferrispass-read-tests/locked.kdbx";
 
-/// What the tests of the window model need of the state: a change without
-/// the save that follows one, and the traces of things they do not run.
+/// What the tests of the window model and of the menu bar need of the state:
+/// a change without the save that follows one, and the traces of things they
+/// do not run.
 impl AppState {
     /// The open vault's document, to change it as an edit or a sync does.
     pub(crate) fn document_for_test(&mut self) -> &mut VaultDocument {
@@ -36,9 +37,9 @@ impl AppState {
     }
 
     /// Makes a vault one that was opened before.
-    pub(crate) fn remember_for_test(&mut self, path: &str) {
+    pub(crate) fn remember_for_test(&mut self, path: impl Into<PathBuf>) {
         self.recents.push(RecentEntry {
-            path: PathBuf::from(path),
+            path: path.into(),
             last_opened_at: Local::now(),
         });
     }

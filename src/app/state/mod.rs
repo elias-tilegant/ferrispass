@@ -295,6 +295,9 @@ pub struct AppState {
     /// on macOS, so an unlock right before a lid-close would still read as
     /// "seconds ago" hours later and grace away the wake-up fail-safes.
     last_unlock_at: Option<std::time::SystemTime>,
+    /// When the most recent unlock began, on the same clock and for the same
+    /// use (see `began_to_open_within`).
+    last_open_began_at: Option<std::time::SystemTime>,
     /// Per-platform biometric backend. Production uses
     /// `crate::biometric::default_store()` (Touch ID on macOS, noop
     /// elsewhere); tests inject `InMemoryBiometricStore`. Held as
@@ -660,6 +663,7 @@ impl Default for AppState {
             discard_deferred_armed: false,
             deferred_lock_since: None,
             last_unlock_at: None,
+            last_open_began_at: None,
             biometric: Arc::new(NoopBiometricStore),
             biometric_registry: BiometricRegistry::new(),
             pending_biometric_enrollment: false,

@@ -521,15 +521,16 @@ impl AppShell {
                     shell.leaving = None;
                     return;
                 }
-                if password_focus.is_focused(window) {
-                    shell.hold_secure_input(window, cx);
-                }
                 shell.automatic_biometric_rearmed = false;
                 if std::mem::take(&mut shell.automatic_biometric_interrupted) {
                     shell.automatic_biometric_attempted_for = None;
                 }
                 shell.schedule_automatic_biometric_unlock(window, cx);
                 shell.lock_screen_is_back(window, cx);
+                // Last, since the caret may have come into the field just now.
+                if password_focus.is_focused(window) {
+                    shell.hold_secure_input(window, cx);
+                }
             }),
             // "System" has to mean "follow the system", not "read it once at
             // startup": macOS switches appearance at sunset for a lot of

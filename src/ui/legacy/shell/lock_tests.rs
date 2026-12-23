@@ -344,9 +344,12 @@ fn a_late_wake_up_leaves_the_locked_panel_open(cx: &mut TestAppContext) {
             app.state
                 .update(cx, |state, cx| state.request_password(vault("Second"), cx));
         },
+        // From before the Mac went to sleep, not by someone who is back.
         &|cx| {
-            app.state
-                .update(cx, |state, cx| state.begin_open(vault("Second"), cx))
+            app.state.update(cx, |state, cx| {
+                state.begin_open(vault("Second"), cx);
+                state.assume_unlocked_long_ago();
+            })
         },
     ];
     for set_up in something_to_lock {
@@ -465,6 +468,36 @@ fn lock_over_a_save_that_fails(app: &Bench, cx: &mut TestAppContext) {
         ));
         assert!(state.failed_save_behind_the_lock().is_some());
     });
+}
+
+/// The Mac wakes up over a vault that is locked and whose last save failed,
+/// perhaps because the share had gone with the network. It is tried again,
+/// unless the user is back already and types into the quick access panel.
+#[gpui::test]
+fn a_wake_up_tries_a_failed_save_again(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    lock_over_a_save_that_fails(&app, cx);
+    let locks = Rc::new(RefCell::new(Vec::new()));
+    let service = cx.update(|cx| crate::app::services::lock::install(&app.state, cx));
+    let heard = locks.clone();
+    cx.update(|cx| {
+        cx.subscribe(&service, move |_, event: &Locked, _| {
+            heard.borrow_mut().push(event.reason);
+        })
+        .detach();
+    });
+    cx.update(panel::open);
+    cx.run_until_parked();
+    app.session.wake();
+    cx.run_until_parked();
+    assert!(cx.update(|cx| panel::is_open(cx)), "the panel is gone");
+    assert_eq!(locks.take(), []);
+
+    cx.update(panel::close);
+    cx.run_until_parked();
+    app.session.wake();
+    cx.run_until_parked();
+    assert_eq!(locks.take(), [LockReason::Session]);
 }
 
 #[gpui::test]

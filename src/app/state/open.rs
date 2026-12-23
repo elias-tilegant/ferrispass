@@ -62,6 +62,7 @@ impl AppState {
         // doesn't get overwritten silently.
         self.park_active();
         self.vault = VaultStatus::Opening { path };
+        self.last_open_began_at = Some(std::time::SystemTime::now());
         self.open_attempt += 1;
         cx.notify();
     }
