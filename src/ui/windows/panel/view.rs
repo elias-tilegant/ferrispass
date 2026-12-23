@@ -52,6 +52,7 @@ use crate::app::kinds::EntryKind;
 use crate::app::registry::{self, CommandId};
 use crate::app::services::activity::{self, ActivitySource};
 use crate::app::services::clipboard::ClipboardService;
+use crate::app::services::copy_clock::CopyClock;
 use crate::app::services::menubar;
 use crate::app::unlock::{locked_panel, touch_id};
 use crate::app::{AppState, LibrarySelection};
@@ -60,11 +61,11 @@ use crate::launch::{self, LaunchError};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::{
-    AccessibilityId, Button, Chip, CopyState, IconButton, OtpRing, OtpSize, PanelFooter,
-    ResultList, Row, RowDensity, SearchGroup, SecretField, Shortcut, TextField, Tile,
+    AccessibilityId, Button, Chip, CopyState, CopyThread, IconButton, OtpRing, OtpSize,
+    PanelFooter, ResultList, Row, RowDensity, SearchGroup, SecretField, Shortcut, TextField, Tile,
 };
 use crate::ui::ds::icons::FpIcon;
-use crate::ui::ds::motion::{self, Input};
+use crate::ui::ds::motion;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 use crate::ui::vm::panel::{
@@ -72,9 +73,6 @@ use crate::ui::vm::panel::{
 };
 
 use super::locked::Locked;
-
-/// From this many rows on, the list uses the one-line rows.
-const COMPACT_FROM: usize = 7;
 
 /// The width of the preview next to the list, in points.
 const PREVIEW_WIDTH: f32 = 280.0;
@@ -112,6 +110,8 @@ pub struct PanelView {
     /// The entry and the value the last copy took, and what the copy button
     /// shows for it now.
     copied: Option<(String, Value, CopyState)>,
+    /// The time the copy has left, for the thread under the search field.
+    clock: Entity<CopyClock>,
     /// Moves `copied` from the flash to the tick and back to idle.
     _copy_flash: Option<Task<()>>,
     /// Draws the one-time code ring again, while one shows.
@@ -153,7 +153,9 @@ impl PanelView {
         let focus = cx.focus_handle();
         let this_window = window.window_handle();
         let keyed_vm = vm.clone();
+        let clock = cx.new(CopyClock::new);
         let subscriptions = vec![
+            cx.observe(&clock, |_, _, cx| cx.notify()),
             cx.subscribe_in(&search, window, Self::on_search_event),
             cx.observe_in(&vm, window, |view, _, window, cx| {
                 view.keep_focus(window, cx);
@@ -198,6 +200,7 @@ impl PanelView {
             assistive: voiceover_running(),
             hint_painted: Rc::default(),
             copied: None,
+            clock,
             _copy_flash: None,
             _otp_tick: None,
             _tick: None,
@@ -308,7 +311,10 @@ impl PanelView {
     fn fail(&mut self, error: PanelError, cx: &mut Context<Self>) {
         self.copied = None;
         self._copy_flash = None;
-        self.update_vm(cx, |vm| vm.fail(error));
+        self.update_vm(cx, |vm| {
+            vm.flash(None);
+            vm.fail(error);
+        });
     }
 
     /// Escape closes the footer's menu first, then clears a search that
@@ -363,15 +369,15 @@ impl PanelView {
     }
 
     fn on_copy_password(&mut self, _: &PanelCopyPassword, _: &mut Window, cx: &mut Context<Self>) {
-        self.copy(Value::Password, Input::Keyboard, cx);
+        self.copy(Value::Password, cx);
     }
 
     fn on_copy_username(&mut self, _: &PanelCopyUsername, _: &mut Window, cx: &mut Context<Self>) {
-        self.copy(Value::User, Input::Keyboard, cx);
+        self.copy(Value::User, cx);
     }
 
     fn on_copy_code(&mut self, _: &PanelCopyCode, _: &mut Window, cx: &mut Context<Self>) {
-        self.copy(Value::Code, Input::Keyboard, cx);
+        self.copy(Value::Code, cx);
     }
 
     fn on_show_in_app(&mut self, _: &PanelShowInApp, window: &mut Window, cx: &mut Context<Self>) {
@@ -379,7 +385,7 @@ impl PanelView {
     }
 
     fn on_copy_address(&mut self, _: &PanelCopyAddress, _: &mut Window, cx: &mut Context<Self>) {
-        self.copy(Value::Address, Input::Keyboard, cx);
+        self.copy(Value::Address, cx);
     }
 
     fn on_open_address(
@@ -413,7 +419,7 @@ impl PanelView {
     /// the field never writes the search to the pasteboard itself.
     fn on_field_copy(&mut self, _: &FieldCopy, _: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        self.copy(Value::Password, Input::Keyboard, cx);
+        self.copy(Value::Password, cx);
     }
 
     /// The search field's own Cut does nothing in the panel: it would write
@@ -446,7 +452,7 @@ impl PanelView {
         };
         let entry_id = hit.entry_id.clone();
         if command == CommandId::ENTRY_COPY_PASSWORD {
-            self.copy(Value::Password, Input::Keyboard, cx);
+            self.copy(Value::Password, cx);
         } else if command == CommandId::ENTRY_SAP_LOGIN {
             self.sign_in(&entry_id, window, cx);
         } else if command == CommandId::ENTRY_OPEN_WEBSITE {
@@ -457,11 +463,11 @@ impl PanelView {
     }
 
     /// Copies a value of the selected entry: the keys, and the menu.
-    fn copy(&mut self, what: Value, input: Input, cx: &mut Context<Self>) {
+    fn copy(&mut self, what: Value, cx: &mut Context<Self>) {
         let Some(entry_id) = self.vm.read(cx).selected().map(|hit| hit.entry_id.clone()) else {
             return;
         };
-        self.copy_entry(&entry_id, what, input, cx);
+        self.copy_entry(&entry_id, what, cx);
     }
 
     /// Copies a value of the entry with `entry_id` through the clipboard
@@ -471,7 +477,7 @@ impl PanelView {
     /// panel stays open. A password or a user name copied counts as using
     /// the entry. The preview's buttons copy through here with the id of the
     /// entry they show.
-    fn copy_entry(&mut self, entry_id: &str, what: Value, input: Input, cx: &mut Context<Self>) {
+    fn copy_entry(&mut self, entry_id: &str, what: Value, cx: &mut Context<Self>) {
         let value = {
             let state = self.state.read(cx);
             match what {
@@ -517,7 +523,7 @@ impl PanelView {
                 .update(cx, |state, _| state.mark_entry_used(entry_id));
         }
         self.update_vm(cx, |vm| vm.note(note));
-        self.flash_copy(entry_id, what, input, cx);
+        self.flash_copy(entry_id, what, cx);
     }
 
     /// Says in the footer that what was typed while locked is gone.
@@ -525,26 +531,23 @@ impl PanelView {
         self.update_vm(cx, |vm| vm.note(FooterNote::TypedDropped));
     }
 
-    /// The copy shows on its button: the value flashes, then the button
-    /// shows a tick for a moment. After a key there is no flash.
-    fn flash_copy(&mut self, entry_id: &str, what: Value, input: Input, cx: &mut Context<Self>) {
-        let flash = motion::duration(motion::Token::Micro, input, cx);
-        let first = if flash.is_zero() {
-            CopyState::Check
-        } else {
-            CopyState::Flash
-        };
-        self.copied = Some((entry_id.to_string(), what, first));
+    /// The copy shows on the entry's row, on the value and on its button: row
+    /// and value change their color for [`motion::HOLD_COPY_FLASH`], then the
+    /// button shows a tick for a moment. Nothing moves, so it is the same
+    /// after a key, after a click and with Reduce Motion.
+    fn flash_copy(&mut self, entry_id: &str, what: Value, cx: &mut Context<Self>) {
+        self.copied = Some((entry_id.to_string(), what, CopyState::Flash));
+        self.update_vm(cx, |vm| vm.flash(Some(entry_id.to_string())));
         self._copy_flash = Some(cx.spawn(async move |view, cx| {
-            if !flash.is_zero() {
-                cx.background_executor().timer(flash).await;
-                let _ = view.update(cx, |view, cx| {
-                    if let Some((_, _, state)) = &mut view.copied {
-                        *state = CopyState::Check;
-                    }
-                    cx.notify();
-                });
-            }
+            cx.background_executor()
+                .timer(motion::HOLD_COPY_FLASH)
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                if let Some((_, _, state)) = &mut view.copied {
+                    *state = CopyState::Check;
+                }
+                view.update_vm(cx, |vm| vm.flash(None));
+            });
             cx.background_executor()
                 .timer(motion::HOLD_COPY_CHECK)
                 .await;
@@ -554,6 +557,13 @@ impl PanelView {
             });
         }));
         cx.notify();
+    }
+
+    /// The thread under the search field. A click on it clears the copy.
+    fn thread(&self, cx: &App) -> CopyThread {
+        let clock = self.clock.clone();
+        CopyThread::new("panel-copy-thread", self.clock.read(cx).thread(cx))
+            .on_clear(move |_, _, cx| clock.update(cx, |clock, cx| clock.clear_now(cx)))
     }
 
     /// What the copy button of `what` shows for the entry `entry_id`.
@@ -675,10 +685,10 @@ impl PanelView {
             CommandId::ENTRY_SAP_LOGIN | CommandId::ENTRY_OPEN_WEBSITE => {
                 self.on_primary(&PanelPrimary, window, cx);
             }
-            CommandId::ENTRY_COPY_PASSWORD => self.copy(Value::Password, Input::Pointer, cx),
-            CommandId::ENTRY_COPY_USERNAME => self.copy(Value::User, Input::Pointer, cx),
-            CommandId::ENTRY_COPY_CODE => self.copy(Value::Code, Input::Pointer, cx),
-            CommandId::ENTRY_COPY_URL => self.copy(Value::Address, Input::Pointer, cx),
+            CommandId::ENTRY_COPY_PASSWORD => self.copy(Value::Password, cx),
+            CommandId::ENTRY_COPY_USERNAME => self.copy(Value::User, cx),
+            CommandId::ENTRY_COPY_CODE => self.copy(Value::Code, cx),
+            CommandId::ENTRY_COPY_URL => self.copy(Value::Address, cx),
             CommandId::ENTRY_OPEN_URL => self.open_address(window, cx),
             CommandId::ENTRY_SHOW_IN_APP => self.show_in_app(None, window, cx),
             CommandId::APP_SETTINGS => self.show_in_app(Some(Box::new(OpenSettings)), window, cx),
@@ -736,13 +746,19 @@ fn input_activity() -> impl IntoElement {
     .size_full()
 }
 
-/// The glyph on an entry's tile.
-fn tile_icon(kind: &EntryKind) -> FpIcon {
-    match kind {
-        EntryKind::Sap(_) => FpIcon::TypeSap,
-        EntryKind::Remote(_) => FpIcon::TypeRemote,
-        EntryKind::Web(_) => FpIcon::TypeWeb,
-    }
+/// The tile of a row: the id of an SAP system, or its glyph while no id is
+/// known, the glyph of remote access, and the icon a web login has in the
+/// vault, or its glyph.
+fn tile(hit: &Hit) -> Tile {
+    let tile = match &hit.kind {
+        EntryKind::Sap(sap) => match &sap.sid {
+            Some(sid) => Tile::monogram(sid),
+            None => Tile::new(FpIcon::TypeSap),
+        },
+        EntryKind::Remote(_) => Tile::new(FpIcon::TypeRemote),
+        EntryKind::Web(_) => Tile::website(hit.icon.clone()),
+    };
+    tile.production(hit.production)
 }
 
 /// The footer for `model`. Its menu button opens the footer's menu.
@@ -774,21 +790,16 @@ pub(super) fn row(
     selected: bool,
     description: &SharedString,
 ) -> Row {
-    let density = if count >= COMPACT_FROM {
-        RowDensity::Panel32
-    } else {
-        RowDensity::Panel44
-    };
     let mut row = Row::new(
         ("panel-row", index),
         index,
         count,
         hit.parts.clone(),
-        Tile::new(tile_icon(&hit.kind)),
+        tile(hit),
         // Vaults carry no kind yet: the same mark on every row says nothing.
         None,
     )
-    .density(density)
+    .density(RowDensity::Panel48)
     .selected(selected)
     .accessibility_id(AccessibilityId::new("panel", "row", index));
     if let Some((tone, letters)) = &hit.chip {
@@ -816,6 +827,7 @@ pub(super) fn search_group(
     let hits: Vec<Hit> = vm.results().to_vec();
     let count = hits.len();
     let selected = vm.selection().index();
+    let flashing = vm.flashing_row();
     let row_description = description.clone();
     let list = ResultList::new(
         "panel-results",
@@ -829,6 +841,7 @@ pub(super) fn search_group(
                 selected == Some(index),
                 &row_description,
             )
+            .copied(flashing == Some(index))
         },
     )
     .selected(selected)
@@ -1203,7 +1216,8 @@ impl PanelView {
             .min_w(px(0.))
             .flex()
             .flex_col()
-            .gap(u(dimension::SPACE_8))
+            // As far from the field as the first row, past the thread.
+            .gap(u(dimension::SPACE_12))
             .child(group)
             .children(missing);
         let Some(model) = shown else {
@@ -1226,7 +1240,7 @@ impl PanelView {
         let entry_id = model.entry_id.clone();
         let on_copy: CopyHandler = Rc::new(move |what, _, cx| {
             let _ = view.update(cx, |view, cx| {
-                view.copy_entry(&entry_id, what, Input::Pointer, cx);
+                view.copy_entry(&entry_id, what, cx);
             });
         });
         let parts = preview(
@@ -1314,6 +1328,7 @@ impl Render for PanelView {
                     let vm = self.vm.read(cx);
                     (search_group(vm, &self.search, &vault), footer(&vm.footer()))
                 };
+                let group = group.thread(self.thread(cx));
                 (self.render_open(group, &vault, cx), footer)
             }
             None => self.render_locked(cx),

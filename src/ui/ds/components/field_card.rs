@@ -1,0 +1,695 @@
+//! The field card: one value of the selected entry in the preview of the
+//! quick panel, and the way to copy it.
+//!
+//! A card has two lines, the label with the keys that copy the value, and
+//! the value. There is one for each of the four values: the user name, the
+//! password as twelve dots, the one-time code as dots with its ring and the
+//! seconds left, and the address. The whole card is the button that copies.
+//! The glyph at its end says so and turns into a tick after a copy; it is
+//! drawn on the card and is no button of its own, so there is one stop for
+//! Tab and one node for VoiceOver.
+//!
+//! The card never holds a secret. [`FieldCard::password`] and
+//! [`FieldCard::code`] take no value, so there is nothing here that could
+//! reach the screen, the accessibility tree or a log. An address can carry a
+//! password of its own (`https://user:password@host`); the card leaves that
+//! out of what it shows and says, also when the password holds a character
+//! that should have been escaped.
+//!
+//! VoiceOver hears a button named after what it copies, such as "Copy user
+//! name", with the user name or the address as its value. The password is
+//! described as hidden, the one-time code with the time it has left.
+//!
+//! The keys are the caller's to say, [`FieldCard::shortcut`]: the card binds
+//! none. It does not copy either; the handler hands the value to the
+//! clipboard service. That a copy shows is a state the caller sets,
+//! [`CopyState`]: for `motion::HOLD_COPY_FLASH` the card stands on
+//! `flash_copy_bg`, and then the tick stays for a while. The color switches,
+//! nothing fades and nothing moves.
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{
+    AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement as _, IntoElement, Keystroke,
+    ParentElement as _, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, accesskit, div, prelude::FluentBuilder as _, px,
+};
+use gpui_component::Icon;
+
+use super::button::{ClickHandler, voiceover_press};
+use super::focus_ring::{Outline, keyboard_focus_ring};
+use super::keycap::{keys_text, parse_keys};
+use super::otp::{MASKED_CODE, announced_seconds, ring_canvas, seconds_color, seconds_text};
+use super::secret_field::{MASK, copy_glyph};
+use super::{AccessibilityId, CopyState, OtpSize};
+use crate::tr;
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::tokens::{ColorSet, dimension};
+use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
+
+/// Between the label and the keys.
+const SEPARATOR: &str = " · ";
+
+/// The size of the glyph at the end, in points.
+const GLYPH: f32 = 16.0;
+
+/// The opacity of a card held down.
+const PRESSED_OPACITY: f32 = 0.85;
+
+/// What a card shows.
+#[derive(Clone)]
+enum Field {
+    User(SharedString),
+    Password,
+    Code {
+        remaining: Duration,
+        period: Duration,
+    },
+    Address(SharedString),
+}
+
+impl Field {
+    fn label(&self) -> SharedString {
+        match self {
+            Self::User(_) => tr!("quick.preview.user_name"),
+            Self::Password => tr!("quick.preview.password"),
+            Self::Code { .. } => tr!("glossary.one_time_code"),
+            Self::Address(_) => tr!("quick.preview.address"),
+        }
+    }
+
+    /// The name of the button: the word of the command it runs.
+    fn name(&self) -> SharedString {
+        match self {
+            Self::User(_) => tr!("action.copy_username.label"),
+            Self::Password => tr!("action.copy_password.label"),
+            Self::Code { .. } => tr!("action.copy_code.label"),
+            Self::Address(_) => tr!("action.copy_url.label"),
+        }
+    }
+
+    fn accessible_value(&self) -> Option<SharedString> {
+        match self {
+            Self::User(value) | Self::Address(value) => Some(value.clone()),
+            Self::Password | Self::Code { .. } => None,
+        }
+    }
+
+    fn description(&self) -> Option<SharedString> {
+        match self {
+            Self::User(_) | Self::Address(_) => None,
+            Self::Password => Some(tr!("a11y.hidden")),
+            Self::Code { remaining, .. } => Some(tr!(
+                "a11y.one_time_code_expires",
+                seconds = announced_seconds(*remaining)
+            )),
+        }
+    }
+
+    /// The second line.
+    fn value(self, colors: &'static ColorSet) -> AnyElement {
+        let line = || {
+            div()
+                .debug_selector(|| "fp-field-card-value".into())
+                .flex()
+                .items_center()
+                .min_w(px(0.))
+                .h(u(VALUE_LINE))
+                .text_color(colors.text_primary.hsla)
+        };
+        let text = |value: SharedString| {
+            line()
+                .text_style(TextStyle::Body)
+                .child(div().min_w(px(0.)).truncate().child(value))
+        };
+        match self {
+            Self::User(value) | Self::Address(value) => text(value).into_any_element(),
+            Self::Password => line()
+                .text_style(TextStyle::Secret)
+                .text_color(colors.text_secondary.hsla)
+                .child(MASK)
+                .into_any_element(),
+            Self::Code { remaining, period } => line()
+                .gap(u(dimension::SPACE_8))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_style(TextStyle::Secret)
+                        .child(MASKED_CODE),
+                )
+                .child(ring_canvas(
+                    remaining,
+                    period,
+                    OtpSize::Row16.diameter(),
+                    colors,
+                ))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_style(TextStyle::Callout)
+                        .font_features(tabular_figures())
+                        .text_color(seconds_color(remaining, colors))
+                        .child(seconds_text(remaining)),
+                )
+                .into_any_element(),
+        }
+    }
+}
+
+/// The height of the second line, the same for text, dots and ring, so that
+/// all cards are equally high.
+const VALUE_LINE: f32 = 20.0;
+
+/// What stands for the end of an address that is not shown.
+const LEFT_OUT: &str = "\u{2026}";
+
+/// `address` without a password in front of its host. The rest stays as the
+/// entry has it.
+///
+/// A password typed by hand can hold a character that ends the host in an
+/// address, as in `https://nora:ge/heim@host.example`. No browser opens that,
+/// so the last `@` ends the password. When a browser would open the address
+/// and it still has an `@` further on, nobody can say whether the password
+/// goes on up to there. Then the host the browser goes to is shown, since
+/// another one would be a lie, and the rest is left out.
+fn without_password(address: &str) -> String {
+    let start = scheme_length(address);
+    let rest = &address[start..];
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (host, path) = rest.split_at(end);
+    let unchanged = || address.to_string();
+    let Some(last) = rest.rfind('@') else {
+        return unchanged();
+    };
+    let Some(colon) = rest[..last].find(':').filter(|colon| *colon < end) else {
+        return unchanged();
+    };
+    let user = &address[..start + colon];
+    if url::Url::parse(&format!("https://{host}")).is_err() {
+        return format!("{user}{}", &rest[last..]);
+    }
+    let path = |unsure: bool| match path {
+        path if unsure && path.contains('@') => LEFT_OUT,
+        path => path,
+    };
+    match host.rfind('@') {
+        Some(at) if colon < at => format!("{user}{}{}", &host[at..], path(true)),
+        // `nora:` is a host without the port it announces, or a name before a
+        // password that starts with a slash.
+        _ if host.ends_with(':') => format!("{user}{}", path(true)),
+        // The colon is the one before the port.
+        _ => unchanged(),
+    }
+}
+
+/// How much of `address` its scheme takes with the `://` after it, 0 without
+/// one. `nora:x://y@host` has none: a colon is no part of a scheme.
+fn scheme_length(address: &str) -> usize {
+    let is_part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.');
+    match address.find("://") {
+        Some(at) if address[..at].chars().all(is_part) => at + 3,
+        _ => 0,
+    }
+}
+
+/// One value of an entry, copied with a click anywhere on it.
+#[derive(Clone, IntoElement)]
+pub struct FieldCard {
+    id: ElementId,
+    field: Field,
+    keys: Vec<Keystroke>,
+    copied: CopyState,
+    on_copy: Option<ClickHandler>,
+    accessibility_id: Option<AccessibilityId>,
+}
+
+impl FieldCard {
+    pub fn user(id: impl Into<ElementId>, user: impl Into<SharedString>) -> Self {
+        Self::new(id, Field::User(user.into()))
+    }
+
+    /// The password, always twelve dots. The card does not take it.
+    pub fn password(id: impl Into<ElementId>) -> Self {
+        Self::new(id, Field::Password)
+    }
+
+    /// The one-time code with `remaining` of `period` left. The card does
+    /// not take the code. It keeps no timer: the caller draws it again.
+    pub fn code(id: impl Into<ElementId>, remaining: Duration, period: Duration) -> Self {
+        Self::new(id, Field::Code { remaining, period })
+    }
+
+    /// The address as the entry has it, but for a password in it.
+    pub fn address(id: impl Into<ElementId>, address: &str) -> Self {
+        Self::new(id, Field::Address(without_password(address).into()))
+    }
+
+    fn new(id: impl Into<ElementId>, field: Field) -> Self {
+        Self {
+            id: id.into(),
+            field,
+            keys: Vec::new(),
+            copied: CopyState::Idle,
+            on_copy: None,
+            accessibility_id: None,
+        }
+    }
+
+    /// The keys that copy the value, after the label, as a GPUI key string
+    /// such as `cmd-c`. Take them from the command table.
+    pub fn shortcut(mut self, keys: &str) -> Self {
+        self.keys = parse_keys(keys);
+        self
+    }
+
+    pub fn copied(mut self, copied: CopyState) -> Self {
+        self.copied = copied;
+        self
+    }
+
+    /// Runs for a click anywhere on the card, for Space or Return while it
+    /// has focus, and for VoiceOver's press. Without it the card only shows
+    /// its value: it has no glyph, takes no focus and writes no node.
+    pub fn on_copy(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_copy = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn accessibility_id(mut self, id: AccessibilityId) -> Self {
+        self.accessibility_id = Some(id);
+        self
+    }
+
+    /// The first line: the label, then the keys.
+    fn first_line(&self) -> SharedString {
+        let label = self.field.label();
+        if self.keys.is_empty() {
+            return label;
+        }
+        format!("{label}{SEPARATOR}{}", keys_text(&self.keys)).into()
+    }
+
+    /// The box with its colors, before it is a button.
+    fn surface(&self, colors: &ColorSet) -> Div {
+        let flash = self.copied == CopyState::Flash;
+        div()
+            .debug_selector(|| "fp-field-card".into())
+            .relative()
+            .flex()
+            .items_center()
+            .gap(u(dimension::SPACE_8))
+            .w_full()
+            .px(u(dimension::SPACE_12))
+            .py(u(dimension::SPACE_8))
+            .rounded(px(dimension::RADIUS_MD))
+            .border_1()
+            .border_color(colors.card_border.hsla)
+            .bg(if flash {
+                colors.flash_copy_bg.hsla
+            } else {
+                colors.card_bg.hsla
+            })
+    }
+
+    /// The card as a button that runs `handler`.
+    fn button(
+        &self,
+        handler: ClickHandler,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (Stateful<Div>, Option<Div>) {
+        let colors = cx.ds().colors;
+        let focus = window
+            .use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let ring = keyboard_focus_ring(focus.is_focused(window), Outline::Rounded, window, cx);
+        let (hover, edge) = (colors.card_hover_bg.hsla, colors.card_hover_border.hsla);
+        let button = self
+            .surface(colors)
+            .id(self.id.clone())
+            .role(Role::Button)
+            .aria_label(self.field.name())
+            .when_some(self.field.accessible_value(), |this, value| {
+                this.aria_value(value)
+            })
+            .when_some(self.field.description(), |this, text| {
+                this.aria_description(text)
+            })
+            .when(!self.keys.is_empty(), |this| {
+                this.aria_keyshortcuts(keys_text(&self.keys))
+            })
+            .track_focus(&focus.tab_stop(true))
+            .cursor_pointer()
+            // The flash stays whole under the pointer that made the copy.
+            .when(self.copied != CopyState::Flash, |this| {
+                this.hover(move |style| style.bg(hover).border_color(edge))
+                    .active(|style| style.opacity(PRESSED_OPACITY))
+            })
+            .on_a11y_action(accesskit::Action::Click, voiceover_press(handler.clone()))
+            .on_click(move |event, window, cx| handler(event, window, cx));
+        let button = match &self.accessibility_id {
+            Some(id) => id.apply(button),
+            None => button,
+        };
+        (button, ring)
+    }
+
+    /// The glyph at the end: copy, or a tick right after a copy.
+    fn glyph(&self, colors: &ColorSet) -> Icon {
+        let color = match self.copied {
+            CopyState::Idle => colors.text_secondary,
+            CopyState::Flash | CopyState::Check => colors.status_ok_text,
+        };
+        Icon::new(copy_glyph(self.copied))
+            .size(u(GLYPH))
+            .text_color(color.hsla)
+    }
+}
+
+impl RenderOnce for FieldCard {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        let lines = div()
+            .flex()
+            .flex_col()
+            .gap(u(dimension::SPACE_2))
+            .flex_1()
+            .min_w(px(0.))
+            .child(
+                div()
+                    .debug_selector(|| "fp-field-card-label".into())
+                    .truncate()
+                    .text_style(TextStyle::Caption)
+                    .text_color(colors.text_tertiary.hsla)
+                    .child(self.first_line()),
+            );
+        match self.on_copy.clone() {
+            Some(handler) => {
+                let (button, ring) = self.button(handler, window, cx);
+                let glyph = div()
+                    .debug_selector(|| "fp-field-card-glyph".into())
+                    .flex_none()
+                    .child(self.glyph(colors));
+                button
+                    .child(lines.child(self.field.value(colors)))
+                    .child(glyph)
+                    .children(ring)
+                    .into_any_element()
+            }
+            None => self
+                .surface(colors)
+                .child(lines.child(self.field.value(colors)))
+                .into_any_element(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use gpui::{Modifiers, Point, TestAppContext, VisualTestContext};
+
+    use super::super::probe;
+    use super::*;
+    use crate::ui::ds::tokens::LIGHT;
+
+    const PERIOD: Duration = Duration::from_secs(30);
+
+    type Build = fn() -> FieldCard;
+
+    /// The four cards with their keys and a handler.
+    const CARDS: [(&str, Build); 4] = [
+        ("user", || {
+            FieldCard::user("card", "n.weiss").shortcut("cmd-shift-c")
+        }),
+        ("password", || FieldCard::password("card").shortcut("cmd-c")),
+        ("code", || {
+            FieldCard::code("card", Duration::from_secs(12), PERIOD).shortcut("alt-cmd-c")
+        }),
+        ("address", || {
+            FieldCard::address("card", "https://portal.example/login")
+        }),
+    ];
+
+    /// What a card with a handler tells assistive technology: its role, its
+    /// name, its value, its description, its keys and whether it has an id.
+    #[gpui::test]
+    fn a_card_is_one_button_named_after_what_it_copies(cx: &mut TestAppContext) {
+        let expected = [
+            (
+                "Copy user name",
+                Some("n.weiss"),
+                None,
+                Some("\u{21e7}\u{2318}C"),
+            ),
+            ("Copy password", None, Some("hidden"), Some("\u{2318}C")),
+            (
+                "Copy code",
+                None,
+                Some("One-time code, expires in 15 seconds"),
+                Some("\u{2325}\u{2318}C"),
+            ),
+            (
+                "Copy address",
+                Some("https://portal.example/login"),
+                None,
+                None,
+            ),
+        ];
+        for ((card, build), (name, value, description, keys)) in CARDS.into_iter().zip(expected) {
+            let (role, node) = probe::in_frame(cx, move |window, cx| {
+                let handler: ClickHandler = Rc::new(|_, _, _| {});
+                probe::node(build().button(handler, window, cx).0)
+            });
+            assert_eq!(role, Some(Role::Button), "{card}");
+            assert_eq!(node.label(), Some(name), "{card}");
+            assert_eq!(node.value(), value, "{card}");
+            assert_eq!(node.description(), description, "{card}");
+            assert_eq!(node.keyboard_shortcut(), keys, "{card}");
+        }
+    }
+
+    /// A password in an address reaches neither the screen nor the tree:
+    /// the card is made without it.
+    #[test]
+    fn an_address_is_shown_without_a_password_in_it() {
+        for (address, shown) in [
+            (
+                "https://portal.example/login",
+                "https://portal.example/login",
+            ),
+            (
+                "https://n.weiss:sp-test-7Qx@portal.example/login?a=b",
+                "https://n.weiss@portal.example/login?a=b",
+            ),
+            (
+                "n.weiss:sp-test-7Qx@portal.example",
+                "n.weiss@portal.example",
+            ),
+            ("https://n:a@b:c@portal.example", "https://n@portal.example"),
+            (
+                "https://n.weiss@portal.example",
+                "https://n.weiss@portal.example",
+            ),
+            (
+                "https://portal.example:8443/@team:a",
+                "https://portal.example:8443/@team:a",
+            ),
+            ("", ""),
+            // A password typed by hand, with a character in it that ends the
+            // host in an address.
+            (
+                "https://nora:ge/heim@host.example",
+                "https://nora@host.example",
+            ),
+            (
+                "https://nora:ge#heim@host.example",
+                "https://nora@host.example",
+            ),
+            (
+                "https://nora:ge?heim@host.example",
+                "https://nora@host.example",
+            ),
+            ("nora:ge/heim@host.example", "nora@host.example"),
+            ("nora:x://y@host.example", "nora@host.example"),
+            (
+                "https://nora:123456/7@host.example",
+                "https://nora@host.example",
+            ),
+            // A browser opens these, and the password may go on after the
+            // host it goes to.
+            ("https://nora:/heim@host.example", "https://nora\u{2026}"),
+            (
+                "https://nora:ge@im/heim@host.example",
+                "https://nora@im\u{2026}",
+            ),
+            (
+                "https://nora:ge@portal.example/?mail=n@x.example",
+                "https://nora@portal.example\u{2026}",
+            ),
+            // A port is no password.
+            ("https://[::1]:8443/@team", "https://[::1]:8443/@team"),
+            (
+                "https://nora@portal.example:8443/@team",
+                "https://nora@portal.example:8443/@team",
+            ),
+            (
+                "https://portal.example/a:b@team",
+                "https://portal.example/a:b@team",
+            ),
+        ] {
+            let card = FieldCard::address("card", address);
+            let Field::Address(value) = &card.field else {
+                panic!("an address");
+            };
+            assert_eq!(value.as_ref(), shown);
+            assert_eq!(card.field.accessible_value().as_deref(), Some(shown));
+        }
+    }
+
+    /// The password and the code show dots whatever they are, and the card
+    /// of either has no value for assistive technology.
+    #[test]
+    fn a_secret_shows_as_dots_and_has_no_value() {
+        assert_eq!(MASK.chars().count(), 12);
+        for field in [
+            Field::Password,
+            Field::Code {
+                remaining: Duration::from_secs(4),
+                period: PERIOD,
+            },
+        ] {
+            assert_eq!(field.accessible_value(), None);
+        }
+        assert!(MASKED_CODE.chars().all(|c| c == '•' || c == ' '));
+    }
+
+    /// The first line names the value and the keys the caller gave, and only
+    /// those.
+    #[test]
+    fn the_label_stands_with_the_keys_it_was_given() {
+        let labels: Vec<String> = CARDS
+            .iter()
+            .map(|(_, build)| build().first_line().to_string())
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "User name · \u{21e7}\u{2318}C",
+                "Password · \u{2318}C",
+                "One-time code · \u{2325}\u{2318}C",
+                "Address",
+            ]
+        );
+        assert_eq!(
+            FieldCard::password("card").shortcut("cmd-u").first_line(),
+            "Password · \u{2318}U"
+        );
+    }
+
+    fn live(
+        cx: &mut TestAppContext,
+        build: Build,
+        copies: Rc<Cell<usize>>,
+    ) -> &mut VisualTestContext {
+        probe::window(cx, move |_, _| {
+            let copies = copies.clone();
+            div()
+                .w(px(284.))
+                .child(build().on_copy(move |_, _, _| copies.set(copies.get() + 1)))
+                .into_any_element()
+        })
+    }
+
+    /// A click anywhere on the card copies: on the label, on the value, on
+    /// the glyph and in the corners. So do Return and Space while it has
+    /// focus, which Tab brings, with a ring that shows it.
+    #[gpui::test]
+    fn the_whole_card_copies(cx: &mut TestAppContext) {
+        for (card, build) in CARDS {
+            let copies = Rc::new(Cell::new(0));
+            let cx = live(cx, build, copies.clone());
+            let bounds = cx.debug_bounds("fp-field-card").expect("the card");
+            let inset = |x: f32, y: f32| bounds.origin + Point::new(px(x), px(y));
+            let spots = [
+                inset(4., 4.),
+                bounds.bottom_right() - Point::new(px(4.), px(4.)),
+                cx.debug_bounds("fp-field-card-label")
+                    .expect("label")
+                    .center(),
+                cx.debug_bounds("fp-field-card-value")
+                    .expect("value")
+                    .center(),
+                cx.debug_bounds("fp-field-card-glyph")
+                    .expect("glyph")
+                    .center(),
+            ];
+            for (index, spot) in spots.into_iter().enumerate() {
+                cx.simulate_click(spot, Modifiers::none());
+                assert_eq!(copies.get(), index + 1, "{card}, spot {index}");
+            }
+            assert!(
+                cx.debug_bounds("fp-focus-ring").is_none(),
+                "{card}: a click"
+            );
+            cx.simulate_keystrokes("tab");
+            if cx.debug_bounds("fp-focus-ring").is_none() {
+                cx.simulate_keystrokes("tab");
+            }
+            assert!(cx.debug_bounds("fp-focus-ring").is_some(), "{card}: Tab");
+            // A key press is a key down and a key up, which makes the click.
+            for (key, copied) in [("enter", 6), ("space", 7)] {
+                let keystroke = Keystroke::parse(key).expect("a key");
+                cx.simulate_event(gpui::KeyDownEvent {
+                    keystroke: keystroke.clone(),
+                    is_held: false,
+                    prefer_character_input: false,
+                });
+                cx.simulate_event(gpui::KeyUpEvent { keystroke });
+                assert_eq!(copies.get(), copied, "{card}: {key} copies");
+            }
+        }
+    }
+
+    /// Every card is equally high, whatever it shows, and a copy moves
+    /// nothing: only the color and the glyph change.
+    #[gpui::test]
+    fn the_cards_are_equally_high_and_a_copy_moves_nothing(cx: &mut TestAppContext) {
+        let mut sizes = Vec::new();
+        for (_, build) in CARDS {
+            for copied in CopyState::ALL {
+                let cx = probe::window(cx, move |_, _| {
+                    div()
+                        .w(px(284.))
+                        .child(build().copied(copied).on_copy(|_, _, _| {}))
+                        .into_any_element()
+                });
+                let card = cx.debug_bounds("fp-field-card").expect("the card").size;
+                let glyph = cx.debug_bounds("fp-field-card-glyph").expect("the glyph");
+                sizes.push((card, glyph));
+            }
+        }
+        let first = sizes[0];
+        assert!(sizes.iter().all(|size| *size == first), "{sizes:#?}");
+        assert_ne!(LIGHT.flash_copy_bg.hsla, LIGHT.card_bg.hsla);
+        assert_ne!(LIGHT.flash_copy_bg.hsla, LIGHT.card_hover_bg.hsla);
+    }
+
+    /// Without a handler the card shows its value and nothing to press.
+    #[gpui::test]
+    fn a_card_without_a_handler_is_no_button(cx: &mut TestAppContext) {
+        let id = probe::in_frame(cx, |window, cx| {
+            probe::element_id(RenderOnce::render(FieldCard::password("card"), window, cx))
+        });
+        assert_eq!(id, None);
+        let cx = probe::window(cx, |_, _| FieldCard::password("card").into_any_element());
+        assert!(cx.debug_bounds("fp-field-card-value").is_some());
+        assert!(cx.debug_bounds("fp-field-card-glyph").is_none());
+    }
+}

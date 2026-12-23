@@ -20,6 +20,10 @@
 //! copy of the handle is no tab stop, so Tab and Shift-Tab reach the field
 //! once, as without the group.
 //!
+//! The copper thread hangs in the gap under the field. A group that can show
+//! it has a wider gap from the start, so that the thread keeps clear of the
+//! field's focus ring, which is copper too, and nothing moves when it shows.
+//!
 //! In the locked panel the field can hold a password typed ahead, which
 //! must not reach the group, the list or a row. Like the secret field, the
 //! group makes its elements in `build` and only puts them into one another
@@ -33,9 +37,13 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 
-use super::{ResultList, TextField};
+use super::{CopyThread, ResultList, TextField};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
+
+/// How far under the field the thread stands, in points: in the middle
+/// between the field's focus ring, which takes 4, and the list, at 12.
+const THREAD_BELOW_FIELD: f32 = 7.0;
 
 /// A search field and its result list, under one node.
 #[derive(IntoElement)]
@@ -44,6 +52,7 @@ pub struct SearchGroup {
     name: SharedString,
     description: Option<SharedString>,
     field: TextField,
+    thread: Option<CopyThread>,
     list: ResultList,
 }
 
@@ -63,8 +72,16 @@ impl SearchGroup {
             name,
             description: None,
             field,
+            thread: None,
             list,
         }
+    }
+
+    /// The thread that shows how long a copy is still on the clipboard, in
+    /// the gap under the field.
+    pub fn thread(mut self, thread: CopyThread) -> Self {
+        self.thread = Some(thread);
+        self
     }
 
     /// What VoiceOver reads after the group's name, such as the panel
@@ -81,6 +98,11 @@ impl SearchGroup {
         // Without a row the group is as high as its field, so that what the
         // panel says instead follows right below it.
         let empty = self.list.is_empty();
+        let gap = if self.thread.is_some() {
+            dimension::SPACE_12
+        } else {
+            dimension::SPACE_8
+        };
         let group = group(self.id, self.name, self.description, &focus)
             .flex()
             .flex_col();
@@ -88,9 +110,17 @@ impl SearchGroup {
             group: if empty {
                 group.w_full().flex_none()
             } else {
-                group.gap(u(dimension::SPACE_8)).size_full()
+                group.gap(u(gap)).size_full()
             },
+            above: div().relative().flex_none(),
             field: self.field,
+            gap: div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top_full()
+                .pt(u(THREAD_BELOW_FIELD)),
+            thread: self.thread,
             frame: if empty {
                 div().h_0()
             } else {
@@ -120,21 +150,38 @@ impl SearchGroup {
         // compile until it is listed here. The group is read above.
         let Built {
             group: _,
+            above,
             field: _,
+            gap,
+            thread,
             frame,
             list,
         } = make().build(cx);
-        let mut parts = vec![group, part("frame", frame)];
+        let mut parts = vec![
+            group,
+            part("above", above),
+            part("gap", gap),
+            part("frame", frame),
+        ];
+        parts.extend(
+            thread
+                .and_then(|thread| thread.strip())
+                .map(|strip| part("thread", strip)),
+        );
         parts.extend(list.parts(window, cx));
         parts
     }
 }
 
-/// Every element the group builds: its own node, the field, the box that
-/// gives the list the room below the field, and the list.
+/// Every element the group builds: its own node, the box of the field, the
+/// field, the box that hangs in the gap below it, the copper thread in that
+/// box, the box that gives the list the room below the field, and the list.
 struct Built {
     group: Stateful<Div>,
+    above: Div,
     field: TextField,
+    gap: Div,
+    thread: Option<CopyThread>,
     frame: Div,
     list: ResultList,
 }
@@ -165,11 +212,17 @@ fn group(
     group
 }
 
-/// Puts what the group builds in place: the field, then the list in its box.
+/// Puts what the group builds in place: the field with the thread in the gap
+/// under it, then the list in its box.
 fn assemble(built: Built) -> Stateful<Div> {
     built
         .group
-        .child(built.field)
+        .child(
+            built
+                .above
+                .child(built.field)
+                .child(built.gap.children(built.thread)),
+        )
         .child(built.frame.child(built.list))
 }
 
@@ -191,7 +244,7 @@ mod tests {
     use gpui_component::IconName;
     use gpui_component::input::InputState;
 
-    use super::super::{Button, Row, RowParts, Tile, VaultBadge, probe};
+    use super::super::{Button, Row, RowParts, ThreadState, Tile, VaultBadge, probe};
     use super::*;
 
     fn text(value: &'static str) -> SharedString {
@@ -216,6 +269,42 @@ mod tests {
                 row
             }
         })
+    }
+
+    /// The thread stands between the field and the list, clear of the focus
+    /// ring around the field and of the first row, and a copy moves neither.
+    #[gpui::test]
+    fn the_thread_stands_clear_of_the_ring_and_moves_nothing(cx: &mut TestAppContext) {
+        let running = ThreadState::Running {
+            share: 1.,
+            seconds: 10,
+        };
+        let mut places = Vec::new();
+        for state in [ThreadState::Idle, running] {
+            let cx = probe::window(cx, move |window, cx| {
+                let input = cx.new(|cx| InputState::new(window, cx));
+                let field = TextField::new("query", &input, text("Search"));
+                div()
+                    .w(px(400.))
+                    .h(px(240.))
+                    .child(
+                        SearchGroup::new("search", text("Search"), field, results(1, false))
+                            .thread(CopyThread::new("thread", state).on_clear(|_, _, _| {})),
+                    )
+                    .into_any_element()
+            });
+            let thread = cx.debug_bounds("fp-copy-thread").expect("the thread");
+            let row = cx.debug_bounds("fp-row").expect("the row");
+            let field = cx.debug_bounds("fp-text-field-input").expect("the field");
+            let ring = px(dimension::FOCUS_GAP + dimension::FOCUS_WIDTH);
+            assert!(thread.top() - field.bottom() >= ring + px(2.), "{state:?}");
+            assert!(row.top() - thread.bottom() >= px(2.), "{state:?}");
+            places.push((thread, row));
+            if let Some(strip) = cx.debug_bounds("fp-copy-thread-strip") {
+                assert!(strip.bottom() <= row.top(), "a click on the row is its own");
+            }
+        }
+        assert_eq!(places[0], places[1], "nothing moves");
     }
 
     /// The group is a node of its own: a group with its name, which

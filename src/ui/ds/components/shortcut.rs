@@ -15,7 +15,7 @@
 
 use gpui::{
     App, InteractiveElement as _, IntoElement, Keystroke, ParentElement as _, Refineable as _,
-    RenderOnce, SharedString, StyleRefinement, Styled, Window, div,
+    RenderOnce, SharedString, StyleRefinement, Styled, Window, div, px,
 };
 
 use super::keycap::{Keycap, keys_text, parse_keys};
@@ -32,6 +32,19 @@ pub struct Shortcut {
     keys: Vec<Keystroke>,
     label: SharedString,
     style: StyleRefinement,
+    layout: Layout,
+}
+
+/// How the pair uses its room.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Layout {
+    /// As wide as it is.
+    #[default]
+    Pair,
+    /// The same, and where the room ends the word is cut off.
+    CutOff,
+    /// The word first, the keycaps at the far end.
+    Menu,
 }
 
 impl Shortcut {
@@ -46,6 +59,7 @@ impl Shortcut {
             keys: parse_keys(keys),
             label,
             style: StyleRefinement::default(),
+            layout: Layout::Pair,
         }
     }
 
@@ -61,6 +75,20 @@ impl Shortcut {
             .unwrap_or_else(|| panic!("{} has no row in the command table", id.as_str()));
         let keys = spec.keys.first().copied().unwrap_or_default();
         Self::from_keystroke(keys, (spec.label)())
+    }
+
+    /// The pair as a row of a menu: the word first, the keycaps at the far
+    /// end of the room it has.
+    pub(super) fn in_menu(mut self) -> Self {
+        self.layout = Layout::Menu;
+        self
+    }
+
+    /// The pair in a line with little room: the word ends in an ellipsis
+    /// where the room does, and the keycaps stay whole.
+    pub(super) fn cut_off(mut self) -> Self {
+        self.layout = Layout::CutOff;
+        self
     }
 
     /// The word next to the keycaps.
@@ -83,19 +111,28 @@ impl Styled for Shortcut {
 
 impl RenderOnce for Shortcut {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let mut pair = div()
+        let keycaps = self.keys.iter().map(Keycap::new);
+        let label = div()
+            .debug_selector(|| "fp-shortcut-label".into())
+            .child(self.label);
+        let pair = div()
             .debug_selector(|| "fp-shortcut".into())
             .flex()
             .items_center()
             .gap(u(dimension::SPACE_4))
             .text_style(TextStyle::Callout)
-            .text_color(cx.ds().colors.text_secondary.hsla)
-            .children(self.keys.iter().map(Keycap::new))
-            .child(
-                div()
-                    .debug_selector(|| "fp-shortcut-label".into())
-                    .child(self.label),
-            );
+            .text_color(cx.ds().colors.text_secondary.hsla);
+        let mut pair = match self.layout {
+            Layout::Pair => pair.children(keycaps).child(label),
+            Layout::CutOff => pair
+                .min_w(px(0.))
+                .children(keycaps)
+                .child(label.min_w(px(0.)).truncate()),
+            Layout::Menu => pair
+                .w_full()
+                .child(label.flex_1().min_w(px(0.)).truncate())
+                .children(keycaps),
+        };
         pair.style().refine(&self.style);
         pair
     }
@@ -103,7 +140,7 @@ impl RenderOnce for Shortcut {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Bounds, Pixels, Role, TestAppContext, px};
+    use gpui::{Bounds, Pixels, Role, TestAppContext};
 
     use super::super::{Button, probe};
     use super::*;

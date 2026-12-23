@@ -32,12 +32,10 @@ pub struct VaultGroup {
     /// `true` for groups we synthesize ourselves (test fixtures, fresh
     /// vaults) so the tree opens up by default.
     pub is_expanded: bool,
-    /// Custom-icon bytes pulled from the KeePass `custom_icons` table
-    /// when the group has `Icon::Custom(_)`. Same shape as
-    /// `VaultEntry::favicon.image` - we reuse the `FaviconImage` newtype
-    /// because it's just decoded image bytes ready for `gpui::img()`,
-    /// regardless of whether the source is an entry or a group.
-    /// `None` for groups using a built-in icon or no icon at all.
+    /// The group's custom icon from the KeePass `custom_icons` table, as
+    /// `VaultEntry::favicon.image` holds the one of an entry. `None` for
+    /// groups using a built-in icon or no icon at all, and for an icon
+    /// `crate::custom_icon` does not take.
     pub icon: Option<FaviconImage>,
     /// True for the Recycle Bin itself and for every group below it.
     /// KeePass deletes a group by moving the whole subtree into the bin, so
@@ -173,23 +171,70 @@ impl std::fmt::Debug for CustomField {
 pub struct Favicon {
     pub letter: String,
     pub palette_index: u8,
-    /// Custom icon bytes pulled from the KeePass database's
-    /// `custom_icons` table when the entry has `Icon::Custom(_)`. The
+    /// The entry's custom icon from the KeePass `custom_icons` table. The
     /// renderer prefers this over the synthesized letter when present.
     pub image: Option<FaviconImage>,
+    /// Whether the entry has a custom icon at all. It can have one without
+    /// an `image`: `crate::custom_icon` takes PNG only, within limits. The
+    /// icon download leaves such an entry alone, since the icon is the
+    /// user's choice and other KeePass clients may well show it.
+    pub has_custom_icon: bool,
 }
 
-/// Decoded, format-tagged custom icon ready to hand to GPUI's `img()`.
-/// Wrapped in `Arc` so cloning a `VaultEntry` (visible-list cache, drag
-/// previews, render snapshots) is a refcount bump, and so the GPUI image
-/// cache - keyed off the inner `Image::id` (hash of bytes) - can dedupe
-/// across re-renders without us rebuilding the wrapper each frame.
+/// The shortest side an icon is drawn with, in points. Below it nothing in
+/// an icon can be told apart, and the glyph of the entry's kind says more.
+const SMALLEST_ICON: f32 = 12.;
+
+/// A custom icon of a vault, decoded and ready to draw. Only
+/// `crate::custom_icon` makes one, from data it has checked.
+///
+/// The image is behind an `Arc`, so cloning a `VaultEntry` (visible-list
+/// cache, drag previews, render snapshots) is a refcount bump, and GPUI's
+/// image cache, which goes by `Image::id` (a hash of the bytes), keeps one
+/// copy across frames.
 #[derive(Clone, Debug)]
-pub struct FaviconImage(pub std::sync::Arc<gpui::Image>);
+pub struct FaviconImage {
+    image: std::sync::Arc<gpui::Image>,
+    width: u32,
+    height: u32,
+}
+
+impl FaviconImage {
+    /// An image `crate::custom_icon` decoded, with its size in pixels.
+    pub(crate) fn decoded(image: std::sync::Arc<gpui::Image>, width: u32, height: u32) -> Self {
+        Self {
+            image,
+            width,
+            height,
+        }
+    }
+
+    pub fn image(&self) -> &std::sync::Arc<gpui::Image> {
+        &self.image
+    }
+
+    /// The width and the height in pixels.
+    pub fn pixels(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// How large the icon is drawn where there is room for a square of
+    /// `room`, on a display with `scale` pixels to a point: as large as
+    /// fits, in its own proportions, and never larger than it is. `None`
+    /// when its shorter side comes out too small to show anything, as it
+    /// does for a long strip; the caller shows what it shows without an icon.
+    pub fn fitted(&self, room: gpui::Pixels, scale: f32) -> Option<gpui::Size<gpui::Pixels>> {
+        let (width, height) = (self.width as f32, self.height as f32);
+        let longest = width.max(height);
+        let drawn = f32::from(room).min(longest / scale);
+        let (width, height) = (width / longest * drawn, height / longest * drawn);
+        (width.min(height) >= SMALLEST_ICON).then(|| gpui::size(gpui::px(width), gpui::px(height)))
+    }
+}
 
 impl PartialEq for FaviconImage {
     fn eq(&self, other: &Self) -> bool {
-        self.0.id() == other.0.id()
+        self.image.id() == other.image.id()
     }
 }
 
@@ -201,6 +246,7 @@ impl Default for Favicon {
             letter: "·".to_string(),
             palette_index: 0,
             image: None,
+            has_custom_icon: false,
         }
     }
 }

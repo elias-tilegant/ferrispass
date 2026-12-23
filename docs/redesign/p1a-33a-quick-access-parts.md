@@ -1,0 +1,104 @@
+# P1a.33 a: Parts of the new quick access panel
+
+The parts the next layout of the quick access panel is put together from, each finished in every state and shown in the design gallery: the tile, the row of 48 points, the field card, the action bar, the action list and the copper thread. The panel itself keeps its layout for now. It already takes the new tile and row, the flash after a copy and the thread; the field cards, the action bar and the action list wait for the panel's rebuild.
+
+## Tile and row
+
+`Tile` is 32 by 32 points with a radius of 8.
+
+| Entry | Tile |
+|---|---|
+| SAP system with a recognized id | the id in the mono font, `Tile::monogram`, which takes a `Sid` and so never letters from a title |
+| SAP system without one, remote access, server, note | the glyph of its kind |
+| Web login | the icon the vault holds for it, else the glyph, `Tile::website` |
+| Production system | either of the first two in the colors of the production chip with an ocher edge |
+
+The entry kinds know SAP systems, remote access and web logins. A server or a note has its glyph, but nothing recognizes one yet, so the panel shows both as a web login.
+
+The chip of a production system has the ocher edge of the tile. Its surface alone is 1.04:1 against a selected row in light and 1.07:1 in dark, so on the row Return acts on the mark would be loose letters.
+
+The panel's row, `RowDensity::Panel48`, is 48 points high in every case: the tile, the title with its chip, one second line, the vault badge at the right. The selection is a surface in soft copper without an outline. The keyboard focus is in the search field above the list, which shows its ring, so a list with a search never has two. With increased contrast the selected row has an edge. While the action list is open the arrow keys move in it, so the panel draws its selected row with `Row::focused(false)`, on the neutral surface: two copper rows side by side would not say which one the keys move. The row of 28 points in the main window's list has no room for a tile and shows the glyph alone.
+
+## Icons from the vault
+
+An icon in a vault is data some other program wrote, and in a shared vault someone else picked it. `src/custom_icon.rs` is the only code that makes an image of it:
+
+- PNG only, by its signature and first chunk. JPEG, ICO, GIF, BMP, WebP and SVG are not read.
+- At most 256 KiB and 512 pixels on a side. Both are checked before anything is decoded, the size from the header, and the decoded picture has to have the size the header stated.
+- The decoder gets only the chunks the picture is made of: header, palette, transparent colors, pixels, end. A color profile, a text or an animation frame is packed data of its own. A profile that inflates to 63 MiB fits into 64 KB; before it was cut out, one such icon took 99 MiB of memory and 6 ms, and now it takes what any icon of its size does.
+- The icons of a vault share a budget (`MAX_COST`). An icon costs its bytes and one more for every 16 pixels, and together they may cost 16 MiB. Icons of 128 pixels and 8 KB fit 1,800 times; at the very worst the budget is about 0.8 seconds of decoding. An icon past it is not drawn, and the same ones show after every change. An icon many entries share counts once and is hashed once.
+- The image that is drawn is written new from the decoded pixels, with at most 64 pixels on its longest side. The bytes of the vault do not reach the drawing code.
+- `CustomIcon` draws it as large as it is on the display or smaller, never larger, and it stands next to the title, never in its place. An icon whose shorter side would be under 12 points is not drawn, and neither is one without a visible pixel.
+
+The main window's list, the entry's details and the icon picker use the same decoder. What it does not take is not drawn: the panel shows the glyph, the main window the letter it shows for an entry without an icon. The entry keeps the icon in the file.
+
+"Download favicons" goes through the same check. The icon service answers for many sites with an ICO, which is no longer stored: of five sites tried on 23 December 2026, three answered with an ICO, one with a PNG and one with nothing.
+
+## Field card
+
+`FieldCard` is one value of the preview: the label with its keys, the value below, the copy glyph at the right. The whole card is one button that copies, with one node for VoiceOver ("Copy password", "Hidden") and one stop for Tab, so the glyph is no button of its own.
+
+There is a constructor for each value: `user`, `password`, `code` and `address`. `password` and `code` take no value, so neither can reach the screen or the accessibility tree through a card; it draws dots, and the code its ring and seconds. An address with a user name and a password in it (`https://user:password@host`) is shown without the password, also when the password holds a `/`, `?` or `#` that should have been escaped. No browser opens such an address, so everything up to the last `@` counts as the password. When a browser would open it and an `@` follows further on, the card shows the host the browser goes to and an ellipsis for the rest. The keys are the caller's, `shortcut(keys)`.
+
+## Action bar and action list
+
+`ActionBar` is one line of 44 points. At the left stands what Return does, or in its place what it waits for, an open decision or what failed; at the right "Actions" with its keys, and before it "Clear now" while a copy is on the clipboard. Between them is room for one short status. When it gets tight the status gives way first, and the seconds of "Password copied · cleared in 10 s" go as a whole. Only the sentence at the left is semibold; the status and the two buttons are in the regular weight.
+
+`Actions::on(surface, ctx)` reads the command table (`src/app/registry`) and keeps the selection; `ActionList` draws it. The entry's actions come first, the app's below a line. `Actions::press` takes the arrow keys, Return and Escape and says what to do. A command that is not available stays in the list, faint, with its reason under it and in its description; the arrows reach it, so VoiceOver reads the reason, and Return does nothing there. The reason comes from the table, but a sentence that names ↓ or ⏎ has another wording in the list, where those keys pick and run an action (`quick.action_list.*`). What the table hides is not listed.
+
+None of the parts binds a key or knows one. They show the keys they are given, or those of the command table.
+
+## Thread and flash
+
+`CopyThread` is a line of 2 points in copper whose length is the share of the time a copy has left. When the copy is cleared the whole line takes the color of success for 1.5 seconds. `CopyClock` (`src/app/services/copy_clock.rs`) follows the clipboard service and tells the view when to draw: at most twelve times a second while a copy counts down, and never without one, as it then has no timer. Once a second it asks the service whether the copy is still the newest thing on the clipboard, by the change count alone; if something else was copied, the thread goes away without the color of success. A copy that is kept has no thread and no timer. `CopyClock::has_copy`, for "Clear now", asks the service each time it is called, so the button is right whenever the panel is drawn, as it is when it opens or comes to the front. A click on the thread clears the copy.
+
+In the panel the thread stands under the search field, clear of its focus ring.
+
+The flash after a copy is a color, `flash.copy.bg`, on the row and on the value or the card, held for 120 ms (`motion::HOLD_COPY_FLASH`). Nothing moves or fades, so it shows after a key press and with Reduce Motion too. Before, there was none after a key press.
+
+## Tokens
+
+New in `design/tokens.json`: `prd.chip.border`, `tile.border`, `tile.sid.*`, `tile.icon.bg`, `tile.prd.*`, `flash.copy.bg`, `card.*`, `panel.footer.bg`, `action.selected.bg`, the text style `Monogram`, and the sizes `height.tile` (32), `height.row.panel` (48), `height.panel.footer` (44), `height.action` (28), `height.panel` (468), `width.panel` (720), `width.panel.preview` (316) and `width.actions` (288). The panel's own three sizes are there for its rebuild and not used yet. The elevations `raised` and `floating` have a line in `border.separator` with increased contrast, which is 3:1 on every surface; the light line they have in dark is 1.3:1 against the list. Gone are the compact sizes of tile and panel row and the tokens they and the old flash used.
+
+## Tests
+
+| Rule | Test |
+|---|---|
+| Too many bytes or pixels are refused before decoding | `an_oversized_icon_is_refused_before_it_is_decoded` |
+| Nothing but the picture reaches the decoder | `only_the_picture_reaches_the_decoder` |
+| The icons of a vault share a budget | `the_icons_of_a_vault_share_a_budget`, `an_icon_many_entries_share_is_looked_at_once` |
+| PNG only | `other_formats_are_not_read` |
+| Broken data and an empty picture give no image | `a_broken_png_is_refused`, `a_picture_without_a_visible_pixel_is_no_icon` |
+| One decoder | `no_other_code_builds_an_image_from_bytes` |
+| Never larger than it is | `an_icon_is_drawn_no_larger_than_it_is` |
+| Only a production system is ocher, tile and chip with an edge | `only_a_production_system_is_ochre`, `only_a_production_chip_has_an_edge` |
+| What floats has an edge with increased contrast | `a_floating_surface_has_an_edge_with_increased_contrast` |
+| No outline on the selection | `the_selection_is_a_surface_without_an_outline` |
+| A card is one button, a secret has no value | `a_card_is_one_button_named_after_what_it_copies`, `a_secret_shows_as_dots_and_has_no_value`, `an_address_is_shown_without_a_password_in_it` |
+| The bar stays on one line | `the_bar_stays_one_line_and_the_status_gives_way_first`, `the_seconds_go_as_a_whole` |
+| The list is the command table | `the_rows_are_the_command_table`, `the_arrows_move_and_return_runs`, `a_row_that_is_not_available_says_why_and_runs_nothing`, `a_reason_in_the_list_names_no_key` |
+| "Clear now" only for a copy that is still there | `the_thread_goes_when_something_else_is_copied`, `clear_now_goes_when_a_kept_copy_is_replaced` |
+| At most twelve redraws a second, none without a copy | `the_thread_is_drawn_twelve_times_a_second_at_most_and_never_when_idle` |
+| The flash lasts 120 ms, also after a key and with Reduce Motion | `a_copy_flashes_after_a_key_and_with_reduce_motion_too` |
+
+Each of these was made to fail once by taking its rule out:
+
+| Taken out | Fails |
+|---|---|
+| the byte limit | `an_oversized_icon_is_refused_before_it_is_decoded`, `icons_are_decoded_once_and_dropped_with_their_entry` |
+| the pixel limit | `an_oversized_icon_is_refused_before_it_is_decoded` |
+| the chunks cut out before decoding | `only_the_picture_reaches_the_decoder` |
+| the budget for all icons | `the_icons_of_a_vault_share_a_budget` |
+| PNG only: JPEG and ICO handed to GPUI as before | `other_formats_are_not_read` |
+| the size of the icon as a limit to its size on the screen | `an_icon_is_never_drawn_larger_than_it_is`, `an_icon_is_drawn_no_larger_than_it_is` |
+| the password cut out of an address | `an_address_is_shown_without_a_password_in_it` |
+| no value on the password card | `a_card_is_one_button_named_after_what_it_copies`, `a_secret_shows_as_dots_and_has_no_value` |
+| the check that a copy is still ours | `a_replaced_copy_is_told_apart_from_a_cleared_one`, `the_thread_goes_when_something_else_is_copied` |
+
+## Limits
+
+- An icon with dark lines on a transparent ground is hard to see on the dark tile.
+- A password that starts with a port number and then a `/`, `?` or `#`, as in `https://nora:12/34@host.example`, stays in the address on the card: it reads as the port 12 of the host `nora`, as in `https://portal.example:8443/@team`.
+- The thread's end color switches on and off. A fade would draw at the rate of the display.
+- The old main window has no thread; it keeps its countdown pill.
+- While the panel keeps its old footer, the seconds of the thread are in words only in its name for VoiceOver.

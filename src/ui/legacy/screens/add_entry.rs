@@ -1,7 +1,7 @@
 use gpui::{
     AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, div,
-    prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::{
     Sizable as _,
@@ -15,6 +15,7 @@ use gpui_component::{
 use crate::app::match_groups;
 use crate::domain::VaultGroup;
 use crate::ui::app_shell::AppShell;
+use crate::ui::ds::components::CustomIcon;
 use crate::ui::icons::AppIcon;
 use crate::ui::palette;
 use crate::ui::widgets::atoms::label;
@@ -817,9 +818,8 @@ fn group_picker_panel(
 
 /// Leading icon for a row in the AddEntry group picker. Custom-icon
 /// image (when the group has `Icon::Custom(_)`) takes priority over
-/// the generic note glyph; image rendering uses `with_fallback` so a
-/// corrupt blob silently falls back to the glyph instead of leaving
-/// an empty slot.
+/// the generic note glyph, which also stands in for an icon that is too
+/// small to show.
 fn picker_row_icon(group: &VaultGroup, is_selected: bool) -> AnyElement {
     let glyph_color = if is_selected {
         palette::blue()
@@ -830,19 +830,13 @@ fn picker_row_icon(group: &VaultGroup, is_selected: bool) -> AnyElement {
         return div()
             .id(SharedString::from(format!("picker-row-icon-{}", group.id)))
             .size(px(12.))
-            .rounded(px(3.))
-            .overflow_hidden()
-            .child(
-                gpui::img(image.0.clone())
-                    .object_fit(gpui::ObjectFit::Cover)
-                    .size(px(12.))
-                    .with_fallback(move || {
-                        gpui_component::Icon::from(AppIcon::Note)
-                            .with_size(gpui_component::Size::Size(px(12.)))
-                            .text_color(glyph_color)
-                            .into_any_element()
-                    }),
-            )
+            .child(CustomIcon::new(
+                image.clone(),
+                px(12.),
+                gpui_component::Icon::from(AppIcon::Note)
+                    .with_size(gpui_component::Size::Size(px(12.)))
+                    .text_color(glyph_color),
+            ))
             .into_any_element();
     }
     gpui_component::Icon::from(AppIcon::Note)

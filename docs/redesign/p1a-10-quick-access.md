@@ -38,7 +38,7 @@ When SAP GUI cannot be started for the entry, the panel stays open and says so i
 
 ## Copies
 
-Command-C copies the password, Shift-Command-C the user name, Option-Command-C the one-time code and Shift-Command-L the address, also from the search field with text marked in it. Every copy, from a key, the preview or the menu, goes through `ClipboardService::write_secret` with the clear time from the settings; the panel has no other way to the pasteboard, and the search field's own Copy and Cut write nothing. A copy keeps the panel open, the footer says what was copied, and a copied password or user name counts as using the entry. Every action acts on the entry the panel selected, by its id, never on the main window's selection.
+Command-C copies the password, Shift-Command-C the user name, Option-Command-C the one-time code and Shift-Command-L the address, also from the search field with text marked in it. Every copy, from a key, the preview or the menu, goes through `ClipboardService::write_secret` with the clear time from the settings; the panel has no other way to the pasteboard, and the search field's own Copy and Cut write nothing. A copy keeps the panel open, the entry's row and the copied value change color for 120 ms, the footer says what was copied, a copper line under the search field shows the time until the copy is cleared (a click on it clears the copy at once), and a copied password or user name counts as using the entry. Every action acts on the entry the panel selected, by its id, never on the main window's selection.
 
 ## The preview
 

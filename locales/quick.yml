@@ -43,6 +43,20 @@ quick:
       address:
         en: Address copied
         de: Adresse kopiert
+    # Follows what was copied, as in "Password copied · cleared in 10 s".
+    clears_in:
+      en: cleared in %{seconds} s
+      de: wird in %{seconds} s geleert
+    cleared:
+      en: Clipboard cleared
+      de: Zwischenablage geleert
+    # The two buttons at the end of the footer.
+    clear_now:
+      en: Clear now
+      de: Jetzt löschen
+    actions:
+      en: Actions
+      de: Aktionen
     # What was typed while locked had expired or looked like a password.
     typed_dropped:
       en: What you typed was discarded.
@@ -51,6 +65,12 @@ quick:
     other_vaults:
       en: You switch to other vaults in the main window.
       de: Zu anderen Tresoren wechselst du im Hauptfenster.
+  # The action list opens over the panel. While it is open the arrow keys and
+  # ⏎ are its own, so a reason in it names no keys.
+  action_list:
+    prd_select_first:
+      en: "Production system: first select it in the results"
+      de: "Produktivsystem: erst in der Trefferliste wählen"
   results:
     same_matches:
       one:
@@ -71,6 +91,13 @@ quick:
     password:
       en: Password
       de: Passwort
+    # The labels of the field cards, which have room for the whole word.
+    user_name:
+      en: User name
+      de: Benutzername
+    address:
+      en: Address
+      de: Adresse
   empty:
     text:
       en: Nothing is saved in %{vault} yet.

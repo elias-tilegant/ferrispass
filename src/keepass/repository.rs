@@ -1,9 +1,9 @@
 use crate::{
-    domain::{CustomField, Favicon, FaviconImage, Strength, VaultEntry, VaultGroup, VaultSnapshot},
+    custom_icon::CustomIcons,
+    domain::{CustomField, Favicon, Strength, VaultEntry, VaultGroup, VaultSnapshot},
     keepass::VaultDocument,
 };
 use chrono::{NaiveDateTime, Utc};
-use gpui::{Image, ImageFormat};
 use keepass::{
     Database, DatabaseKey,
     db::{DatabaseOpenError, EntryId, EntryRef, GroupId, GroupRef, fields},
@@ -26,7 +26,6 @@ use std::{
     hash::{Hash, Hasher},
     io::Read,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 pub struct KeePassRepository;
@@ -58,7 +57,8 @@ impl KeePassRepository {
 
         let database_key = key.clone();
         let database = parse_database_bytes(&bytes, key)?;
-        let snapshot = snapshot_from_database(&database);
+        let mut icons = CustomIcons::default();
+        let snapshot = snapshot_with_icons(&database, &mut icons);
 
         Ok(VaultDocument::new_with_storage(
             database,
@@ -67,7 +67,8 @@ impl KeePassRepository {
             database_key,
             storage_path,
             revision,
-        ))
+        )
+        .with_icons(icons))
     }
 
     /// Decrypt a kdbx blob held entirely in memory. Used by the sync flow
@@ -88,13 +89,15 @@ impl KeePassRepository {
         }
         let database_key = key.clone();
         let database = parse_database_bytes(bytes, key)?;
-        let snapshot = snapshot_from_database(&database);
+        let mut icons = CustomIcons::default();
+        let snapshot = snapshot_with_icons(&database, &mut icons);
         Ok(VaultDocument::new_with_key(
             database,
             snapshot,
             keyfile.map(PathBuf::from),
             database_key,
-        ))
+        )
+        .with_icons(icons))
     }
 
     /// The Argon2 cost the user still has to confirm before this vault can
@@ -163,7 +166,20 @@ fn read_database_bytes(path: &Path) -> Result<Vec<u8>, DatabaseOpenError> {
     Ok(bytes)
 }
 
+/// The snapshot of `database` on its own, for the tests. The app's documents
+/// keep their decoded icons and call [`snapshot_with_icons`].
+#[cfg(test)]
 pub(crate) fn snapshot_from_database(database: &Database) -> VaultSnapshot {
+    snapshot_with_icons(database, &mut CustomIcons::default())
+}
+
+/// The snapshot of `database`, with every custom icon taken from `icons`,
+/// which decodes the ones it has not seen.
+pub(crate) fn snapshot_with_icons(database: &Database, icons: &mut CustomIcons) -> VaultSnapshot {
+    icons.rebuild(|icons| build_snapshot(database, icons))
+}
+
+fn build_snapshot(database: &Database, icons: &mut CustomIcons) -> VaultSnapshot {
     let root = database.root();
     let recycle_bin_id = database.recycle_bin().map(|g| g.id().to_string());
     let context = SnapshotContext {
@@ -179,14 +195,15 @@ pub(crate) fn snapshot_from_database(database: &Database) -> VaultSnapshot {
             auto_type: true,
             in_recycle_bin: false,
         },
+        icons,
     ));
     snap.recycle_bin_id = recycle_bin_id;
     snap
 }
 
 /// The two values that stay fixed for one snapshot traversal. Passing them as
-/// a pair keeps `group_from_ref` at four arguments while the inherited state
-/// grows.
+/// a pair keeps the arguments of `group_from_ref` few while the inherited
+/// state grows.
 struct SnapshotContext<'a> {
     now: NaiveDateTime,
     recycle_bin_id: Option<&'a str>,
@@ -225,6 +242,7 @@ fn group_from_ref(
     parent_path: &mut Vec<String>,
     context: &SnapshotContext<'_>,
     inherited: Inherited,
+    icons: &mut CustomIcons,
 ) -> VaultGroup {
     let name = non_empty(&group.name, "Root");
     parent_path.push(name.clone());
@@ -250,26 +268,24 @@ fn group_from_ref(
 
     let mut groups = group
         .groups()
-        .map(|child| group_from_ref(&child, parent_path, context, child_state))
+        .map(|child| group_from_ref(&child, parent_path, context, child_state, icons))
         .collect::<Vec<_>>();
     groups.sort_by_key(|child| child.name.to_lowercase());
 
     let mut entries = group
         .entries()
-        .map(|entry| entry_from_ref(&entry, parent_path, context.now, in_bin, auto_type))
+        .map(|entry| entry_from_ref(&entry, parent_path, context.now, in_bin, auto_type, icons))
         .collect::<Vec<_>>();
     entries.sort_by_key(|entry| entry.title.to_lowercase());
 
     parent_path.pop();
 
     let is_expanded = group.is_expanded;
-    // Same custom-icon handling as entries: if the group has
-    // `Icon::Custom(_)`, decode the bytes once at snapshot time and
-    // hand the renderer a ready-to-go `gpui::Image`. Built-in icon
-    // ids fall through to `None` and the sidebar uses its default.
+    // Same custom-icon handling as entries. Built-in icon ids fall through
+    // to `None` and the sidebar uses its default.
     let icon = group
         .custom_icon()
-        .and_then(|custom| favicon_image_from_bytes(&custom.data));
+        .and_then(|custom| icons.image(custom.id().uuid(), &custom.data));
     VaultGroup {
         id: group_id_str,
         name,
@@ -287,6 +303,7 @@ fn entry_from_ref(
     now: NaiveDateTime,
     in_recycle_bin: bool,
     group_auto_type: bool,
+    icons: &mut CustomIcons,
 ) -> VaultEntry {
     let title = non_empty(entry.get_title().unwrap_or_default(), "Untitled");
     let username = entry.get_username().unwrap_or_default().to_string();
@@ -320,10 +337,9 @@ fn entry_from_ref(
         Strength::Weak
     };
     let mut favicon = synthesize_favicon(&title, &url, hash);
-    if let Some(custom) = entry.custom_icon()
-        && let Some(image) = favicon_image_from_bytes(&custom.data)
-    {
-        favicon.image = Some(image);
+    if let Some(custom) = entry.custom_icon() {
+        favicon.has_custom_icon = true;
+        favicon.image = icons.image(custom.id().uuid(), &custom.data);
     }
 
     let custom_fields = collect_custom_fields(entry);
@@ -402,36 +418,8 @@ fn synthesize_favicon(title: &str, url: &str, hash: u64) -> Favicon {
         letter,
         palette_index: (hash % FAVICON_PALETTE_SIZE) as u8,
         image: None,
+        has_custom_icon: false,
     }
-}
-
-/// Sniff a custom-icon blob's format from its leading magic bytes and decode
-/// it eagerly into a renderable `gpui::Image`. KeePass stores the bytes
-/// verbatim - clients put PNG, JPEG, ICO, etc. in there with no metadata -
-/// so we sniff once at DB-load time and cache the `Arc<Image>`; later
-/// renders just bump the refcount. Returns `None` when the buffer is empty
-/// or the format can't be identified (the renderer falls back to the
-/// synthesized letter favicon).
-fn favicon_image_from_bytes(bytes: &[u8]) -> Option<FaviconImage> {
-    let format = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        ImageFormat::Png
-    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        ImageFormat::Jpeg
-    } else if bytes.starts_with(b"GIF8") {
-        ImageFormat::Gif
-    } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
-        ImageFormat::Webp
-    } else if bytes.starts_with(b"BM") {
-        ImageFormat::Bmp
-    } else if bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
-        ImageFormat::Ico
-    } else {
-        return None;
-    };
-    Some(FaviconImage(Arc::new(Image::from_bytes(
-        format,
-        bytes.to_vec(),
-    ))))
 }
 
 const FAVICON_PALETTE_SIZE: u64 = 12;

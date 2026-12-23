@@ -4,6 +4,7 @@ pub mod biometric;
 pub mod cli;
 pub mod cli_install;
 pub mod clipboard;
+pub mod custom_icon;
 pub mod domain;
 pub mod favicon;
 pub mod i18n;
