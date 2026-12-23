@@ -291,13 +291,16 @@ pub(super) fn limit(value: Option<usize>, unit: impl Fn(u64) -> String) -> Strin
     }
 }
 
-/// Text from the file as it is, or in quotes where it would not look like one
-/// line of text.
+/// Text from the file as it is, or in quotes where a person could take it for
+/// something else: a line break, a space at an end, nothing at all. Text that
+/// has quotes itself gets them too, so no two texts read alike.
 pub(super) fn on_one_line(text: &str) -> String {
-    if text.is_empty() || text.contains(char::is_control) {
-        format!("{text:?}")
-    } else {
+    let quoted = format!("{text:?}");
+    let is_plain = quoted[1..quoted.len() - 1] == *text && text.trim() == text;
+    if is_plain && !text.is_empty() {
         text.to_owned()
+    } else {
+        quoted
     }
 }
 
@@ -479,6 +482,30 @@ mod tests {
                 "••• (8 Zeichen) · die andere Fassung",
             ]
         );
+    }
+
+    /// What an address says is read as it is, and one that could pass for
+    /// something else is in quotes. No two of them read alike.
+    #[test]
+    fn text_from_the_file_stays_on_one_line() {
+        assert_eq!(on_one_line("cmd://open a"), "cmd://open a");
+        let odd = [
+            "",
+            "\"\"",
+            " ",
+            "a ",
+            "a\nb",
+            "\"a\\nb\"",
+            "a\u{2028}b",
+            "a\u{2029}b",
+            "a\u{202e}b",
+        ];
+        let shown = odd.map(on_one_line);
+        for (at, one) in shown.iter().enumerate() {
+            assert!(one.starts_with('"') && one.ends_with('"'), "{one}");
+            assert!(one.is_ascii() && !one.contains('\n'), "{one}");
+            assert!(!shown[at + 1..].contains(one), "{one} twice");
+        }
     }
 
     /// Two limits that differ never read alike.
