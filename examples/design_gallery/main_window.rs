@@ -37,6 +37,8 @@ use zeroize::Zeroizing;
 
 use crate::pages::{SECRET, caption};
 
+pub mod hard_cases;
+
 /// `de` while the gallery shows German, `en` otherwise.
 fn say(de: &'static str, en: &'static str) -> SharedString {
     if &*rust_i18n::locale() == "de" {
@@ -582,7 +584,7 @@ fn legend(team_count: usize, own_count: usize, cx: &App) -> Voice {
 fn private_groups(samples: &Samples, scene: Scene) -> Vec<(SharedString, Vec<EntryRow>)> {
     let account = SharedString::from("nora.weiss@hausboot.example");
     let web = |name, second: SharedString, site| {
-        let kind = say("Web-Login", "Web login");
+        let kind = SharedString::from("Login");
         mine(name, second, kind, samples.website(site))
     };
     let mail = web(say("Postfach", "Mailbox"), account.clone(), Site::Mail);
@@ -601,7 +603,7 @@ fn private_groups(samples: &Samples, scene: Scene) -> Vec<(SharedString, Vec<Ent
     );
     let note = mine(
         say("Schließfach am Bahnhof", "Locker at the station"),
-        say("Sichere Notiz", "Secure note"),
+        say("Notiz", "Note"),
         say("Notiz", "Note"),
         EntryTile::new(FpIcon::TypeNote),
     );
@@ -621,7 +623,7 @@ fn private_groups(samples: &Samples, scene: Scene) -> Vec<(SharedString, Vec<Ent
 
 /// The groups of the consultant's list with their rows.
 fn groups(samples: &Samples) -> Vec<(SharedString, Vec<EntryRow>)> {
-    let web = say("Web-Login", "Web login");
+    let web = SharedString::from("Login");
     let account = SharedString::from("n.weiss@nordhafen.example");
     vec![
         (
@@ -671,7 +673,7 @@ fn groups(samples: &Samples) -> Vec<(SharedString, Vec<EntryRow>)> {
             say("Notizen", "Notes"),
             vec![other(
                 say("Rufbereitschaft", "On-call duty"),
-                say("Sichere Notiz", "Secure note"),
+                say("Notiz", "Note"),
                 say("Notiz", "Note"),
                 EntryTile::new(FpIcon::TypeNote),
             )],
@@ -933,7 +935,7 @@ fn values(shape: EntryShape, lines: Vec<FieldLine>, rest: Vec<AnyElement>) -> Di
 /// A website of a private person's: where films are watched.
 fn films_entry(samples: &Samples, shape: EntryShape, _: &App) -> EntryColumn {
     let title = EntryTitle::new("title", shape, samples.website(Site::Films), "Filmkiste")
-        .what(say("Web-Zugang", "Web login"))
+        .what("Login")
         .place(say("Familie", "Family"))
         .who(VaultMark::own(), only_mine());
     let open = MainAction::new("open", shape, say("Website öffnen", "Open website"))
@@ -944,7 +946,7 @@ fn films_entry(samples: &Samples, shape: EntryShape, _: &App) -> EntryColumn {
             .on_copy(say("Benutzer kopieren", "Copy user"), |_, _, _| {}),
         password_line("password", shape),
         code_line("code", shape, 18),
-        FieldLine::identifier("website", shape, "Website", "filmkiste.example")
+        FieldLine::text("website", shape, "Website", "filmkiste.example")
             .on_copy(say("Website kopieren", "Copy website"), |_, _, _| {}),
     ];
     let notes = NoteText::notes(
@@ -1447,7 +1449,7 @@ fn row_parts(samples: &Samples, cx: &App) -> Div {
             other(
                 "Ersatzteil- und Lieferantenportal Nord Bremerhaven".into(),
                 "nathalie.weissenberger-extern@nordhafen.example".into(),
-                say("Web-Login", "Web login"),
+                SharedString::from("Login"),
                 samples.website(Site::Supplier),
             ),
         ),
@@ -1456,7 +1458,7 @@ fn row_parts(samples: &Samples, cx: &App) -> Div {
             other(
                 "Nordhafen Wiki".into(),
                 account,
-                say("Web-Login", "Web login"),
+                SharedString::from("Login"),
                 EntryTile::website(None),
             ),
         ),
@@ -1518,7 +1520,7 @@ fn head_parts(shape: EntryShape, samples: &Samples, cx: &App) -> Vec<Div> {
                 samples.website(Site::Supplier),
                 say("Lieferantenportal", "Supplier portal"),
             )
-            .what(say("Web-Zugang", "Web login"))
+            .what("Login")
             .place("Nordhafen AG")
             .who(
                 VaultMark::own(),
@@ -1692,6 +1694,16 @@ fn value_parts(shape: EntryShape) -> Vec<Div> {
             "an identifier, cut in the middle",
             FieldLine::identifier(
                 "v12",
+                shape,
+                "Server",
+                "nhp-ascs-lb.prod.rechenzentrum-nord.service.nordhafen.example",
+            )
+            .on_copy(say("Server kopieren", "Copy server"), |_, _, _| {}),
+        ),
+        part(
+            "a website, cut in the middle",
+            FieldLine::text(
+                "v12-website",
                 shape,
                 say("Website", "Website"),
                 "https://service.nordhafen.example/portal/lieferanten/anmeldung?mandant=100",

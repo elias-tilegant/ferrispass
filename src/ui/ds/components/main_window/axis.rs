@@ -5,6 +5,9 @@
 //! [`line`] is that row of two; the parts of the entry are made of it, and
 //! none of them sets a label or a value any other way. In a stacked entry the
 //! label stands above its value instead.
+//!
+//! A label may be a word of somebody's own, or a long German one. It is never
+//! cut: [`label`] gives it as many lines as it takes, and the row grows.
 
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -15,6 +18,7 @@ use gpui::{
 use super::EntryShape;
 use super::fold::{fold, more_below};
 use super::list_head::ZONE;
+use super::name::wrapped;
 use super::nodes::spoken;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
@@ -32,12 +36,33 @@ pub(super) enum Hairline {
     Above,
 }
 
-/// A label and its value on the axis. `top` is where the label starts below
+/// How far a label reaches into the margin before its last word goes to the
+/// next line, in points: "Systemnummer" is a little wider than the column of
+/// a narrow entry, and more so once it is changed.
+pub(super) const SPILL: f32 = 4.;
+
+/// What a value is called, in the room `shape` has for it: as many lines as
+/// it takes, set from the axis, or from the left in a stacked entry.
+pub(super) fn label(shape: EntryShape, words: impl Into<SharedString>) -> Div {
+    let words = wrapped(words)
+        .debug_selector(|| "fp-label".into())
+        .min_w(px(0.))
+        .max_w_full()
+        .text_style(TextStyle::Callout);
+    if shape.stacked() {
+        words
+    } else {
+        words.text_right()
+    }
+}
+
+/// A label and its value on the axis. `before` is what [`label`] returns, or
+/// a tile or a glyph in its place. `top` is where the label starts below
 /// the top of the line, in points, so that its text stands level with the
 /// value beside it.
 pub(super) fn line(
     shape: EntryShape,
-    label: Option<Div>,
+    before: Option<Div>,
     top: f32,
     value: Div,
     hairline: Hairline,
@@ -45,7 +70,6 @@ pub(super) fn line(
 ) -> Div {
     let colors = cx.ds().colors;
     let lined = hairline == Hairline::Above;
-    let styled = |label: Div| label.text_style(TextStyle::Callout).whitespace_nowrap();
     if shape.stacked() {
         return div()
             .flex()
@@ -56,9 +80,12 @@ pub(super) fn line(
                     .border_color(colors.entry_line.hsla)
                     .pt(u(10.))
             })
-            .children(
-                label.map(|label| styled(label).flex().text_color(colors.text_secondary.hsla)),
-            )
+            .children(before.map(|before| {
+                div()
+                    .flex()
+                    .text_color(colors.text_secondary.hsla)
+                    .child(before)
+            }))
             .child(value.w_full());
     }
     div()
@@ -70,10 +97,11 @@ pub(super) fn line(
                 .flex()
                 .flex_none()
                 .justify_end()
-                .w(u(shape.label()))
+                .ml(u(-SPILL))
+                .w(u(shape.label() + SPILL))
                 .pt(u(top))
                 .text_color(colors.text_secondary.hsla)
-                .children(label.map(styled)),
+                .children(before),
         )
         .child(value.flex_1().min_w(px(0.)).when(lined, |this| {
             this.border_t_1().border_color(colors.entry_line.hsla)
@@ -239,6 +267,50 @@ mod tests {
 
     use super::super::super::probe;
     use super::*;
+
+    /// A label stays in its column however long it is, at the left edge as
+    /// well, and the line grows with it. A stacked one has the whole width.
+    #[gpui::test]
+    fn a_long_label_takes_more_lines(cx: &mut TestAppContext) {
+        let words = [
+            "Wiederherstellungsschlüssel",
+            "Kundennummer (Rechnung) der Verwaltungsgesellschaft Nordhafen",
+            "رقم العميل للفاتورة الرئيسية",
+        ];
+        for width in [320., 350., 521., 601.] {
+            for words in words {
+                let shape = EntryShape::for_width(px(width), px(13.));
+                let cx = probe::window(cx, move |_, cx| {
+                    let value = div()
+                        .debug_selector(|| "value".into())
+                        .child(div().h(u(20.)));
+                    let row = line(
+                        shape,
+                        Some(label(shape, words)),
+                        15.,
+                        value,
+                        Hairline::Above,
+                        cx,
+                    );
+                    div()
+                        .debug_selector(|| "whole".into())
+                        .ml(px(200.))
+                        .w(u(width - 2. * shape.margin()))
+                        .child(row)
+                        .into_any_element()
+                });
+                let whole = cx.debug_bounds("whole").expect("the line");
+                let label = cx.debug_bounds("fp-label").expect("the label");
+                let value = cx.debug_bounds("value").expect("the value");
+                let at = format!("{words} at {width}: {label:?} in {whole:?}");
+                let spill = cx.update(|window, _| u(SPILL).to_pixels(window.rem_size()));
+                assert!(label.left() >= whole.left() - spill - px(0.5), "{at}");
+                assert!(label.right() <= whole.right() + px(0.5), "{at}");
+                assert!(label.bottom() <= whole.bottom() + px(0.5), "{at}");
+                assert!(!label.intersects(&value), "{at} and {value:?}");
+            }
+        }
+    }
 
     /// The lower edge of an entry fades while more follows, also when the
     /// caller keeps no scroll handle: the editor and the question on leaving

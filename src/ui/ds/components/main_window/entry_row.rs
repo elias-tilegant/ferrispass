@@ -6,6 +6,10 @@
 //! entry: new, changed, expires, expired, or the vault when it is not the one
 //! most of the list is in. Only production and what expires have a color.
 //!
+//! What is on the right gets at most half of a line, and in a compact row the
+//! name leaves a third to what is behind it, so that neither pushes the other
+//! out. Whatever is longer fades, with a tooltip.
+//!
 //! The row shows four things apart: the pointer over it, that it is selected,
 //! that the selection belongs to a list without the keyboard, and the ring of
 //! somebody who moves with the arrow keys. The list is one stop for Tab and
@@ -21,10 +25,10 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, HighlightStyle, InteractiveElement as _,
-    IntoElement, ParentElement as _, RenderOnce, Role, SharedString,
+    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, HighlightStyle,
+    InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
-    prelude::FluentBuilder as _, px,
+    prelude::FluentBuilder as _, px, relative,
 };
 
 use super::super::button::{ClickHandler, voiceover_press};
@@ -44,6 +48,13 @@ pub const ENTRY_ROW: (f32, f32) = (44., 28.);
 
 /// Between two rows of two lines, in points. Compact rows touch.
 pub const ENTRY_ROW_GAP: f32 = 2.;
+
+/// The most of a line for what stands at its end, in a compact row for the
+/// word and the role together.
+const END_SHARE: f32 = 0.5;
+
+/// The most of a compact row for the name, while something is behind it.
+const NAME_SHARE: f32 = 0.65;
 
 /// The one word a row may say about its entry, at the end of the second line.
 #[derive(Clone)]
@@ -79,7 +90,7 @@ impl RowName {
     /// The word of [`RowWord::News`] or [`RowWord::Due`]. The vault is one of
     /// the parts already.
     pub fn state(mut self, word: impl Into<SharedString>) -> Self {
-        self.state = Some(word.into());
+        self.state = Some(word.into()).filter(|word: &SharedString| !word.is_empty());
         self
     }
 
@@ -145,7 +156,7 @@ impl EntryRow {
     /// The second line: the user, or what a program or a note is. In a
     /// compact row it stands behind the name.
     pub fn second(mut self, line: impl Into<SharedString>) -> Self {
-        self.second = Some(line.into());
+        self.second = Some(line.into()).filter(|line: &SharedString| !line.is_empty());
         self
     }
 
@@ -158,12 +169,12 @@ impl EntryRow {
 
     /// The role of an SAP system as a word. Production is colored.
     pub fn role(mut self, word: impl Into<SharedString>, production: bool) -> Self {
-        self.role = Some((word.into(), production));
+        self.role = Some((word.into(), production)).filter(|(word, _)| !word.is_empty());
         self
     }
 
     pub fn word(mut self, word: RowWord) -> Self {
-        self.word = Some(word);
+        self.word = Some(word).filter(|word| !word.text().is_empty());
         self
     }
 
@@ -254,11 +265,15 @@ impl RenderOnce for EntryRow {
                 name.hover(group.clone(), hover)
             }
         };
+        let compact = self.compact;
+        let share = |part: Div| {
+            part.flex()
+                .min_w(px(0.))
+                .when(!compact, |this| this.max_w(relative(END_SHARE)))
+        };
         let role = self.role.map(|(word, production)| {
-            div()
+            share(div())
                 .debug_selector(|| "fp-entry-role".into())
-                .flex_none()
-                .whitespace_nowrap()
                 .text_style(TextStyle::Caption)
                 .line_height(u(16.))
                 .map(|this| {
@@ -269,7 +284,7 @@ impl RenderOnce for EntryRow {
                         this.text_color(colors.text_secondary.hsla)
                     }
                 })
-                .child(word)
+                .child(fading(word))
         });
         let word = self.word.map(|word| {
             let text = word.text().clone();
@@ -279,6 +294,7 @@ impl RenderOnce for EntryRow {
                     colors.status_attention_text.hsla,
                     Some(
                         glyph(FpIcon::Clock, IconSize::Chip12)
+                            .flex_none()
                             .text_color(colors.status_attention_text.hsla)
                             .into_any_element(),
                     ),
@@ -287,18 +303,15 @@ impl RenderOnce for EntryRow {
                     (colors.text_secondary.hsla, Some(mark.into_any_element()))
                 }
             };
-            div()
+            share(div())
                 .debug_selector(|| "fp-entry-word".into())
-                .flex()
-                .flex_none()
                 .items_center()
                 .gap(u(dimension::SPACE_4))
-                .whitespace_nowrap()
                 .text_style(TextStyle::Caption)
                 .line_height(u(16.))
                 .text_color(color)
                 .children(before)
-                .child(text)
+                .child(fading(text))
         });
         let line = || {
             div()
@@ -313,22 +326,38 @@ impl RenderOnce for EntryRow {
         } else {
             TextStyle::RowTitle
         };
+        let marked = HighlightStyle {
+            color: Some(colors.text_primary.hsla),
+            font_weight: Some(MEDIUM),
+            ..HighlightStyle::default()
+        };
         let texts = if self.compact {
-            let first = div()
-                .flex_none()
-                .max_w_full()
-                .flex()
-                .text_style(title)
-                .child(fading(self.name.clone()));
+            let share = if self.second.is_some() {
+                NAME_SHARE
+            } else {
+                1.
+            };
+            // Without a name what is behind it starts in its place.
+            let first = (!self.name.is_empty()).then(|| {
+                div()
+                    .debug_selector(|| "fp-entry-name".into())
+                    .flex_none()
+                    .max_w(relative(share))
+                    .flex()
+                    .text_style(title)
+                    .child(fading(self.name.clone()))
+            });
             let second = self.second.map(|second| {
                 div()
+                    .debug_selector(|| "fp-entry-second".into())
                     .flex()
                     .flex_1()
                     .min_w(px(0.))
                     .text_style(TextStyle::Body)
                     .text_color(colors.text_secondary.hsla)
-                    .child(fading(second).fill())
+                    .child(fading(second).marked(self.marked, marked).fill())
             });
+            let ends = word.is_some() || role.is_some();
             line()
                 .child(
                     div()
@@ -337,16 +366,22 @@ impl RenderOnce for EntryRow {
                         .min_w(px(0.))
                         .items_center()
                         .gap(u(dimension::SPACE_8))
-                        .child(first)
+                        .children(first)
                         .children(second),
                 )
-                .children(role)
+                .when(ends, |this| {
+                    this.child(
+                        div()
+                            .flex()
+                            .min_w(px(0.))
+                            .max_w(relative(END_SHARE))
+                            .items_center()
+                            .gap(u(dimension::SPACE_8))
+                            .children(word)
+                            .children(role),
+                    )
+                })
         } else {
-            let marked = HighlightStyle {
-                color: Some(colors.text_primary.hsla),
-                font_weight: Some(MEDIUM),
-                ..HighlightStyle::default()
-            };
             // Without anything to say on the second line the first stands in
             // the middle.
             let has_second = self.second.is_some() || word.is_some();
@@ -495,6 +530,95 @@ mod tests {
              Team Beratung, changed"
         );
         assert_eq!((row.selected, row.place), (Some(true), Some((3, 10))));
+    }
+
+    /// A row whose letters were searched in another text, or that has no
+    /// second line for them, is drawn all the same.
+    #[gpui::test]
+    fn marks_that_fit_nothing_are_left_out(cx: &mut TestAppContext) {
+        for compact in [false, true] {
+            for second in [None, Some("üö")] {
+                let cx = probe::window(cx, move |_, _| {
+                    let sid = Sid::parse("NHP").expect("a system id");
+                    let row = EntryRow::new(
+                        "row",
+                        EntryTile::monogram(&sid),
+                        "NHP 100",
+                        RowName::new(parts()),
+                    )
+                    .marked([1..3, 0..9])
+                    .word(RowWord::Due("expired".into()))
+                    .compact(compact);
+                    let row = match second {
+                        Some(second) => row.second(second),
+                        None => row,
+                    };
+                    div().w(px(304.)).child(row).into_any_element()
+                });
+                assert!(cx.debug_bounds("fp-entry-row").is_some());
+            }
+        }
+    }
+
+    /// Nothing a row says pushes something else out of it: a long name of a
+    /// vault leaves half of its line to the user, a long name in a compact
+    /// row leaves room for what is behind it, and each fades with a tooltip.
+    #[gpui::test]
+    fn every_word_of_a_row_keeps_its_room(cx: &mut TestAppContext) {
+        const VAULT: &str = "Gemeinschaftstresor Hauptverwaltung Nord";
+        const NAME: &str = "Musterhandel Verwaltungsgesellschaft mbH und Co. KG";
+        for (compact, name) in [(false, NAME), (true, NAME), (true, "NHP")] {
+            let cx = probe::window(cx, move |_, _| {
+                let sid = Sid::parse("NHP").expect("a system id");
+                let named = RowName::new(parts());
+                let row = EntryRow::new("row", EntryTile::monogram(&sid), name, named)
+                    .second("nathalie.weissenberger@nordhafen.example")
+                    .role("Qualitätssicherungssystem", false)
+                    .word(RowWord::Vault(VaultMark::own(), VAULT.into()))
+                    .compact(compact);
+                div().w(px(300.)).child(row).into_any_element()
+            });
+            let row = cx.debug_bounds("fp-entry-row").expect("the row");
+            for part in ["fp-entry-role", "fp-entry-word"] {
+                let place = cx.debug_bounds(part).expect(part);
+                assert!(place.right() <= row.right(), "{part}, compact {compact}");
+                assert!(place.size.width > px(30.), "{part}, compact {compact}");
+            }
+            let word = cx.debug_bounds("fp-entry-word").expect("the word");
+            let at = gpui::point(word.right() - px(12.), word.center().y);
+            assert!(heard::tooltip_at(cx, at).is_some(), "compact {compact}");
+            if compact {
+                let second = cx.debug_bounds("fp-entry-second").expect("the user");
+                assert!(second.size.width > px(10.), "{name}: {second:?}");
+                assert!(second.right() <= word.left(), "{name}: {second:?}");
+            } else {
+                // The user has the other half of the line.
+                let user = gpui::point(word.left() - px(20.), word.center().y);
+                assert!(heard::tooltip_at(cx, user).is_some());
+            }
+        }
+    }
+
+    /// In a compact row without a name the user starts where the name would.
+    #[gpui::test]
+    fn an_empty_name_takes_no_room(cx: &mut TestAppContext) {
+        let starts = ["", "NHP"].map(|name| {
+            let cx = probe::window(cx, move |_, _| {
+                let sid = Sid::parse("NHP").expect("a system id");
+                let named = RowName::new(parts());
+                let row = EntryRow::new("row", EntryTile::monogram(&sid), name, named)
+                    .second("N.WEISS")
+                    .compact(true);
+                div().w(px(300.)).child(row).into_any_element()
+            });
+            let part = if name.is_empty() {
+                "fp-entry-second"
+            } else {
+                "fp-entry-name"
+            };
+            cx.debug_bounds(part).expect(part).left()
+        });
+        assert_eq!(starts[0], starts[1]);
     }
 
     /// The ring of the arrow keys lies inside the edge of the row, and the

@@ -164,10 +164,11 @@ impl RenderOnce for Announcement {
 #[cfg(test)]
 pub(super) mod heard {
     use std::cell::RefCell;
+    use std::time::Duration;
 
     use gpui::{
-        AnyElement, App, Div, Element, KeyUpEvent, Keystroke, Role, Stateful, TestAppContext,
-        VisualTestContext, Window, accesskit,
+        AnyElement, App, Bounds, Div, Element, ElementId, KeyUpEvent, Keystroke, Modifiers, Pixels,
+        Point, Role, Stateful, TestAppContext, VisualTestContext, Window, accesskit,
     };
 
     use super::super::super::probe;
@@ -176,6 +177,11 @@ pub(super) mod heard {
     #[derive(Clone, Debug, PartialEq)]
     pub struct Heard {
         pub role: Role,
+        /// What GPUI tells the node apart by. A second one with the same key
+        /// in the same part never reaches VoiceOver.
+        pub key: Option<ElementId>,
+        /// The id for UI tests, or nothing.
+        pub id: String,
         pub name: String,
         pub description: String,
         pub value: String,
@@ -212,6 +218,8 @@ pub(super) mod heard {
         let text = |text: Option<&str>| text.unwrap_or_default().to_string();
         let heard = Heard {
             role: role.expect("an element that speaks has a role"),
+            key: element.id(),
+            id: text(node.author_id()),
             name: text(node.label()),
             description: text(node.description()),
             value: text(node.value()),
@@ -246,6 +254,19 @@ pub(super) mod heard {
         cx.simulate_keystrokes(key);
         let keystroke = Keystroke::parse(key).expect("a key");
         cx.simulate_event(KeyUpEvent { keystroke });
+    }
+
+    /// Where the tooltip with a whole text stands once the pointer has rested
+    /// at `at`, or none.
+    pub fn tooltip_at(cx: &mut VisualTestContext, at: Point<Pixels>) -> Option<Bounds<Pixels>> {
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        cx.debug_bounds("fp-whole-text")
     }
 
     /// The names of `heard`, in order.
