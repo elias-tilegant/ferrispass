@@ -1,6 +1,7 @@
 //! Input field events, the vault switcher, and picking a vault file.
 
 use super::*;
+use crate::platform::key_repeat;
 
 impl AppShell {
     pub(super) fn on_password_input_event(
@@ -50,7 +51,7 @@ impl AppShell {
     ) {
         match event {
             InputEvent::Change => cx.notify(),
-            InputEvent::PressEnter { .. } => {
+            InputEvent::PressEnter { .. } if !key_repeat::is_a_repeat() => {
                 let query = input.read(cx).value().to_string();
                 // Without a query the first row is the vault root, and the
                 // picker marks no Enter target. "Move to Group…" opens with an

@@ -746,7 +746,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if matches!(event, InputEvent::PressEnter { .. }) {
+        if matches!(event, InputEvent::PressEnter { .. }) && !key_repeat::is_a_repeat() {
             self.submit_group_form(window, cx);
         }
     }

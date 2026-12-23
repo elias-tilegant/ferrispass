@@ -5,7 +5,7 @@ use gpui::{MouseButton, MouseDownEvent, MouseUpEvent};
 use super::menu::MenuKind;
 use super::sign_in::Button;
 use super::*;
-use crate::app::actions::{EditEntry, MainPrimary};
+use crate::app::actions::{EditEntry, MainPrimary, RenameGroupOp};
 use crate::ui::vm::main::PressedBy;
 
 /// A production system with more notes than the page has room for.
@@ -332,6 +332,93 @@ fn the_line_of_the_neighbor_is_not_copied_after_a_sync(cx: &mut TestAppContext) 
         });
         cx.run_until_parked();
     });
+}
+
+// ------------------------------------------------------ after an answer --
+
+/// The button that gave the answer is gone, so the keyboard is in the list
+/// again and not nowhere.
+#[gpui::test]
+fn the_list_has_the_keyboard_after_an_answer(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let listed = |cx: &mut TestAppContext| {
+        app.with(cx, |view, window, _| view.list_focus.is_focused(window))
+    };
+    let asked = app.pick(cx, "NHP 100");
+    let no: [fn(&App, &mut TestAppContext, &EntryKey); 2] = [
+        |app, cx, _| app.keys(cx, "escape"),
+        |app, cx, key| {
+            app.with(cx, |view, window, cx| {
+                let click = ClickEvent::default();
+                view.pressed_with(&click, key, Button::Second, window, cx);
+            });
+        },
+    ];
+    for answer in no {
+        app.tab_to_the_button(cx);
+        app.tap(cx, "enter");
+        assert!(app.asks(cx) && !listed(cx));
+        answer(&app, cx, &asked);
+        assert!(!app.asks(cx) && listed(cx));
+    }
+
+    app.keys(cx, "cmd-backspace");
+    app.with(cx, |view, window, cx| {
+        view.go_to(Place::Trash, window, cx);
+        view.pick(&asked, window, cx);
+    });
+    for button in [Button::KeepIt, Button::DeleteForever] {
+        app.tab_to_the_button(cx);
+        app.with(cx, |view, window, cx| {
+            view.pressed_with(&ClickEvent::default(), &asked, Button::Second, window, cx);
+        });
+        app.wait(cx, A_MOMENT);
+        assert!(!listed(cx));
+        app.with(cx, |view, window, cx| {
+            view.pressed_with(&ClickEvent::default(), &asked, button, window, cx);
+        });
+        assert!(listed(cx), "{button:?}");
+    }
+    assert_eq!(app.in_trash(cx, &asked), None);
+}
+
+/// A form comes up while Return is still down, with the keyboard in its first
+/// field. That Return does not save what nobody has looked at yet.
+#[gpui::test]
+fn a_held_return_saves_no_form(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let key = app.pick(cx, "NHD 200");
+    let group_id = app.state.read_with(cx, |state, _| {
+        let vault = state.open_vault().expect("an open vault");
+        vault.snapshot().root.groups[0].id.clone()
+    });
+    let entry = Overlay::EditEntry {
+        entry_id: key.as_str().to_string(),
+    };
+    app.open_dialog(cx);
+    app.down(cx, "enter");
+    app.close_dialog(cx);
+    app.dispatch(cx, &EditEntry);
+    app.repeat(cx, "enter", 5);
+    app.up(cx, "enter");
+    assert_eq!(app.overlay(cx), entry);
+    app.tap(cx, "enter");
+    assert_eq!(app.overlay(cx), Overlay::None, "a new press saves it");
+
+    app.open_dialog(cx);
+    app.down(cx, "enter");
+    app.close_dialog(cx);
+    app.dispatch(
+        cx,
+        &RenameGroupOp {
+            group_id: group_id.clone(),
+        },
+    );
+    app.repeat(cx, "enter", 5);
+    app.up(cx, "enter");
+    assert_eq!(app.overlay(cx), Overlay::RenameGroup { group_id });
+    app.tap(cx, "enter");
+    assert_eq!(app.overlay(cx), Overlay::None, "a new press saves it");
 }
 
 // ------------------------------------------------- the button of a menu --

@@ -3,6 +3,7 @@
 //! password generator.
 
 use super::*;
+use crate::platform::key_repeat;
 
 impl AppShell {
     pub(super) fn clear_unlock_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -362,7 +363,8 @@ impl AppShell {
                 cx.notify();
             }
         }
-        if matches!(event, InputEvent::PressEnter { .. }) {
+        // The Return that opened the editor may still be down.
+        if matches!(event, InputEvent::PressEnter { .. }) && !key_repeat::is_a_repeat() {
             self.submit_entry_form(window, cx);
         }
     }
