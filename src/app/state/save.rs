@@ -69,33 +69,33 @@ impl AppState {
             })
     }
 
-    /// Build a merged save from the exact session that owns the file. This
-    /// retains the document's shared disk revision guard; constructing a free
-    /// payload here would let conflict resolution bypass external-change
-    /// detection and overwrite a newer file from another KeePass client.
-    pub(super) fn save_payload_for_database_for_session(
+    /// The document of the exact session that owns the file. A merged save is
+    /// built from it, which retains the document's shared disk revision guard;
+    /// constructing a free payload would let conflict resolution bypass
+    /// external-change detection and overwrite a newer file from another
+    /// KeePass client.
+    pub(super) fn document_for_session(
         &self,
         target: &Path,
         session_id: VaultSessionId,
-        database: Database,
-    ) -> Option<SavePayload> {
+    ) -> Option<&VaultDocument> {
         if let VaultStatus::Open { document, path, .. } = &self.vault
             && path == target
             && self.active_vault_session_id == Some(session_id)
         {
-            return Some(document.save_payload_for_database(database));
+            return Some(document);
         }
         if let Some(session) = self
             .parked
             .get(target)
             .filter(|session| session.session_id == session_id)
         {
-            return Some(session.document.save_payload_for_database(database));
+            return Some(&session.document);
         }
         self.deferred_lock_sessions
             .get(&session_id)
             .filter(|session| session.path == target)
-            .map(|session| session.document.save_payload_for_database(database))
+            .map(|session| &*session.document)
     }
 
     /// Run or queue a save for an exact vault session. The per-path slot still

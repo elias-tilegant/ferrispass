@@ -711,7 +711,7 @@ impl AppState {
         &mut self,
         target: &Path,
         session_id: VaultSessionId,
-        database: Database,
+        merged: DecodedDatabase,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.active_vault_session_id == Some(session_id) && self.is_active_vault(target) {
@@ -726,7 +726,7 @@ impl AppState {
                 ..
             } = &mut self.vault
             {
-                document.replace_database(database);
+                document.replace_database(merged);
                 let entries =
                     entries_for_selection(document.snapshot(), selection, search_query, last_used);
                 if !entries
@@ -747,7 +747,7 @@ impl AppState {
             .get_mut(target)
             .filter(|parked| parked.session_id == session_id)
         {
-            parked.document.replace_database(database);
+            parked.document.replace_database(merged);
             let entries = entries_for_selection(
                 parked.document.snapshot(),
                 &parked.selection,
@@ -771,7 +771,7 @@ impl AppState {
             .get_mut(&session_id)
             .filter(|deferred| deferred.path == target)
         {
-            deferred.document.replace_database(database);
+            deferred.document.replace_database(merged);
             return true;
         }
         false
@@ -785,7 +785,7 @@ impl AppState {
         session: SyncSession,
         base_generation: u64,
         pending_session: Option<VaultSessionId>,
-        database: Database,
+        merged: DecodedDatabase,
     ) -> bool {
         if pending_session.is_some() {
             return false;
@@ -800,7 +800,7 @@ impl AppState {
         if deferred.document.generation() != base_generation {
             return false;
         }
-        deferred.document.replace_database(database);
+        deferred.document.replace_database(merged);
         true
     }
 }
