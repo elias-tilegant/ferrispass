@@ -406,8 +406,8 @@ app_settings:
       en: Type in with a shortcut
       de: Per Kürzel eintippen
     about:
-      en: FerrisPass types user and password into the window in front of you when exactly one entry safely fits it.
-      de: FerrisPass tippt Benutzer und Passwort in das Fenster vor dir, wenn genau ein Eintrag sicher dazu passt.
+      en: FerrisPass types user and password into the window in front of you when exactly one entry safely fits it. For a browser, select the entry yourself and press ⇧⌘T in FerrisPass.
+      de: FerrisPass tippt Benutzer und Passwort in das Fenster vor dir, wenn genau ein Eintrag sicher dazu passt. Für den Browser wählst du den Eintrag selbst und drückst in FerrisPass ⇧⌘T.
     permission:
       en: Permission is missing
       de: Erlaubnis fehlt noch

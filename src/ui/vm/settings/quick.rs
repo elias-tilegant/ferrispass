@@ -661,6 +661,27 @@ mod tests {
         assert!(missing.permission.is_some());
     }
 
+    /// The row names the keys, which are fixed in the main window.
+    #[gpui::test]
+    fn typing_in_says_what_to_do_in_a_browser(cx: &mut TestAppContext) {
+        keyboard::reset();
+        crate::ui::windows::panel::tests::open_app_without_a_window(cx, &[]);
+        let keys = gpui::Keystroke::parse("shift-cmd-t").expect("a keystroke");
+        let does = cx.update(|cx| {
+            cx.all_bindings_for_input(&[keys])
+                .iter()
+                .map(|binding| binding.action().name().to_owned())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(does, ["ferrispass::PerformAutoTypeForSelected"]);
+        let says = || facts().page().typing.about.text;
+        assert!(says().ends_with("select the entry yourself and press ⇧⌘T in FerrisPass."));
+        german(|| {
+            let end = "wählst du den Eintrag selbst und drückst in FerrisPass ⇧⌘T.";
+            assert!(says().ends_with(end), "{}", says());
+        });
+    }
+
     #[test]
     fn an_order_shows_what_it_types() {
         let usual = order(sequence::DEFAULT_SEQUENCE);
