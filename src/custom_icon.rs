@@ -10,10 +10,10 @@
 //! 2. Of an ICO one picture is read ([`Picture::best_of_ico`]). It has to be
 //!    a PNG, for which the rules of any PNG hold, or an uncompressed BMP of
 //!    32 or 24 bits a pixel ([`Bitmap`]). One with a palette is not read.
-//! 3. At most [`MAX_BYTES`] bytes, [`MAX_SIDE`] pixels on a side and
-//!    [`MAX_PICTURES`] pictures in an ICO, each inside the data and clear of
-//!    the others. [`Picture::find`] checks all of it, by the headers, before
-//!    anything is decoded or allocated.
+//! 3. At most [`MAX_BYTES`] bytes, [`MAX_SIDE`] pixels on a side of the
+//!    picture that is read, and [`MAX_PICTURES`] pictures in an ICO, each
+//!    inside the data and clear of the others. [`Picture::find`] checks all
+//!    of it, by the headers, before anything is decoded or allocated.
 //! 4. The PNG decoder gets the chunks the picture is made of and no others
 //!    ([`picture_only`]). A color profile, a text or an animation is packed
 //!    data of its own, which can inflate to a thousand times its size. It
@@ -28,7 +28,8 @@
 //!
 //! One icon is cheap then, but a vault can hold thousands, and packed they
 //! take next to no room in the file. All icons of a vault together get
-//! [`MAX_COST`]; the ones past it are not drawn.
+//! [`MAX_COST`]. One that no longer fits is not drawn; a cheaper one behind
+//! it still can be.
 //!
 //! An icon is drawn smaller than it is or as large as it is, never larger
 //! ([`FaviconImage::fitted`]), and it never stands in for an entry's title or
@@ -37,9 +38,10 @@
 //!
 //! The snapshot is built again after every change to the vault, on the main
 //! thread. [`CustomIcons`] keeps what was decoded, so that costs a hash for
-//! each icon and not a decode, however many entries share the icon.
+//! each icon and not a decode, however many entries share the icon. The many
+//! icons that opening a vault or a merge can bring in are decoded in the
+//! background, before the main thread gets the vault.
 
-use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -61,15 +63,25 @@ pub const MAX_SIDE: u32 = 512;
 /// four and none more than ten.
 const MAX_PICTURES: usize = 32;
 
-/// What the icons of one vault may cost together, by [`cost`]: at the very
-/// worst about 1.5 seconds of decoding each time the vault is opened. Icons
-/// of 128 pixels a side and 8 KB fit 1,300 times.
+/// What the icons of one vault may cost together, by [`cost`]. Icons of 128
+/// pixels a side and 8 KB fit 1,300 times. The worst vault tried, made to be
+/// slow, took 5.7 seconds to decode, and one second without the trick that
+/// [`cost`] describes. Opening a vault and a merge decode in the background.
+/// The main thread decodes only what a change in the vault itself brings in,
+/// or makes room for by deleting other icons.
 const MAX_COST: usize = 16 * 1024 * 1024;
 
 /// The most bytes of icons that are hashed each time a snapshot is built,
-/// which is after every change: about 0.13 seconds. Only a vault with
-/// hundreds of icons that are the same or past [`MAX_COST`] gets there.
+/// which is after every change: about 0.15 seconds. Only a vault with
+/// hundreds of large icons that are the same or past [`MAX_COST`] gets there,
+/// or one with more than 100,000 icons.
 const MAX_HASHED: usize = 64 * 1024 * 1024;
+
+/// What every icon counts on top of its bytes in both budgets, however small
+/// it is, so that there is an end to how many are looked at and kept. One of
+/// a single pixel takes 4 microseconds to decode and keep, and one that is
+/// refused by its headers half of one, each time it is looked at.
+const EACH: usize = 512;
 
 /// The longest side of the image that is kept, in pixels. Enough for 28
 /// points on a Retina display, the size of a row in the main window.
@@ -137,11 +149,19 @@ impl<'a> Picture<'a> {
                 return None;
             }
         }
-        // One size can be there several times, in fewer colors as well.
+        // One size can be there several times, in fewer colors as well. A BMP
+        // of any other number of bits is not read, so 0 goes before those: it
+        // says nothing, and is common for a PNG.
         let best = entries.min_by_key(|entry| {
             let side = entry.longest_side();
             let too_small = side < KEPT_SIDE;
-            (too_small, side.abs_diff(KEPT_SIDE), Reverse(entry.bits))
+            let depth = match entry.bits {
+                32 => 0,
+                24 => 1,
+                0 => 2,
+                _ => 3,
+            };
+            (too_small, side.abs_diff(KEPT_SIDE), depth)
         })?;
         let data = &bytes[best.start as usize..best.end as usize];
         let picture = Self::png(data).or_else(|| Bitmap::find(data))?;
@@ -149,6 +169,8 @@ impl<'a> Picture<'a> {
     }
 
     fn decode(&self) -> Option<FaviconImage> {
+        #[cfg(test)]
+        decodes::count();
         let pixels = match &self.data {
             Data::Png(bytes) => Pixmap::decode_png(&picture_only(bytes)?).ok()?,
             Data::Bitmap(bitmap) => bitmap.pixels(self.size)?,
@@ -196,7 +218,9 @@ const PICTURE_CHUNKS: [&[u8; 4]; 5] = [b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEN
 /// without what stands behind its end. `None` when a chunk runs out of the
 /// data, the end is missing or a palette is not a list of 1 to 256 colors:
 /// on such a palette the decoder panics, which would end the app. All else,
-/// the checksums too, is the decoder's to check.
+/// the checksums too, is the decoder's to check. It refuses a second header,
+/// palette or list of transparent colors before it makes room for one, and
+/// reads nothing behind the pixels.
 fn picture_only(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut rest = bytes.strip_prefix(&SIGNATURE)?;
     let mut picture = SIGNATURE.to_vec();
@@ -324,10 +348,6 @@ impl<'a> Bitmap<'a> {
         let (with_alpha, _) = self.colors.as_chunks::<4>();
         let has_alpha = self.depth == 4 && with_alpha.iter().any(|pixel| pixel[3] != 0);
         let mask = if has_alpha { None } else { Some(self.mask?) };
-        // Zeros throughout are an empty picture, not a black square.
-        if mask.is_some_and(|mask| self.colors.iter().chain(mask).all(|byte| *byte == 0)) {
-            return None;
-        }
         let alpha = |x: usize, y: usize, color: &[u8]| match mask {
             None => color[3],
             Some(mask) if mask[y * row(width, 1) + x / 8] & (0x80 >> (x % 8)) != 0 => 0,
@@ -343,6 +363,12 @@ impl<'a> Bitmap<'a> {
                 *pixel = ColorU8::from_rgba(color[2], color[1], color[0], alpha).premultiply();
             }
         }
+        // Zeros for every pixel are an empty picture, not a black square. What
+        // the rows are filled up with does not count, whatever it is.
+        let black = ColorU8::from_rgba(0, 0, 0, 255).premultiply();
+        if mask.is_some() && pixels.pixels().iter().all(|pixel| *pixel == black) {
+            return None;
+        }
         Some(pixels)
     }
 }
@@ -352,14 +378,16 @@ fn row(width: u32, bits: usize) -> usize {
     (width as usize * bits).div_ceil(32) * 4
 }
 
-/// What an icon of `length` bytes costs at most to decode: one for each byte
-/// and one for every 4 pixels. In a release build on an M-series Mac a byte
-/// takes up to 45 ns, when it is packed as tightly as possible, and 4 pixels
-/// up to 90 ns, in a PNG that is interlaced, filtered and has a transparent
-/// color. An ICO counts with all of its bytes and the pixels of the one
-/// picture that is read; one that is not packed takes less.
+/// What an icon of `length` bytes costs at most to decode: [`EACH`], one for
+/// each byte and one for every 4 pixels. In a release build on an M3 Pro, 4
+/// pixels take up to 90 ns, in a PNG that is interlaced, filtered and has a
+/// transparent color. A byte takes up to 50 ns when it is packed as tightly as
+/// possible. It takes up to 330 ns in data no encoder has a reason to write:
+/// thousands of empty blocks, each with a table of codes that has to be set
+/// up. An ICO counts with all of its bytes and the pixels of the one picture
+/// that is read; one that is not packed takes less.
 fn cost(length: usize, (width, height): (u32, u32)) -> usize {
-    length + (width as usize * height as usize).div_ceil(4)
+    EACH + length + (width as usize * height as usize).div_ceil(4)
 }
 
 /// `pixels` with a longest side of at most [`KEPT_SIDE`], in the same
@@ -428,7 +456,9 @@ fn shares(from: u32, to: u32) -> Vec<Vec<(u32, f32)>> {
 type Decoded = HashMap<[u8; 32], Option<FaviconImage>>;
 
 /// The decoded icons of one open vault. It belongs to the vault's document
-/// and goes away with it when the vault locks.
+/// and goes away with it when the vault locks. A merge that is being saved
+/// has a copy, which goes away with the merge.
+#[derive(Clone)]
 pub(crate) struct CustomIcons {
     decoded: Decoded,
     /// The icons of the snapshot before, while a new one is built.
@@ -441,7 +471,8 @@ pub(crate) struct CustomIcons {
     /// a change as when the vault was opened.
     left: usize,
     budget: usize,
-    /// How many more bytes the snapshot that is built may hash.
+    /// How many more bytes the snapshot that is built may hash, with [`EACH`]
+    /// for every icon it looks at.
     to_hash: usize,
 }
 
@@ -486,7 +517,9 @@ impl CustomIcons {
     }
 
     fn look_up(&mut self, bytes: &[u8]) -> Option<FaviconImage> {
-        // What is over a limit costs nothing, not even a hash.
+        // Counted before anything is looked at: an icon that is refused by
+        // its headers is not kept, so it is looked at after every change.
+        self.to_hash = self.to_hash.checked_sub(EACH)?;
         let picture = Picture::find(bytes)?;
         self.to_hash = self.to_hash.checked_sub(bytes.len())?;
         let key: [u8; 32] = Sha256::digest(bytes).into();
@@ -501,11 +534,73 @@ impl CustomIcons {
     }
 }
 
+/// How many icons were decoded on the main thread and how many in the
+/// background, for tests of the app. Both are the same thread there, so the
+/// test's scheduler is asked which of the two it is running.
+#[cfg(test)]
+pub(crate) mod decodes {
+    use std::cell::RefCell;
+
+    use gpui::BackgroundExecutor;
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub(crate) struct Decodes {
+        pub(crate) on_main: usize,
+        pub(crate) in_background: usize,
+    }
+
+    struct Watch {
+        executor: BackgroundExecutor,
+        each: Box<dyn Fn()>,
+        seen: Decodes,
+    }
+
+    thread_local! {
+        static WATCH: RefCell<Option<Watch>> = const { RefCell::new(None) };
+    }
+
+    /// Counts from here on, for the test that runs on `executor`.
+    pub(crate) fn watch(executor: BackgroundExecutor) {
+        watch_each(executor, || ());
+    }
+
+    /// The same, and calls `each` before every icon that is decoded.
+    pub(crate) fn watch_each(executor: BackgroundExecutor, each: impl Fn() + 'static) {
+        WATCH.set(Some(Watch {
+            executor,
+            each: Box::new(each),
+            seen: Decodes::default(),
+        }));
+    }
+
+    /// The icons decoded since [`watch`], after which nothing is counted.
+    pub(crate) fn take() -> Decodes {
+        WATCH.take().expect("a test that watches").seen
+    }
+
+    pub(super) fn count() {
+        WATCH.with_borrow_mut(|watch| {
+            let Some(watch) = watch else {
+                return;
+            };
+            (watch.each)();
+            if watch.executor.is_main_thread() {
+                watch.seen.on_main += 1;
+            } else {
+                watch.seen.in_background += 1;
+            }
+        });
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use gpui::{point, px, size};
+    use keepass::Database;
 
     use super::*;
+    use crate::domain::{VaultGroup, VaultSnapshot};
+    use crate::keepass::{DecodedDatabase, VaultDocument};
 
     /// A PNG of `width` by `height` pixels in one color.
     pub(crate) fn png(width: u32, height: u32) -> Vec<u8> {
@@ -826,6 +921,42 @@ pub(crate) mod tests {
         }
     }
 
+    /// What the header, the colors and the transparent colors say counts once.
+    /// The decoder refuses a second one before it acts on it, takes a list of
+    /// transparent colors of any length, and does not get to what stands
+    /// behind the pixels.
+    #[test]
+    fn a_chunk_that_is_there_twice_does_no_harm() {
+        let huge = [&60_000_u32.to_be_bytes().repeat(2)[..], &[16, 6, 0, 0, 1]].concat();
+        let colors = |count: usize| (b"PLTE", vec![90; 3 * count]);
+        let clear = |length: usize| (b"tRNS", vec![200; length]);
+        let pixels = (b"IDAT", stored(&[0; 12]));
+        let good = [colors(256), clear(256), pixels.clone()];
+        let shows = |chunks: &[Chunk]| {
+            let png = assembled(3, 3, chunks);
+            let image = decode(&png);
+            assert_eq!(image, decode(&ico(&[(3, 8, png)])));
+            image.is_some()
+        };
+        assert!(shows(&good));
+        let header: Chunk = (b"IHDR", huge);
+        for twin in [header, colors(256), colors(1), clear(256), clear(1)] {
+            for at in 0..=good.len() {
+                let mut chunks = good.to_vec();
+                chunks.insert(at, twin.clone());
+                let read = at < good.len();
+                assert_eq!(shows(&chunks), !read, "{:?} at {at}", twin.0);
+            }
+        }
+        for length in [0, 1, 255, 257, 100_000] {
+            assert!(shows(&[colors(256), clear(length), pixels.clone()]));
+            assert!(shows(&[colors(1), clear(length), pixels.clone()]));
+        }
+        assert!(!shows(&[clear(1), colors(1), pixels.clone()]));
+        // An end with data in it is an end.
+        assert!(shows(&[colors(1), pixels, (b"IEND", vec![1; 1_000])]));
+    }
+
     /// Both kinds of picture an ICO can hold come out as they were painted,
     /// the right way up. The PNG in one is the PNG it would be alone.
     #[test]
@@ -869,8 +1000,9 @@ pub(crate) mod tests {
     }
 
     /// The smallest picture of at least 64 pixels, else the largest, and at
-    /// one size the one with the most colors. The directory decides, and when
-    /// that picture is broken none of the others stands in.
+    /// one size the one with the most colors that can be read as a BMP. The
+    /// directory decides, and when that picture is broken none of the others
+    /// stands in.
     #[test]
     fn the_best_picture_of_an_ico_is_read_and_no_other() {
         // The picture that is read says which one it is by its color.
@@ -892,6 +1024,9 @@ pub(crate) mod tests {
             (&[(256, 32), (128, 32), (72, 32), (63, 32)], 2),
             (&[(256, 32), (48, 32)], 0),
             (&[(32, 1), (32, 32), (32, 8)], 1),
+            (&[(32, 24), (32, 32)], 1),
+            (&[(32, 0), (32, 24)], 1),
+            (&[(32, 8), (32, 16), (32, 0), (32, 48)], 2),
             (&[(32, 32), (32, 32)], 0),
         ] {
             assert_eq!(holding(sides, None), Some(best), "{sides:?}");
@@ -900,6 +1035,12 @@ pub(crate) mod tests {
                 assert_eq!(holding(sides, Some(other)), Some(best), "{sides:?}");
             }
         }
+        // A PNG whose bits the directory leaves out, next to a BMP with a
+        // palette, which is not read.
+        let few_colors = bitmap((32, 32), 8, |_, _| COPPER, |_, _| false);
+        assert!(decode(&ico(&[(32, 8, few_colors.clone())])).is_none());
+        let both = ico(&[(32, 8, few_colors), (32, 0, png(32, 32))]);
+        assert_eq!(decode(&both), decode(&png(32, 32)));
     }
 
     /// The PNG in an ICO has no way around what holds for any PNG.
@@ -1100,6 +1241,24 @@ pub(crate) mod tests {
             assert!(shows(bits, &no_alpha, &|_, _| true).is_none(), "{bits}");
         }
 
+        // What fills up a row says nothing, about an empty picture either.
+        let filled_up = |bits: usize, color: &dyn Fn(u32, u32) -> [u8; 4]| {
+            let mut picture = bitmap(size, bits, color, |_, _| false);
+            let (colors, mask) = picture[40..].split_at_mut(row(33, bits) * 33);
+            for line in colors.chunks_exact_mut(row(33, bits)) {
+                line[33 * bits / 8..].fill(0xFF);
+            }
+            for line in mask.chunks_exact_mut(row(33, 1)) {
+                line[4] |= 0x7F;
+                line[5..].fill(0xFF);
+            }
+            decode(&ico(&[(33, bits as u16, picture)]))
+        };
+        for bits in [24, 32] {
+            assert!(filled_up(bits, &black).is_none(), "{bits}");
+            assert_eq!(filled_up(bits, &no_alpha), all_of_it, "{bits}");
+        }
+
         // Some files end before the mask, which matters without an alpha.
         let cut = |bits: u16, color: &dyn Fn(u32, u32) -> [u8; 4]| {
             let mut picture = bitmap(size, bits.into(), color, |_, _| false);
@@ -1197,8 +1356,11 @@ pub(crate) mod tests {
                         1 => data.resize(data.len() + random(9), 7),
                         2 => data.resize(764 + random(9), 7),
                         3 => {
-                            let twin = chunks[at].clone();
-                            chunks.push(twin);
+                            let twin = match random(3) {
+                                0 => (b"IHDR", vec![random(3) as u8; 13]),
+                                _ => chunks[at].clone(),
+                            };
+                            chunks.insert(random(chunks.len() + 1), twin);
                         }
                         4 => kind = [0, 2, 3, 4, 6][random(5)],
                         _ => {
@@ -1338,7 +1500,7 @@ pub(crate) mod tests {
             assert!(icons.image(three, b"no picture").is_none());
         });
         assert!(icons.decoded.is_empty(), "not even a hash is kept");
-        assert_eq!(icons.left, icons.budget, "and it costs nothing");
+        assert_eq!(icons.left, icons.budget, "and nothing is decoded");
     }
 
     /// Ten thousand entries can share one icon. While a snapshot is built its
@@ -1395,7 +1557,7 @@ pub(crate) mod tests {
         // An ICO counts with all of its bytes, also what is not read of it.
         let mut large = plain_ico(32);
         large.resize(large.len() + 1_000, 0);
-        let price = large.len() + 32 * 32 / 4;
+        let price = EACH + large.len() + 32 * 32 / 4;
         for (budget, shown) in [(price, true), (price - 1, false)] {
             let mut icons = CustomIcons::with_budget(budget);
             let icon = icons.rebuild(|icons| icons.image(Uuid::from_u128(1), &large));
@@ -1405,6 +1567,52 @@ pub(crate) mod tests {
         let largest = cost(MAX_BYTES, (MAX_SIDE, MAX_SIDE));
         assert!(MAX_COST / largest >= 50, "room for many of the largest");
         assert!(MAX_COST / cost(8 * 1024, (128, 128)) >= 1_300);
+        // The smallest there are: hardly a byte and a single pixel.
+        assert!(
+            MAX_COST / cost(0, (1, 1)) < 33_000,
+            "an end to their number"
+        );
+    }
+
+    /// What is decoded ahead for a merged database is what its document then
+    /// shows, also when not every icon fits into the budget: nothing is left
+    /// to decode, and nothing was decoded for no use, such as the icon of an
+    /// old version of an entry.
+    #[gpui::test]
+    fn a_merged_database_has_the_icons_its_document_shows(cx: &mut gpui::TestAppContext) {
+        let icon = |at: u8| {
+            let mut bytes = png(32, 32);
+            bytes.push(at);
+            bytes
+        };
+        let mut database = Database::new();
+        for at in 0..3 {
+            let mut root = database.root_mut();
+            let mut entry = root.add_entry();
+            entry.set_icon_custom_new(icon(10 + at));
+            let mut entry = entry.track_changes();
+            entry.as_mut().set_icon_custom_new(icon(at));
+        }
+        assert_eq!(database.num_custom_icons(), 6);
+        let two = 2 * cost(icon(0).len(), (32, 32));
+        let empty = VaultSnapshot::new(VaultGroup::default());
+        let mut document = VaultDocument::new(Database::new(), empty, "pw".into(), None)
+            .with_icons(CustomIcons::with_budget(two));
+
+        decodes::watch(cx.executor());
+        let merged = DecodedDatabase::new(database, document.known_icons());
+        assert_eq!(
+            decodes::take().on_main,
+            2,
+            "two fit, and the test is on main"
+        );
+
+        decodes::watch(cx.executor());
+        document.replace_database(merged);
+        assert_eq!(decodes::take(), decodes::Decodes::default());
+        let entries = document.snapshot().live_entries();
+        let shown = entries.iter().filter(|entry| entry.favicon.image.is_some());
+        assert_eq!((entries.len(), shown.count()), (3, 2));
     }
 
     /// The same large icon under many ids costs the budget once, but a hash
@@ -1413,7 +1621,7 @@ pub(crate) mod tests {
     #[test]
     fn only_so_many_bytes_are_hashed_for_a_snapshot() {
         let icon = padded(MAX_BYTES);
-        let within = MAX_HASHED / MAX_BYTES;
+        let within = MAX_HASHED / (EACH + MAX_BYTES);
         let mut icons = CustomIcons::default();
         for snapshot in ["opened", "changed"] {
             icons.rebuild(|icons| {
@@ -1425,6 +1633,29 @@ pub(crate) mod tests {
         }
         // The bytes alone never get there before the budget is spent.
         const { assert!(MAX_HASHED >= 4 * MAX_COST) }
+    }
+
+    /// An icon that is refused by its headers is not kept, so it is looked at
+    /// again after every change. There is an end to that as well, and it is
+    /// far behind what any vault of real icons needs.
+    #[test]
+    fn only_so_many_refused_icons_are_looked_at_for_a_snapshot() {
+        let good = plain_ico(16);
+        let mut broken = good.clone();
+        broken[6] = 17;
+        assert!(Picture::find(&broken).is_none());
+        let within = MAX_HASHED / EACH;
+        assert!(within > 100_000);
+        for (refused, shown) in [(within - 10, true), (within, false)] {
+            let mut icons = CustomIcons::default();
+            icons.rebuild(|icons| {
+                for at in 0..refused {
+                    assert!(icons.image(Uuid::from_u128(at as u128), &broken).is_none());
+                }
+                let last = icons.image(Uuid::from_u128(u128::MAX), &good);
+                assert_eq!(last.is_some(), shown, "after {refused}");
+            });
+        }
     }
 
     /// Nothing else in the app turns bytes into an image: the vault's icons

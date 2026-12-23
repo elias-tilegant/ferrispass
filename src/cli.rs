@@ -18,7 +18,7 @@ use zeroize::Zeroizing;
 use crate::{
     biometric::{BiometricRegistry, BiometricStore, RetrieveOptions},
     domain::{CustomField, VaultEntry, VaultGroup},
-    keepass::{EntryDraft, KeePassRepository, VaultDocument},
+    keepass::{DecodedDatabase, EntryDraft, KeePassRepository, VaultDocument},
 };
 
 const SCHEMA: &str = "ferrispass-cli/v1";
@@ -1083,6 +1083,7 @@ fn execute_sync(
             .save_payload_for_database(merged.clone())
             .save_to(vault)
             .map_err(|e| CliError::new("save_failed", 7, e.to_string()))?;
+        let merged = DecodedDatabase::new(merged, document.known_icons());
         document.replace_database(merged);
         receipt.bytes()
     } else {

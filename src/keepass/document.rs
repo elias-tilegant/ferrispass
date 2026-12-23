@@ -22,6 +22,28 @@ use zeroize::Zeroizing;
 /// Single canonical casing on write keeps the database tidy.
 pub const FAVORITE_TAG: &str = "Favorite";
 
+/// A database with its custom icons decoded: the only form in which
+/// [`VaultDocument::replace_database`] takes one. A merge can bring in icons
+/// that take seconds to decode, so whoever has a new database makes this of
+/// it in the background, and the main thread only puts it in place.
+pub(crate) struct DecodedDatabase {
+    database: Database,
+    icons: CustomIcons,
+}
+
+impl DecodedDatabase {
+    /// Decodes the icons that `known`, those of the document the database is
+    /// for, does not have yet.
+    pub(crate) fn new(database: Database, known: CustomIcons) -> Self {
+        let mut icons = known;
+        // Built to be thrown away. It asks for the same icons in the same
+        // order as the snapshot of the document will, so the same ones fit
+        // into the budget and none is left to decode then.
+        drop(snapshot_with_icons(&database, &mut icons));
+        Self { database, icons }
+    }
+}
+
 pub struct VaultDocument {
     database: Database,
     snapshot: Arc<VaultSnapshot>,
@@ -326,10 +348,18 @@ impl VaultDocument {
         }
     }
 
+    /// The icons decoded so far, for [`DecodedDatabase::new`]. The images are
+    /// shared, not copied.
+    pub(crate) fn known_icons(&self) -> CustomIcons {
+        self.icons.clone()
+    }
+
     /// Install an already-published merge result without replacing the
     /// document's credentials or shared storage revision.
-    pub fn replace_database(&mut self, database: Database) {
+    pub(crate) fn replace_database(&mut self, merged: DecodedDatabase) {
+        let DecodedDatabase { database, icons } = merged;
         self.database = database;
+        self.icons = icons;
         self.refresh_snapshot();
     }
 

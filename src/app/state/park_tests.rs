@@ -10,6 +10,10 @@ use keepass::{Database, db::fields};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+fn empty_database() -> DecodedDatabase {
+    DecodedDatabase::new(Database::new(), Default::default())
+}
+
 fn fresh_open(state: &mut AppState, path: PathBuf, password: &str) {
     let document = VaultDocument::new(
         Database::new(),
@@ -1602,7 +1606,7 @@ fn failed_merge_never_overwrites_newer_quarantined_mutations() {
         sync_session_of(session_id),
         base_generation,
         Some(session_id),
-        Database::new(),
+        empty_database(),
     ));
     assert_eq!(
         state.document_generation_for_session(&path, session_id),
@@ -1614,7 +1618,7 @@ fn failed_merge_never_overwrites_newer_quarantined_mutations() {
         .get_mut(&session_id)
         .expect("quarantined session")
         .document
-        .replace_database(Database::new());
+        .replace_database(empty_database());
     let newer_generation = state
         .document_generation_for_session(&path, session_id)
         .expect("newer quarantined generation");
@@ -1624,7 +1628,7 @@ fn failed_merge_never_overwrites_newer_quarantined_mutations() {
         sync_session_of(session_id),
         base_generation,
         None,
-        Database::new(),
+        empty_database(),
     ));
     assert_eq!(
         state.document_generation_for_session(&path, session_id),
@@ -1636,7 +1640,7 @@ fn failed_merge_never_overwrites_newer_quarantined_mutations() {
         sync_session_of(session_id),
         newer_generation,
         None,
-        Database::new(),
+        empty_database(),
     ));
     assert!(
         state

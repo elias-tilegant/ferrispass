@@ -454,7 +454,7 @@ impl AppState {
     /// passes `false` and a real conflict is deferred to a Failed hint
     /// instead, so an unattended pull never hijacks whatever the user is
     /// doing. Conflict-free silent merges run regardless of `interactive`.
-    fn handle_remote_conflict_for(
+    pub(super) fn handle_remote_conflict_for(
         &mut self,
         target: &Path,
         session: SyncSession,
@@ -868,11 +868,11 @@ impl AppState {
             return;
         }
         let merged_for_document = merged.clone();
-        let Some(payload) =
-            self.save_payload_for_database_for_session(target, session.vault, merged)
-        else {
+        let Some(document) = self.document_for_session(target, session.vault) else {
             return;
         };
+        let payload = document.save_payload_for_database(merged);
+        let known_icons = document.known_icons();
 
         // Hold the per-path save slot for the whole of phase 1 so ordinary
         // saves queue behind the merge write instead of racing it on disk.
@@ -893,9 +893,16 @@ impl AppState {
         // on the pre-merge in-memory state while the already-merged bytes
         // sat on disk - the next ordinary save would clobber the merge
         // with stale data.
+        //
+        // The icons the merge brought in are decoded here as well, which can
+        // take seconds. That comes before the save: once the merged file is
+        // published, nothing should hold up installing it, and until then
+        // "Discard changes and lock" can still stop it.
         let save_path = local_path.clone();
-        let local_save_task =
-            cx.background_spawn(async move { payload.save_to_with_abort(&save_path, &abort) });
+        let local_save_task = cx.background_spawn(async move {
+            let merged = DecodedDatabase::new(merged_for_document, known_icons);
+            (payload.save_to_with_abort(&save_path, &abort), merged)
+        });
 
         let callback_path = local_path;
 
@@ -905,7 +912,8 @@ impl AppState {
             // `move` (which would also consume `callback_path`, still
             // needed by phase 2 below).
             let mut history_slot = Some(history_entries);
-            let (save_receipt, save_error) = match local_save_task.await {
+            let (saved, merged) = local_save_task.await;
+            let (save_receipt, save_error) = match saved {
                 Ok(receipt) => (Some(receipt), None),
                 Err(error) => (None, Some(error.to_string())),
             };
@@ -932,7 +940,7 @@ impl AppState {
                             session,
                             base_generation,
                             queued.pending_session,
-                            merged_for_document,
+                            merged,
                         );
                         state.apply_save_status_for_session(
                             &callback_path,
@@ -990,7 +998,7 @@ impl AppState {
                     let installed = state.replace_database_for_session(
                         &callback_path,
                         session.vault,
-                        merged_for_document,
+                        merged,
                         cx,
                     );
                     if installed && let Some(entries) = history_slot.take() {
