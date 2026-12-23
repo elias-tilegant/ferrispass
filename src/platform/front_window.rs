@@ -1,5 +1,5 @@
-//! The title of the window an app has in front, read through the
-//! Accessibility API.
+//! The title of the window an app has in front, and who has the keyboard, read
+//! through the Accessibility API.
 //!
 //! Auto-Type compares this title with the window associations of an entry.
 //! The window list of CoreGraphics has titles too, but macOS fills them in
@@ -19,9 +19,15 @@
 //! no title, there is no title: the title of another window of the app would
 //! describe a place the keystrokes do not go to.
 //!
+//! Who has the keyboard is a question of its own. A panel can take it without
+//! its app coming to the front, as Spotlight does, and the keystrokes then go
+//! to the panel. `NSWorkspace` still names the app behind it. [`keyboard`]
+//! asks the system.
+//!
 //! Every question goes to the other app, which answers when it gets to it.
-//! [`BUDGET`] limits the wait for all of them together, so an app that hangs
-//! costs FerrisPass half a second at most.
+//! [`BUDGET`] limits the wait for a title, so an app that hangs costs
+//! FerrisPass half a second at most, and [`KEYBOARD_BUDGET`] the wait for the
+//! keyboard.
 //!
 //! No crate we depend on offers these functions, so the modules `ax` and
 //! `window_list` below declare them themselves, and calling a foreign function
@@ -39,6 +45,10 @@ use std::time::Duration;
 /// "Reading browsers through the accessibility API").
 const BUDGET: Duration = Duration::from_millis(500);
 
+/// The longest wait to learn who has the keyboard. That is asked before every
+/// step of the typing, and the app with the keyboard has to answer.
+const KEYBOARD_BUDGET: Duration = Duration::from_millis(100);
+
 /// A longer title counts as none. A web page sets its title freely, and the
 /// matcher goes through it once per association.
 const MAX_TITLE_UTF16: usize = 4096;
@@ -52,6 +62,8 @@ const MAX_PARENTS: usize = 16;
 const MIN_WINDOW_SIZE: f64 = 50.0;
 
 const FOCUSED_WINDOW: &str = "AXFocusedWindow";
+const FOCUSED_APPLICATION: &str = "AXFocusedApplication";
+const FOCUSED_CONTROL: &str = "AXFocusedUIElement";
 const ROLE: &str = "AXRole";
 const TITLE: &str = "AXTitle";
 const PARENT: &str = "AXParent";
@@ -74,6 +86,18 @@ pub enum FrontWindow {
     Missing,
 }
 
+/// Who gets the keystrokes while an app is in front.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keyboard {
+    /// That app.
+    InFront,
+    /// The process with this id, which is not part of that app.
+    Elsewhere(i32),
+    /// macOS did not say: the app with the keyboard did not answer in time, or
+    /// the screen is locked.
+    Unknown,
+}
+
 /// A question got no answer: there is no value, or it has an unexpected type,
 /// or the app did not answer in time, or FerrisPass may not ask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,20 +107,59 @@ struct NoAnswer;
 trait Element: Sized {
     fn text(&self, attribute: &'static str) -> Result<String, NoAnswer>;
     fn element(&self, attribute: &'static str) -> Result<Self, NoAnswer>;
+    /// The id of the process it belongs to.
+    fn process(&self) -> Result<i32, NoAnswer>;
 }
 
 /// The window that the app with this process id has in front.
 #[cfg(target_os = "macos")]
 pub fn of_app(pid: i32) -> FrontWindow {
     let deadline = std::time::Instant::now() + BUDGET;
-    let seen = ax::AxElement::application(pid, deadline)
-        .map_or(FrontWindow::Untitled, |app| front_window(&app));
-    or_missing(seen, pid, window_list::on_screen)
+    let seen = ax::AxElement::application(pid, deadline).and_then(|app| front_window(&app));
+    seen.unwrap_or_else(|| any_window(pid, window_list::on_screen()))
 }
 
 #[cfg(not(target_os = "macos"))]
 pub fn of_app(_pid: i32) -> FrontWindow {
     FrontWindow::Untitled
+}
+
+/// Who gets the keystrokes while the app with this process id is in front.
+/// Works on any thread. The system is asked anew every time.
+#[cfg(target_os = "macos")]
+pub fn keyboard(pid: i32) -> Keyboard {
+    let deadline = std::time::Instant::now() + KEYBOARD_BUDGET;
+    match (
+        ax::AxElement::system(deadline),
+        ax::AxElement::application(pid, deadline),
+    ) {
+        (Some(system), Some(app)) => keyboard_of(&system, &app, pid),
+        _ => Keyboard::Unknown,
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn keyboard(_pid: i32) -> Keyboard {
+    Keyboard::Unknown
+}
+
+fn keyboard_of<E: Element>(system: &E, app: &E, pid: i32) -> Keyboard {
+    let Ok(holder) = system
+        .element(FOCUSED_APPLICATION)
+        .and_then(|it| it.process())
+    else {
+        return Keyboard::Unknown;
+    };
+    // macOS names the process that the focused control belongs to. A web view
+    // or an open panel can run in a helper process of the app. The app itself
+    // then names the same process for its focused control. A panel of another
+    // app it does not know.
+    let of_the_app = || app.element(FOCUSED_CONTROL).and_then(|it| it.process());
+    if holder == pid || of_the_app() == Ok(holder) {
+        Keyboard::InFront
+    } else {
+        Keyboard::Elsewhere(holder)
+    }
 }
 
 /// One window on the screen.
@@ -107,18 +170,11 @@ struct WindowOnScreen {
     height: f64,
 }
 
-/// Without a title it is open whether there is a window at all. The window
-/// list decides, not the app. Without a list the window gets the benefit of
-/// the doubt.
-fn or_missing(
-    seen: FrontWindow,
-    pid: i32,
-    on_screen: impl FnOnce() -> Option<Vec<WindowOnScreen>>,
-) -> FrontWindow {
-    if seen != FrontWindow::Untitled {
-        return seen;
-    }
-    let has_window = on_screen().is_none_or(|windows| {
+/// Whether an app that names no window has one all the same. The window list
+/// decides, not the app. Without a list the window gets the benefit of the
+/// doubt.
+fn any_window(pid: i32, on_screen: Option<Vec<WindowOnScreen>>) -> FrontWindow {
+    let has_window = on_screen.is_none_or(|windows| {
         windows.iter().any(|window| {
             window.owner == pid
                 && window.width >= MIN_WINDOW_SIZE
@@ -132,33 +188,27 @@ fn or_missing(
     }
 }
 
-fn front_window<E: Element>(app: &E) -> FrontWindow {
-    let Ok(mut element) = app.element(FOCUSED_WINDOW) else {
-        return FrontWindow::Untitled;
-    };
+/// `None` if the app does not tell whether it has a window in front.
+fn front_window<E: Element>(app: &E) -> Option<FrontWindow> {
+    let mut element = app.element(FOCUSED_WINDOW).ok()?;
     let mut below = String::new();
     for _ in 0..=MAX_PARENTS {
         // One failed answer ends the search. Asking an app that hangs again
         // would only wait again.
-        let Ok(role) = element.text(ROLE) else {
-            return FrontWindow::Untitled;
-        };
+        let role = element.text(ROLE).ok()?;
         match role.as_str() {
-            ROLE_WINDOW => return titled(element.text(TITLE)),
-            ROLE_APPLICATION if below == ROLE_DESKTOP => return FrontWindow::Missing,
+            ROLE_WINDOW => return Some(titled(element.text(TITLE))),
+            ROLE_APPLICATION if below == ROLE_DESKTOP => return Some(FrontWindow::Missing),
             // The app names itself as its focused window when it hides the
             // real one from the Accessibility API, and for every app while
             // the screen is locked. Its title is the app's name, not the
             // title of a window.
-            ROLE_APPLICATION => return FrontWindow::Untitled,
+            ROLE_APPLICATION => return None,
             _ => below = role,
         }
-        let Ok(parent) = element.element(PARENT) else {
-            return FrontWindow::Untitled;
-        };
-        element = parent;
+        element = element.element(PARENT).ok()?;
     }
-    FrontWindow::Untitled
+    None
 }
 
 fn titled(title: Result<String, NoAnswer>) -> FrontWindow {
@@ -181,6 +231,7 @@ mod ax {
     use super::{Element, MAX_TITLE_UTF16, NoAnswer};
 
     const SUCCESS: i32 = 0;
+    const NO_VALUE: i32 = -25212;
     /// Zero would mean "wait as long as the system default", 6 seconds.
     const SHORTEST_TIMEOUT: Duration = Duration::from_millis(1);
 
@@ -188,6 +239,8 @@ mod ax {
     unsafe extern "C" {
         safe fn AXUIElementGetTypeID() -> CFTypeID;
         fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
+        safe fn AXUIElementCreateSystemWide() -> CFTypeRef;
+        fn AXUIElementGetPid(element: CFTypeRef, pid: *mut i32) -> i32;
         fn AXUIElementSetMessagingTimeout(element: CFTypeRef, seconds: f32) -> i32;
         fn AXUIElementCopyAttributeValue(
             element: CFTypeRef,
@@ -204,15 +257,30 @@ mod ax {
 
     impl AxElement {
         pub(super) fn application(pid: i32, deadline: Instant) -> Option<Self> {
-            // SAFETY: takes any number and returns null or a new reference,
-            // which is ours to release. `CFType` does that when it is dropped.
-            let element = unsafe {
-                let raw = AXUIElementCreateApplication(pid);
-                if raw.is_null() {
-                    return None;
-                }
-                CFType::wrap_under_create_rule(raw)
-            };
+            // SAFETY: takes any number and returns null or a new reference.
+            unsafe { Self::created(AXUIElementCreateApplication(pid), deadline) }
+        }
+
+        /// Stands for the whole system and knows which app has the keyboard.
+        /// Its timeout is special: it becomes the default of this process. That
+        /// is wanted, because macOS asks the app with the keyboard on its own
+        /// and waits for as long as that default. Every other question here
+        /// sets a timeout of its own.
+        pub(super) fn system(deadline: Instant) -> Option<Self> {
+            // SAFETY: returns null or a new reference.
+            unsafe { Self::created(AXUIElementCreateSystemWide(), deadline) }
+        }
+
+        /// # Safety
+        ///
+        /// `raw` is null or a new reference to an AXUIElement that nobody else
+        /// releases. `CFType` releases it when it is dropped.
+        unsafe fn created(raw: CFTypeRef, deadline: Instant) -> Option<Self> {
+            if raw.is_null() {
+                return None;
+            }
+            // SAFETY: not null, and ours to release, as the caller promised.
+            let element = unsafe { CFType::wrap_under_create_rule(raw) };
             Some(Self { element, deadline })
         }
 
@@ -220,12 +288,12 @@ mod ax {
             let timeout = time_left(self.deadline, Instant::now()).ok_or(NoAnswer)?;
             let name = CFString::from_static_string(attribute);
             let mut value: CFTypeRef = std::ptr::null();
-            // SAFETY: `self.element` is an AXUIElement: it comes from
-            // `application` above or passed the type check in `element`
-            // below. It and `name` live until the calls return, and `value`
-            // is a valid place to write one pointer to. After a success that
-            // pointer is null or a new reference, which is ours to release.
-            // `CFType` does that when it is dropped.
+            // SAFETY: `self.element` is an AXUIElement: it comes from `created`
+            // above or passed the type check in `element` below. It and `name`
+            // live until the calls return, and `value` is a valid place to
+            // write one pointer to. What `has_answer` lets through is a new
+            // reference, which is ours to release. `CFType` does that when it
+            // is dropped.
             unsafe {
                 let element = self.element.as_CFTypeRef();
                 // The timeout belongs to this one element object, not to the
@@ -233,10 +301,12 @@ mod ax {
                 if AXUIElementSetMessagingTimeout(element, timeout) != SUCCESS {
                     return Err(NoAnswer);
                 }
-                match AXUIElementCopyAttributeValue(element, name.as_concrete_TypeRef(), &mut value)
-                {
-                    SUCCESS if !value.is_null() => Ok(CFType::wrap_under_create_rule(value)),
-                    _ => Err(NoAnswer),
+                let error =
+                    AXUIElementCopyAttributeValue(element, name.as_concrete_TypeRef(), &mut value);
+                if has_answer(error, value) {
+                    Ok(CFType::wrap_under_create_rule(value))
+                } else {
+                    Err(NoAnswer)
                 }
             }
         }
@@ -260,6 +330,26 @@ mod ax {
                 deadline: self.deadline,
             })
         }
+
+        fn process(&self) -> Result<i32, NoAnswer> {
+            let mut pid = 0;
+            // SAFETY: `self.element` is an AXUIElement, see `copy`, and `pid`
+            // is a valid place to write one number to. The number is stored in
+            // the element, so nobody is asked.
+            let error = unsafe { AXUIElementGetPid(self.element.as_CFTypeRef(), &mut pid) };
+            if error == SUCCESS {
+                Ok(pid)
+            } else {
+                Err(NoAnswer)
+            }
+        }
+    }
+
+    /// "No value" can come with a value. If the app with the keyboard names no
+    /// focused control, macOS says that and hands over the app all the same.
+    /// `value` was null before the question.
+    pub(super) fn has_answer(error: i32, value: CFTypeRef) -> bool {
+        [SUCCESS, NO_VALUE].contains(&error) && !value.is_null()
     }
 
     /// The seconds until the deadline, `None` once there is nothing left worth
@@ -277,6 +367,10 @@ mod ax {
         let size = usize::try_from(length).ok()?;
         if size > MAX_TITLE_UTF16 {
             return None;
+        }
+        // An empty `Vec` has no memory to hand to the function below.
+        if size == 0 {
+            return Some(String::new());
         }
         let mut units = vec![0u16; size];
         let range = CFRange {
@@ -365,8 +459,10 @@ mod tests {
     struct Fake<'a> {
         role: Option<&'static str>,
         title: Option<&'a str>,
-        /// What `AXFocusedWindow` and `AXParent` return.
+        /// What `AXFocusedWindow`, `AXParent` and the questions for the
+        /// keyboard return.
         next: Option<Box<Fake<'a>>>,
+        process: Option<i32>,
         /// The attribute that is never answered in time.
         hangs_on: Option<&'static str>,
         asked: Option<&'a Cell<usize>>,
@@ -403,10 +499,21 @@ mod tests {
 
         fn element(&self, attribute: &'static str) -> Result<Self, NoAnswer> {
             self.ask(attribute)?;
-            assert!([FOCUSED_WINDOW, PARENT].contains(&attribute));
+            // Only the system knows who has the keyboard.
+            let known: &[&str] = match self.role {
+                Some(SYSTEM) => &[FOCUSED_APPLICATION],
+                _ => &[FOCUSED_WINDOW, FOCUSED_CONTROL, PARENT],
+            };
+            assert!(known.contains(&attribute), "{attribute}");
             self.next.as_deref().cloned().ok_or(NoAnswer)
         }
+
+        fn process(&self) -> Result<i32, NoAnswer> {
+            self.process.ok_or(NoAnswer)
+        }
     }
+
+    const SYSTEM: &str = "AXSystemWide";
 
     fn thing<'a>(role: &'static str, title: Option<&'a str>) -> Fake<'a> {
         Fake {
@@ -428,7 +535,7 @@ mod tests {
     fn the_title_is_the_one_of_the_focused_window() {
         assert_eq!(
             front_window(&app_with(window("ferrispass-autotype.txt"))),
-            FrontWindow::Titled("ferrispass-autotype.txt".into())
+            Some(FrontWindow::Titled("ferrispass-autotype.txt".into()))
         );
     }
 
@@ -438,12 +545,12 @@ mod tests {
         let sheet = thing("AXSheet", Some("Save")).inside(window("Letter.txt"));
         assert_eq!(
             front_window(&app_with(sheet.clone())),
-            FrontWindow::Titled("Letter.txt".into())
+            Some(FrontWindow::Titled("Letter.txt".into()))
         );
         let sheet_on_a_sheet = thing("AXSheet", None).inside(sheet);
         assert_eq!(
             front_window(&app_with(sheet_on_a_sheet)),
-            FrontWindow::Titled("Letter.txt".into())
+            Some(FrontWindow::Titled("Letter.txt".into()))
         );
     }
 
@@ -451,23 +558,24 @@ mod tests {
     fn an_untitled_dialog_does_not_borrow_a_title() {
         for title in [None, Some(""), Some("  ")] {
             let dialog = thing(ROLE_WINDOW, title).inside(window("Main window"));
-            assert_eq!(front_window(&app_with(dialog)), FrontWindow::Untitled);
+            // A window all the same, so nobody measures it.
+            assert_eq!(front_window(&app_with(dialog)), Some(FrontWindow::Untitled));
         }
     }
 
     #[test]
     fn the_desktop_is_no_window() {
         let desktop = thing(ROLE_DESKTOP, None).inside(thing(ROLE_APPLICATION, Some("Finder")));
-        assert_eq!(front_window(&app_with(desktop)), FrontWindow::Missing);
+        assert_eq!(front_window(&app_with(desktop)), Some(FrontWindow::Missing));
     }
 
     #[test]
     fn a_window_the_app_does_not_describe_is_not_called_missing() {
         // No focused window named at all, and one with a role of its own.
         let silent = thing(ROLE_APPLICATION, Some("Citrix Viewer"));
-        assert_eq!(front_window(&silent), FrontWindow::Untitled);
+        assert_eq!(front_window(&silent), None);
         let odd = thing("AXUnknown", Some("Game")).inside(silent);
-        assert_eq!(front_window(&app_with(odd)), FrontWindow::Untitled);
+        assert_eq!(front_window(&app_with(odd)), None);
     }
 
     fn on_screen(owner: i32, width: f64, height: f64) -> WindowOnScreen {
@@ -479,11 +587,9 @@ mod tests {
     }
 
     #[test]
-    fn without_a_title_the_window_list_says_whether_there_is_a_window() {
+    fn if_the_app_does_not_tell_the_window_list_does() {
         const PID: i32 = 42;
-        let seen = |windows: Option<Vec<WindowOnScreen>>| {
-            or_missing(FrontWindow::Untitled, PID, || windows)
-        };
+        let seen = |windows| any_window(PID, windows);
 
         assert_eq!(
             seen(Some(vec![on_screen(PID, 50.0, 50.0)])),
@@ -502,18 +608,65 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_window_list_is_asked_only_without_a_title() {
-        for seen in [FrontWindow::Titled("Login".into()), FrontWindow::Missing] {
-            let same = or_missing(seen.clone(), 42, || panic!("the answer is known"));
-            assert_eq!(same, seen);
+    const APP: i32 = 42;
+    const HELPER: i32 = 43;
+    const PANEL: i32 = 99;
+
+    fn process(pid: i32) -> Fake<'static> {
+        Fake {
+            process: Some(pid),
+            ..Fake::default()
         }
+    }
+
+    fn system(focused: Fake<'_>) -> Fake<'_> {
+        thing(SYSTEM, None).inside(focused)
+    }
+
+    #[test]
+    fn a_panel_of_another_app_has_the_keyboard() {
+        // The app in front goes on naming its own field.
+        let app = process(APP).inside(process(APP));
+        assert_eq!(
+            keyboard_of(&system(process(PANEL)), &app, APP),
+            Keyboard::Elsewhere(PANEL)
+        );
+        let web = process(APP).inside(process(HELPER));
+        assert_eq!(
+            keyboard_of(&system(process(PANEL)), &web, APP),
+            Keyboard::Elsewhere(PANEL)
+        );
+        // It names nothing.
+        assert_eq!(
+            keyboard_of(&system(process(PANEL)), &process(APP), APP),
+            Keyboard::Elsewhere(PANEL)
+        );
+    }
+
+    #[test]
+    fn a_helper_process_of_the_app_belongs_to_it() {
+        let app = process(APP).inside(process(HELPER));
+        for holder in [APP, HELPER] {
+            assert_eq!(
+                keyboard_of(&system(process(holder)), &app, APP),
+                Keyboard::InFront
+            );
+        }
+    }
+
+    #[test]
+    fn without_an_answer_the_keyboard_is_unknown() {
+        let app = process(APP).inside(process(APP));
+        let silent = thing(SYSTEM, None);
+        assert_eq!(keyboard_of(&silent, &app, APP), Keyboard::Unknown);
+        let nameless = system(Fake::default());
+        assert_eq!(keyboard_of(&nameless, &app, APP), Keyboard::Unknown);
     }
 
     #[test]
     fn the_name_of_the_app_is_not_a_window_title() {
         let itself = thing(ROLE_APPLICATION, Some("TextEdit"));
-        assert_eq!(front_window(&app_with(itself)), FrontWindow::Untitled);
+        assert_eq!(front_window(&app_with(itself)), None);
     }
 
     #[test]
@@ -528,7 +681,7 @@ mod tests {
                 ..Fake::default()
             };
             let app = hanging(ROLE_APPLICATION).inside(hanging("AXSheet"));
-            assert_eq!(front_window(&app), FrontWindow::Untitled, "{attribute}");
+            assert_eq!(front_window(&app), None, "{attribute}");
             assert_eq!(asked.get(), questions, "{attribute}");
         }
     }
@@ -539,7 +692,7 @@ mod tests {
         for _ in 0..=MAX_PARENTS {
             deep = thing("AXGroup", None).inside(deep);
         }
-        assert_eq!(front_window(&app_with(deep)), FrontWindow::Untitled);
+        assert_eq!(front_window(&app_with(deep)), None);
     }
 
     #[cfg(target_os = "macos")]
@@ -584,6 +737,30 @@ mod tests {
             assert_eq!(ax::to_string(&CFString::new(&longest)), Some(longest));
             let too_long = "x".repeat(MAX_TITLE_UTF16 + 1);
             assert_eq!(ax::to_string(&CFString::new(&too_long)), None);
+            assert_eq!(ax::to_string(&CFString::new("")), Some(String::new()));
+        }
+
+        #[test]
+        fn the_app_with_the_keyboard_counts_without_a_focused_control() {
+            const NO_VALUE: i32 = -25212;
+            const CANNOT_COMPLETE: i32 = -25204;
+            let app = CFString::from_static_string("stands for the app");
+            for error in [0, NO_VALUE] {
+                assert!(ax::has_answer(error, app.as_CFTypeRef()));
+                assert!(!ax::has_answer(error, std::ptr::null()));
+            }
+            assert!(!ax::has_answer(CANNOT_COMPLETE, app.as_CFTypeRef()));
+        }
+
+        #[test]
+        fn an_element_names_the_process_it_was_made_for() {
+            let deadline = Instant::now() + BUDGET;
+            let own = i32::try_from(std::process::id()).expect("a process id");
+            let app = ax::AxElement::application(own, deadline).expect("an element");
+            assert_eq!(app.process(), Ok(own));
+            // The one for the whole system belongs to nobody.
+            let system = ax::AxElement::system(deadline).expect("an element");
+            assert_eq!(system.process(), Err(NoAnswer));
         }
     }
 }

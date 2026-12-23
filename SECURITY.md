@@ -96,30 +96,35 @@ The enrolment checkbox says this in one line where you decide.
 ### Auto-Type and window titles
 
 Auto-Type is off until you turn it on. It needs one macOS permission,
-Accessibility, and uses it for two things: sending the keystrokes, and reading
-the title of the window in front when an attempt starts. FerrisPass does not
-use Screen Recording and never asks for it. The title is compared in memory,
-may be shown in a notification, and is not stored or logged.
+Accessibility, and uses it for three things: sending the keystrokes, reading
+the title of the window in front when an attempt starts, and asking which app
+has the keyboard before it types. FerrisPass does not use Screen Recording and
+never asks for it. The title is compared in memory, may be shown in a
+notification, and is not stored or logged.
 
 What the hotkey (⌃⌥⌘V by default) may type:
 
 - An entry is picked only by a window association set on it (in KeePassXC or
   KeePass), or by an app whose name is exactly the host in the entry's URL. A
-  window title alone never picks an entry, in any app.
+  window title alone never picks an entry, in any app. A window without a title
+  that FerrisPass can read matches no association, not even `*`.
 - In a browser nothing is picked, not even by an association that matches.
   KeePass and KeePassXC do type there. A page chooses its own title and can
   copy any other, so the title does not tell which site gets the password.
   Check the address yourself, select the entry in FerrisPass and press ⌘⇧T.
 - If more than one entry matches, nothing is typed.
-- Before each step of the sequence FerrisPass checks that the same app is still
-  in front, and stops if it is not.
+- Before each step of the sequence FerrisPass checks that the same running app
+  is still in front and has the keyboard, and stops if not. A panel can take the
+  keyboard and leave the app behind it in front, as Spotlight does. The
+  username is one step and the password is another.
 
 What counts as a browser: every app that macOS lists as able to open https
 addresses, any copy of it, the web apps that such a browser saved to the Dock,
-and a list of known browsers by name. If macOS gives no list, every app counts.
-Some of these apps are more than a browser, for example a terminal that can
-show web pages or a program for virtual machines. Associations are not used in
-them either.
+every app that names http or https addresses in its own `Info.plist`, and a list
+of known browsers. If macOS gives no list, every app counts. Some of these apps
+are more than a browser, for example a terminal that can show web pages, a video
+player or a program for virtual machines. Associations are not used in them
+either.
 
 What this does not cover:
 
@@ -130,6 +135,9 @@ What this does not cover:
 - An app that shows web pages in a window of its own, such as a sign-in window
   or a mail, and is not registered for https addresses, counts as an ordinary
   app. The page may set the title there.
+- macOS cannot always say which app has the keyboard, for example when that app
+  hangs. FerrisPass then goes by the app in front, and a panel on top of it goes
+  unnoticed.
 - With ⌘⇧T you choose the entry and the window, and FerrisPass types without
   checking the page.
 - The check between the steps compares the app, not the window or the browser

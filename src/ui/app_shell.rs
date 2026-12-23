@@ -349,6 +349,10 @@ const AUTO_TYPE_COUNTDOWN_SECS: u64 = 3;
 const AUTO_TYPE_NO_WINDOW: &str =
     "No window is in front. Switch to the window you want to fill and try again.";
 
+/// Shown when the entry was deleted after the user selected it.
+const AUTO_TYPE_ENTRY_GONE: &str =
+    "The selected entry was deleted or is in the Trash, so Auto-Type does not type it.";
+
 /// The longest window title a notification shows.
 const AUTO_TYPE_TITLE_CHARS: usize = 80;
 
@@ -2199,6 +2203,12 @@ impl AppShell {
             Outcome::HeldBackInBrowser => {
                 window.push_notification(no_match_message(foreground, true), cx);
             }
+            Outcome::SeveralMatches => {
+                window.push_notification(several_matches_message(foreground), cx);
+            }
+            Outcome::EntryGone => {
+                window.push_notification(AUTO_TYPE_ENTRY_GONE, cx);
+            }
             Outcome::NoPassword => {
                 window.push_notification("The matched entry has no password set.", cx);
             }
@@ -2221,7 +2231,7 @@ impl AppShell {
                 let message = if app_name.is_empty() {
                     "Auto-Type cancelled - the target window lost focus.".to_string()
                 } else {
-                    format!("Auto-Type cancelled - focus moved to {app_name}.")
+                    format!("Auto-Type cancelled - {app_name} has the keyboard focus.")
                 };
                 window.push_notification(message, cx);
             }
@@ -4249,14 +4259,8 @@ fn copy_value_label(kind: CopyValueKind) -> &'static str {
     }
 }
 
-/// Says what the hotkey saw and what to do about it.
-///
-/// Matching is strict on purpose, and the KeePass way to widen it is a window
-/// association. FerrisPass has no editor for those, so the text names the app
-/// that does. In a browser no association is used; `held_back` says that one
-/// would have matched, and then the text gives that as the reason. Without a
-/// title none can match, and the text does not send anyone to add one.
-fn no_match_message(foreground: &autotype::ForegroundInfo, held_back: bool) -> String {
+/// The app in front, and its window with the title if there is one.
+fn in_words(foreground: &autotype::ForegroundInfo) -> (&str, String) {
     let app = match foreground.app_name.trim() {
         "" => "the app in front",
         name => name,
@@ -4272,11 +4276,29 @@ fn no_match_message(foreground: &autotype::ForegroundInfo, held_back: bool) -> S
         title.truncate(end);
         title.push('…');
     }
-    let window = if title.is_empty() {
-        app.to_string()
+    if title.is_empty() {
+        (app, app.to_string())
     } else {
-        format!("\"{title}\" in {app}")
-    };
+        (app, format!("\"{title}\" in {app}"))
+    }
+}
+
+fn several_matches_message(foreground: &autotype::ForegroundInfo) -> String {
+    let (_, window) = in_words(foreground);
+    format!(
+        "More than one entry matches {window}. Select the right one in FerrisPass and press ⌘⇧T."
+    )
+}
+
+/// Says what the hotkey saw and what to do about it.
+///
+/// Matching is strict on purpose, and the KeePass way to widen it is a window
+/// association. FerrisPass has no editor for those, so the text names the app
+/// that does. In a browser no association is used; `held_back` says that one
+/// would have matched, and then the text gives that as the reason. Without a
+/// title none can match, and the text does not send anyone to add one.
+fn no_match_message(foreground: &autotype::ForegroundInfo, held_back: bool) -> String {
+    let (app, window) = in_words(foreground);
 
     if foreground.browser {
         let what = if held_back {
@@ -4288,7 +4310,7 @@ fn no_match_message(foreground: &autotype::ForegroundInfo, held_back: bool) -> S
             "{what} {app} opens web pages, and a page chooses its own title. Check the address, \
              select the entry in FerrisPass and press ⌘⇧T."
         )
-    } else if title.is_empty() {
+    } else if window == app {
         format!(
             "No matching entry for {app}: its window has no title FerrisPass can read. Select \
              the entry in FerrisPass and press ⌘⇧T."
@@ -4307,9 +4329,9 @@ mod tests {
 
     fn in_front(app_name: &str, window_title: &str) -> autotype::ForegroundInfo {
         autotype::ForegroundInfo {
+            pid: 42,
             app_name: app_name.into(),
             window_title: window_title.into(),
-            process_path: PathBuf::new(),
             browser: app_name == "Safari",
         }
     }
@@ -4347,6 +4369,14 @@ mod tests {
         ));
         assert!(message.contains("a page chooses its own title"));
         assert!(message.contains("⌘⇧T"));
+    }
+
+    #[test]
+    fn several_matches_ask_for_a_choice_and_not_for_an_association() {
+        let message = several_matches_message(&in_front("TextEdit", "GitHub login"));
+        assert!(message.starts_with("More than one entry matches \"GitHub login\" in TextEdit."));
+        assert!(message.contains("⌘⇧T"));
+        assert!(!message.contains("association"));
     }
 
     #[test]

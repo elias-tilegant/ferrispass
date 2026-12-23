@@ -129,12 +129,13 @@ pub fn held_back_in_browser(snapshot: &VaultSnapshot, foreground: &ForegroundInf
 /// KeePass window-association matching: case-insensitive, `*` matches any
 /// run of characters, `?` matches exactly one. The whole title must match
 /// (KeePass anchors patterns; users write `*Sign in*` when they want
-/// substring behavior). A blank pattern never matches.
+/// substring behavior). A blank pattern never matches, and nothing matches a
+/// blank title, not even `*`: there is no title to go by.
 // ponytail: KeePass's `//regex//` association syntax is not supported -
 // add it if a vault with regex associations ever shows up.
 fn window_pattern_matches(pattern: &str, title: &str) -> bool {
     let pattern: Vec<char> = pattern.trim().to_lowercase().chars().collect();
-    if pattern.is_empty() {
+    if pattern.is_empty() || title.trim().is_empty() {
         return false;
     }
     let title: Vec<char> = title.to_lowercase().chars().collect();
@@ -220,9 +221,9 @@ mod tests {
 
     fn fg(app: &str, title: &str) -> ForegroundInfo {
         ForegroundInfo {
+            pid: 42,
             app_name: app.into(),
             window_title: title.into(),
-            process_path: std::path::PathBuf::new(),
             browser: app == "Safari",
         }
     }
@@ -346,6 +347,16 @@ mod tests {
         e.auto_type_enabled = false;
         let snap = snapshot_with(vec![e]);
         assert!(rank(&snap, &fg("slack.com", "Slack - #general")).is_empty());
+    }
+
+    #[test]
+    fn a_window_without_a_title_matches_no_association() {
+        let snap = snapshot_with(vec![entry_with_association("a", "", &["*", "**", "*?*"])]);
+        for title in ["", "  "] {
+            assert!(rank(&snap, &fg("App", title)).is_empty());
+            assert!(!held_back_in_browser(&snap, &fg("Safari", title)));
+        }
+        assert_eq!(rank(&snap, &fg("App", "Login")).len(), 1);
     }
 
     #[test]
