@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod assets;
 
+pub mod health;
 pub mod kinds;
 mod recents;
 pub mod registry;

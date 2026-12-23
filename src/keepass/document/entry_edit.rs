@@ -236,6 +236,9 @@ pub enum EditOutcome {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct EditDone {
     pub fields_changed: bool,
+    /// The entry has another password now than before the save. One that was
+    /// only taken away does not count.
+    pub new_password: bool,
     /// The folder this save moved the entry to.
     pub moved_to: Option<String>,
     /// The folder the entry is in because it was moved elsewhere while the
@@ -286,6 +289,19 @@ impl std::fmt::Debug for EditMerge {
 impl EditMerge {
     fn is_empty(&self) -> bool {
         self.writes.is_empty() && self.tags.is_none()
+    }
+
+    /// Whether the password it writes is there and another one than that of
+    /// `current`. A write can also change nothing but the protection.
+    fn gives_a_password(&self, current: &EntryDraft) -> bool {
+        let mut writes = self.writes.iter();
+        writes.any(|write| {
+            write.field == EntryField::Password
+                && write
+                    .value
+                    .as_ref()
+                    .is_some_and(|value| !value.text.is_empty() && *value.text != *current.password)
+        })
     }
 }
 
@@ -604,6 +620,7 @@ impl VaultDocument {
             let new_entry = self.create_entry(&folder, mine)?;
             return Ok(EditOutcome::Done(EditDone {
                 fields_changed: true,
+                new_password: !mine.password.is_empty(),
                 moved_to: Some(folder),
                 new_entry: Some(new_entry),
                 ..EditDone::default()
@@ -654,6 +671,7 @@ impl VaultDocument {
 
         let done = EditDone {
             fields_changed: !merge.is_empty(),
+            new_password: merge.gives_a_password(&current),
             moved_to: target.map(|target| target.to_string()),
             found_in: (moved_elsewhere && !deleted && picked.is_none()).then(|| parent.to_string()),
             brought_back: deleted,

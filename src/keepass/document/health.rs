@@ -1,0 +1,338 @@
+//! What the page "Security" reads of a vault, and the one thing it writes.
+//!
+//! Everything here is lent out of the vault. A password is handed on as a
+//! reference, so comparing two thousand of them makes no copy that somebody
+//! has to wipe. The one copy there is, for the estimate in the background, is
+//! wiped when it is dropped. Nothing with a password in it has a `Debug`.
+
+use chrono::{DateTime, NaiveDateTime, Utc};
+use keepass::db::{Entry, EntryId, EntryRef};
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+use super::{MutationError, VaultDocument, history_cap, next_change_time};
+use crate::domain::{Strength, VaultEntry};
+
+/// How much of a password the estimate looks at. zxcvbn stops there by
+/// itself, so no more than that is copied for it.
+const ESTIMATED_CHARS: usize = 100;
+
+/// One entry outside the Trash, as the vault holds it.
+pub struct HeldEntry<'a> {
+    pub entry: &'a VaultEntry,
+    held: EntryRef<'a>,
+}
+
+impl HeldEntry<'_> {
+    pub fn id(&self) -> EntryId {
+        self.held.id()
+    }
+
+    /// The password this entry holds itself. `None` for an empty one and for
+    /// a reference to the password of another entry, which is counted there.
+    pub fn password(&self) -> Option<&str> {
+        own_password(&self.held)
+    }
+
+    pub fn changed_at(&self) -> Option<NaiveDateTime> {
+        self.held.times.last_modification
+    }
+
+    /// Only for an entry that is set to expire. KeePass programs write some
+    /// date into every entry and say in a second field whether it counts.
+    pub fn expires_at(&self) -> Option<DateTime<Utc>> {
+        let times = &self.held.times;
+        let counts = times.expires == Some(true);
+        times.expiry.filter(|_| counts).map(|at| at.and_utc())
+    }
+
+    /// The entry says that it is to be left out of checks like this one:
+    /// `QualityCheck` of KDBX 4.1, which KeePass calls the quality estimation
+    /// and KeePassXC "Exclude from database reports".
+    pub fn left_out(&self) -> bool {
+        self.held.quality_check == Some(false)
+    }
+
+    /// A copy of the password for the estimate, wiped when it is dropped.
+    pub fn password_to_estimate(&self) -> Option<PasswordToEstimate> {
+        self.password().map(PasswordToEstimate::new)
+    }
+}
+
+/// What the estimate gets to see of a password.
+pub struct PasswordToEstimate(Zeroizing<String>);
+
+impl PasswordToEstimate {
+    fn new(password: &str) -> Self {
+        let end = password
+            .char_indices()
+            .nth(ESTIMATED_CHARS)
+            .map_or(password.len(), |(at, _)| at);
+        // The buffer has its size from the start. One that grows leaves
+        // pieces of the password behind.
+        let mut part = Zeroizing::new(String::with_capacity(end));
+        part.push_str(&password[..end]);
+        Self(part)
+    }
+
+    /// How hard it is to guess, by the estimate the details of an entry show.
+    pub fn strength(&self) -> Strength {
+        strength_of_score(zxcvbn::zxcvbn(&self.0, &[]).score() as u8)
+    }
+}
+
+/// zxcvbn's score, 0 to 4, in the words of the app.
+pub(super) fn strength_of_score(score: u8) -> Strength {
+    match score {
+        0 | 1 => Strength::Weak,
+        2 => Strength::Fair,
+        _ => Strength::Strong,
+    }
+}
+
+/// A password an entry has or had, and since when. A time that is missing in
+/// the file is missing here.
+#[derive(Clone, Copy)]
+pub struct PasswordState<'a> {
+    pub since: Option<DateTime<Utc>>,
+    /// Empty while the entry had none.
+    pub password: &'a str,
+}
+
+/// An entry with the versions of it the file keeps, one in the Trash as well.
+pub struct EntryPast<'a> {
+    /// `None` for an entry in the Trash.
+    pub entry: Option<&'a VaultEntry>,
+    held: EntryRef<'a>,
+}
+
+impl EntryPast<'_> {
+    pub fn created_at(&self) -> Option<DateTime<Utc>> {
+        self.held.times.creation.map(|at| at.and_utc())
+    }
+
+    /// `None` as in [`HeldEntry::password`].
+    pub fn password(&self) -> Option<&str> {
+        own_password(&self.held)
+    }
+
+    pub fn now(&self) -> PasswordState<'_> {
+        state(&self.held)
+    }
+
+    /// In the order of the file, which says nothing: programs put a new
+    /// version at different ends.
+    pub fn earlier(&self) -> impl Iterator<Item = PasswordState<'_>> {
+        self.held
+            .history
+            .iter()
+            .flat_map(|history| history.get_entries())
+            .map(state)
+    }
+}
+
+fn state(entry: &Entry) -> PasswordState<'_> {
+    PasswordState {
+        since: entry.times.last_modification.map(|at| at.and_utc()),
+        password: entry.get_password().unwrap_or_default(),
+    }
+}
+
+/// Whether a password is a reference to one that stands elsewhere,
+/// `{REF:P@I:...}`.
+pub fn is_reference(password: &str) -> bool {
+    let mut parts = password.as_bytes().windows(5);
+    parts.any(|part| part.eq_ignore_ascii_case(b"{REF:"))
+}
+
+fn own_password(entry: &Entry) -> Option<&str> {
+    entry
+        .get_password()
+        .filter(|password| !password.is_empty() && !is_reference(password))
+}
+
+fn entry_id(id: &str) -> Option<EntryId> {
+    Uuid::parse_str(id).ok().map(EntryId::from_uuid)
+}
+
+impl VaultDocument {
+    /// Every entry outside the Trash, in the order of the folders.
+    pub fn held_entries(&self) -> Vec<HeldEntry<'_>> {
+        let entries = self.snapshot.live_entries().into_iter();
+        entries
+            .filter_map(|entry| {
+                let held = self.database.entry(entry_id(&entry.id)?)?;
+                Some(HeldEntry { entry, held })
+            })
+            .collect()
+    }
+
+    /// One entry, unless it is in the Trash.
+    pub fn held_entry(&self, id: EntryId) -> Option<HeldEntry<'_>> {
+        let held = self.database.entry(id)?;
+        let entry = self.snapshot.find_entry(&id.to_string())?;
+        (!entry.in_recycle_bin).then_some(HeldEntry { entry, held })
+    }
+
+    /// Every entry with its earlier versions, those in the Trash included.
+    pub fn entry_pasts(&self) -> Vec<EntryPast<'_>> {
+        let entries = self.snapshot.entries_recursive().into_iter();
+        entries
+            .filter_map(|entry| {
+                let held = self.database.entry(entry_id(&entry.id)?)?;
+                let entry = (!entry.in_recycle_bin).then_some(entry);
+                Some(EntryPast { entry, held })
+            })
+            .collect()
+    }
+
+    /// When the password or key file of the vault was last changed, as far as
+    /// the file says.
+    pub fn master_key_changed_at(&self) -> Option<DateTime<Utc>> {
+        self.database.meta.master_key_changed.map(|at| at.and_utc())
+    }
+
+    /// Whether the vault keeps an earlier version when an entry changes.
+    pub fn keeps_versions(&self) -> bool {
+        history_cap(&self.database) != Some(0)
+    }
+
+    /// Leaves an entry out of checks like this one, in KeePass and KeePassXC
+    /// too, or takes it in again. Says whether that changed anything.
+    pub fn set_left_out(&mut self, entry: &str, left_out: bool) -> Result<bool, MutationError> {
+        let mut entry = entry_id(entry)
+            .and_then(|id| self.database.entry_mut(id))
+            .ok_or(MutationError::EntryNotFound)?;
+        if (entry.quality_check == Some(false)) == left_out {
+            return Ok(false);
+        }
+        let changed_at = next_change_time(entry.times.last_modification);
+        let mut entry = entry.track_changes();
+        // Taking the entry in again is the default, and the default is not
+        // written.
+        entry.quality_check = left_out.then_some(false);
+        entry.times.last_modification = Some(changed_at);
+        drop(entry);
+        self.refresh_snapshot();
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keepass::{EditOutcome, EntryDraft, KeePassRepository};
+    use keepass::Database;
+    use keepass::db::fields;
+
+    fn document(database: Database) -> VaultDocument {
+        let snapshot = crate::keepass::repository::snapshot_from_database(&database);
+        VaultDocument::new(database, snapshot, "pw".into(), None)
+    }
+
+    fn with_password(password: &str) -> (VaultDocument, String) {
+        let mut database = Database::new();
+        let mut root = database.root_mut();
+        let mut entry = root.add_entry();
+        entry.set_unprotected(fields::TITLE, "One");
+        entry.set_protected(fields::PASSWORD, password);
+        let id = entry.id().to_string();
+        (document(database), id)
+    }
+
+    #[test]
+    fn a_reference_is_not_a_password_of_the_entry() {
+        for (password, own) in [
+            ("a word", true),
+            ("", false),
+            ("{REF:P@I:46C9B1FFBD4ABC4BBB260C6190BAD20C}", false),
+            ("{ref:p@i:46C9B1FFBD4ABC4BBB260C6190BAD20C}", false),
+            ("{REF", true),
+        ] {
+            let (document, _) = with_password(password);
+            let held = &document.held_entries()[0];
+            assert_eq!(held.password().is_some(), own, "{password:?}");
+            assert_eq!(held.password_to_estimate().is_some(), own);
+        }
+    }
+
+    /// The copy for the estimate is as long as what the estimate reads, and
+    /// the answer is the same as for the whole password.
+    #[test]
+    fn the_estimate_gets_no_more_of_a_password_than_it_reads() {
+        let long = "ü7".repeat(200_000);
+        let part = PasswordToEstimate::new(&long);
+        assert_eq!(part.0.chars().count(), ESTIMATED_CHARS);
+        assert_eq!(part.0.capacity(), part.0.len(), "nothing was reallocated");
+        for password in ["12345", "sommer2024", "kGx7#pQ!v2Lm9", &long] {
+            let (document, id) = with_password(password);
+            assert_eq!(
+                document.held_entries()[0]
+                    .password_to_estimate()
+                    .map(|part| part.strength()),
+                document
+                    .strength_for_entry(&id)
+                    .map(|report| report.strength)
+            );
+        }
+    }
+
+    #[test]
+    fn a_date_counts_only_for_an_entry_that_is_set_to_expire() {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 20).expect("a day");
+        let at = day.and_hms_opt(9, 0, 0).expect("a time");
+        for (expires, counts) in [(None, false), (Some(false), false), (Some(true), true)] {
+            let (mut document, _) = with_password("a word");
+            document.database.foreach_entry_mut(|mut entry| {
+                entry.times.expiry = Some(at);
+                entry.times.expires = expires;
+            });
+            let expires_at = document.held_entries()[0].expires_at();
+            assert_eq!(expires_at, counts.then(|| at.and_utc()));
+        }
+    }
+
+    /// Written and read again, so that it is the file that keeps it.
+    #[test]
+    fn leaving_an_entry_out_is_in_the_file_and_can_be_taken_back() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("one.kdbx");
+        let (mut document, id) = with_password("a word");
+        let before = document.held_entries()[0].changed_at();
+        assert!(!document.held_entries()[0].left_out());
+        assert!(document.set_left_out(&id, true).expect("left out"));
+        assert!(!document.set_left_out(&id, true).expect("the same again"));
+        assert!(document.held_entries()[0].left_out());
+        assert!(document.held_entries()[0].changed_at() > before);
+        let past = &document.entry_pasts()[0];
+        assert_eq!(past.earlier().count(), 1, "one step, one earlier version");
+
+        let mut key = keepass::DatabaseKey::new();
+        key = key.with_password("pw");
+        let mut file = std::fs::File::create(&path).expect("a file");
+        document.database.save(&mut file, key).expect("saved");
+        let mut read = KeePassRepository::open_with_password(&path, "pw").expect("read again");
+        assert!(read.held_entries()[0].left_out());
+        assert!(read.set_left_out(&id, false).expect("taken in"));
+        assert!(!read.held_entries()[0].left_out());
+        assert!(read.set_left_out("no such entry", true).is_err());
+    }
+
+    #[test]
+    fn a_save_says_whether_it_brought_another_password() {
+        let save = |change: fn(&mut EntryDraft)| {
+            let (mut document, id) = with_password("a word");
+            let opened = document.open_entry(&id).expect("the entry");
+            let mut mine = opened.fields().clone();
+            change(&mut mine);
+            match document.save_edit(&opened, &mine, None, None) {
+                Ok(EditOutcome::Done(done)) => done.new_password,
+                other => panic!("saved: {other:?}"),
+            }
+        };
+        assert!(save(|mine| mine.password = "another".to_string().into()));
+        assert!(!save(|mine| mine.notes = "a note".into()));
+        assert!(!save(|mine| mine.password = String::new().into()));
+        assert!(!save(|_| {}));
+    }
+}
