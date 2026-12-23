@@ -9,7 +9,7 @@
 # key                                read by
 
 common.later                         dialog and onboarding buttons
-common.back                          dialog and onboarding buttons
+common.cancel                        dialog and onboarding buttons
 common.done                          dialog and onboarding buttons
 common.why                           the "Why?" links next to settings and hints
 

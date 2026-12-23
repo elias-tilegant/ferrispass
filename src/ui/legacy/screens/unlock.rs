@@ -281,6 +281,7 @@ fn dialog_button(way: Way, allows_cost: bool, cx: &mut Context<AppShell>) -> But
         .when(way == Way::TouchId, |button| {
             button.icon(FpIcon::Fingerprint)
         })
+        .default_button()
         .on_click(cx.listener(|_, _: &ClickEvent, window, cx| {
             window.dispatch_action(Box::new(SubmitBiometricUnlock), cx);
         }))
@@ -534,7 +535,7 @@ fn strip() -> Div {
         .px(u(dimension::SPACE_16))
 }
 
-/// The way back at the left, and Touch ID for this vault at the right: the
+/// The way out at the left, and Touch ID for this vault at the right: the
 /// switch that stores the password for it, or the button that undoes that.
 /// An enrolment can go while the sensor cannot be reached, so the button is
 /// there then too. Empty while macOS asks and while the vault opens.
@@ -544,14 +545,23 @@ fn footer(screen: &LockScreen, shell: &AppShell, cx: &mut Context<AppShell>) -> 
         Stage::Unusable { .. } => false,
         Stage::Confirm(_) | Stage::Opening => return strip(),
     };
+    // What Escape does: back to a vault that is still open, or to the list of
+    // vaults. A vault that can't be opened has that as its one button.
+    let leaves_for = if !shell.state().read(cx).unlocked_paths().is_empty() {
+        Some(tr!("common.back"))
+    } else if matches!(screen.stage, Stage::Unusable { .. }) {
+        None
+    } else {
+        Some(tr!("lock.choose_vault"))
+    };
     strip()
-        .child(
-            Button::quiet("cancel-unlock", tr!("common.cancel")).on_click(cx.listener(
+        .child(div().children(leaves_for.map(|label| {
+            Button::quiet("cancel-unlock", label).on_click(cx.listener(
                 |_, _: &ClickEvent, window, cx| {
                     window.dispatch_action(Box::new(CancelUnlock), cx);
                 },
-            )),
-        )
+            ))
+        })))
         .when(screen.enrolled, |this| {
             this.child(
                 Button::quiet("biometric-forget", tr!("lock.touch_id.forget")).on_click(

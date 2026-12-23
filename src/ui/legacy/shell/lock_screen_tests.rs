@@ -276,7 +276,12 @@ impl Lock {
         self.view(cx)
             .update(|window, _| gpui_base::test_support::snapshots(window))
             .into_iter()
-            .filter(|node| matches!(node.role(), Some(gpui::Role::Button | gpui::Role::Switch)))
+            .filter(|node| {
+                matches!(
+                    node.role(),
+                    Some(gpui::Role::Button | gpui::Role::DefaultButton | gpui::Role::Switch)
+                )
+            })
             .collect()
     }
 
@@ -399,21 +404,22 @@ fn with_touch_id_there_is_one_button_and_no_field(cx: &mut TestAppContext) {
     assert_eq!(lock.ask(cx).way, Way::TouchId);
 }
 
+/// The one copper button shows Return, and Return does what it says.
 #[gpui::test]
-fn return_brings_up_the_password_field_and_never_touch_id(cx: &mut TestAppContext) {
+fn return_asks_for_touch_id_while_that_is_the_button(cx: &mut TestAppContext) {
     app(cx);
     let lock = lock(cx, TouchId::Ready, true);
+    lock.store.fail_next_retrieve(BiometricError::UserCancelled);
     cx.simulate_keystrokes(lock.handle(), "enter");
     cx.run_until_parked();
-    assert_eq!(
-        lock.store.retrieve_calls().len(),
-        0,
-        "Return started Touch ID"
-    );
+    assert_eq!(lock.store.retrieve_calls().len(), 1, "Return asks");
+    assert!(lock.bounds(cx, "fp-capsule-field").is_none());
+    assert_eq!(lock.ask(cx).error, None, "a cancelled dialog is no error");
+
+    // With the field on the screen Return sends the password, and Touch ID
+    // is the quiet button.
+    lock.press(cx, &Way::MasterPassword.second(false));
     assert!(lock.password_has_focus(cx));
-    assert!(lock.bounds(cx, "fp-capsule-field").is_some());
-    assert_eq!(lock.ask(cx).error, None, "nothing was sent yet");
-    // The second one sends, and there is nothing to send.
     cx.simulate_keystrokes(lock.handle(), "enter");
     cx.run_until_parked();
     assert_eq!(
@@ -421,6 +427,7 @@ fn return_brings_up_the_password_field_and_never_touch_id(cx: &mut TestAppContex
         Some(crate::tr!("lock.error.nothing_entered"))
     );
     assert!(lock.password_has_focus(cx));
+    assert_eq!(lock.store.retrieve_calls().len(), 1, "not a second time");
 }
 
 #[gpui::test]
@@ -667,7 +674,7 @@ fn a_password_that_stays_in_the_keychain_is_said_on_the_screen(cx: &mut TestAppC
         .fail_next_forget(BiometricError::Backend("locked".into()));
     forget(cx);
     // So does the next password.
-    cx.simulate_keystrokes(lock.handle(), "enter");
+    lock.press(cx, &Way::MasterPassword.second(false));
     cx.simulate_input(lock.handle(), "wrong");
     cx.simulate_keystrokes(lock.handle(), "enter");
     cx.run_until_parked();
@@ -992,11 +999,14 @@ fn after_a_cancelled_dialog_return_and_escape_work(cx: &mut TestAppContext) {
         };
         ask(cx);
         assert!(!lock.password_has_focus(cx), "nothing by itself");
+        lock.store.fail_next_retrieve(BiometricError::UserCancelled);
+        let asked = lock.store.retrieve_calls().len();
         cx.simulate_keystrokes(lock.handle(), "enter");
         cx.run_until_parked();
-        assert!(
-            lock.password_has_focus(cx),
-            "Return brings up the field, by key: {by_key}"
+        assert_eq!(
+            lock.store.retrieve_calls().len(),
+            asked + 1,
+            "Return asks once more, by key: {by_key}"
         );
 
         let lock = self::lock(cx, TouchId::Ready, true);
@@ -1050,7 +1060,7 @@ fn a_click_next_to_the_field_leaves_the_caret_in_it(cx: &mut TestAppContext) {
     let eye = lock
         .controls(cx)
         .into_iter()
-        .find(|node| node.path().last() == Some(&"toggle-mask".into()))
+        .find(|node| node.path().last() == Some(&"reveal".into()))
         .expect("the eye in the field");
     lock.view(cx)
         .simulate_click(eye.bounds().center(), Modifiers::default());
@@ -1116,6 +1126,29 @@ fn a_file_that_goes_missing_takes_no_key_with_it(cx: &mut TestAppContext) {
     assert_eq!(lock.stage(cx), None);
 }
 
+/// The button at the left says where it leads. A vault that can't be opened
+/// has that button in the middle of the screen, so there is no second one.
+#[gpui::test]
+fn the_way_out_says_where_it_leads(cx: &mut TestAppContext) {
+    app(cx);
+    let (choose, back) = (crate::tr!("lock.choose_vault"), crate::tr!("common.back"));
+    let named = |lock: &Lock, cx: &TestAppContext, name: &str| {
+        let is_named = |node: &ElementSnapshot| node.label() == Some(name);
+        lock.controls(cx)
+            .iter()
+            .filter(|node| is_named(node))
+            .count()
+    };
+    let lock = self::lock(cx, TouchId::Ready, true);
+    assert_eq!((named(&lock, cx, &choose), named(&lock, cx, &back)), (1, 0));
+    lock.press(cx, &choose);
+    assert_eq!(lock.stage(cx), None);
+
+    let lock = self::lock(cx, TouchId::NoSensor, false);
+    assert!(lock.unusable(cx).is_some());
+    assert_eq!((named(&lock, cx, &choose), named(&lock, cx, &back)), (1, 0));
+}
+
 /// The caret goes into the field once, as it comes up. Whoever has gone on
 /// to another control stays there.
 #[gpui::test]
@@ -1124,11 +1157,11 @@ fn the_caret_does_not_come_back_by_itself(cx: &mut TestAppContext) {
     let lock = lock(cx, TouchId::Ready, true);
     lock.press(cx, &Way::MasterPassword.second(false));
     assert!(lock.password_has_focus(cx));
-    let cancel = crate::tr!("common.cancel");
-    lock.tab_to(cx, &cancel);
+    let way_out = crate::tr!("lock.choose_vault");
+    lock.tab_to(cx, &way_out);
     lock.state.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
-    let focused = |cx: &TestAppContext| lock.control(cx, &cancel).expect("the button").focused();
+    let focused = |cx: &TestAppContext| lock.control(cx, &way_out).expect("the button").focused();
     assert_eq!(focused(cx), Some(true), "the caret took the focus");
     // Nor when the window comes back to the front.
     lock.view(cx).deactivate_window();
@@ -1221,10 +1254,14 @@ fn the_lock_screen_takes_the_focus_from_what_was_there_before(cx: &mut TestAppCo
         cx.run_until_parked();
         if touch_id == TouchId::Ready {
             assert_eq!(lock.ask(cx).password, None);
+            lock.store.fail_next_retrieve(BiometricError::UserCancelled);
+            let asked = lock.store.retrieve_calls().len();
             cx.simulate_keystrokes(lock.handle(), "enter");
             cx.run_until_parked();
+            assert_eq!(lock.store.retrieve_calls().len(), asked + 1);
+        } else {
+            assert!(lock.password_has_focus(cx));
         }
-        assert!(lock.password_has_focus(cx), "{touch_id:?}");
         cx.simulate_keystrokes(lock.handle(), "escape");
         cx.run_until_parked();
         assert_eq!(lock.stage(cx), None, "{touch_id:?}: Esc leaves it");

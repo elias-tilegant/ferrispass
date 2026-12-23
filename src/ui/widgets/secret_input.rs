@@ -10,6 +10,8 @@ use gpui_component::{
     native_menu::NativeMenu,
 };
 
+use crate::ui::ds::components::IconButton;
+use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _};
 
 /// Remembers whether a shared input was protected on its previous paint.
@@ -115,9 +117,13 @@ impl RenderOnce for SecretInput {
                     .text_style(TextStyle::Body)
             })
             .when(self.protected, |input| {
-                input
-                    .mask_toggle()
-                    .context_menu(|_, _, _| NativeMenu::from(protected_context_menu()))
+                let input =
+                    input.context_menu(|_, _, _| NativeMenu::from(protected_context_menu()));
+                if self.framed_elsewhere {
+                    input.suffix(reveal_button(&self.state, cx))
+                } else {
+                    input.mask_toggle()
+                }
             });
 
         // The library blocks Copy and Cut only while the field is masked. After a
@@ -130,6 +136,29 @@ impl RenderOnce for SecretInput {
             })
             .child(input)
     }
+}
+
+/// The eye of a field in a frame of the design system. The one the Kit draws
+/// is 12 points and has no name for VoiceOver.
+fn reveal_button(state: &Entity<InputState>, cx: &App) -> impl IntoElement + use<> {
+    let revealed = !state.read(cx).presentation().is_masked();
+    let glyph = if revealed {
+        FpIcon::EyeOff
+    } else {
+        FpIcon::Eye
+    };
+    let state = state.clone();
+    div()
+        .debug_selector(|| "secret-input-reveal".into())
+        // A click on it leaves the caret in the field.
+        .capture_any_mouse_down(|_, window, _| window.prevent_default())
+        .child(
+            IconButton::new("reveal", glyph, crate::tr!("a11y.reveal_password"))
+                .toggled(revealed)
+                .on_click(move |_, window, cx| {
+                    state.update(cx, |state, cx| state.toggle_masked(window, cx));
+                }),
+        )
 }
 
 #[cfg(test)]

@@ -22,13 +22,13 @@ Below the field stands one quiet way, never two. Where Touch ID or the Mac passw
 
 The figure, the title and the name keep their place in all of them, for a given window and text size. The place follows from the height of the window alone (`place_in` in `screens/unlock.rs`): the resting content stands in the middle where the largest state still fits below, else as much higher as that state needs. In a window so low that this leaves less than 16 points above the figure, the figure gives way first, down to two thirds of its width. What a state adds grows downwards. The largest state is 431 points high in the fonts of the app, a third wrong password with Caps Lock on, and with that every state fits into the smallest window, 860 by 560, in both languages and at both text sizes. Should one ever need more, it takes the space above the figure, then the content scrolls, and the field that gets the focus is scrolled into view.
 
-The content is 440 points wide, the button 320 and the field 360. Under a cost question the field is 440, because its button says "Allow and unlock". The strip at the bottom holds what is not about getting in: Cancel at the left, and Touch ID for this vault at the right, as the switch that stores the password for it or as "Forget Touch ID".
+The content is 440 points wide, the button 320 and the field 360. Under a cost question the field is 440, because its button says "Allow and unlock". The strip at the bottom holds what is not about getting in: the way out at the left, and Touch ID for this vault at the right, as the switch that stores the password for it or as "Forget Touch ID". The way out does what Esc does and says where it leads: "Back" to a vault that is still open, "Choose another vault" otherwise. When the vault can't be opened, that is the button in the middle, and the strip has none.
 
-**Return** sends the password. While another way is the first, it brings up the password field instead; it never starts Touch ID. On a button that has the focus it presses that button. The switch for Touch ID is not one of them: Space turns it, and Return next to it sends the password, so typing, turning it on and pressing Return opens the vault and stores the password.
+**Return** presses the copper button, which shows ⏎: it asks for Touch ID or the Mac password while that is the way in, and sends the password while the field is there. On a button that has the focus it presses that button. The switch for Touch ID is not one of them: Space turns it, and Return next to it sends the password, so typing, turning it on and pressing Return opens the vault and stores the password.
 
 **The caret** goes into the password field once each time the field comes up, as soon as the window is in front. It does not wait for the look at the disk that finds out whether the file is there. After a wrong password it is back in the field, however the password was sent. It does not go there after a dialog of macOS that gave no answer: what is typed next was meant for that dialog. Return brings it then.
 
-**The focus** moves on with what stands on the screen. When a control goes away that had it, such as the button for Touch ID, the focus goes to the shell or into the field, so Return and Esc work after every dialog, and Cmd+F and Cmd+L as soon as the vault is open. A click on the switch or on the eye in the field leaves the caret where it was.
+**The focus** moves on with what stands on the screen. When a control goes away that had it, such as the button for Touch ID, the focus goes to the shell or into the field, so Return and Esc work after every dialog, and Cmd+F and Cmd+L as soon as the vault is open. A click on the switch or on the eye in the field leaves the caret where it was. The eye is the design system's own button, because the one of GPUI Kit is 12 points and has no name for VoiceOver.
 
 ## What went wrong
 
@@ -77,7 +77,8 @@ Each of these rules was taken out once, and its test failed:
 | Rule taken out | Test that failed | Red output |
 |---|---|---|
 | the caret stays out after a dialog of macOS | `the_caret_stays_out_after_a_dialog_of_macos` | `typed for the dialog, not for the field`, `left: 1` |
-| Return never starts Touch ID | `return_brings_up_the_password_field_and_never_touch_id` | `the screen waits, but shows None` |
+| Return presses the copper button | `return_asks_for_touch_id_while_that_is_the_button` | `left: 0`, `right: 1`: Return asks |
+| the way out says where it leads | `the_way_out_says_where_it_leads` | |
 | nothing is offered while macOS asks | `the_unlock_form_pauses_both_fields_until_system_cancel` and two more | `left: false`, `right: true` |
 | the password is masked before its first drawing | `the_unlock_form_releases_focus_even_when_the_window_is_inactive` | the field came out unmasked |
 | a late answer says nothing about the next vault | `a_wrong_password_says_nothing_about_the_next_vault` | `visit.shake.is_none()` |
@@ -89,7 +90,7 @@ Each of these rules was taken out once, and its test failed:
 | no wake-up in a window that is not in front | `ferris_does_not_wake_up_in_a_window_that_is_not_in_front` | failed in its child run |
 | nothing to wait for after a key press | `after_a_key_press_there_is_nothing_to_wait_for` | `left: Some(WakeUp ...)` |
 | Ferris has no accessibility node | `ferris_is_hidden_from_assistive_technology` | `left: (Some(Name("ferris")), Some(Image))` |
-| the focus moves on when the controls change | `after_a_cancelled_dialog_return_and_escape_work` and four more | `Return brings up the field, by key: false` |
+| the focus moves on when the controls change | `after_a_cancelled_dialog_return_and_escape_work` and four more | `Return asks once more, by key: false` |
 | the focus left by the vault before is not kept | `another_vault_begins_with_its_own_way_in` | `left: MasterPassword`, `right: TouchId` |
 | Return next to the switch sends the password | `return_sends_the_password_after_the_switch_was_turned_on` | failed in its child run |
 | a click on the switch leaves the caret in the field | `a_click_next_to_the_field_leaves_the_caret_in_it` | `lock.password_has_focus(cx)` |

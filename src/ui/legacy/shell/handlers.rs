@@ -79,10 +79,14 @@ impl AppShell {
             cx.propagate();
             return;
         }
-        // Return never starts Touch ID. While that is the way in, it brings
-        // up the password field, where it sends the password.
+        // Return presses the one copper button: it asks for Touch ID or the
+        // Mac password while that is the way in, and sends the password while
+        // the field is there.
         match self.lock_screen(window, cx).map(|screen| screen.stage) {
             Some(Stage::Unusable { .. }) => {}
+            Some(Stage::Ask(ask)) if ask.password.is_none() => {
+                self.submit_biometric_unlock(window, cx);
+            }
             Some(Stage::Ask(ask)) if self.return_asks_for_the_password(&ask, window, cx) => {
                 self.show_password_field(window, cx);
             }

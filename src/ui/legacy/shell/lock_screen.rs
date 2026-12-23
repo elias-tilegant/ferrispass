@@ -512,17 +512,17 @@ impl AppShell {
                 .is_some_and(|focused| focused != self.focus_handle)
     }
 
-    /// Whether Return has nothing to send yet: the password field is not on
-    /// the screen, or it is empty and the caret is elsewhere.
+    /// Whether Return has nothing to send yet: the password field is empty
+    /// and the caret is elsewhere.
     pub(super) fn return_asks_for_the_password(
         &self,
         ask: &Ask,
         window: &Window,
         cx: &App,
     ) -> bool {
-        ask.password.is_none()
-            || self.password_input.read(cx).value().is_empty()
-                && !self.focus_is_in_a_field(window, cx)
+        ask.password.is_some()
+            && self.password_input.read(cx).value().is_empty()
+            && !self.focus_is_in_a_field(window, cx)
     }
 
     /// Redraws the hint about Caps Lock when the key was pressed.
