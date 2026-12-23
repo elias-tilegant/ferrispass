@@ -53,7 +53,8 @@
 //! - Copying a one-time code that is about to end waits for the next one
 //!   ([`PanelVm::wait_for_code`]). The wait belongs to one entry and ends
 //!   with Escape, another selection, a new search, another copy, also one
-//!   made outside the panel, a lock and when the panel closes.
+//!   made outside the panel, a lock and when the panel closes. When the next
+//!   code starts, [`PanelVm::permit`] is asked again before it is copied.
 //! - Once something is typed, or a row is picked, the selected entry shows
 //!   in a preview next to the list ([`PanelVm::preview`]). The model holds
 //!   which entry and what of it may show; the password and the one-time code
@@ -917,6 +918,10 @@ impl PanelVm {
             None => {
                 self.selection = ListSelection::first(self.results.len());
                 self.explicit = false;
+                // What the footer said was about the entry that is gone.
+                if shown.is_some() {
+                    self.footer_note = None;
+                }
             }
         }
         // The same entry in the same words, wherever it is listed now: a row

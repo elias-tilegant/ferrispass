@@ -19,8 +19,9 @@
 //! Return, a key, the menu or a click. A key that comes too early is dropped;
 //! for a copy the footer then says that nothing was copied, where it would
 //! have confirmed it. In its last five seconds a one-time code is not copied:
-//! the panel says when the next one starts and copies that (`copy_code`),
-//! unless something else is copied before, in the panel or anywhere else.
+//! the panel says when the next one starts, asks `PanelVm::permit` once more
+//! and copies that (`copy_code`), unless something else is copied before, in
+//! the panel or anywhere else.
 //!
 //! A search without a match names the vault and offers the main window, to
 //! unlock other vaults or to add an entry. What failed stands in one carmine
@@ -410,17 +411,20 @@ impl PanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.search_text_is_selected(cx) {
+        if self.search_text_is_selected(window, cx) {
             window.dispatch_action(Box::new(FieldCopy), cx);
             return;
         }
         self.copy(Value::User, cx);
     }
 
-    /// Whether the open panel's search field has text selected in it. The
-    /// locked panel has no such field.
-    fn search_text_is_selected(&self, cx: &App) -> bool {
-        !self.is_locked(cx) && self.search.read(cx).is_copyable()
+    /// Whether the open panel's search field has the keyboard and text
+    /// selected in it. The locked panel has no such field. Tab can take the
+    /// keyboard to a button; the text stays selected then, but no Copy
+    /// reaches the field.
+    fn search_text_is_selected(&self, window: &Window, cx: &App) -> bool {
+        let search = self.search.read(cx);
+        !self.is_locked(cx) && search.is_copyable() && search.focus_handle(cx).is_focused(window)
     }
 
     fn on_copy_code(&mut self, _: &PanelCopyCode, _: &mut Window, cx: &mut Context<Self>) {
@@ -467,8 +471,8 @@ impl PanelView {
     /// like any other, so it ends a wait for the next one-time code. Without
     /// any, where the field would do nothing, Copy means what Cmd+C means.
     /// Caught on the way down, because the field keeps the action to itself.
-    fn on_field_copy(&mut self, _: &FieldCopy, _: &mut Window, cx: &mut Context<Self>) {
-        if self.search_text_is_selected(cx) {
+    fn on_field_copy(&mut self, _: &FieldCopy, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_text_is_selected(window, cx) {
             self.copied = None;
             self._copy_flash = None;
             self.update_vm(cx, |vm| vm.note(FooterNote::CopiedText));
@@ -535,34 +539,9 @@ impl PanelView {
     /// for the selected entry, the preview's buttons for the one they show.
     /// The two are the same unless the selection has just moved, and then
     /// the click is dropped.
-    ///
-    /// The one way a copy starts, so the rules are asked here: a password, a
-    /// user name or a one-time code leaves the panel only when the model
-    /// permits it for the selected row. Otherwise the clipboard stays as it
-    /// was, and the footer says that nothing was copied.
     fn copy_entry(&mut self, entry_id: &str, what: Value, cx: &mut Context<Self>) {
-        let now = cx.background_executor().now();
-        let under_way = touch_id::unlock_under_way(self.state.read(cx));
-        let vm = self.vm.read(cx);
-        let permit = if vm.selected().is_some_and(|hit| hit.entry_id == entry_id) {
-            vm.permit(what.command(), under_way, now)
-        } else {
-            Permit::NotSeenYet
-        };
-        match permit {
-            Permit::Granted => {}
-            Permit::NotOffered => {
-                self.fail_to_copy(entry_id, what, cx);
-                return;
-            }
-            Permit::PickFirst => {
-                self.refuse_copy(FooterNote::PickBeforeCopying, cx);
-                return;
-            }
-            Permit::NotSeenYet => {
-                self.refuse_copy(FooterNote::CopyAgain, cx);
-                return;
-            }
+        if !self.may_copy(entry_id, what, cx) {
+            return;
         }
         let state = self.state.read(cx);
         let value = match what {
@@ -589,6 +568,30 @@ impl PanelView {
         }
     }
 
+    /// Whether a value of the entry with `entry_id` may be copied now. Every
+    /// copy asks here when it starts, and one that waited for the next
+    /// one-time code asks again before that is written: a password, a user
+    /// name or a one-time code leaves the panel only when the model permits
+    /// it for the selected row at that moment. Otherwise the clipboard stays
+    /// as it was, and the panel says that nothing was copied.
+    fn may_copy(&mut self, entry_id: &str, what: Value, cx: &mut Context<Self>) -> bool {
+        let now = cx.background_executor().now();
+        let under_way = touch_id::unlock_under_way(self.state.read(cx));
+        let vm = self.vm.read(cx);
+        let permit = if vm.selected().is_some_and(|hit| hit.entry_id == entry_id) {
+            vm.permit(what.command(), under_way, now)
+        } else {
+            Permit::NotSeenYet
+        };
+        match permit {
+            Permit::Granted => {}
+            Permit::NotOffered => self.fail_to_copy(entry_id, what, cx),
+            Permit::PickFirst => self.refuse_copy(FooterNote::PickBeforeCopying, cx),
+            Permit::NotSeenYet => self.refuse_copy(FooterNote::CopyAgain, cx),
+        }
+        permit == Permit::Granted
+    }
+
     /// The clipboard stays as it was, and the footer says so where it would
     /// have confirmed the copy. The tick of an earlier one goes, or it would
     /// stand for this one, and the row comes back into view.
@@ -603,7 +606,8 @@ impl PanelView {
     /// A code in its last five seconds is let go: the preview counts down to
     /// the next one, and that one is copied when it starts, unless Escape,
     /// another selection, a new search, another copy, here or in another
-    /// app, a lock or closing the panel ends the wait before.
+    /// app, a lock or closing the panel ends the wait before. The row has to
+    /// be in view when that code starts, as for any copy.
     fn copy_code(&mut self, entry_id: &str, cx: &mut Context<Self>) {
         let Some(starts_in) = self.copy_code_now(entry_id, cx) else {
             return;
@@ -649,8 +653,11 @@ impl PanelView {
         match one_time_code::copying(&otp) {
             Copying::WhenNextStarts { starts_in } => Some(starts_in),
             Copying::Now { code, ends_in } => {
-                let clear_after = one_time_code::clear_after(Self::clear_after(cx), ends_in);
-                self.write(entry_id, Value::Code, code, Some(clear_after), cx);
+                // A wait gets here seconds after the key was allowed.
+                if self.may_copy(entry_id, Value::Code, cx) {
+                    let clear_after = one_time_code::clear_after(Self::clear_after(cx), ends_in);
+                    self.write(entry_id, Value::Code, code, Some(clear_after), cx);
+                }
                 None
             }
         }
