@@ -21,6 +21,28 @@ const ESTIMATED_CHARS: usize = 100;
 pub struct HeldEntry<'a> {
     pub entry: &'a VaultEntry,
     held: EntryRef<'a>,
+    generation: u64,
+}
+
+/// By which a password is taken for the one that was estimated before: the
+/// entry was not changed since, and the password is as long. An entry that
+/// says nothing about its last change counts as changed whenever the vault is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct PasswordStamp {
+    changed_at: Option<NaiveDateTime>,
+    vault: Option<u64>,
+    length: usize,
+}
+
+impl PasswordStamp {
+    fn of(entry: &Entry, password: &str, generation: u64) -> Self {
+        let changed_at = entry.times.last_modification;
+        Self {
+            changed_at,
+            vault: changed_at.is_none().then_some(generation),
+            length: password.len(),
+        }
+    }
 }
 
 impl HeldEntry<'_> {
@@ -34,8 +56,9 @@ impl HeldEntry<'_> {
         own_password(&self.held)
     }
 
-    pub fn changed_at(&self) -> Option<NaiveDateTime> {
-        self.held.times.last_modification
+    pub fn stamp(&self) -> Option<PasswordStamp> {
+        let password = self.password()?;
+        Some(PasswordStamp::of(&self.held, password, self.generation))
     }
 
     /// Only for an entry that is set to expire. KeePass programs write some
@@ -52,14 +75,10 @@ impl HeldEntry<'_> {
     pub fn left_out(&self) -> bool {
         self.held.quality_check == Some(false)
     }
-
-    /// A copy of the password for the estimate, wiped when it is dropped.
-    pub fn password_to_estimate(&self) -> Option<PasswordToEstimate> {
-        self.password().map(PasswordToEstimate::new)
-    }
 }
 
-/// What the estimate gets to see of a password.
+/// What the estimate gets to see of a password: a copy that is wiped when it
+/// is dropped.
 pub struct PasswordToEstimate(Zeroizing<String>);
 
 impl PasswordToEstimate {
@@ -162,16 +181,23 @@ impl VaultDocument {
         entries
             .filter_map(|entry| {
                 let held = self.database.entry(entry_id(&entry.id)?)?;
-                Some(HeldEntry { entry, held })
+                Some(HeldEntry {
+                    entry,
+                    held,
+                    generation: self.generation,
+                })
             })
             .collect()
     }
 
-    /// One entry, unless it is in the Trash.
-    pub fn held_entry(&self, id: EntryId) -> Option<HeldEntry<'_>> {
+    /// The password of an entry for the estimate, with its stamp.
+    pub fn password_to_estimate(&self, id: EntryId) -> Option<(PasswordStamp, PasswordToEstimate)> {
         let held = self.database.entry(id)?;
-        let entry = self.snapshot.find_entry(&id.to_string())?;
-        (!entry.in_recycle_bin).then_some(HeldEntry { entry, held })
+        let password = own_password(&held)?;
+        Some((
+            PasswordStamp::of(&held, password, self.generation),
+            PasswordToEstimate::new(password),
+        ))
     }
 
     /// Every entry with its earlier versions, those in the Trash included.
@@ -252,7 +278,9 @@ mod tests {
             let (document, _) = with_password(password);
             let held = &document.held_entries()[0];
             assert_eq!(held.password().is_some(), own, "{password:?}");
-            assert_eq!(held.password_to_estimate().is_some(), own);
+            assert_eq!(held.stamp().is_some(), own);
+            let to_estimate = document.password_to_estimate(held.id());
+            assert_eq!(to_estimate.is_some(), own);
         }
     }
 
@@ -266,14 +294,10 @@ mod tests {
         assert_eq!(part.0.capacity(), part.0.len(), "nothing was reallocated");
         for password in ["12345", "sommer2024", "kGx7#pQ!v2Lm9", &long] {
             let (document, id) = with_password(password);
-            assert_eq!(
-                document.held_entries()[0]
-                    .password_to_estimate()
-                    .map(|part| part.strength()),
-                document
-                    .strength_for_entry(&id)
-                    .map(|report| report.strength)
-            );
+            let held = document.held_entries()[0].id();
+            let (_, part) = document.password_to_estimate(held).expect("one");
+            let report = document.strength_for_entry(&id).expect("a report");
+            assert_eq!(part.strength(), report.strength, "{} long", password.len());
         }
     }
 
@@ -298,12 +322,13 @@ mod tests {
         let folder = tempfile::tempdir().expect("a folder");
         let path = folder.path().join("one.kdbx");
         let (mut document, id) = with_password("a word");
-        let before = document.held_entries()[0].changed_at();
+        let changed_at = |document: &VaultDocument| document.entry_pasts()[0].now().since;
+        let before = changed_at(&document);
         assert!(!document.held_entries()[0].left_out());
         assert!(document.set_left_out(&id, true).expect("left out"));
         assert!(!document.set_left_out(&id, true).expect("the same again"));
         assert!(document.held_entries()[0].left_out());
-        assert!(document.held_entries()[0].changed_at() > before);
+        assert!(changed_at(&document) > before);
         let past = &document.entry_pasts()[0];
         assert_eq!(past.earlier().count(), 1, "one step, one earlier version");
 
@@ -316,6 +341,30 @@ mod tests {
         assert!(read.set_left_out(&id, false).expect("taken in"));
         assert!(!read.held_entries()[0].left_out());
         assert!(read.set_left_out("no such entry", true).is_err());
+    }
+
+    #[test]
+    fn a_stamp_is_another_one_after_a_change() {
+        let (mut document, id) = with_password("a word");
+        let stamp = |document: &VaultDocument| document.held_entries()[0].stamp();
+        let first = stamp(&document);
+        document.toggle_starred(&id).expect("changed");
+        let second = stamp(&document);
+        assert!(first != second);
+        document.refresh_snapshot();
+        assert!(stamp(&document) == second, "the entry was not changed");
+        // Without a time any change of the vault may have been one of it.
+        let forget = |document: &mut VaultDocument| {
+            document.database.foreach_entry_mut(|mut entry| {
+                entry.times.last_modification = None;
+            });
+        };
+        forget(&mut document);
+        let third = stamp(&document);
+        assert!(stamp(&document) == third);
+        document.refresh_snapshot();
+        forget(&mut document);
+        assert!(stamp(&document) != third);
     }
 
     #[test]

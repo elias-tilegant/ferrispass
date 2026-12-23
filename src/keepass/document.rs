@@ -22,7 +22,9 @@ pub use entry_edit::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryField, FieldQuestion, FieldValue, FieldWrite,
     OpenedEntry, merge_edit,
 };
-pub use health::{EntryPast, HeldEntry, PasswordState, PasswordToEstimate, is_reference};
+pub use health::{
+    EntryPast, HeldEntry, PasswordStamp, PasswordState, PasswordToEstimate, is_reference,
+};
 
 /// Tag we use to mark favourites. Compared case-insensitively on read so
 /// vaults that already use "favorite" / "FAVORITE" / etc. just work.

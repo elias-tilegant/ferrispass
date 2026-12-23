@@ -9,8 +9,8 @@ pub(crate) use document::DecodedDatabase;
 pub use document::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryDraft, EntryField, EntryPast, FAVORITE_TAG,
     FieldQuestion, FieldValue, FieldWrite, HeldEntry, MutationError, OpenedEntry, OtpDisplay,
-    PasswordState, PasswordToEstimate, SaveAbortHandle, SaveError, SavePayload, SaveReceipt,
-    StrengthReport, VaultDocument, is_reference, merge_edit,
+    PasswordStamp, PasswordState, PasswordToEstimate, SaveAbortHandle, SaveError, SavePayload,
+    SaveReceipt, StrengthReport, VaultDocument, is_reference, merge_edit,
 };
 pub use repository::KeePassRepository;
 pub use save_trouble::{Remedy, SaveTrouble};

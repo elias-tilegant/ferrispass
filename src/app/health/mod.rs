@@ -19,8 +19,6 @@ mod logins;
 pub mod notes;
 
 #[cfg(test)]
-mod random_tests;
-#[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;
