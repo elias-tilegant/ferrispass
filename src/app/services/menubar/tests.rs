@@ -407,11 +407,9 @@ fn the_menu_bar_item_writes_no_log_line() {
     }
 }
 
-/// Leaves the main window without focus for good. A plain blur isn't enough:
-/// the shell takes the focus back with the next frame.
 fn remove_focus(cx: &mut TestAppContext, app: &Harness) {
     app.main
-        .update(cx, |_, window, cx| window.disable_focus(cx))
+        .update(cx, |_, window, cx| window.blur(cx))
         .unwrap();
     cx.run_until_parked();
     assert!(

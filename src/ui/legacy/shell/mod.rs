@@ -457,9 +457,12 @@ impl AppShell {
             // A field that goes away with the focus still in it, such as the
             // password field after an unlock, leaves the window without any.
             // The shortcuts are bound to the shell, so Cmd+L would do nothing
-            // until the next click.
-            cx.on_focus_lost(window, |shell, window, cx| {
-                window.focus(&shell.focus_handle, cx);
+            // until the next click. The focus goes to whatever held the field:
+            // the shell, or a dialog that is still open.
+            cx.on_focus_lost(window, |_, window, cx| {
+                if let Some(target) = window.focus_lost_restore_target(cx) {
+                    window.focus(&target, cx);
+                }
             }),
             cx.subscribe_in(&keyfile_input, window, Self::on_keyfile_input_event),
             cx.subscribe_in(&search_input, window, Self::on_search_input_event),
