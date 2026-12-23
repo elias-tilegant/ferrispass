@@ -76,7 +76,7 @@ For transparency about the trust assumptions:
 | Surface | Algorithm | Key location |
 |---|---|---|
 | Vault file encryption | whatever the .kdbx header specifies; a vault FerrisPass writes keeps the cipher the file already had. New KeePassXC and KeePass2 files are AES-256 | derived from the master password by the KDF below |
-| Master-password KDF | whatever the .kdbx header specifies: Argon2d, Argon2id, or the older AES-KDF that KDBX 3 files carry | parameters come from the file, so they are as strong as the client that wrote it. `keepass::limits` refuses a header asking for more memory than we will allocate, but nothing raises a weak one |
+| Master-password KDF | whatever the .kdbx header specifies: Argon2d, Argon2id, or the older AES-KDF that KDBX 3 files carry | parameters come from the file, so they are as strong as the client that wrote it. `keepass::limits` refuses a header asking for more memory than we will allocate, but nothing raises a weak one. A vault made by `keepass::create` starts with Argon2id, 64 MiB, 100 passes and 4 lanes, about a second on an M3 Pro |
 | OAuth refresh tokens | none - opaque strings stored as-is | macOS Keychain, service `ferrispass-sync` |
 | Update bundle signing | minisign Ed25519 | public key embedded in binary at compile time, private key under maintainer custody |
 | Update bundle delivery | TLS via `reqwest` (rustls) | system root CAs |

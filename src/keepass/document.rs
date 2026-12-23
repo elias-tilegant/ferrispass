@@ -35,6 +35,10 @@ pub(crate) use open_steps::OpenSince;
 /// Single canonical casing on write keeps the database tidy.
 pub const FAVORITE_TAG: &str = "Favorite";
 
+/// What the trash is called in the file. KeePass and KeePassXC look for it by
+/// its id, and the app has its own word for it.
+pub(super) const RECYCLE_BIN: &str = "Recycle Bin";
+
 /// A database with its custom icons decoded: the only form in which
 /// [`VaultDocument::replace_database`] takes one. A merge can bring in icons
 /// that take seconds to decode, so whoever has a new database makes this of
@@ -1066,7 +1070,7 @@ impl VaultDocument {
         }
         let mut root = self.database.root_mut();
         let mut bin = root.add_group();
-        bin.name = "Recycle Bin".to_string();
+        bin.name = RECYCLE_BIN.to_string();
         let id = bin.id();
         self.database.meta.recyclebin_enabled = Some(true);
         self.database.meta.recyclebin_uuid = Some(id.uuid());
@@ -1866,10 +1870,15 @@ fn lock_bounded_with(
     }
 }
 
+/// The file next to a vault that two saves of it meet at.
+pub(super) fn lock_file_of(vault: &Path) -> PathBuf {
+    let mut name = vault.as_os_str().to_owned();
+    name.push(".ferrispass.lock");
+    PathBuf::from(name)
+}
+
 fn acquire_save_lock(target: &Path) -> Result<fs::File, SaveError> {
-    let mut lock_name = target.as_os_str().to_owned();
-    lock_name.push(".ferrispass.lock");
-    let lock_path = PathBuf::from(lock_name);
+    let lock_path = lock_file_of(target);
     let mut options = fs::OpenOptions::new();
     options.read(true).write(true).create(true);
     #[cfg(unix)]
