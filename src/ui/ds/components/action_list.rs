@@ -10,9 +10,13 @@
 //! listed once.
 //!
 //! There are two sections with a line between them, the actions of the entry
-//! and those of the app. A command that is not available now stays in the
-//! list, faint, and says why under its word. The reason is the table's too,
-//! unless its sentence names keys that belong to the list while it is open.
+//! and those of the app. Closing the window is not among them: Escape does
+//! that, and next to an open list the word would leave open which of the two
+//! it closes. A command that is not available now stays in the list, in a
+//! quieter color. Why it is not is said once, by the bar under the list, for
+//! the row the arrows stand on; a click on such a row moves them there. The
+//! reason is the table's too, unless its sentence names keys that belong to
+//! the list while it is open.
 //!
 //! [`Actions`] also holds the row the arrow keys stand on. [`Actions::press`]
 //! takes a key press and says what it means: the arrows move and stop at both
@@ -21,7 +25,12 @@
 //! list binds none. The arrows stop at a row that is not available as well,
 //! so that VoiceOver reads the reason.
 //!
-//! For VoiceOver the list is a list box and each row an option in it. The
+//! The list is as high as its rows and no higher than the room it is put in.
+//! With more rows than fit it scrolls, and the row the arrows stand on is
+//! always in view.
+//!
+//! For VoiceOver the list is a list box and each row an option in it, whose
+//! description says why it is not available. The
 //! focus stays where it was, in the search field, and the row the arrows
 //! stand on says it is the active descendant, as in the result list.
 
@@ -29,8 +38,9 @@ use std::rc::Rc;
 
 use gpui::{
     App, BoxShadow, Div, ElementId, InteractiveElement as _, IntoElement, Keystroke,
-    ParentElement as _, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, accesskit, div, point, prelude::FluentBuilder as _, px,
+    MouseDownEvent, ParentElement as _, RenderOnce, Role, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div, point,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::keycap::{keys_text, parse_keys};
@@ -42,9 +52,6 @@ use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::{ColorSet, Shadow, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
-
-/// The opacity of the word and the keys of a row that is not available.
-const FAINT: f32 = 0.5;
 
 /// The section a command stands in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,13 +98,19 @@ impl Actions {
     /// selected.
     pub fn on(surface: Surface, ctx: &CommandCtx) -> Self {
         let main = ctx.selection.as_ref().map(registry::primary_command);
+        Self::with_main(surface, ctx, main)
+    }
+
+    /// The same for a screen that knows the entry's main action itself, so
+    /// that the row of Return names what Return does there.
+    pub fn with_main(surface: Surface, ctx: &CommandCtx, main: Option<CommandId>) -> Self {
         // Each with whether it is the row of Return.
         let mut rows: Vec<(bool, Action)> = Vec::new();
         for (spec, enablement) in registry::for_surface(surface, ctx) {
             // Opening the website is what "Open address" does.
             let twin =
                 spec.id == CommandId::ENTRY_OPEN_URL && main == Some(CommandId::ENTRY_OPEN_WEBSITE);
-            if twin {
+            if twin || spec.target == TargetKind::Window {
                 continue;
             }
             let is_return = spec.id == CommandId::ENTRY_PRIMARY;
@@ -137,6 +150,25 @@ impl Actions {
         self.selection.index()
     }
 
+    pub fn selected_row(&self) -> Option<&Action> {
+        self.selected().and_then(|index| self.rows.get(index))
+    }
+
+    /// These rows with the arrow keys on the command they stood on in
+    /// `before`, if it is still listed: for a list whose entry changed behind
+    /// it.
+    pub fn standing_as_in(mut self, before: &Self) -> Self {
+        let command = before.selected_row().map(|row| row.command);
+        let place = self
+            .rows
+            .iter()
+            .position(|row| Some(row.command) == command);
+        if let Some(place) = place {
+            self.selection = ListSelection::new(Some(place), self.rows.len());
+        }
+        self
+    }
+
     /// Takes a key press while the list is open.
     pub fn press(&mut self, key: &Keystroke) -> ActionKey {
         if key.modifiers.modified() {
@@ -151,6 +183,14 @@ impl Actions {
             },
             "escape" => ActionKey::Close,
             _ => ActionKey::Other,
+        }
+    }
+
+    /// Moves the arrow keys to the row at `index`, for a click on a row that
+    /// is not available.
+    pub fn stand_on(&mut self, index: usize) {
+        if index < self.rows.len() {
+            self.selection = ListSelection::new(Some(index), self.rows.len());
         }
     }
 
@@ -187,7 +227,7 @@ fn row_of(spec: &CommandSpec, word: &CommandSpec, enablement: Enablement) -> Act
 }
 
 /// The reason the command table gives, as the list says it. The table writes
-/// for the panel's footer, where the arrow keys pick an entry and Return acts
+/// for the panel's bar, where the arrow keys pick an entry and Return acts
 /// on it. While the list is open the same keys pick and run an action, so a
 /// reason that names them has a sentence of its own here.
 fn reason_in_list(reason: &'static str) -> SharedString {
@@ -198,6 +238,8 @@ fn reason_in_list(reason: &'static str) -> SharedString {
 }
 
 type RunHandler = Rc<dyn Fn(CommandId, &mut Window, &mut App)>;
+type StandHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+type OutsideHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
 /// The list on its raised surface, 288 points wide.
 #[derive(IntoElement)]
@@ -205,11 +247,13 @@ pub struct ActionList {
     id: ElementId,
     actions: Actions,
     on_run: RunHandler,
+    on_stand: Option<StandHandler>,
+    on_press_outside: Option<OutsideHandler>,
 }
 
 impl ActionList {
     /// `on_run` runs the command of a row that was clicked. A row that is
-    /// not available runs nothing.
+    /// not available runs nothing and goes to [`ActionList::on_stand`].
     pub fn new(
         id: impl Into<ElementId>,
         actions: &Actions,
@@ -219,7 +263,25 @@ impl ActionList {
             id: id.into(),
             actions: actions.clone(),
             on_run: Rc::new(on_run),
+            on_stand: None,
+            on_press_outside: None,
         }
+    }
+
+    /// Runs for a click on a row that is not available, with its place: the
+    /// caller moves the arrow keys there, so that the bar says why.
+    pub fn on_stand(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_stand = Some(Rc::new(handler));
+        self
+    }
+
+    /// Runs when the mouse goes down anywhere else.
+    pub fn on_press_outside(
+        mut self,
+        handler: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_press_outside = Some(Box::new(handler));
+        self
     }
 
     /// The list box around the rows, without them.
@@ -237,6 +299,7 @@ impl ActionList {
         let command = self.actions.command(index);
         let keys = keys_text(&parse_keys(row.keys));
         let on_run = self.on_run.clone();
+        let on_stand = self.on_stand.clone().filter(|_| command.is_none());
         let hover = colors.bg_hover.hsla;
         div()
             .id((self.id.clone(), row.command.as_str()))
@@ -262,10 +325,13 @@ impl ActionList {
                     })
                     .on_click(move |_, window, cx| on_run(command, window, cx))
             })
+            .when_some(on_stand, |this, on_stand| {
+                this.on_click(move |_, window, cx| on_stand(index, window, cx))
+            })
     }
 
-    /// The row at `index`: the word, the keys at the end, and under them why
-    /// it is not available.
+    /// The row at `index`: the word and the keys at the end, both in the
+    /// quietest color for text while it is not available.
     fn row(&self, index: usize, colors: &ColorSet) -> Stateful<Div> {
         let row = &self.actions.rows[index];
         let unavailable = row.reason.is_some();
@@ -273,16 +339,17 @@ impl ActionList {
             .in_menu()
             .min_h(u(dimension::HEIGHT_ACTION))
             .text_style(TextStyle::Body)
-            .text_color(colors.text_primary.hsla)
-            .when(unavailable, |pair| pair.opacity(FAINT));
+            .text_color(if unavailable {
+                colors.text_tertiary.hsla
+            } else {
+                colors.text_primary.hsla
+            });
         // As on a row of the result list: with increased contrast the
         // selected row has an edge, and its color is transparent otherwise.
         let edge = colors.row_selected_border.hsla;
         let edged = self.actions.selected() == Some(index) && !edge.is_transparent();
         self.option(index, colors)
             .debug_selector(move || format!("fp-action-{index}"))
-            .flex()
-            .flex_col()
             .flex_none()
             .relative()
             .px(u(dimension::SPACE_8))
@@ -299,14 +366,14 @@ impl ActionList {
                 )
             })
             .child(pair)
-            .children(row.reason.clone().map(|reason| {
-                div()
-                    .debug_selector(|| "fp-action-reason".into())
-                    .pb(u(dimension::SPACE_6))
-                    .text_style(TextStyle::Caption)
-                    .text_color(colors.text_secondary.hsla)
-                    .child(reason)
-            }))
+    }
+
+    /// The place of the row at `index` among the children of the list, where
+    /// the line between the sections is one too.
+    fn child_index(&self, index: usize) -> usize {
+        let rows = &self.actions.rows;
+        let line = (1..=index).any(|at| rows[at].section != rows[at - 1].section);
+        index + usize::from(line)
     }
 }
 
@@ -324,15 +391,56 @@ fn box_shadows(layers: &[Shadow]) -> Vec<BoxShadow> {
         .collect()
 }
 
+/// The most rows the list shows at once.
+const ROWS_AT_ONCE: usize = 10;
+
+/// How high the list is with more rows than that: the margin over the first
+/// row, the line between the sections, and nine rows and a half. The half
+/// says that the list goes on, where a row that is left out whole, or cut to
+/// a sliver, would not.
+const CUT_HEIGHT: f32 = dimension::SPACE_6
+    + 2. * dimension::SPACE_4
+    + 1.
+    + (ROWS_AT_ONCE as f32 - 0.5) * dimension::HEIGHT_ACTION;
+
 impl RenderOnce for ActionList {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
+        // The row that was scrolled into view last: only a change scrolls, so
+        // that the wheel is free in between.
+        let scrolled = window.use_keyed_state((self.id.clone(), "scroll"), cx, |_, _| {
+            (ScrollHandle::new(), None::<usize>)
+        });
+        let selected = self.actions.selected();
+        let scroll = scrolled.update(cx, |(handle, shown), _| {
+            if *shown != selected {
+                *shown = selected;
+                match selected {
+                    // With the margin over the first row and under the last.
+                    Some(0) => handle.set_offset(point(px(0.), px(0.))),
+                    Some(index) if index + 1 == self.actions.rows.len() => {
+                        handle.scroll_to_bottom()
+                    }
+                    Some(index) => handle.scroll_to_item(self.child_index(index)),
+                    None => {}
+                }
+            }
+            handle.clone()
+        });
+        let on_press_outside = self.on_press_outside.take();
         let rows = &self.actions.rows;
         let mut list = self
             .list_box()
             .debug_selector(|| "fp-action-list".into())
             .flex()
             .flex_col()
+            .min_h(px(0.))
+            .when(rows.len() > ROWS_AT_ONCE, |this| this.max_h(u(CUT_HEIGHT)))
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .when_some(on_press_outside, |this, handler| {
+                this.on_mouse_down_out(handler)
+            })
             .w(u(dimension::WIDTH_ACTIONS))
             .p(u(dimension::SPACE_6))
             .rounded(px(dimension::RADIUS_LG))
@@ -347,7 +455,7 @@ impl RenderOnce for ActionList {
                         .debug_selector(|| "fp-action-line".into())
                         .flex_none()
                         .h(px(1.))
-                        .my(u(dimension::SPACE_6))
+                        .my(u(dimension::SPACE_4))
                         .mx(u(dimension::SPACE_8))
                         .bg(colors.border_separator.hsla),
                 );
@@ -430,9 +538,10 @@ mod tests {
                 "Copy password",
                 "Copy code",
                 "Show in FerrisPass",
+                "Generate password",
+                "Open FerrisPass",
                 "Lock everything",
                 "Settings",
-                "Close",
             ]
         );
         assert_eq!(system.rows()[0].keys, "enter");
@@ -524,6 +633,43 @@ mod tests {
         );
     }
 
+    /// Closing the window is not in the list: next to an open list the word
+    /// would not say which of the two it closes.
+    #[test]
+    fn closing_the_window_is_not_in_the_list() {
+        assert!(
+            registry::command(CommandId::PANEL_CLOSE)
+                .is_some_and(|spec| spec.surfaces.contains(&Surface::Panel)),
+            "the test needs the command on the panel"
+        );
+        for selection in [Some(sap(false)), Some(website()), None] {
+            let actions = on_panel(selection);
+            let listed = |row: &Action| row.command == CommandId::PANEL_CLOSE;
+            assert!(!actions.rows().iter().any(listed));
+        }
+    }
+
+    /// With no entry selected the arrows start on a new entry, so that a
+    /// Return pressed too often never locks anything.
+    #[test]
+    fn without_an_entry_the_first_row_is_a_new_one() {
+        let mut nothing = on_panel(None);
+        assert_eq!(
+            labels(&nothing),
+            [
+                "New entry",
+                "Generate password",
+                "Open FerrisPass",
+                "Lock everything",
+                "Settings",
+            ]
+        );
+        assert_eq!(
+            nothing.press(&key("enter")),
+            ActionKey::Run(CommandId::APP_NEW_ENTRY)
+        );
+    }
+
     /// The arrows move and stop at both ends, Return runs the row they stand
     /// on, Escape closes, and every other key is left to the screen.
     #[test]
@@ -545,7 +691,7 @@ mod tests {
         assert_eq!(actions.selected(), Some(last), "it stops at the bottom");
         assert_eq!(
             actions.press(&key("enter")),
-            ActionKey::Run(CommandId::PANEL_CLOSE)
+            ActionKey::Run(CommandId::APP_SETTINGS)
         );
         assert_eq!(actions.press(&key("escape")), ActionKey::Close);
         for other in ["cmd-c", "cmd-down", "a", "tab", "alt-enter"] {
@@ -663,19 +809,21 @@ mod tests {
         }
     }
 
-    /// A click runs the command of its row, and nothing on a row that is not
-    /// available.
+    /// A click runs the command of its row. On a row that is not available it
+    /// runs nothing and says which row it was.
     #[gpui::test]
     fn a_click_runs_the_row(cx: &mut TestAppContext) {
         let runs = Rc::new(RefCell::new(Vec::new()));
-        let seen = runs.clone();
+        let stood = Rc::new(RefCell::new(Vec::new()));
+        let (seen, stands) = (runs.clone(), stood.clone());
         let cx = probe::window(cx, move |_, _| {
-            let seen = seen.clone();
+            let (seen, stands) = (seen.clone(), stands.clone());
             ActionList::new(
                 "actions",
                 &on_panel(Some(sap(true))),
                 move |command, _, _| seen.borrow_mut().push(command),
             )
+            .on_stand(move |index, _, _| stands.borrow_mut().push(index))
             .into_any_element()
         });
         // Signing in and the three copies wait until the system is picked.
@@ -691,7 +839,57 @@ mod tests {
             cx.simulate_click(row.center(), Modifiers::none());
         }
         assert_eq!(*runs.borrow(), [CommandId::ENTRY_SHOW_IN_APP]);
-        assert!(cx.debug_bounds("fp-action-reason").is_some());
+        assert_eq!(*stood.borrow(), [0, 1, 2, 3]);
         assert!(cx.debug_bounds("fp-action-line").is_some());
+    }
+
+    /// Every row is equally high, available or not: why it is not stands in
+    /// the bar, once. Its word has the quietest color for text, which passes
+    /// its contrast, and no opacity on top.
+    #[gpui::test]
+    fn a_row_that_is_not_available_is_only_quieter(cx: &mut TestAppContext) {
+        let cx = probe::window(cx, |_, _| {
+            ActionList::new("actions", &on_panel(Some(sap(true))), |_, _, _| {}).into_any_element()
+        });
+        let heights: Vec<_> = ["fp-action-0", "fp-action-1", "fp-action-4"]
+            .map(|row| cx.debug_bounds(row).expect(row).size.height)
+            .into();
+        assert_eq!(heights, [heights[0]; 3]);
+        let source = include_str!("action_list.rs");
+        let shipped = source.split("mod tests").next().expect("the code");
+        assert!(!shipped.contains(".opacity("), "it would take the contrast");
+    }
+
+    /// In a room lower than its rows the list gets no higher than the room
+    /// and scrolls, and the row the arrows stand on is in view, the last one
+    /// and the first one again.
+    #[gpui::test]
+    fn a_list_without_room_scrolls_to_its_row(cx: &mut TestAppContext) {
+        let actions = Rc::new(RefCell::new(on_panel(Some(sap(false)))));
+        let shown = actions.clone();
+        let cx = probe::window(cx, move |_, _| {
+            div()
+                .h(u(120.))
+                .flex()
+                .flex_col()
+                .justify_end()
+                .child(ActionList::new("actions", &shown.borrow(), |_, _, _| {}))
+                .into_any_element()
+        });
+        let room = cx.update(|window, _| u(120.).to_pixels(window.rem_size()));
+        let last = actions.borrow().rows().len() - 1;
+        for (press, at) in [("down", last), ("up", 0)] {
+            for _ in 0..=last {
+                actions.borrow_mut().press(&key(press));
+                cx.update(|window, _| window.refresh());
+                cx.run_until_parked();
+            }
+            let list = cx.debug_bounds("fp-action-list").expect("the list");
+            assert!(list.size.height <= room + px(1.), "{:?}", list.size.height);
+            let row: &'static str = Box::leak(format!("fp-action-{at}").into_boxed_str());
+            let row = cx.debug_bounds(row).expect("the row");
+            assert!(row.top() >= list.top(), "{press}: above the list");
+            assert!(row.bottom() <= list.bottom(), "{press}: under the list");
+        }
     }
 }

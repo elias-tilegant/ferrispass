@@ -17,6 +17,8 @@ impl CommandId {
     pub const ENTRY_COPY_URL: CommandId = CommandId("entry.copy_url");
     pub const ENTRY_OPEN_URL: CommandId = CommandId("entry.open_url");
     pub const ENTRY_SHOW_IN_APP: CommandId = CommandId("entry.show_in_app");
+    pub const APP_NEW_ENTRY: CommandId = CommandId("app.new_entry");
+    pub const APP_GENERATE_PASSWORD: CommandId = CommandId("app.generate_password");
     pub const APP_QUICK_ACCESS: CommandId = CommandId("app.quick_access");
     pub const APP_OPEN: CommandId = CommandId("app.open");
     pub const APP_LOCK_ALL: CommandId = CommandId("app.lock_all");
@@ -126,6 +128,31 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         enabled: any_entry,
         touches_secret: false,
     },
+    // Offered where no entry is selected: a search without a match, or a
+    // vault without an entry. It stands first there, since it is what helps.
+    // Next to an entry the list is about that entry, and Cmd+N still works.
+    CommandSpec {
+        id: CommandId::APP_NEW_ENTRY,
+        label_key: "action.new_entry.label",
+        label: || tr!("action.new_entry.label"),
+        keys: &["cmd-n"],
+        surfaces: &[Surface::Panel],
+        target: TargetKind::None,
+        enabled: without_an_entry,
+        touches_secret: false,
+    },
+    // Opens the generator the main window has, in the form for a new entry.
+    // The password is made there; none comes back here.
+    CommandSpec {
+        id: CommandId::APP_GENERATE_PASSWORD,
+        label_key: "action.generate_password.label",
+        label: || tr!("action.generate_password.label"),
+        keys: &["alt-cmd-g"],
+        surfaces: &[Surface::Panel],
+        target: TargetKind::None,
+        enabled: unlocked,
+        touches_secret: false,
+    },
     // The menu bar item's menu will list the commands it offers in this order.
     CommandSpec {
         id: CommandId::APP_QUICK_ACCESS,
@@ -142,7 +169,7 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         label_key: "action.open.label",
         label: || tr!("action.open.label"),
         keys: &[],
-        surfaces: &[Surface::StatusMenu],
+        surfaces: &[Surface::Panel, Surface::StatusMenu],
         target: TargetKind::None,
         enabled: always,
         touches_secret: false,
@@ -192,7 +219,7 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
 ];
 
 /// The reason a command waits on a production system from an empty search.
-/// Quick Access shows it in its footer.
+/// Quick Access shows it in the bar at its bottom.
 const SELECT_PRODUCTION_FIRST: &str = "quick.footer.prd_select_first";
 
 /// From an empty search, nothing that touches a secret, and no copy of the
@@ -259,6 +286,10 @@ fn web_login(ctx: &CommandCtx) -> Enablement {
 
 fn any_entry(ctx: &CommandCtx) -> Enablement {
     shown_if(entry(ctx).is_some())
+}
+
+fn without_an_entry(ctx: &CommandCtx) -> Enablement {
+    shown_if(!ctx.locked && ctx.selection.is_none())
 }
 
 fn with_password(ctx: &CommandCtx) -> Enablement {

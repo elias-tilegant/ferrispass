@@ -1,18 +1,23 @@
 //! The panel as the app opens it: the main window over a test vault, then the
 //! panel as a second window, driven by its keys and actions.
 
+mod action_list;
 pub(crate) mod apps;
 mod copying;
+mod presses;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use ::keepass::db::{Database, fields};
-use gpui::{AnyWindowHandle, Entity, RenderOnce, Role, TestAppContext, WindowKind};
+use ::keepass::db::{Database, GroupMut, fields};
+use gpui::{
+    AnyWindowHandle, Entity, RenderOnce, Role, SharedString, TestAppContext, WeakEntity,
+    WindowBackgroundAppearance, WindowKind,
+};
 use gpui_component::WindowExt as _;
 
-use super::view::{footer, rows_of, search_group};
+use super::parts::{action_bar, rows_of, search_group};
 use super::*;
 use crate::app::actions::{
     self, ClosePanel, MinimizeWindow, NewEntry, PanelMoveDown, PanelMoveUp, PanelSelect,
@@ -20,13 +25,16 @@ use crate::app::actions::{
 use crate::app::registry::CommandId;
 use crate::app::services::activity;
 use crate::app::services::clipboard::ClipboardService;
+use crate::app::settings::TextSize;
 use crate::app::{LibrarySelection, VaultStatus};
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::keepass::repository::snapshot_from_database;
 use crate::keepass::{FAVORITE_TAG, VaultDocument};
 use crate::tr;
-use crate::ui::ds::components::{FooterTone, SearchGroup, probe};
-use crate::ui::vm::panel::PanelVm;
+use crate::ui::ds::components::{
+    BarNotice, BarStatus, CopyThread, SearchGroup, ThreadState, probe,
+};
+use crate::ui::vm::panel::{BarModel, PanelVm};
 
 /// The vault the tests open. Its folder does not exist, so nothing is ever
 /// written there.
@@ -53,6 +61,7 @@ pub(crate) struct Fixture {
     user: &'static str,
     password: &'static str,
     url: &'static str,
+    folders: &'static [&'static str],
     starred: bool,
     fields: Vec<(&'static str, &'static str)>,
     notes: &'static str,
@@ -77,6 +86,11 @@ impl Fixture {
 
     fn url(self, url: &'static str) -> Self {
         Self { url, ..self }
+    }
+
+    /// The folders the entry is in, the outermost first.
+    fn in_folder(self, folders: &'static [&'static str]) -> Self {
+        Self { folders, ..self }
     }
 
     pub(crate) fn starred(self) -> Self {
@@ -106,33 +120,44 @@ fn document(entries: &[Fixture]) -> VaultDocument {
     {
         let mut root = database.root_mut();
         for fixture in entries {
-            let mut entry = root.add_entry();
-            entry.set_unprotected(fields::TITLE, fixture.title);
-            if !fixture.user.is_empty() {
-                entry.set_unprotected(fields::USERNAME, fixture.user);
-            }
-            if !fixture.password.is_empty() {
-                entry.set_protected(fields::PASSWORD, fixture.password);
-            }
-            if !fixture.url.is_empty() {
-                entry.set_unprotected(fields::URL, fixture.url);
-            }
-            for (key, value) in &fixture.fields {
-                entry.set_unprotected(*key, *value);
-            }
-            if !fixture.notes.is_empty() {
-                entry.set_unprotected(fields::NOTES, fixture.notes);
-            }
-            for (key, value) in &fixture.protected {
-                entry.set_protected(*key, *value);
-            }
-            if fixture.starred {
-                entry.tags.push(FAVORITE_TAG.to_string());
-            }
+            add(&mut root, fixture.folders, fixture);
         }
     }
     let snapshot = snapshot_from_database(&database);
     VaultDocument::new(database, snapshot, "pw".to_string(), None)
+}
+
+/// Adds the entry in `folders` under `group`.
+fn add(group: &mut GroupMut<'_>, folders: &[&str], fixture: &Fixture) {
+    if let [folder, inner @ ..] = folders {
+        let mut group = group.add_group();
+        group.name = (*folder).into();
+        add(&mut group, inner, fixture);
+        return;
+    }
+    let mut entry = group.add_entry();
+    entry.set_unprotected(fields::TITLE, fixture.title);
+    if !fixture.user.is_empty() {
+        entry.set_unprotected(fields::USERNAME, fixture.user);
+    }
+    if !fixture.password.is_empty() {
+        entry.set_protected(fields::PASSWORD, fixture.password);
+    }
+    if !fixture.url.is_empty() {
+        entry.set_unprotected(fields::URL, fixture.url);
+    }
+    for (key, value) in &fixture.fields {
+        entry.set_unprotected(*key, *value);
+    }
+    if !fixture.notes.is_empty() {
+        entry.set_unprotected(fields::NOTES, fixture.notes);
+    }
+    for (key, value) in &fixture.protected {
+        entry.set_protected(*key, *value);
+    }
+    if fixture.starred {
+        entry.tags.push(FAVORITE_TAG.to_string());
+    }
 }
 
 /// The app with its main window open on a vault holding `entries`.
@@ -309,10 +334,38 @@ fn look(cx: &mut TestAppContext, panel: AnyWindowHandle) {
     settle(cx);
 }
 
-/// Presses `keystrokes` in the panel without waiting for anything.
+/// Presses `keystrokes` in the panel without waiting for anything, and lets
+/// go of each key before the next one.
 fn keys_at_once(cx: &mut TestAppContext, panel: AnyWindowHandle, keystrokes: &str) {
-    cx.simulate_keystrokes(panel, keystrokes);
+    for keystroke in keystrokes.split(' ') {
+        cx.simulate_keystrokes(panel, keystroke);
+        let_go(cx, panel, keystroke);
+    }
     cx.run_until_parked();
+}
+
+/// Lets go of the key `keystroke`. A key that closed the panel goes up in
+/// another window, as it does on the Mac.
+pub(crate) fn let_go(cx: &mut TestAppContext, panel: AnyWindowHandle, keystroke: &str) {
+    let keystroke = gpui::Keystroke::parse(keystroke).expect("a key");
+    let up = gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke });
+    let _ = panel.update(cx, |_, window, cx| window.dispatch_event(up, cx));
+    cx.run_until_parked();
+}
+
+/// What macOS sends `times` over while the key `keystroke` stays down.
+fn hold(cx: &mut TestAppContext, panel: AnyWindowHandle, keystroke: &str, times: usize) {
+    let keystroke = gpui::Keystroke::parse(keystroke).expect("a key");
+    for _ in 0..times {
+        cx.executor().advance_clock(Duration::from_millis(90));
+        let repeat = gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: true,
+            prefer_character_input: false,
+        });
+        let _ = panel.update(cx, |_, window, cx| window.dispatch_event(repeat, cx));
+        cx.run_until_parked();
+    }
 }
 
 /// Lets the moment pass that a row has to be in view, written out rather
@@ -322,7 +375,7 @@ fn settle(cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
-/// Open address for the selected entry, as the footer's menu runs it. Return
+/// Open address for the selected entry, as its row in the action list runs it. Return
 /// opens a website only where there is one, so the tests of a refused
 /// address come this way.
 fn open_address(cx: &mut TestAppContext, panel: AnyWindowHandle) {
@@ -330,7 +383,7 @@ fn open_address(cx: &mut TestAppContext, panel: AnyWindowHandle) {
     panel
         .update(cx, |_, window, cx| {
             view.update(cx, |view, cx| {
-                view.run_menu_command(CommandId::ENTRY_OPEN_URL, window, cx);
+                view.run_row(CommandId::ENTRY_OPEN_URL, window, cx);
             });
         })
         .expect("the panel");
@@ -367,6 +420,75 @@ fn sample() -> Vec<Fixture> {
     ]
 }
 
+/// What the bar says now, as the panel draws it.
+fn bar(cx: &mut TestAppContext) -> BarModel {
+    cx.update(|cx| match (view_for_test(cx), for_test(cx).0) {
+        (Some(view), Some(panel)) => panel
+            .update(cx, |_, window, cx| view.read(cx).bar_for_test(window, cx))
+            .expect("the panel"),
+        _ => {
+            let vm = for_test(cx).1.expect("the model");
+            vm.read(cx).bar(Default::default())
+        }
+    })
+}
+
+/// What the bar says Return does.
+fn words(cx: &mut TestAppContext) -> Option<SharedString> {
+    bar(cx).action.map(|(_, words)| words)
+}
+
+/// The bar's short state, without the seconds.
+fn status(cx: &mut TestAppContext) -> Option<SharedString> {
+    bar(cx).status.map(|status| match status {
+        BarStatus::Done(text) | BarStatus::Note(text) | BarStatus::Mind(text) => text,
+        BarStatus::Copied { copied, .. } => copied,
+    })
+}
+
+/// Whether the bar says that Return waits for the production system to be
+/// picked, in the place of what Return does.
+fn asks_for_a_pick(cx: &mut TestAppContext) -> bool {
+    let bar = bar(cx);
+    let asks = BarNotice::Waits(tr!("quick.footer.prd_select_first"));
+    bar.action.is_none() && bar.notice == Some(asks)
+}
+
+/// The command Return runs now.
+fn main_action(cx: &mut TestAppContext) -> Option<CommandId> {
+    let vm = cx.update(|cx| for_test(cx).1).expect("the model");
+    vm.read_with(cx, |vm, _| vm.main_action())
+}
+
+/// The commands the action list would offer for what is selected, without
+/// the rows that are not available.
+fn offered(vm: &PanelVm) -> Vec<CommandId> {
+    let mut vm = vm.clone();
+    vm.close_actions();
+    vm.toggle_actions();
+    let rows = vm.actions().map(|actions| actions.rows().to_vec());
+    rows.unwrap_or_default()
+        .into_iter()
+        .filter(|row| row.reason.is_none())
+        .map(|row| row.command)
+        .collect()
+}
+
+/// The search over the results of `model`, as the panel builds it with
+/// nothing on the clipboard.
+fn group_of(model: &PanelVm, window: &mut Window, cx: &mut App) -> SearchGroup {
+    let input = cx.new(|cx| gpui_component::input::InputState::new(window, cx));
+    let vault = model.vault_name().cloned().unwrap_or_default();
+    search_group(
+        model,
+        &input,
+        &vault,
+        &model.bar(Default::default()),
+        CopyThread::new("thread", ThreadState::Idle),
+        &WeakEntity::new_invalid(),
+    )
+}
+
 // ------------------------------------------------------------- the window --
 
 #[gpui::test]
@@ -378,14 +500,22 @@ fn the_panel_opens_as_a_popup_that_takes_focus(cx: &mut TestAppContext) {
     assert!(!options.show, "`activation::show_panel` shows it");
     assert!(!options.is_movable);
     assert!(!options.is_resizable);
+    // Without these two macOS would not draw the window's corners, its
+    // hairline and its shadow.
     assert!(options.titlebar.is_none());
+    assert_eq!(
+        options.window_background,
+        WindowBackgroundAppearance::Opaque
+    );
     let display = gpui::Bounds {
         origin: gpui::point(px(0.), px(0.)),
         size: size(px(1512.), px(982.)),
     };
-    let bounds = panel_bounds(display);
-    assert_eq!(bounds.size, size(px(WIDTH), px(HEIGHT)));
-    assert_eq!(bounds.origin.x, px((1512. - WIDTH) / 2.));
+    let panel = panel_size(TEXT_SIZE_STANDARD);
+    assert_eq!(panel, size(px(720.), px(468.)));
+    let bounds = panel_bounds(display, panel);
+    assert_eq!(bounds.size, panel);
+    assert_eq!(bounds.origin.x, px((1512. - 720.) / 2.));
     assert!(
         bounds.origin.y < px(982. / 3.),
         "the panel starts in the upper third"
@@ -394,9 +524,35 @@ fn the_panel_opens_as_a_popup_that_takes_focus(cx: &mut TestAppContext) {
         origin: gpui::point(px(100.), px(50.)),
         size: size(px(600.), px(400.)),
     };
-    let bounds = panel_bounds(small);
+    let bounds = panel_bounds(small, panel);
     assert_eq!(bounds.size, size(px(600.), px(400.)), "never larger");
     assert_eq!(bounds.origin, gpui::point(px(100.), px(50.)));
+
+    // Large text makes the panel larger by as much, and no display makes it
+    // start between two points: AppKit would move it.
+    let large = crate::ui::ds::text_size_points(TextSize::Large);
+    let grown = large / TEXT_SIZE_STANDARD;
+    assert!(grown > 1.1, "large text is larger");
+    let panel = panel_size(large);
+    assert!((f32::from(panel.width) - 720. * grown).abs() <= 0.5);
+    assert!((f32::from(panel.height) - 468. * grown).abs() <= 0.5);
+    for text_size in [TEXT_SIZE_STANDARD, large] {
+        for (x, y, width, height) in [
+            (0., 0., 1470., 956.),
+            (-1920., 113., 1919., 1079.),
+            (1512., -300., 1365., 767.),
+            (0., 0., 1024.5, 640.25),
+        ] {
+            let display = gpui::Bounds {
+                origin: gpui::point(px(x), px(y)),
+                size: size(px(width), px(height)),
+            };
+            let bounds = panel_bounds(display, panel_size(text_size));
+            assert_eq!(bounds.origin, bounds.origin.map(|at| at.floor()));
+            assert!(bounds.origin.x >= display.origin.x && bounds.origin.y >= display.origin.y);
+            assert!(bounds.right() <= display.right() && bounds.bottom() <= display.bottom());
+        }
+    }
 
     // Opened, the panel is a window of its own with the search field
     // focused, and the main window is the one it was.
@@ -405,6 +561,25 @@ fn the_panel_opens_as_a_popup_that_takes_focus(cx: &mut TestAppContext) {
     type_into(cx, panel, "nh");
     assert_eq!(app.query(cx), "nh", "what is typed reaches the search");
     assert_eq!(cx.update(|cx| actions::main_window(cx)), Some(app.main));
+}
+
+/// The window is one opaque surface up to its edges, whatever it shows:
+/// macOS cuts its corners. So no file of the panel rounds anything itself;
+/// the design system's parts bring their own corners.
+#[test]
+fn the_panel_fills_its_window_and_rounds_nothing() {
+    let mut root = 0;
+    let sources = panel_sources().into_iter();
+    for (file, code) in sources.filter(|(file, _)| file.contains("windows/panel")) {
+        for (at, line) in code.lines().enumerate() {
+            assert!(!line.contains("rounded"), "{file}:{}: {line}", at + 1);
+            assert!(!line.contains("unsafe"), "{file}:{}: {line}", at + 1);
+            root += line.matches(".bg(colors.bg_surface.hsla)").count();
+        }
+    }
+    assert_eq!(root, 1, "the surface of the window, in one place");
+    assert_eq!(crate::ui::ds::tokens::LIGHT.bg_surface.hsla.a, 1.);
+    assert_eq!(crate::ui::ds::tokens::DARK.bg_surface.hsla.a, 1.);
 }
 
 #[gpui::test]
@@ -646,7 +821,7 @@ fn panel_actions_use_the_panel_selection_not_the_main_windows(cx: &mut TestAppCo
     assert_eq!(app.recently_used(cx), ["Bravo"], "Alpha was not touched");
 }
 
-// ------------------------------------------------------- names and footer --
+// ---------------------------------------------------------- names and bar --
 
 #[gpui::test]
 fn a_row_is_named_after_the_pattern_and_never_by_the_letters_prd(cx: &mut TestAppContext) {
@@ -689,7 +864,7 @@ fn a_row_is_named_after_the_pattern_and_never_by_the_letters_prd(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn the_selected_row_carries_the_footer_text_and_the_empty_group_carries_it_too(
+fn the_selected_row_carries_the_bars_text_and_the_empty_group_says_what_is_missing(
     cx: &mut TestAppContext,
 ) {
     let app = open_app(cx, &sample());
@@ -707,7 +882,7 @@ fn the_selected_row_carries_the_footer_text_and_the_empty_group_carries_it_too(
             })
             .collect()
     });
-    let text = cx.update(|cx| footer(&vm.read(cx).footer()).description_text());
+    let text = action_bar(&bar(cx)).description_text();
     assert!(!text.is_empty());
     assert!(descriptions.len() >= 2);
     for (index, description) in descriptions.iter().enumerate() {
@@ -722,23 +897,32 @@ fn the_selected_row_carries_the_footer_text_and_the_empty_group_carries_it_too(
         }
     }
 
-    // No row: the group carries it, here the note about the other vaults.
+    // No row: the group says what stands in the place of the rows.
     type_into(cx, panel, "zzz");
     vm.update(cx, |vm, _| vm.assume_parked_vaults(1));
     assert!(app.titles(cx).is_empty());
     let model = vm.read_with(cx, |vm, _| vm.clone());
-    let (group, expected) = probe::in_frame(cx, move |window, cx| {
-        let input = cx.new(|cx| gpui_component::input::InputState::new(window, cx));
-        let vault = model.vault_name().cloned().unwrap_or_default();
-        let expected = footer(&model.footer()).description_text();
-        let parts = SearchGroup::parts(|| search_group(&model, &input, &vault), window, cx);
+    let group = probe::in_frame(cx, move |window, cx| {
+        let make = RefCell::new(vec![
+            group_of(&model, window, cx),
+            group_of(&model, window, cx),
+        ]);
+        let parts = SearchGroup::parts(
+            || make.borrow_mut().pop().expect("a group for each read"),
+            window,
+            cx,
+        );
         let group = parts
             .into_iter()
             .find(|part| part.name == "group")
             .expect("the group");
-        (group.node.description().map(str::to_string), expected)
+        group.node.description().map(str::to_string)
     });
-    assert!(expected.contains(tr!("quick.footer.other_vaults").as_ref()));
+    let expected = format!(
+        "{}. {}",
+        tr!("quick.no_match.text", vault = "team-beratung"),
+        tr!("quick.no_match.open_vault_only")
+    );
     assert_eq!(group.as_deref(), Some(expected.as_ref()));
 }
 
@@ -751,14 +935,8 @@ fn an_empty_search_never_lets_return_act_on_a_production_system(cx: &mut TestApp
     let app = open_app(cx, &entries);
     let panel = app.open_panel(cx);
     assert_eq!(app.selected_title(cx).as_deref(), Some("NHP 100"));
-    let vm = app.vm(cx);
-    let model = vm.read_with(cx, |vm, _| vm.footer());
-    assert_eq!(model.tone, FooterTone::ProductionSelectFirst);
-    assert_eq!(model.primary, None, "Return runs nothing");
-    assert_eq!(
-        model.main.as_ref().map(|(_, words)| words.clone()),
-        Some(tr!("quick.footer.prd_select_first"))
-    );
+    assert!(asks_for_a_pick(cx));
+    assert_eq!(main_action(cx), None, "Return runs nothing");
     keys(cx, panel, "enter");
     assert!(
         launches().is_empty(),
@@ -768,15 +946,14 @@ fn an_empty_search_never_lets_return_act_on_a_production_system(cx: &mut TestApp
 
     // Picking it with Cmd+1 makes Return sign in.
     keys(cx, panel, "cmd-1");
-    let model = vm.read_with(cx, |vm, _| vm.footer());
-    assert_eq!(model.tone, FooterTone::Normal);
-    assert_eq!(model.primary, Some(CommandId::ENTRY_SAP_LOGIN));
+    assert!(!asks_for_a_pick(cx));
+    assert_eq!(main_action(cx), Some(CommandId::ENTRY_SAP_LOGIN));
     let nhp = app.id(cx, "NHP 100");
     keys(cx, panel, "enter");
     assert_eq!(launches(), [(nhp, true)]);
 }
 
-/// The footer says "select it first (↓ or ⌘1)": from an empty search, the
+/// The bar says "select it first (↓ or ⌘1)": from an empty search, the
 /// first ↓ picks the production system that is highlighted and stays on it,
 /// and Return then signs in to that one. The next ↓ moves on. With a query
 /// nothing waits, and ↓ moves at once.
@@ -794,13 +971,10 @@ fn the_first_down_picks_the_waiting_production_system(cx: &mut TestAppContext) {
     assert_eq!(
         app.selected_title(cx).as_deref(),
         Some("NHP 100"),
-        "the first down left the row the footer talks about"
+        "the first down left the row the bar talks about"
     );
     assert!(vm.read_with(cx, |vm, _| vm.is_explicit()), "it is picked");
-    assert_eq!(
-        vm.read_with(cx, |vm, _| vm.footer().primary),
-        Some(CommandId::ENTRY_SAP_LOGIN)
-    );
+    assert_eq!(main_action(cx), Some(CommandId::ENTRY_SAP_LOGIN));
     keys(cx, panel, "down");
     assert_eq!(app.selected_title(cx), Some(second), "then it moves");
 
@@ -840,7 +1014,7 @@ fn return_in_the_open_panel_goes_through_the_gate(cx: &mut TestAppContext) {
     let vm = app.vm(cx);
     // Return as the keyboard sends it, without the moment `keys` waits.
     let enter = |cx: &mut TestAppContext, panel: AnyWindowHandle| {
-        cx.simulate_keystrokes(panel, "enter");
+        keys_at_once(cx, panel, "enter");
         cx.run_until_parked();
     };
     let redraw = |cx: &mut TestAppContext| {
@@ -921,17 +1095,15 @@ fn typing_lifts_the_production_rule(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
     let panel = app.open_panel(cx);
     type_into(cx, panel, "nhp");
-    let model = app.vm(cx).read_with(cx, |vm, _| vm.footer());
-    assert_eq!(model.primary, Some(CommandId::ENTRY_SAP_LOGIN));
-    let words = model.main.map(|(_, words)| words).unwrap_or_default();
+    assert_eq!(main_action(cx), Some(CommandId::ENTRY_SAP_LOGIN));
     assert_eq!(
-        words,
-        tr!(
+        words(cx),
+        Some(tr!(
             "quick.footer.sap_login",
             target = tr!("quick.footer.sap_system", sid = "NHP", client = "100"),
             user = "N.WEISS"
-        ),
-        "the footer names the system, the client and the user"
+        )),
+        "the bar names the system, the client and the user"
     );
 }
 
@@ -963,14 +1135,13 @@ fn a_production_role_in_a_protected_field_counts_in_the_panel(cx: &mut TestAppCo
         launches().is_empty(),
         "Return signed in to a production system from an empty search"
     );
-    let model = vm.read_with(cx, |vm, _| vm.footer());
-    assert_eq!(model.tone, FooterTone::ProductionSelectFirst);
-    assert_eq!(model.primary, None, "Return runs nothing");
+    assert!(asks_for_a_pick(cx));
+    assert_eq!(main_action(cx), None, "Return runs nothing");
 
     // Typed in full, the one exact match does not take Return at once.
     type_into(cx, panel, "nhx 100");
     assert!(vm.read_with(cx, |vm, _| vm.selected().is_some_and(|hit| hit.exact)));
-    cx.simulate_keystrokes(panel, "enter");
+    keys_at_once(cx, panel, "enter");
     cx.run_until_parked();
     assert!(
         launches().is_empty(),
@@ -978,7 +1149,7 @@ fn a_production_role_in_a_protected_field_counts_in_the_panel(cx: &mut TestAppCo
     );
     cx.executor()
         .advance_clock(crate::app::unlock::locked_panel::RETURN_SETTLE);
-    cx.simulate_keystrokes(panel, "enter");
+    keys_at_once(cx, panel, "enter");
     cx.run_until_parked();
     assert_eq!(launches(), [(app.id(cx, "NHX 100"), true)]);
 
@@ -1031,14 +1202,13 @@ fn a_protected_role_never_takes_production_away_in_the_panel(cx: &mut TestAppCon
         launches().is_empty(),
         "Return signed in to a production system from an empty search"
     );
-    let model = vm.read_with(cx, |vm, _| vm.footer());
-    assert_eq!(model.tone, FooterTone::ProductionSelectFirst);
-    assert_eq!(model.primary, None, "Return runs nothing");
+    assert!(asks_for_a_pick(cx));
+    assert_eq!(main_action(cx), None, "Return runs nothing");
 
     // Typed in full, the one exact match does not take Return at once.
     type_into(cx, panel, "nhp 100");
     assert!(vm.read_with(cx, |vm, _| vm.selected().is_some_and(|hit| hit.exact)));
-    cx.simulate_keystrokes(panel, "enter");
+    keys_at_once(cx, panel, "enter");
     cx.run_until_parked();
     assert!(
         launches().is_empty(),
@@ -1046,7 +1216,7 @@ fn a_protected_role_never_takes_production_away_in_the_panel(cx: &mut TestAppCon
     );
     cx.executor()
         .advance_clock(crate::app::unlock::locked_panel::RETURN_SETTLE);
-    cx.simulate_keystrokes(panel, "enter");
+    keys_at_once(cx, panel, "enter");
     cx.run_until_parked();
     assert_eq!(launches(), [(app.id(cx, "NHP 100"), true)]);
     assert!(vm.read_with(cx, |vm, _| vm.results()[0].production));
@@ -1083,13 +1253,12 @@ fn a_production_system_the_panel_shows_as_a_web_login_waits_too(cx: &mut TestApp
         None,
         "Return acted on a production system from an empty search"
     );
-    let model = vm.read_with(cx, |vm, _| vm.footer());
-    assert_eq!(model.tone, FooterTone::ProductionSelectFirst);
-    assert_eq!(model.primary, None, "Return runs nothing");
+    assert!(asks_for_a_pick(cx));
+    assert_eq!(main_action(cx), None, "Return runs nothing");
 
     type_into(cx, panel, "nordhafen erp");
     assert!(vm.read_with(cx, |vm, _| vm.selected().is_some_and(|hit| hit.exact)));
-    cx.simulate_keystrokes(panel, "enter");
+    keys_at_once(cx, panel, "enter");
     cx.run_until_parked();
     assert_eq!(
         cx.opened_url(),
@@ -1098,7 +1267,7 @@ fn a_production_system_the_panel_shows_as_a_web_login_waits_too(cx: &mut TestApp
     );
     cx.executor()
         .advance_clock(crate::app::unlock::locked_panel::RETURN_SETTLE);
-    cx.simulate_keystrokes(panel, "enter");
+    keys_at_once(cx, panel, "enter");
     cx.run_until_parked();
     assert_eq!(
         cx.opened_url().as_deref(),
@@ -1107,16 +1276,16 @@ fn a_production_system_the_panel_shows_as_a_web_login_waits_too(cx: &mut TestApp
     );
 }
 
-/// The footer names the client and the user only when signing in puts
+/// The bar names the client and the user only when signing in puts
 /// exactly these into SAP GUI's launch file, which reads every field, the
 /// protected ones too. NHP 100 signs in to a protected client as a
-/// protected user, so the footer says only "Sign in", and no protected
-/// value reaches a row, the footer or a node. NHQ 100 signs in to the
-/// client and as the user its row shows, and the footer names them. NHD
+/// protected user, so the bar says only "Sign in", and no protected
+/// value reaches a row, the bar or a node. NHQ 100 signs in to the
+/// client and as the user its row shows, and the bar names them. NHD
 /// 100 has its client in the title only, which the launch file does not
-/// get, so the footer names neither.
+/// get, so the bar names neither.
 #[gpui::test]
-fn the_footer_names_client_and_user_only_as_signing_in_uses_them(cx: &mut TestAppContext) {
+fn the_bar_names_client_and_user_only_as_signing_in_uses_them(cx: &mut TestAppContext) {
     const HOST: &str = "sp-host-5Tz.example";
     let app = open_app(
         cx,
@@ -1143,10 +1312,7 @@ fn the_footer_names_client_and_user_only_as_signing_in_uses_them(cx: &mut TestAp
     );
     let panel = app.open_panel(cx);
     let vm = app.vm(cx);
-    let words = |cx: &mut TestAppContext| {
-        vm.read_with(cx, |vm, _| vm.footer().main.map(|(_, words)| words))
-            .unwrap_or_default()
-    };
+    let words = |cx: &mut TestAppContext| words(cx).unwrap_or_default();
     let sign_in = tr!("action.sap_login.label");
 
     type_into(cx, panel, "nhp");
@@ -1154,12 +1320,12 @@ fn the_footer_names_client_and_user_only_as_signing_in_uses_them(cx: &mut TestAp
     assert_eq!(
         words(cx),
         sign_in,
-        "the footer names a client and a user the launch file does not get"
+        "the bar names a client and a user the launch file does not get"
     );
     let model = vm.read_with(cx, |vm, _| vm.clone());
-    let text = footer(&model.footer()).description_text().to_string();
+    let text = action_bar(&bar(cx)).description_text().to_string();
     for shown in ["N.WEISS", "100"] {
-        assert!(!text.contains(shown), "the footer names {shown}: {text}");
+        assert!(!text.contains(shown), "the bar names {shown}: {text}");
     }
     let mut seen = vec![text];
     for hit in model.results() {
@@ -1200,7 +1366,7 @@ fn the_footer_names_client_and_user_only_as_signing_in_uses_them(cx: &mut TestAp
             target = tr!("quick.footer.sap_system", sid = "NHQ", client = "100"),
             user = "N.WEISS"
         ),
-        "signing in uses what the row shows, and the footer names it"
+        "signing in uses what the row shows, and the bar names it"
     );
 
     keys(cx, panel, "escape");
@@ -1209,17 +1375,18 @@ fn the_footer_names_client_and_user_only_as_signing_in_uses_them(cx: &mut TestAp
     assert_eq!(
         words(cx),
         sign_in,
-        "the footer names a client the launch file does not get"
+        "the bar names a client the launch file does not get"
     );
 }
 
-/// The search field's label is the header, "Search in team-beratung". The
-/// model has the vault's name, and in the source `render` hands that name
-/// to `search_group`, which labels the field with it: the test platform
+/// The search field's name says where it searches, "Search in
+/// team-beratung". The model has the vault's name, and in the source
+/// `render` hands that name to `render_open` and that to `search_group`,
+/// which names the field with it: the test platform
 /// builds no accessibility tree, and the field's node is the Kit input's,
 /// which only the design system reads.
 #[gpui::test]
-fn the_header_names_the_vault_and_the_footer_mentions_parked_vaults(cx: &mut TestAppContext) {
+fn the_field_names_the_vault_and_the_bar_mentions_parked_vaults(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
     let _panel = app.open_panel(cx);
     let vm = app.vm(cx);
@@ -1229,25 +1396,26 @@ fn the_header_names_the_vault_and_the_footer_mentions_parked_vaults(cx: &mut Tes
     );
     let header = tr!("quick.header.searching_vault", vault = "team-beratung");
     assert!(header.contains("team-beratung"));
-    let view = squeezed(&source_of("src/ui/windows/panel/view.rs"));
-    let group = function(&view, "fnsearch_group(");
+    let parts = squeezed(&source_of("src/ui/windows/panel/parts.rs"));
+    let group = function(&parts, "fnsearch_group(");
     assert!(
         group.contains(
-            r#"TextField::new("panel-search",search,tr!("quick.header.searching_vault",vault=vault),)"#
+            r#"SearchLine::new("panel-search",search,tr!("quick.header.searching_vault",vault=vault),)"#
         ),
-        "the search field is not labelled with the vault it searches: {group}"
+        "the search field is not named after the vault it searches: {group}"
     );
+    let view = squeezed(&source_of("src/ui/windows/panel/view.rs"));
     let render = function(&view, "fnrender(");
+    let open = function(&view, "fnrender_open(");
     assert!(
         render.contains("letopen=self.vm.read(cx).vault_name().cloned();")
-            && render.contains("Some(vault)=>")
-            && render.contains("search_group(vm,&self.search,&vault)"),
+            && render.contains("Some(vault)=>self.render_open(&vault,window,cx)")
+            && open.contains("search_group(vm,&self.search,vault,"),
         "render hands search_group another name than the model's: {render}"
     );
-    let note = |cx: &mut TestAppContext| vm.read_with(cx, |vm, _| vm.footer().note);
-    assert_eq!(note(cx), None, "no other vault, no note");
+    assert_eq!(status(cx), None, "no other vault, no note");
     vm.update(cx, |vm, _| vm.assume_parked_vaults(2));
-    assert_eq!(note(cx), Some(tr!("quick.footer.other_vaults")));
+    assert_eq!(status(cx), Some(tr!("quick.footer.other_vaults")));
 }
 
 /// The code of `file` without its comments.
@@ -1372,12 +1540,12 @@ fn locking_closes_the_panel_and_empties_the_model(cx: &mut TestAppContext) {
         assert_eq!(vm.vault_name(), None);
     });
 
-    // Opened while locked, the panel says it needs the main window, and
-    // Cmd+O opens that.
+    // Opened while locked, the model runs nothing and its bar offers
+    // nothing: what the locked panel says comes from `locked.rs`.
     let _panel = app.open_panel(cx);
-    let model = vm.read_with(cx, |vm, _| vm.footer());
-    assert_eq!(model.primary, None);
-    assert_eq!(model.main, Some(("cmd-o", tr!("action.open.label"))));
+    assert_eq!(main_action(cx), None);
+    assert!(vm.read_with(cx, |vm, _| vm.bar(Default::default())
+        == BarModel::default()));
 }
 
 // ---------------------------------------------------------------- closing --
@@ -1673,13 +1841,13 @@ fn panel_ids_carry_no_title_user_or_host(cx: &mut TestAppContext) {
 /// The panel shows an entry without its notes and its protected custom
 /// fields. An SAP system with a note, a protected SAP user and a protected
 /// token of its own: neither the model, its `Debug` output included, nor a
-/// row's node nor the footer holds any of them. The row names the user from
-/// the entry's user name field instead; the footer names no user, since
+/// row's node nor the bar holds any of them. The row names the user from
+/// the entry's user name field instead; the bar names no user, since
 /// signing in uses the protected one. What the panel takes from protected
 /// fields, whether the entry is a production system and whether signing in
 /// uses the login the row shows, is a yes or no each, held by
 /// `a_production_role_in_a_protected_field_counts_in_the_panel` and
-/// `the_footer_names_client_and_user_only_as_signing_in_uses_them`.
+/// `the_bar_names_client_and_user_only_as_signing_in_uses_them`.
 #[gpui::test]
 fn the_panel_shows_no_notes_and_no_protected_fields(cx: &mut TestAppContext) {
     const NOTE: &str = "sp-note-4Kd";
@@ -1705,7 +1873,7 @@ fn the_panel_shows_no_notes_and_no_protected_fields(cx: &mut TestAppContext) {
         format!("{model:?}"),
         format!("{:?}", hit.kind),
         hit.parts.accessible_name().to_string(),
-        footer(&model.footer()).description_text().to_string(),
+        action_bar(&bar(cx)).description_text().to_string(),
     ];
     let row_model = model.clone();
     let nodes: Vec<String> = probe::in_frame(cx, move |window, cx| {
@@ -1733,9 +1901,9 @@ fn the_panel_shows_no_notes_and_no_protected_fields(cx: &mut TestAppContext) {
         "the row names the user from the user name field"
     );
     assert_eq!(
-        model.footer().main.map(|(_, words)| words),
+        words(cx),
         Some(tr!("action.sap_login.label")),
-        "the footer names a user signing in does not use"
+        "the bar names a user signing in does not use"
     );
 }
 
@@ -1849,7 +2017,7 @@ fn return_runs_the_main_action_of_the_kind(cx: &mut TestAppContext) {
     assert_eq!(launches().len(), 1, "nothing else was started");
 }
 
-/// The footer, the menu and Return agree on the main action, and it is one
+/// The bar, the action list and Return agree on the main action, and it is one
 /// the entry can do. Without an http or https address a web login opens
 /// nothing, and without a host, an instance or a password an SAP system
 /// signs in to nothing: Return copies the password then, or shows the entry
@@ -1911,23 +2079,19 @@ fn return_promises_only_what_the_entry_has(cx: &mut TestAppContext) {
         let vm = app.vm(cx);
         type_into(cx, panel, title);
         assert_eq!(app.selected_title(cx).as_deref(), Some(title));
-        let (model, menu) = vm.read_with(cx, |vm, _| (vm.footer(), vm.menu()));
-        assert_eq!(model.primary, Some(command), "{title}: Return");
-        assert_eq!(model.main, Some(("enter", words)), "{title}: the sentence");
-        assert_eq!(menu.first(), Some(&command), "{title}: the menu");
-        let mut said = model.more.clone();
-        said.extend(model.primary);
-        for list in [&said, &menu] {
-            assert_eq!(
-                list.contains(&CommandId::ENTRY_COPY_PASSWORD),
-                password.is_some(),
-                "{title}: copy password in {list:?}"
-            );
-            let shows = list
-                .iter()
-                .filter(|command| **command == CommandId::ENTRY_SHOW_IN_APP);
-            assert_eq!(shows.count(), 1, "{title}: {list:?}");
-        }
+        assert_eq!(main_action(cx), Some(command), "{title}: Return");
+        assert_eq!(bar(cx).action, Some(("enter", words)), "{title}: the bar");
+        let list = vm.read_with(cx, |vm, _| offered(vm));
+        assert_eq!(list.first(), Some(&command), "{title}: the action list");
+        assert_eq!(
+            list.contains(&CommandId::ENTRY_COPY_PASSWORD),
+            password.is_some(),
+            "{title}: copy password in {list:?}"
+        );
+        let shows = list
+            .iter()
+            .filter(|command| **command == CommandId::ENTRY_SHOW_IN_APP);
+        assert_eq!(shows.count(), 1, "{title}: {list:?}");
 
         let before = app.copied().0;
         keys(cx, panel, "enter");
@@ -1965,7 +2129,7 @@ fn return_promises_only_what_the_entry_has(cx: &mut TestAppContext) {
 /// From an empty search Return touches no secret of a production system
 /// nobody picked, whatever its main action is: not a sign-in, and not the
 /// password it copies when a sign-in or a website would fail either. More
-/// presses, a long wait and the open menu change nothing about that.
+/// presses, a long wait and the open action list change nothing about that.
 /// Picking the row does.
 #[gpui::test]
 fn no_fallback_gets_past_the_production_rule(cx: &mut TestAppContext) {
@@ -2030,12 +2194,10 @@ fn no_fallback_gets_past_the_production_rule(cx: &mut TestAppContext) {
         assert_eq!(app.selected_title(cx).as_deref(), Some(title));
         let writes = app.copied().0;
         let untouched = |cx: &mut TestAppContext, step: &str| {
-            let model = vm.read_with(cx, |vm, _| vm.footer());
-            assert_eq!(model.primary, None, "{title}, {step}");
-            assert_eq!(
-                model.tone,
-                FooterTone::ProductionSelectFirst,
-                "{title}, {step}"
+            assert_eq!(main_action(cx), None, "{title}, {step}");
+            assert!(
+                matches!(bar(cx).notice, Some(BarNotice::Waits(_))),
+                "{title}, {step}: the bar says why"
             );
             assert_eq!(app.copied().0, writes, "{title}, {step}: Return copied");
             assert!(launches().is_empty(), "{title}, {step}: Return signed in");
@@ -2047,18 +2209,12 @@ fn no_fallback_gets_past_the_production_rule(cx: &mut TestAppContext) {
         cx.executor().advance_clock(Duration::from_secs(5));
         keys(cx, panel, "enter");
         untouched(cx, "again and again");
-        cx.update(toggle_menu);
-        cx.run_until_parked();
-        keys(cx, panel, "enter");
-        untouched(cx, "with the menu open");
+        keys(cx, panel, "cmd-k enter");
+        untouched(cx, "in the action list");
         keys(cx, panel, "escape");
 
         keys(cx, panel, "down");
-        assert_eq!(
-            vm.read_with(cx, |vm, _| vm.footer().primary),
-            Some(picked),
-            "{title}, picked"
-        );
+        assert_eq!(main_action(cx), Some(picked), "{title}, picked");
         if picked == CommandId::ENTRY_COPY_PASSWORD {
             keys(cx, panel, "enter");
             assert_eq!(app.copied(), (writes + 1, Some("sp-prd".to_string())));
@@ -2079,7 +2235,7 @@ fn copies_go_through_the_clipboard_service_and_keep_the_panel_open(cx: &mut Test
     );
     let app = open_app(cx, &entries);
     let panel = app.open_panel(cx);
-    let note = |cx: &mut TestAppContext| app.vm(cx).read_with(cx, |vm, _| vm.footer().confirmed);
+    let note = status;
 
     type_into(cx, panel, "salesforce");
     keys(cx, panel, "cmd-shift-c");
@@ -2206,13 +2362,13 @@ fn announces(role: Option<Role>) -> bool {
     )
 }
 
-/// What the panel has to say goes into its footer, and what failed into the
-/// one line above the search, and nowhere else: no copy, failed copy,
-/// refused website or sign-in puts up a notification, in the panel or in
+/// What the panel has to say goes into its bar, what failed too, and
+/// nowhere else: no copy, failed copy, refused website or sign-in puts up a
+/// notification, in the panel or in
 /// the main window, and neither a row nor the group around the list is a
 /// live region or has a role that announces itself.
 #[gpui::test]
-fn what_the_panel_says_stays_in_its_footer(cx: &mut TestAppContext) {
+fn what_the_panel_says_stays_in_its_bar(cx: &mut TestAppContext) {
     let mut entries = sample();
     entries.push(entry("Locker").user("nobody"));
     entries.push(entry("Script portal").url("javascript:alert(1)"));
@@ -2263,15 +2419,11 @@ fn what_the_panel_says_stays_in_its_footer(cx: &mut TestAppContext) {
             keys(cx, panel, keystrokes);
         }
         let step = format!("{query}, {keystrokes}");
+        assert_eq!(status(cx), said, "{step}: the bar says it");
         assert_eq!(
-            vm.read_with(cx, |vm, _| vm.footer().confirmed),
-            said,
-            "{step}: the footer says it"
-        );
-        assert_eq!(
-            vm.read_with(cx, |vm, _| vm.error()),
-            failed,
-            "{step}: the line above the search says it"
+            bar(cx).notice,
+            failed.map(|error| BarNotice::Failed(error.text())),
+            "{step}: the bar says what failed"
         );
         assert_eq!(notices(cx, panel), 0, "{step}: a notification in the panel");
         assert_eq!(
@@ -2280,7 +2432,7 @@ fn what_the_panel_says_stays_in_its_footer(cx: &mut TestAppContext) {
             "{step}: a notification in the main window"
         );
 
-        // The rows and the group, drawn with that sentence in the footer.
+        // The rows and the group, drawn with that sentence in the bar.
         let model = vm.read_with(cx, |vm, _| vm.clone());
         let nodes: Vec<(String, Option<Role>, bool)> = probe::in_frame(cx, move |window, cx| {
             let mut nodes = Vec::new();
@@ -2288,9 +2440,12 @@ fn what_the_panel_says_stays_in_its_footer(cx: &mut TestAppContext) {
                 let (role, node) = probe::node(RenderOnce::render(row, window, cx));
                 nodes.push((format!("row {index}"), role, node.live().is_some()));
             }
-            let input = cx.new(|cx| gpui_component::input::InputState::new(window, cx));
-            let vault = model.vault_name().cloned().unwrap_or_default();
-            for part in SearchGroup::parts(|| search_group(&model, &input, &vault), window, cx) {
+            let groups = RefCell::new(vec![
+                group_of(&model, window, cx),
+                group_of(&model, window, cx),
+            ]);
+            let make = || groups.borrow_mut().pop().expect("a group for each read");
+            for part in SearchGroup::parts(make, window, cx) {
                 nodes.push((part.name.to_string(), part.role, part.node.live().is_some()));
             }
             nodes
@@ -2315,31 +2470,14 @@ fn what_the_panel_says_stays_in_its_footer(cx: &mut TestAppContext) {
 }
 
 /// No notification and no live region in the panel's code either, so a
-/// path the tests above do not drive is held too. The one sentence the
-/// panel has for an action stands in its footer; the one exception is the
-/// line that says what failed, an alert built in `error_line` and nowhere
-/// else.
+/// path the tests above do not drive is held too. What failed is an alert,
+/// and that is the bar's work (`action_bar.rs`), so the panel's own files
+/// have none.
 #[test]
 fn the_panel_builds_no_notification_and_no_live_region() {
     let mut found = Vec::new();
-    let mut alerts = 0;
     for (file, code) in panel_sources() {
-        let error_line = code.find("fn error_line(").map(|start| {
-            let body = probe::braced(&code[start..]);
-            let at = body.as_ptr() as usize - code.as_ptr() as usize;
-            at..at + body.len()
-        });
-        let mut offset = 0;
         for (at, line) in code.lines().enumerate() {
-            let range = offset..offset + line.len();
-            offset += line.len() + 1;
-            let in_error_line = error_line
-                .as_ref()
-                .is_some_and(|body| body.start <= range.start && range.end <= body.end);
-            if in_error_line && file.ends_with("panel/view.rs") && line.contains("Role::Alert") {
-                alerts += line.matches("Role::Alert").count();
-                continue;
-            }
             for forbidden in [
                 "notification",
                 "Notification",
@@ -2361,15 +2499,14 @@ fn the_panel_builds_no_notification_and_no_live_region() {
         found.is_empty(),
         "the panel announces something itself: {found:#?}"
     );
-    assert_eq!(alerts, 1, "the line that says what failed is one alert");
 }
 
 /// Two rows can stand for the same system, the same SID and client at two
-/// customers. While such a row is selected, the footer says how many rows
-/// do; while Return waits for a production system to be picked, the footer
+/// customers. While such a row is selected, the bar says how many rows
+/// do; while Return waits for a production system to be picked, the bar
 /// says that instead. A row without a twin gets no such sentence.
 #[gpui::test]
-fn rows_for_the_same_system_are_counted_in_the_footer(cx: &mut TestAppContext) {
+fn rows_for_the_same_system_are_counted_in_the_bar(cx: &mut TestAppContext) {
     let app = open_app(
         cx,
         &[
@@ -2393,27 +2530,25 @@ fn rows_for_the_same_system_are_counted_in_the_footer(cx: &mut TestAppContext) {
         ],
     );
     let panel = app.open_panel(cx);
-    let vm = app.vm(cx);
-    let tone = |cx: &mut TestAppContext| vm.read_with(cx, |vm, _| vm.footer().tone);
-    let two = FooterTone::Tie(crate::tp!("quick.results.same_matches", 2));
+    let two = Some(crate::tp!("quick.results.same_matches", 2));
 
     // The empty search starts on a production system: Return waits, and the
-    // footer says so rather than counting.
+    // bar says so rather than counting.
     assert_eq!(app.selected_title(cx).as_deref(), Some("NHP 100"));
-    assert_eq!(tone(cx), FooterTone::ProductionSelectFirst);
+    assert!(asks_for_a_pick(cx));
+    assert_eq!(status(cx), None);
     keys(cx, panel, "cmd-1");
-    assert_eq!(tone(cx), two, "the picked row has a twin");
-    let model = vm.read_with(cx, |vm, _| vm.footer());
+    assert_eq!(status(cx), two, "the picked row has a twin");
     assert_eq!(
-        model.primary,
+        main_action(cx),
         Some(CommandId::ENTRY_SAP_LOGIN),
         "Return signs in"
     );
 
     // Typed, both NHP 100 rows come first; each has the other as its twin.
     type_into(cx, panel, "nhp 100");
-    assert_eq!(tone(cx), two);
-    let text = cx.update(|cx| footer(&vm.read(cx).footer()).description_text());
+    assert_eq!(status(cx), two);
+    let text = action_bar(&bar(cx)).description_text();
     let words = crate::tp!("quick.results.same_matches", 2);
     assert!(
         text.contains(words.as_ref()),
@@ -2421,25 +2556,25 @@ fn rows_for_the_same_system_are_counted_in_the_footer(cx: &mut TestAppContext) {
     );
     keys(cx, panel, "down");
     assert_eq!(app.selected_title(cx).as_deref(), Some("NHP 100"));
-    assert_eq!(tone(cx), two, "the second NHP 100");
+    assert_eq!(status(cx), two, "the second NHP 100");
 
     // NHQ 100 has no twin, also in a list whose first row has one.
     keys(cx, panel, "escape");
     type_into(cx, panel, "100");
-    assert_eq!(tone(cx), two);
+    assert_eq!(status(cx), two);
     keys(cx, panel, "cmd-3");
     assert_eq!(app.selected_title(cx).as_deref(), Some("NHQ 100"));
-    assert_eq!(tone(cx), FooterTone::Normal);
+    assert_eq!(status(cx), None);
 }
 
 /// Two customers' systems with the same SID and client, told apart only by
-/// their titles: the footer names the title of the selected one with its
+/// their titles: the bar names the title of the selected one with its
 /// user, and counts the rows. A title too long for the line is shortened in
 /// the middle, so its end and the user stay. A row with the same title as
 /// the only other one gains nothing from naming it and keeps the sentence
 /// with the system. A protected SID or client pairs with nothing.
 #[gpui::test]
-fn the_footer_names_the_title_when_two_customers_share_a_system(cx: &mut TestAppContext) {
+fn the_bar_names_the_title_when_two_customers_share_a_system(cx: &mut TestAppContext) {
     const LONG: &str = "P02 100 Lindenau Beteiligungsgesellschaft für Hafenlogistik mbH, Werk Nord";
     let system = |title: &'static str| {
         entry(title)
@@ -2468,15 +2603,8 @@ fn the_footer_names_the_title_when_two_customers_share_a_system(cx: &mut TestApp
         ],
     );
     let panel = app.open_panel(cx);
-    let vm = app.vm(cx);
-    let said = |cx: &mut TestAppContext| {
-        let model = vm.read_with(cx, |vm, _| vm.footer());
-        (
-            model.main.map(|(_, words)| words).unwrap_or_default(),
-            model.tone,
-        )
-    };
-    let two = FooterTone::Tie(crate::tp!("quick.results.same_matches", 2));
+    let said = |cx: &mut TestAppContext| (words(cx).unwrap_or_default(), status(cx));
+    let two = Some(crate::tp!("quick.results.same_matches", 2));
 
     type_into(cx, panel, "p01");
     for title in ["P01 100 Falkenried", "P01 100 Lindenau"] {
@@ -2494,13 +2622,13 @@ fn the_footer_names_the_title_when_two_customers_share_a_system(cx: &mut TestApp
     keys(cx, panel, "escape");
     type_into(cx, panel, "p02 lindenau");
     // Only listed rows count: alone in the list, it needs no title.
-    assert_eq!(said(cx).1, FooterTone::Normal);
+    assert_eq!(said(cx).1, None);
     keys(cx, panel, "escape");
     type_into(cx, panel, "p02");
     keys(cx, panel, "down");
     assert_eq!(app.selected_title(cx).as_deref(), Some(LONG));
-    let (words, tone) = said(cx);
-    assert_eq!(tone, two);
+    let (words, count) = said(cx);
+    assert_eq!(count, two);
     assert!(!words.contains(LONG), "{words}");
     for kept in ["P02 100 Lindenau", "Werk Nord", "N.WEISS"] {
         assert!(words.contains(kept), "{kept} is cut from {words}");
@@ -2526,7 +2654,7 @@ fn the_footer_names_the_title_when_two_customers_share_a_system(cx: &mut TestApp
         .expect("listed");
     assert!(app.titles(cx).contains(&"Hidden twin".to_string()));
     keys(cx, panel, &format!("cmd-{}", at + 1));
-    assert_eq!(said(cx), (by_system("P04"), FooterTone::Normal));
+    assert_eq!(said(cx), (by_system("P04"), None));
 }
 
 /// The search field's own Cut does nothing in the panel, from a key or a
@@ -2626,7 +2754,7 @@ fn only_http_and_https_open(cx: &mut TestAppContext) {
         type_into(cx, panel, title);
         assert_eq!(app.selected_title(cx).as_deref(), Some(title));
         assert_eq!(
-            app.vm(cx).read_with(cx, |vm, _| vm.footer().primary),
+            main_action(cx),
             Some(CommandId::ENTRY_SHOW_IN_APP),
             "{title}: Return offers no website"
         );
@@ -2713,15 +2841,8 @@ fn the_panel_never_activates_the_app() {
 use crate::app::services::{hotkeys, menubar};
 use crate::platform::status_item::fake as item;
 
-#[derive(Clone)]
-struct PaintedHint {
-    text: gpui::SharedString,
-    role: Option<Role>,
-    live: bool,
-}
-
 thread_local! {
-    static PAINT: RefCell<Option<PaintedHint>> = const { RefCell::new(None) };
+    static PAINT: RefCell<Option<BarStatus>> = const { RefCell::new(None) };
 }
 
 // Observe the flag in the paint callback itself. By the time the test
@@ -2731,8 +2852,8 @@ pub(super) fn check_before_first_paint(cx: &mut gpui::App) {
     assert_eq!(shown, Some(false), "marked before the first paint");
 }
 
-pub(super) fn record_hint(text: gpui::SharedString, role: Option<Role>, live: bool) {
-    PAINT.replace(Some(PaintedHint { text, role, live }));
+pub(super) fn record_hint(status: BarStatus) {
+    PAINT.replace(Some(status));
 }
 
 pub(super) fn clear_painted_hint() {
@@ -2740,7 +2861,11 @@ pub(super) fn clear_painted_hint() {
 }
 
 pub(super) fn painted_hint() -> Option<gpui::SharedString> {
-    PAINT.with_borrow(|p| p.as_ref().map(|line| line.text.clone()))
+    PAINT.with_borrow(|painted| match painted {
+        Some(BarStatus::Note(text)) => Some(text.clone()),
+        Some(other) => panic!("the hint is no plain note: {other:?}"),
+        None => None,
+    })
 }
 
 pub(super) fn install_item(cx: &mut TestAppContext, state: Entity<AppState>) {
@@ -2896,18 +3021,6 @@ fn the_notch_is_read_only_when_the_shortcut_opens_the_panel(cx: &mut TestAppCont
     quick_key(cx);
     assert!(painted_hint().is_none());
     assert_eq!(item::visibility_reads(), 2);
-}
-
-#[gpui::test]
-fn the_hint_is_plain_text_without_a_role(cx: &mut TestAppContext) {
-    if !in_a_home_of_its_own("the_hint_is_plain_text_without_a_role") {
-        return;
-    }
-    let app = open_app(cx, &sample());
-    open_with_overflow_hint(cx, app.state);
-    let hint = PAINT.take().unwrap();
-    assert_eq!(hint.role, None);
-    assert!(!hint.live);
 }
 
 #[gpui::test]

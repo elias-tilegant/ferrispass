@@ -17,7 +17,8 @@
 //! the tree VoiceOver gets. The ghost button is a button inside the option.
 //!
 //! The row draws the selection it is given and never changes it. The
-//! pointer over a row changes its color and shows its verb, nothing else.
+//! pointer over a row changes its color and shows its verb, nothing else; a
+//! click goes to the handler the list gives it.
 //!
 //! The selection is a surface and has no outline: soft copper while the list
 //! has the keyboard, neutral while it does not. The focus ring belongs to the
@@ -30,18 +31,23 @@
 //! nothing moves, so it is shown after a key press and with Reduce Motion
 //! too. The caller keeps the time, `motion::HOLD_COPY_FLASH`.
 //!
-//! The selected row tells GPUI that it is the active descendant, the
-//! element VoiceOver treats as focused while keyboard focus stays where it
-//! is. GPUI honours that only while an ancestor of the row holds focus,
-//! which is what the search group around the search field and the result
-//! list is for (`search_group.rs`); without one the claim has no effect.
+//! The selected row of the list that has the keys tells GPUI that it is the
+//! active descendant, the element VoiceOver treats as focused while keyboard
+//! focus stays where it is. GPUI honours that only while an ancestor of the
+//! row holds focus, which is what the search group around the search field
+//! and the result list is for (`search_group.rs`); without one the claim has
+//! no effect. While another list has the keys, as the action list does over
+//! the results, the row makes no claim, so that never two elements do.
+
+use std::rc::Rc;
 
 use gpui::{
-    App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px, relative,
+    App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, accesskit, div, prelude::FluentBuilder as _, px, relative,
 };
 
+use super::button::{ClickHandler, voiceover_press};
 use super::keycap::{keys_text, parse_keys};
 use super::{AccessibilityId, Button, Chip, Tile, VaultBadge};
 use crate::ui::ds::ActiveTokens as _;
@@ -72,6 +78,7 @@ pub struct RowParts {
     kind_word: SharedString,
     title: SharedString,
     role_word: Option<SharedString>,
+    apart: Option<SharedString>,
     customer: Option<SharedString>,
     client: Option<SharedString>,
     user: Option<SharedString>,
@@ -114,6 +121,14 @@ impl RowParts {
         self
     }
 
+    /// What tells the entry from another one whose row would read the same,
+    /// such as the folder it is in. It begins the second line, where a long
+    /// user name cannot push it out of the row.
+    pub fn apart(mut self, apart: impl Into<SharedString>) -> Self {
+        self.apart = Some(apart.into());
+        self
+    }
+
     /// The vault's name, such as "Team Beratung".
     pub fn vault(mut self, vault: impl Into<SharedString>) -> Self {
         self.vault = Some(vault.into());
@@ -121,9 +136,10 @@ impl RowParts {
     }
 
     /// The name VoiceOver reads for the entry: the kind and the title, then
-    /// the role, the customer, the client, the user and the vault, each
-    /// after a comma, as in "SAP system NHP 100, Production system,
-    /// Nordhafen AG, Client 100, N.WEISS, Team Beratung". A part that is
+    /// the role, what tells it from a row like it, the customer, the client,
+    /// the user and the vault, each after a comma, as in "SAP system NHP 100,
+    /// Production system, Nordhafen AG, Client 100, N.WEISS, Team Beratung".
+    /// A part that is
     /// missing or empty is left out, without a placeholder and without an
     /// empty comma.
     ///
@@ -133,6 +149,7 @@ impl RowParts {
         let head = words([&self.kind_word, &self.title]).join(" ");
         let rest = [
             &self.role_word,
+            &self.apart,
             &self.customer,
             &self.client,
             &self.user,
@@ -147,12 +164,13 @@ impl RowParts {
 
     /// The second line, the customer, the client and the user between
     /// middle dots; a row of one line has room for the customer and the
-    /// user. `None` when there is nothing to show.
+    /// user. What tells the entry from one like it begins either. `None`
+    /// when there is nothing to show.
     fn second_line(&self, density: RowDensity) -> Option<SharedString> {
         let parts = if density.two_lines() {
-            vec![&self.customer, &self.client, &self.user]
+            vec![&self.apart, &self.customer, &self.client, &self.user]
         } else {
-            vec![&self.customer, &self.user]
+            vec![&self.apart, &self.customer, &self.user]
         };
         let line = words(parts.into_iter().flatten()).join(LINE_SEPARATOR);
         (!line.is_empty()).then(|| line.into())
@@ -218,6 +236,7 @@ pub struct Row {
     density: RowDensity,
     discreet: bool,
     verb: Option<Button>,
+    on_click: Option<ClickHandler>,
     accessibility_id: Option<AccessibilityId>,
 }
 
@@ -251,6 +270,7 @@ impl Row {
             density: RowDensity::default(),
             discreet: false,
             verb: None,
+            on_click: None,
             accessibility_id: None,
         }
     }
@@ -291,7 +311,7 @@ impl Row {
         self
     }
 
-    /// What VoiceOver reads after the name, such as the panel footer's
+    /// What VoiceOver reads after the name, such as the action bar's
     /// sentence on the selected row.
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
@@ -317,6 +337,16 @@ impl Row {
         self
     }
 
+    /// Runs for a click on the row and for VoiceOver's press. The result
+    /// list sets it, [`super::ResultList::on_pick`].
+    pub(super) fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+
     pub fn accessibility_id(mut self, id: AccessibilityId) -> Self {
         self.accessibility_id = Some(id);
         self
@@ -335,10 +365,9 @@ impl Row {
     }
 
     /// Whether the row tells GPUI that it is the active descendant: the
-    /// selected row always does, with or without focus on its list, since
-    /// GPUI ignores the claim while no ancestor of the row has focus.
+    /// selected row does while its list has the keys.
     pub(super) fn claims_active_descendant(&self) -> bool {
-        self.selected
+        self.selected && self.focused
     }
 }
 
@@ -446,7 +475,7 @@ impl Row {
         Inside {
             tile: self.tile.selected(selected).bare(!self.density.two_lines()),
             title: title(self.parts.title, selected, colors),
-            chip: self.chip,
+            chip: self.chip.map(|chip| chip.on_selection(selected)),
             second_line: second,
             badge: self.badge,
             keys,
@@ -535,6 +564,10 @@ impl RenderOnce for Row {
             .when(self.claims_active_descendant(), |this| {
                 this.aria_active_descendant()
             })
+            .when_some(self.on_click.clone(), |this, handler| {
+                this.on_a11y_action(accesskit::Action::Click, voiceover_press(handler.clone()))
+                    .on_click(move |event, window, cx| handler(event, window, cx))
+            })
             .on_hover(move |over, _, cx| {
                 hovered.update(cx, |state, cx| {
                     if *state != *over {
@@ -608,6 +641,39 @@ mod tests {
             .client(text("Client 100"))
             .user(text("N.WEISS"))
             .vault(text("Team Beratung"))
+    }
+
+    /// A neutral chip has the surface of the tile on a selected row, and its
+    /// own on any other: the row tells it which of the two it is on.
+    #[gpui::test]
+    fn the_chip_knows_whether_its_row_is_selected(cx: &mut TestAppContext) {
+        for selected in [false, true] {
+            let cx = probe::window(cx, move |_, _| {
+                Row::new("row", 0, 1, nhp(), Tile::new(IconName::Globe), None)
+                    .chip(Chip::new(ChipTone::Neutral, text("QAS")))
+                    .selected(selected)
+                    .into_any_element()
+            });
+            let chip = cx.debug_bounds("fp-chip").expect("the chip");
+            let (painted, own, on_selection) = cx.update(|window, cx| {
+                let scale = window.scale_factor();
+                let painted: Vec<_> = window
+                    .painted_quads()
+                    .into_iter()
+                    .filter(|quad| quad.bounds.map(|side| gpui::px(side.0 / scale)) == chip)
+                    .filter_map(|quad| quad.background.as_solid())
+                    .collect();
+                let colors = cx.ds().colors;
+                (
+                    painted,
+                    colors.chip_neutral_bg.hsla,
+                    colors.tile_selected_bg.hsla,
+                )
+            });
+            assert_ne!(own, on_selection, "the test needs two surfaces");
+            let expected = if selected { on_selection } else { own };
+            assert!(painted.contains(&expected), "{selected}: {painted:?}");
+        }
     }
 
     const NHP_NAME: &str =
@@ -1013,9 +1079,9 @@ mod tests {
         }
     }
 
-    /// The selected row tells GPUI that it is the active descendant, with
-    /// or without focus on its list, and a row that is not selected does
-    /// not. GPUI keeps the claim inside the element and acts on it only
+    /// The selected row tells GPUI that it is the active descendant while
+    /// its list has the keys. Without them, while the action list over it has
+    /// them, it does not, and neither does a row that is not selected. GPUI keeps the claim inside the element and acts on it only
     /// while accessibility is on, which the test platform never turns on,
     /// so the test reads the decision, `claims_active_descendant`, and the
     /// source: `row.rs` makes the claim once, on the row's own node, under
@@ -1028,7 +1094,7 @@ mod tests {
                 let row = row(0, 2).selected(selected).focused(focused);
                 assert_eq!(
                     row.claims_active_descendant(),
-                    selected,
+                    selected && focused,
                     "selected: {selected}, focused: {focused}"
                 );
             }
@@ -1050,13 +1116,13 @@ mod tests {
         );
     }
 
-    /// The footer's sentence reaches VoiceOver as the row's description;
+    /// The bar's sentence reaches VoiceOver as the row's description;
     /// without one the row has none.
     #[gpui::test]
-    fn a_row_description_carries_the_footer_text(cx: &mut TestAppContext) {
-        const FOOTER: &str = "Return: sign in to NHP, client 100, as N.WEISS. Command C: password.";
-        let (_, node, _) = row_node(cx, || row(0, 2).selected(true).description(text(FOOTER)));
-        assert_eq!(node.description(), Some(FOOTER));
+    fn a_row_description_carries_the_bars_text(cx: &mut TestAppContext) {
+        const BAR: &str = "Return: sign in to NHP, client 100, as N.WEISS. Command C: password.";
+        let (_, node, _) = row_node(cx, || row(0, 2).selected(true).description(text(BAR)));
+        assert_eq!(node.description(), Some(BAR));
         let (_, node, _) = row_node(cx, || row(1, 2));
         assert_eq!(node.description(), None);
     }

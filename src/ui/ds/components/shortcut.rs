@@ -1,5 +1,5 @@
 //! The shortcut pair: keycaps next to the word for what they do, as in the
-//! panel footer ("⇧⌘C Password").
+//! action bar ("⇧⌘C Password").
 //!
 //! A pair cannot be built without its word, so a keycap never stands alone
 //! on a screen. A pair for a command takes both from the command table in
@@ -26,7 +26,7 @@ use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 
 /// Keycaps and their word. The text is `Callout` in `text_secondary` unless
 /// the caller styles it otherwise, such as `Headline` for the main action in
-/// the footer.
+/// the action bar.
 #[derive(IntoElement)]
 pub struct Shortcut {
     keys: Vec<Keystroke>,

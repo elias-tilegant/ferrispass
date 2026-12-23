@@ -4,7 +4,7 @@
 //! one, and "another app" is a window of its own that the test brings to the
 //! front.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,7 +25,6 @@ use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::platform::secure_input::fake::{self as secure, Fake, FakeApi};
 use crate::platform::secure_input::{HoldError, OsStatus};
 use crate::ui::ds::components::probe;
-use crate::ui::vm::panel::NAME_MAX;
 use crate::ui::windows::panel;
 
 /// The master password of every vault here.
@@ -254,10 +253,18 @@ fn click_unlock(cx: &mut TestAppContext, panel: AnyWindowHandle) {
     cx.run_until_parked();
 }
 
-/// The sentence at the end of the open panel's footer.
+/// The short state in the open panel's bar.
 fn open_note(cx: &mut TestAppContext) -> Option<SharedString> {
     let vm = cx.update(|cx| panel::for_test(cx).1).expect("the model");
-    vm.read_with(cx, |vm, _| vm.footer().note)
+    vm.read_with(cx, |vm, _| note(&vm.bar(Default::default())))
+}
+
+/// The plain text in the state of `bar`.
+fn note(bar: &BarModel) -> Option<SharedString> {
+    match &bar.status {
+        Some(BarStatus::Note(text)) => Some(text.clone()),
+        _ => None,
+    }
 }
 
 /// What the locked panel says now.
@@ -358,8 +365,10 @@ fn type_into(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str) {
 }
 
 fn keys(cx: &mut TestAppContext, window: AnyWindowHandle, keystrokes: &str) {
-    cx.simulate_keystrokes(window, keystrokes);
-    cx.run_until_parked();
+    for keystroke in keystrokes.split(' ') {
+        cx.simulate_keystrokes(window, keystroke);
+        panel::tests::let_go(cx, window, keystroke);
+    }
 }
 
 /// One tick of the locked panel's clock.
@@ -372,36 +381,42 @@ fn tick(cx: &mut TestAppContext) {
 /// technology gets them. For the cases a test sets up by hand; the open
 /// panel is read with `drawn_parts`.
 fn parts_of(cx: &mut TestAppContext, look: Look) -> Vec<probe::ComponentPart> {
-    probe::in_frame(cx, move |window, cx| {
+    probe::in_frame(cx, move |_, cx| {
         let focus = cx.focus_handle();
         // Every element by name, so one added to `Built` does not compile
         // until it is read here.
         // A design system button writes its node only once the design system
         // has turned it into GPUI's; its name is `button_name`, which the
-        // tests read instead. The footer is read below, part by part.
-        let Built {
-            header,
-            field,
-            placeholder,
-            dots,
-            sentence,
-            button: _,
-            footer: _,
-        } = build(&look, &focus);
-        let mut parts = vec![
-            probe::part("field", field),
-            probe::part("dots", dots),
-            probe::part("sentence", sentence),
-        ];
-        parts.extend(header.map(|text| probe::part("header", text)));
-        parts.extend(placeholder.map(|text| probe::part("placeholder", text)));
-        parts.extend(crate::ui::ds::components::PanelFooter::parts(
-            || build(&look, &focus).footer,
-            window,
-            cx,
-        ));
-        parts
+        // tests read instead.
+        read_parts(build(&look, &focus, cx.ds().colors))
     })
+}
+
+/// Every element of `built` but the button, and what the bar says, as the
+/// description the panel would hand to VoiceOver.
+fn read_parts(built: Built) -> Vec<probe::ComponentPart> {
+    let Built {
+        field,
+        placeholder,
+        dots,
+        title,
+        sentence,
+        button: _,
+        bar,
+    } = built;
+    let mut parts = vec![
+        probe::part("field", field),
+        probe::part("dots", dots),
+        probe::part("title", title),
+        match sentence {
+            Sentence::Plain(text) => probe::part("sentence", text),
+            Sentence::Notice(notice) => probe::part("sentence", *notice),
+        },
+    ];
+    parts.extend(placeholder.map(|text| probe::part("placeholder", text)));
+    let said = panel::parts::action_bar(&bar).description_text();
+    parts.push(probe::part("bar", gpui::Text::new("bar".into(), said)));
+    parts
 }
 
 /// The parts of the open locked panel as its window draws them: what
@@ -411,34 +426,8 @@ fn parts_of(cx: &mut TestAppContext, look: Look) -> Vec<probe::ComponentPart> {
 /// into a node, so the tests read it by `button_name`.
 fn drawn_parts(cx: &mut TestAppContext) -> Vec<probe::ComponentPart> {
     let view = view(cx);
-    probe::in_frame(cx, move |window, cx| {
-        // Every element by name, as in `parts_of`.
-        let Built {
-            header,
-            field,
-            placeholder,
-            dots,
-            sentence,
-            button: _,
-            footer,
-        } = view.update(cx, |view, cx| view.locked_parts(cx));
-        // The footer's parts are read from two footers, one for the node
-        // it writes and one for the elements inside it.
-        let again = view.update(cx, |view, cx| view.locked_parts(cx)).footer;
-        let footers = RefCell::new(vec![again, footer]);
-        let mut parts = vec![
-            probe::part("field", field),
-            probe::part("dots", dots),
-            probe::part("sentence", sentence),
-        ];
-        parts.extend(header.map(|text| probe::part("header", text)));
-        parts.extend(placeholder.map(|text| probe::part("placeholder", text)));
-        parts.extend(crate::ui::ds::components::PanelFooter::parts(
-            || footers.borrow_mut().pop().expect("a footer for each read"),
-            window,
-            cx,
-        ));
-        parts
+    probe::in_frame(cx, move |_, cx| {
+        read_parts(view.update(cx, |view, cx| view.locked_parts(cx)))
     })
 }
 
@@ -792,7 +781,7 @@ fn typed_keys_show_as_dots_and_never_as_a_value(cx: &mut TestAppContext) {
     let panel = app.open_panel(cx);
     activate(cx, panel);
     // Another text than the one looked for, so that the sentence and the
-    // footer say the same in both readings.
+    // bar say the same in both readings.
     type_into(cx, panel, "x");
     let quiet = drawn_parts(cx);
     assert!(is_key(cx, panel), "reading the panel took its keyboard");
@@ -892,7 +881,6 @@ fn no_copy_key_gets_the_typed_ahead_text_out_of_the_locked_panel(cx: &mut TestAp
 #[gpui::test]
 fn every_locked_case_renders_its_sentence(cx: &mut TestAppContext) {
     let vault: SharedString = "team-beratung".into();
-    let missing: SharedString = "team-beratung.kdbx".into();
     let cases = [
         (
             Kind::TouchId {
@@ -915,12 +903,12 @@ fn every_locked_case_renders_its_sentence(cx: &mut TestAppContext) {
         ),
         (
             Kind::NotSetUp,
-            tr!("quick.locked.not_set_up"),
+            tr!("quick.locked.set_up_first"),
             Some(tr!("quick.locked.set_up")),
         ),
         (
             Kind::FileMissing(PathBuf::from("/Volumes/x/team-beratung.kdbx")),
-            tr!("quick.locked.file_missing", vault = missing),
+            tr!("quick.locked.file_missing"),
             Some(tr!("quick.locked.open_app")),
         ),
         (
@@ -930,42 +918,41 @@ fn every_locked_case_renders_its_sentence(cx: &mut TestAppContext) {
         ),
     ];
     for (kind, said, button) in cases {
-        let shown = match &kind {
-            Kind::FileMissing(_) => missing.clone(),
-            _ => vault.clone(),
-        };
-        let parts = parts_of(
-            cx,
-            Look {
-                kind: kind.clone(),
-                dots: 0,
-                vault: shown,
-                notice: None,
-            },
-        );
-        let sentence = parts
-            .iter()
-            .find(|part| part.name == "sentence")
-            .expect("a sentence");
-        assert_eq!(sentence.role, Some(Role::Label), "{kind:?}");
-        assert_eq!(sentence.node.value(), Some(said.as_ref()), "{kind:?}");
-        assert_eq!(button_name(&kind), button, "{kind:?}");
         let shown_as = |dots| Look {
             kind: kind.clone(),
             dots,
-            vault: vault.clone(),
+            opening: Some(vault.clone()),
+            asks: false,
             notice: None,
+            hint: None,
         };
-        let footer = footer_model(&shown_as(0));
+        let parts = parts_of(cx, shown_as(0));
+        let value = |name: &str| {
+            let part = parts.iter().find(|part| part.name == name).expect(name);
+            assert_eq!(part.role, Some(Role::Label), "{kind:?}: {name}");
+            part.node.value().map(str::to_string)
+        };
+        assert_eq!(value("sentence"), Some(said.to_string()), "{kind:?}");
+        let expected = match &kind {
+            Kind::NotSetUp => tr!("quick.locked.not_set_up"),
+            Kind::Unlocking => tr!("quick.locked.unlocking"),
+            _ => tr!("quick.locked.title"),
+        };
+        assert_eq!(value("title"), Some(expected.to_string()), "{kind:?}");
+        assert_eq!(button_name(&kind), button, "{kind:?}");
+        let idle = bar(&shown_as(0));
         assert_eq!(
-            footer.main, None,
-            "{kind:?}: the button says what Return does"
+            idle.action,
+            button.map(|name| ("enter", name)),
+            "{kind:?}: Return does what the button does"
         );
-        assert_eq!(footer.note, None, "{kind:?}: nothing typed");
+        assert_eq!(note(&idle), None, "{kind:?}: nothing typed");
+        assert_eq!(idle.actions, None, "{kind:?}: no action list");
+        assert!(!idle.clear, "{kind:?}: nothing of ours to clear");
         assert_eq!(
-            footer_model(&shown_as(3)).note,
+            note(&bar(&shown_as(3))),
             Some(tr!("quick.locked.search_pending")),
-            "{kind:?}: the footer says the search is saved"
+            "{kind:?}: the bar says the search is saved"
         );
     }
 }
@@ -1092,6 +1079,7 @@ fn a_failed_unlock_and_expired_text_are_said(
     press_return(cx, panel);
     cx.run_until_parked();
     assert_eq!(said(cx), idle, "macOS withdrew the prompt");
+    panel::tests::let_go(cx, panel, "enter");
 
     app.enrolled_password(cx, "not the password");
     press_return(cx, panel);
@@ -1130,6 +1118,8 @@ fn a_failed_unlock_and_expired_text_are_said(
 
 /// The locked panel shows a field where it takes keys, in the place and the
 /// size of the search in the open panel, and no field where it takes none.
+/// The bar is where it was too, and the window has the size it had: nothing
+/// moves when the vault opens.
 #[gpui::test]
 fn the_locked_field_stands_where_the_search_will(
     cx: &mut TestAppContext,
@@ -1141,20 +1131,111 @@ fn the_locked_field_stands_where_the_search_will(
     let app = locked_app(missing, Setup::Missing);
     let panel = app.open_panel(missing);
     activate(missing, panel);
-    assert_eq!(
-        bounds_of(missing, panel, "fp-field-box"),
-        None,
-        "no keys taken"
-    );
+    let text = bounds_of(missing, panel, "fp-search-line-text");
+    assert_eq!(text, None, "no keys taken");
+    let without_a_field = bounds_of(missing, panel, "fp-panel-page");
 
     let app = locked_app(cx, Setup::TouchId);
     let panel = app.open_panel(cx);
     activate(cx, panel);
-    let locked = bounds_of(cx, panel, "fp-field-box").expect("the field");
+    let size = |cx: &mut TestAppContext| {
+        panel
+            .update(cx, |_, window, _| window.viewport_size())
+            .expect("the panel")
+    };
+    let frame = |cx: &mut TestAppContext| {
+        let parts = [
+            "fp-search-line",
+            "fp-search-line-glyph",
+            "fp-search-line-text",
+            "fp-search-line-edge",
+            "fp-action-bar",
+        ];
+        (size(cx), parts.map(|part| bounds_of(cx, panel, part)))
+    };
+    assert_eq!(
+        bounds_of(cx, panel, "fp-panel-page"),
+        without_a_field,
+        "the page stands where it does without the field"
+    );
+    let locked = frame(cx);
+    assert!(locked.1.iter().all(Option::is_some), "{locked:?}");
+    // The caret stands at the start of the text, and the placeholder begins
+    // there too: the caret takes no room.
+    let caret = drawn_caret(cx, panel);
+    let text = bounds_of(cx, panel, "fp-search-line-text").expect("the field");
+    let placeholder = bounds_of(cx, panel, "fp-locked-placeholder").expect("a placeholder");
+    assert_eq!(placeholder.left(), text.left(), "the caret pushes the text");
+    assert_eq!(caret.left(), text.left());
+    let page = |cx: &mut TestAppContext| {
+        ["fp-panel-page-title", "fp-panel-page-text"]
+            .map(|part| bounds_of(cx, panel, part).expect(part).origin.y)
+    };
+    let title = page(cx);
+    type_into(cx, panel, "nhq");
+    assert_eq!(frame(cx), locked, "with something typed");
+    assert_eq!(page(cx), title, "another sentence moves nothing");
+    let state = app.state.clone();
+    let attempt = state.update(cx, |state, cx| {
+        let attempt = state.begin_biometric_unlock(cx);
+        cx.notify();
+        attempt
+    });
+    assert!(attempt.is_some(), "the test needs an unlock under way");
+    cx.run_until_parked();
+    assert_eq!(kind(cx), Kind::Unlocking);
+    assert_eq!(page(cx), title, "nor does the button that goes");
+    let path = app.path.clone();
+    state.update(cx, |state, cx| {
+        state.request_password(path, cx);
+    });
+    cx.run_until_parked();
     keys(cx, panel, "enter");
     assert!(app.vault_is_open(cx), "the test needs the vault open");
-    let open = bounds_of(cx, panel, "fp-text-field-input").expect("the search");
-    assert_eq!(locked, open);
+    assert_eq!(frame(cx), locked, "open");
+    keys(cx, panel, "escape");
+    assert_eq!(
+        drawn_caret(cx, panel),
+        caret,
+        "the caret of the search has another place or size"
+    );
+}
+
+/// The placeholder has the color the Kit gives the one of the search field,
+/// in every look, so that nothing changes when the panel opens.
+#[gpui::test]
+fn the_placeholder_has_the_color_of_the_search(cx: &mut TestAppContext) {
+    use gpui_component::{ActiveTheme as _, Theme};
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        for mode in crate::ui::ds::Mode::ALL {
+            let color = mode.colors().text_secondary.hsla;
+            Theme::global_mut(cx).muted_foreground = color;
+            let mut drawn = placeholder_in_its_color(cx);
+            assert_eq!(drawn.style().text.color, Some(color), "{mode:?}");
+            assert_eq!(cx.theme().muted_foreground, color);
+        }
+    });
+}
+
+/// Where the panel's last frame painted the caret, in the locked panel's own
+/// field or in the Kit's.
+fn drawn_caret(cx: &mut TestAppContext, panel: AnyWindowHandle) -> gpui::Bounds<gpui::Pixels> {
+    cx.run_until_parked();
+    let found = panel
+        .update(cx, |_, window, cx| {
+            use gpui_component::ActiveTheme as _;
+            let color = cx.theme().caret;
+            let scale = window.scale_factor();
+            let quads = window.painted_quads().into_iter();
+            quads
+                .filter(|quad| quad.background.as_solid() == Some(color))
+                .map(|quad| quad.bounds.map(|side| px(side.0 / scale)))
+                .collect::<Vec<_>>()
+        })
+        .expect("the panel");
+    assert_eq!(found.len(), 1, "one caret: {found:?}");
+    found[0]
 }
 
 /// While locked, the panel shows nothing from a vault: a vault with a
@@ -1210,35 +1291,110 @@ fn the_locked_panel_shows_nothing_from_a_vault(cx: &mut TestAppContext) {
     }
 }
 
-/// A missing vault is named by its file name alone, without its folder, and
-/// cleaned up first: no control characters, no marks that turn the writing
-/// direction around, U+202E and the Arabic letter mark U+061C among them,
-/// and no more than sixty characters.
+/// While locked, the panel names no vault, whatever the case and also when
+/// its file is gone: not in a node, not in a text, not in the bar. After a
+/// confirmed Touch ID, while the vault still opens, it says which one.
 #[gpui::test]
-fn the_file_name_in_file_missing_is_a_basename_through_display_untrusted(cx: &mut TestAppContext) {
-    let app = locked_app(cx, Setup::Missing);
+fn no_vault_is_named_before_touch_id(cx: &mut TestAppContext, missing: &mut TestAppContext) {
+    if !in_a_home_of_its_own("no_vault_is_named_before_touch_id") {
+        return;
+    }
+    // Read on the spot: a frame of its own would let the unlock go on.
+    let names = |cx: &mut TestAppContext| {
+        let view = view(cx);
+        let parts = cx.update(|cx| view.update(cx, |view, cx| read_parts(view.locked_parts(cx))));
+        let texts: Vec<String> = parts
+            .iter()
+            .flat_map(|part| part.texts())
+            .filter_map(|(_, text)| text.map(str::to_string))
+            .collect();
+        assert!(texts.len() > 3, "{texts:?}");
+        texts.iter().any(|text| text.contains("team-beratung"))
+    };
+    let app = locked_app(missing, Setup::Missing);
+    let panel = app.open_panel(missing);
+    activate(missing, panel);
+    assert!(matches!(kind(missing), Kind::FileMissing(_)));
+    assert!(!names(missing), "the missing file");
+
+    let app = locked_app(cx, Setup::TouchId);
     let panel = app.open_panel(cx);
     activate(cx, panel);
-    let Kind::FileMissing(path) = kind(cx) else {
-        panic!(
-            "the test needs a missing vault file, the panel says {:?}",
-            kind(cx)
-        );
-    };
-    assert_eq!(path, app.path);
+    assert!(!names(cx), "locked");
+    type_into(cx, panel, "nhq");
+    assert!(!names(cx), "with a search waiting");
+    return_with_the_dialog(cx, &app, panel);
+    assert!(!names(cx), "under the Touch ID dialog");
+    while key_taken() == 0 {
+        assert!(cx.executor().tick(), "macOS never answered");
+    }
+    assert_eq!(kind(cx), Kind::Unlocking);
     let look = view(cx).read_with(cx, |view, cx| view.look(cx));
-    assert_eq!(look.vault.as_ref(), "team-beratung.kdbx");
-    let said = sentence(&look);
-    assert!(said.contains("team-beratung.kdbx"));
-    let folder = app.path.parent().expect("a folder").display().to_string();
-    assert!(!said.contains(&folder), "the folder is shown: {said}");
+    assert_eq!(
+        sentence(&look),
+        tr!("quick.locked.still_unlocking", vault = "team-beratung")
+    );
+    cx.run_until_parked();
+    assert!(app.vault_is_open(cx));
 
-    let tricky = Path::new("/Users/n/Tresore/inv\u{202E}xbdk.ecio\u{061C}val\u{0007}.kdbx");
-    assert_eq!(file_name(tricky).as_ref(), "invxbdk.ecioval.kdbx");
-    let long = format!("/tmp/{}.kdbx", "a".repeat(80));
-    let shown = file_name(Path::new(&long));
-    assert_eq!(shown.chars().count(), NAME_MAX + 1);
-    assert!(shown.ends_with('\u{2026}'));
+    // An unlock that the panel did not start names none either, and the
+    // title says that one is under way. What stands under it helps: that the
+    // typing is saved, or what to do about the dialog.
+    for (dots, asks, said) in [
+        (3, false, tr!("quick.locked.search_waits")),
+        (3, true, tr!("quick.locked.search_waits")),
+        (0, true, tr!("quick.locked.confirm")),
+        (0, false, tr!("quick.locked.typed_ahead")),
+    ] {
+        let elsewhere = Look {
+            opening: None,
+            dots,
+            asks,
+            ..look.clone()
+        };
+        assert_eq!(title(&elsewhere.kind), tr!("quick.locked.unlocking"));
+        assert_eq!(sentence(&elsewhere), said, "{dots} dots, asks: {asks}");
+    }
+}
+
+/// What the panel says about an attempt that failed is an alert in the color
+/// of an error, as in the bar of the open panel, and typed text that is gone
+/// is something to mind. Neither names a vault. Everything else on the page
+/// is plain text.
+#[gpui::test]
+fn a_failed_unlock_is_an_alert(cx: &mut TestAppContext) {
+    let look = |notice| Look {
+        kind: Kind::TouchId {
+            device_password: false,
+        },
+        dots: 0,
+        opening: None,
+        asks: false,
+        notice,
+        hint: None,
+    };
+    for (shown, role, said) in [
+        (None, Role::Label, tr!("quick.locked.typed_ahead")),
+        (
+            Some(Notice::Failed),
+            Role::Alert,
+            tr!("quick.locked.failed"),
+        ),
+        (
+            Some(Notice::Expired),
+            Role::Label,
+            tr!("quick.locked.expired"),
+        ),
+    ] {
+        let parts = parts_of(cx, look(shown));
+        let part = parts
+            .iter()
+            .find(|part| part.name == "sentence")
+            .expect("the sentence");
+        assert_eq!(part.role, Some(role), "{shown:?}");
+        let text = part.node.label().or(part.node.value());
+        assert_eq!(text, Some(said.as_ref()), "{shown:?}");
+    }
 }
 
 // --------------------------------------------------------- Touch ID --
@@ -1416,6 +1572,14 @@ fn the_typed_text_becomes_the_search_only_after_opened(cx: &mut TestAppContext) 
         }
         cx.run_until_parked();
         assert!(app.retrieves() > 0, "{answer}: no prompt");
+        if answer == "withdrawn" {
+            // The dialog is gone, and the key that asked for it still down.
+            let before = app.retrieves();
+            press_return(cx, panel);
+            cx.run_until_parked();
+            assert_eq!(app.retrieves(), before, "the held key asked again");
+        }
+        panel::tests::let_go(cx, panel, "enter");
         assert!(!app.vault_is_open(cx), "{answer}: the vault opened");
         assert_eq!(search(cx), "", "{answer}: the typed text became the search");
         // The other vault has no file, so there is no field to keep text in.
@@ -1512,7 +1676,7 @@ fn a_password_like_buffer_never_becomes_the_search(cx: &mut TestAppContext) {
             searched
                 .is_empty()
                 .then(|| tr!("quick.footer.typed_dropped")),
-            "{typed}: the footer says when the text is gone"
+            "{typed}: the bar says when the text is gone"
         );
         assert!(!has_buffer(cx), "{typed}");
         cx.update(panel::close);
@@ -1561,6 +1725,8 @@ fn return_waits_while_an_unlock_is_under_way(cx: &mut TestAppContext) {
     assert_eq!(kind(cx), Kind::Unlocking);
     let attempt = view(cx).read_with(cx, |view, _| view.locked.attempt_for_test());
     assert!(attempt.is_some(), "the attempt did not start");
+    // A press of its own, without the attempt going on in between.
+    view(cx).update(cx, |view, _| view.press_is_over());
     press_return(cx, panel);
     assert_eq!(
         view(cx).read_with(cx, |view, _| view.locked.attempt_for_test()),
@@ -1580,9 +1746,16 @@ fn return_waits_while_an_unlock_is_under_way(cx: &mut TestAppContext) {
     assert_eq!(search(cx), "sales");
 
     // Open, Return runs the main action of the entry it found: Salesforce
-    // has no address and no password, so the main window shows it.
-    cx.executor().advance_clock(locked_panel::RETURN_SETTLE);
-    cx.run_until_parked();
+    // has no address and no password, so the main window shows it. The Return
+    // that asked for Touch ID and is still held is not that one.
+    for _ in 0..20 {
+        cx.executor().advance_clock(locked_panel::RETURN_SETTLE);
+        cx.run_until_parked();
+        press_return(cx, panel);
+        assert!(panel_is_open(cx), "the held key ran the first result");
+    }
+    keys(cx, panel, "enter");
+    assert!(panel_is_open(cx), "the held key ran the first result");
     keys(cx, panel, "enter");
     assert!(!panel_is_open(cx), "Return did not act on the entry");
     let main_is_key = cx
@@ -1766,20 +1939,21 @@ fn body_of(code: &str, function: &str) -> Range<usize> {
     open..open + probe::braced(&code[open..]).len()
 }
 
-/// Only `build` and `button` give an element of the locked panel an id, a
-/// role, a name, a value, a shortcut or a text of its own. The rest of
+/// Only `build`, `button` and `bar` give an element of the locked panel an
+/// id, a role, a name, a value, a shortcut or a text of its own. The rest of
 /// `locked.rs`, `locked_parts` with the handlers and `assemble` with the
 /// layout among it, gives none, so what the locked panel hands to assistive
-/// technology is what those two make: the parts `drawn_parts` reads, and
-/// the button, which the tests read by its name. The list names GPUI's
+/// technology is what those three make: the parts `drawn_parts` reads, what
+/// the bar says among them, and the button, which the tests read by its
+/// name. The list names GPUI's
 /// calls that give an element a node, a role or a text; the constructors
 /// of the design system's components that take a name, a label or a text
 /// (`Button::`, `Switch::`, `SecretField::`, `TextField::`, `Chip::`,
-/// `Tile::`, `Shortcut::`, `Row::`, `RowParts` and `VaultBadge::`); and the
+/// `Tile::`, `Shortcut::`, `Row::`, `RowParts`, `VaultBadge::`,
+/// `SearchLine::`, `ActionBar::`, `BarStatus::` and `BarNotice::`); and the
 /// builder methods of the design system that set a text assistive
 /// technology reads: a name, a description, a value or a shortcut.
-/// `SearchGroup::new`, `ResultList::new`, `PanelFooter::new` and
-/// `OtpRing::new`, which take an id or a name as well, are not in it.
+/// `SearchGroup::new`, `ResultList::new` and `OtpRing::new`, which take an id or a name as well, are not in it.
 /// States such as `.toggled(` or `.selected(` it leaves alone. Read
 /// through `code_only`, so comments and the tests do not count; a call
 /// made through a macro or a function in another file is past it.
@@ -1788,7 +1962,7 @@ fn body_of(code: &str, function: &str) -> Range<usize> {
 #[test]
 fn only_build_names_what_the_locked_panel_draws() {
     let mut code = locked_code();
-    for function in ["fn build(", "fn button("] {
+    for function in ["fn build(", "fn button(", "fn bar("] {
         let body = body_of(&code, function);
         // Blanked rather than cut, so a line found below is the line in
         // the file.
@@ -1830,8 +2004,12 @@ fn only_build_names_what_the_locked_panel_draws() {
             "Row::",
             "RowParts",
             "VaultBadge::",
+            "SearchLine::",
+            "ActionBar::",
+            "BarStatus::",
+            "BarNotice::",
             // The design system's builder methods: a shortcut, the parts
-            // of a row's name, a value, a sentence, the footer's texts.
+            // of a row's name, a value, a sentence, the bar's texts.
             ".shortcut(",
             ".shortcut_index(",
             ".role_word(",
@@ -1847,8 +2025,8 @@ fn only_build_names_what_the_locked_panel_draws() {
             ".note(",
             ".error(",
             ".primary(",
-            ".more(",
-            ".connect_first(",
+            ".status(",
+            ".notice(",
             ".standalone(",
         ] {
             if line.contains(call) {
@@ -1869,8 +2047,8 @@ fn only_build_names_what_the_locked_panel_draws() {
 /// comes from them but the dots, which `assemble` puts there. And `build`
 /// hands the button on as `button` makes it from the locked case, so the
 /// button, whose node only the design system writes, gets nothing of what
-/// was typed. `footer_model`, which `build` calls, reads only whether
-/// anything was typed, and `drawn_parts` reads the footer's parts. Read
+/// was typed. `bar`, which `build` calls, reads only whether anything was
+/// typed, and `drawn_parts` reads what the bar says. Read
 /// through `code_only`. It sees an element put inside another only as
 /// `.child(` or `.children(`: `.extend(`, `ParentElement::child(` and the
 /// number read under another name, as in `let Look { dots: n, .. } = look;`,
@@ -1990,15 +2168,17 @@ fn the_hint_leaves_the_typed_ahead_buffer_alone(cx: &mut TestAppContext) {
     let app = locked_app(cx, Setup::TouchId);
     let handle = panel::tests::open_with_overflow_hint(cx, app.state.clone());
     activate(cx, handle);
+    type_into(cx, handle, "n");
     panel::tests::clear_painted_hint();
-    type_into(cx, handle, "nhq");
+    type_into(cx, handle, "hq");
     assert_eq!(dots(cx), 3);
     assert!(has_buffer(cx));
-    let note = view(cx).read_with(cx, |v, cx| super::footer_model(&v.look(cx)).note);
-    assert_eq!(note, Some(tr!("quick.locked.search_pending")));
+    let said = view(cx).read_with(cx, |view, cx| note(&bar(&view.look(cx))));
+    assert_eq!(said, Some(tr!("quick.locked.search_pending")));
     assert_eq!(
         panel::tests::painted_hint(),
-        Some(tr!("menubar.notch.maybe_hidden", shortcut = "⌃⌥⌘P"))
+        None,
+        "the search takes its place"
     );
     assert_eq!(search(cx), "");
     keys(cx, handle, "enter");

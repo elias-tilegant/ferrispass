@@ -11,7 +11,9 @@
 //!
 //! The card never holds a secret. [`FieldCard::password`] and
 //! [`FieldCard::code`] take no value, so there is nothing here that could
-//! reach the screen, the accessibility tree or a log. An address can carry a
+//! reach the screen, the accessibility tree or a log. An address shows where
+//! it leads: its host stays in view, and what follows it is cut off first. It
+//! can carry a
 //! password of its own (`https://user:password@host`); the card leaves that
 //! out of what it shows and says, also when the password holds a character
 //! that should have been escaped.
@@ -66,6 +68,9 @@ enum Field {
         remaining: Duration,
         period: Duration,
     },
+    /// The code is about to end, and the next one, which starts in this many
+    /// seconds, is copied then.
+    NextCode(u64),
     Address(SharedString),
 }
 
@@ -74,7 +79,7 @@ impl Field {
         match self {
             Self::User(_) => tr!("quick.preview.user_name"),
             Self::Password => tr!("quick.preview.password"),
-            Self::Code { .. } => tr!("glossary.one_time_code"),
+            Self::Code { .. } | Self::NextCode(_) => tr!("glossary.one_time_code"),
             Self::Address(_) => tr!("quick.preview.address"),
         }
     }
@@ -84,7 +89,7 @@ impl Field {
         match self {
             Self::User(_) => tr!("action.copy_username.label"),
             Self::Password => tr!("action.copy_password.label"),
-            Self::Code { .. } => tr!("action.copy_code.label"),
+            Self::Code { .. } | Self::NextCode(_) => tr!("action.copy_code.label"),
             Self::Address(_) => tr!("action.copy_url.label"),
         }
     }
@@ -92,7 +97,7 @@ impl Field {
     fn accessible_value(&self) -> Option<SharedString> {
         match self {
             Self::User(value) | Self::Address(value) => Some(value.clone()),
-            Self::Password | Self::Code { .. } => None,
+            Self::Password | Self::Code { .. } | Self::NextCode(_) => None,
         }
     }
 
@@ -104,6 +109,7 @@ impl Field {
                 "a11y.one_time_code_expires",
                 seconds = announced_seconds(*remaining)
             )),
+            Self::NextCode(seconds) => Some(tr!("quick.preview.code_next_in", seconds = seconds)),
         }
     }
 
@@ -118,13 +124,46 @@ impl Field {
                 .h(u(VALUE_LINE))
                 .text_color(colors.text_primary.hsla)
         };
-        let text = |value: SharedString| {
-            line()
-                .text_style(TextStyle::Body)
-                .child(div().min_w(px(0.)).truncate().child(value))
+        // A user name shows its start and its end: a number at its end is
+        // often what tells two of them apart. So does the host of an address,
+        // whose end says where it leads.
+        let both_ends = |value: SharedString| {
+            div()
+                .min_w(px(0.))
+                .truncate()
+                .text_ellipsis_middle()
+                .child(value)
         };
         match self {
-            Self::User(value) | Self::Address(value) => text(value).into_any_element(),
+            Self::User(value) => line()
+                .text_style(TextStyle::Body)
+                .child(both_ends(value))
+                .into_any_element(),
+            // What follows the host gives way first, down to its ellipsis.
+            Self::Address(value) => {
+                let (host, rest) = host_and_rest(&value);
+                line()
+                    .text_style(TextStyle::Body)
+                    .child(
+                        both_ends(host.to_string().into())
+                            .debug_selector(|| "fp-field-card-host".into()),
+                    )
+                    .children((!rest.is_empty()).then(|| {
+                        let mut rest = div()
+                            .min_w(u(ELLIPSIS))
+                            .truncate()
+                            .child(SharedString::from(rest.to_string()));
+                        rest.style().flex_shrink = Some(GIVES_WAY);
+                        rest
+                    }))
+                    .into_any_element()
+            }
+            Self::NextCode(seconds) => line()
+                .debug_selector(|| "fp-field-card-next-code".into())
+                .text_style(TextStyle::Body)
+                .font_features(tabular_figures())
+                .child(tr!("quick.preview.code_next_in", seconds = seconds))
+                .into_any_element(),
             Self::Password => line()
                 .text_style(TextStyle::Secret)
                 .text_color(colors.text_secondary.hsla)
@@ -160,6 +199,34 @@ impl Field {
 /// The height of the second line, the same for text, dots and ring, so that
 /// all cards are equally high.
 const VALUE_LINE: f32 = 20.0;
+
+/// The room an ellipsis takes, in points.
+const ELLIPSIS: f32 = 12.0;
+
+/// How much sooner than its host the rest of an address gives way. So large
+/// that the host loses nothing while the rest has room to give.
+const GIVES_WAY: f32 = 1_000_000.;
+
+/// `address` as its card shows it, the host and what follows it. `https://`
+/// is what an address has unless it says otherwise, so only another scheme
+/// shows, and a slash with nothing behind it does not.
+fn host_and_rest(address: &str) -> (&str, &str) {
+    const USUAL: &str = "https://";
+    let usual = address
+        .get(..USUAL.len())
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case(USUAL));
+    let shown = if usual && address.len() > USUAL.len() {
+        &address[USUAL.len()..]
+    } else {
+        address
+    };
+    let scheme = scheme_length(shown);
+    let end = shown[scheme..]
+        .find(['/', '\\', '?', '#'])
+        .map_or(shown.len(), |at| scheme + at);
+    let (host, rest) = shown.split_at(end);
+    (host, if rest == "/" { "" } else { rest })
+}
 
 /// What stands for the end of an address that is not shown.
 const LEFT_OUT: &str = "\u{2026}";
@@ -243,6 +310,12 @@ impl FieldCard {
     /// not take the code. It keeps no timer: the caller draws it again.
     pub fn code(id: impl Into<ElementId>, remaining: Duration, period: Duration) -> Self {
         Self::new(id, Field::Code { remaining, period })
+    }
+
+    /// In place of [`FieldCard::code`] while the copy waits for the next
+    /// code, which starts in `seconds`.
+    pub fn next_code(id: impl Into<ElementId>, seconds: u64) -> Self {
+        Self::new(id, Field::NextCode(seconds))
     }
 
     /// The address as the entry has it, but for a password in it.
@@ -373,6 +446,15 @@ impl FieldCard {
         Icon::new(copy_glyph(self.copied))
             .size(u(GLYPH))
             .text_color(color.hsla)
+    }
+}
+
+#[cfg(test)]
+impl FieldCard {
+    /// The card's own node, the button, as the tests read it.
+    pub(crate) fn node(&self, window: &mut Window, cx: &mut App) -> gpui::accesskit::Node {
+        let handler = self.on_copy.clone().expect("a card that copies");
+        super::probe::node(self.button(handler, window, cx).0).1
     }
 }
 
@@ -582,6 +664,77 @@ mod tests {
             assert_eq!(value.as_ref(), shown);
             assert_eq!(card.field.accessible_value().as_deref(), Some(shown));
         }
+    }
+
+    /// A card shows where an address leads: the host apart from what follows
+    /// it, without the scheme every address has. Assistive technology gets
+    /// the address with its scheme.
+    #[test]
+    fn an_address_shows_its_host_apart() {
+        for (address, host, rest) in [
+            (
+                "https://portal.example/login?a=b",
+                "portal.example",
+                "/login?a=b",
+            ),
+            ("HTTPS://portal.example/", "portal.example", ""),
+            ("https://portal.example", "portal.example", ""),
+            ("https://portal.example#top", "portal.example", "#top"),
+            (
+                "https://n.weiss@portal.example:8443/x",
+                "n.weiss@portal.example:8443",
+                "/x",
+            ),
+            (
+                "http://portal.example/login",
+                "http://portal.example",
+                "/login",
+            ),
+            (
+                "rdp://ts1.nordhafen.example",
+                "rdp://ts1.nordhafen.example",
+                "",
+            ),
+            ("portal.example/login", "portal.example", "/login"),
+            ("https://", "https://", ""),
+            (
+                "\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}",
+                "\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}",
+                "",
+            ),
+        ] {
+            assert_eq!(host_and_rest(address), (host, rest), "{address}");
+        }
+        let card = FieldCard::address("card", "https://portal.example/login");
+        assert_eq!(
+            card.field.accessible_value().as_deref(),
+            Some("https://portal.example/login")
+        );
+    }
+
+    /// In a card of the preview's width the host of a long address is drawn
+    /// whole and what follows it gives way. Only a host that is wider than
+    /// the card itself is shortened, and then in its middle.
+    #[gpui::test]
+    fn the_host_of_a_long_address_stays_in_view(cx: &mut TestAppContext) {
+        let host = |cx: &mut TestAppContext, address: &'static str| {
+            let cx = probe::window(cx, move |_, _| {
+                div()
+                    .w(px(284.))
+                    .child(FieldCard::address("card", address).on_copy(|_, _, _| {}))
+                    .into_any_element()
+            });
+            let host = cx.debug_bounds("fp-field-card-host").expect("the host");
+            let glyph = cx.debug_bounds("fp-field-card-glyph").expect("the glyph");
+            assert!(host.right() <= glyph.left(), "{address}");
+            host.size.width
+        };
+        let alone = host(cx, "https://sap.nordhafen.example");
+        let long = host(
+            cx,
+            "https://sap.nordhafen.example/sap/bc/ui2/flp?sap-client=100&sap-language=DE",
+        );
+        assert_eq!(long, alone, "the host lost a letter");
     }
 
     /// The password and the code show dots whatever they are, and the card

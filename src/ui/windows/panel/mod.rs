@@ -42,33 +42,40 @@
 //!     what is typed waits under secure event input for Touch ID, and
 //!     nothing from a vault is shown. When no vault waits on the unlock
 //!     screen, opening the panel puts the most recent one there, so that
-//!     its header is read and Touch ID can unlock it.
+//!     its header is read and Touch ID can unlock it. It is the same window:
+//!     the search line, the body and the bar are where they are in the open
+//!     panel, and nothing moves when the vault opens.
 //! 11. Over an app hidden from the Dock or with Cmd+W, the app stays hidden
 //!     and the main window stays off the screen, while the panel is open and
 //!     after it closes (`platform::activation`). Only a command that needs
 //!     the main window brings the app back.
+//! 12. The panel is 720 by 468 points at the standard text size, from the
+//!     design tokens, and larger by as much as the text with large text. It
+//!     keeps that size from the moment it opens until it closes.
+//! 13. macOS draws its shape. The window is opaque and filled to its edges
+//!     ([`window_options`]); corners, hairline and shadow are AppKit's, in
+//!     the appearance `ui::ds` sets for the app's windows. The panel rounds
+//!     nothing and draws no rim.
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Entity, Global, Pixels, Subscription, Task,
-    WeakEntity, Window, WindowBounds, WindowKind, WindowOptions, point, px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, Entity, Global, Pixels, Size, Subscription,
+    Task, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    point, px, size,
 };
 use gpui_component::Root;
 
 use crate::app::{AppState, VaultStatus};
 use crate::launch::{LaunchContext, LaunchError, LaunchHandle, LaunchTarget};
 use crate::platform::activation;
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
 use crate::ui::vm::panel::{Hint, PanelVm};
 
 pub mod locked;
+mod parts;
 pub mod view;
 
 use view::PanelView;
-
-/// The panel's width, in points.
-pub const WIDTH: f32 = 680.0;
-
-/// The panel's height, in points: the most it may take.
-pub const HEIGHT: f32 = 460.0;
 
 /// The panel's window while it is open, and what outlives it.
 struct PanelWindow {
@@ -142,17 +149,6 @@ pub(crate) fn locked_during_menu(cx: &mut App) {
     };
     close(cx);
     forget_search_and_launches(&vm, cx);
-}
-
-/// The footer's menu button: opens the footer's menu, or closes it.
-fn toggle_menu(cx: &mut App) {
-    let Some(vm) = cx.try_global::<PanelWindow>().map(|panel| panel.vm.clone()) else {
-        return;
-    };
-    vm.update(cx, |vm, cx| {
-        vm.set_menu_open(!vm.menu_open());
-        cx.notify();
-    });
 }
 
 /// Whether the panel is open.
@@ -306,18 +302,39 @@ fn forget_window(cx: &mut App) -> Option<AnyWindowHandle> {
     Some(handle)
 }
 
-/// A non-activating panel that takes the keyboard, 680 by 460 points, in the
-/// upper part of the main display, not movable and not resizable. It is made
-/// off the screen; [`activation::show_panel`] shows it.
+/// The panel's size at `text_size` points of text: the size of the tokens,
+/// grown by as much as the text, on whole points. Everything in the panel is
+/// laid out in the same proportion, so large text shows as much of it.
+pub fn panel_size(text_size: f32) -> Size<Pixels> {
+    let scale = text_size / TEXT_SIZE_STANDARD;
+    size(
+        px((dimension::WIDTH_PANEL * scale).round()),
+        px((dimension::HEIGHT_PANEL * scale).round()),
+    )
+}
+
+/// A non-activating panel that takes the keyboard, in the upper part of the
+/// main display, not movable and not resizable. It is made off the screen;
+/// [`activation::show_panel`] shows it.
+///
+/// macOS gives the window its shape. `titlebar: None` makes no borderless
+/// window: GPUI asks AppKit for a titled one whose content goes up to the
+/// edges (`open` in gpui-pre-macos 0.3.8, `src/window.rs`, line 1009), and
+/// AppKit rounds the corners of such a window and draws its hairline and its
+/// shadow. That holds as long as the window is opaque. Look at that line
+/// again with every update of GPUI: a different style mask there is a panel
+/// with square corners here.
 pub fn window_options(cx: &App) -> WindowOptions {
     let display = cx.primary_display();
+    let panel = panel_size(cx.ds().text_size);
     let bounds = display
         .as_ref()
-        .map(|display| panel_bounds(display.bounds()))
-        .unwrap_or_else(|| Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx));
+        .map(|display| panel_bounds(display.bounds(), panel))
+        .unwrap_or_else(|| Bounds::centered(None, panel, cx));
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
+        window_background: WindowBackgroundAppearance::Opaque,
         focus: true,
         show: false,
         kind: WindowKind::PopUp,
@@ -329,18 +346,20 @@ pub fn window_options(cx: &App) -> WindowOptions {
     }
 }
 
-/// Where the panel goes on a display with these bounds: centred, its top a
-/// sixth of the way down, and never larger than the display.
-pub fn panel_bounds(display: Bounds<Pixels>) -> Bounds<Pixels> {
-    let display_width = f32::from(display.size.width);
-    let display_height = f32::from(display.size.height);
-    let width = WIDTH.min(display_width);
-    let height = HEIGHT.min(display_height);
-    let x = f32::from(display.origin.x) + (display_width - width) / 2.0;
-    let y = f32::from(display.origin.y) + (display_height / 6.0).min(display_height - height);
+/// Where a panel of the size `panel` goes on a display with these bounds:
+/// centred, its top a sixth of the way down, and never larger than the
+/// display. Its origin is on whole points: AppKit widens a window that is not
+/// to the next whole point, and the panel would be a point too high.
+pub fn panel_bounds(display: Bounds<Pixels>, panel: Size<Pixels>) -> Bounds<Pixels> {
+    let size = size(
+        panel.width.min(display.size.width),
+        panel.height.min(display.size.height),
+    );
+    let x = display.origin.x + (display.size.width - size.width) / 2.0;
+    let y = display.origin.y + (display.size.height / 6.0).min(display.size.height - size.height);
     Bounds {
-        origin: point(px(x), px(y)),
-        size: size(px(width), px(height)),
+        origin: point(x.floor(), y.floor()),
+        size,
     }
 }
 

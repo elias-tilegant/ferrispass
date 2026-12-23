@@ -54,9 +54,8 @@ impl CommandId {
 /// Where a command can appear.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Surface {
-    /// Quick Access, the panel that opens over any app, with the list of
-    /// all commands for the selected entry and the `[...]` menu in its
-    /// footer.
+    /// Quick Access, the panel that opens over any app, with the action list
+    /// for the selected entry.
     Panel,
     /// The right-click menu of the menu bar item.
     StatusMenu,

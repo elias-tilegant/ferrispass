@@ -26,14 +26,13 @@ fn pasted(cx: &mut TestAppContext) -> Option<String> {
     cx.read_from_clipboard().and_then(|item| item.text())
 }
 
-/// The sentence on the footer's second line.
-fn footer_note(app: &Harness, cx: &mut TestAppContext) -> Option<gpui::SharedString> {
-    app.vm(cx).read_with(cx, |vm, _| vm.footer().note)
-}
-
-/// What the footer says about a copy that did not happen.
-fn refused(app: &Harness, cx: &mut TestAppContext) -> Option<gpui::SharedString> {
-    app.vm(cx).read_with(cx, |vm, _| vm.footer().refused)
+/// What the bar says about a copy that did not happen.
+fn refused(cx: &mut TestAppContext) -> Option<SharedString> {
+    let says = [
+        tr!("quick.footer.nothing_copied.again"),
+        tr!("quick.footer.nothing_copied.pick_first"),
+    ];
+    status(cx).filter(|status| says.contains(status))
 }
 
 /// The digits of the entry's one-time code at this moment.
@@ -73,8 +72,8 @@ fn production() -> Fixture {
 // ------------------------------------------------------------- the keys --
 
 /// Cmd+C copies the user name, Shift+Cmd+C the password and Option+Cmd+C the
-/// one-time code, whatever the main action of the entry is, and the preview,
-/// the footer and the menu show these keys.
+/// one-time code, whatever the main action of the entry is, and the preview
+/// and the action list show these keys.
 #[gpui::test]
 fn each_copy_key_copies_its_own_value(cx: &mut TestAppContext) {
     let app = open_app(cx, &[sales()]);
@@ -105,7 +104,7 @@ fn each_copy_key_copies_its_own_value(cx: &mut TestAppContext) {
 
 /// With text selected in the search field Cmd+C copies that text, as in any
 /// other app: the field writes it itself, not the clipboard service, and it
-/// needs no moment to look. The footer says that it was the text, because
+/// needs no moment to look. The bar says that it was the text, because
 /// the preview shows the key next to the user name. The keys of the password
 /// and the code never copy selected text. Without a selection Cmd+C is the
 /// user name again.
@@ -114,8 +113,7 @@ fn cmd_c_copies_text_selected_in_the_search_the_ordinary_way(cx: &mut TestAppCon
     let app = open_app(cx, &sample());
     let panel = app.open_panel(cx);
     type_into(cx, panel, "nhq");
-    let confirmed =
-        |cx: &mut TestAppContext| app.vm(cx).read_with(cx, |vm, _| vm.footer().confirmed);
+    let confirmed = status;
 
     keys_at_once(cx, panel, "cmd-a cmd-c");
     assert_eq!(pasted(cx).as_deref(), Some("nhq"), "the whole search");
@@ -152,10 +150,11 @@ fn cmd_c_copies_text_selected_in_the_search_the_ordinary_way(cx: &mut TestAppCon
 
 /// In an empty search nothing that touches a secret of a production system
 /// works before the user has picked it, and neither does copying its user
-/// name: not by a key, not from a menu and not through the field's own Copy,
-/// however long the row shows and however often it is asked for. The footer
-/// says why, offers none of them, and after a copy says that nothing was
-/// copied. Picking the row lifts all of it.
+/// name: not by a key, not from the action list and not through the field's
+/// own Copy, however long the row shows and however often it is asked for. The
+/// bar says why, the action list has all of them as not available with the
+/// reason, and after a copy the bar says that nothing was copied. Picking the
+/// row lifts all of it.
 #[gpui::test]
 fn nothing_secret_leaves_a_production_system_nobody_picked(cx: &mut TestAppContext) {
     let app = open_app(cx, &[production()]);
@@ -171,12 +170,8 @@ fn nothing_secret_leaves_a_production_system_nobody_picked(cx: &mut TestAppConte
         assert_eq!(error_of(&app, cx), None, "{step}: no failure");
         vm.read_with(cx, |vm, _| {
             assert_eq!(vm.waiting_code(), None, "{step}: waits for a code");
-            assert_eq!(
-                vm.footer().tone,
-                FooterTone::ProductionSelectFirst,
-                "{step}: the footer says why"
-            );
         });
+        assert!(asks_for_a_pick(cx), "{step}: the bar says why");
     };
 
     for key in ["cmd-c", "cmd-shift-c", "alt-cmd-c"] {
@@ -184,7 +179,7 @@ fn nothing_secret_leaves_a_production_system_nobody_picked(cx: &mut TestAppConte
             keys(cx, panel, key);
             untouched(cx, key);
             assert_eq!(
-                refused(&app, cx),
+                refused(cx),
                 Some(tr!("quick.footer.nothing_copied.pick_first")),
                 "{key}"
             );
@@ -199,7 +194,8 @@ fn nothing_secret_leaves_a_production_system_nobody_picked(cx: &mut TestAppConte
     cx.run_until_parked();
     untouched(cx, "Copy from the Edit menu");
 
-    // Every command of the panel the rule covers, as a menu would run it.
+    // Every command of the panel the rule covers, as the action list would
+    // run it.
     let covered: Vec<CommandId> = commands()
         .iter()
         .filter(|spec| spec.surfaces.contains(&Surface::Panel))
@@ -214,10 +210,10 @@ fn nothing_secret_leaves_a_production_system_nobody_picked(cx: &mut TestAppConte
     ] {
         assert!(covered.contains(&needed), "{needed:?} in {covered:?}");
     }
-    let (menu, offered) = vm.read_with(cx, |vm, _| (vm.menu(), vm.footer().more));
+    let list = vm.read_with(cx, |vm, _| offered(vm));
+    assert_eq!(list.first(), Some(&CommandId::ENTRY_SHOW_IN_APP));
     for command in covered {
-        assert!(!menu.contains(&command), "the menu lists {command:?}");
-        assert!(!offered.contains(&command), "the footer offers {command:?}");
+        assert!(!list.contains(&command), "the list offers {command:?}");
         run_command(cx, panel, command);
         untouched(cx, &format!("{command:?}"));
     }
@@ -260,10 +256,7 @@ fn a_pick_does_not_outlive_the_panel(cx: &mut TestAppContext) {
     let panel = app.open_panel(cx);
     look(cx, panel);
     assert_eq!(app.selected_title(cx).as_deref(), Some("NHP 100"));
-    assert_eq!(
-        app.vm(cx).read_with(cx, |vm, _| vm.footer().tone),
-        FooterTone::ProductionSelectFirst
-    );
+    assert!(asks_for_a_pick(cx));
     keys(cx, panel, "cmd-c cmd-shift-c alt-cmd-c enter");
     assert_eq!(app.copied().0, 1, "nobody picked it in this opening");
     assert!(launches().is_empty());
@@ -278,7 +271,7 @@ fn a_pick_does_not_outlive_the_panel(cx: &mut TestAppContext) {
 enum Way {
     Key(&'static str),
     Click(&'static str),
-    Menu(CommandId),
+    Row(CommandId),
 }
 
 impl Way {
@@ -286,12 +279,12 @@ impl Way {
         match self {
             Self::Key(key) => keys_at_once(cx, panel, key),
             Self::Click(selector) => click_at_once(cx, panel, selector),
-            Self::Menu(command) => run_command_at_once(cx, panel, command),
+            Self::Row(command) => run_command_at_once(cx, panel, command),
         }
     }
 }
 
-/// A key, a click in the preview and a row of the menu that touch a secret,
+/// A key, a click in the preview and a row of the action list that touch a secret,
 /// or copy the user name, do nothing until the row has been in view for
 /// 300 ms, here for an exact match. A copy that came too early says so. It is
 /// dropped, not kept: the time passes and nothing happens until it is asked
@@ -315,12 +308,12 @@ fn nothing_secret_happens_before_the_row_was_in_view_for_300_ms(cx: &mut TestApp
         (Way::Key("cmd-c"), true),
         (Way::Key("cmd-shift-c"), true),
         (Way::Key("alt-cmd-c"), true),
-        (Way::Click("fp-secret-value"), true),
-        (Way::Click("fp-preview-copy-user"), true),
-        (Way::Click("fp-preview-copy-code"), true),
-        (Way::Menu(CommandId::ENTRY_COPY_USERNAME), true),
-        (Way::Menu(CommandId::ENTRY_COPY_PASSWORD), true),
-        (Way::Menu(CommandId::ENTRY_COPY_CODE), true),
+        (Way::Click("fp-preview-password"), true),
+        (Way::Click("fp-preview-user"), true),
+        (Way::Click("fp-preview-code"), true),
+        (Way::Row(CommandId::ENTRY_COPY_USERNAME), true),
+        (Way::Row(CommandId::ENTRY_COPY_PASSWORD), true),
+        (Way::Row(CommandId::ENTRY_COPY_CODE), true),
     ] {
         // Each way starts from another search, so the row comes into view
         // anew.
@@ -330,27 +323,23 @@ fn nothing_secret_happens_before_the_row_was_in_view_for_300_ms(cx: &mut TestApp
         type_into(cx, panel, "nordhafen vpn");
         assert!(vm.read_with(cx, |vm, _| vm.selected().is_some_and(|hit| hit.exact)));
         let before = app.copied().0;
-        let offered = vm.read_with(cx, |vm, _| vm.footer().more);
+        let said = words(cx);
         way.go(cx, panel);
         assert_eq!(app.copied().0, before, "{way:?} at once");
         advance(cx, 299);
         way.go(cx, panel);
         assert_eq!(app.copied().0, before, "{way:?} after 299 ms");
         assert_eq!(
-            refused(&app, cx),
+            refused(cx),
             says_so.then(|| tr!("quick.footer.nothing_copied.again")),
             "{way:?}"
         );
-        assert_eq!(
-            vm.read_with(cx, |vm, _| vm.footer().more),
-            offered,
-            "{way:?} moved the shortcuts"
-        );
+        assert_eq!(words(cx), said, "{way:?} changed what Return does");
         advance(cx, 1);
         assert_eq!(app.copied().0, before, "{way:?} was kept and came later");
         way.go(cx, panel);
         assert_eq!(app.copied().0, before + 1, "{way:?} after 300 ms");
-        assert_eq!(refused(&app, cx), None, "{way:?}");
+        assert_eq!(refused(cx), None, "{way:?}");
         assert!(panel_is_open(cx), "{way:?}");
     }
 }
@@ -358,7 +347,7 @@ fn nothing_secret_happens_before_the_row_was_in_view_for_300_ms(cx: &mut TestApp
 /// While a vault is being unlocked nothing touches a secret, however long
 /// the row has been in view: no command that waits for the row is permitted,
 /// Return runs none of them, and neither a key, nor a click, nor a row of
-/// the menu copies or signs in. Once the unlock is over all of it works.
+/// the action list copies or signs in. Once the unlock is over all of it works.
 /// The app starts an unlock only with no vault open; the test opens one
 /// under it.
 #[gpui::test]
@@ -404,7 +393,7 @@ fn nothing_secret_happens_while_a_vault_is_being_unlocked(cx: &mut TestAppContex
         advance(cx, 60_000);
         let now = cx.executor().now();
         vm.read_with(cx, |vm, _| {
-            assert_eq!(vm.footer().primary, Some(main_action));
+            assert_eq!(vm.main_action(), Some(main_action));
             assert_eq!(vm.return_runs(true, now), None, "Return on {search}");
             assert_eq!(vm.return_runs(false, now), Some(main_action));
             for command in &secret {
@@ -423,10 +412,10 @@ fn nothing_secret_happens_while_a_vault_is_being_unlocked(cx: &mut TestAppContex
             Way::Key("cmd-shift-c"),
             Way::Key("alt-cmd-c"),
             Way::Key("enter"),
-            Way::Click("fp-secret-value"),
-            Way::Click("fp-preview-copy-user"),
-            Way::Menu(CommandId::ENTRY_COPY_USERNAME),
-            Way::Menu(CommandId::ENTRY_COPY_PASSWORD),
+            Way::Click("fp-preview-password"),
+            Way::Click("fp-preview-user"),
+            Way::Row(CommandId::ENTRY_COPY_USERNAME),
+            Way::Row(CommandId::ENTRY_COPY_PASSWORD),
         ] {
             way.go(cx, panel);
             assert_eq!(app.copied(), (0, None), "{way:?} on {search}");
@@ -465,6 +454,46 @@ fn another_row_has_a_time_of_its_own(cx: &mut TestAppContext) {
     advance(cx, 1);
     keys_at_once(cx, panel, "enter");
     assert_eq!(launches().len(), 1, "Return after 300 ms");
+}
+
+/// A sync can put another entry in the place of the selected one, under the
+/// finger that is about to press. What follows means the entry that was
+/// there, so the new one has to be in view for 300 ms of its own.
+#[gpui::test]
+fn an_entry_that_takes_the_place_of_another_starts_the_time_again(cx: &mut TestAppContext) {
+    let vpn = |title, password| entry(title).user("nweiss").password(password);
+    let app = open_app(cx, &[vpn("Alpha VPN", "sp-alpha")]);
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "vpn");
+    let mut titles = [("Beta VPN", "sp-beta"), ("Alpha VPN", "sp-alpha")]
+        .into_iter()
+        .cycle();
+    for (copies, way) in [
+        Way::Key("cmd-shift-c"),
+        Way::Key("enter"),
+        Way::Click("fp-preview-password"),
+        Way::Row(CommandId::ENTRY_COPY_PASSWORD),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        look(cx, panel);
+        let (title, password) = titles.next().expect("a title");
+        app.state.update(cx, |state, cx| {
+            state.open_for_test(PathBuf::from(VAULT), document(&[vpn(title, password)]));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(app.selected_title(cx).as_deref(), Some(title));
+        way.go(cx, panel);
+        assert_eq!(app.copied().0, copies, "{way:?} at once");
+        advance(cx, 299);
+        way.go(cx, panel);
+        assert_eq!(app.copied().0, copies, "{way:?} after 299 ms");
+        advance(cx, 1);
+        way.go(cx, panel);
+        assert_eq!(app.copied(), (copies + 1, Some(password.to_string())));
+    }
 }
 
 /// The panel closes and opens again with its search: the row has to be in
@@ -545,10 +574,7 @@ fn cmd_numbers_bring_the_row_into_view_and_a_row_out_of_view_gives_nothing(
     advance(cx, 5_000);
     keys_at_once(cx, panel, "cmd-shift-c");
     assert_eq!(app.copied().0, 0, "a copy from a row out of view");
-    assert_eq!(
-        refused(&app, cx),
-        Some(tr!("quick.footer.nothing_copied.again"))
-    );
+    assert_eq!(refused(cx), Some(tr!("quick.footer.nothing_copied.again")));
     assert!(seen(cx, 8).is_some(), "the dropped key brings the row back");
     advance(cx, 299);
     keys_at_once(cx, panel, "cmd-shift-c");
@@ -643,12 +669,8 @@ fn a_code_about_to_end_waits_for_the_next_one(cx: &mut TestAppContext) {
     keys_at_once(cx, panel, "alt-cmd-c");
     assert_eq!(app.copied().0, 1, "2.6 s left: the old code was copied");
     assert!(waits(&app, cx));
-    assert!(drawn(cx, panel, "fp-preview-code-next"), "the countdown");
-    assert!(!drawn(cx, panel, "fp-otp-code"), "beside the dots");
-    assert_eq!(
-        footer_note(&app, cx),
-        Some(tr!("quick.footer.waiting_for_code"))
-    );
+    assert!(drawn(cx, panel, "fp-field-card-next-code"), "the countdown");
+    assert_eq!(status(cx), Some(tr!("quick.footer.waiting_for_code")));
     assert!(panel_is_open(cx));
 
     advance(cx, 2_500);
@@ -658,12 +680,11 @@ fn a_code_about_to_end_waits_for_the_next_one(cx: &mut TestAppContext) {
     assert_ne!(new, old, "the test needs two codes");
     assert_eq!(app.copied(), (2, Some(new)), "the next code");
     assert!(!waits(&app, cx));
-    assert_eq!(footer_note(&app, cx), None);
-    assert_eq!(
-        app.vm(cx).read_with(cx, |vm, _| vm.footer().confirmed),
-        Some(tr!("quick.footer.copied.one_time_code"))
+    assert_eq!(status(cx), Some(tr!("quick.footer.copied.one_time_code")));
+    assert!(
+        !drawn(cx, panel, "fp-field-card-next-code"),
+        "the dots are back"
     );
-    assert!(drawn(cx, panel, "fp-otp-code"), "the dots are back");
     advance(cx, 11_000);
     assert_eq!(app.copied().0, 2, "copied once");
     assert_eq!(app.copied().1, None, "and cleared");
@@ -698,14 +719,17 @@ fn a_wait_for_the_next_code_ends_with_escape_or_another_selection(cx: &mut TestA
                 keys_at_once(cx, panel, "escape");
                 assert!(panel_is_open(cx), "Escape closed the panel");
                 assert_eq!(app.query(cx), "sales", "Escape cleared the search");
-                assert_eq!(footer_note(&app, cx), None);
-                assert!(drawn(cx, panel, "fp-otp-code"), "the dots are back");
+                assert_eq!(status(cx), None);
+                assert!(
+                    !drawn(cx, panel, "fp-field-card-next-code"),
+                    "the dots are back"
+                );
             }
             "up or down" => {
                 let at = app.vm(cx).read_with(cx, |vm, _| vm.selection().index());
                 keys_at_once(cx, panel, if at == Some(0) { "down" } else { "up" });
                 assert_eq!(app.selected_title(cx).as_deref(), Some("Sales portal"));
-                assert_eq!(footer_note(&app, cx), None);
+                assert_eq!(status(cx), None);
             }
             "a new search" => type_into(cx, panel, "f"),
             "another copy" => {
@@ -719,7 +743,7 @@ fn a_wait_for_the_next_code_ends_with_escape_or_another_selection(cx: &mut TestA
             "a copy in another app" => {
                 app.pasteboard.foreign_write("a note");
                 advance(cx, 300);
-                assert_eq!(footer_note(&app, cx), None, "the panel still says it waits");
+                assert_eq!(status(cx), None, "the panel still says it waits");
             }
             "Cmd+W" => keys_at_once(cx, panel, "cmd-w"),
             _ => {
@@ -789,28 +813,28 @@ fn clearing_an_earlier_copy_does_not_end_the_wait(cx: &mut TestAppContext) {
     assert_eq!(app.copied(), (2, Some(code_now(&app, cx, "Salesforce"))));
 }
 
-/// A row in view asks for the code from an empty search as well. Its preview
-/// opens with the countdown, so the panel says what it waits for.
+/// A row in view asks for the code from an empty search as well, and its card
+/// counts down there too.
 #[gpui::test]
 fn the_countdown_shows_from_an_empty_search_too(cx: &mut TestAppContext) {
     let app = open_app(cx, &[sales().starred()]);
     let panel = app.open_panel(cx);
     look(cx, panel);
-    assert!(app.vm(cx).read_with(cx, |vm, _| vm.preview().is_none()));
+    assert!(!drawn(cx, panel, "fp-field-card-next-code"));
     cx.update(|cx| test_clock::start_with(Duration::from_secs(2), cx));
     keys_at_once(cx, panel, "alt-cmd-c");
     assert_eq!(app.copied().0, 0);
-    assert!(drawn(cx, panel, "fp-preview-code-next"));
+    assert!(drawn(cx, panel, "fp-field-card-next-code"));
     advance(cx, 2_100);
     assert_eq!(app.copied().0, 1);
 }
 
-/// A click on the copy button waits as its key does.
+/// A click on the card waits as its key does.
 #[gpui::test]
 fn a_click_on_the_code_waits_as_its_key_does(cx: &mut TestAppContext) {
     let app = code_app(cx);
     let panel = code_ending(&app, cx, Duration::from_millis(3_300));
-    click(cx, panel, "fp-preview-copy-code");
+    click(cx, panel, "fp-preview-code");
     assert_eq!(app.copied().0, 0, "the code that ends in 3 s was copied");
     assert!(waits(&app, cx));
     advance(cx, 3_100);

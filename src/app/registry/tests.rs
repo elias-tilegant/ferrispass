@@ -202,6 +202,8 @@ fn every_command_has_its_keys() {
         ("entry.copy_url", &["cmd-shift-l"]),
         ("entry.open_url", &["alt-enter"]),
         ("entry.show_in_app", &["cmd-o"]),
+        ("app.new_entry", &["cmd-n"]),
+        ("app.generate_password", &["alt-cmd-g"]),
         ("app.quick_access", &[]),
         ("app.open", &[]),
         ("app.lock_all", &["cmd-l"]),
@@ -682,7 +684,11 @@ fn locked_hides_every_entry_command() {
         // What a locked panel still offers.
         assert_eq!(
             shown(Surface::Panel, &ctx),
-            [("app.settings", Enabled), ("panel.close", Enabled)],
+            [
+                ("app.open", Enabled),
+                ("app.settings", Enabled),
+                ("panel.close", Enabled)
+            ],
             "{ctx:?}"
         );
     }
@@ -698,6 +704,9 @@ fn no_selection_hides_every_entry_command() {
         assert_eq!(
             shown(Surface::Panel, &nothing),
             [
+                ("app.new_entry", Enabled),
+                ("app.generate_password", Enabled),
+                ("app.open", Enabled),
                 ("app.lock_all", Enabled),
                 ("app.settings", Enabled),
                 ("panel.close", Enabled)
@@ -894,13 +903,17 @@ fn panel_more_lists_every_panel_command() {
             "entry.copy_url",
             "entry.open_url",
             "entry.show_in_app",
+            "app.new_entry",
+            "app.generate_password",
+            "app.open",
             "app.lock_all",
             "app.settings",
             "panel.close",
         ]
     );
     // For an entry that has everything, the panel's list of all commands
-    // offers every one of them, picked or not, with or without a search.
+    // offers every one of them, picked or not, with or without a search. Only
+    // a new entry is left to the pages without one.
     // Only the commands the rule for production systems covers can be
     // disabled, and all of them are at once.
     for kind in KINDS {
@@ -913,7 +926,15 @@ fn panel_more_lists_every_panel_command() {
                 let situation = ctx(false, query_empty, Some(selection));
                 let listed = shown(Surface::Panel, &situation);
                 let ids: Vec<&str> = listed.iter().map(|(command_id, _)| *command_id).collect();
-                assert_eq!(ids, panel, "{selection:?}, empty search {query_empty}");
+                let with_an_entry: Vec<&str> = panel
+                    .iter()
+                    .copied()
+                    .filter(|command_id| *command_id != "app.new_entry")
+                    .collect();
+                assert_eq!(
+                    ids, with_an_entry,
+                    "{selection:?}, empty search {query_empty}"
+                );
                 for (command_id, enablement) in listed {
                     let waits = CommandId(command_id).waits_for_the_row();
                     let expected = if waits && nobody_picked_it(&situation) {

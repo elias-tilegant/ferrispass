@@ -25,7 +25,7 @@
 //! 4. The field is a plain element with the role of a text input and the
 //!    name "Search". It never has a value: the dots are a text without an
 //!    id, which assistive technology does not read, and `build` reads how
-//!    many characters were typed only for them; the footer only says
+//!    many characters were typed only for them; the bar only says
 //!    whether there are any. Nothing typed reaches a node, a log line or a
 //!    `Debug` output. Every element the window draws comes from
 //!    [`PanelView::locked_parts`]; only `build` and `button` give one an
@@ -34,10 +34,12 @@
 //!    design system turns into a node; the button they read by its name,
 //!    and in the source, where `build` hands it on as `button` makes it.
 //! 5. While locked, the panel shows nothing from a vault: no favorite, no
-//!    recently used entry, no row and no title. A missing vault file is
-//!    named by its file name, cleaned up for display. The vault's name stands over
-//!    the field in the words of the open panel, and the empty field has the
-//!    open one's placeholder; every other text comes from `quick.locked.*`.
+//!    recently used entry, no row, no title and no number of results. Nor
+//!    does it name the vault, not even one whose file is missing: the panel
+//!    opens over any app, for whoever stands in front of the Mac. Only after
+//!    a confirmed Touch ID, while the vault still opens, does it say which
+//!    one. The empty field has the open one's placeholder; every other text
+//!    comes from `quick.locked.*`.
 //! 6. Touch ID starts from the panel only in [`PanelView::on_return`] and
 //!    in the unlock button's handler, each through `touch_id::confirm` and
 //!    `touch_id::unlock_from_panel`. Opening, typing, becoming key again, a
@@ -58,17 +60,17 @@
 //!    gets nothing of what was typed: the buffer is wiped as it opens, and
 //!    secure input goes with it.
 
-use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use gpui::{
     AnyElement, App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Task, Text, Window, div,
-    prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Task, Text, Window, div, px,
 };
+use gpui_component::ActiveTheme as _;
 
-use super::view::PanelView;
+use super::parts::page;
+use super::view::{InApp, PanelView};
 use crate::app::unlock::locked_panel::{self, Kind};
 use crate::app::unlock::touch_id::{self, Answer, Confirmed, OnAnswered, OnDone, PanelTrigger};
 use crate::app::unlock::typed_ahead::{self, TypedAhead};
@@ -76,10 +78,21 @@ use crate::app::{AppState, VaultStatus};
 use crate::biometric::BiometricError;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
-use crate::ui::ds::components::{Button, FooterTone, PanelFooter, field_box};
-use crate::ui::ds::tokens::dimension;
+use crate::ui::ds::components::{BarNotice, BarStatus, Button, Ferris, page_notice, search_frame};
+use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
-use crate::ui::vm::panel::{FooterModel, display_untrusted, vault_name};
+use crate::ui::vm::panel::{BarModel, Hint, vault_name};
+
+/// How wide Ferris is on the locked panel, in points at text size 13: a
+/// little smaller than on the lock screen, so that the title and the button
+/// under him keep their room.
+const FERRIS_WIDTH: f32 = 104.0;
+
+/// The caret of the field, which draws its own: as wide and as high as the
+/// one the Kit draws in the open panel's search field, which is 1.5 pixels
+/// and 0.85 of the line (`gpui-base` 0.7.1, `src/input/base`, `CURSOR_WIDTH`
+/// in `blink_cursor.rs` and `cursor_height` in `element.rs`).
+const CARET: (f32, f32) = (1.5, 0.85 * TextStyle::Search.line_height());
 
 /// How often the locked panel looks at the clock.
 pub const TICK: Duration = Duration::from_secs(1);
@@ -209,24 +222,19 @@ fn allow_device_passcode(cx: &mut App) -> bool {
     .unwrap_or_else(|| crate::app::AppSettings::default().biometric_allow_passcode_fallback)
 }
 
-/// The vault file's name, as the panel shows it.
-pub(super) fn file_name(path: &Path) -> SharedString {
-    display_untrusted(
-        &path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-    )
-}
-
 /// What the locked panel shows: the case, the number of dots, and the vault
-/// the case is about.
+/// that is just being opened after a confirmed Touch ID. In every other case
+/// there is no vault in here, so none can be named.
 #[derive(Clone)]
 pub(super) struct Look {
     pub(super) kind: Kind,
     pub(super) dots: usize,
-    pub(super) vault: SharedString,
+    pub(super) opening: Option<SharedString>,
+    /// The dialog from macOS that asks for Touch ID or the Mac password is
+    /// up and has the keyboard.
+    pub(super) asks: bool,
     pub(super) notice: Option<Notice>,
+    pub(super) hint: Option<Hint>,
 }
 
 impl Look {
@@ -240,24 +248,44 @@ impl Look {
 /// Every element the locked panel draws, as [`PanelView::locked_parts`]
 /// hands them to `assemble`. The tests read the node of each of them but
 /// the button, which only the design system turns into a node; the button
-/// they read by its name, [`button_name`].
+/// they read by its name, [`button_name`]. The bar is a model, drawn by the
+/// view as the open panel's is.
 pub(super) struct Built {
-    /// The vault to be searched, over the field, as over the open one.
-    pub(super) header: Option<Text>,
     pub(super) field: Stateful<gpui::Div>,
     /// What the empty field says.
     pub(super) placeholder: Option<Text>,
     /// One dot per character typed, which `assemble` puts into the field.
     pub(super) dots: Text,
-    pub(super) sentence: Text,
+    pub(super) title: Text,
+    pub(super) sentence: Sentence,
     pub(super) button: Option<Button>,
-    pub(super) footer: PanelFooter,
+    pub(super) bar: BarModel,
+}
+
+/// What stands under the title: the sentence of the case, or what the panel
+/// has to say about the last attempt, in the look and with the role a notice
+/// has in the bar.
+pub(super) enum Sentence {
+    Plain(Text),
+    Notice(Box<Stateful<gpui::Div>>),
+}
+
+/// The title for `kind`: that the vaults are locked, that one is being
+/// unlocked, or that there is none yet.
+pub(super) fn title(kind: &Kind) -> SharedString {
+    match kind {
+        Kind::NotSetUp => tr!("quick.locked.not_set_up"),
+        Kind::Unlocking => tr!("quick.locked.unlocking"),
+        Kind::TouchId { .. } | Kind::NeedsMainWindow | Kind::FileMissing(_) => {
+            tr!("quick.locked.title")
+        }
+    }
 }
 
 /// The sentence for `look`. While the panel offers Touch ID, it says what
-/// went wrong last, or else whether there is a search waiting.
+/// went wrong last, or else whether there is a search waiting. Only an
+/// unlock that is under way names its vault.
 pub(super) fn sentence(look: &Look) -> SharedString {
-    let vault = &look.vault;
     match &look.kind {
         Kind::TouchId { .. } => match look.notice {
             Some(Notice::Failed) => tr!("quick.locked.failed"),
@@ -266,9 +294,14 @@ pub(super) fn sentence(look: &Look) -> SharedString {
             None => tr!("quick.locked.typed_ahead"),
         },
         Kind::NeedsMainWindow => tr!("quick.locked.needs_main_window"),
-        Kind::NotSetUp => tr!("quick.locked.not_set_up"),
-        Kind::FileMissing(_) => tr!("quick.locked.file_missing", vault = vault),
-        Kind::Unlocking => tr!("quick.locked.still_unlocking", vault = vault),
+        Kind::NotSetUp => tr!("quick.locked.set_up_first"),
+        Kind::FileMissing(_) => tr!("quick.locked.file_missing"),
+        Kind::Unlocking => match &look.opening {
+            Some(vault) => tr!("quick.locked.still_unlocking", vault = vault),
+            None if look.dots > 0 => tr!("quick.locked.search_waits"),
+            None if look.asks => tr!("quick.locked.confirm"),
+            None => tr!("quick.locked.typed_ahead"),
+        },
     }
 }
 
@@ -298,33 +331,28 @@ fn button(kind: &Kind) -> Option<Button> {
         Kind::NeedsMainWindow | Kind::FileMissing(_) => "panel-open-app",
         Kind::TouchId { .. } | Kind::Unlocking => "panel-unlock",
     };
-    Some(Button::primary(id, name).default_button())
+    Some(Button::large(id, name).default_button())
 }
 
-/// The footer: "Search waiting" once something is typed. What Return does
-/// stands on the button.
-fn footer_model(look: &Look) -> FooterModel {
-    FooterModel {
-        primary: None,
-        main: None,
-        tone: FooterTone::Normal,
-        more: Vec::new(),
-        note: (look.dots > 0).then(|| tr!("quick.locked.search_pending")),
-        confirmed: None,
-        refused: None,
+/// The bar: what Return does, as the button says it, and "Search waiting"
+/// once something is typed. There is no action list while locked, and no copy
+/// of ours to clear: locking has cleared it.
+fn bar(look: &Look) -> BarModel {
+    let hint = look.hint.filter(|_| look.dots == 0);
+    BarModel {
+        action: button_name(&look.kind).map(|name| ("enter", name)),
+        status: (look.dots > 0)
+            .then(|| tr!("quick.locked.search_pending"))
+            .or_else(|| hint.map(Hint::text))
+            .map(BarStatus::Note),
+        shows_hint: hint.is_some(),
+        ..BarModel::default()
     }
 }
 
 /// The dots for `count` characters.
 fn dots(count: usize) -> SharedString {
     "\u{2022}".repeat(count).into()
-}
-
-/// The vault's name over the field, in the words over the open panel's
-/// search. The field has a name of its own, so this one is only seen.
-fn header(look: &Look) -> Option<Text> {
-    look.collects()
-        .then(|| Text::new_inaccessible(tr!("quick.header.searching_vault", vault = look.vault)))
 }
 
 /// What the field shows while nothing is typed.
@@ -337,7 +365,7 @@ fn placeholder(look: &Look) -> Option<Text> {
 /// role, name and text they carry, each on its own: `assemble` puts the
 /// dots into the field. The field tracks `focus`;
 /// [`PanelView::locked_parts`] adds the handlers and the text style.
-pub(super) fn build(look: &Look, focus: &FocusHandle) -> Built {
+pub(super) fn build(look: &Look, focus: &FocusHandle, colors: &ColorSet) -> Built {
     let field = div()
         .id("panel-locked-field")
         .track_focus(focus)
@@ -353,70 +381,109 @@ pub(super) fn build(look: &Look, focus: &FocusHandle) -> Built {
             tr!("a11y.quick_access")
         });
     Built {
-        header: header(look),
         field,
         placeholder: placeholder(look),
         dots: Text::new_inaccessible(dots(look.dots)),
-        sentence: Text::new(
-            ElementId::Name("panel-locked-sentence".into()),
-            sentence(look),
+        title: Text::new(
+            ElementId::Name("panel-locked-title".into()),
+            title(&look.kind),
         ),
+        sentence: {
+            let id = ElementId::Name("panel-locked-sentence".into());
+            let text = sentence(look);
+            // What failed is an alert, and typed text that is gone is
+            // something to mind.
+            let notice = match (&look.kind, look.notice) {
+                (Kind::TouchId { .. }, Some(Notice::Failed)) => {
+                    Some(BarNotice::Failed(text.clone()))
+                }
+                (Kind::TouchId { .. }, Some(Notice::Expired)) => {
+                    Some(BarNotice::Waits(text.clone()))
+                }
+                _ => None,
+            };
+            match notice {
+                Some(notice) => Sentence::Notice(Box::new(page_notice(id, &notice, colors))),
+                None => Sentence::Plain(Text::new(id, text)),
+            }
+        },
         button: button(&look.kind),
-        footer: super::view::footer(&footer_model(look)),
+        bar: bar(look),
     }
 }
 
+/// What the placeholder is written in: the color the Kit gives the one of the
+/// search field, so that it does not change when the panel opens.
+fn placeholder_in_its_color(cx: &App) -> gpui::Div {
+    div()
+        .debug_selector(|| "fp-locked-placeholder".into())
+        .text_color(cx.theme().muted_foreground)
+}
+
 /// Puts the parts of the locked panel in place: the dots in the field, the
-/// field in its box where the open panel has its search, the sentence and
-/// the button under it, the footer apart. A panel that takes no keys shows
-/// no box; its field still holds the keyboard. It adds nothing to them that
-/// assistive technology reads.
-fn assemble(built: Built, takes_keys: bool, ringed: bool, cx: &App) -> (AnyElement, PanelFooter) {
+/// field in the frame of the open panel's search line, and the page with
+/// Ferris, the title, the sentence and the button where the results stand. A
+/// panel that takes no keys keeps the room of the line but shows none; its
+/// field still holds the keyboard. The caret stands after what was typed, as
+/// in any field, while the keyboard is here. It adds nothing to the parts
+/// that assistive technology reads.
+fn assemble(built: Built, takes_keys: bool, has_keys: bool, cx: &App) -> (AnyElement, BarModel) {
     let colors = cx.ds().colors;
-    let (secondary, tertiary) = (colors.text_secondary.hsla, colors.text_tertiary.hsla);
     let Built {
-        header,
         field,
         placeholder,
         dots,
+        title,
         sentence,
         button,
-        footer,
+        bar,
     } = built;
-    let field = field
-        .children(placeholder.map(|text| div().text_color(tertiary).child(text)))
-        .child(dots);
-    let search = div()
-        .flex()
-        .flex_col()
-        .when(!takes_keys, |search| search.absolute())
-        .gap(u(dimension::SPACE_4))
-        .children(header.map(|text| {
+    let (width, height) = CARET;
+    // It takes no room, as in the search field, whose text begins where the
+    // caret stands.
+    let caret = has_keys.then(|| {
+        div().relative().flex_none().w(px(0.)).h(u(height)).child(
             div()
-                .text_style(TextStyle::Callout)
-                .text_color(secondary)
-                .child(text)
-        }))
-        .child(if takes_keys {
-            field_box(field, ringed, cx)
-        } else {
-            div().h_0().overflow_hidden().child(field)
-        });
-    let body = div()
-        .flex_1()
-        .flex()
-        .flex_col()
-        .gap(u(dimension::SPACE_12))
-        .child(search)
-        .child(
-            div()
-                .text_style(TextStyle::Body)
-                .text_color(secondary)
-                .child(sentence),
+                .debug_selector(|| "fp-locked-caret".into())
+                .absolute()
+                .left_0()
+                .top_0()
+                .w(px(width))
+                .h_full()
+                .bg(cx.theme().caret),
         )
-        .children(button.map(|button| div().flex().child(button)))
+    });
+    let field = field
+        .child(dots)
+        .children(caret)
+        .children(placeholder.map(|text| placeholder_in_its_color(cx).child(text)));
+    let line = if takes_keys {
+        search_frame(field, None, cx).into_any_element()
+    } else {
+        div()
+            .flex_none()
+            .h(u(dimension::HEIGHT_PANEL_SEARCH))
+            .child(div().h_0().overflow_hidden().child(field))
+            .into_any_element()
+    };
+    let ferris = Ferris::asleep().width(FERRIS_WIDTH).into_any_element();
+    let body = div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(line)
+        .child(div().flex_1().min_h(px(0.)).child(page(
+            Some(ferris),
+            title,
+            match sentence {
+                Sentence::Plain(text) => text.into_any_element(),
+                Sentence::Notice(notice) => notice.into_any_element(),
+            },
+            button.into_iter().collect(),
+            colors,
+        )))
         .into_any_element();
-    (body, footer)
+    (body, bar)
 }
 
 impl PanelView {
@@ -429,19 +496,19 @@ impl PanelView {
     pub(super) fn look(&self, cx: &App) -> Look {
         let kind = self.locked.kind();
         let state = self.state.read(cx);
-        let vault = match &kind {
-            Kind::FileMissing(path) => file_name(path),
-            _ => state
-                .current_vault_path()
-                .or_else(|| state.recents().first().map(|recent| recent.path.clone()))
-                .map(|path| vault_name(&path))
-                .unwrap_or_default(),
-        };
+        // The panel's own attempt, and macOS has said yes.
+        let confirmed = self.locked.attempt.is_some() && !self.locked.prompt_up;
+        let opening = (kind == Kind::Unlocking && confirmed)
+            .then(|| state.current_vault_path())
+            .flatten()
+            .map(|path| vault_name(&path));
         Look {
             kind,
             dots: self.locked.dots,
-            vault,
+            opening,
+            asks: self.locked.prompt_up,
             notice: self.locked.notice,
+            hint: self.vm.read(cx).hint,
         }
     }
 
@@ -586,7 +653,7 @@ impl PanelView {
                 Kind::TouchId { .. } | Kind::Unlocking => false,
             };
             if opens_app {
-                self.show_in_app(None, window, cx);
+                self.show_in_app(InApp::AsItIs, window, cx);
             }
             return;
         }
@@ -670,6 +737,14 @@ impl PanelView {
                 if !cancelled {
                     self.locked.notice = Some(Notice::Failed);
                 }
+                // Someone answered the dialog, so the press of Return that
+                // asked for it is over, though its end went to the dialog. A
+                // prompt that macOS took away nobody answered, and once the
+                // vault is open a Return that is still held would run the
+                // first result.
+                if answer != Answer::Interrupted {
+                    self.press_is_over();
+                }
                 self.read_kind(cx);
                 self.ensure_buffer(window, cx);
             }
@@ -735,7 +810,7 @@ impl PanelView {
     pub(super) fn locked_state_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.is_locked(cx) {
             self.locked.wipe();
-            // The panel's own attempt still needs it for the footer.
+            // The panel's own attempt still needs it for the bar.
             if self.locked.attempt.is_none() {
                 self.locked.notice = None;
             }
@@ -783,27 +858,28 @@ impl PanelView {
         let look = self.look(cx);
         let text = cx.ds().colors.text_primary.hsla;
         let Built {
-            header,
             field,
             placeholder,
             dots,
+            title,
             sentence,
             button,
-            footer,
-        } = build(&look, &self.focus);
+            bar,
+        } = build(&look, &self.focus, cx.ds().colors);
         let field = field
             .on_key_down(cx.listener(Self::on_locked_key_down))
             .flex()
-            .flex_1()
-            .min_w(px(0.))
+            .items_center()
+            // As high as the line, like the open panel's field.
+            .h(u(dimension::HEIGHT_PANEL_SEARCH))
             .overflow_hidden()
             .whitespace_nowrap()
-            .text_style(TextStyle::Body)
+            .text_style(TextStyle::Search)
             .text_color(text);
         let button = button.map(|button| match look.kind {
             Kind::NotSetUp | Kind::NeedsMainWindow | Kind::FileMissing(_) => {
                 button.on_click(cx.listener(|view, _, window, cx| {
-                    view.show_in_app(None, window, cx);
+                    view.show_in_app(InApp::AsItIs, window, cx);
                 }))
             }
             _ => button.on_click(cx.listener(|view, _, window, cx| {
@@ -811,23 +887,23 @@ impl PanelView {
             })),
         });
         Built {
-            header,
             field,
             placeholder,
             dots,
+            title,
             sentence,
             button,
-            footer,
+            bar,
         }
     }
 
-    /// The locked panel: the field with its dots, the sentence for the case,
-    /// the button, and the footer.
-    pub(super) fn render_locked(&mut self, cx: &mut Context<Self>) -> (AnyElement, PanelFooter) {
+    /// The locked panel: the field with its dots, the page for the case, and
+    /// what the bar says.
+    pub(super) fn render_locked(&mut self, cx: &mut Context<Self>) -> (AnyElement, BarModel) {
         let takes_keys = self.look(cx).collects();
         // The Touch ID dialog has the keyboard while it is up.
-        let ringed = !self.locked.prompt_up;
-        assemble(self.locked_parts(cx), takes_keys, ringed, cx)
+        let has_keys = !self.locked.prompt_up;
+        assemble(self.locked_parts(cx), takes_keys, has_keys, cx)
     }
 }
 

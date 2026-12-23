@@ -23,13 +23,8 @@
 //! `render` returns it, and its containers note how many children they
 //! hold, so the tests read each element, hidden and shown, with and
 //! without assistive technology, and find a child that is not on the list.
-//! The panel footer is built, listed and counted the same way. The search
-//! group is built and listed the same way, without a count, so that a test
-//! reads the list it places for what is typed into the field.
-//!
-//! The panel footer is no node and takes no focus; the one node in it is
-//! the button that opens its menu. The panel hands what it says to
-//! VoiceOver as the description of the element that has focus.
+//! The search group is built and listed the same way, without a count, so
+//! that a test reads the list it places for what is typed into the field.
 //!
 //! The quick panel's preview is made of field cards. A card is one button
 //! that copies, and the password and the one-time code never get into it: it
@@ -41,9 +36,11 @@
 //!
 //! The result list holds the rows in GPUI's `uniform_list` inside a list box
 //! of its own, since `uniform_list` writes no node. The search group puts
-//! the search field and the list under one node that tracks the field's
-//! focus handle, so that the selected row, which says it is the active
-//! descendant, has a focused ancestor while the keyboard stays in the field.
+//! the search line, the list, what stands beside it and the open action list
+//! under one node that tracks the field's focus handle, so that the selected
+//! row, which says it is the active descendant, has a focused ancestor while
+//! the keyboard stays in the field. Of the results and the actions only the
+//! list that has the arrow keys says so.
 //!
 //! The capsule field frames an input the caller brings, which keeps its own
 //! name; the sentence below a field is a node of its own. Ferris is
@@ -61,11 +58,11 @@ pub mod field_card;
 mod focus_ring;
 pub(in crate::ui::ds) mod keycap;
 pub mod otp;
-pub mod panel_footer;
 pub mod result_list;
 pub mod row;
 mod row_in_view;
 pub mod search_group;
+pub mod search_line;
 pub mod secret_field;
 pub mod shortcut;
 pub mod switch;
@@ -79,7 +76,7 @@ use gpui::{
 };
 
 pub use accessibility_id::AccessibilityId;
-pub use action_bar::{ActionBar, BarNotice, BarStatus};
+pub use action_bar::{ActionBar, BarNotice, BarStatus, page_notice};
 pub use action_list::{Action, ActionKey, ActionList, ActionSection, Actions};
 pub use button::{Button, ButtonKind, ButtonSize, IconButton};
 pub use chip::{Chip, ChipTone};
@@ -88,15 +85,15 @@ pub use custom_icon::CustomIcon;
 pub use ferris::{BreathPhase, Ferris, LOCK_SCREEN_WIDTH, WakeUp};
 pub use field_card::FieldCard;
 pub use otp::{OtpRing, OtpSize};
-pub use panel_footer::{FooterTone, PanelFooter};
 pub use result_list::{ListSelection, ResultList, ResultsDrawn, move_selection, select_by_number};
 pub use row::{Row, RowDensity, RowParts};
 pub use row_in_view::RowInView;
 pub use search_group::SearchGroup;
+pub use search_line::{SearchLine, search_frame};
 pub use secret_field::{CopyState, SecretField};
 pub use shortcut::Shortcut;
 pub use switch::Switch;
-pub use text_field::{CapsuleField, NoteTone, TextField, field_box, field_note};
+pub use text_field::{CapsuleField, NoteTone, TextField, field_note};
 pub use tile::Tile;
 pub use vault_badge::{VaultBadge, initial_for};
 
@@ -881,17 +878,12 @@ mod tests {
         ("IconButton::new(", 2),
         ("Shortcut::from_keystroke(", 1),
         ("TextField::new(", 2),
+        ("SearchLine::new(", 2),
         ("Switch::new(", 1),
         ("Chip::new(", 1),
         ("SecretField::new(", 1),
         ("ResultList::new(", 1),
         ("SearchGroup::new(", 1),
-        // The footer's line about what to connect to first, and the notes
-        // of its tones.
-        ("connect_first(", 0),
-        ("FooterTone::Offline(", 0),
-        ("FooterTone::Tie(", 0),
-        ("FooterTone::UpdateReady(", 0),
         ("VaultBadge::team(", 0),
         ("VaultBadge::other(", 0),
         // What the action bar says besides the action.
@@ -1045,11 +1037,8 @@ mod tests {
             fn user(mut self, user: impl Into<SharedString>) -> Self { self }
             Row::new("row", 0, 1, parts, tile, badge).description("Return: sign in");
             SecretField::new("password", "Password").value(secret);
-            PanelFooter::new("footer", open).connect_first("Connect first: Nordhafen GP");
-            footer.tone(FooterTone::Offline("As of 13:40"));
-            footer.tone(FooterTone::Tie("2 identical matches"));
-            footer.tone(FooterTone::UpdateReady("Update ready"));
-            footer.tone(FooterTone::Offline(note)).connect_first(via);
+            SearchLine::new("search", &state, "Search");
+            SearchLine::new("search", &state, name);
             ResultList::new("results", "Results", 3, row);
             SearchGroup::new("search", "Search", field, list).description("No matches.");
             SearchGroup::new("search", name, field, ResultList::new("results", name, 3, row));
@@ -1100,19 +1089,16 @@ mod tests {
                 (56, "\"Team Beratung\"".to_string()),
                 (59, "\"Return: sign in\"".to_string()),
                 (60, "\"Password\"".to_string()),
-                (61, "\"Connect first: Nordhafen GP\"".to_string()),
-                (62, "\"As of 13:40\"".to_string()),
-                (63, "\"2 identical matches\"".to_string()),
-                (64, "\"Update ready\"".to_string()),
-                (66, "\"Results\"".to_string()),
-                (67, "\"No matches.\"".to_string()),
-                (67, "\"Search\"".to_string()),
-                (69, "\"Select it first\"".to_string()),
-                (70, "\"SAP GUI didn't start.\"".to_string()),
+                (61, "\"Search\"".to_string()),
+                (63, "\"Results\"".to_string()),
+                (64, "\"No matches.\"".to_string()),
+                (64, "\"Search\"".to_string()),
+                (66, "\"Select it first\"".to_string()),
+                (67, "\"SAP GUI didn't start.\"".to_string()),
+                (68, "\"Password copied\"".to_string()),
+                (69, "\"2 identical matches\"".to_string()),
+                (70, "\"As of 13:40\"".to_string()),
                 (71, "\"Password copied\"".to_string()),
-                (72, "\"2 identical matches\"".to_string()),
-                (73, "\"As of 13:40\"".to_string()),
-                (74, "\"Password copied\"".to_string()),
             ]
         );
     }
@@ -1418,23 +1404,24 @@ mod tests {
                     .default_value(typed)
             });
             let make = || {
-                let field = TextField::new("query", &state, SharedString::new_static("Search"));
+                let line = SearchLine::new("query", &state, SharedString::new_static("Search"))
+                    .thread(
+                        CopyThread::new(
+                            "thread",
+                            ThreadState::Running {
+                                share: 0.5,
+                                seconds: 7,
+                            },
+                        )
+                        .on_clear(|_, _, _| {}),
+                    );
                 SearchGroup::new(
                     "search",
                     SharedString::new_static("Search"),
-                    field,
+                    line,
                     results(),
                 )
-                .thread(
-                    CopyThread::new(
-                        "thread",
-                        ThreadState::Running {
-                            share: 0.5,
-                            seconds: 7,
-                        },
-                    )
-                    .on_clear(|_, _, _| {}),
-                )
+                .beside(div())
                 .description(SharedString::new_static("No matches."))
             };
             SearchGroup::parts(make, window, cx)
@@ -1452,7 +1439,7 @@ mod tests {
             assert_eq!(
                 names,
                 [
-                    "group", "above", "gap", "frame", "thread", "row", "row", "list"
+                    "group", "body", "frame", "thread", "aside", "row", "row", "list"
                 ],
                 "every node is read"
             );
@@ -1523,52 +1510,6 @@ mod tests {
         );
     }
 
-    /// Every tone of the footer, each note written out.
-    fn footer_tones() -> [FooterTone; 7] {
-        [
-            FooterTone::Normal,
-            FooterTone::ProductionSelectFirst,
-            FooterTone::Decision { stale: false },
-            FooterTone::Decision { stale: true },
-            FooterTone::Offline(SharedString::new_static("As of 13:40")),
-            FooterTone::Tie(SharedString::new_static("2 identical matches")),
-            FooterTone::UpdateReady(SharedString::new_static("Update ready")),
-        ]
-    }
-
-    /// A footer in `tone` with `more` more pairs, with or without its first
-    /// line and its line about what to connect to first, and its menu open
-    /// or closed.
-    fn footer(tone: FooterTone, primary: bool, more: usize, via: bool, open: bool) -> PanelFooter {
-        let pairs = [
-            ("cmd-shift-c", "Password"),
-            ("shift-enter", "Type into SAP GUI"),
-            ("right", "More"),
-        ];
-        let mut footer = PanelFooter::new("footer", |_, _, _| {})
-            .tone(tone)
-            .menu_open(open);
-        if primary {
-            footer = footer.primary(Shortcut::from_keystroke(
-                "enter",
-                SharedString::new_static("Sign in to NHP, client 100 as N.WEISS"),
-            ));
-        }
-        for (keys, word) in pairs.into_iter().take(more) {
-            footer = footer.more(Shortcut::from_keystroke(
-                keys,
-                SharedString::new_static(word),
-            ));
-        }
-        if via {
-            footer = footer.connect_first(SharedString::new_static(
-                "Connect first: Nordhafen GP (VPN)",
-            ));
-            footer = footer.confirmed(SharedString::new_static("Password copied"));
-        }
-        footer
-    }
-
     /// How many children the counted containers of `build` held, with the
     /// element `build` returns itself, in a window of its own.
     fn drawn_elements(
@@ -1580,20 +1521,16 @@ mod tests {
         1 + cx.update(|window, _| probe::counted_children(window))
     }
 
-    /// Every element the secret field, the ring and the panel footer put
-    /// into their containers is one of their parts, which
-    /// `no_secret_in_ax_tree` and `the_footer_is_not_focusable_and_writes_no_live_node`
-    /// read: the parts each lists are as many as the elements it draws, the
-    /// one it returns and the children its containers hold. The field is
+    /// Every element the secret field and the ring put into their containers
+    /// is one of their parts, which `no_secret_in_ax_tree` reads: the parts
+    /// each lists are as many as the elements it draws, the one it returns
+    /// and the children its containers hold. The field is
     /// drawn hidden and revealed, without and with assistive technology, in
     /// every copy state, without and with its handlers and without and with
     /// a secret; the ring masked and unmasked, without and with assistive
     /// technology, with 18 and with 3 seconds left and without and with a
-    /// code; the footer in every tone, so with and without its glyph and its
-    /// note, without and with its first line and its line about what to
-    /// connect to first, with none to three more pairs and with its menu
-    /// closed and open. So a child that only one state adds shows up too.
-    /// The count covers the containers the three files build; what a button
+    /// code. So a child that only one state adds shows up too.
+    /// The count covers the containers the two files build; what a button
     /// of their own draws inside it is the button's. That `assemble` puts no
     /// element around a part is `assemble_only_places_parts`.
     #[gpui::test]
@@ -1648,28 +1585,6 @@ mod tests {
                 }
             }
         }
-        for tone in footer_tones() {
-            for primary in both {
-                for via in both {
-                    for open in both {
-                        for more in 0..=panel_footer::MAX_MORE {
-                            let shown = tone.clone();
-                            let build = move || footer(shown.clone(), primary, more, via, open);
-                            let make = build.clone();
-                            let parts = probe::in_frame(cx, move |window, cx| {
-                                PanelFooter::parts(&make, window, cx).len()
-                            });
-                            let drawn = drawn_elements(cx, move || build().into_any_element());
-                            assert_eq!(
-                                drawn, parts,
-                                "footer, {tone:?}, first line: {primary}, more: {more}, \
-                                 connect first: {via}, menu open: {open}"
-                            );
-                        }
-                    }
-                }
-            }
-        }
     }
 
     /// The words of `code`, runs of letters, digits and underscores, each
@@ -1694,13 +1609,12 @@ mod tests {
         words
     }
 
-    /// `assemble` in the secret field, the ring, the footer and the search
-    /// group puts the elements `build` made into one another and does
-    /// nothing else, so no element gets a node, a role or a name on the
-    /// way, and the search group places the list `build` made, which its
-    /// `parts()` reads, as it is. With the child count of
-    /// `every_rendered_child_is_a_part`, every element the field, the ring
-    /// and the footer draw is one that `parts()` reads. Read through
+    /// `assemble` in the secret field, the ring and the search group puts the
+    /// elements `build` made into one another and does nothing else, so no
+    /// element gets a node, a role or a name on the way, and the search group
+    /// places the list `build` made, which its `parts()` reads, as it is. With the child count of
+    /// `every_rendered_child_is_a_part`, every element the field and the ring
+    /// draw is one that `parts()` reads. Read through
     /// `code_only`, its body may call `child`, `children`, `map`,
     /// `into_iter` and `into_any_element` on an element, read a field of
     /// `Built`, call the variants it matches and a closure of its own, and
@@ -1716,7 +1630,7 @@ mod tests {
         // Each file, the names `assemble` binds there and the types it
         // names, and what it calls that is no method: the variants it
         // matches and its own closure.
-        let files: [(&str, &[&str], &[&str]); 4] = [
+        let files: [(&str, &[&str], &[&str]); 3] = [
             (
                 "secret_field.rs",
                 &["Shown", "Value", "shown", "text", "value"],
@@ -1728,13 +1642,12 @@ mod tests {
                 &["shown"],
             ),
             (
-                "panel_footer.rs",
+                "search_group.rs",
                 &[
-                    "main", "second", "via", "place", "pair", "note", "glyph", "text",
+                    "None", "content", "instead", "aside", "beside", "corner", "over",
                 ],
-                &[],
+                &["Some"],
             ),
-            ("search_group.rs", &[], &[]),
         ];
         let mut found = Vec::new();
         for (file, names, calls) in files {

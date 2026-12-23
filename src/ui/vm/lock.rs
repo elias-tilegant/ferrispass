@@ -252,7 +252,7 @@ impl Facts {
         // Never a field away from under someone who types into it: sending it
         // finds out about the file as well.
         (self.file_missing && !self.password_wanted && !self.key_file_wanted)
-            .then(|| tr!("quick.locked.file_missing", vault = &self.vault))
+            .then(|| tr!("lock.error.file_missing", vault = &self.vault))
     }
 }
 
@@ -677,7 +677,7 @@ mod tests {
                 enrolled,
                 ..facts()
             };
-            let why = tr!("quick.locked.file_missing", vault = "Team");
+            let why = tr!("lock.error.file_missing", vault = "Team");
             assert_eq!(gone.stage(), Stage::Unusable { why, error: None });
             // Not away from under someone who types.
             for typing in [

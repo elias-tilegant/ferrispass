@@ -496,6 +496,24 @@ impl AppShell {
         }
     }
 
+    /// A new entry with a password from the generator in it. A form that
+    /// holds a draft stays as it is: the generator is right there, and a
+    /// password typed into it must not be replaced from another window.
+    pub(super) fn on_action_generate_password(
+        &mut self,
+        _: &GeneratePassword,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.entry_form_is_dirty(cx) {
+            return;
+        }
+        self.on_action_new_entry(&NewEntry, window, cx);
+        if self.state.read(cx).overlay() == &Overlay::AddEntry {
+            self.generate_password(window, cx);
+        }
+    }
+
     pub(super) fn on_action_create_vault(
         &mut self,
         _: &CreateVault,
