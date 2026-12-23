@@ -1,4 +1,5 @@
 mod document;
+mod history;
 pub mod limits;
 pub mod merge;
 pub mod password_gen;

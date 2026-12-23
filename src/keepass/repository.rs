@@ -145,7 +145,11 @@ pub(crate) fn parse_database_bytes(
     let _gate = KDF_GATE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    Database::parse(bytes, key)
+    let mut database = Database::parse(bytes, key)?;
+    // Every file the app reads comes through here, its own and the one a sync
+    // fetched. The file itself stays as it is until something is saved.
+    super::history::put_in_order(&mut database);
+    Ok(database)
 }
 
 fn read_database_bytes(path: &Path) -> Result<Vec<u8>, DatabaseOpenError> {

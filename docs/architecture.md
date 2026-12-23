@@ -229,20 +229,30 @@ Continue exercising round trips through FerrisPass, KeePassXC, and KeePass2 with
 KeePass and KeePassXC write the earlier versions of an entry oldest first.
 KeePassXC makes room by dropping the versions at the front of that list,
 whatever their time, so the order in the file decides what another program
-throws away. The fork's `History::add_entry` puts a new version at the front,
-and FerrisPass wrote that order up to 0.9.5.
+throws away. `src/keepass/history.rs` does the same: a change puts the version
+it replaces at the back, and when there are more than the vault's
+`HistoryMaxItems` the ones at the front go, second copies first. No time is
+compared there. A clock that was ahead once must not make the password somebody
+just replaced look like the oldest one.
 
-`settle_histories` in `src/keepass/document.rs` puts every history in order,
-by the time of each version and by its place between two of the same second. It
-runs after every change, where the vault's `HistoryMaxItems` then drops the
-oldest versions, and before every write, where nothing is dropped. A vault that
-has the versions the wrong way round is put right by its next save.
+The fork's `track_changes` puts a new version at the front, and FerrisPass wrote
+that order up to 0.9.5. `parse_database_bytes`, which every file the app reads
+comes through, puts such a list right by time. It is known by where it begins:
+newer versions in front of older ones. Any other list stays as it is, also one
+in which a later time goes back. Reading a vault this way is not a change. The
+file, its hash and the document's generation stay the same, and the next save
+writes the order.
 
-The fork's merge unites two histories by time but can put one version in twice:
-when several share a second, when the entry was moved on one side, and when the
-version it replaces is in the other history already. `apply_picks` takes the
-second copy out before the limit applies, because it would push out a version
-that exists only once.
+The fork's merge unites two histories by time alone. It puts versions of one
+second in once more at every merge, so a device never stopped saving, and it
+comes out in another order depending on which copy it started from. `apply_picks`
+therefore settles the order before the merge and applies it after. A version both
+copies hold keeps the place both have it in, and one only one copy holds stays
+between its neighbors there. Where the copies disagree, the one with more
+versions decides, and of two as long a rule that is the same from both sides.
+The result is put in order the way a file is when it is read, because that is
+how the next device sees it. The version that loses a conflict is archived in the
+copy it comes from, because its attachments and its picture are only known there.
 
 ## Async runtime
 

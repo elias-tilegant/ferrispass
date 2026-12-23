@@ -30,13 +30,14 @@ use std::{
 use chrono::NaiveDateTime;
 use keepass::db::{
     AutoType, Color, CustomDataItem, CustomDataValue, CustomIcon, CustomIconId, Database, Entry,
-    EntryId, EntryRef, GroupId, GroupRef, History, Icon, MemoryProtection, MergeWarning, Meta,
-    Times, Value, fields,
+    EntryId, EntryRef, GroupId, GroupRef, Icon, MemoryProtection, MergeWarning, Meta, Times, Value,
+    fields,
 };
 
 use zeroize::Zeroizing;
 
 use crate::domain::CustomField;
+use crate::keepass::history;
 use crate::keepass::repository::{
     STANDARD_FIELDS, collect_custom_fields, find_entry_id, find_group_id,
 };
@@ -1196,7 +1197,7 @@ struct HistoryDivergence {
 /// Compare histories per entry and per direction.
 ///
 /// Two things diverge histories, and only one of them is somebody's edit.
-/// `enforce_history_limits` drops the *oldest* versions to this vault's
+/// `history::enforce_limits` drops the *oldest* versions to this vault's
 /// `HistoryMaxItems`, and another client keeps a different number, so a
 /// version the other side no longer holds may simply have been trimmed there.
 /// A version that falls inside the range the other side still retains is one
@@ -1378,7 +1379,7 @@ fn history_version_bytes(version: &EntryRef<'_>) -> usize {
 /// are still kept as two by the fork, but neither copy is ahead for it: the
 /// merged file holds both and sends them with its next upload, and a marker
 /// on its own never asks for one, here or anywhere else.
-fn history_version_digest(version: &EntryRef<'_>) -> [u8; 32] {
+pub(super) fn history_version_digest(version: &EntryRef<'_>) -> [u8; 32] {
     use sha2::{Digest as _, Sha256};
     let mut hasher = Sha256::new();
     let mut note = |bytes: &[u8]| {
@@ -1575,16 +1576,10 @@ pub fn apply_picks(
             picks.metadata.unwrap_or(Side::Local),
         );
     }
-    for resolved in &report.auto_resolved {
-        preserve_auto_resolved_history(&mut merged, &mut source, resolved)?;
-    }
+    archive_what_time_replaces(&mut merged, &mut source, report)?;
     reconcile_unsurfaced_metadata(&mut merged, &mut source)?;
 
-    // The fork tells versions of one second apart by their place alone, so
-    // both sides have to run the same way.
-    for db in [&mut merged, &mut source] {
-        crate::keepass::document::settle_histories(db, usize::MAX);
-    }
+    let histories = history::settle(&merged, &source);
     let log = merged
         .merge(&source)
         .map_err(|error| ApplyError::DatabaseMerge(error.to_string()))?;
@@ -1607,57 +1602,16 @@ pub fn apply_picks(
     carry_markers(&mut merged, local, remote);
     reunite_recycle_bins(&mut merged, [local, remote]);
 
-    // Before the trim: a version held twice would push another one out.
-    drop_doubled_versions(&mut merged, local, remote);
+    history::apply(&mut merged, histories);
     // The merged database is saved directly (no document mutation runs in
-    // between), and `merge_history` unions both sides' histories - trim here
-    // or repeated conflicts grow entries past the vault's HistoryMaxItems.
-    crate::keepass::document::enforce_history_limits(&mut merged);
+    // between), and both sides' histories are now one - trim here or repeated
+    // conflicts grow entries past the vault's HistoryMaxItems.
+    history::enforce_limits(&mut merged);
+    // As the other devices will read it from the file. A list that stood in
+    // another order there let two of them drop each other's versions for ever.
+    history::put_in_order(&mut merged);
 
     Ok(merged)
-}
-
-/// Take out the versions the fork's union of two histories put in twice.
-///
-/// It compares only the two versions it has in hand while it walks both
-/// histories, so one of several versions of the same second can go in twice.
-/// It counts the group an entry is in as a difference, so after a move every
-/// version did. And it archives the version it replaces again, unless that is
-/// the newest one of the union.
-///
-/// Only entries both sides hold have been through the union. It leaves them
-/// newest first, and `add_entry` puts a version at the front, so what comes
-/// out of here runs from the oldest to the newest.
-fn drop_doubled_versions(merged: &mut Database, local: &Database, remote: &Database) {
-    merged.foreach_entry_mut(|mut entry| {
-        if local.entry(entry.id()).is_none() || remote.entry(entry.id()).is_none() {
-            return;
-        }
-        let current = entry.as_ref();
-        let versions: Vec<EntryRef<'_>> = (0..).map_while(|at| current.historical(at)).collect();
-        let mut once = History::default();
-        for (at, version) in versions.iter().enumerate() {
-            if !versions[..at]
-                .iter()
-                .any(|kept| same_version(kept, version))
-            {
-                once.add_entry(version.deref().clone());
-            }
-        }
-        drop(versions);
-        if entry.history.is_some() {
-            entry.history = Some(once);
-        }
-    });
-}
-
-/// Whether two archived versions of one entry are the same one. Stricter than
-/// the report, which leaves markers out: a version that differs in one is kept.
-fn same_version(a: &EntryRef<'_>, b: &EntryRef<'_>) -> bool {
-    a.times.last_modification == b.times.last_modification
-        && a.custom_data == b.custom_data
-        && a.previous_parent_group == b.previous_parent_group
-        && history_version_digest(a) == history_version_digest(b)
 }
 
 /// Warnings the fork emits for situations it already resolved without
@@ -1883,27 +1837,39 @@ fn group_location_is_resolved(local: &GroupRef<'_>, remote: &GroupRef<'_>) -> bo
         )
 }
 
-fn preserve_auto_resolved_history(
+/// Archive what an entry holds in the copy with the older time, for every
+/// entry nobody was asked about. The report leaves some of them out, the ones
+/// in the Recycle Bin for example, and the fork archives only what it replaces
+/// in ours: a password changed here and an entry deleted there later left no
+/// trace of the change when the other device did the merge.
+fn archive_what_time_replaces(
     local: &mut Database,
     remote: &mut Database,
-    resolved: &AutoResolved,
+    report: &ConflictReport,
 ) -> Result<(), ApplyError> {
-    let entry_id = uuid::Uuid::parse_str(&resolved.id)
-        .map(EntryId::from_uuid)
-        .map_err(|_| ApplyError::EntryMissing {
-            id: resolved.id.clone(),
-            side: resolved.winner,
-        })?;
-    match resolved.winner {
-        Side::Local => {
-            let losing = clone_entry(remote, entry_id, Side::Remote)?;
-            add_history_version(local, entry_id, losing, Side::Local)
-        }
-        Side::Remote => {
-            let losing = clone_entry(local, entry_id, Side::Local)?;
-            add_history_version(remote, entry_id, losing, Side::Remote)
-        }
+    let replaced: Vec<(EntryId, Side)> = local
+        .iter_all_entries()
+        .filter_map(|ours| {
+            let theirs = remote.entry(ours.id())?;
+            let (our_time, their_time) = (
+                ours.times.last_modification?,
+                theirs.times.last_modification?,
+            );
+            let winner = match our_time.cmp(&their_time) {
+                std::cmp::Ordering::Greater => Side::Local,
+                std::cmp::Ordering::Less => Side::Remote,
+                std::cmp::Ordering::Equal => return None,
+            };
+            let id = ours.id().to_string();
+            let replaced = history_version_digest(&ours) != history_version_digest(&theirs)
+                && !report.conflicts.iter().any(|conflict| conflict.id == id);
+            replaced.then_some((ours.id(), winner))
+        })
+        .collect();
+    for (id, winner) in replaced {
+        archive_the_losing_version(local, remote, id, winner)?;
     }
+    Ok(())
 }
 
 fn preflight_fidelity(local: &Database, remote: &Database) -> Result<(), ApplyError> {
@@ -2450,6 +2416,13 @@ fn reconcile_unsurfaced_metadata(
         if merged_entry.times.last_modification != source_entry.times.last_modification {
             continue;
         }
+        // The same version, and the entry was moved here later than there: an
+        // earlier merge took the group from one copy and the content from the
+        // other. The fork counts the group as content and refuses the merge,
+        // this time and every time after. As the older one the other copy
+        // changes nothing and its history still comes across.
+        let moved_here = merged_entry.parent().id() != source_entry.parent().id()
+            && merged_entry.times.location_changed > source_entry.times.location_changed;
         let merged_icon = merged_entry.icon().cloned();
         let references_differ = merged_entry.icon() != source_entry.icon();
         let icons_agree = entry_icons_equivalent(&merged_entry, &source_entry);
@@ -2477,6 +2450,9 @@ fn reconcile_unsurfaced_metadata(
             share_icon(merged, source, id, merged_icon.as_ref())?;
         }
 
+        if moved_here && let Some(mut entry) = source.entry_mut(id) {
+            entry.times.last_modification = Some(Times::epoch());
+        }
         for db in [&mut *merged, &mut *source] {
             let Some(mut entry) = db.entry_mut(id) else {
                 continue;
@@ -3099,6 +3075,8 @@ fn force_manual_winner(
 
     let local_entry = clone_entry(local, entry_id, Side::Local)?;
     let remote_entry = clone_entry(remote, entry_id, Side::Remote)?;
+    // Before the times below are set: the version keeps its own.
+    archive_the_losing_version(local, remote, entry_id, winner)?;
     let winner_time = resolution_time([
         local_entry.times.last_modification,
         remote_entry.times.last_modification,
@@ -3128,7 +3106,6 @@ fn force_manual_winner(
 
     match winner {
         Side::Local => {
-            add_history_version(local, entry_id, remote_entry, Side::Local)?;
             local
                 .entry_mut(entry_id)
                 .ok_or_else(|| ApplyError::EntryMissing {
@@ -3147,7 +3124,6 @@ fn force_manual_winner(
                 .last_modification = Some(Times::epoch());
         }
         Side::Remote => {
-            add_history_version(remote, entry_id, local_entry, Side::Remote)?;
             remote
                 .entry_mut(entry_id)
                 .ok_or_else(|| ApplyError::EntryMissing {
@@ -3179,21 +3155,26 @@ fn clone_entry(db: &Database, id: EntryId, side: Side) -> Result<Entry, ApplyErr
         })
 }
 
-fn add_history_version(
-    db: &mut Database,
+/// Put the version that loses behind the earlier ones of its own copy. There
+/// its attachments and its picture mean what they say, and the merge brings
+/// it across with the rest of that history.
+fn archive_the_losing_version(
+    local: &mut Database,
+    remote: &mut Database,
     id: EntryId,
-    mut losing: Entry,
-    winner_side: Side,
+    winner: Side,
 ) -> Result<(), ApplyError> {
-    losing.history = None;
-    let mut winner = db.entry_mut(id).ok_or_else(|| ApplyError::EntryMissing {
-        id: id.to_string(),
-        side: winner_side,
-    })?;
-    let history = winner.history.get_or_insert_default();
-    if !history.get_entries().contains(&losing) {
-        history.add_entry(losing);
-    }
+    let (losing, side) = match winner {
+        Side::Local => (remote, Side::Remote),
+        Side::Remote => (local, Side::Local),
+    };
+    let mut entry = losing
+        .entry_mut(id)
+        .ok_or_else(|| ApplyError::EntryMissing {
+            id: id.to_string(),
+            side,
+        })?;
+    history::append(&mut entry);
     Ok(())
 }
 
@@ -3546,6 +3527,7 @@ fn redact(pw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use keepass::db::History;
 
     fn add(db: &mut Database, title: &str, password: &str) -> EntryId {
         let mut root = db.root_mut();
@@ -8304,11 +8286,11 @@ mod tests {
             .collect()
     }
 
-    /// `db` as another program finds it: written to a file and read back.
+    /// `db` written to a file and read back the way the app reads one.
     fn reopened(db: &Database) -> Database {
         let mut bytes = Vec::new();
         db.save(&mut bytes, test_key()).expect("writable");
-        Database::parse(&bytes, test_key()).expect("readable")
+        crate::keepass::repository::parse_database_bytes(&bytes, test_key()).expect("readable")
     }
 
     fn merged_with(local: &Database, remote: &Database, side: Side) -> Database {
@@ -8333,8 +8315,8 @@ mod tests {
         let theirs = [(1, "a"), (2, "b"), (2, "c"), (3, "a"), (4, "theirs")];
         for ours in [ours.to_vec(), reversed(&ours)] {
             for theirs in [theirs.to_vec(), reversed(&theirs)] {
-                let local = with_versions(&base, id, &ours);
-                let remote = with_versions(&base, id, &theirs);
+                let local = reopened(&with_versions(&base, id, &ours));
+                let remote = reopened(&with_versions(&base, id, &theirs));
                 for (local, remote) in [(&local, &remote), (&remote, &local)] {
                     assert_eq!(
                         earlier_notes(&merged_with(local, remote, Side::Local), id),
@@ -8355,8 +8337,8 @@ mod tests {
         let common = [(1, "a"), (2, "b"), (3, "c")];
         for ours in [common.to_vec(), reversed(&common)] {
             for theirs in [common.to_vec(), reversed(&common)] {
-                let mut local = with_versions(&base, id, &ours);
-                let mut remote = with_versions(&base, id, &theirs);
+                let mut local = reopened(&with_versions(&base, id, &ours));
+                let mut remote = reopened(&with_versions(&base, id, &theirs));
                 for (db, notes) in [(&mut local, "ours"), (&mut remote, "theirs")] {
                     db.entry_mut(id)
                         .expect("entry")
@@ -8382,8 +8364,7 @@ mod tests {
         for held in ["a", "b"] {
             let fewer = with_versions(&base, id, &[(1, held), (2, "c")]);
             for (local, remote) in [(&more, &fewer), (&fewer, &more)] {
-                let mut notes = earlier_notes(&merged_with(local, remote, Side::Local), id);
-                notes.sort();
+                let notes = earlier_notes(&merged_with(local, remote, Side::Local), id);
                 assert_eq!(notes, ["a", "b", "c"], "the other file has {held}");
             }
         }
@@ -8443,9 +8424,9 @@ mod tests {
         let mut base = Database::new();
         let id = add(&mut base, "GitHub", "secret");
         let versions = [(1, "a"), (1, "b"), (2, "c"), (3, "d")];
-        let local = with_versions(&base, id, &versions);
+        let local = reopened(&with_versions(&base, id, &versions));
         for theirs in [versions.to_vec(), reversed(&versions)] {
-            let remote = with_versions(&base, id, &theirs);
+            let remote = reopened(&with_versions(&base, id, &theirs));
             let merged = merged_with(&local, &remote, Side::Local);
             assert!(merged == local, "{:?}", earlier_notes(&merged, id));
         }
@@ -8463,6 +8444,392 @@ mod tests {
             let merged = merged_with(local, remote, Side::Local);
             assert_eq!(earlier_notes(&merged, id), ["a", "b", "c", "d"]);
         }
+    }
+
+    /// `with_versions`, with this as what the entry holds now.
+    fn with_versions_and(
+        base: &Database,
+        id: EntryId,
+        versions: &[Version],
+        now: Version,
+    ) -> Database {
+        let mut db = with_versions(base, id, versions);
+        let mut entry = db.entry_mut(id).expect("entry");
+        entry.set_unprotected(fields::NOTES, now.1);
+        entry.times.last_modification = Some(Times::epoch() + chrono::TimeDelta::seconds(now.0));
+        db
+    }
+
+    /// Versions of one second keep the order both files have them in, and what
+    /// was replaced last on either side stands behind what that side had
+    /// before, whatever the clocks said.
+    #[test]
+    fn a_merge_keeps_the_order_both_files_agree_on() {
+        type Held = (&'static [Version], Version);
+        let cases: [(&str, Held, Held, &[&str]); 5] = [
+            (
+                "one file has more of a second",
+                (&[(1, "a")], (2, "b")),
+                (&[(1, "a"), (2, "b"), (2, "c")], (4, "d")),
+                &["a", "b", "c"],
+            ),
+            (
+                "one second after what was replaced",
+                (&[], (2, "a")),
+                (&[(3, "b"), (3, "c")], (4, "d")),
+                &["a", "b", "c"],
+            ),
+            (
+                "a clock set back",
+                (&[(9, "a"), (5, "b")], (6, "c")),
+                (&[(9, "a")], (5, "b")),
+                &["a", "b"],
+            ),
+            (
+                "a clock ahead on one side",
+                (&[(1, "a"), (90, "b"), (3, "c")], (8, "f")),
+                (&[(1, "a"), (4, "d")], (5, "e")),
+                &["a", "b", "c", "d", "e"],
+            ),
+            (
+                "a version without a time",
+                (&[(1, "a"), (0, "b"), (3, "c")], (8, "f")),
+                (&[(1, "a"), (2, "d")], (5, "e")),
+                &["a", "d", "b", "c", "e"],
+            ),
+        ];
+        let mut base = Database::new();
+        let id = add(&mut base, "GitHub", "secret");
+        for (case, ours, theirs, together) in cases {
+            let ours = with_versions_and(&base, id, ours.0, ours.1);
+            let theirs = with_versions_and(&base, id, theirs.0, theirs.1);
+            for (local, remote) in [(&ours, &theirs), (&theirs, &ours)] {
+                let merged = merged_with(local, remote, Side::Local);
+                assert_eq!(earlier_notes(&merged, id), together, "{case}");
+            }
+        }
+    }
+
+    /// Without a time a version gets the epoch in the merge. It is the same
+    /// version still, and the file that has it is not written again for that.
+    #[test]
+    fn a_version_without_a_time_is_kept_once() {
+        let mut base = Database::new();
+        let id = add(&mut base, "GitHub", "secret");
+        let ours = with_versions_and(&base, id, &[(1, "a"), (0, "b"), (2, "c")], (3, "d"));
+        let mut without = ours.clone();
+        let mut entry = without.entry_mut(id).expect("entry");
+        let mut versions = entry
+            .history
+            .as_ref()
+            .expect("history")
+            .get_entries()
+            .clone();
+        versions[1].times.last_modification = None;
+        let mut history = History::default();
+        for version in versions.into_iter().rev() {
+            history.add_entry(version);
+        }
+        entry.history = Some(history);
+        for (local, remote) in [(&ours, &without), (&without, &ours)] {
+            let merged = merged_with(local, remote, Side::Local);
+            assert_eq!(earlier_notes(&merged, id), ["a", "b", "c"]);
+            assert!(merged == *local);
+        }
+    }
+
+    /// The number of an attachment and the id of a picture count in their own
+    /// file only. The version that loses has to come across with what it
+    /// holds, not with what the other file has under that number.
+    #[test]
+    fn the_version_that_loses_keeps_its_attachment_and_picture() {
+        let mut base = Database::new();
+        let id = add(&mut base, "GitHub", "secret");
+        let holding = |what: &str, second: i64| {
+            let mut db = with_versions_and(&base, id, &[], (second, "same"));
+            let mut entry = db.entry_mut(id).expect("entry");
+            let bytes = what.as_bytes().to_vec();
+            entry.add_attachment(format!("{what}.txt"), Value::unprotected(bytes.clone()));
+            entry.set_icon_custom_new(bytes);
+            db
+        };
+        for (second, decided_by) in [(5, "somebody"), (6, "the time")] {
+            let (ours, theirs) = (holding("ours", second), holding("theirs", 5));
+            for (local, remote, lost) in [(&ours, &theirs, "theirs"), (&theirs, &ours, "ours")] {
+                // By time ours wins, so there only one direction decides.
+                let lost = if second == 6 { "theirs" } else { lost };
+                let merged = merged_with(local, remote, Side::Local);
+                let entry = merged.entry(id).expect("entry");
+                let version = entry.historical(0).expect("the version that lost");
+                let file = version.attachment_by_name(&format!("{lost}.txt"));
+                let case = format!("{lost} lost, decided by {decided_by}");
+                assert_eq!(file.expect(&case).data.get(), lost.as_bytes(), "{case}");
+                assert_eq!(version.custom_icon().expect(&case).data, lost.as_bytes());
+                assert!(entry.historical(1).is_none(), "{case}");
+            }
+        }
+    }
+
+    /// The entry is changed on one device and deleted later on the other. The
+    /// deletion counts, and what was changed is an earlier version of the
+    /// entry in the bin, whichever device merges.
+    #[test]
+    fn a_change_that_loses_to_a_later_deletion_is_an_earlier_version() {
+        let mut base = Database::new();
+        let id = add(&mut base, "GitHub", "secret");
+        let bin = base.root_mut().add_group().id();
+        base.meta.recyclebin_uuid = Some(bin.uuid());
+        let changed = with_versions_and(&base, id, &[(1, "a")], (2, "b"));
+        let mut deleted = with_versions_and(&base, id, &[(1, "a")], (3, "a"));
+        let mut entry = deleted.entry_mut(id).expect("entry");
+        entry.move_to(bin).expect("moves");
+        entry.times.location_changed = Some(Times::now() + chrono::TimeDelta::seconds(5));
+        for (local, remote) in [(&changed, &deleted), (&deleted, &changed)] {
+            let merged = merged_with(local, remote, Side::Local);
+            assert_eq!(earlier_notes(&merged, id), ["a", "b"]);
+            assert_eq!(merged.entry(id).expect("entry").parent().id(), bin);
+        }
+    }
+
+    /// One device changes the entry, the other had moved it a little earlier.
+    /// The merge takes the content from one and the group from the other, and
+    /// has to go through again when its upload failed.
+    #[test]
+    fn a_merge_with_the_group_from_here_and_the_content_from_there_can_be_repeated() {
+        let mut base = Database::new();
+        let id = add(&mut base, "GitHub", "secret");
+        let at = |second| Some(Times::epoch() + chrono::TimeDelta::seconds(second));
+        let mut changed = with_versions_and(&base, id, &[(1, "a")], (5, "b"));
+        changed.entry_mut(id).expect("entry").times.location_changed = at(1);
+        let mut moved = with_versions_and(&base, id, &[(1, "a")], (3, "a"));
+        // A group the other file does not have yet.
+        let group = moved.root_mut().add_group().id();
+        let mut entry = moved.entry_mut(id).expect("entry");
+        entry.move_to(group).expect("moves");
+        entry.times.location_changed = at(3);
+
+        let merged = merged_with(&moved, &changed, Side::Local);
+        for (local, remote) in [(&merged, &changed), (&changed, &merged)] {
+            let again = merged_with(local, remote, Side::Local);
+            assert_eq!(again.entry(id).expect("entry").parent().id(), group);
+            assert_eq!(current_notes(&again, id), "b");
+            assert_eq!(earlier_notes(&again, id), earlier_notes(&merged, id));
+        }
+    }
+
+    /// Two lists can read alike and still hold different versions, because the
+    /// picture or the attachment behind a number is another one in each file.
+    #[test]
+    fn versions_with_different_pictures_under_one_id_are_both_kept() {
+        let mut base = Database::new();
+        let id = add(&mut base, "GitHub", "secret");
+        let picture = {
+            let mut root = base.root_mut();
+            let mut other = root.add_entry();
+            other.set_icon_custom_new(vec![1]).id()
+        };
+        let mut entry = base.entry_mut(id).expect("entry");
+        entry.set_icon_custom(picture).expect("the picture is here");
+        let mut ours = with_versions(&base, id, &[(1, "a")]);
+        ours.entry_mut(id).expect("entry").set_icon_none();
+        let mut theirs = ours.clone();
+        theirs.custom_icon_mut(picture).expect("picture").data = vec![2];
+        let mut seen = Vec::new();
+        for (local, remote) in [(&ours, &theirs), (&theirs, &ours)] {
+            let merged = merged_with(local, remote, Side::Local);
+            let entry = merged.entry(id).expect("entry");
+            let pictures = (0..).map_while(|at| entry.historical(at));
+            let pictures: Vec<Vec<u8>> = pictures
+                .map(|version| version.custom_icon().expect("a picture").data.clone())
+                .collect();
+            assert_eq!(pictures.len(), 2, "{pictures:?}");
+            assert_ne!(pictures[0], pictures[1]);
+            seen.push(pictures);
+        }
+        assert_eq!(seen[0], seen[1], "the same order from both sides");
+    }
+
+    /// Two devices and the file they share, with clocks that run apart and
+    /// jump, several changes in a second, moves, conflicts somebody decides
+    /// and lists in a different order. Whoever merges, the history is the
+    /// same, and after a few turns nobody writes again.
+    #[test]
+    fn devices_that_merge_the_same_files_end_with_the_same_history() {
+        const ROUNDS: u64 = 300;
+        // xorshift: the same run every time.
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut random = move |below: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % below
+        };
+        let start = Times::now() - chrono::TimeDelta::days(1);
+        for round in 0..ROUNDS {
+            let mut base = Database::new();
+            let id = add(&mut base, "GitHub", "secret");
+            let mut entry = base.entry_mut(id).expect("entry");
+            entry.times.last_modification = Some(start);
+            entry.times.location_changed = Some(start);
+            let group = base.root_mut().add_group().id();
+            base.meta.history_max_items = Some([-1, 3, 6][random(3) as usize]);
+            let unlimited = base.meta.history_max_items == Some(-1);
+            let mut devices = [base.clone(), base.clone()];
+            let mut shared = base;
+            let mut second = 0;
+            let mut made = 0;
+            let mut far_off = false;
+            for _ in 0..4 + random(12) {
+                let device = random(2) as usize;
+                if random(5) == 0 {
+                    devices[device] = by_the_smaller_notes(&devices[device], &shared, id);
+                    shared = devices[device].clone();
+                    continue;
+                }
+                second += random(3) as i64;
+                let skew: i64 = [0, 0, 0, 2, -3, 90_000, -90_000][random(7) as usize];
+                far_off |= skew.abs() > 3;
+                let at = start + chrono::TimeDelta::seconds(second + skew);
+                let root = devices[device].root().id();
+                let mut entry = devices[device].entry_mut(id).expect("entry");
+                history::archive(&mut entry);
+                made += 1;
+                entry.set_unprotected(fields::NOTES, format!("{made}"));
+                entry.times.last_modification = Some(at);
+                match random(8) {
+                    0 | 1 => {
+                        let to = if entry.as_ref().parent().id() == root {
+                            group
+                        } else {
+                            root
+                        };
+                        entry.move_to(to).expect("moves");
+                        entry.times.location_changed = Some(at);
+                    }
+                    // Up to 0.9.5 a merge turned the list round.
+                    2 => {
+                        let mut history = History::default();
+                        for version in entry.history.take().expect("history").get_entries() {
+                            history.add_entry(version.clone());
+                        }
+                        entry.history = Some(history);
+                        far_off = true;
+                        history::put_in_order(&mut devices[device]);
+                    }
+                    _ => {}
+                }
+            }
+
+            let [a, b] = &devices;
+            let (ab, ba) = (
+                by_the_smaller_notes(a, b, id),
+                by_the_smaller_notes(b, a, id),
+            );
+            let versions = versions_once(&ab, id);
+            assert_eq!(versions, versions_once(&ba, id), "round {round}");
+            let held = earlier_notes(&ab, id).len() as isize;
+            let limit = ab.meta.history_max_items.expect("a limit");
+            assert!(unlimited || held <= limit, "round {round}: {held}");
+            if unlimited {
+                let now = current_notes(&ab, id);
+                for db in [a, b] {
+                    for note in earlier_notes(db, id).iter().chain([&current_notes(db, id)]) {
+                        let kept = versions.iter().any(|version| version.0 == *note);
+                        assert!(kept || *note == now, "round {round}: {note} is lost");
+                    }
+                }
+            }
+            // Merged again it stays, also with the files it came from.
+            let again = [(&ab, &ba), (&ab, a), (&ab, b), (a, &ab), (b, &ab)];
+            let stays = again.iter().all(|(local, remote)| {
+                versions == versions_once(&by_the_smaller_notes(local, remote, id), id)
+            });
+            // It can move once more with a limit, because no file says what it
+            // once dropped, or where a time or a list was far off.
+            assert!(stays || !unlimited || far_off, "round {round}, again");
+
+            sync_until_nobody_writes(&mut devices, &mut shared, id, &format!("round {round}"));
+            // With a limit they can differ by a version the other copy may
+            // have dropped. The report does not ask for an upload for that.
+            let [a, b] = devices.map(|db| versions_once(&db, id));
+            assert!(a == b || !unlimited, "round {round}: {a:?} {b:?}");
+        }
+    }
+
+    /// Both devices sync with the file they share, in turn: one saves when the
+    /// merge changed something, and uploads when it has something to give.
+    fn sync_until_nobody_writes(
+        devices: &mut [Database; 2],
+        shared: &mut Database,
+        id: EntryId,
+        case: &str,
+    ) {
+        for _ in 0..5 {
+            let mut wrote = false;
+            for device in devices.iter_mut() {
+                let report = diff(device, shared);
+                let merged = by_the_smaller_notes(device, shared, id);
+                let upload = report.has_local_contribution() || report.needs_a_decision();
+                wrote |= upload || merged != *device;
+                *device = merged;
+                if upload {
+                    *shared = device.clone();
+                    // As the next device reads it.
+                    history::put_in_order(shared);
+                }
+            }
+            if !wrote {
+                return;
+            }
+        }
+        panic!("{case}: written again and again");
+    }
+
+    /// The limit can leave a version dated ahead in front. The file is read in
+    /// another order then, and two devices that went by their own order pushed
+    /// each other's versions out at every sync.
+    #[test]
+    fn devices_with_a_version_dated_ahead_in_front_come_to_rest() {
+        let mut base = Database::new();
+        let id = add(&mut base, "GitHub", "secret");
+        base.meta.history_max_items = Some(3);
+        let now = (91, "now");
+        let mut devices = [
+            with_versions_and(&base, id, &[(90, "ahead"), (4, "a"), (8, "c")], now),
+            with_versions_and(&base, id, &[(90, "ahead"), (5, "b"), (8, "d")], now),
+        ];
+        let mut shared = reopened(&devices[1]);
+        sync_until_nobody_writes(&mut devices, &mut shared, id, "one dated ahead");
+        for db in [&devices[0], &devices[1], &shared] {
+            assert_eq!(earlier_notes(db, id).len(), 3);
+            assert_eq!(earlier_notes(db, id), earlier_notes(&shared, id));
+        }
+    }
+
+    /// The earlier versions, each by its notes and time at the last place it
+    /// has. One stands in the list twice when a merge went back to it because
+    /// of its time and somebody changed the entry again.
+    fn versions_once(db: &Database, id: EntryId) -> Vec<(String, Option<NaiveDateTime>)> {
+        let entry = db.entry(id).expect("entry");
+        let mut versions = Vec::new();
+        for version in entry.history.as_ref().expect("a history").get_entries() {
+            let notes = version.get(fields::NOTES).unwrap_or_default().to_string();
+            let version = (notes, version.times.last_modification);
+            versions.retain(|held| *held != version);
+            versions.push(version);
+        }
+        versions
+    }
+
+    fn current_notes(db: &Database, id: EntryId) -> String {
+        let entry = db.entry(id).expect("entry");
+        entry.get(fields::NOTES).unwrap_or_default().to_string()
+    }
+
+    /// Two people asked about the same conflict give the same answer.
+    fn by_the_smaller_notes(local: &Database, remote: &Database, id: EntryId) -> Database {
+        let ours = current_notes(local, id) <= current_notes(remote, id);
+        merged_with(local, remote, if ours { Side::Local } else { Side::Remote })
     }
 
     /// Two versions of one second that differ in anything are two versions,
