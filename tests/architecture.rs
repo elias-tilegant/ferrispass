@@ -1500,9 +1500,9 @@ const ACTIVITY_CALL_SITES: &[(&str, &str)] = &[
 /// work could keep the vault from ever locking. A second call in a listed
 /// function needs a second line.
 const RESET_CALL_SITES: &[(&str, &str)] = &[
-    // The auto-lock task counts from the moment it starts, so a vault opened
+    // The idle check counts from the moment it starts, so a vault opened
     // after a long pause is not locked on its first check.
-    ("src/ui/legacy/shell/tasks.rs", "sync_auto_lock_task"),
+    ("src/app/services/lock.rs", "sync_idle_check"),
     // The test of the clock as the app builds it sets a time to read back...
     (
         "tests/idle_clock.rs",
@@ -1572,6 +1572,130 @@ const TOUCH_ID_ENTRIES: &[&str] = &[
 
 #[test]
 fn touch_id_starts_only_where_listed() {
+    let problems = unlisted_calls(
+        TOUCH_ID_ENTRIES,
+        TOUCH_ID_CALL_SITES,
+        "TOUCH_ID_CALL_SITES",
+        "Each call can raise the Touch ID prompt",
+    );
+    assert!(
+        problems.is_empty(),
+        "Touch ID can start outside the listed places:\n{}",
+        problems.join("\n")
+    );
+}
+
+// ------------------------------------------------------------- the one lock --
+
+/// Every call that locks the vaults or takes away what a lock takes away, one
+/// line per call, with the function it is in and the name it calls:
+/// `lock_all` locks, `lock_vault` closes the vaults in the state,
+/// `clear_owned` clears our copy on the clipboard, `purge_all` deletes the
+/// folder of the launch files, and `delete_all` those and the tasks that hold
+/// them.
+///
+/// A lock is `lock_all` in `src/app/services/lock.rs`, and it ends in `wipe`
+/// there. A second place that locks would leave something out sooner or
+/// later, so a new line for one of the other names needs a reason that is not
+/// a lock. The lines for `lock_all` are what locks FerrisPass. A line whose
+/// call is gone fails too: the test platform cannot hide the app, so nothing
+/// else notices a window that closes over an open vault.
+const LOCK_CALL_SITES: &[(&str, &str, &str)] = &[
+    // Nobody used the app or the Mac, and a report from macOS.
+    ("src/app/services/lock.rs", "lock_if_overdue", "lock_all"),
+    ("src/app/services/lock.rs", "session_changed", "lock_all"),
+    // Closing the main window: Cmd+W, the menu item and the red button.
+    ("src/app/actions.rs", "request_window_close", "lock_all"),
+    // The main window: Cmd+L, the lock button, and Escape on the unlock
+    // screen with no vault to go back to.
+    (
+        "src/ui/legacy/shell/handlers.rs",
+        "on_action_lock_vault",
+        "lock_all",
+    ),
+    (
+        "src/ui/legacy/shell/secrets.rs",
+        "click_lock_vault",
+        "lock_all",
+    ),
+    ("src/ui/legacy/shell/lock.rs", "cancel_unlock", "lock_all"),
+    // Lock everything in the menu bar item. The quick access panel's key and
+    // its menu row call the panel's function of the same name, and that one
+    // calls the menu bar item's.
+    ("src/app/services/menubar/mod.rs", "run", "lock_all"),
+    ("src/ui/windows/panel/view.rs", "on_lock_all", "lock_all"),
+    (
+        "src/ui/windows/panel/view.rs",
+        "run_menu_command",
+        "lock_all",
+    ),
+    ("src/ui/windows/panel/view.rs", "lock_all", "lock_all"),
+    // The one place for each part of it.
+    ("src/app/services/lock.rs", "lock_all", "lock_vault"),
+    ("src/app/services/lock.rs", "wipe", "clear_owned"),
+    ("src/app/services/lock.rs", "wipe", "delete_all"),
+    ("src/app/services/launches.rs", "delete_all", "purge_all"),
+    // Clear copy now, in the menu bar item and in the quick access panel: the
+    // user wants the copy gone and the vault open.
+    ("src/app/services/menubar/mod.rs", "handle", "clear_owned"),
+    ("src/app/services/copy_clock.rs", "clear_now", "clear_owned"),
+    // The clipboard service itself: a copy that failed, one whose time is up,
+    // the call without the service in hand, and the second chance at quitting.
+    (
+        "src/app/services/clipboard.rs",
+        "write_secret",
+        "clear_owned",
+    ),
+    (
+        "src/app/services/clipboard.rs",
+        "clear_after_timer",
+        "clear_owned",
+    ),
+    (
+        "src/app/services/clipboard.rs",
+        "clear_owned",
+        "clear_owned",
+    ),
+    (
+        "src/app/services/clipboard.rs",
+        "install_quit_hook",
+        "clear_owned",
+    ),
+];
+
+/// The names whose calls [`LOCK_CALL_SITES`] lists.
+const LOCK_ENTRIES: &[&str] = &[
+    "lock_all",
+    "lock_vault",
+    "clear_owned",
+    "purge_all",
+    "delete_all",
+];
+
+#[test]
+fn a_lock_and_its_wipe_have_one_place() {
+    let problems = unlisted_calls(
+        LOCK_ENTRIES,
+        LOCK_CALL_SITES,
+        "LOCK_CALL_SITES",
+        "A lock goes through `lock_all` in src/app/services/lock.rs, which does all of it",
+    );
+    assert!(
+        problems.is_empty(),
+        "something locks or wipes outside the lock service:\n{}",
+        problems.join("\n")
+    );
+}
+
+/// Compares the calls of `names` outside tests with `sites`, the list called
+/// `list`: one problem for each call without a line of its own and for each
+/// line without a call. `reason` says why the calls are listed.
+fn unlisted_calls(
+    names: &[&str],
+    sites: &[(&str, &str, &str)],
+    list: &str,
+    reason: &str,
+) -> Vec<String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let sources: Vec<(String, String)> = rust_sources(root)
         .into_iter()
@@ -1582,14 +1706,14 @@ fn touch_id_starts_only_where_listed() {
         })
         .collect();
     let test_only = test_only_files(&sources).unwrap_or_else(|err| panic!("cannot tokenize {err}"));
-    let mut unused: Vec<(&str, &str, &str)> = TOUCH_ID_CALL_SITES.to_vec();
+    let mut unused: Vec<(&str, &str, &str)> = sites.to_vec();
     let mut problems = Vec::new();
     for (rel, source) in &sources {
         if test_only.contains(rel) {
             continue;
         }
         let calls =
-            touch_id_calls(source).unwrap_or_else(|err| panic!("cannot tokenize {rel}: {err}"));
+            named_calls(source, names).unwrap_or_else(|err| panic!("cannot tokenize {rel}: {err}"));
         for (line, call) in calls {
             match call {
                 Ok((function, name)) => match unused
@@ -1600,9 +1724,9 @@ fn touch_id_starts_only_where_listed() {
                         unused.remove(at);
                     }
                     None => problems.push(format!(
-                        "{rel}:{line}: calls `{name}` in `fn {function}`, and \
-                         TOUCH_ID_CALL_SITES has no line left for it. Each call can raise the \
-                         Touch ID prompt; if this one should, add a line with its reason."
+                        "{rel}:{line}: calls `{name}` in `fn {function}`, and {list} has no \
+                         line left for it. {reason}; if this one belongs there, add a line \
+                         with its reason."
                     )),
                 },
                 Err(problem) => problems.push(format!("{rel}:{line}: {problem}")),
@@ -1615,25 +1739,21 @@ fn touch_id_starts_only_where_listed() {
              Remove the line."
         ));
     }
-    assert!(
-        problems.is_empty(),
-        "Touch ID can start outside the listed places:\n{}",
-        problems.join("\n")
-    );
+    problems
 }
 
-/// Each use of a name from [`TOUCH_ID_ENTRIES`] in code, outside items
+/// Each use of one of `names` in code, outside items
 /// switched off by `#[cfg(test)]`: `Ok` with the function a call is in and
 /// the name it calls, or a problem. A definition (`fn retrieve`) is not a
 /// call. The name used any other way, imported or passed as a value, is a
 /// problem, because a call could hide behind it.
-fn touch_id_calls(source: &str) -> Result<Vec<FoundEntryCall>, String> {
+fn named_calls(source: &str, names: &[&str]) -> Result<Vec<FoundEntryCall>, String> {
     let p = parse(source)?;
     let t = &p.tokens;
     let test_items = cfg_test_items(&p);
     let mut found = Vec::new();
     for i in 0..t.len() {
-        let Some(name) = t[i].name().filter(|name| TOUCH_ID_ENTRIES.contains(name)) else {
+        let Some(name) = t[i].name().filter(|name| names.contains(name)) else {
             continue;
         };
         if test_items.iter().any(|item| item.contains(&i)) {
@@ -1683,7 +1803,7 @@ fn touch_id_calls_are_found_with_their_function() {
         #[cfg(test)]
         mod tests { fn helper(store: &Store) { store.retrieve(&id, "p", o); } }
     "##;
-    let found = touch_id_calls(source).expect("scan");
+    let found = named_calls(source, TOUCH_ID_ENTRIES).expect("scan");
     let calls: Vec<(usize, String, String)> = found
         .iter()
         .filter_map(|(line, call)| {

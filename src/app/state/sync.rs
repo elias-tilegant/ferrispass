@@ -58,24 +58,21 @@ impl AppState {
         }
         let Some((config, token)) = self.snapshot_sync_inputs_for_session(target, session.vault)
         else {
-            // No live binding. For the active vault this usually means the
-            // unlock-time binding restore failed (network blip), so retry it
-            // and hold this push until it lands: `retry_sync_restore` is
-            // idempotent, and auto-sync is pull-only unless the status is
-            // `Failed`, so a dropped push here was never retried by anything.
-            // Parked vaults keep the silent bail: the restore path is
-            // active-vault-only by design.
-            if self.is_active_vault(target) {
-                self.queue_push_awaiting_restore(
-                    target,
-                    QueuedSyncRequest {
-                        session,
-                        interactive,
-                        bytes: published_bytes,
-                    },
-                );
-                self.retry_sync_restore(cx);
-            }
+            // No live binding. This usually means the unlock-time binding
+            // restore failed (network blip), so retry it and hold this push
+            // until it lands: `try_restore_sync_binding` is idempotent, and
+            // auto-sync is pull-only unless the status is `Failed`, so a
+            // dropped push here was never retried by anything. A parked vault
+            // gets the same: the restore finds its slot by session.
+            self.queue_push_awaiting_restore(
+                target,
+                QueuedSyncRequest {
+                    session,
+                    interactive,
+                    bytes: published_bytes,
+                },
+            );
+            self.try_restore_sync_binding(target.to_path_buf(), cx);
             return;
         };
         let bytes_source = match published_bytes {
@@ -469,21 +466,17 @@ impl AppState {
         if !self.sync_session_is_current(target, session) || !self.has_sync_binding_for(target) {
             return;
         }
-        let Some(local_db) = self.database_clone_for_session(target, session.vault) else {
-            // Vault was locked between issuing the upload and the 412
-            // response landing - nothing to merge against. Drop silently.
-            return;
-        };
-        // Stamp the mutation generation that `local_db` represents. The
-        // merge runs against this clone while the live document stays
-        // editable; `commit_merged_for` refuses to install a result whose
-        // base generation no longer matches the live document.
+        // Stamp the mutation generation from before the decrypt. The live
+        // document stays editable meanwhile, and `commit_merged_for` refuses
+        // to install a result whose base generation no longer matches it.
         let Some(base_generation) = self.document_generation_for_session(target, session.vault)
         else {
             return;
         };
 
         let Some(remote_key) = self.database_key_for_session(target, session.vault) else {
+            // Vault was locked between issuing the upload and the 412
+            // response landing - nothing to merge against. Drop silently.
             return;
         };
 
@@ -511,6 +504,12 @@ impl AppState {
                 {
                     return;
                 }
+                // Copied only now: a copy made before the decrypt would
+                // outlive a lock that comes in between.
+                let Some(local_db) = state.database_clone_for_session(&target, session.vault)
+                else {
+                    return;
+                };
                 state.continue_remote_conflict_for(
                     &target,
                     session,
@@ -527,9 +526,10 @@ impl AppState {
     }
 
     /// Second half of [`Self::handle_remote_conflict_for`], on the foreground
-    /// once the remote is decrypted. `local_db` and `base_generation` are
-    /// from before the decrypt: the merge runs against that snapshot, and
-    /// `commit_merged_for` refuses it if the live document moved on.
+    /// once the remote is decrypted. The merge runs against `local_db`, a copy
+    /// made just now. `base_generation` is from before the decrypt, so
+    /// `commit_merged_for` refuses the result if the live document was edited
+    /// since.
     #[allow(clippy::too_many_arguments)]
     fn continue_remote_conflict_for(
         &mut self,

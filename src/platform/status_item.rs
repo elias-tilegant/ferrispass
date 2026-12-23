@@ -1,16 +1,22 @@
 //! The menu bar item, its click target and its menu.
 //!
-//! There are exactly 6 unsafe sites. Three attributes declare an NSObject
+//! There are exactly 7 unsafe sites. Three attributes declare an NSObject
 //! subclass and its two action methods. One block initializes the object.
 //! Two more blocks set the target and action on the button and on menu rows.
 //! AppKit cannot check that a target answers its selector. The main thread
 //! keeps the target with the item and both actions send plain data only.
-//! No window or pointer comes from GPUI.
+//! The last block gives the button its accessibility value, which AppKit
+//! takes as an object of any class. No window or pointer comes from GPUI.
+//!
+//! The item never has a title. What it says to assistive technology are a
+//! name, which comes with the image, and a value. The module is given both
+//! as text and knows nothing about vaults or the clipboard.
 
 #![allow(unsafe_code)]
 
 use crate::app::services::menubar::compose::TemplateImage;
 use async_channel::Receiver;
+use std::rc::Rc;
 use std::time::SystemTime;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,18 +34,41 @@ pub struct MenuRow {
     pub id: u32,
     pub label: String,
     pub key: Option<char>,
+    /// A row that is not enabled is grey and cannot be picked.
+    pub enabled: bool,
+    /// Why the row is not enabled, for the pointer resting on it.
+    pub hint: Option<String>,
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Menu {
+    /// Lines on top that say how things are. Nobody can pick them.
+    pub status: Vec<String>,
+    /// The commands. A separator stands above each group.
+    pub groups: Vec<Vec<MenuRow>>,
+}
+
+/// Builds the menu at the moment it opens, so a text can hold a time. It
+/// runs inside an AppKit callback and has to work from what it brought.
+type BuildMenu = Rc<dyn Fn() -> Menu>;
 
 pub fn install() -> Option<Receiver<Event>> {
     system::install()
 }
 
-pub fn set_image(image: &TemplateImage, label: &str) {
-    system::set_image(image, label);
+/// `name` is what assistive technology calls the item.
+pub fn set_image(image: &TemplateImage, name: &str) {
+    system::set_image(image, name);
 }
 
-pub fn set_menu(rows: Vec<MenuRow>) {
-    system::set_menu(rows);
+/// What assistive technology reads after the name when the item gets its
+/// focus. AppKit announces no change of it.
+pub fn set_value(value: Option<&str>) {
+    system::set_value(value);
+}
+
+pub fn set_menu(build: impl Fn() -> Menu + 'static) {
+    system::set_menu(Rc::new(build));
 }
 
 /// Only the display holding our button matters. A missing window or
@@ -66,8 +95,9 @@ mod system {
         sel,
     };
     use objc2_app_kit::{
-        NSApplication, NSBitmapImageRep, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType,
-        NSImage, NSMenu, NSMenuItem, NSSquareStatusItemLength, NSStatusBar, NSStatusItem,
+        NSAccessibility, NSApplication, NSBitmapImageRep, NSEvent, NSEventMask,
+        NSEventModifierFlags, NSEventType, NSImage, NSMenu, NSMenuItem, NSSquareStatusItemLength,
+        NSStatusBar, NSStatusItem,
     };
     use objc2_foundation::{NSData, NSPoint, NSSize, NSString};
     use std::cell::{OnceCell, RefCell};
@@ -77,7 +107,7 @@ mod system {
         item: Retained<NSStatusItem>,
         target: Retained<ClickTarget>,
         events: Sender<Event>,
-        rows: RefCell<Vec<MenuRow>>,
+        menu: RefCell<BuildMenu>,
         // The popup runs a nested event loop. Keep actions on its rows
         // available, but ignore reentrant presses on the button.
         tracking: RefCell<()>,
@@ -179,7 +209,7 @@ mod system {
                 item,
                 target,
                 events,
-                rows: RefCell::default(),
+                menu: RefCell::new(Rc::new(Menu::default)),
                 tracking: RefCell::default(),
             };
             if let Err(unused) = slot.set(ManuallyDrop::new(value)) {
@@ -249,24 +279,40 @@ mod system {
         };
         let menu = NSMenu::new(mtm);
         menu.setAutoenablesItems(false);
-        // AppKit runs a nested event loop. Finish borrowing the rows before
+        // AppKit runs a nested event loop. Finish borrowing the slot before
         // entering it so a vault lock can configure the next menu.
-        let rows = installed.rows.borrow().clone();
-        for row in rows {
+        let build = installed.menu.borrow().clone();
+        let Menu { status, groups } = build();
+        for line in status {
             let entry = NSMenuItem::new(mtm);
-            entry.setTitle(&NSString::from_str(&row.label));
-            entry.setTag(row.id as isize);
-            if let Some(key) = row.key {
-                entry.setKeyEquivalent(&NSString::from_str(&key.to_string()));
-                entry.setKeyEquivalentModifierMask(NSEventModifierFlags::Command);
-            }
-            // SAFETY: On the main thread the stored target outlives this
-            // menu and implements chosen: with the menu action signature.
-            unsafe {
-                entry.setTarget(Some(&installed.target));
-                entry.setAction(Some(sel!(chosen:)));
-            }
+            entry.setTitle(&NSString::from_str(&line));
+            entry.setEnabled(false);
             menu.addItem(&entry);
+        }
+        for group in groups.iter().filter(|group| !group.is_empty()) {
+            if menu.numberOfItems() > 0 {
+                menu.addItem(&NSMenuItem::separatorItem(mtm));
+            }
+            for row in group {
+                let entry = NSMenuItem::new(mtm);
+                entry.setTitle(&NSString::from_str(&row.label));
+                entry.setTag(row.id as isize);
+                entry.setEnabled(row.enabled);
+                if let Some(hint) = &row.hint {
+                    entry.setToolTip(Some(&NSString::from_str(hint)));
+                }
+                if let Some(key) = row.key {
+                    entry.setKeyEquivalent(&NSString::from_str(&key.to_string()));
+                    entry.setKeyEquivalentModifierMask(NSEventModifierFlags::Command);
+                }
+                // SAFETY: On the main thread the stored target outlives this
+                // menu and implements chosen: with the menu action signature.
+                unsafe {
+                    entry.setTarget(Some(&installed.target));
+                    entry.setAction(Some(sel!(chosen:)));
+                }
+                menu.addItem(&entry);
+            }
         }
         let bottom = if button.isFlipped() {
             button.bounds().size.height
@@ -280,7 +326,7 @@ mod system {
         );
     }
 
-    pub(super) fn set_image(template: &TemplateImage, label: &str) {
+    pub(super) fn set_image(template: &TemplateImage, name: &str) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
@@ -298,15 +344,31 @@ mod system {
                 image.addRepresentation(&rep);
             }
             image.setTemplate(true);
-            image.setAccessibilityDescription(Some(&NSString::from_str(label)));
+            image.setAccessibilityDescription(Some(&NSString::from_str(name)));
             button.setImage(Some(&image));
         });
     }
 
-    pub(super) fn set_menu(rows: Vec<MenuRow>) {
+    pub(super) fn set_value(value: Option<&str>) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        INSTALLED.with(|slot| {
+            let Some(button) = slot.get().and_then(|i| i.item.button(mtm)) else {
+                return;
+            };
+            let value = value.map(NSString::from_str);
+            // SAFETY: The value may be an object of any class; the one asking
+            // checks which it got. This one is a string or nothing, the
+            // button retains it, and all of it is on the main thread.
+            unsafe { button.setAccessibilityValue(value.as_deref().map(|text| text.as_ref())) };
+        });
+    }
+
+    pub(super) fn set_menu(build: BuildMenu) {
         INSTALLED.with(|slot| {
             if let Some(installed) = slot.get() {
-                *installed.rows.borrow_mut() = rows;
+                *installed.menu.borrow_mut() = build;
             }
         });
     }
@@ -328,7 +390,8 @@ mod system {
         None
     }
     pub(super) fn set_image(_: &TemplateImage, _: &str) {}
-    pub(super) fn set_menu(_: Vec<MenuRow>) {}
+    pub(super) fn set_value(_: Option<&str>) {}
+    pub(super) fn set_menu(_: BuildMenu) {}
     pub(super) fn item_screen_has_a_notch() -> bool {
         false
     }
@@ -340,14 +403,19 @@ use fake as system;
 #[cfg(test)]
 pub(crate) mod fake {
     use super::*;
-    use crate::app::services::menubar::compose::{MenubarState, compose};
+    use crate::app::services::menubar::compose::{LEVELS, MenubarState, compose};
     use std::cell::RefCell;
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub(crate) enum Step {
         Install,
-        SetImage { locked: bool },
-        SetMenu { rows: Vec<MenuRow> },
+        SetImage {
+            locked: bool,
+            fill: u8,
+        },
+        SetValue(Option<String>),
+        /// With the menu as it would open right then.
+        SetMenu(Menu),
         ShowMenu,
     }
 
@@ -355,8 +423,8 @@ pub(crate) mod fake {
     struct State {
         enabled: bool,
         events: Option<async_channel::Sender<Event>>,
-        configured: Vec<MenuRow>,
-        shown: Option<Vec<MenuRow>>,
+        configured: Option<BuildMenu>,
+        shown: Option<Menu>,
         steps: Vec<Step>,
         labels: Vec<String>,
         misuse: bool,
@@ -412,25 +480,41 @@ pub(crate) mod fake {
                 state.misuse = true;
                 return;
             }
-            let locked = image.rgba_1x
-                == compose(MenubarState {
-                    locked: true,
-                    ..Default::default()
+            let (locked, fill) = std::iter::once((true, 0))
+                .chain((0..=LEVELS).map(|fill| (false, fill)))
+                .find(|&(locked, fill)| {
+                    let state = MenubarState {
+                        locked,
+                        fill,
+                        ..Default::default()
+                    };
+                    image.rgba_2x == compose(state).rgba_2x
                 })
-                .rgba_1x;
-            state.steps.push(Step::SetImage { locked });
+                .expect("one of the composed images");
+            state.steps.push(Step::SetImage { locked, fill });
             state.labels.push(label.into());
         });
     }
 
-    pub(super) fn set_menu(rows: Vec<MenuRow>) {
+    pub(super) fn set_value(value: Option<&str>) {
         STATE.with_borrow_mut(|state| {
             if state.events.is_none() {
                 state.misuse = true;
                 return;
             }
-            state.configured.clone_from(&rows);
-            state.steps.push(Step::SetMenu { rows });
+            state.steps.push(Step::SetValue(value.map(Into::into)));
+        });
+    }
+
+    pub(super) fn set_menu(build: BuildMenu) {
+        let menu = build();
+        STATE.with_borrow_mut(|state| {
+            if state.events.is_none() {
+                state.misuse = true;
+                return;
+            }
+            state.configured = Some(build);
+            state.steps.push(Step::SetMenu(menu));
         });
     }
 
@@ -454,15 +538,23 @@ pub(crate) mod fake {
                 && let Some(sender) = &state.events
                 && sender.try_send(Event::MenuOpened(at)).is_ok()
             {
-                state.shown = Some(state.configured.clone());
+                state.shown = Some(
+                    state
+                        .configured
+                        .as_ref()
+                        .map_or_else(Menu::default, |b| b()),
+                );
                 state.steps.push(Step::ShowMenu);
             }
         });
     }
 
+    /// Picks a command by its place among the commands. A status line has no
+    /// place, and a grey row does not answer.
     pub(crate) fn choose(index: usize) {
         STATE.with_borrow(|state| {
-            if let Some(row) = state.shown.as_ref().and_then(|rows| rows.get(index))
+            if let Some(row) = state.shown.iter().flat_map(commands).nth(index)
+                && row.enabled
                 && let Some(sender) = &state.events
             {
                 let _ = sender.try_send(Event::MenuChoice(row.id));
@@ -490,10 +582,20 @@ pub(crate) mod fake {
     pub(crate) fn misuse() -> bool {
         STATE.with_borrow(|s| s.misuse)
     }
-    pub(crate) fn configured_menu() -> Vec<MenuRow> {
-        STATE.with_borrow(|s| s.configured.clone())
+    fn commands(menu: &Menu) -> impl Iterator<Item = &MenuRow> {
+        menu.groups.iter().flatten()
     }
+    /// The commands of the menu as it would open now.
+    pub(crate) fn configured_menu() -> Vec<MenuRow> {
+        let build = STATE.with_borrow(|s| s.configured.clone());
+        build.map_or_else(Vec::new, |b| commands(&b()).cloned().collect())
+    }
+    /// The commands of the open menu.
     pub(crate) fn shown_menu() -> Option<Vec<MenuRow>> {
+        STATE.with_borrow(|s| s.shown.as_ref().map(|m| commands(m).cloned().collect()))
+    }
+    /// The open menu with its status lines.
+    pub(crate) fn open_menu() -> Option<Menu> {
         STATE.with_borrow(|s| s.shown.clone())
     }
 }
@@ -579,14 +681,14 @@ mod tests {
             .filter(|word| *word == "unsafe")
             .count();
         assert_eq!(sites, declared);
-        assert_eq!(native().matches("unsafe{").count(), 3);
+        assert_eq!(native().matches("unsafe{").count(), 4);
     }
 
     #[test]
     fn status_item_checks_the_main_thread_before_every_unsafe_block() {
         let code = native();
         assert!(code.contains("#[thread_kind=MainThreadOnly]"));
-        for name in ["new", "install", "show_menu"] {
+        for name in ["new", "install", "show_menu", "set_value"] {
             let prefix = body(&code, name).split_once("unsafe{").unwrap().0;
             assert!(
                 prefix.starts_with("letSome(mtm)=MainThreadMarker::new()else{return"),
@@ -643,6 +745,69 @@ mod tests {
                 assert!(allowed.contains(&call), "unexpected call {call} in {name}");
             }
         }
+    }
+
+    /// The square item has room for an image alone, and the one title it is
+    /// ever given is empty. Every other way to put text beside or in place of
+    /// the image stays out of the module.
+    #[test]
+    fn the_item_never_has_a_title() {
+        let code = native();
+        assert_eq!(code.matches("button.setTitle(").count(), 1);
+        assert!(body(&code, "install").contains(r#"button.setTitle(&NSString::from_str(""))"#));
+        assert_eq!(code.matches("statusItemWithLength(").count(), 1);
+        assert!(code.contains("statusItemWithLength(NSSquareStatusItemLength)"));
+        // The other two titles are those of the menu's lines and rows.
+        assert_eq!(
+            code.matches(".setTitle(").count() - 1,
+            body(&code, "show_menu").matches("entry.setTitle(").count()
+        );
+        for text in [
+            "setAttributedTitle",
+            "setAlternateTitle",
+            "setLength",
+            "setImagePosition",
+            "setView",
+            "setStringValue",
+            "item.setTitle",
+        ] {
+            assert!(!code.contains(text), "{text}");
+        }
+    }
+
+    /// AppKit posts nothing when a value is set, so VoiceOver reads the value
+    /// with the focus and does not announce each second. That holds as long
+    /// as nothing here posts a notification either.
+    #[test]
+    fn a_new_value_is_never_announced() {
+        let code = native();
+        assert_eq!(code.matches("setAccessibilityValue(").count(), 1);
+        for call in ["PostNotification", "Announcement", "LiveRegion"] {
+            assert!(!code.contains(call), "{call}");
+        }
+        // The name comes with the image and nowhere else.
+        assert_eq!(code.matches("setAccessibilityDescription(").count(), 1);
+        for call in ["setAccessibilityLabel(", "setAccessibilityTitle("] {
+            assert!(!code.contains(call), "{call}");
+        }
+    }
+
+    /// Status lines and grey rows cannot be picked, and the menu is built
+    /// when it opens, from what the service left for it.
+    #[test]
+    fn the_menu_is_built_as_it_opens_and_its_lines_cannot_be_picked() {
+        let code = native();
+        let show = body(&code, "show_menu");
+        assert!(show.contains("menu.setAutoenablesItems(false)"));
+        assert!(
+            show.contains(
+                "letbuild=installed.menu.borrow().clone();letMenu{status,groups}=build();"
+            )
+        );
+        let (lines, rows) = show.split_once("forgroupingroups").unwrap();
+        assert!(lines.contains("entry.setEnabled(false)"));
+        assert!(!lines.contains("setAction") && !lines.contains("setTag"));
+        assert!(rows.contains("entry.setEnabled(row.enabled)"));
     }
 
     /// Only a Mac shows that the button stops waiting. This keeps the
@@ -786,7 +951,16 @@ mod tests {
             id,
             label: format!("Row {id}"),
             key: None,
+            enabled: true,
+            hint: None,
         }
+    }
+
+    fn set_rows(rows: Vec<MenuRow>) {
+        set_menu(move || Menu {
+            status: vec!["How things are".into()],
+            groups: vec![rows.clone()],
+        });
     }
 
     #[test]
@@ -804,8 +978,8 @@ mod tests {
     #[test]
     fn a_right_click_shows_the_rows_set_last_and_sends_no_click() {
         let events = installed();
-        set_menu(vec![row(10)]);
-        set_menu(vec![row(21)]);
+        set_rows(vec![row(10)]);
+        set_rows(vec![row(21)]);
         fake::right_click();
         assert!(matches!(events.try_recv(), Ok(Event::MenuOpened(_))));
         assert!(events.is_empty());
@@ -816,7 +990,7 @@ mod tests {
     #[test]
     fn no_click_arrives_while_the_menu_is_open() {
         let events = installed();
-        set_menu(vec![row(10)]);
+        set_rows(vec![row(10)]);
         fake::right_click();
         assert!(matches!(events.try_recv(), Ok(Event::MenuOpened(_))));
         fake::click();
@@ -837,9 +1011,9 @@ mod tests {
     #[test]
     fn a_choice_carries_the_id_of_the_row_that_was_shown() {
         let events = installed();
-        set_menu(vec![row(71), row(85)]);
+        set_rows(vec![row(71), row(85)]);
         fake::right_click();
-        set_menu(vec![row(85)]);
+        set_rows(vec![row(85)]);
         assert_eq!(fake::configured_menu(), [row(85)]);
         assert_eq!(fake::shown_menu(), Some(vec![row(71), row(85)]));
         fake::choose(0);
@@ -849,6 +1023,41 @@ mod tests {
         assert!(fake::shown_menu().is_none());
         fake::choose(0);
         assert!(events.is_empty());
+    }
+
+    #[test]
+    fn a_grey_row_does_not_answer() {
+        let events = installed();
+        set_rows(vec![
+            MenuRow {
+                enabled: false,
+                ..row(10)
+            },
+            row(21),
+        ]);
+        fake::right_click();
+        fake::choose(0);
+        assert!(matches!(events.try_recv(), Ok(Event::MenuOpened(_))));
+        assert_eq!(events.try_recv(), Ok(Event::MenuClosed));
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn the_menu_is_built_when_it_opens_and_stands_still_while_open() {
+        let _events = installed();
+        let count = Rc::new(std::cell::Cell::new(0));
+        let seen = count.clone();
+        set_menu(move || Menu {
+            status: vec![format!("{}", seen.get())],
+            groups: Vec::new(),
+        });
+        count.set(7);
+        fake::right_click();
+        count.set(8);
+        assert_eq!(fake::open_menu().unwrap().status, ["7"]);
+        fake::dismiss_menu();
+        fake::right_click();
+        assert_eq!(fake::open_menu().unwrap().status, ["8"]);
     }
 
     #[test]
@@ -862,7 +1071,10 @@ mod tests {
         assert!(fake::misuse());
         assert!(fake::labels().is_empty());
         fake::enable();
-        set_menu(vec![row(12)]);
+        set_rows(vec![row(12)]);
+        assert!(fake::misuse());
+        fake::enable();
+        set_value(Some("7"));
         assert!(fake::misuse());
         assert!(fake::steps().is_empty());
         let _events = installed();
@@ -870,7 +1082,10 @@ mod tests {
         assert_eq!(fake::labels(), ["locked"]);
         assert_eq!(
             fake::steps().last(),
-            Some(&fake::Step::SetImage { locked: true })
+            Some(&fake::Step::SetImage {
+                locked: true,
+                fill: 0
+            })
         );
     }
 }

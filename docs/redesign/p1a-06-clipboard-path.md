@@ -57,7 +57,7 @@ Each test below was checked by breaking the rule it names, and it failed every t
 | "Never" is set | no timer, but the copy stays ours and is cleared at lock and quit | `never_setting_keeps_ownership_for_lock` |
 | Something else was copied after ours | nothing is cleared, by the timer or by anything else | `clear_leaves_newer_clipboard_alone`, `delayed_clear_does_not_erase_newer_clipboard_contents` |
 | A write fails | the earlier copy is cleared, the caller is told | `write_failure_fails_closed` |
-| Lock, from the button, Cmd+L, closing the window, the idle or screen lock, switching vaults | cleared | `lock_clears_clipboard_ownership` |
+| Lock, from the button, Cmd+L, closing the window, the idle or screen lock, switching vaults | cleared, also without a main window, see [p1a-13-lock-without-a-window.md](p1a-13-lock-without-a-window.md) | `lock_clears_clipboard_ownership`, `a_change_of_the_open_vault_wipes_without_a_window` |
 | Quit with Cmd+Q or the menu, or restart into an update | cleared before macOS is asked to quit | `quit_clears_only_unchanged_own_copy` |
 | Any other quit | cleared in the app's quit handler | `quit_clears_only_unchanged_own_copy` |
 | Launch, with "Paste from Other Apps" set to Always Allow | a copy with our marker is cleared, if nothing was copied during the check | `start_clears_only_own_marked_copy` |

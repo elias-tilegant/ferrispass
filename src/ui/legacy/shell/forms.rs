@@ -7,6 +7,7 @@ use super::*;
 impl AppShell {
     pub(super) fn clear_unlock_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_typed_password(window, cx);
+        self.password_to_enroll = None;
         self.keyfile_input
             .update(cx, |input, cx| input.set_value("", window, cx));
     }
@@ -440,8 +441,13 @@ impl AppShell {
     /// Returns `true` when the caller must stand down. The first attempt arms
     /// the discard banner and consumes the gesture; repeating it goes through,
     /// which is the same two-step the Escape key has always used.
+    ///
+    /// Only over an open vault. A lock takes the draft with it, but the fields
+    /// are cleared at the end of the update that locks, and a command in that
+    /// same update would still find them filled.
     pub(crate) fn entry_draft_blocks_close(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.entry_form_is_dirty(cx) && !self.entry_discard_armed {
+        let (_, open) = self.state.read(cx).vault_on_screen();
+        if open && self.entry_form_is_dirty(cx) && !self.entry_discard_armed {
             self.entry_discard_armed = true;
             cx.notify();
             return true;

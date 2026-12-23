@@ -6,6 +6,7 @@
 use super::*;
 use crate::app::VaultStatus;
 use crate::app::services::clipboard::ClipboardService;
+use crate::app::services::settings::change_in_memory;
 use crate::app::unlock::failure::UnlockFailure;
 use crate::biometric::memory::InMemoryBiometricStore;
 use crate::biometric::registry::{BiometricEnrollment, BiometricRegistry};
@@ -382,7 +383,7 @@ impl Lock {
     /// Whether the cost was allowed, now and for the next time.
     fn cost_is_allowed(&self, cx: &TestAppContext) -> bool {
         cx.read(|cx| {
-            let settings = &self.shell.read(cx).settings;
+            let settings = self.shell.read(cx).settings(cx);
             settings.confirmed_kdf_costs.contains(&COST)
         })
     }
@@ -412,7 +413,9 @@ fn the_password_field_has_the_caret_at_once_when_touch_id_cannot_be_used(cx: &mu
     // The lid is closed, and the settings allow no Mac password.
     let lock = lock(cx, TouchId::LidClosed, true);
     lock.in_window(cx, |shell, window, cx| {
-        shell.settings.biometric_allow_passcode_fallback = false;
+        change_in_memory(cx, |settings| {
+            settings.biometric_allow_passcode_fallback = false
+        });
         shell.sync_lock_visit(window, cx);
         cx.notify();
     });
@@ -1487,7 +1490,9 @@ fn the_caret_follows_the_lid(cx: &mut TestAppContext) {
     app(cx);
     let no_mac_password = |lock: &Lock, cx: &mut TestAppContext| {
         lock.in_window(cx, |shell, window, cx| {
-            shell.settings.biometric_allow_passcode_fallback = false;
+            change_in_memory(cx, |settings| {
+                settings.biometric_allow_passcode_fallback = false
+            });
             shell.sync_lock_visit(window, cx);
         });
     };
@@ -2045,7 +2050,48 @@ fn why_the_password_was_not_stored_is_written_down(cx: &mut TestAppContext) {
         panic!("one line: {notes:?}");
     };
     assert!(note.contains("-34018"), "{note}");
-    for secret in ["nordhafen", ".kdbx", "/", "pw"] {
-        assert!(!note.contains(secret), "{secret} in {note}");
+    for sentinel in ["nordhafen", ".kdbx", "/", "pw"] {
+        assert!(!note.contains(sentinel), "{sentinel} in {note}");
+    }
+}
+
+/// "Enable Touch ID" needs the password again once the vault is open, so it is
+/// kept while the key is derived. A lock in between takes it at once and does
+/// not wait for the key.
+#[gpui::test]
+fn a_lock_drops_the_password_kept_for_touch_id(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("a_lock_drops_the_password_kept_for_touch_id") {
+        return;
+    }
+    app(cx);
+    let lock = lock(cx, TouchId::NotSetUp, true);
+    let kept = |cx: &mut TestAppContext| {
+        lock.in_window(cx, |shell, _, _| shell.password_to_enroll.is_some())
+    };
+    for locked_meanwhile in [true, false] {
+        lock.state.update(cx, |state, cx| {
+            state.request_password(lock.path.clone(), cx);
+            state.set_pending_biometric_enrollment(true, cx);
+        });
+        cx.run_until_parked();
+        lock.in_window(cx, |shell, window, cx| {
+            shell
+                .password_input
+                .update(cx, |input, cx| input.set_value("pw", window, cx));
+            shell.submit_password(window, cx);
+        });
+        assert!(kept(cx), "the test needs the vault still opening");
+        if locked_meanwhile {
+            cx.update(|cx| lock_service::lock_all(LockReason::Session, cx));
+            assert!(!kept(cx), "the password outlived the lock");
+            // One that a later attempt keeps is not this one's to take.
+            lock.in_window(cx, |shell, _, _| {
+                shell.password_to_enroll = Some((u64::MAX, Zeroizing::new("pw".into())));
+            });
+        }
+        cx.run_until_parked();
+        assert_eq!(kept(cx), locked_meanwhile);
+        assert_eq!(lock.is_open(cx), !locked_meanwhile);
+        assert_eq!(lock.store.entry_count(), usize::from(!locked_meanwhile));
     }
 }

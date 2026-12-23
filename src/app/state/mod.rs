@@ -45,7 +45,10 @@ mod save;
 mod select;
 mod session;
 mod sync;
+mod sync_all;
 mod updates;
+
+pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
 
 /// Process-wide ids prevent an async callback from ever confusing a newly
 /// opened copy of the same path with the vault session that started the work.
@@ -206,6 +209,11 @@ pub struct AppState {
     /// User-facing sync state. Drives the status pill, the SyncSettings card
     /// content, and whether the Conflict overlay opens.
     sync_status: SyncStatus,
+    /// When each vault was last in step with its cloud copy, by path. Kept
+    /// apart from the status, which forgets the time as soon as the next sync
+    /// starts or fails. Nothing in it comes from inside a vault, so a lock
+    /// leaves it.
+    last_synced: HashMap<PathBuf, DateTime<Local>>,
     /// Session-scoped log of entries that flowed in from remote (silent
     /// merges + user-resolved conflicts). Surfaced as the "Recent
     /// activity" list in Settings → Sync. Cleared on lock and on sync
@@ -280,13 +288,13 @@ pub struct AppState {
     /// in flight - blocking file I/O on a dead network volume never
     /// completes, and only the flock acquisition itself has a deadline.
     deferred_lock_since: Option<std::time::Instant>,
-    /// When the most recent unlock completed. The session-lock monitor uses
-    /// this to ignore trailing post-wake notifications that would otherwise
-    /// re-lock the vault the user just unlocked (see `unlocked_within`).
-    /// `SystemTime`, not `Instant`: `Instant` does not advance during sleep
-    /// on macOS, so an unlock right before a lid-close would still read as
-    /// "seconds ago" hours later and grace away the wake-up fail-safes.
-    last_unlock_at: Option<std::time::SystemTime>,
+    /// When the newest unlock was started: the password was sent, or the
+    /// Touch ID prompt went up. By [`wall_clock`], which goes on while the Mac
+    /// sleeps.
+    unlock_started_at: Option<std::time::SystemTime>,
+    /// The same for the vault that has been open the longest, whose start
+    /// `unlocked_within` counts from.
+    unlocked_since: Option<std::time::SystemTime>,
     /// Per-platform biometric backend. Production uses
     /// `crate::biometric::default_store()` (Touch ID on macOS, noop
     /// elsewhere); tests inject `InMemoryBiometricStore`. Held as
@@ -634,6 +642,7 @@ impl Default for AppState {
             sync: None,
             sync_binding_generations: HashMap::new(),
             sync_status: SyncStatus::default(),
+            last_synced: HashMap::new(),
             sync_history: Vec::new(),
             connect_flow: None,
             connect_operations: ConnectOperationGate::default(),
@@ -650,7 +659,8 @@ impl Default for AppState {
             deferred_lock_sessions: HashMap::new(),
             discard_deferred_armed: false,
             deferred_lock_since: None,
-            last_unlock_at: None,
+            unlock_started_at: None,
+            unlocked_since: None,
             biometric: Arc::new(NoopBiometricStore),
             biometric_registry: BiometricRegistry::new(),
             pending_biometric_enrollment: false,
@@ -859,8 +869,8 @@ pub struct ConflictState {
     pub remote_etag: String,
     pub report: ConflictReport,
     pub picks: crate::keepass::merge::Resolutions,
-    /// `VaultDocument::generation` at the moment `local_db` was cloned.
-    /// `commit_merged_for` compares against the live document before
+    /// `VaultDocument::generation` from before the remote was decrypted, which
+    /// is also before `local_db` was cloned. `commit_merged_for` compares against the live document before
     /// installing the merged result - if the user edited while this
     /// conflict sat open, the merge is recomputed instead of silently
     /// discarding those edits.

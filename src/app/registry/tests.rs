@@ -204,6 +204,8 @@ fn every_command_has_its_keys() {
         ("entry.show_in_app", &["cmd-o"]),
         ("app.quick_access", &[]),
         ("app.open", &[]),
+        ("app.sync_now", &[]),
+        ("app.clear_copy", &[]),
         ("app.lock_all", &["cmd-l"]),
         ("app.settings", &["cmd-,"]),
         ("app.quit", &["cmd-q"]),
@@ -229,12 +231,12 @@ fn every_command_has_its_keys() {
 
 #[test]
 fn touches_secret_needs_an_entry_target() {
-    let secret: Vec<&CommandSpec> = commands()
+    let guarded: Vec<&CommandSpec> = commands()
         .iter()
         .filter(|spec| spec.touches_secret)
         .collect();
-    assert!(!secret.is_empty(), "no command touches a secret");
-    for spec in secret {
+    assert!(!guarded.is_empty(), "no command touches a secret");
+    for spec in guarded {
         assert_eq!(
             spec.target,
             TargetKind::Entry,
@@ -249,13 +251,13 @@ fn exactly_these_commands_touch_a_secret() {
     // Whoever runs a command decides by this flag how carefully to handle
     // it. A row that lost the flag would still pass the check above, so the
     // list names every one.
-    let secret: Vec<&str> = commands()
+    let guarded: Vec<&str> = commands()
         .iter()
         .filter(|spec| spec.touches_secret)
         .map(id)
         .collect();
     assert_eq!(
-        secret,
+        guarded,
         [
             "entry.primary",
             "entry.sap_login",
@@ -848,10 +850,12 @@ fn open_url_needs_http_or_https() {
 }
 
 #[test]
-fn status_menu_has_exactly_the_five_items() {
-    let five = [
+fn status_menu_has_exactly_the_seven_items() {
+    let seven = [
         ("app.quick_access", Enabled),
         ("app.open", Enabled),
+        ("app.sync_now", Enabled),
+        ("app.clear_copy", Enabled),
         ("app.lock_all", Enabled),
         ("app.settings", Enabled),
         ("app.quit", Enabled),
@@ -860,14 +864,21 @@ fn status_menu_has_exactly_the_five_items() {
         for selection in every_selection() {
             assert_eq!(
                 shown(Surface::StatusMenu, &ctx(false, query_empty, selection)),
-                five
+                seven
             );
         }
     }
-    // Locked, there is nothing to lock.
-    let locked: Vec<(&str, Enablement)> = five
+    // Locked, there is nothing to lock, and a sync says what it waits for.
+    let locked: Vec<(&str, Enablement)> = seven
         .into_iter()
         .filter(|(command_id, _)| *command_id != "app.lock_all")
+        .map(|(command_id, enablement)| match command_id {
+            "app.sync_now" => (
+                command_id,
+                Enablement::Disabled("menubar.sync.unlock_first"),
+            ),
+            _ => (command_id, enablement),
+        })
         .collect();
     for selection in every_selection() {
         assert_eq!(

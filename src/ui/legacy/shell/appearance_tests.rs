@@ -1,5 +1,6 @@
 //! How the shell reacts when macOS switches between light and dark.
 use super::*;
+use crate::app::services::settings::change_in_memory;
 use crate::app::settings::ThemeChoice;
 use crate::ui::ds::{self, ActiveTokens};
 use gpui::TestAppContext;
@@ -18,13 +19,10 @@ fn dark_after_appearance_change(
     applied: ThemeChoice,
 ) -> bool {
     cx.update(|cx| ds::apply_choice(applied, crate::app::settings::TextSize::Standard, None, cx));
+    cx.update(|cx| change_in_memory(cx, |settings| settings.theme = chosen));
     let state = cx.new(|_| AppState::default());
     cx.add_window(|window, cx| {
-        let shell = cx.new(|cx| {
-            let mut shell = AppShell::new(state.clone(), window, cx);
-            shell.settings.theme = chosen;
-            shell
-        });
+        let shell = cx.new(|cx| AppShell::new(state.clone(), window, cx));
         Root::new(shell, window, cx)
     });
     cx.run_until_parked();

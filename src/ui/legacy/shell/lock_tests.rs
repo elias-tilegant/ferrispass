@@ -1,0 +1,505 @@
+//! A lock takes away everything secret, whether the main window is there, has
+//! gone, or goes in the same update. The main window hears why it was locked
+//! and clears its own fields.
+use super::characterization_tests::take_error_notice;
+use super::*;
+use crate::app::VaultStatus;
+use crate::app::services::lock::{IDLE_CHECK_SECS, fake_session_lock::FakeSessionLock};
+use crate::app::services::settings::change_in_memory;
+use crate::app::services::{activity, menubar};
+use crate::clipboard::fake::FakePasteboard;
+use crate::domain::{VaultGroup, VaultSnapshot};
+use crate::keepass::VaultDocument;
+use crate::launch::{LaunchHandle, TempLaunchFile};
+use crate::platform::secure_input::fake::{Fake, FakeApi};
+use crate::ui::windows::panel::{
+    self,
+    tests::{entry, open_app_without_a_window, run_in_own_home},
+};
+use gpui::TestAppContext;
+use std::cell::RefCell;
+use std::path::Path;
+use std::rc::Rc;
+use std::time::SystemTime;
+
+const LONG_AGO: Duration = Duration::from_secs(600);
+
+struct Bench {
+    state: Entity<AppState>,
+    pasteboard: FakePasteboard,
+    secure_input: Fake,
+    session: FakeSessionLock,
+}
+
+/// The app with an open vault, an idle time of four minutes and no window.
+fn bench(cx: &mut TestAppContext) -> Bench {
+    let session = cx.update(FakeSessionLock::install);
+    let secure_input = cx.update(|cx| secure_input::fake::install(cx, FakeApi::new()));
+    let (state, pasteboard) = open_app_without_a_window(cx, &[entry("Work")]);
+    cx.update(|cx| {
+        change_in_memory(cx, |settings| {
+            settings.auto_lock_secs = Some(240);
+            settings.mac_idle_lock_secs = None;
+        });
+    });
+    cx.run_until_parked();
+    take_error_notice();
+    Bench {
+        state,
+        pasteboard,
+        secure_input,
+        session,
+    }
+}
+
+fn vault(name: &str) -> PathBuf {
+    format!("/nonexistent/ferrispass-lock-tests/{name}.kdbx").into()
+}
+
+fn document() -> VaultDocument {
+    let snapshot = VaultSnapshot::new(VaultGroup::default());
+    VaultDocument::new(
+        ::keepass::db::Database::new(),
+        snapshot,
+        "pw".to_string(),
+        None,
+    )
+}
+
+fn shell<R>(
+    window: AnyWindowHandle,
+    cx: &mut TestAppContext,
+    f: impl FnOnce(&mut AppShell, &mut Window, &mut Context<AppShell>) -> R,
+) -> R {
+    let result = window
+        .update(cx, |_, window, cx| {
+            crate::app::with_shared_shell(cx, |shell, cx| f(shell, window, cx))
+        })
+        .expect("the main window")
+        .expect("its view");
+    cx.run_until_parked();
+    result
+}
+
+impl Bench {
+    fn open_window(&self, cx: &mut TestAppContext) -> AnyWindowHandle {
+        cx.update(|cx| crate::app::open_main_window_for_test(cx, self.state.clone()));
+        cx.run_until_parked();
+        let main = cx
+            .update(|cx| crate::app::actions::main_window(cx))
+            .expect("the main window");
+        main.update(cx, |_, window, _| window.activate_window())
+            .unwrap();
+        cx.run_until_parked();
+        main
+    }
+
+    fn unlock(&self, cx: &mut TestAppContext) {
+        self.state.update(cx, |state, cx| {
+            state.open_for_test(vault("Work"), document());
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    /// A password half typed on the unlock screen of a second vault, with the
+    /// first still open behind it.
+    fn type_a_password(&self, main: AnyWindowHandle, cx: &mut TestAppContext) {
+        self.state
+            .update(cx, |state, cx| state.request_password(vault("Second"), cx));
+        cx.run_until_parked();
+        shell(main, cx, |shell, window, cx| {
+            shell
+                .password_input
+                .update(cx, |input, cx| input.focus(window, cx));
+        });
+        cx.simulate_input(main, "half a pass");
+        cx.run_until_parked();
+        assert_eq!(typed_password(main, cx), "half a pass");
+        assert!(self.secure_input.held(), "the field holds secure input");
+    }
+
+    fn copy(&self, cx: &mut App) {
+        ClipboardService::handle(cx).update(cx, |service, cx| {
+            service
+                .write_secret(Zeroizing::new("hunter2".into()), None, cx)
+                .expect("the fake takes every copy")
+        });
+    }
+
+    fn assert_wiped(&self, launch: &Path, cx: &App) {
+        let state = self.state.read(cx);
+        assert!(matches!(state.vault_status(), VaultStatus::Empty));
+        assert!(!state.has_any_unlocked(), "a vault is still open");
+        assert_eq!(self.pasteboard.ledger().text, None, "the copy is there");
+        assert!(!launch.exists(), "the launch file is there");
+        assert!(!self.secure_input.held(), "secure input is still on");
+    }
+}
+
+fn typed_password(main: AnyWindowHandle, cx: &mut TestAppContext) -> String {
+    shell(main, cx, |shell, _, cx| {
+        shell.password_input.read(cx).value().to_string()
+    })
+}
+
+/// Locks with nothing of the main window left, then once more with the window
+/// closing in the update that locks. `wait` brings the lock about the way it
+/// comes on a Mac; `at_once` is what it runs.
+fn locks_without_a_window(
+    cx: &mut TestAppContext,
+    wait: impl Fn(&Bench, &mut TestAppContext),
+    at_once: impl Fn(&mut App),
+) {
+    let app = bench(cx);
+    for same_update in [false, true] {
+        app.unlock(cx);
+        let main = app.open_window(cx);
+        app.type_a_password(main, cx);
+        // The window takes its own hold along. The quick access panel has one
+        // of its own, which only the lock ends.
+        let _panel = cx.update(|cx| secure_input::hold(cx)).expect("a hold");
+        let launch = cx.update(|cx| {
+            app.copy(cx);
+            let file = TempLaunchFile::create("sapc", b"x").expect("a launch file");
+            let path = file.path().to_path_buf();
+            let handle = LaunchHandle {
+                temp_file: Some(file),
+                launcher_id: "test",
+            };
+            launches::keep(handle, cx);
+            path
+        });
+        let close = |cx: &mut App| {
+            main.update(cx, |_, window, _| window.remove_window())
+                .unwrap();
+        };
+        if same_update {
+            cx.update(|cx| {
+                close(cx);
+                at_once(cx);
+                // Before any observer had its turn.
+                app.assert_wiped(&launch, cx);
+            });
+        } else {
+            cx.update(close);
+            cx.run_until_parked();
+            assert!(cx.windows().is_empty());
+            assert!(
+                cx.update(|cx| crate::app::with_shared_shell(cx, |_, _| ()))
+                    .is_none(),
+                "the typed password outlived its window"
+            );
+            assert!(app.pasteboard.ledger().text.is_some());
+            assert!(launch.exists() && app.secure_input.held());
+            wait(&app, cx);
+        }
+        cx.run_until_parked();
+        cx.update(|cx| app.assert_wiped(&launch, cx));
+        assert!(cx.windows().is_empty(), "the lock opened a window");
+    }
+}
+
+#[gpui::test]
+fn idle_time_locks_without_a_window(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "idle_time_locks_without_a_window") {
+        return;
+    }
+    locks_without_a_window(
+        cx,
+        |_, cx| {
+            activity::reset(SystemTime::now() - LONG_AGO);
+            cx.executor()
+                .advance_clock(Duration::from_secs(IDLE_CHECK_SECS));
+        },
+        |cx| {
+            activity::reset(SystemTime::now() - LONG_AGO);
+            assert!(crate::app::services::lock::lock_if_overdue(cx));
+        },
+    );
+}
+
+#[gpui::test]
+fn a_session_lock_locks_without_a_window(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "a_session_lock_locks_without_a_window") {
+        return;
+    }
+    locks_without_a_window(
+        cx,
+        |app, _| app.session.lock(),
+        |cx| lock_service::lock_all(LockReason::Session, cx),
+    );
+}
+
+#[gpui::test]
+fn lock_everything_locks_without_a_window(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "lock_everything_locks_without_a_window") {
+        return;
+    }
+    locks_without_a_window(cx, |_, cx| cx.update(menubar::lock_all), menubar::lock_all);
+}
+
+/// The Mac was locked with a password half typed and nothing open. The
+/// password doesn't wait on the screen for whoever comes back.
+#[gpui::test]
+fn a_session_lock_clears_a_password_nobody_sent(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.state.update(cx, |state, cx| {
+        let _ = state.lock_vault(cx);
+    });
+    let main = app.open_window(cx);
+    app.type_a_password(main, cx);
+    assert!(!app.state.read_with(cx, |state, _| state.has_any_unlocked()));
+
+    app.session.lock();
+    cx.run_until_parked();
+    assert_eq!(typed_password(main, cx), "");
+    assert!(!app.secure_input.held());
+    assert_eq!(take_error_notice(), None, "there was no draft to lose");
+}
+
+/// A lock by hand clears the editor, so it asks first: once, whichever way
+/// the user takes. Lock everything has a check of its own.
+#[gpui::test]
+fn a_lock_by_hand_waits_once_for_an_unsaved_entry(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    type Way<'a> = (&'a str, &'a dyn Fn(&mut TestAppContext));
+    let ways: [Way; 2] = [
+        ("Cmd+L", &|cx| cx.dispatch_action(main, LockVault)),
+        ("the lock button", &|cx| {
+            shell(main, cx, |shell, window, cx| {
+                shell.click_lock_vault(&ClickEvent::default(), window, cx)
+            })
+        }),
+    ];
+    let title = |cx: &mut TestAppContext| {
+        shell(main, cx, |shell, _, cx| {
+            shell.new_entry_title_input.read(cx).value().to_string()
+        })
+    };
+    for (way, lock) in ways {
+        app.unlock(cx);
+        cx.dispatch_action(main, NewEntry);
+        cx.run_until_parked();
+        cx.simulate_input(main, "Bank");
+        cx.run_until_parked();
+
+        lock(cx);
+        cx.run_until_parked();
+        assert!(
+            app.state.read_with(cx, |state, _| state.has_any_unlocked()),
+            "{way} threw the entry away without a question"
+        );
+        assert_eq!(title(cx), "Bank", "{way}");
+
+        lock(cx);
+        cx.run_until_parked();
+        assert!(
+            !app.state.read_with(cx, |state, _| state.has_any_unlocked()),
+            "{way} asked twice"
+        );
+        assert_eq!(title(cx), "", "{way}");
+    }
+}
+
+/// Reports from macOS trail in after the Mac woke up. By then the user can
+/// have the quick access panel open and be typing: closing it would send the
+/// rest to the app in front. There is nothing to lock behind it.
+#[gpui::test]
+fn a_late_wake_up_leaves_the_locked_panel_open(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let on_the_unlock_screen = |state: &AppState| state.pending_unlock_path().is_some();
+    app.state.update(cx, |state, cx| {
+        let _ = state.lock_vault(cx);
+        state.request_password(vault("Second"), cx);
+    });
+    cx.run_until_parked();
+    cx.update(panel::open);
+    cx.run_until_parked();
+
+    app.session.wake();
+    cx.run_until_parked();
+    assert!(cx.update(|cx| panel::is_open(cx)), "the panel is gone");
+    assert!(
+        app.state
+            .read_with(cx, |state, _| on_the_unlock_screen(state))
+    );
+
+    // A real lock takes the panel and the unlock screen with it.
+    app.session.lock();
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| panel::is_open(cx)));
+    assert!(
+        !app.state
+            .read_with(cx, |state, _| on_the_unlock_screen(state))
+    );
+
+    // With a vault open behind the unlock screen, or one being opened, there
+    // is something the lock may have missed.
+    type Setup<'a> = &'a dyn Fn(&mut TestAppContext);
+    let something_to_lock: [Setup; 2] = [
+        &|cx| {
+            app.unlock(cx);
+            app.state
+                .update(cx, |state, cx| state.request_password(vault("Second"), cx));
+        },
+        &|cx| {
+            app.state
+                .update(cx, |state, cx| state.begin_open(vault("Second"), cx))
+        },
+    ];
+    for set_up in something_to_lock {
+        set_up(cx);
+        cx.run_until_parked();
+        cx.update(panel::open);
+        cx.run_until_parked();
+        assert!(cx.update(|cx| panel::is_open(cx)));
+        app.session.wake();
+        cx.run_until_parked();
+        assert!(!cx.update(|cx| panel::is_open(cx)));
+        app.state.read_with(cx, |state, _| {
+            assert!(matches!(state.vault_status(), VaultStatus::Empty));
+            assert!(!state.has_any_unlocked());
+        });
+    }
+}
+
+/// Whoever draws the lock screen learns what the user did, or that nobody did
+/// anything, and by then nothing is left to see. Closing the window is not
+/// here: it hides the app, which the test platform cannot do.
+#[gpui::test]
+fn each_lock_says_why_once_everything_is_gone(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let service = cx.update(|cx| crate::app::services::lock::install(&app.state, cx));
+    cx.update(|cx| {
+        let heard = heard.clone();
+        let state = app.state.clone();
+        let pasteboard = app.pasteboard.clone();
+        cx.subscribe(&service, move |_, event: &Locked, cx| {
+            assert!(!state.read(cx).has_any_unlocked());
+            assert_eq!(pasteboard.ledger().text, None);
+            heard.borrow_mut().push(event.reason);
+        })
+        .detach();
+    });
+
+    type Way<'a> = (LockReason, &'a dyn Fn(&mut TestAppContext));
+    let ways: [Way; 6] = [
+        (LockReason::Click, &|cx| {
+            shell(main, cx, |shell, window, cx| {
+                shell.click_lock_vault(&ClickEvent::default(), window, cx)
+            })
+        }),
+        (LockReason::Key, &|cx| cx.dispatch_action(main, LockVault)),
+        (LockReason::Menu, &|cx| cx.update(menubar::lock_all)),
+        (LockReason::Idle, &|cx| {
+            activity::reset(SystemTime::now() - LONG_AGO);
+            cx.executor()
+                .advance_clock(Duration::from_secs(IDLE_CHECK_SECS));
+        }),
+        (LockReason::Session, &|_| app.session.lock()),
+        (LockReason::UnlockCancelled, &|cx| {
+            app.state.update(cx, |state, cx| {
+                let _ = state.lock_vault(cx);
+                state.request_password(vault("Second"), cx);
+            });
+            cx.run_until_parked();
+            cx.update(|cx| app.copy(cx));
+            shell(main, cx, |shell, window, cx| {
+                shell.cancel_unlock(window, cx)
+            })
+        }),
+    ];
+    for (reason, lock) in ways {
+        app.unlock(cx);
+        cx.update(|cx| app.copy(cx));
+        lock(cx);
+        cx.run_until_parked();
+        assert_eq!(heard.take(), [reason]);
+    }
+}
+
+/// Another group picked for an entry is a draft like any other. Whether there
+/// is one can only be told while the vault is open.
+#[gpui::test]
+fn an_automatic_lock_reports_a_move_that_was_not_saved(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    app.state.update(cx, |state, cx| {
+        let entry_id = state
+            .vault_browser()
+            .expect("an open vault")
+            .snapshot
+            .live_entries()[0]
+            .id
+            .clone();
+        state.open_overlay(Overlay::EditEntry { entry_id }, cx);
+    });
+    cx.run_until_parked();
+    shell(main, cx, |shell, _, cx| {
+        shell.new_entry_target_group_id = Some("another group".into());
+        assert!(shell.entry_form_is_dirty(cx));
+    });
+
+    app.session.lock();
+    cx.run_until_parked();
+    let notice = take_error_notice().expect("the user has to be told");
+    assert!(
+        notice.contains("unsaved changes were discarded"),
+        "{notice}"
+    );
+}
+
+/// Locks while a save runs that cannot work: the folder does not exist.
+fn lock_over_a_save_that_fails(app: &Bench, cx: &mut TestAppContext) {
+    app.state.update(cx, |state, cx| state.save_async(cx));
+    cx.update(|cx| lock_service::lock_all(LockReason::Idle, cx));
+    cx.run_until_parked();
+    app.state.read_with(cx, |state, _| {
+        assert!(matches!(
+            state.vault_status(),
+            VaultStatus::LockedPendingSave
+        ));
+        assert!(state.failed_save_behind_the_lock().is_some());
+    });
+}
+
+#[gpui::test]
+fn a_save_that_fails_after_the_lock_waits_for_the_next_window(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx);
+    lock_over_a_save_that_fails(&app, cx);
+    assert_eq!(take_error_notice(), None, "there is no window to show it");
+
+    let main = app.open_window(cx);
+    let notice = take_error_notice().expect("the next window has to say it");
+    assert_eq!(
+        notice,
+        crate::tr!("lock.not_saved", vault = "Work.kdbx").as_str()
+    );
+    app.state.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(take_error_notice(), None, "said twice");
+
+    // The window that is there shows the failed save itself, as before.
+    app.state
+        .update(cx, |state, cx| state.discard_deferred_saves_and_lock(cx));
+    app.unlock(cx);
+    lock_over_a_save_that_fails(&app, cx);
+    assert_eq!(take_error_notice(), None);
+
+    // Once the changes are given up there is nothing left to say.
+    main.update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    app.state.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    app.state
+        .update(cx, |state, cx| state.discard_deferred_saves_and_lock(cx));
+    cx.run_until_parked();
+    app.open_window(cx);
+    assert_eq!(take_error_notice(), None);
+}

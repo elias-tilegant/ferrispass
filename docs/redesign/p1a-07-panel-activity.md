@@ -39,7 +39,7 @@ GPUI also tracks the pointer over a window while another app is in front (`NSTra
 
 ## Where the clock is read
 
-Only the auto-lock task in `src/ui/legacy/shell/tasks.rs` reads it. When it starts, which is when a vault is in memory and the auto-lock is on, it calls `activity::reset(now)`, so a vault opened after a long pause is not locked on the first check. That is the only reset in the app: a reset holds off the lock just as input does, so one in background work would keep the vault open for good. Every five seconds it asks `activity::idle_for(now)` and `activity::lock_is_due(idle, threshold)`, with the threshold read from the settings on each tick.
+Only the idle check in `src/app/services/lock.rs` reads it. When it starts, which is when a vault is in memory and the auto-lock is on, it calls `activity::reset(now)`, so a vault opened after a long pause is not locked on the first check. That is the only reset in the app: a reset holds off the lock just as input does, so one in background work would keep the vault open for good. Every five seconds it asks `activity::idle_for(now)` and `activity::lock_is_due(idle, threshold)`, with the threshold read from the settings on each tick.
 
 The clock is wall-clock time (`SystemTime`), as the field was. `Instant` stops while the Mac sleeps, and hours asleep would count as no idle time. A clock that jumps backwards makes `idle_for` return `Duration::MAX`, so the lock is due at once instead of later. Before the first `reset` the clock reads as the epoch, idle for decades, so a task that skipped it would lock rather than never.
 
@@ -60,7 +60,7 @@ It fails, with the file and line where there is one, on:
 - a `touch` that doesn't name its source as `ActivitySource::<name>`, for example one that passes a variable along,
 - `touch` or `reset` imported or used as a value, a glob import from the module, or the module renamed with `as`, since calls through another name would go unseen.
 
-Today `ACTIVITY_CALL_SITES` has `src/ui/legacy/shell/render.rs` with `WindowInput`, and `tests/idle_clock.rs` with `Hotkey`. `RESET_CALL_SITES` has `sync_auto_lock_task` in `src/ui/legacy/shell/tasks.rs`, and the two resets in `tests/idle_clock.rs`. The scan reads the files under `tests/` as well, and that test touches and resets the clock from a second thread. A step that adds a source adds its call and one line to the first list, and the line is what review looks at. A new reset would need a line of its own and a reason for it.
+Today `ACTIVITY_CALL_SITES` has `src/ui/legacy/shell/render.rs` with `WindowInput`, and `tests/idle_clock.rs` with `Hotkey`. `RESET_CALL_SITES` has `sync_idle_check` in `src/app/services/lock.rs`, and the two resets in `tests/idle_clock.rs`. The scan reads the files under `tests/` as well, and that test touches and resets the clock from a second thread. A step that adds a source adds its call and one line to the first list, and the line is what review looks at. A new reset would need a line of its own and a reason for it.
 
 `only_listed_sources_exist` in the module has a `match` over `ActivitySource` without a `_` arm, so a fifth source does not compile until it has an arm there. The arm does not put it in `ALL_SOURCES`, the list `touch_resets_idle` goes through. That is a second edit, which the comments in the test module ask for and nothing checks: Rust can't go through an enum's variants without naming them.
 
@@ -100,5 +100,5 @@ On a preview build, with the auto-lock at its default of 4 minutes and a vault o
 
 - The quick access panel, the menu bar item and the global shortcuts don't call `touch` yet, and SECURITY.md already names them: the row in the security contract applies from the redesign release, which ships with them. Until then the Auto-Type shortcut does not hold off the auto-lock, as before.
 - The scan sees the calls themselves, not who calls the function around them. A function in a listed file that wraps `touch`, or a listed function that wraps `reset`, can be called from anywhere, and code that another crate's macro generates is out of its reach; review of the listed files covers both. Code inside `src/app/services/activity.rs` sets the clock without the module's path and is not on either list; it is the clock.
-- `RESET_CALL_SITES` pins a reset to its function, not to its place in it. Moved from the start of `sync_auto_lock_task` into the task's loop, the reset still matches its line; `auto_lock_locks_once_the_clock_passes_the_threshold` and `background_tick_does_not_reset_the_clock` fail then.
+- `RESET_CALL_SITES` pins a reset to its function, not to its place in it. Moved from the start of `sync_idle_check` into the task's loop, the reset still matches its line; `auto_lock_locks_once_the_clock_passes_the_threshold` and `background_tick_does_not_reset_the_clock` fail then.
 - The shell tests build the real `AppShell` and read the real `settings.json`. They set the auto-lock themselves and use a fake pasteboard.

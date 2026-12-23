@@ -205,8 +205,8 @@ fn lock_releases_secure_input(cx: &mut TestAppContext) {
 
     // Checked inside the same update, while the field still has focus and
     // before any frame could report it leaving.
-    let held_after_lock = in_window(cx, &harness, |shell, window, cx| {
-        shell.lock_vault(window, cx);
+    let held_after_lock = in_window(cx, &harness, |_, _, cx| {
+        lock_service::lock_all(LockReason::Key, cx);
         secure_input::held(cx)
     });
     assert!(!held_after_lock, "locking left secure input on");

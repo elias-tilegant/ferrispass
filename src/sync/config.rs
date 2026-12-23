@@ -219,6 +219,12 @@ pub fn load(local_path: &Path) -> Result<Option<SyncConfig>, ConfigError> {
         .unwrap_or_else(|reason| Err(reason.into()))
 }
 
+/// Whether a sync config is on record for the given vault path. Looks for the
+/// file and does not read it.
+pub fn is_on_record(local_path: &Path) -> bool {
+    config_path_for(local_path).is_ok_and(|config| config.exists())
+}
+
 /// The same read without taking the cross-process lock, for a caller already
 /// inside [`super::lock::held`] because it is doing a read and a write that
 /// have to be one operation.
