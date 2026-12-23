@@ -315,17 +315,20 @@ impl AppState {
     }
 
     /// Mirror of `apply_save_status` for the cloud-sync lifecycle. Notifies
-    /// when the active vault was touched, and when any vault has been synced or
-    /// turns out not to sync at all.
+    /// when the active vault was touched, and when a sync of any vault ended,
+    /// well or not.
     pub(super) fn apply_sync_status(
         &mut self,
         target: &Path,
         status: SyncStatus,
         cx: &mut Context<Self>,
     ) {
-        // The menu bar item says when every vault was last synced and offers
-        // a sync where one of them does, so a parked one counts too.
-        let told = matches!(status, SyncStatus::Synced { .. } | SyncStatus::Disconnected);
+        // The menu bar item says when every vault was last synced and whether
+        // that still holds, so a parked one counts too.
+        let told = !matches!(
+            status,
+            SyncStatus::Idle | SyncStatus::Connecting | SyncStatus::Restoring | SyncStatus::Syncing
+        );
         if self.route_sync_status(target, status) || told {
             cx.notify();
         }
@@ -342,8 +345,14 @@ impl AppState {
         if matches!(status, SyncStatus::Synced { .. } | SyncStatus::Idle) {
             self.clear_sync_backoff(target);
         }
-        if let SyncStatus::Synced { at, .. } = &status {
-            self.last_synced.insert(target.to_path_buf(), *at);
+        match &status {
+            SyncStatus::Synced { at, .. } => {
+                self.last_synced.insert(target.to_path_buf(), *at);
+            }
+            SyncStatus::Disconnected => {
+                self.last_synced.remove(target);
+            }
+            _ => {}
         }
         // A cost question belongs to the remote it was asked about. Once the
         // sync is healthy again or the vault is no longer synced, it is

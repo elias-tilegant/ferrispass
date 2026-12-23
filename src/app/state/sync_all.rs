@@ -14,6 +14,17 @@ pub struct SyncOverview {
     /// the oldest of their last times. `None` as long as one of them has not
     /// been synced since the app started.
     pub synced: Option<DateTime<Local>>,
+    /// What keeps one of them from being in step with its cloud copy. The
+    /// worst of it, if there are several.
+    pub trouble: Option<SyncTrouble>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SyncTrouble {
+    /// The last sync did not work. The next one may.
+    Failed,
+    /// None will work before the user has decided something.
+    Waits,
 }
 
 /// What a sync of every vault cannot do without the main window.
@@ -36,22 +47,33 @@ impl AppState {
     }
 
     pub fn sync_overview(&self) -> SyncOverview {
-        let mut times = self
-            .unlocked()
-            .filter(|vault| vault.syncs())
-            .map(|vault| self.last_synced.get(vault.path).copied())
-            .peekable();
+        let vaults: Vec<_> = self.unlocked().filter(UnlockedVault::syncs).collect();
         SyncOverview {
-            syncs: times.peek().is_some(),
-            synced: times
+            syncs: !vaults.is_empty(),
+            synced: vaults
+                .iter()
+                .map(|vault| self.last_synced.get(vault.path).copied())
                 .collect::<Option<Vec<_>>>()
                 .and_then(|times| times.into_iter().min()),
+            trouble: vaults
+                .iter()
+                .filter_map(|vault| match self.waits_for(vault) {
+                    Some(_) => Some(SyncTrouble::Waits),
+                    None => {
+                        matches!(vault.status, SyncStatus::Failed(_)).then_some(SyncTrouble::Failed)
+                    }
+                })
+                .max(),
         }
     }
 
-    /// Syncs every unlocked vault that can, as "Sync now" does for the one in
-    /// view. A vault that is syncing already or waits for the user is left
-    /// alone, and the return value says what is still up to them.
+    /// Syncs every unlocked vault that can. A vault that is syncing already
+    /// or waits for the user is left alone, and the return value says what is
+    /// still up to them.
+    ///
+    /// A conflict that only comes up now is put off, as in a check in the
+    /// background: nobody may be looking at the main window, and its conflict
+    /// screen would hold up the background syncs of every vault.
     pub fn sync_every_vault_now(&mut self, cx: &mut Context<Self>) -> SyncNeeds {
         let mut needs = SyncNeeds::Nothing;
         let mut waiting = false;
@@ -63,15 +85,16 @@ impl AppState {
                         Wait::SignIn | Wait::Cost => SyncNeeds::Settings,
                         Wait::Conflict | Wait::PutOff => SyncNeeds::Window,
                     };
-                    // Only another sync brings up the screen that decides it.
+                    // Only another sync brings up the screen that decides it,
+                    // and the window it is in comes forward.
                     if wait == Wait::PutOff {
-                        ready.push(vault.path.to_path_buf());
+                        ready.push((vault.path.to_path_buf(), true));
                     }
                 }
                 Some(_) => waiting = true,
                 None => match SyncActivity::of(vault.status) {
                     SyncActivity::Resting | SyncActivity::Failed => {
-                        ready.push(vault.path.to_path_buf());
+                        ready.push((vault.path.to_path_buf(), false));
                     }
                     SyncActivity::Busy | SyncActivity::Inactive => {}
                 },
@@ -80,8 +103,10 @@ impl AppState {
         if waiting && ready.is_empty() && needs == SyncNeeds::Nothing {
             needs = SyncNeeds::Window;
         }
-        for path in ready {
-            self.sync_now_for_path(&path, cx);
+        for (path, may_ask) in ready {
+            if let Some(session) = self.sync_session_for(&path) {
+                self.sync_now_for_path_inner(&path, session, may_ask, None, cx);
+            }
         }
         needs
     }
@@ -303,24 +328,58 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_last_time_stays_true_while_a_sync_runs_and_after_it_failed(cx: &mut TestAppContext) {
+    fn a_failed_sync_is_told_and_leaves_the_last_time(cx: &mut TestAppContext) {
         let state = cx.new(|_| AppState::default());
         state.update(cx, |state, cx| {
             open(state, "one");
             let (status, at) = synced(3);
             state.sync_for_test(&path("one"), status, cx);
-            for status in [
-                SyncStatus::Syncing,
-                SyncStatus::Failed("no network".into()),
-                SyncStatus::Reconnect { detail: None },
+            for (status, trouble) in [
+                (SyncStatus::Syncing, None),
+                (
+                    SyncStatus::Failed("no network".into()),
+                    Some(SyncTrouble::Failed),
+                ),
+                (
+                    SyncStatus::Reconnect { detail: None },
+                    Some(SyncTrouble::Waits),
+                ),
             ] {
                 state.apply_sync_status(&path("one"), status, cx);
                 let expected = SyncOverview {
                     syncs: true,
                     synced: Some(at),
+                    trouble,
                 };
                 assert_eq!(state.sync_overview(), expected);
             }
+            // A question that came up in the background waits as well.
+            state.put_off_conflict_for_test(&path("one"), cx);
+            assert_eq!(state.sync_overview().trouble, Some(SyncTrouble::Waits));
+
+            // Next to a vault that waits, one that failed is not the news.
+            state.park_active();
+            open(state, "two");
+            state.sync_for_test(&path("two"), SyncStatus::Failed("no network".into()), cx);
+            assert_eq!(state.sync_overview().trouble, Some(SyncTrouble::Waits));
+        });
+    }
+
+    /// A vault that is connected again starts without the time of its old
+    /// connection.
+    #[gpui::test]
+    fn the_last_time_goes_with_the_connection(cx: &mut TestAppContext) {
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            open(state, "one");
+            state.sync_for_test(&path("one"), synced(3).0, cx);
+            // The sync config was found to be gone.
+            state.apply_sync_status(&path("one"), SyncStatus::Disconnected, cx);
+            state.sync = None;
+            state.sync_for_test(&path("one"), SyncStatus::Idle, cx);
+            assert_eq!(state.sync_overview().synced, None);
+
+            state.sync_for_test(&path("one"), synced(3).0, cx);
             state.end_sync_relationship(Some(&path("one")));
             state.sync_status = SyncStatus::Disconnected;
             assert_eq!(state.sync_overview(), SyncOverview::default());
@@ -354,11 +413,18 @@ mod tests {
         });
         cx.run_until_parked();
         heard.set(0);
-        state.update(cx, |state, cx| {
-            state.apply_sync_status(&path("one"), synced(0).0, cx);
-        });
-        cx.run_until_parked();
-        assert_eq!(heard.get(), 1);
+        for status in [
+            synced(0).0,
+            SyncStatus::Failed("no network".into()),
+            SyncStatus::Reconnect { detail: None },
+        ] {
+            heard.set(0);
+            state.update(cx, |state, cx| {
+                state.apply_sync_status(&path("one"), status, cx);
+            });
+            cx.run_until_parked();
+            assert_eq!(heard.get(), 1);
+        }
     }
 
     #[gpui::test]
@@ -427,6 +493,39 @@ mod tests {
             // The screen needs what the cloud has now, so a sync runs too.
             assert!(matches!(status_of(state, "one"), SyncStatus::Syncing));
         });
+    }
+
+    /// The conflict screen may only open in a window that comes forward. In a
+    /// hidden one it would hold up every other sync, seen by nobody.
+    #[gpui::test]
+    fn only_a_question_that_waited_may_open_its_screen(cx: &mut TestAppContext) {
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            open(state, "may-ask");
+            // Without a binding the sync waits for one, where it can be seen.
+            state.sync_status = SyncStatus::Failed("no network".into());
+            let mut may_ask = |state: &mut AppState| {
+                state.sync_every_vault_now(cx);
+                let push = state.pushes_awaiting_restore.get(&path("may-ask"));
+                push.map(|push| push.interactive)
+            };
+            crate::sync::config::save(&SyncConfig::new_icloud(
+                path("may-ask"),
+                path("may-ask"),
+                String::new(),
+                String::new(),
+            ))
+            .unwrap();
+            assert_eq!(may_ask(state), Some(false));
+
+            state.sync_status = SyncStatus::Failed("Remote conflict".into());
+            state
+                .deferred_conflicts
+                .insert(path("may-ask"), "remote-revision".into());
+            assert_eq!(may_ask(state), Some(true));
+        });
+        cx.run_until_parked();
+        crate::sync::config::delete(&path("may-ask")).unwrap();
     }
 
     #[gpui::test]
@@ -516,7 +615,7 @@ mod tests {
             assert!(message.contains("bookmark"), "{message}");
             // The sync itself waits for the sign-in.
             let push = state.take_push_awaiting_restore(&path);
-            assert!(push.is_some_and(|push| push.interactive && push.bytes.is_none()));
+            assert!(push.is_some_and(|push| !push.interactive && push.bytes.is_none()));
         });
     }
 
