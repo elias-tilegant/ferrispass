@@ -35,9 +35,12 @@ use zeroize::Zeroizing;
 
 mod binding;
 mod browse;
+mod changed_file;
 mod connect;
 mod failed_saves;
+mod held;
 mod lock;
+mod merge_save;
 mod mutate;
 mod open;
 mod present;
@@ -49,6 +52,7 @@ mod sync;
 mod sync_all;
 mod updates;
 
+pub use changed_file::FileConflict;
 pub(crate) use failed_saves::UnsavedVault;
 pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
 
@@ -198,6 +202,12 @@ struct SyncSession {
     binding: u64,
 }
 
+impl From<SyncSession> for VaultSessionId {
+    fn from(session: SyncSession) -> Self {
+        session.vault
+    }
+}
+
 /// Why the app doesn't quit yet.
 pub(crate) enum QuitWaits {
     /// A save is running and only has to end.
@@ -339,6 +349,13 @@ pub struct AppState {
     /// Sessions with a failed save that was to be followed by a push to the
     /// cloud. The last save of the vault brings it along.
     owed_pushes: HashSet<VaultSessionId>,
+    /// The question about a file that another program changed, while
+    /// [`Overlay::FileConflict`] shows it. It holds what was read from the
+    /// file, so it goes with the overlay and with every lock.
+    file_conflict: Option<Box<FileConflict>>,
+    /// The file names of vaults that were merged with their file, until the
+    /// window has said so.
+    merged_files: Vec<String>,
     /// A lock requested while a save was unsafe to abandon. Completion of the
     /// final successful local save consumes this flag and performs the lock.
     lock_requested_after_save: bool,
@@ -723,6 +740,8 @@ impl Default for AppState {
             unpersisted_vault_sessions: HashSet::new(),
             failed_saves: HashMap::new(),
             owed_pushes: HashSet::new(),
+            file_conflict: None,
+            merged_files: Vec::new(),
             lock_requested_after_save: false,
             deferred_lock_sessions: HashMap::new(),
             discard_deferred_armed: false,
@@ -1118,6 +1137,9 @@ pub enum Overlay {
     RenameGroup { group_id: String },
     /// Conflict resolution between this copy and the cloud one.
     Conflict,
+    /// The same between the open vault and its file, which another program
+    /// has changed.
+    FileConflict,
     /// Quick vault picker - recents list + filter + "Browse other…" row.
     /// Universal like `Settings`: reachable from any vault state, including
     /// Welcome and Unlock screens.

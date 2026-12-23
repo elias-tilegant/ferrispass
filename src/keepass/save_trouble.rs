@@ -24,10 +24,29 @@ pub enum SaveTrouble {
     NotAllowed,
     /// The file is not where it was, or its folder or disk is gone.
     Missing,
-    /// Somebody else wrote the file. A save never replaces that.
+    /// Another file stands under the name now, or one that can't be merged
+    /// with this vault. A save never replaces that.
     ChangedElsewhere,
+    /// Another program wrote the file while a save was on its way, each time
+    /// FerrisPass tried.
+    JustChanged,
+    /// The file and this vault have different versions of the same thing, and
+    /// nothing says which one is newer.
+    BothChanged,
+    /// The file no longer opens with the key this vault was opened with.
+    OtherKey,
+    /// The file is damaged, half written, or not a vault.
+    NoVault,
+    /// Another program made the file so costly to unlock that FerrisPass asks
+    /// first, which the lock screen does.
+    CostQuestion,
     /// The vault has grown larger than FerrisPass opens.
     TooLarge,
+    /// Another program made the file larger than FerrisPass reads.
+    FileTooLarge,
+    /// Unlocking the file takes more memory or time than FerrisPass ever
+    /// gives, whoever allows it.
+    FileTooCostly,
     /// The file has more than one name. Replacing it would tear them apart.
     SecondName,
     /// A KeePass format that FerrisPass reads and does not write.
@@ -39,21 +58,44 @@ pub enum SaveTrouble {
 pub enum Remedy {
     /// The next try can work although nobody has done anything.
     Time,
-    /// Somebody has to change something in Finder first. FerrisPass can't see
-    /// that they did, so it looks now and then.
+    /// Somebody has to change something in Finder or in another program first.
+    /// FerrisPass can't see that they did, so it looks now and then.
     AHand,
     /// The same save never works, however often it is tried: FerrisPass does
     /// not replace this file, or not with this vault.
     NoSave,
+    /// The person decides which version stays, and that needs the vault
+    /// unlocked.
+    AChoice,
+}
+
+impl Remedy {
+    /// Whether the same save can work without anybody looking at the vault.
+    pub fn saving_again_helps(self) -> bool {
+        matches!(self, Self::Time | Self::AHand)
+    }
 }
 
 impl SaveTrouble {
     /// What it takes for a save to work again.
     pub fn remedy(self) -> Remedy {
         match self {
-            Self::NoRoom | Self::InUse | Self::Unconfirmed | Self::Other => Remedy::Time,
-            Self::NotAllowed | Self::Missing | Self::SecondName => Remedy::AHand,
-            Self::ChangedElsewhere | Self::TooLarge | Self::OldFormat => Remedy::NoSave,
+            Self::NoRoom
+            | Self::InUse
+            | Self::Unconfirmed
+            | Self::Other
+            | Self::JustChanged
+            | Self::NoVault => Remedy::Time,
+            Self::NotAllowed
+            | Self::Missing
+            | Self::SecondName
+            | Self::OldFormat
+            | Self::FileTooLarge
+            | Self::FileTooCostly => Remedy::AHand,
+            Self::ChangedElsewhere | Self::TooLarge | Self::OtherKey | Self::CostQuestion => {
+                Remedy::NoSave
+            }
+            Self::BothChanged => Remedy::AChoice,
         }
     }
 
@@ -63,7 +105,7 @@ impl SaveTrouble {
             .and_then(|inner| inner.downcast_ref::<LimitExceeded>())
             == Some(&LimitExceeded::FileSize);
         match error.kind() {
-            _ if too_large => Self::TooLarge,
+            _ if too_large => Self::FileTooLarge,
             io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Self::NoRoom,
             io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => Self::NotAllowed,
             io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => Self::Missing,
@@ -87,10 +129,13 @@ impl SaveError {
             | Self::OpenTargetLock(error)
             | Self::TargetLock(error)
             | Self::ReadRevision(error) => SaveTrouble::of_io(error),
-            Self::TargetChanged { .. }
-            | Self::ExternalModification(_)
-            | Self::UnboundTargetExists(_) => SaveTrouble::ChangedElsewhere,
+            Self::TargetChanged { .. } | Self::UnboundTargetExists(_) => {
+                SaveTrouble::ChangedElsewhere
+            }
+            // The next save merges with what is there now.
+            Self::ExternalModification(_) => SaveTrouble::JustChanged,
             Self::HardlinkedTarget(_) => SaveTrouble::SecondName,
+            Self::TooLarge => SaveTrouble::TooLarge,
             Self::UnwritableFormat => SaveTrouble::OldFormat,
             Self::InvalidTarget(_) => SaveTrouble::Missing,
             Self::Aborted
@@ -162,10 +207,16 @@ mod tests {
                 },
                 SaveTrouble::InUse,
             ),
-            (SaveError::ReadRevision(too_large()), SaveTrouble::TooLarge),
+            // The file somebody else wrote, and the one FerrisPass was about
+            // to put in its place.
+            (
+                SaveError::ReadRevision(too_large()),
+                SaveTrouble::FileTooLarge,
+            ),
+            (SaveError::TooLarge, SaveTrouble::TooLarge),
             (
                 SaveError::ExternalModification(file()),
-                SaveTrouble::ChangedElsewhere,
+                SaveTrouble::JustChanged,
             ),
             (
                 SaveError::UnboundTargetExists(file()),

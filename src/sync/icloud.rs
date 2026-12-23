@@ -136,13 +136,50 @@ pub fn resolve_bookmark(bookmark: &str) -> Result<(PathBuf, bool), ICloudError> 
 }
 
 pub fn is_icloud_item(path: &Path) -> bool {
+    #[cfg(test)]
+    if fake_drive::has(path) {
+        return true;
+    }
     platform::is_icloud_item(path)
+}
+
+fn request_download(path: &Path) -> Result<(), ICloudError> {
+    #[cfg(test)]
+    if fake_drive::has(path) {
+        return Ok(());
+    }
+    platform::request_download(path)
+}
+
+/// Folders a test uses as iCloud Drive. Everything but the question whether a
+/// file lies in it, and the download, goes the real way.
+#[cfg(test)]
+pub(crate) mod fake_drive {
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, PoisonError};
+
+    static FOLDERS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+    pub(crate) fn add(folder: &Path) {
+        // The way a bookmark names it.
+        let folder = folder.canonicalize().expect("the folder is there");
+        let mut folders = FOLDERS.lock().unwrap_or_else(PoisonError::into_inner);
+        folders.push(folder);
+    }
+
+    pub(super) fn has(path: &Path) -> bool {
+        let Ok(path) = path.canonicalize() else {
+            return false;
+        };
+        let folders = FOLDERS.lock().unwrap_or_else(PoisonError::into_inner);
+        folders.iter().any(|folder| path.starts_with(folder))
+    }
 }
 
 pub fn read(bookmark: &str) -> Result<ICloudRead, ICloudError> {
     let (path, stale) = resolve_bookmark(bookmark)?;
     validate_existing_remote(&path)?;
-    platform::request_download(&path)?;
+    request_download(&path)?;
     let bytes = platform::coordinated_read(&path)?;
     crate::keepass::limits::validate_kdbx_size(bytes.len() as u64)
         .map_err(|source| io_error(&path, source))?;

@@ -2,7 +2,8 @@
 //! secure event input for the master password field.
 
 use super::*;
-use crate::app::unlock::failure::{Refusal, UnlockFailure};
+use crate::app::unlock::failure::UnlockFailure;
+use crate::app::unlock::held;
 use crate::app::unlock::touch_id::{self, Answer};
 use gpui::App;
 
@@ -113,6 +114,7 @@ impl AppShell {
         });
         self.password_to_enroll = password_for_enroll.map(|password| (attempt, password));
 
+        let held = self.state.read(cx).held_key(&path);
         let state = self.state.downgrade();
         let path_for_task = path.clone();
         let keyfile_for_task = keyfile.clone();
@@ -121,12 +123,7 @@ impl AppShell {
             // Why it failed is worked out here, off the foreground: telling
             // a missing key file from a missing vault takes a look at the
             // disk.
-            let result =
-                KeePassRepository::open(&path_for_task, password, keyfile_for_task.as_deref())
-                    .map_err(|error| {
-                        Refusal::of(&error, &path_for_task, keyfile_for_task.as_deref())
-                    });
-
+            let result = held::open(&path_for_task, password, keyfile_for_task.as_deref(), held);
             (path_for_task, result)
         });
 

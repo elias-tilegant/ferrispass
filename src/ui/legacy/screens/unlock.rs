@@ -558,9 +558,12 @@ fn footer(screen: &LockScreen, shell: &AppShell, cx: &mut Context<AppShell>) -> 
         Stage::Unusable { .. } => false,
         Stage::Confirm(_) | Stage::Opening => return strip(),
     };
-    // What Escape does: back to a vault that is still open, or to the list of
-    // vaults. A vault that can't be opened has that as its one button.
-    let leaves_for = if !shell.state().read(cx).unlocked_paths().is_empty() {
+    // What Escape does: back to a vault that is still open, back to the screen
+    // where unsaved changes wait and can be discarded, or to the list of
+    // vaults. A vault that can't be opened has the list as its one button.
+    let state = shell.state().read(cx);
+    let leads_back = !state.unlocked_paths().is_empty() || state.changes_wait_behind_the_lock();
+    let leaves_for = if leads_back {
         Some(tr!("common.back"))
     } else if matches!(screen.stage, Stage::Unusable { .. }) {
         None

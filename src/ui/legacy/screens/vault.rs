@@ -18,7 +18,7 @@ use crate::app::{
     },
 };
 use crate::domain::{FaviconImage, VaultEntry, VaultGroup, VaultSnapshot};
-use crate::keepass::{OtpDisplay, Remedy, SaveTrouble};
+use crate::keepass::{OtpDisplay, SaveTrouble};
 use crate::tr;
 use crate::ui::app_shell::AppShell;
 use crate::ui::ds::components::CustomIcon;
@@ -869,6 +869,7 @@ fn workspace(
             let ways_out = LockedWaysOut {
                 save_again: (trouble.is_some() && state.saving_again_can_help())
                     .then(|| matches!(state.save_status(), SaveStatus::Failed(_))),
+                unlock: state.has_to_be_unlocked_to_save(),
                 discard: state
                     .deferred_discard_is_offered()
                     .then(|| state.can_discard_deferred_saves()),
@@ -2735,7 +2736,10 @@ struct LockedWaysOut {
     /// "Save again", unless that can't help, and whether it can be pressed. It
     /// can't while a try is running.
     save_again: Option<bool>,
-    /// The same for giving the changes up.
+    /// Instead of it, the way back to a vault that needs somebody to look at
+    /// it.
+    unlock: bool,
+    /// "Discard changes and lock", as for "Save again".
     discard: Option<bool>,
     discard_armed: bool,
     is_publishing: bool,
@@ -2793,10 +2797,23 @@ fn locked_pending_panel(
                 }),
             ))
         })
+        .when(ways_out.unlock, |this| {
+            this.child(toolbar_button(
+                "locked-unlock-unsaved",
+                tr!("save.unlock"),
+                Some(AppIcon::Unlock),
+                true,
+                true,
+                cx.listener(|shell: &mut AppShell, _: &ClickEvent, _, cx| {
+                    shell
+                        .state()
+                        .update(cx, |state, cx| state.unlock_unsaved_vault(cx));
+                }),
+            ))
+        })
         // Escape hatch: when every remaining save has failed for good
         // (volume unmounted, disk full), retry alone would wedge the app -
-        // unlock is refused and quit is vetoed while saves are pending. Where
-        // no save can ever work it is the way out, and the main button.
+        // quit is vetoed while saves are pending.
         .when_some(ways_out.discard, |this, enabled| {
             if ways_out.discard_armed {
                 this.child(confirm_discard(enabled, cx))
@@ -2805,7 +2822,7 @@ fn locked_pending_panel(
                     "locked-discard-arm",
                     "Discard changes and lock…",
                     None,
-                    ways_out.save_again.is_none(),
+                    ways_out.save_again.is_none() && !ways_out.unlock,
                     enabled,
                     cx.listener(|shell: &mut AppShell, _: &ClickEvent, _, cx| {
                         shell.state().update(cx, |state, cx| {
@@ -2950,8 +2967,9 @@ fn status_bar(
 ///   this state is usually visible only for the ~500 ms Argon2 KDF window.
 /// * **Failed** → red dot + what went wrong + what happens next, cut off where
 ///   the window ends and in full on hover, and a "Save again" chip, which
-///   re-fires the same `SaveVault` action that `cmd-s` triggers. Where the
-///   same save can never work there is no chip.
+///   re-fires the same `SaveVault` action that `cmd-s` triggers. It says
+///   "Choose..." where the person has to decide, and where the same save can
+///   never work there is no chip.
 fn save_status_pill(
     status: &SaveStatus,
     trouble: Option<SaveTrouble>,
@@ -2974,6 +2992,13 @@ fn save_status_pill(
         SaveStatus::Failed(msg) => {
             let trouble = trouble.unwrap_or_default();
             let text = vm::save::not_saved(trouble, locked);
+            let chip = match trouble {
+                _ if trouble.remedy().saving_again_helps() => Some(tr!("save.again")),
+                // The same action: the save finds the question again and
+                // brings it up.
+                SaveTrouble::BothChanged if !locked => Some(tr!("save.choose")),
+                _ => None,
+            };
             let in_full = match trouble {
                 // Without a better name, macOS's own words help more.
                 SaveTrouble::Other => format!("{} ({msg})", text.in_full()).into(),
@@ -2993,16 +3018,26 @@ fn save_status_pill(
                         .child(div().flex_shrink_0().child(dot(palette::red(), 6.0)))
                         .child(
                             div()
-                                .flex_shrink_0()
+                                .min_w_0()
+                                .truncate()
                                 .text_color(palette::red())
                                 .child(text.said),
                         )
-                        .child(div().min_w_0().truncate().child(text.next)),
+                        // Where there is no room for both, this gives way
+                        // before what happened does.
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_shrink(1000.)
+                                .truncate()
+                                .child(text.next),
+                        ),
                 )
-                .when(trouble.remedy() != Remedy::NoSave, |this| {
+                .when_some(chip, |this, chip| {
                     this.child(
                         div()
                             .id("status-save-retry")
+                            .debug_selector(|| "status-save-retry".to_string())
                             .flex_shrink_0()
                             .h(px(18.))
                             .px(px(8.))
@@ -3015,7 +3050,7 @@ fn save_status_pill(
                             .items_center()
                             .justify_center()
                             .hover_press(palette::border())
-                            .child(tr!("save.again"))
+                            .child(chip)
                             .on_click(cx.listener(
                                 |_: &mut AppShell, _: &ClickEvent, window, cx| {
                                     window.dispatch_action(

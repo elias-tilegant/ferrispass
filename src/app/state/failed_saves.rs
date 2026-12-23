@@ -3,7 +3,7 @@
 //! `services::save_retry`.
 
 use super::*;
-use crate::keepass::{Remedy, SaveTrouble};
+use crate::keepass::SaveTrouble;
 
 /// The last save of a vault failed. Kept until a later one is through or the
 /// changes are given up.
@@ -100,10 +100,10 @@ impl AppState {
         self.try_unsaved_vaults(|_| true, cx);
     }
 
-    /// Tries every vault that waits, at once, unless the same save can never
-    /// work there.
+    /// Tries every vault that waits, at once, unless the same save can't work
+    /// there until somebody has looked at the vault.
     pub(crate) fn retry_unpersisted_vault_saves(&mut self, cx: &mut Context<Self>) {
-        self.try_unsaved_vaults(|trouble| trouble.remedy() != Remedy::NoSave, cx);
+        self.try_unsaved_vaults(|trouble| trouble.remedy().saving_again_helps(), cx);
     }
 
     /// Whatever changed the situation makes the pauses start small again.
@@ -268,7 +268,7 @@ impl AppState {
     /// that is no advice while one of them can still be saved.
     pub(super) fn place_behind_the_lock(&self, session: VaultSessionId) -> impl Ord + use<> {
         let failed = self.failed_saves.get(&session);
-        let hopeless = failed.is_some_and(|failed| failed.trouble.remedy() == Remedy::NoSave);
+        let hopeless = failed.is_some_and(|it| !it.trouble.remedy().saving_again_helps());
         (hopeless, session.0)
     }
 
@@ -276,7 +276,7 @@ impl AppState {
     /// the lock speaks of.
     pub fn saving_again_can_help(&self) -> bool {
         self.save_trouble()
-            .is_some_and(|trouble| trouble.remedy() != Remedy::NoSave)
+            .is_some_and(|trouble| trouble.remedy().saving_again_helps())
     }
 }
 

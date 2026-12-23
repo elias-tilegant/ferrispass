@@ -667,6 +667,10 @@ impl AppShell {
         if let Some(message) = notice {
             Self::notify_error(window, message, cx);
         }
+        let merged = self.state.update(cx, |state, _| state.take_merged_files());
+        for vault in merged {
+            window.push_notification(crate::tr!("save.merged", vault = vault), cx);
+        }
     }
 
     pub fn settings_tab(&self) -> SettingsTab {
@@ -754,6 +758,8 @@ mod activity_tests;
 mod appearance_tests;
 #[cfg(test)]
 mod biometric_tests;
+#[cfg(test)]
+mod changed_file_tests;
 #[cfg(test)]
 mod characterization_tests;
 #[cfg(test)]

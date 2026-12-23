@@ -340,6 +340,7 @@ fn is_about_the_password(failure: UnlockFailure) -> bool {
         UnlockFailure::NothingEntered
             | UnlockFailure::WrongPassword { .. }
             | UnlockFailure::SavedPassword
+            | UnlockFailure::OnlyTheFile
     )
 }
 
@@ -350,6 +351,8 @@ fn failure_sentence(failure: UnlockFailure) -> Option<SharedString> {
         UnlockFailure::WrongPassword { key_file: false } => tr!("msg.wrong_master_password"),
         UnlockFailure::WrongPassword { key_file: true } => tr!("lock.error.with_key_file"),
         UnlockFailure::SavedPassword => tr!("lock.error.saved_password"),
+        UnlockFailure::OnlyTheFile => tr!("lock.error.only_the_file"),
+        UnlockFailure::SavedMeanwhile => tr!("lock.error.saved_meanwhile"),
         UnlockFailure::KeyFile => tr!("lock.error.key_file"),
         UnlockFailure::NotAllowed => tr!("lock.error.not_allowed"),
         UnlockFailure::Incomplete => tr!("msg.file_incomplete"),
@@ -1113,6 +1116,7 @@ mod tests {
             UnlockFailure::WrongPassword { key_file: false },
             UnlockFailure::WrongPassword { key_file: true },
             UnlockFailure::SavedPassword,
+            UnlockFailure::OnlyTheFile,
             UnlockFailure::KeyFile,
             UnlockFailure::NotAllowed,
             UnlockFailure::Incomplete,

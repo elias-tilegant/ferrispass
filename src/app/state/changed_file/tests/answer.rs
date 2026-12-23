@@ -1,0 +1,334 @@
+//! The question about two versions of the same thing: that an answer counts
+//! whatever happens next to it, and that the question is only there while
+//! somebody can see it.
+
+use super::*;
+
+impl Bench {
+    /// The question about all three things is up, every pick is `side`, and
+    /// the answer has just been given.
+    fn answer_all_three(&self, name: &str, side: Side, cx: &mut TestAppContext) -> File {
+        let file = self.open(name, cx);
+        self.change_three_things(&file, cx);
+        self.save(cx);
+        self.state.update(cx, |state, cx| {
+            let conflict = state.file_conflict().expect("the question");
+            assert_eq!(conflict.report.conflicts.len(), 1);
+            assert_eq!(conflict.report.group_conflicts.len(), 1);
+            assert!(conflict.report.metadata_conflict.is_some());
+            state.set_all_conflict_picks(side, cx);
+            state.apply_file_conflict(cx);
+        });
+        file
+    }
+}
+
+impl File {
+    /// What the file has of the three things.
+    fn three_things(&self) -> [Option<String>; 3] {
+        let saved = self.saved();
+        let folder = saved.group(self.old_folder).expect("the folder");
+        [
+            username(&saved, self.bank),
+            Some(folder.name.clone()),
+            saved.meta.database_name.clone(),
+        ]
+    }
+
+    fn has_the_answer(&self, side: Side, when: &str) {
+        let name = match side {
+            Side::Local => "ours",
+            Side::Remote => "theirs",
+        };
+        let expected = [name; 3].map(|it| Some(it.to_string()));
+        assert_eq!(self.three_things(), expected, "{when}");
+    }
+}
+
+/// Somebody goes on working while their answer is written. The answer is in
+/// the vault by then, so what they change comes on top of it, and nobody asks
+/// the same thing again.
+#[gpui::test]
+fn an_edit_right_after_an_answer_keeps_it(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let note = |entry: EntryId, cx: &mut TestAppContext| {
+        app.state.update(cx, |state, cx| {
+            let document = state.document_for_test();
+            document
+                .change_entry(&entry.to_string(), |draft| draft.notes = "new".to_string())
+                .expect("the entry is there");
+            state.save_async(cx);
+        });
+    };
+    for (side, step) in [Side::Local, Side::Remote]
+        .into_iter()
+        .flat_map(|side| (0..STEPS).map(move |step| (side, step)))
+    {
+        for what in ["another entry", "the same entry", "the folder"] {
+            let when = format!("{what}, {side:?}, step {step}");
+            let file = app.answer_all_three(&format!("{when}.kdbx"), side, cx);
+            for _ in 0..step {
+                cx.executor().tick();
+            }
+            match what {
+                "another entry" => note(file.mail, cx),
+                "the same entry" => note(file.bank, cx),
+                _ => app.state.update(cx, |state, cx| {
+                    state.toggle_group_expanded(&file.old_folder.to_string(), cx);
+                }),
+            }
+            cx.run_until_parked();
+            assert!(!app.asks(cx), "asked again: {when}");
+            assert_eq!(app.trouble(cx), None, "{when}");
+            app.is_saved(&file, cx);
+            file.has_the_answer(side, &when);
+            let saved = file.saved();
+            let vault = app
+                .state
+                .update(cx, |state, _| state.document_for_test().database().clone());
+            let folder = |database: &Database| {
+                let folder = database.group(file.old_folder).expect("the folder");
+                folder.is_expanded
+            };
+            assert_eq!(folder(&saved), folder(&vault), "{when}");
+            for (entry, name) in [(file.mail, "another entry"), (file.bank, "the same entry")] {
+                let entry = saved.entry(entry).expect("the entry");
+                let noted = entry.get(fields::NOTES) == Some("new");
+                assert_eq!(noted, what == name, "{when}");
+            }
+        }
+    }
+}
+
+/// The other program writes once more while the answer is written. The answer
+/// replaces only what was read when it was asked for, so that change is still
+/// there at the end.
+#[gpui::test]
+fn a_write_right_after_an_answer_is_not_replaced(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    for step in 0..STEPS {
+        let when = format!("step {step}");
+        let file = app.answer_all_three(&format!("{step}.kdbx"), Side::Remote, cx);
+        for _ in 0..step {
+            cx.executor().tick();
+        }
+        file.change(|theirs| {
+            add_entry(theirs, "Meanwhile");
+        });
+        cx.run_until_parked();
+        assert!(!app.asks(cx), "asked again: {when}");
+        assert!(titles(&file.saved()).contains("Meanwhile"), "{when}");
+        app.edit(file.mail, "later", cx);
+        app.is_saved(&file, cx);
+        assert!(titles(&file.saved()).contains("Meanwhile"), "{when}");
+        file.has_the_answer(Side::Remote, &when);
+    }
+}
+
+/// The file says that the entry was changed in the year after next. No answer
+/// looks newer than that, so the save after it must not compare the two once
+/// more, or it would ask for ever. The file was also encrypted anew, and that
+/// stays as well.
+#[gpui::test]
+fn an_answer_about_a_time_to_come_is_the_last_word(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("work.kdbx", cx);
+    app.change_the_same_thing(&file, cx);
+    file.change(|theirs| {
+        let mut bank = theirs.entry_mut(file.bank).expect("the entry");
+        bank.times.last_modification = Some(Times::now() + Duration::days(600));
+        theirs.config.kdf_config = KdfConfig::Aes { rounds: 2_000 };
+    });
+    app.save(cx);
+    app.state.update(cx, |state, cx| {
+        state.set_all_conflict_picks(Side::Local, cx);
+        state.apply_file_conflict(cx);
+    });
+    cx.run_until_parked();
+    assert!(!app.asks(cx), "asked again");
+    app.is_saved(&file, cx);
+    for when in ["after the answer", "after another edit"] {
+        let saved = file.saved();
+        assert_eq!(username(&saved, file.bank).as_deref(), Some("ours"));
+        assert_eq!(
+            saved.config.kdf_config,
+            KdfConfig::Aes { rounds: 2_000 },
+            "{when}"
+        );
+        app.edit(file.mail, "later", cx);
+        app.is_saved(&file, cx);
+    }
+}
+
+/// A lock that comes while the answer is written waits for it, and "Discard"
+/// behind the lock leaves the file as the other program wrote it.
+#[gpui::test]
+fn an_answer_is_written_or_discarded_behind_the_lock(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let mut discarded = 0;
+    for (discard, step) in [false, true]
+        .into_iter()
+        .flat_map(|discard| (0..STEPS).map(move |step| (discard, step)))
+    {
+        let when = format!("discard {discard}, step {step}");
+        let file = app.answer_all_three(&format!("{when}.kdbx"), Side::Remote, cx);
+        let theirs = file.read();
+        for _ in 0..step {
+            cx.executor().tick();
+        }
+        cx.update(|cx| lock_all(LockReason::Key, cx));
+        let gone = discard
+            && app
+                .state
+                .update(cx, |state, _| state.discard_deferred_saves_and_lock_now());
+        cx.run_until_parked();
+        app.state.read_with(cx, |state, _| {
+            assert!(matches!(state.vault, VaultStatus::Empty), "{when}");
+            assert!(state.saves_in_flight.is_empty(), "{when}");
+            assert!(state.deferred_lock_sessions.is_empty(), "{when}");
+        });
+        if gone {
+            discarded += 1;
+            assert_eq!(file.read(), theirs, "{when}");
+        } else {
+            assert_ne!(file.read(), theirs, "{when}");
+        }
+        file.has_the_answer(Side::Remote, &when);
+        assert!(titles(&file.saved()).contains("Papers"), "{when}");
+    }
+    assert!(discarded > 1, "there was nothing to discard");
+}
+
+/// The other program writes the file again while the question is up, and now
+/// it would be clear which side is newer. A save that somebody asks for then
+/// must not settle it past the person who is just choosing.
+#[gpui::test]
+fn a_save_leaves_the_open_question_alone(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("work.kdbx", cx);
+    app.change_the_same_thing(&file, cx);
+    app.save(cx);
+    app.state.update(cx, |state, cx| {
+        state.set_all_conflict_picks(Side::Remote, cx)
+    });
+    let theirs = file.change(|theirs| {
+        let mut bank = theirs.entry_mut(file.bank).expect("the entry");
+        bank.times.last_modification = Some(an_hour_ago());
+    });
+    app.save(cx);
+    app.state.update(cx, |state, _| {
+        let conflict = state.file_conflict().expect("the question");
+        assert_eq!(conflict.picks, all_picks(&conflict.report, Side::Remote));
+    });
+    assert_eq!(file.read(), theirs);
+    app.state
+        .update(cx, |state, cx| state.apply_file_conflict(cx));
+    cx.run_until_parked();
+    assert!(!app.asks(cx), "asked again");
+    app.is_saved(&file, cx);
+    assert_eq!(
+        username(&file.saved(), file.bank).as_deref(),
+        Some("theirs")
+    );
+}
+
+/// A sync ends while the question is up. What somebody has picked by then
+/// stays, and what the cloud has new comes with the answer.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_sync_waits_for_the_answer(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "a_sync_waits_for_the_answer") {
+        return;
+    }
+    let app = bench(cx);
+    let drive = tempfile::tempdir().expect("a folder for the cloud");
+    for answered in [true, false] {
+        let file = app.open(&format!("{answered}.kdbx"), cx);
+        let cloud = app.connect(&file, drive.path(), cx);
+        app.change_three_things(&file, cx);
+        cloud.change(|theirs| {
+            add_entry(theirs, "Another Mac");
+        });
+        app.save(cx);
+        app.state.update(cx, |state, cx| {
+            state.set_all_conflict_picks(Side::Remote, cx);
+            let session = state.sync_session_for(&file.path).expect("it is synced");
+            state.apply_sync_status_for_session(&file.path, session, SyncStatus::Syncing, cx);
+            let etag = "of the other Mac".to_string();
+            state.handle_remote_conflict_for(&file.path, session, cloud.read(), etag, true, cx);
+        });
+        cx.run_until_parked();
+        app.state.update(cx, |state, _| {
+            let conflict = state.file_conflict().expect("the question is still there");
+            assert_eq!(
+                conflict.picks,
+                all_picks(&conflict.report, Side::Remote),
+                "the picks"
+            );
+            assert!(matches!(state.sync_status, SyncStatus::Failed(_)));
+        });
+        assert_eq!(
+            app.trouble(cx),
+            Some(SaveTrouble::BothChanged),
+            "a timer runs under the question"
+        );
+        if !answered {
+            app.state.update(cx, |state, cx| state.close_overlay(cx));
+            app.save(cx);
+            app.state.update(cx, |state, cx| {
+                state.set_all_conflict_picks(Side::Remote, cx)
+            });
+        }
+        app.state
+            .update(cx, |state, cx| state.apply_file_conflict(cx));
+        cx.run_until_parked();
+        app.is_saved(&file, cx);
+        app.state.read_with(cx, |state, _| {
+            assert!(matches!(state.sync_status, SyncStatus::Synced { .. }));
+        });
+        for copy in [&file, &cloud] {
+            assert!(titles(&copy.saved()).contains("Another Mac"), "{answered}");
+            copy.has_the_answer(Side::Remote, "after the sync");
+        }
+    }
+}
+
+/// Nobody sees a question in a window that is closed or was never opened. The
+/// copy of the file is not kept for it, the save counts as failed, and the
+/// question comes when somebody asks for it.
+#[gpui::test]
+fn a_question_nobody_can_see_does_not_come_up(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "a_question_nobody_can_see_does_not_come_up") {
+        return;
+    }
+    let app = bench(cx);
+    let file = app.open("work.kdbx", cx);
+    app.change_the_same_thing(&file, cx);
+    let waits = |cx: &mut TestAppContext| {
+        app.state.read_with(cx, |state, _| {
+            assert!(state.file_conflict.is_none(), "a copy nobody looks at");
+            assert_eq!(state.overlay(), &Overlay::None);
+        });
+        assert_eq!(app.trouble(cx), Some(SaveTrouble::BothChanged));
+        assert_eq!(app.unsaved(cx), 1);
+    };
+    cx.simulate_window_visibility_change(app.main, WindowVisibility::Hidden);
+    app.save(cx);
+    waits(cx);
+    cx.simulate_window_visibility_change(app.main, WindowVisibility::Visible);
+    waits(cx);
+    app.save(cx);
+    assert!(app.asks(cx));
+
+    // Unlocked from the quick access panel, over the closed window.
+    app.lock(cx);
+    cx.simulate_window_visibility_change(app.main, WindowVisibility::Hidden);
+    app.state
+        .update(cx, |state, cx| state.unlock_unsaved_vault(cx));
+    assert!(app.unlock(PASSWORD, cx));
+    waits(cx);
+
+    cx.update(|cx| cx.remove_global::<MainWindow>());
+    app.save(cx);
+    waits(cx);
+}

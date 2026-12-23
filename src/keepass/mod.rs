@@ -5,6 +5,7 @@ pub mod password_gen;
 pub(crate) mod repository;
 mod save_trouble;
 
+pub(crate) use document::{ChangedFile, Unmergeable, key_from_sources};
 pub use document::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryDraft, EntryField, FAVORITE_TAG, FieldQuestion,
     FieldValue, FieldWrite, MutationError, OpenedEntry, OtpDisplay, SaveAbortHandle, SaveError,

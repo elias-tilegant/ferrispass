@@ -10,13 +10,14 @@
 //!    one before, up to [`LONGEST_PAUSE`]. Where trying alone cannot help, as
 //!    with a folder nobody may write to, every pause is the longest one, and
 //!    the screen says what to do instead of promising something. Where the
-//!    same save can never work, as with a file that another program changed,
-//!    there is no timer at all: only a change or somebody who asks starts one
-//!    more try.
+//!    same save can never work, or the person has to decide between two
+//!    versions first, there is no timer at all: only a change or somebody who
+//!    asks starts one more try.
 //! 3. When the Mac wakes up, at a lock, and when somebody asks for a save,
 //!    the next try comes at once and the pauses start small again.
 //! 4. A try is an ordinary save: one writer for each file, the check whether
-//!    somebody else changed the file, and a discard that stops it.
+//!    somebody else changed the file and the merge with it, and a discard that
+//!    stops it.
 //! 5. A vault leaves with the save that works, with a discard, and with the
 //!    lock that throws it away. The service has no timer then.
 //!
@@ -78,7 +79,7 @@ pub(crate) fn try_now(cx: &mut App) {
 /// there is no use in another one.
 fn pause_after(tries: u32, trouble: SaveTrouble) -> Option<Duration> {
     match trouble.remedy() {
-        Remedy::NoSave => None,
+        Remedy::NoSave | Remedy::AChoice => None,
         Remedy::AHand => Some(LONGEST_PAUSE),
         Remedy::Time => {
             let doublings = tries.saturating_sub(1).min(16);

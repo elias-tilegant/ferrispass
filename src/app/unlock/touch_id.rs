@@ -60,10 +60,10 @@ use gpui::{App, AppContext as _, Context, Entity};
 
 use crate::app::{AppState, BiometricAttempt, BiometricLaunch, VaultStatus};
 use crate::biometric::{BiometricError, BiometricResult, RetrieveOptions};
-use crate::keepass::KeePassRepository;
 use zeroize::Zeroizing;
 
 use super::failure::Refusal;
+use super::held::{self, Unlocked};
 
 /// How long the panel's gate waits, after Touch ID, for the app it is about
 /// to fill to come back to the front. GlobalProtect took up to 1.3 seconds
@@ -260,15 +260,16 @@ fn run(
         // macOS has answered. `on_answered` comes first, before the open: the
         // key derivation can take seconds, and the panel must not be without
         // key focus for that long.
-        let Some((password, on_done)) = cx.update(|cx| {
+        let Some((password, held, on_done)) = cx.update(|cx| {
             on_answered(cx);
             let next = state
                 .update(cx, |state, cx| {
-                    take_answer(retrieved, &path, generation, state, cx)
+                    let password = take_answer(retrieved, &path, generation, state, cx)?;
+                    Ok((password, state.held_key(&path)))
                 })
                 .unwrap_or(Err(Answer::Stale));
             match next {
-                Ok(password) => Some((password, on_done)),
+                Ok((password, held)) => Some((password, held, on_done)),
                 Err(answer) => {
                     on_done(answer, cx);
                     None
@@ -281,8 +282,7 @@ fn run(
         let opened = cx.background_spawn(async move {
             // `open` drops `password` (Zeroizing), which wipes the buffer,
             // before the key derivation.
-            let result = KeePassRepository::open(&path, password, keyfile.as_deref())
-                .map_err(|error| Refusal::of(&error, &path, keyfile.as_deref()));
+            let result = held::open(&path, password, keyfile.as_deref(), held);
             BiometricUnlockOutcome::Open {
                 path,
                 result,
@@ -431,7 +431,7 @@ fn note_kdf_confirmation(
 enum BiometricUnlockOutcome {
     Open {
         path: PathBuf,
-        result: Result<crate::keepass::VaultDocument, Refusal>,
+        result: Result<Unlocked, Refusal>,
         /// Generation of the launch that produced this outcome, so a
         /// stale resolution can be discarded.
         generation: u64,
