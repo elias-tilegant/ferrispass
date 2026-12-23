@@ -56,9 +56,6 @@ pub enum EntryStep {
     Full,
     /// Up to 600: in a copied line the dots give way to the words.
     NoCopiedDots,
-    /// Up to 550: the first step has no copy button; the entry it links to
-    /// has one.
-    NoFirstCopy,
     /// Up to 520: labels, gaps, title and tile are smaller, the second action
     /// stands below the button, and short words take the place of long ones.
     Narrow,
@@ -70,9 +67,8 @@ pub enum EntryStep {
 impl EntryStep {
     /// Every step with the widest entry it holds for, in points at text size
     /// 13. The first has no limit.
-    pub const BORDERS: [(EntryStep, f32); 4] = [
+    pub const BORDERS: [(EntryStep, f32); 3] = [
         (Self::NoCopiedDots, 600.),
-        (Self::NoFirstCopy, 550.),
         (Self::Narrow, 520.),
         (Self::Stacked, 340.),
     ];
@@ -133,11 +129,6 @@ impl EntryShape {
     /// Whether a copied line still shows its dots beside the words.
     pub fn copied_dots(self) -> bool {
         self.step < EntryStep::NoCopiedDots
-    }
-
-    /// Whether the first step still has its copy button.
-    pub fn first_copy(self) -> bool {
-        self.step < EntryStep::NoFirstCopy
     }
 
     /// The side margin of the column, in pixels.
@@ -234,9 +225,7 @@ mod tests {
             (900., EntryStep::Full),
             (600.5, EntryStep::Full),
             (600., EntryStep::NoCopiedDots),
-            (550.5, EntryStep::NoCopiedDots),
-            (550., EntryStep::NoFirstCopy),
-            (520.5, EntryStep::NoFirstCopy),
+            (520.5, EntryStep::NoCopiedDots),
             (520., EntryStep::Narrow),
             (340.5, EntryStep::Narrow),
             (340., EntryStep::Stacked),
@@ -283,27 +272,18 @@ mod tests {
         let shapes = [
             EntryStep::Full,
             EntryStep::NoCopiedDots,
-            EntryStep::NoFirstCopy,
             EntryStep::Narrow,
             EntryStep::Stacked,
         ]
         .map(EntryShape::of);
-        let read = shapes.map(|shape| {
-            (
-                shape.copied_dots(),
-                shape.first_copy(),
-                shape.narrow(),
-                shape.stacked(),
-            )
-        });
+        let read = shapes.map(|shape| (shape.copied_dots(), shape.narrow(), shape.stacked()));
         assert_eq!(
             read,
             [
-                (true, true, false, false),
-                (false, true, false, false),
-                (false, false, false, false),
-                (false, false, true, false),
-                (false, false, true, true),
+                (true, false, false),
+                (false, false, false),
+                (false, true, false),
+                (false, true, true),
             ]
         );
         for pair in shapes.windows(2) {
@@ -322,7 +302,6 @@ mod tests {
             (1180., true, 628., EntryStep::Full),
             (1180., false, 844., EntryStep::Full),
             (1072., true, 520., EntryStep::Narrow),
-            (1102., true, 550., EntryStep::NoFirstCopy),
             (1152., true, 600., EntryStep::NoCopiedDots),
         ] {
             let window = px(window);

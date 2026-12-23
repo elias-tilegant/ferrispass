@@ -17,9 +17,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, accesskit::Live, div, prelude::FluentBuilder as _, px, relative,
+    App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    accesskit::Live, div, prelude::FluentBuilder as _, px, relative,
 };
 
 use super::EntryShape;
@@ -27,7 +27,7 @@ use super::axis::{Hairline, label, line, thirds};
 use super::control::{Press, QuietVerb, Tool, VerbTone, outside_ring};
 use super::main_action::MainAction;
 use super::mark::VaultMark;
-use super::name::{CutValue, FadingName, Yielding, seen, wrapped};
+use super::name::{CutValue, FadingName, seen, wrapped};
 use super::nodes::{announced, spoken};
 use super::tile::EntryTile;
 use crate::ui::ds::ActiveTokens as _;
@@ -47,6 +47,9 @@ const TITLE_LINES: usize = 2;
 /// The most a narrow first step gives to what is done about it, so that the
 /// name of the other entry keeps the rest.
 const STEP_SHARE: f32 = 0.6;
+
+/// The same while the button that copies stands behind it.
+const STEP_SHARE_BESIDE_A_TOOL: f32 = 0.45;
 
 /// Between what an entry is and where it belongs.
 const DOT: &str = "·";
@@ -448,31 +451,20 @@ impl RenderOnce for FirstStep {
                     .text_color(colors.text_tertiary.hsla),
             );
         let said_id = (self.press.id.clone(), "said");
+        // The button that copies is always there, under those of the fields. A
+        // verb without room for its words gets smaller.
+        let tool = self
+            .tool
+            .filter(|_| self.said.is_none())
+            .map(|tool| div().flex_none().mr(u(-dimension::SPACE_6)).child(tool));
         let (way, ringed) = self.press.make(way, window, cx);
         let way = spoken(way).children(
             ringed.then(|| outside_ring(colors.focus_ring.hsla, Some(dimension::RADIUS_SM))),
         );
-        let then: AnyElement = match self.said {
-            None => div()
-                .flex()
-                .flex_1()
-                .min_w(px(0.))
-                .items_center()
-                // Without a verb the button stays where the other copies are.
-                .map(|this| {
-                    if self.verb.is_some() {
-                        this.justify_between()
-                    } else {
-                        this.justify_end()
-                    }
-                })
-                .children(self.verb.map(|verb| verb.in_shape(shape)))
-                .children(
-                    self.tool
-                        .filter(|_| shape.first_copy())
-                        .map(|tool| Yielding::new(div().mr(u(-dimension::SPACE_6)).child(tool))),
-                )
-                .into_any_element(),
+        let then = match self.said {
+            None => self
+                .verb
+                .map(|verb| verb.in_shape(shape).into_any_element()),
             Some(words) => {
                 let line = div()
                     .id(said_id)
@@ -490,27 +482,42 @@ impl RenderOnce for FirstStep {
                     .font_features(tabular_figures())
                     .text_color(colors.text_secondary.hsla)
                     .child(words.clone());
-                announced(line, words, Live::Polite).into_any_element()
+                Some(announced(line, words, Live::Polite).into_any_element())
             }
         };
         let value = if shape.narrow() {
+            // Without a button the words of the verb end at the edge, and not
+            // its box.
+            let (share, over) = match tool {
+                Some(_) => (STEP_SHARE_BESIDE_A_TOOL, 0.),
+                None => (STEP_SHARE, -dimension::SPACE_8),
+            };
             div()
                 .flex()
                 .items_center()
                 .justify_between()
                 .gap(u(dimension::SPACE_4))
                 .child(way)
-                .child(
+                .children(then.map(|then| {
                     div()
                         .flex()
                         .flex_none()
-                        .max_w(relative(STEP_SHARE))
+                        .max_w(relative(share))
                         .items_center()
-                        .mr(u(-dimension::SPACE_8))
-                        .child(then),
-                )
+                        .ml_auto()
+                        .mr(u(over))
+                        .child(then)
+                }))
+                .children(tool)
         } else {
-            thirds(way, Some(then))
+            let then = div()
+                .flex()
+                .flex_1()
+                .min_w(px(0.))
+                .items_center()
+                .child(div().flex().flex_1().min_w(px(0.)).children(then))
+                .children(tool);
+            thirds(way, Some(then.into_any_element()))
         };
         line(
             shape,
@@ -787,12 +794,11 @@ mod tests {
     }
 
     /// The name of the other entry keeps its room beside whatever is done
-    /// about it, and nothing leaves the line. A verb that needs all of its
-    /// third stands there without the button.
+    /// about it, and nothing leaves the line. A verb without room for its
+    /// words gets smaller, and the button that copies is always there.
     #[gpui::test]
     fn the_first_step_keeps_its_name(cx: &mut TestAppContext) {
-        let mut copies = std::collections::BTreeSet::new();
-        for width in [320., 350., 521., 551., 601., 644.] {
+        for width in [320., 350., 521., 601., 644.] {
             for verb in ["Eintippen", "In GlobalProtect eintippen und verbinden"] {
                 for said in [None, Some("An GlobalProtect übergeben, 10:43")] {
                     let shape = EntryShape::for_width(px(width), px(13.));
@@ -830,13 +836,10 @@ mod tests {
                         assert!(then.right() <= tool.left() + px(0.5), "{at}: {tool:?}");
                         assert!(tool.right() <= edge, "{at}: {tool:?}");
                     }
-                    if said.is_none() && shape.first_copy() {
-                        copies.insert((verb.len() > 20, tool.is_some()));
-                    }
+                    assert_eq!(tool.is_some(), said.is_none(), "{at}");
                 }
             }
         }
-        assert!(copies.contains(&(false, true)) && copies.contains(&(true, false)));
     }
 
     /// Where the place has no room beside what the entry is, it stands on a
@@ -897,43 +900,32 @@ mod tests {
         }
     }
 
-    /// A narrow entry leaves out the button that copies the other entry's
-    /// password: that entry has it.
-    #[gpui::test]
-    fn a_narrow_first_step_has_no_copy(cx: &mut TestAppContext) {
-        for (step, tools) in [(EntryStep::Full, 1), (EntryStep::Narrow, 0)] {
-            let shape = EntryShape::of(step);
-            let said = heard::of(cx, move |_, _| {
-                FirstStep::new("first", shape, "First", "Nordhafen GP", "Open Nordhafen GP")
-                    .copy(Tool::new("copy", FpIcon::Copy, "Copy"))
-                    .into_any_element()
-            });
-            let copies = said.iter().filter(|node| node.name == "Copy").count();
-            assert_eq!(copies, tools, "{step:?}");
-        }
-    }
-
-    /// The button that copies stands under those of the fields, whether or
-    /// not a verb stands before it.
+    /// The button that copies stands under those of the fields at every
+    /// width, whether or not a verb stands before it.
     #[gpui::test]
     fn the_copy_of_the_first_step_keeps_to_the_edge(cx: &mut TestAppContext) {
-        let shape = EntryShape::default();
-        let edges = ["a verb", "no verb", "a field"].map(|line| {
-            let cx = probe::window(cx, move |_, _| {
-                let step = FirstStep::new("first", shape, "First", "Nordhafen GP", "Open")
-                    .copy(Tool::new("copy", FpIcon::Copy, "Copy"));
-                let verb = QuietVerb::new("type", "Type in").on_click(|_, _, _| {});
-                let field = FieldLine::text("field", shape, "User", "nora");
-                let line = match line {
-                    "a verb" => step.verb(verb).into_any_element(),
-                    "no verb" => step.into_any_element(),
-                    _ => field.on_copy("Copy user", |_, _, _| {}).into_any_element(),
-                };
-                div().w(px(620.)).child(line).into_any_element()
+        for width in [300., 360., 521., 601., 644.] {
+            let shape = EntryShape::for_width(px(width), px(13.));
+            let edges = ["a verb", "no verb", "a field"].map(|line| {
+                let cx = probe::window(cx, move |_, _| {
+                    let step = FirstStep::new("first", shape, "First", "Nordhafen GP", "Open")
+                        .copy(Tool::new("copy", FpIcon::Copy, "Copy"));
+                    let verb = QuietVerb::new("type", "Type in").on_click(|_, _, _| {});
+                    let field = FieldLine::text("field", shape, "User", "nora");
+                    let line = match line {
+                        "a verb" => step.verb(verb).into_any_element(),
+                        "no verb" => step.into_any_element(),
+                        _ => field.on_copy("Copy user", |_, _, _| {}).into_any_element(),
+                    };
+                    div()
+                        .w(px(width - 2. * shape.margin()))
+                        .child(line)
+                        .into_any_element()
+                });
+                cx.debug_bounds("fp-tool").expect("a button").right()
             });
-            cx.debug_bounds("fp-tool").expect("a button").right()
-        });
-        assert_eq!(edges, [edges[0]; 3]);
+            assert_eq!(edges, [edges[0]; 3], "at {width}");
+        }
     }
 
     /// The name of the other entry opens it, with a ring for the keyboard.

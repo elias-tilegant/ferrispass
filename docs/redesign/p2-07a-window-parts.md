@@ -63,7 +63,6 @@ Everything stands on one axis: labels end on its left, values start on its right
 | Entry up to, at text size 13 | What it gives up |
 |---|---|
 | 600 | In a copied line the dots give way to the words |
-| 550 | The first step has no copy button |
 | 520 | Smaller labels, gaps, title and tile, the second action below the first, short words |
 | 340 | The label stands above its value |
 
