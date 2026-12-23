@@ -87,6 +87,30 @@ impl AppState {
             })
     }
 
+    /// The file has the vault as it was at `generation`, whether or not macOS
+    /// has confirmed that.
+    pub(super) fn note_in_file(
+        &mut self,
+        target: &Path,
+        session_id: VaultSessionId,
+        generation: Option<u64>,
+    ) {
+        let is_open = self.active_vault_session_id == Some(session_id);
+        let document = match &mut self.vault {
+            VaultStatus::Open { document, .. } if is_open => Some(document),
+            _ => match self.parked.get_mut(target) {
+                Some(parked) if parked.session_id == session_id => Some(&mut parked.document),
+                _ => {
+                    let behind_the_lock = self.deferred_lock_sessions.get_mut(&session_id);
+                    behind_the_lock.map(|session| &mut session.document)
+                }
+            },
+        };
+        if let (Some(document), Some(generation)) = (document, generation) {
+            document.note_in_file(generation);
+        }
+    }
+
     /// The next save of the vault: its whole content, or only the question
     /// that is still open when the file has it already.
     fn what_to_write(&self, target: &Path, session_id: VaultSessionId) -> Option<Writing> {
@@ -206,6 +230,9 @@ impl AppState {
                         None
                     }
                 };
+                if receipt.is_some() {
+                    state.note_in_file(&target, session_id, generation);
+                }
                 let durable = receipt.as_ref().is_some_and(|receipt| receipt.is_durable());
                 if let Some(error) = receipt
                     .as_ref()

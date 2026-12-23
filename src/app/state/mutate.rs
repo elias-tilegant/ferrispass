@@ -105,6 +105,26 @@ impl AppState {
         bring_back: Option<Deleted>,
         cx: &mut Context<Self>,
     ) -> Result<EditOutcome, MutationError> {
+        let VaultStatus::Open { document, .. } = &mut self.vault else {
+            return Err(MutationError::EntryNotFound);
+        };
+        let outcome = document.save_edit(opened, mine, folder, bring_back)?;
+        if let EditOutcome::Done(done) = &outcome
+            && done.wrote()
+        {
+            self.show_edited_entry(opened.entry_id(), done, cx);
+            self.save_async(cx);
+        }
+        Ok(outcome)
+    }
+
+    /// Lists and strength as they are after an edit of `entry_id`.
+    pub(super) fn show_edited_entry(
+        &mut self,
+        entry_id: &str,
+        done: &EditDone,
+        cx: &mut Context<Self>,
+    ) {
         let VaultStatus::Open {
             document,
             selection,
@@ -116,16 +136,8 @@ impl AppState {
             ..
         } = &mut self.vault
         else {
-            return Err(MutationError::EntryNotFound);
+            return;
         };
-
-        let outcome = document.save_edit(opened, mine, folder, bring_back)?;
-        let EditOutcome::Done(done) = &outcome else {
-            return Ok(outcome);
-        };
-        if !done.wrote() {
-            return Ok(outcome);
-        }
         if let (Some(new_entry), Some(folder)) = (&done.new_entry, &done.moved_to) {
             // As in `create_entry`: show what was just created.
             *selection = LibrarySelection::Group(folder.clone());
@@ -139,13 +151,11 @@ impl AppState {
             last_used,
         ));
         // Re-score; the password may have changed.
-        let saved = done.new_entry.as_deref().unwrap_or(opened.entry_id());
+        let saved = done.new_entry.as_deref().unwrap_or(entry_id);
         if selected_entry_id.as_deref() == Some(saved) {
             *selected_strength = document.strength_for_entry(saved);
         }
         cx.notify();
-        self.save_async(cx);
-        Ok(outcome)
     }
 
     /// Move an entry to the recycle bin (creating one if necessary). Selection

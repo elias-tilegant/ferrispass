@@ -7,9 +7,9 @@ pub(crate) mod repository;
 mod save_trouble;
 
 pub use document::{
-    Deleted, EditDone, EditMerge, EditOutcome, EntryDraft, EntryField, FAVORITE_TAG, FieldQuestion,
-    FieldValue, FieldWrite, MutationError, OpenedEntry, OtpDisplay, SaveAbortHandle, SaveError,
-    SavePayload, SaveReceipt, StrengthReport, VaultDocument, merge_edit,
+    Deleted, EditDone, EditMerge, EditOutcome, Editing, EntryDraft, EntryField, FAVORITE_TAG,
+    FieldQuestion, FieldValue, FieldWrite, MutationError, OpenedEntry, OtpDisplay, SaveAbortHandle,
+    SaveError, SavePayload, SaveReceipt, StrengthReport, VaultDocument, merge_edit,
 };
 pub use repository::KeePassRepository;
 pub use save_trouble::{Remedy, SaveTrouble};

@@ -9,6 +9,8 @@
 
 mod kind;
 mod password;
+mod session;
 
 pub use kind::EditKind;
 pub use password::{PasswordRules, roll, rolled_text, rule_kinds, strength_word, typed_text};
+pub use session::{EditSession, FormField};

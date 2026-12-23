@@ -15,8 +15,10 @@ use std::{
 use thiserror::Error;
 use zeroize::Zeroizing;
 
+mod editing;
 mod entry_edit;
 
+pub use editing::Editing;
 pub use entry_edit::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryField, FieldQuestion, FieldValue, FieldWrite,
     OpenedEntry, merge_edit,
@@ -46,6 +48,12 @@ pub struct VaultDocument {
     /// the user edited the document mid-merge, and installing the merged
     /// copy would silently discard that edit.
     generation: u64,
+    /// The newest `generation` that is in the file.
+    in_file: u64,
+    /// How often a merged database took the place of this one. An entry from
+    /// before cannot be put back into that: the files and icons it refers to
+    /// may have other numbers there.
+    replaced: u64,
     /// Canonical write target plus the exact bytes revision that was opened or
     /// last saved. Shared with background save payloads so a completed save
     /// advances the baseline before a queued save snapshots again.
@@ -139,6 +147,8 @@ impl VaultDocument {
             keyfile_path,
             database_key,
             generation: 0,
+            in_file: 0,
+            replaced: 0,
             storage: Arc::new(Mutex::new(None)),
         }
     }
@@ -165,6 +175,8 @@ impl VaultDocument {
             keyfile_path,
             database_key,
             generation: 0,
+            in_file: 0,
+            replaced: 0,
             storage: Arc::new(Mutex::new(Some(StorageState {
                 path: storage_path,
                 revision,
@@ -348,6 +360,7 @@ impl VaultDocument {
     /// document's credentials or shared storage revision.
     pub fn replace_database(&mut self, database: Database) {
         self.database = database;
+        self.replaced = self.replaced.wrapping_add(1);
         self.refresh_snapshot();
     }
 

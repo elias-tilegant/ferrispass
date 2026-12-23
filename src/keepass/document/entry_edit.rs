@@ -131,6 +131,7 @@ pub struct FieldQuestion {
 
 /// What an entry held when an editor opened it. The editor keeps this next to
 /// what the person types and hands both to [`VaultDocument::save_edit`].
+#[derive(Clone)]
 pub struct OpenedEntry {
     entry_id: String,
     group_id: String,
@@ -168,44 +169,96 @@ impl OpenedEntry {
     /// more after the question, the new value differs from it too, and the
     /// next save asks again.
     pub fn answered(&mut self, question: &FieldQuestion, took_other: bool) {
-        let opened = &mut self.fields;
-        let text = || {
-            question
-                .theirs
-                .as_ref()
-                .map(|value| value.text.clone())
-                .unwrap_or_default()
-        };
-        match &question.field {
-            EntryField::Title => opened.title = text().to_string(),
-            EntryField::Username => opened.username = text().to_string(),
-            EntryField::Password => opened.password = text(),
-            EntryField::Url => opened.url = text().to_string(),
-            EntryField::Notes => opened.notes = text().to_string(),
-            EntryField::OneTimeCode => opened.otp = text(),
-            EntryField::Folder => self.group_id = text().to_string(),
+        let mut theirs = question.theirs.clone();
+        if question.field == EntryField::Folder {
+            self.group_id = theirs.map_or_else(String::new, |folder| folder.text.to_string());
+            return;
+        }
+        // Whether an extra field is protected is compared by itself. An editor
+        // that keeps its own text also keeps the protection it opened with, so
+        // a change of that elsewhere has to go on counting as one.
+        if matches!(question.field, EntryField::Extra(_))
+            && !took_other
+            && !question.removed_here
+            && let Some(was) = self.fields.value(&question.field)
+            && let Some(theirs) = &mut theirs
+        {
+            theirs.protected = was.protected;
+        }
+        self.fields.put(&question.field, theirs);
+    }
+
+    /// Takes over what happened to the entry since it was `seen`.
+    pub(super) fn follow(&mut self, seen: &OpenedEntry, now: &OpenedEntry) {
+        let change = merge_edit(&seen.fields, &now.fields, &seen.fields);
+        for write in change.writes {
+            self.fields.put(&write.field, write.value);
+        }
+        let tags = merge_tags(&seen.fields.tags, &now.fields.tags, &self.fields.tags);
+        if let Some(tags) = tags {
+            self.fields.tags = tags;
+        }
+        if now.group_id != seen.group_id {
+            self.group_id.clone_from(&now.group_id);
+        }
+    }
+}
+
+impl EntryDraft {
+    /// `None` for an extra field that is not there, and for the folder, which
+    /// is no part of the draft.
+    pub fn value(&self, field: &EntryField) -> Option<FieldValue> {
+        let (text, protected) = match field {
+            EntryField::Title => (self.title.as_str(), false),
+            EntryField::Username => (self.username.as_str(), false),
+            EntryField::Password => (self.password.as_str(), true),
+            EntryField::Url => (self.url.as_str(), false),
+            EntryField::Notes => (self.notes.as_str(), false),
+            EntryField::OneTimeCode => (self.otp.as_str(), true),
             EntryField::Extra(key) => {
-                let at = opened
-                    .custom_fields
-                    .iter()
-                    .position(|field| field.key == *key);
-                let was = at.map(|at| opened.custom_fields.remove(at));
-                if let Some(theirs) = &question.theirs {
-                    // Whether the field is protected is compared by itself. An
-                    // editor that keeps its own text also keeps the protection
-                    // it opened with, so a change of that elsewhere has to go
-                    // on counting as one.
-                    let protected = match was {
-                        Some(was) if !took_other && !question.removed_here => was.protected,
-                        _ => theirs.protected,
-                    };
-                    opened.custom_fields.push(CustomField {
-                        key: key.clone(),
-                        value: theirs.text.to_string(),
-                        protected,
-                    });
-                }
+                let extra = self.custom_fields.iter().find(|field| field.key == *key)?;
+                (extra.value.as_str(), extra.protected)
             }
+            EntryField::Folder => return None,
+        };
+        Some(FieldValue::new(text, protected))
+    }
+
+    /// `None` takes an extra field away and empties any other. An extra field
+    /// that is there keeps its place.
+    pub fn put(&mut self, field: &EntryField, value: Option<FieldValue>) {
+        let EntryField::Extra(key) = field else {
+            let text = value.map(|value| value.text).unwrap_or_default();
+            match field {
+                EntryField::Title => self.title = text.to_string(),
+                EntryField::Username => self.username = text.to_string(),
+                EntryField::Password => self.password = text,
+                EntryField::Url => self.url = text.to_string(),
+                EntryField::Notes => self.notes = text.to_string(),
+                EntryField::OneTimeCode => self.otp = text,
+                EntryField::Extra(_) | EntryField::Folder => {}
+            }
+            return;
+        };
+        let at = self.custom_fields.iter().position(|it| it.key == *key);
+        match (at, value) {
+            (Some(at), Some(value)) => {
+                let extra = &mut self.custom_fields[at];
+                *extra = CustomField {
+                    key: key.clone(),
+                    value: value.text.to_string(),
+                    protected: value.protected,
+                };
+            }
+            (None, Some(value)) => self.custom_fields.push(CustomField {
+                key: key.clone(),
+                value: value.text.to_string(),
+                protected: value.protected,
+            }),
+            (Some(at), None) => {
+                self.custom_fields.remove(at);
+            }
+            (None, None) => {}
         }
     }
 }
@@ -805,7 +858,7 @@ impl VaultDocument {
     /// picker leaves the Trash out, but a sync can move the picked folder
     /// there while the editor is open, and the entry would land in the Trash
     /// without anyone having deleted it.
-    fn folder_outside_trash(&self, group_id: &str) -> Result<GroupId, MutationError> {
+    pub(super) fn folder_outside_trash(&self, group_id: &str) -> Result<GroupId, MutationError> {
         let group = find_group_id(&self.database, group_id).ok_or(MutationError::GroupNotFound)?;
         if self.is_in_trash(group) {
             return Err(MutationError::GroupInRecycleBin);
