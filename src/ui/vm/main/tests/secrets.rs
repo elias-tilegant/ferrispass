@@ -12,6 +12,7 @@ use super::clock::{Reveal, Undo};
 use super::index::{Folder, Index, Indexed};
 use super::*;
 use crate::app::read::KnownVault;
+use crate::ui::ds::components::main_window::TileLetter;
 
 /// Every text the model holds, from the index to the page.
 pub(super) fn texts(vm: &MainWindowVm) -> Vec<String> {
@@ -219,6 +220,12 @@ impl Texts {
         }
     }
 
+    fn letter(&mut self, letter: &Option<TileLetter>) {
+        if let Some(letter) = letter {
+            self.say(letter.as_str());
+        }
+    }
+
     fn sidebar(&mut self, sidebar: &SidebarVm) {
         let SidebarVm {
             rows,
@@ -305,11 +312,13 @@ impl Texts {
             state: _,
             sid,
             icon: _,
+            letter,
             starred: _,
             folder,
             client,
             user,
         } = row;
+        self.letter(letter);
         self.key(key);
         self.say(title);
         self.sid(sid);
@@ -363,6 +372,7 @@ impl Texts {
             title,
             sid,
             icon: _,
+            letter,
             production: _,
             what,
             folder,
@@ -383,6 +393,7 @@ impl Texts {
         } = entry;
         self.key(key);
         self.sid(sid);
+        self.letter(letter);
         for text in [title, vault] {
             self.say(text);
         }

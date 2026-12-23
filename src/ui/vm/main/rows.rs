@@ -35,6 +35,7 @@ use crate::domain::FaviconImage;
 use crate::keepass::EntryTimes;
 use crate::tr;
 use crate::ui::ds::components::RowParts;
+use crate::ui::ds::components::main_window::TileLetter;
 
 /// How many days before its date an entry says that it expires. Two weeks
 /// leave time to ask somebody for a new password.
@@ -83,9 +84,8 @@ pub struct EntryRow {
     pub title: SharedString,
     /// What stands under the title: the folders where nothing else says
     /// them, the line or the program, the client where the title does not say
-    /// it, and the user. An entry with none of them says its address or its
-    /// kind. `None` when that is not known either; the title stands alone
-    /// then.
+    /// it, and the user. An entry with none of them says its address. `None`
+    /// without one; the title stands alone then.
     pub second_line: Option<SharedString>,
     pub role: Option<SystemRole>,
     pub production: bool,
@@ -94,6 +94,8 @@ pub struct EntryRow {
     pub sid: Option<Sid>,
     /// The picture on the tile of a web login, when the vault has one.
     pub icon: Option<FaviconImage>,
+    /// What stands on that tile when it has none.
+    pub letter: Option<TileLetter>,
     pub starred: bool,
     // For the name VoiceOver reads.
     pub(super) folder: Option<SharedString>,
@@ -160,7 +162,7 @@ pub enum Density {
 pub enum ListItem {
     /// The head of a group. No key and no click selects it.
     Head(SharedString),
-    Entry(EntryRow),
+    Entry(Box<EntryRow>),
 }
 
 impl ListItem {
@@ -291,7 +293,7 @@ pub(super) fn build(index: &Index, vault: &OpenVault<'_>, asked: &Asked<'_>) -> 
     let items = if searching || matches!(asked.place, Place::RecentlyUsed | Place::Trash) {
         shown
             .iter()
-            .map(|entry| ListItem::Entry(row(index, entry, Said::Nothing, &asked.now)))
+            .map(|entry| ListItem::Entry(Box::new(row(index, entry, Said::Nothing, &asked.now))))
             .collect()
     } else {
         grouped(index, &shown, asked)
@@ -377,24 +379,23 @@ fn grouped(index: &Index, shown: &[&Indexed], asked: &Asked<'_>) -> Rc<[ListItem
                 }));
             }
             let said = Said::Folder(index.folders[group].depth);
-            items.push(ListItem::Entry(row(index, entry, said, &asked.now)));
+            let row = row(index, entry, said, &asked.now);
+            items.push(ListItem::Entry(Box::new(row)));
         }
         return items.into();
     }
-    // Beside SAP systems a website is somebody's portal. A VPN alone says
-    // nothing about work.
-    let at_work = shown.iter().any(|entry| entry.kind == ListKind::Sap);
     let mut last = None;
     let mut heads = 0;
     for entry in shown {
         // Not by the words of the head: a line can be called like a kind.
         let group = (entry.kind, &entry.line);
         if last != Some(group) {
-            items.push(ListItem::Head(kind_head(entry, at_work)));
+            items.push(ListItem::Head(kind_head(entry)));
             last = Some(group);
             heads += 1;
         }
-        items.push(ListItem::Entry(row(index, entry, Said::Line, &asked.now)));
+        let row = row(index, entry, Said::Line, &asked.now);
+        items.push(ListItem::Entry(Box::new(row)));
     }
     // One kind alone, named by nothing but the kind, is what the place says.
     let named = shown.first().is_some_and(|entry| entry.line.is_some());
@@ -424,15 +425,14 @@ fn group_of(index: &Index, top: usize, folder: usize) -> usize {
         .unwrap_or(at)
 }
 
-fn kind_head(entry: &Indexed, at_work: bool) -> SharedString {
+fn kind_head(entry: &Indexed) -> SharedString {
     match entry.kind {
         ListKind::Remote => tr!("main.group.network"),
         ListKind::Sap => entry
             .line
             .clone()
             .unwrap_or_else(|| tr!("main.group.systems")),
-        ListKind::Web if at_work => tr!("main.group.portals"),
-        ListKind::Web => tr!("main.group.websites"),
+        ListKind::Web => tr!("main.kind.web"),
         ListKind::Server => tr!("main.group.servers"),
         ListKind::Password => tr!("main.group.passwords"),
         ListKind::Note => tr!("main.group.notes"),
@@ -486,6 +486,7 @@ fn row(index: &Index, entry: &Indexed, said: Said, now: &DateTime<Local>) -> Ent
         }),
         sid: entry.sid.clone(),
         icon: entry.icon.clone(),
+        letter: entry.letter(),
         starred: entry.starred,
         folder,
         client: entry.client.clone(),
@@ -515,14 +516,16 @@ fn client_words(client: &str) -> SharedString {
     format!("{} {client}", tr!("glossary.sap_client")).into()
 }
 
-/// What stands under a title when there is no folder and no user to name.
-/// An entry that is nothing but a one-time code says so.
+/// What stands under a title when there is no folder and no user to name: the
+/// address, or that it is a one-time code and nothing else. Never the kind,
+/// which the head of the group or the tile says: "Password" under the name of
+/// a Wi-Fi reads like a value.
 fn instead(entry: &Indexed) -> Option<SharedString> {
+    let only_a_code = entry.has_code && entry.kind == ListKind::Other;
     entry
         .address
         .clone()
-        .or_else(|| words::kind(entry.kind))
-        .or_else(|| entry.has_code.then(|| tr!("glossary.one_time_code")))
+        .or_else(|| only_a_code.then(|| tr!("glossary.one_time_code")))
 }
 
 fn place_name(index: &Index, place: &Place, vault: &SharedString) -> SharedString {

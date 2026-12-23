@@ -55,7 +55,7 @@ Cisco and Citrix make a lot besides ways into a network, and `app::kinds` calls 
 
 The kind, the role of a system and whether it is production come from every field, protected ones included. Every text comes from what the page may show. Where a field is protected and the title says a system, a client or a program instead, the title counts only while it says the same as the field.
 
-A Wi-Fi password is therefore a "Password" and not a "Login". The last one is told by what is not there, which is no certain sign, so neither the row nor the page names a kind for it. A row with nothing else to say has no second line. Each kind has one key in `locales/glossary.yml`, so its word changes in one place for the whole app. The rule belongs into `app::kinds`, so that quick access says the same; it stands in `ListKind::of` until then.
+A Wi-Fi password is therefore a "Password" and not a "Login". The last one is told by what is not there, which is no certain sign, so neither the row nor the page names a kind for it. The second line of a row never names the kind: the tile shows it. A row with nothing else to say has no second line. Each kind has one key in `locales/glossary.yml`, so its word changes in one place for the whole app. The rule belongs into `app::kinds`, so that quick access says the same; it stands in `ListKind::of` until then.
 
 SAP systems are still recognised by a title of the form "SID client" alone. In a private vault "BMW 320" has that form and is shown as an SAP system. That too is for `app::kinds` to settle, for every window at once.
 
@@ -63,7 +63,7 @@ SAP systems are still recognised by a title of the form "SID client" alone. In a
 
 The standard word is "Folders". When somebody called a folder of the first level "Customers" or "Kunden", the folders in it stand under a head of their own, in front of the others, and are groups of their own in the list. The head says what that folder is called, so it is the person's word and not one of ours. It is never guessed from what the entries hold. `holds_customers` in `index.rs` is the one place that decides it, and the place to read a mark on a single folder once the vault has one.
 
-Websites stand under "Portals" only beside SAP systems. A VPN or a video call says nothing about work, so in a private vault they stay "Websites".
+Websites stand under "Logins" in every vault. An SAP system, a VPN or a video call beside them does not change the word.
 
 A vault without SAP says no word about it. `a_private_vault_says_no_word_about_sap` goes through a household's vault in both languages.
 
@@ -213,7 +213,7 @@ Each rule was taken out once on 2026-12-23, and at least one test failed each ti
 | A gap is claimed although another folder may hold the system | `no_gap_is_claimed_for_a_system_the_customer_may_have` |
 | Any remote access counts as the way in | `only_a_vpn_that_is_told_for_certain_is_a_first_step` |
 | A VPN in no folder counts as the way in | `a_vpn_in_no_folder_is_nobodys_first_step`, `what_lies_loose_beside_a_vpn_is_not_behind_it` |
-| A VPN or the name of Cisco or Citrix changes what a website is called | `a_vpn_or_a_video_call_does_not_make_portals_of_websites` |
+| The name of Cisco or Citrix makes a remote access of a website | `a_website_is_a_login_beside_a_vpn_and_for_a_video_call` |
 | A row leaves out a client the title does not say | `systems_that_differ_only_by_client_are_told_apart` |
 | The head of the list names the innermost folder only | `the_head_of_a_folder_says_whose_it_is` |
 | Two vaults of one name look the same somewhere | `a_vault_has_the_same_name_wherever_it_is_said` |

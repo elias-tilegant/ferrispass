@@ -26,7 +26,7 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
     Announcement, ENTRY_ROW_GAP, EntryList, EntryRow, EntryTile, FOLD, GROUP_HEAD,
     GROUP_HEAD_STICKS, GroupHead, KindWord, ListHead, ListZone, QuietVerb, RowName, RowWord,
-    SearchCapsule, Tool, Voice, WindowThread, more_below,
+    SearchCapsule, TileLetter, Tool, Voice, WindowThread, more_below,
 };
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
@@ -635,7 +635,13 @@ pub(super) fn row_id(name: &'static str, row: &RowVm) -> ElementId {
 
 /// A row as the parts draw it, with what the model says of the entry.
 pub(super) fn row_part(id: ElementId, row: &RowVm, vault: SharedString) -> EntryRow {
-    let tile = tile(row.kind, row.sid.as_ref(), row.icon.clone(), row.production);
+    let tile = tile(
+        row.kind,
+        row.sid.as_ref(),
+        row.icon.clone(),
+        row.letter.clone(),
+        row.production,
+    );
     let mut name = RowName::new(row.parts(&vault));
     if let Some(state) = row.state_word() {
         name = name.state(state);
@@ -653,18 +659,20 @@ pub(super) fn row_part(id: ElementId, row: &RowVm, vault: SharedString) -> Entry
     drawn
 }
 
-/// The tile of an entry: the id of a system, its own icon, or the glyph of
-/// its kind. A key stands for an entry nothing says the kind of.
+/// The tile of an entry: the id of a system, its own icon, the letter of a
+/// website, or the glyph of its kind. A key stands for an entry nothing says
+/// the kind of.
 pub(super) fn tile(
     kind: ListKind,
     sid: Option<&Sid>,
     icon: Option<FaviconImage>,
+    letter: Option<TileLetter>,
     production: bool,
 ) -> EntryTile {
     let tile = match (sid, icon, kind) {
         (Some(sid), ..) => EntryTile::monogram(sid),
-        (None, Some(icon), _) => EntryTile::website(Some(icon)),
-        (None, None, ListKind::Web) => EntryTile::website(None),
+        (None, Some(icon), _) => EntryTile::website(Some(icon), letter),
+        (None, None, ListKind::Web) => EntryTile::website(None, letter),
         (None, None, ListKind::Sap) => EntryTile::new(FpIcon::TypeSap),
         (None, None, ListKind::Remote) => EntryTile::new(FpIcon::TypeRemote),
         (None, None, ListKind::Server) => EntryTile::new(FpIcon::TypeServer),

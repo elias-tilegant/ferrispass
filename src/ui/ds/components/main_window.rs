@@ -64,4 +64,4 @@ pub use nodes::Announcement;
 pub use sheet::{GROUND_MARGIN, WindowGround, sheet_radius};
 pub use sidebar::{PlaceRow, PlaceZone, Sidebar, SyncLine, SyncState, moved};
 pub use system_line::{SystemLine, SystemRole, SystemStop};
-pub use tile::EntryTile;
+pub use tile::{EntryTile, TileLetter};

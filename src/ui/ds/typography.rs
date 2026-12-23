@@ -105,6 +105,10 @@ pub enum TextStyle {
     MonogramMd,
     /// The system id on a type tile, such as "NHP".
     Monogram,
+    /// The first letter of a website's name on the large tile.
+    LetterLg,
+    /// The same on a type tile.
+    Letter,
     /// A one-time code.
     Code,
     /// Large type for typing a secret by hand.
@@ -113,7 +117,7 @@ pub enum TextStyle {
 
 impl TextStyle {
     /// Every style, from the largest UI style down, then the mono ones.
-    pub const ALL: [TextStyle; 18] = [
+    pub const ALL: [TextStyle; 20] = [
         Self::Display,
         Self::Title1,
         Self::Search,
@@ -130,6 +134,8 @@ impl TextStyle {
         Self::MonogramLg,
         Self::MonogramMd,
         Self::Monogram,
+        Self::LetterLg,
+        Self::Letter,
         Self::Code,
         Self::Typing,
     ];
@@ -154,6 +160,8 @@ impl TextStyle {
             Self::MonogramLg => (19.0, 24.0, MONO_MEDIUM, Mono),
             Self::MonogramMd => (17.0, 22.0, MONO_MEDIUM, Mono),
             Self::Monogram => (11.0, 14.0, MONO_MEDIUM, Mono),
+            Self::LetterLg => (28.0, 34.0, MONO_MEDIUM, Mono),
+            Self::Letter => (16.0, 20.0, MONO_MEDIUM, Mono),
             Self::Code => (22.0, 28.0, MONO_MEDIUM, Mono),
             Self::Typing => (48.0, 56.0, REGULAR, Mono),
         }
@@ -286,6 +294,8 @@ mod tests {
             TextStyle::MonogramLg => "monogram.lg",
             TextStyle::MonogramMd => "monogram.md",
             TextStyle::Monogram => "monogram",
+            TextStyle::LetterLg => "letter.lg",
+            TextStyle::Letter => "letter",
             TextStyle::Code => "code",
             TextStyle::Typing => "typing",
         }
@@ -727,7 +737,10 @@ mod tests {
     fn no_uppercase_in_new_modules() {
         // Built from pieces so this file does not match its own pattern.
         const UPPERCASE: &str = concat!("to_upper", "case()");
-        let found = lines_with(&[UPPERCASE], &[]);
+        // The one letter on the tile of a website is a capital, as at the
+        // beginning of a name.
+        let tile = "src/ui/ds/components/main_window/tile.rs";
+        let found = lines_with(&[UPPERCASE], &[tile]);
         assert!(
             found.is_empty(),
             "the design has no capitals, write the text as it is shown:\n{}",

@@ -1067,7 +1067,7 @@ fn an_entry_says_no_kind_it_does_not_have() {
             entry(
                 ListKind::Note,
                 Some("Notiz"),
-                Some("Notiz"),
+                None,
                 "Notiz Alarmanlage, Privat"
             )
         );
@@ -1076,7 +1076,7 @@ fn an_entry_says_no_kind_it_does_not_have() {
             entry(
                 ListKind::Password,
                 Some("Passwort"),
-                Some("Passwort"),
+                None,
                 "Passwort WLAN, Privat"
             )
         );

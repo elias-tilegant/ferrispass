@@ -175,6 +175,7 @@ impl On<'_> {
             page.kind,
             page.sid.as_ref(),
             page.icon.clone(),
+            page.letter.clone(),
             page.production,
         );
         let mut title = EntryTitle::new("main-title", self.shape, tile, page.title.clone())

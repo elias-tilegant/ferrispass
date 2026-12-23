@@ -21,8 +21,9 @@ use ferrispass::ui::ds::components::main_window::{
     EntryShape, EntryStep, EntryTile, EntryTitle, EntryTop, Fact, Facts, FieldLine, FirstStep,
     GroupHead, HiddenField, KindWord, ListHead, ListZone, MainAction, MoreFields, NoteText, Notice,
     NoticeTone, PlaceRow, PlaceZone, QuietVerb, RowName, RowWord, SaveButton, SearchCapsule,
-    SelectField, Sidebar, StateLine, SyncLine, SyncState, SystemLine, SystemRole, SystemStop, Tool,
-    Underlay, VaultMark, Voice, WindowGround, WindowThread, entry_width, list_width,
+    SelectField, Sidebar, StateLine, SyncLine, SyncState, SystemLine, SystemRole, SystemStop,
+    TileLetter, Tool, Underlay, VaultMark, Voice, WindowGround, WindowThread, entry_width,
+    list_width,
 };
 use ferrispass::ui::ds::components::{Chest, RowParts, ThreadState};
 use ferrispass::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -114,7 +115,7 @@ impl Samples {
     }
 
     fn website(&self, site: Site) -> EntryTile {
-        EntryTile::website(self.icons[site as usize].clone())
+        EntryTile::website(self.icons[site as usize].clone(), None)
     }
 
     /// Puts the texts an input keeps as it was given them into the current
@@ -657,7 +658,7 @@ fn groups(samples: &Samples) -> Vec<(SharedString, Vec<EntryRow>)> {
             ],
         ),
         (
-            say("Portale", "Portals"),
+            "Logins".into(),
             vec![
                 other(
                     say("Lieferantenportal", "Supplier portal"),
@@ -1485,7 +1486,7 @@ fn row_parts(samples: &Samples, cx: &App) -> Div {
                 "Nordhafen Wiki".into(),
                 account,
                 SharedString::from("Login"),
-                EntryTile::website(None),
+                EntryTile::website(None, TileLetter::of("Nordhafen Wiki")),
             ),
         ),
         ("compact", quality("r10").compact(true)),

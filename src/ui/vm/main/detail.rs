@@ -25,6 +25,7 @@ use crate::domain::{CustomField, FaviconImage, VaultEntry};
 use crate::i18n::fmt;
 use crate::launch;
 use crate::launch::sap::{KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_USER, normalize_client};
+use crate::ui::ds::components::main_window::TileLetter;
 use crate::{tp, tr};
 
 /// Whether SAP GUI is on this Mac. Nothing in the app looks for it yet, so
@@ -266,6 +267,8 @@ pub struct DetailVm {
     pub title: SharedString,
     pub sid: Option<Sid>,
     pub icon: Option<FaviconImage>,
+    /// What stands on the tile of a website without one.
+    pub letter: Option<TileLetter>,
     pub production: bool,
     /// "Production system", "Login". `None` when nothing says for
     /// certain what the entry is.
@@ -322,6 +325,7 @@ pub(super) fn build(
         title: entry.title(),
         sid: entry.sid.clone(),
         icon: entry.icon.clone(),
+        letter: entry.letter(),
         production: entry.production,
         what: entry
             .role

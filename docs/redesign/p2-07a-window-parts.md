@@ -34,7 +34,7 @@ A folder stands 16 further in than the one it is in, down to the fourth level; d
 | `EntryList` | The rows. One stop for Tab, a fade while more follows, a group head that sticks. The window says when it is `empty`, and then Tab passes it by, or `unselected`, and then the list has the ring that otherwise its selected row has | Places, which stand in a `PlaceZone` |
 | `GroupHead` | The name of a group, 34 high, 28 over compact rows, and in a form that sticks | A heading for VoiceOver: it writes no node. In the form that sticks it takes the clicks on the rows it hides |
 | `EntryRow` | One entry, 44 high or compact with 28. It says what the row shows, and in full where the row fades | A result in the quick access panel, which has `Row` |
-| `EntryTile` | The square of an entry, in the row and large in the title. A website icon takes its place when it has the pixels for it, and else stands on it in its own size | An icon next to words, for which there is a glyph |
+| `EntryTile` | The square of an entry, in the row and large in the title. A website icon takes its place when it has the pixels for it, and else stands on it in its own size. A website without an icon has the first letter of its name there, `TileLetter`, so that a list of websites is no column of the same globe. The globe is left for a name without a letter and for compact rows | An icon next to words, for which there is a glyph |
 | `FadingName` | A name that may be too long. Its last 24 points fade and a tooltip has all of it | A host or a number: both of their ends say something, so they lose their middle |
 
 `list_width` says how wide the list is in a window.
@@ -153,7 +153,7 @@ A notice of another tone, the count in the editor and what is still missing are 
 
 ## Tokens
 
-New in `design/tokens.json`: `ground.*`, `bg.entry`, `bg.entry.hover`, `entry.line`, `ground.mark.edge`, `ground.selected.focus`, `clipboard.thread.rest`, the sizes `height.list.head` (58), `height.tile.lg` (60) and `radius.tile.lg` (14), and the text styles `identifier`, `monogram.lg` and `monogram.md`. `width.sidebar` is 224.
+New in `design/tokens.json`: `ground.*`, `bg.entry`, `bg.entry.hover`, `entry.line`, `ground.mark.edge`, `ground.selected.focus`, `clipboard.thread.rest`, the sizes `height.list.head` (58), `height.tile.lg` (60) and `radius.tile.lg` (14), and the text styles `identifier`, `monogram.lg`, `monogram.md`, `letter.lg` and `letter`. `width.sidebar` is 224.
 
 The vault colors changed in light, so that one value reaches 3:1 on paper and on the ground: teal, plum, moss and slate. With increased contrast they keep the darker values made for paper, and on the ground each dot gets a ring in `ground.text`.
 
@@ -205,6 +205,7 @@ Names, hosts and icons are made up. The lock button is the chest, `Chest`, whose
 | Nothing lies on anything else | `a_long_label_takes_more_lines`, `the_landscape_stands_under_the_label`, `a_notice_keeps_its_sign_beside_the_sentence`, `the_first_step_keeps_its_name`, `the_words_of_a_copy_keep_to_their_room`, `no_column_reaches_into_the_next`, `the_bar_has_room_for_long_words`, `fields_go_on_below_with_their_labels`, `every_word_of_a_row_keeps_its_room`, `a_name_keeps_its_room_at_every_depth` |
 | Words give way before they are cut | `the_count_is_never_cut`, `the_question_shows_at_every_width`, `many_kinds_stay_inside_the_head`, `no_line_starts_with_the_dot` |
 | A website icon is never drawn larger than it is | `a_website_icon_fills_its_tile_or_stands_on_it` |
+| A website without an icon shows its letter, and the globe where there is none | `a_website_has_the_letter_of_its_name`, `a_website_without_an_icon_shows_its_letter` |
 | The samples of a private person say nothing about work | `a_private_vault_says_nothing_about_work` |
 | A copy moves nothing | `a_copy_does_not_move_the_lines`, `a_shown_secret_does_not_move_when_it_is_copied`, `the_state_line_moves_nothing` |
 

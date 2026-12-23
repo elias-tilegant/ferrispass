@@ -3,11 +3,13 @@
 //!
 //! It shows what [`Tile`](super::super::Tile) shows, the glyph of a kind, the
 //! three letters of an SAP system or the website's own icon, and differs in
-//! two things. A website's icon takes the place of the tile and has its round
-//! corners when it has about as many pixels; one with fewer stands on the tile
-//! with round corners of its own. No icon is drawn larger than it is, which is
-//! the rule for all that comes from a vault. And the edge is the line of the
-//! entry, which shows on the second tone of the sheet too.
+//! three things. A website without an icon has the first letter of its name
+//! there, so that a list of them is no column of globes. A website's icon
+//! takes the place of the tile and has its round corners when it has about as
+//! many pixels; one with fewer stands on the tile with round corners of its
+//! own. No icon is drawn larger than it is, which is the rule for all that
+//! comes from a vault. And the edge is the line of the entry, which shows on
+//! the second tone of the sheet too.
 //!
 //! The tile writes no node: the row and the title say what it shows.
 
@@ -18,6 +20,7 @@ use gpui::{
 };
 
 use super::EntryShape;
+use super::name::joins;
 use crate::app::kinds::Sid;
 use crate::domain::FaviconImage;
 use crate::ui::ds::ActiveTokens as _;
@@ -36,11 +39,37 @@ const ICON_ROOM: (f32, f32) = (20., 36.);
 /// adds to a tile, so that an icon does not go back into a frame for it.
 const FILLS: f32 = 0.85;
 
+/// The letter that stands for a website: the first letter or digit of its
+/// name, with the accents that belong to it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TileLetter(SharedString);
+
+impl TileLetter {
+    /// `None` for a name without a letter and without a digit.
+    pub fn of(name: &str) -> Option<Self> {
+        let mut rest = name.chars().skip_while(|c| !c.is_alphanumeric());
+        let first = rest.next()?;
+        let mut upper = first.to_uppercase();
+        // "\u{df}" would become two letters.
+        let mut letter = match (upper.next(), upper.next()) {
+            (Some(one), None) => String::from(one),
+            _ => String::from(first),
+        };
+        letter.extend(rest.take_while(|c| joins(*c)));
+        Some(Self(letter.into()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Clone)]
 enum Face {
     Glyph(FpIcon),
     Monogram(SharedString),
-    Website(FaviconImage),
+    Letter(TileLetter),
+    Website(FaviconImage, Option<TileLetter>),
 }
 
 /// How large the tile is.
@@ -73,9 +102,14 @@ impl EntryTile {
         Self::of(Face::Monogram(sid.as_str().to_string().into()))
     }
 
-    /// A web login: its own icon from the vault, or the globe.
-    pub fn website(icon: Option<FaviconImage>) -> Self {
-        Self::of(icon.map_or(Face::Glyph(FpIcon::TypeWeb), Face::Website))
+    /// A web login: its own icon from the vault, else the letter of its
+    /// name, else the globe.
+    pub fn website(icon: Option<FaviconImage>, letter: Option<TileLetter>) -> Self {
+        Self::of(match (icon, letter) {
+            (Some(icon), letter) => Face::Website(icon, letter),
+            (None, Some(letter)) => Face::Letter(letter),
+            (None, None) => Face::Glyph(FpIcon::TypeWeb),
+        })
     }
 
     fn of(face: Face) -> Self {
@@ -151,7 +185,7 @@ impl RenderOnce for EntryTile {
             let room = u(points).to_pixels(window.rem_size());
             icon.fitted(room, window.scale_factor())
         };
-        if let Face::Website(icon) = &self.face
+        if let Face::Website(icon, _) = &self.face
             && !bare
             && let Some(extent) = fitted(icon, side)
             && extent.width == extent.height
@@ -189,22 +223,34 @@ impl RenderOnce for EntryTile {
                 .when(large, |this| this.size(u(GLYPH_LG)))
                 .text_color(ink)
         };
-        let face: AnyElement = match self.face {
-            Face::Glyph(icon) => drawn(icon).into_any_element(),
-            Face::Monogram(_) if bare => drawn(FpIcon::TypeSap).into_any_element(),
-            Face::Monogram(letters) => div()
+        let letters = |letters: SharedString, style: TextStyle| {
+            div()
                 .debug_selector(|| "fp-entry-tile-letters".into())
                 .flex_none()
                 .whitespace_nowrap()
-                .map(|this| match self.size {
-                    Size::Large(shape) if shape.narrow() => this.text_style(TextStyle::MonogramMd),
-                    Size::Large(_) => this.text_style(TextStyle::MonogramLg),
-                    _ => this.text_style(TextStyle::Monogram),
-                })
+                .text_style(style)
                 .text_color(ink)
                 .child(letters)
-                .into_any_element(),
-            Face::Website(icon) => {
+                .into_any_element()
+        };
+        let letter = |letter: Option<TileLetter>| match letter {
+            Some(letter) if large => letters(letter.0, TextStyle::LetterLg),
+            Some(letter) if !bare => letters(letter.0, TextStyle::Letter),
+            _ => drawn(FpIcon::TypeWeb).into_any_element(),
+        };
+        let face: AnyElement = match self.face {
+            Face::Glyph(icon) => drawn(icon).into_any_element(),
+            Face::Monogram(_) if bare => drawn(FpIcon::TypeSap).into_any_element(),
+            Face::Monogram(sid) => letters(
+                sid,
+                match self.size {
+                    Size::Large(shape) if shape.narrow() => TextStyle::MonogramMd,
+                    Size::Large(_) => TextStyle::MonogramLg,
+                    _ => TextStyle::Monogram,
+                },
+            ),
+            Face::Letter(first) => letter(Some(first)),
+            Face::Website(icon, first) => {
                 let (room, radius) = match self.size {
                     Size::Large(_) => (ICON_ROOM.1, dimension::RADIUS_MD),
                     Size::Row => (ICON_ROOM.0, dimension::RADIUS_XS),
@@ -213,7 +259,7 @@ impl RenderOnce for EntryTile {
                 match fitted(&icon, room) {
                     Some(extent) => rounded(&icon, extent, radius).into_any_element(),
                     // Too small to show anything.
-                    None => drawn(FpIcon::TypeWeb).into_any_element(),
+                    None => letter(first),
                 }
             }
         };
@@ -257,7 +303,8 @@ mod tests {
 
     /// An icon with the pixels for it takes the place of the tile and keeps
     /// the place's size. One with fewer is drawn as large as it is and no
-    /// larger, on the tile, and one that is too small leaves it to the globe.
+    /// larger, on the tile, and one that is too small leaves it to the
+    /// letter.
     /// The test window has two pixels to a point, as a Retina display does.
     #[gpui::test]
     fn a_website_icon_fills_its_tile_or_stands_on_it(cx: &mut TestAppContext) {
@@ -280,7 +327,7 @@ mod tests {
                 let icon = icon.clone();
                 let cx = probe::window(cx, move |window, _| {
                     window.set_rem_size(px(13.));
-                    let tile = EntryTile::website(Some(icon.clone()));
+                    let tile = EntryTile::website(Some(icon.clone()), TileLetter::of("Shop"));
                     let tile = if is_large {
                         tile.large(EntryShape::default())
                     } else {
@@ -302,8 +349,54 @@ mod tests {
                     quads.iter().filter(edged).count()
                 });
                 assert_eq!(edges > 0, on_tile, "{name}: the edge of the tile");
+                let letter = cx.debug_bounds("fp-entry-tile-letters");
+                assert_eq!(letter.is_some(), drawn.is_none(), "{name}: the letter");
             }
         }
+    }
+
+    /// The first letter somebody sees in the name, or a digit, as a capital.
+    #[test]
+    fn a_website_has_the_letter_of_its_name() {
+        for (name, letter) in [
+            ("Buchladen", Some("B")),
+            ("filmkiste", Some("F")),
+            ("  (alt) shop", Some("A")),
+            ("1und1", Some("1")),
+            ("\u{fc}bersicht", Some("\u{dc}")),
+            // As macOS writes a file name: the letter and its dots apart.
+            ("u\u{308}bersicht", Some("U\u{308}")),
+            ("\u{df}eta", Some("\u{df}")),
+            ("\u{43f}\u{43e}\u{447}\u{442}\u{430}", Some("\u{41f}")),
+            ("\u{1f3ac} Kino", Some("K")),
+            ("\u{1f3ac}", None),
+            ("...", None),
+            ("", None),
+        ] {
+            let found = TileLetter::of(name);
+            assert_eq!(found.as_ref().map(TileLetter::as_str), letter, "{name}");
+        }
+    }
+
+    /// Without an icon a website shows its letter, and the globe where its
+    /// name has none and in a row of one line, which has no tile for it.
+    #[gpui::test]
+    fn a_website_without_an_icon_shows_its_letter(cx: &mut TestAppContext) {
+        let lettered = |name: &'static str, bare: bool, cx: &mut TestAppContext| {
+            let cx = probe::window(cx, move |_, _| {
+                let tile = EntryTile::website(None, TileLetter::of(name));
+                let tile = if bare { tile.bare() } else { tile };
+                div().flex().child(tile).into_any_element()
+            });
+            let tile = cx.debug_bounds("fp-entry-tile").expect("the tile");
+            cx.debug_bounds("fp-entry-tile-letters").map(|letter| {
+                let off = letter.center() - tile.center();
+                assert!(off.x.abs() < px(1.) && off.y.abs() < px(1.), "{off:?}");
+            })
+        };
+        assert!(lettered("Buchladen", false, cx).is_some());
+        assert!(lettered("Buchladen", true, cx).is_none());
+        assert!(lettered("\u{1f3ac}", false, cx).is_none());
     }
 
     /// 60 in the wide entry and smaller in the narrow one, and the letters of

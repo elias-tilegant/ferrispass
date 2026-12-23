@@ -41,6 +41,7 @@ use crate::domain::{FaviconImage, VaultEntry, VaultGroup};
 use crate::keepass::EntryTimes;
 use crate::keepass::repository::UNTITLED;
 use crate::tr;
+use crate::ui::ds::components::main_window::TileLetter;
 
 /// What an entry is, in the order the list shows the kinds of one folder.
 ///
@@ -575,6 +576,13 @@ impl Indexed {
         self.own_title
             .clone()
             .unwrap_or_else(|| tr!("main.entry.untitled"))
+    }
+
+    /// The letter on the tile of a website. An entry without a title has
+    /// none: the words that stand in for the title are not its name.
+    pub fn letter(&self) -> Option<TileLetter> {
+        let title = self.own_title.as_ref()?;
+        (self.kind == ListKind::Web).then(|| TileLetter::of(title))?
     }
 
     /// The entry as the landscape reads it.

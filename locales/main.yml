@@ -174,8 +174,8 @@ main:
       en: SAP
       de: SAP
     web:
-      en: Web
-      de: Web
+      en: Logins
+      de: Logins
     # An entry without an address, such as a Wi-Fi password.
     password:
       en: Password
@@ -188,13 +188,6 @@ main:
     systems:
       en: SAP systems
       de: SAP-Systeme
-    # Websites beside SAP systems, and websites everywhere else.
-    portals:
-      en: Portals
-      de: Portale
-    websites:
-      en: Websites
-      de: Websites
     passwords:
       en: Passwords
       de: Passwörter

@@ -5,7 +5,7 @@ use gpui::AppContext as _;
 use super::*;
 
 #[test]
-fn a_folder_lists_the_way_in_then_lines_portals_servers_and_notes() {
+fn a_folder_lists_the_way_in_then_lines_logins_servers_and_notes() {
     in_german(|| {
         let mut window = open(consultant());
         window.go_to_folder("Nordhafen AG");
@@ -20,7 +20,7 @@ fn a_folder_lists_the_way_in_then_lines_portals_servers_and_notes() {
                 "NHP 100",
                 "[SAP-Systeme]",
                 "BWP 200",
-                "[Portale]",
+                "[Logins]",
                 "Ticketportal",
                 "[Server]",
                 "mw-db02",
@@ -108,8 +108,9 @@ fn a_row_says_its_folder_wherever_no_head_does() {
         Some("GlobalProtect · nora.weiss")
     );
     assert_eq!(
-        window.first_row("Wartungsfenster").second_line.as_deref(),
-        Some("Note")
+        window.first_row("Wartungsfenster").second_line,
+        None,
+        "its glyph says that it is a note"
     );
 
     window.go_to_folder("Nordhafen AG");
@@ -363,7 +364,7 @@ fn a_search_shows_the_kinds_it_found_with_their_counts() {
                 "Alle 8*",
                 "Fernzugang 1",
                 "SAP 4",
-                "Web 1",
+                "Logins 1",
                 "Server 1",
                 "Notizen 1"
             ]
@@ -400,7 +401,10 @@ fn a_place_offers_kinds_only_when_it_has_more_than_one() {
         let kinds = &window.list().head.kinds;
         kinds.iter().map(|kind| kind.word.to_string()).collect()
     };
-    assert_eq!(words(&window), ["All kinds", "Web", "Passwords", "Notes"]);
+    assert_eq!(
+        words(&window),
+        ["All kinds", "Logins", "Passwords", "Notes"]
+    );
     window.go_to(Place::Favorites);
     assert!(window.list().head.kinds.is_empty());
     assert_eq!(window.list().head.scope, None);
@@ -484,22 +488,20 @@ fn a_private_vault_reads_as_well_as_a_consultants() {
             ]
         );
         assert_eq!(
-            window.first_row("WLAN zu Hause").second_line.as_deref(),
-            Some("Passwort")
+            window.first_row("WLAN zu Hause").second_line,
+            None,
+            "a line that says the kind says nothing"
         );
         assert_eq!(
             window.first_row("Filme").second_line.as_deref(),
             Some("filme.example")
         );
-        assert_eq!(
-            window.first_row("Alarmanlage").second_line.as_deref(),
-            Some("Notiz")
-        );
+        assert_eq!(window.first_row("Alarmanlage").second_line, None);
         window.go_to_folder("Familie");
         assert_eq!(
             window.lines(),
             [
-                "[Websites]",
+                "[Logins]",
                 "Filme",
                 "[Passwörter]",
                 "WLAN zu Hause",
@@ -523,7 +525,7 @@ fn a_vault_without_folders_stands_by_kind() {
         }));
         assert_eq!(
             window.lines(),
-            ["[Websites]", "Mail", "Musik", "[Passwörter]", "WLAN"]
+            ["[Logins]", "Mail", "Musik", "[Passwörter]", "WLAN"]
         );
         let window = open(vault(|root| {
             new("Mail").login("nora").url("mail.example").add(root);
@@ -810,7 +812,7 @@ fn a_line_that_is_called_like_a_kind_has_a_head_of_its_own() {
                 "Werk VPN",
                 "[Weg ins Netz]",
                 "NHP 100",
-                "[Portale]",
+                "[Logins]",
                 "Tickets",
             ]
         );
@@ -824,10 +826,10 @@ fn a_line_that_is_called_like_a_kind_has_a_head_of_its_own() {
 
 // ---------------------------------------------- words of a kind --
 
-/// What somebody calls their websites does not change because they also have
-/// a VPN or meet people on video. "Portals" are what lies beside systems.
+/// A website is a login, whatever lies beside it, and people who meet on
+/// video use one as well: only a VPN is a way into a network.
 #[test]
-fn a_vpn_or_a_video_call_does_not_make_portals_of_websites() {
+fn a_website_is_a_login_beside_a_vpn_and_for_a_video_call() {
     in_german(|| {
         let shop = || new("Buchladen").login("nora").url("https://buch.example");
         let webex = || {
@@ -851,7 +853,7 @@ fn a_vpn_or_a_video_call_does_not_make_portals_of_websites() {
             [
                 "[Weg ins Netz]",
                 "Mullvad VPN",
-                "[Websites]",
+                "[Logins]",
                 "Buchladen",
                 "Cisco Webex",
                 "Citrix ShareFile",
