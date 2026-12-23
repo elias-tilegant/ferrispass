@@ -98,19 +98,20 @@ rpassword = "7"
 ctrlc = "3"
 
 # Auto-type stack. The crates encapsulate macOS FFI internally so our
-# workspace `unsafe_code = "forbid"` lint stays intact - `src/autotype/`
+# workspace `unsafe_code = "deny"` lint stays intact - `src/autotype/`
 # only ever calls into safe wrappers. global-hotkey is the Tauri team's
 # Carbon `RegisterEventHotKey` wrapper; enigo synthesises CGEvent
-# keystrokes; active-win-pos-rs reads NSWorkspace + AX for the
-# foreground window title; macos-accessibility-client wraps
+# keystrokes; macos-accessibility-client wraps
 # `AXIsProcessTrustedWithOptions` so we can probe and request the TCC
 # Accessibility grant required for both keystroke synthesis and AX
-# window-title reads. All four compile on Linux (no-op'd at the
+# window-title reads. All three compile on Linux (no-op'd at the
 # `cfg(target_os = "macos")` boundaries inside `src/autotype/`) so
-# `cargo check` on dev Linux boxes still works.
+# `cargo check` on dev Linux boxes still works. The app in front comes from
+# objc2-app-kit below. The title of its window has no safe wrapper that works
+# without the Screen Recording permission; `src/platform/front_window.rs`
+# declares the few functions itself, with the reason in its header.
 global-hotkey = "0.8"
 enigo = "0.6"
-active-win-pos-rs = "0.10"
 macos-accessibility-client = "0.0"
 
 # Local fuzzy search ranker for the entry list. Pure in-memory, no index on
@@ -148,7 +149,7 @@ core-foundation = "0.10"
 # the NSError deref in the reply block); that's why the workspace lint
 # is `unsafe_code = "deny"` rather than `forbid`.
 objc2-local-authentication = "0.3"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem", "NSRunningApplication", "NSWorkspace", "libc"] }
 objc2-foundation = "0.3"
 objc2 = "0.6"
 block2 = "0.6"
