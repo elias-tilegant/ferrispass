@@ -14,6 +14,7 @@ pub mod copy_clock;
 pub mod emergency_sheet;
 pub mod first_start;
 pub mod hotkeys;
+pub mod incoming;
 pub(crate) mod launches;
 pub mod lock;
 pub mod menubar;

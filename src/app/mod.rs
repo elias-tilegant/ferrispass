@@ -109,6 +109,7 @@ pub fn run() {
     // Cmd+W locks the vault and closes the window without ending the process,
     // so clicking the Dock icon has to bring it back.
     application.on_reopen(show_main_window);
+    let incoming = services::incoming::listen(&application);
 
     application.run(|cx| {
         let fonts = assets::font_bytes();
@@ -149,6 +150,7 @@ pub fn run() {
         share_state(&app_state, cx);
         services::menubar::install(app_state.clone(), cx);
         open_main_window(cx, app_state, startup_settings.window);
+        services::incoming::install(incoming, cx);
     });
 }
 

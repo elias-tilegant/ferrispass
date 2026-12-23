@@ -1,6 +1,8 @@
 //! Rendering: the body for the current state, the modal overlays, and the
 //! clipboard pill.
 
+use gpui::ExternalPaths;
+
 use super::*;
 use crate::app::services::activity::{self, ActivitySource};
 use crate::ui::ds::motion;
@@ -116,6 +118,11 @@ impl Render for AppShell {
         div()
             .key_context(APP_CONTEXT)
             .track_focus(&self.focus_handle)
+            .on_drop(cx.listener(|shell, dropped: &ExternalPaths, window, cx| {
+                if let Some(file) = dropped.paths().first() {
+                    shell.open_vault_from_outside(file.clone(), window, cx);
+                }
+            }))
             .on_action(cx.listener(Self::on_action_open_vault))
             .on_action(cx.listener(Self::on_action_open_vault_switcher))
             .on_action(cx.listener(Self::on_action_open_add_vault))
