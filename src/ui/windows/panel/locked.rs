@@ -69,6 +69,7 @@ use gpui::{
 };
 
 use super::view::PanelView;
+use crate::app::services::settings::SettingsStore;
 use crate::app::unlock::locked_panel::{self, Kind};
 use crate::app::unlock::touch_id::{self, Answer, Confirmed, OnAnswered, OnDone, PanelTrigger};
 use crate::app::unlock::typed_ahead::{self, TypedAhead};
@@ -202,11 +203,11 @@ fn take_key(window: &Window) {
 
 /// Whether the settings let macOS ask for the Mac password when no Touch ID
 /// sensor is in reach.
-fn allow_device_passcode(cx: &mut App) -> bool {
-    crate::app::with_shared_shell(cx, |shell, _| {
-        shell.settings().biometric_allow_passcode_fallback
-    })
-    .unwrap_or_else(|| crate::app::AppSettings::default().biometric_allow_passcode_fallback)
+pub(super) fn allow_device_passcode(cx: &mut App) -> bool {
+    SettingsStore::handle(cx)
+        .read(cx)
+        .get()
+        .biometric_allow_passcode_fallback
 }
 
 /// The vault file's name, as the panel shows it.

@@ -221,7 +221,7 @@ impl AppShell {
             } else {
                 Sensor::Missing
             },
-            mac_password_allowed: self.settings.biometric_allow_passcode_fallback,
+            mac_password_allowed: self.settings(cx).biometric_allow_passcode_fallback,
             cost: prompt.as_ref().and_then(|prompt| prompt.kdf_confirmation),
             failure: prompt.as_ref().and_then(|prompt| prompt.error),
             touch_id_failure: state.biometric_failure().cloned(),

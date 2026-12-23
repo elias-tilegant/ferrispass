@@ -3,6 +3,7 @@
 //! never copied in its last five seconds.
 use super::*;
 use crate::app::services::one_time_code::test_clock;
+use crate::app::services::settings::change_in_memory;
 use crate::app::{LibrarySelection, Overlay, VaultStatus};
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::keepass::repository::snapshot_from_database;
@@ -61,9 +62,8 @@ fn open(cx: &mut TestAppContext) -> Shown {
     let mut shell = None;
     let window = cx.add_window(|window, cx| {
         let view = cx.new(|cx| {
-            let mut shell = AppShell::new(state.clone(), window, cx);
-            shell.settings.clipboard_clear_secs = Some(10);
-            shell
+            change_in_memory(cx, |settings| settings.clipboard_clear_secs = Some(10));
+            AppShell::new(state.clone(), window, cx)
         });
         shell = Some(view.clone());
         Root::new(view, window, cx)
@@ -386,8 +386,7 @@ fn a_dialog_over_the_entry_ends_the_wait(cx: &mut TestAppContext) {
 fn a_code_copied_in_the_main_window_never_outlives_itself(cx: &mut TestAppContext) {
     let app = open(cx);
     for setting in [Some(10), None] {
-        app.shell
-            .update(cx, |shell, _| shell.settings.clipboard_clear_secs = setting);
+        cx.update(|cx| change_in_memory(cx, |settings| settings.clipboard_clear_secs = setting));
         cx.update(|cx| test_clock::start_with(Duration::from_secs(8), cx));
         app.keys(cx, "alt-cmd-c");
         advance(cx, 7_900);

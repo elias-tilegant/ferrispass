@@ -209,7 +209,9 @@ impl AppShell {
         // and this deferred turn. Check the current visit again.
         if state.overlay().is_active()
             || state
-                .automatic_biometric_unlock_path(self.settings.biometric_allow_passcode_fallback)
+                .automatic_biometric_unlock_path(
+                    self.settings(cx).biometric_allow_passcode_fallback,
+                )
                 .as_deref()
                 != Some(path)
             || !state.kdf_check_settled_for_pending()
@@ -238,7 +240,7 @@ impl AppShell {
         });
         touch_id::unlock_from_lock_screen(
             self.state.clone(),
-            self.settings.biometric_allow_passcode_fallback,
+            self.settings(cx).biometric_allow_passcode_fallback,
             on_done,
             cx,
         );
@@ -280,7 +282,7 @@ impl AppShell {
             (
                 state
                     .automatic_biometric_unlock_path(
-                        self.settings.biometric_allow_passcode_fallback,
+                        self.settings(cx).biometric_allow_passcode_fallback,
                     )
                     .filter(|_| kdf_ready),
                 state.overlay().is_active(),
@@ -376,10 +378,8 @@ impl AppShell {
     /// settings.json for later launches and the CLI.
     fn remember_kdf_cost(&mut self, cost: KdfCost, cx: &mut Context<Self>) {
         crate::keepass::limits::confirm_kdf_cost(cost);
-        if !self.settings.confirmed_kdf_costs.contains(&cost) {
-            let mut settings = self.settings.clone();
-            settings.confirmed_kdf_costs.push(cost);
-            self.update_settings(settings, cx);
+        if !self.settings(cx).confirmed_kdf_costs.contains(&cost) {
+            self.update_settings(|settings| settings.confirmed_kdf_costs.push(cost), cx);
         }
     }
 

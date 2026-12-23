@@ -201,6 +201,15 @@ impl AppState {
         }
     }
 
+    /// The file name of a vault whose last changes could not be saved, while
+    /// the lock still waits for them.
+    pub(crate) fn failed_save_behind_the_lock(&self) -> Option<String> {
+        if !matches!(self.vault, VaultStatus::LockedPendingSave) {
+            return None;
+        }
+        self.failed_save_paths().next().map(file_name)
+    }
+
     /// `true` when a vault finished unlocking less than `window` ago.
     /// `NSWorkspaceDidWakeNotification` and friends routinely arrive
     /// seconds after the user is already back and re-authenticated; without

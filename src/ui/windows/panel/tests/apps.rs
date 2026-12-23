@@ -1590,8 +1590,26 @@ fn a_lock_held_back_by_a_draft_is_seen(cx: &mut TestAppContext) {
     assert!(main_is_key, "nothing shows why it is still open");
 }
 
-/// In the locked panel the keys for an entry and for locking do nothing,
-/// and the settings open.
+/// With one vault open behind the unlock screen of another, the panel is
+/// locked and Cmd+L still locks the one that is open.
+#[gpui::test]
+fn cmd_l_locks_a_vault_behind_another_ones_unlock_screen(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales()]);
+    app.state.update(cx, |state, cx| {
+        state.request_password("/nonexistent/ferrispass-panel-tests/Second.kdbx".into(), cx)
+    });
+    cx.run_until_parked();
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    assert!(!app.vault_is_open(cx), "the unlock screen is in front");
+    assert!(app.state.read_with(cx, |state, _| state.has_any_unlocked()));
+    keys(cx, panel, "cmd-l");
+    assert!(!app.state.read_with(cx, |state, _| state.has_any_unlocked()));
+    assert!(!panel_is_open(cx));
+}
+
+/// In the locked panel the keys for an entry do nothing, nor does the one for
+/// locking with every vault locked, and the settings open.
 #[gpui::test]
 fn the_locked_panel_answers_only_the_keys_it_has(cx: &mut TestAppContext) {
     let app = open_app(cx, &[sales()]);

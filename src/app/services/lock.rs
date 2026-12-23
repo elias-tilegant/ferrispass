@@ -1,0 +1,422 @@
+//! Locks the vaults, with or without a window: when the user says so, when
+//! nobody has used the app or the Mac for the time the settings give, and
+//! when the Mac sleeps, locks its screen or changes users.
+//!
+//! The rules:
+//!
+//! 1. [`lock_all`] is the one way to lock. It does its work itself and at
+//!    once, on the state and the services, and leaves nothing to an observer
+//!    of a window: a window that closes in the same update never hears of the
+//!    lock.
+//! 2. The order is fixed: secure event input, the Auto-Type token, the quick
+//!    access panel, the vaults (set aside while a save is open), our copy on
+//!    the clipboard, the launch files, and then the views, which hear
+//!    [`Locked`] once all of that is done.
+//! 3. [`wipe`] is the one place that clears the clipboard and the launch
+//!    files. A lock ends in it, and so do quitting, however the quit started,
+//!    and any other change of the open vault, which this service sees by
+//!    itself.
+//!    `a_lock_and_its_wipe_have_one_place` in `tests/architecture.rs` holds
+//!    who may call what.
+//! 4. A view clears what is its own and nothing else.
+//! 5. The idle check runs while a vault is unlocked and one of the two idle
+//!    times is set. The watch on the session runs while there is anything a
+//!    lock takes away, which includes a password typed on the unlock screen
+//!    and an unlock under way: a vault must not open behind a locked screen.
+//!    Both end with the lock and start again with the next vault.
+
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
+
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
+
+use super::settings::{SettingsEvent, SettingsStore};
+use super::{activity, clipboard, launches};
+#[cfg(target_os = "macos")]
+use crate::app::VaultStatus;
+use crate::app::{AppState, actions};
+use crate::platform::{secure_input, system_idle};
+#[cfg(target_os = "macos")]
+use crate::session_lock::{SessionLockEvent, SessionLockMonitor};
+use crate::ui::windows::panel;
+
+/// How often the idle check looks at the clocks. Coarser than the usual
+/// idle times, so the lock comes at most this much late.
+pub(crate) const IDLE_CHECK_SECS: u64 = 5;
+
+/// After an unlock, how long a wake-up report from macOS locks nothing. Such
+/// reports trail in seconds after the user is back.
+#[cfg(target_os = "macos")]
+const POST_UNLOCK_GRACE: Duration = Duration::from_secs(5);
+
+/// Why the vaults are locked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LockReason {
+    /// The lock button in the main window.
+    Click,
+    /// Cmd+L in the main window, or Lock Vault in the app menu.
+    Key,
+    /// Lock everything in the menu bar item or the quick access panel.
+    Menu,
+    /// Closing the main window, which hides it.
+    WindowClosed,
+    /// Escape on the unlock screen with no other vault to go back to.
+    UnlockCancelled,
+    /// Nobody used the app, or the Mac, for the time the settings give.
+    Idle,
+    /// The Mac sleeps, its screen is locked, or another user is in front.
+    Session,
+}
+
+impl LockReason {
+    /// Nobody was asked. Such a lock doesn't wait for an unsaved entry,
+    /// which would turn it off for anyone who left the editor open.
+    fn is_automatic(self) -> bool {
+        matches!(self, Self::Idle | Self::Session)
+    }
+}
+
+/// Everything is locked and wiped. For the views, which now clear what is
+/// their own. They hear this before the state tells them that it changed.
+#[derive(Clone, Copy, Debug)]
+pub struct Locked {
+    pub reason: LockReason,
+    /// The lock threw away an entry the user had not saved.
+    pub lost_draft: bool,
+}
+
+struct SharedLock(Entity<LockService>);
+
+impl Global for SharedLock {}
+
+pub struct LockService {
+    state: Entity<AppState>,
+    /// The vault on screen and whether it was open, when last looked.
+    vault_seen: (Option<PathBuf>, bool),
+    idle_check: Option<Task<()>>,
+    #[cfg(target_os = "macos")]
+    session_watch: Option<SessionWatch>,
+    _subscriptions: [Subscription; 3],
+}
+
+/// The registration with macOS and the task that listens to it. Dropping it
+/// ends both.
+#[cfg(target_os = "macos")]
+struct SessionWatch {
+    _monitor: SessionLockMonitor,
+    _task: Task<()>,
+}
+
+impl EventEmitter<Locked> for LockService {}
+
+/// The app's lock service for `state`. The first call starts it.
+pub fn install(state: &Entity<AppState>, cx: &mut App) -> Entity<LockService> {
+    if let Some(shared) = cx.try_global::<SharedLock>()
+        && shared.0.read(cx).state == *state
+    {
+        return shared.0.clone();
+    }
+    let service = cx.new(|cx| LockService::new(state.clone(), cx));
+    cx.set_global(SharedLock(service.clone()));
+    service
+}
+
+/// Locks every vault and wipes what is secret, for `reason`. Not from inside
+/// an update of the state, the panel's window or, for an automatic lock, the
+/// main window's view.
+pub fn lock_all(reason: LockReason, cx: &mut App) {
+    let Some(service) = cx.try_global::<SharedLock>().map(|shared| shared.0.clone()) else {
+        return;
+    };
+    let state = service.read(cx).state.clone();
+    let lost_draft = reason.is_automatic()
+        && crate::app::with_shared_shell(cx, |shell, cx| shell.entry_form_is_dirty(cx))
+            == Some(true);
+
+    secure_input::release_all(cx);
+    state.update(cx, |state, _| state.rotate_auto_type_context());
+    panel::close_and_forget(cx);
+    // Queued before the state's own change, so that is the order in which
+    // the views hear of the two. Both wait for the end of this update.
+    service.update(cx, |_, cx| cx.emit(Locked { reason, lost_draft }));
+    state.update(cx, |state, cx| {
+        let _ = state.lock_vault(cx);
+    });
+    wipe(cx);
+}
+
+/// Clears our copy on the clipboard, if it is still the newest thing there,
+/// and deletes the launch files.
+pub(crate) fn wipe(cx: &mut App) {
+    clipboard::clear_owned(cx);
+    launches::delete_all(cx);
+}
+
+/// Locks if an unlocked vault has been idle for longer than the settings
+/// allow, and returns whether it did. The idle check comes here on every
+/// tick, and the menu bar item before a click or a command, since an open
+/// menu can hold up the tick.
+pub(crate) fn lock_if_overdue(cx: &mut App) -> bool {
+    let Some(service) = cx.try_global::<SharedLock>().map(|shared| shared.0.clone()) else {
+        return false;
+    };
+    if !service.read(cx).state.read(cx).has_any_unlocked() || !is_overdue(cx) {
+        return false;
+    }
+    lock_all(LockReason::Idle, cx);
+    true
+}
+
+#[cfg(test)]
+pub(crate) fn idle_check_runs(cx: &App) -> bool {
+    cx.try_global::<SharedLock>()
+        .is_some_and(|shared| shared.0.read(cx).idle_check.is_some())
+}
+
+/// The clocks against the settings. With the Mac idle time set, the Mac's
+/// clock counts against that, or the app's own clock when macOS cannot say.
+fn is_overdue(cx: &mut App) -> bool {
+    let (app_threshold, mac_threshold) = idle_times(cx);
+    let mac_idle = match mac_threshold {
+        Some(_) => system_idle::idle_for(cx),
+        None => Err(system_idle::IdleError::Unsupported),
+    };
+    activity::lock_is_due_with(
+        activity::idle_for(SystemTime::now()),
+        mac_idle,
+        app_threshold,
+        mac_threshold,
+    )
+}
+
+/// The app's and the Mac's idle time from the settings, `None` for off.
+fn idle_times(cx: &mut App) -> (Option<Duration>, Option<Duration>) {
+    let settings = SettingsStore::handle(cx).read(cx).get();
+    (
+        settings.auto_lock_secs.map(Duration::from_secs),
+        settings.mac_idle_lock_secs.map(Duration::from_secs),
+    )
+}
+
+impl LockService {
+    fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+        let settings = SettingsStore::handle(cx);
+        let mut service = Self {
+            vault_seen: state.read(cx).vault_on_screen(),
+            idle_check: None,
+            #[cfg(target_os = "macos")]
+            session_watch: None,
+            _subscriptions: [
+                cx.observe(&state, Self::state_changed),
+                cx.subscribe(&settings, |service, _, event: &SettingsEvent, cx| {
+                    if matches!(event, SettingsEvent::Changed { .. }) {
+                        service.sync_idle_check(cx);
+                    }
+                }),
+                // The Quit command wipes before it asks the platform to quit.
+                // Quit in the Dock, logging out and shutting down come here
+                // alone, and the tasks that own the launch files end with the
+                // process, so the files would stay.
+                cx.on_app_quit(|_, cx| {
+                    wipe(cx);
+                    async {}
+                }),
+            ],
+            state,
+        };
+        // The app starts with nothing unlocked, but often with a vault that
+        // waits for its password.
+        service.sync_session_watch(cx);
+        service
+    }
+
+    fn state_changed(&mut self, state: Entity<AppState>, cx: &mut Context<Self>) {
+        self.sync_idle_check(cx);
+        self.sync_session_watch(cx);
+        self.leave_word_of_a_failed_save(cx);
+        let vault = state.read(cx).vault_on_screen();
+        if self.vault_seen != vault {
+            self.vault_seen = vault;
+            wipe(cx);
+        }
+    }
+
+    /// Runs the idle check while a vault is unlocked, also a parked one
+    /// behind an unlock screen, and either idle time is set.
+    fn sync_idle_check(&mut self, cx: &mut Context<Self>) {
+        let on = self.state.read(cx).has_any_unlocked() && idle_times(cx) != (None, None);
+        if !on {
+            self.idle_check = None;
+        } else if self.idle_check.is_none() {
+            // Idle time from before this vault was opened doesn't count.
+            activity::reset(SystemTime::now());
+            self.idle_check = Some(cx.spawn(async move |_, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_secs(IDLE_CHECK_SECS))
+                        .await;
+                    if cx.update(lock_if_overdue) {
+                        break;
+                    }
+                }
+            }));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn sync_session_watch(&mut self, cx: &mut Context<Self>) {
+        if !self.state.read(cx).has_anything_to_lock() {
+            self.session_watch = None;
+        } else if self.session_watch.is_none() {
+            let monitor = SessionLockMonitor::new();
+            let (events, lock_latch) = session_lock_events(&monitor, cx);
+            let task = cx.spawn(async move |_, cx| {
+                while events.recv().await.is_ok() {
+                    // Sleep and lock transitions commonly emit several events
+                    // in a burst. Drain the queue, then consult the latch: it
+                    // is the authoritative record of a lock and survives even
+                    // events dropped by a full channel.
+                    while events.try_recv().is_ok() {}
+                    let event = if lock_latch.swap(false, std::sync::atomic::Ordering::AcqRel) {
+                        SessionLockEvent::Lock
+                    } else {
+                        SessionLockEvent::PostWake
+                    };
+                    cx.update(|cx| session_changed(event, cx));
+                }
+            });
+            self.session_watch = Some(SessionWatch {
+                _monitor: monitor,
+                _task: task,
+            });
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn sync_session_watch(&mut self, _: &mut Context<Self>) {}
+
+    /// The main window shows a lock that waits for a save, and why the save
+    /// failed. Without that window nobody is told, so the next one gets a
+    /// notice. A later save that works takes it back with the lock's end.
+    fn leave_word_of_a_failed_save(&self, cx: &mut Context<Self>) {
+        let Some(vault) = self.state.read(cx).failed_save_behind_the_lock() else {
+            return;
+        };
+        if actions::main_window(cx).is_some_and(|main| cx.windows().contains(&main)) {
+            return;
+        }
+        let notice = crate::tr!("lock.not_saved", vault = vault);
+        self.state
+            .update(cx, |state, _| state.leave_pending_notice(notice));
+    }
+}
+
+/// What a report from macOS does. A wake-up locks as well, in case the Mac
+/// went to sleep before the app heard of it, but not when the user is
+/// already back. They are if they have just unlocked, and the lock would
+/// close the vault while they type. They are too if the quick access panel is
+/// open: the lock would take the panel away and the next keys would go to the
+/// app in front. That one only counts with no vault unlocked or being opened,
+/// since the panel can have been open all along.
+#[cfg(target_os = "macos")]
+fn session_changed(event: SessionLockEvent, cx: &mut App) {
+    let Some(shared) = cx.try_global::<SharedLock>() else {
+        return;
+    };
+    let state = shared.0.read(cx).state.read(cx);
+    let at_risk =
+        state.has_any_unlocked() || matches!(state.vault_status(), VaultStatus::Opening { .. });
+    let user_is_back = state.unlocked_within(POST_UNLOCK_GRACE) || panel::is_open(cx) && !at_risk;
+    if event == SessionLockEvent::PostWake && user_is_back {
+        return;
+    }
+    lock_all(LockReason::Session, cx);
+}
+
+/// The monitor's events and its latch. A test that installed a
+/// [`fake_session_lock`] gets that one's instead, so it can send a lock
+/// without locking the Mac.
+#[cfg(target_os = "macos")]
+fn session_lock_events(
+    monitor: &SessionLockMonitor,
+    #[cfg_attr(not(test), allow(unused_variables))] cx: &App,
+) -> (
+    async_channel::Receiver<SessionLockEvent>,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    #[cfg(test)]
+    if let Some(fake) = cx.try_global::<fake_session_lock::Installed>() {
+        return fake.connect();
+    }
+    (monitor.events(), monitor.lock_latch())
+}
+
+/// Reports from macOS for tests: what a test sends here reaches the service
+/// the way the monitor's events do.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) mod fake_session_lock {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use async_channel::{Receiver, Sender};
+
+    use crate::session_lock::SessionLockEvent;
+
+    type Line = (Sender<SessionLockEvent>, Arc<AtomicBool>);
+
+    /// One line for each watch the service started, the last one its current
+    /// one. A watch that ended has dropped its receiver.
+    #[derive(Clone, Default)]
+    pub(crate) struct FakeSessionLock(Rc<RefCell<Vec<Line>>>);
+
+    pub(super) struct Installed(FakeSessionLock);
+
+    impl gpui::Global for Installed {}
+
+    impl Installed {
+        pub(super) fn connect(&self) -> (Receiver<SessionLockEvent>, Arc<AtomicBool>) {
+            let (sender, events) = async_channel::bounded(8);
+            let lock_latch = Arc::new(AtomicBool::new(false));
+            self.0.0.borrow_mut().push((sender, lock_latch.clone()));
+            (events, lock_latch)
+        }
+    }
+
+    impl FakeSessionLock {
+        /// From here on the service listens to the returned fake and not to
+        /// macOS. Comes before the service is installed.
+        pub(crate) fn install(cx: &mut gpui::App) -> Self {
+            let fake = Self::default();
+            cx.set_global(Installed(fake.clone()));
+            fake
+        }
+
+        /// What the monitor does when the screen locks, the screen saver
+        /// starts or the Mac goes to sleep: set the latch, then wake the task.
+        pub(crate) fn lock(&self) {
+            for (sender, lock_latch) in self.0.borrow().iter() {
+                lock_latch.store(true, Ordering::Release);
+                let _ = sender.try_send(SessionLockEvent::Lock);
+            }
+        }
+
+        /// What it does after the Mac woke up.
+        pub(crate) fn wake(&self) {
+            for (sender, _) in self.0.borrow().iter() {
+                let _ = sender.try_send(SessionLockEvent::PostWake);
+            }
+        }
+
+        /// How many watches were started, and how many of them still listen.
+        pub(crate) fn watches(&self) -> (usize, usize) {
+            let lines = self.0.borrow();
+            let listening = lines.iter().filter(|(sender, _)| !sender.is_closed());
+            (lines.len(), listening.count())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -6,6 +6,7 @@
 use super::*;
 use crate::app::VaultStatus;
 use crate::app::services::clipboard::ClipboardService;
+use crate::app::services::settings::change_in_memory;
 use crate::app::unlock::failure::UnlockFailure;
 use crate::biometric::memory::InMemoryBiometricStore;
 use crate::biometric::registry::{BiometricEnrollment, BiometricRegistry};
@@ -382,7 +383,7 @@ impl Lock {
     /// Whether the cost was allowed, now and for the next time.
     fn cost_is_allowed(&self, cx: &TestAppContext) -> bool {
         cx.read(|cx| {
-            let settings = &self.shell.read(cx).settings;
+            let settings = self.shell.read(cx).settings(cx);
             settings.confirmed_kdf_costs.contains(&COST)
         })
     }
@@ -412,7 +413,9 @@ fn the_password_field_has_the_caret_at_once_when_touch_id_cannot_be_used(cx: &mu
     // The lid is closed, and the settings allow no Mac password.
     let lock = lock(cx, TouchId::LidClosed, true);
     lock.in_window(cx, |shell, window, cx| {
-        shell.settings.biometric_allow_passcode_fallback = false;
+        change_in_memory(cx, |settings| {
+            settings.biometric_allow_passcode_fallback = false
+        });
         shell.sync_lock_visit(window, cx);
         cx.notify();
     });
@@ -1487,7 +1490,9 @@ fn the_caret_follows_the_lid(cx: &mut TestAppContext) {
     app(cx);
     let no_mac_password = |lock: &Lock, cx: &mut TestAppContext| {
         lock.in_window(cx, |shell, window, cx| {
-            shell.settings.biometric_allow_passcode_fallback = false;
+            change_in_memory(cx, |settings| {
+                settings.biometric_allow_passcode_fallback = false
+            });
             shell.sync_lock_visit(window, cx);
         });
     };

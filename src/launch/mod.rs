@@ -9,10 +9,9 @@
 //!    into our managed temp directory, then asks the OS to open it
 //!    with the registered handler. The returned `LaunchHandle` owns
 //!    the temp file's path and unlinks it on drop.
-//! 4. The AppShell parks the handle in `pending_launches` and
-//!    schedules a delayed cleanup task (TTL from `AppSettings`). On
-//!    Lock or Quit, the handle is dropped immediately and the whole
-//!    launch tempdir is purged.
+//! 4. `app::services::launches` keeps the handle until the cleanup
+//!    time from `AppSettings` has passed. On Lock or Quit, the handle
+//!    is dropped immediately and the whole launch tempdir is purged.
 //!
 //! v0.3.0 ships with one backend: `SapGuiMacLauncher`. The trait is
 //! intentionally platform-neutral so the same `LaunchContext` works
@@ -56,8 +55,8 @@ pub(crate) trait Launcher: Send + Sync {
     fn supports(&self, entry: &VaultEntry) -> bool;
     /// Compose the launch payload, hand it to the OS. Caller is
     /// responsible for keeping the returned handle alive long enough
-    /// for the target app to read the temp file (see `pending_launches`
-    /// in AppShell). On error, no temp file is left behind.
+    /// for the target app to read the temp file (see
+    /// `app::services::launches`). On error, no temp file is left behind.
     fn launch(&self, ctx: LaunchContext<'_>) -> Result<LaunchHandle, LaunchError>;
 }
 
@@ -75,8 +74,8 @@ pub struct LaunchContext<'a> {
 }
 
 /// Handle returned from a successful `launch`. Owning the handle
-/// owns the temp file's lifetime: drop = unlink. AppShell parks
-/// these in a `Vec` and pops the oldest after the cleanup TTL.
+/// owns the temp file's lifetime: drop = unlink. The app parks these
+/// in `app::services::launches`, each for the cleanup TTL.
 pub struct LaunchHandle {
     pub temp_file: Option<TempLaunchFile>,
     pub launcher_id: &'static str,

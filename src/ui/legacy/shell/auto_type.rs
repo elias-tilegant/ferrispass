@@ -145,7 +145,7 @@ impl AppShell {
         // The closure captures `&VaultDocument` for the password
         // resolver - that borrow is alive only while `prepare` runs,
         // which is synchronous.
-        let template = self.settings.auto_type_sequence.clone();
+        let template = self.settings(cx).auto_type_sequence.clone();
         let prepared: Result<autotype::TypePlan, autotype::Outcome> = {
             let state = self.state.read(cx);
             match state.vault_status() {
@@ -308,6 +308,7 @@ mod tests {
 
     use super::*;
     use crate::app::services::hotkeys;
+    use crate::app::services::settings::change_in_memory;
     use crate::autotype::hotkey::fake;
     use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 
@@ -367,8 +368,10 @@ mod tests {
             .expect("the main window's shell");
         let main_window = shell.read_with(cx, |shell, _| shell.window_handle);
         shell.update(cx, |shell, cx| {
-            shell.settings.quick_access_hotkey_enabled = true;
-            shell.settings.auto_type_enabled = true;
+            change_in_memory(cx, |settings| {
+                settings.quick_access_hotkey_enabled = true;
+                settings.auto_type_enabled = true;
+            });
             shell.sync_auto_type_listener(cx);
         });
         let registered = cx.update(|cx| hotkeys::registered(cx));
@@ -412,8 +415,10 @@ mod tests {
             .expect("the main window's shell");
         let switch = |cx: &mut TestAppContext, quick_access: bool, auto_type: bool| {
             shell.update(cx, |shell, cx| {
-                shell.settings.quick_access_hotkey_enabled = quick_access;
-                shell.settings.auto_type_enabled = auto_type;
+                change_in_memory(cx, |settings| {
+                    settings.quick_access_hotkey_enabled = quick_access;
+                    settings.auto_type_enabled = auto_type;
+                });
                 shell.sync_auto_type_listener(cx);
             });
         };
@@ -470,8 +475,10 @@ mod tests {
             .expect("the main window's shell");
         let main_window = shell.read_with(cx, |shell, _| shell.window_handle);
         shell.update(cx, |shell, cx| {
-            shell.settings.quick_access_hotkey_enabled = true;
-            shell.settings.auto_type_enabled = true;
+            change_in_memory(cx, |settings| {
+                settings.quick_access_hotkey_enabled = true;
+                settings.auto_type_enabled = true;
+            });
             shell.sync_auto_type_listener(cx);
         });
         let auto_type = cx

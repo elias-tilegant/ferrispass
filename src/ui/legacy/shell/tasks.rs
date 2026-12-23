@@ -1,10 +1,7 @@
-//! Background tasks that follow the state: the TOTP tick, auto-lock, the
-//! session lock, auto-sync and the Auto-Type hotkey, and wiping session
-//! secrets.
+//! Background tasks that follow the state: the TOTP tick, auto-sync and the
+//! Auto-Type hotkey.
 
 use super::*;
-use crate::app::services::activity;
-use crate::platform::system_idle;
 
 impl AppShell {
     /// Start the per-second TOTP refresh loop only when the currently-selected
@@ -48,130 +45,7 @@ impl AppShell {
         }
     }
 
-    /// Read the same settings and clocks on timer ticks and when a menu
-    /// releases the main thread. None means both settings are disabled.
-    pub(crate) fn auto_lock_due(&self, cx: &gpui::App) -> Option<bool> {
-        let app_threshold = self.settings.auto_lock_secs.map(Duration::from_secs);
-        let mac_threshold = self.settings.mac_idle_lock_secs.map(Duration::from_secs);
-        if app_threshold.is_none() && mac_threshold.is_none() {
-            return None;
-        }
-        let app_idle = activity::idle_for(SystemTime::now());
-        let mac_idle = match mac_threshold {
-            Some(_) => system_idle::idle_for(cx),
-            None => Err(system_idle::IdleError::Unsupported),
-        };
-        Some(activity::lock_is_due_with(
-            app_idle,
-            mac_idle,
-            app_threshold,
-            mac_threshold,
-        ))
-    }
-
-    /// Mirror of `sync_totp_tick` for the idle-timeout auto-lock
-    /// checker. Runs only while a vault is open AND an auto-lock is
-    /// configured, `auto_lock_secs`, `mac_idle_lock_secs` or both;
-    /// cancelled (= dropped) otherwise. The task wakes every
-    /// `AUTO_LOCK_TICK_SECS` and triggers a lock once
-    /// `activity::lock_is_due_with` says so: by the app-wide idle clock
-    /// (`services::activity`) against `auto_lock_secs`, or, with
-    /// `mac_idle_lock_secs` set, by the Mac's idle time against that,
-    /// falling back to the app-wide clock when macOS cannot report it. It
-    /// only reads the clocks; input moves them. Reads both settings inside
-    /// the loop so settings changes apply at the next tick without
-    /// restarting the task.
-    pub(super) fn sync_auto_lock_task(&mut self, cx: &mut Context<Self>) {
-        // "Any vault in memory" - keeps the timer ticking when the active
-        // slot is on the unlock screen but parked sessions are still
-        // decrypted. Global auto-lock semantics: a single idle timeout
-        // sweeps active + parked together via `AppState::lock_vault`.
-        let any_unlocked = self.state.read(cx).has_any_unlocked();
-        let auto_lock_enabled =
-            self.settings.auto_lock_secs.is_some() || self.settings.mac_idle_lock_secs.is_some();
-        let should_run = any_unlocked && auto_lock_enabled;
-
-        match (should_run, self.auto_lock_task.is_some()) {
-            (true, false) => {
-                // Reset the activity baseline at vault-open so a stale
-                // timestamp from earlier in the session doesn't trip an
-                // immediate lock.
-                activity::reset(SystemTime::now());
-                let window_handle = self.window_handle;
-                self.auto_lock_task = Some(cx.spawn(async move |this, cx| {
-                    loop {
-                        cx.background_executor()
-                            .timer(Duration::from_secs(AUTO_LOCK_TICK_SECS))
-                            .await;
-                        let decision = this.update(cx, |shell, cx| shell.auto_lock_due(cx));
-                        match decision {
-                            Ok(Some(false)) => continue,
-                            Ok(Some(true)) => {
-                                let _ = window_handle.update(cx, |_root, window, app| {
-                                    this.update(app, |shell, cx| {
-                                        shell.lock_vault_automatically(window, cx)
-                                    })
-                                    .ok();
-                                });
-                                break;
-                            }
-                            Ok(None) | Err(_) => break,
-                        }
-                    }
-                }));
-            }
-            (false, true) => {
-                self.auto_lock_task = None;
-            }
-            _ => {}
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    pub(super) fn start_session_lock_task(&mut self, cx: &mut Context<Self>) {
-        let (events, lock_latch) = session_lock_events(&self._session_lock_monitor, cx);
-        let window_handle = self.window_handle;
-        self._session_lock_task = Some(cx.spawn(async move |this, cx| {
-            while events.recv().await.is_ok() {
-                // Sleep/lock transitions commonly emit several events in a
-                // burst. Drain the queue, then consult the latch - it is
-                // the authoritative Lock record and survives even events
-                // dropped by a full channel.
-                while events.try_recv().is_ok() {}
-                let strongest = if lock_latch.swap(false, std::sync::atomic::Ordering::AcqRel) {
-                    crate::session_lock::SessionLockEvent::Lock
-                } else {
-                    crate::session_lock::SessionLockEvent::PostWake
-                };
-
-                let updated = window_handle.update(cx, |_root, window, app| {
-                    this.update(app, |shell, cx| {
-                        // Post-wake notifications (DidWake, ScreensDidWake,
-                        // SessionDidBecomeActive, …) are trailing fail-safes
-                        // delivered seconds after the user is back. If they
-                        // already unlocked the vault again, such an event
-                        // must not wipe that unlock mid-typing. Genuine Lock
-                        // events never get this grace.
-                        const POST_UNLOCK_GRACE: std::time::Duration =
-                            std::time::Duration::from_secs(5);
-                        if strongest == crate::session_lock::SessionLockEvent::PostWake
-                            && shell.state.read(cx).unlocked_within(POST_UNLOCK_GRACE)
-                        {
-                            return;
-                        }
-                        shell.lock_vault_automatically(window, cx);
-                    })
-                    .is_ok()
-                });
-                if !matches!(updated, Ok(true)) {
-                    break;
-                }
-            }
-        }));
-    }
-
-    /// Sibling of `sync_auto_lock_task` for background auto-sync + token
-    /// keep-alive. Runs only while a synced vault is in memory AND
+    /// Background auto-sync + token keep-alive. Runs only while a synced vault is in memory AND
     /// `auto_sync_secs` is set; cancelled (= dropped) otherwise. The task
     /// sleeps for the configured interval, then runs a pull/keep-alive
     /// pass over every synced vault. The interval is re-read each loop so
@@ -180,7 +54,7 @@ impl AppShell {
     /// the timer promptly.
     pub(super) fn sync_auto_sync_task(&mut self, cx: &mut Context<Self>) {
         let has_binding = self.state.read(cx).has_any_sync_binding();
-        let enabled = self.settings.auto_sync_secs_clamped().is_some();
+        let enabled = self.settings(cx).auto_sync_secs_clamped().is_some();
         let should_run = has_binding && enabled;
 
         match (should_run, self.auto_sync_task.is_some()) {
@@ -190,7 +64,7 @@ impl AppShell {
                         // Read the interval before sleeping so a freshly
                         // saved setting governs the very next wait.
                         let interval = match this
-                            .update(cx, |shell, _| shell.settings.auto_sync_secs_clamped())
+                            .update(cx, |shell, cx| shell.settings(cx).auto_sync_secs_clamped())
                         {
                             Ok(Some(secs)) => Duration::from_secs(secs),
                             // Setting turned off, or the entity went away -
@@ -202,7 +76,7 @@ impl AppShell {
                             // Bail if the feature was switched off while we
                             // slept; the next observer pass will also clear
                             // the task handle, but exiting here is prompt.
-                            if shell.settings.auto_sync_secs_clamped().is_none() {
+                            if shell.settings(cx).auto_sync_secs_clamped().is_none() {
                                 return false;
                             }
                             shell.state.update(cx, |state, cx| state.auto_sync_all(cx));
@@ -223,7 +97,7 @@ impl AppShell {
     }
 
     /// Reconcile the global shortcuts with the current settings. Called from
-    /// `new` (initial wire-up) and `update_settings` (toggle / combo change).
+    /// `new` (initial wire-up) and `on_settings_event` (toggle / combo change).
     /// Idempotent on the no-change path.
     ///
     /// The registrations and the one loop that reads them live in
@@ -237,8 +111,9 @@ impl AppShell {
         // UI can show a parse error even when the user is editing a
         // disabled-but-being-set-up feature. Cheap: pure string work.
         self.auto_type_sequence_error =
-            autotype::sequence::parse(&self.settings.auto_type_sequence).err();
-        crate::app::services::hotkeys::reconcile(&self.settings, cx);
+            autotype::sequence::parse(&self.settings(cx).auto_type_sequence).err();
+        let settings = self.settings(cx).clone();
+        crate::app::services::hotkeys::reconcile(&settings, cx);
     }
 
     /// Read-only accessors for the Settings UI. Cached errors are
@@ -266,87 +141,5 @@ impl AppShell {
             "Approve FerrisPass in System Settings, then restart the app for Auto-Type to see it.",
             cx,
         );
-    }
-
-    /// Drop reveal state, end a wait for the next one-time code, clear our
-    /// clipboard copy if it is still the newest thing on the clipboard, and
-    /// delete pending launch payloads. Nothing here retains or compares the
-    /// copied secret.
-    pub(super) fn wipe_session_secrets(&mut self, cx: &mut Context<Self>) {
-        self.revealed_entry_id = None;
-        self.cancel_waiting_code(cx);
-        crate::app::services::clipboard::clear_owned(cx);
-        // Drop any pending launch payloads - each handle's Drop unlinks
-        // its file. Cancel the cleanup timers since we just did the
-        // cleanup ourselves. Then purge the launch tempdir for good
-        // measure: covers anything raced in between by another instance
-        // or anything our own Drop missed.
-        self.pending_launches.clear();
-        self.launch_cleanup_tasks.clear();
-        crate::launch::sweeper::purge_all();
-    }
-}
-
-/// The session lock monitor's events and its latch, where the session lock
-/// task reads them. A test that installed a `fake_session_lock` on the
-/// `App` gets that one's instead, so it can send a lock without locking
-/// the Mac.
-#[cfg(target_os = "macos")]
-fn session_lock_events(
-    monitor: &crate::session_lock::SessionLockMonitor,
-    #[cfg_attr(not(test), allow(unused_variables))] cx: &gpui::App,
-) -> (
-    async_channel::Receiver<crate::session_lock::SessionLockEvent>,
-    std::sync::Arc<std::sync::atomic::AtomicBool>,
-) {
-    #[cfg(test)]
-    if let Some(fake) = cx.try_global::<fake_session_lock::Installed>() {
-        return (fake.events.clone(), fake.lock_latch.clone());
-    }
-    (monitor.events(), monitor.lock_latch())
-}
-
-/// Session lock events for tests: what a test sends here reaches the shell's
-/// session lock task the way the monitor's events do.
-#[cfg(all(test, target_os = "macos"))]
-pub(super) mod fake_session_lock {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    use async_channel::{Receiver, Sender};
-
-    use crate::session_lock::SessionLockEvent;
-
-    pub(super) struct Installed {
-        pub(super) events: Receiver<SessionLockEvent>,
-        pub(super) lock_latch: Arc<AtomicBool>,
-    }
-
-    impl gpui::Global for Installed {}
-
-    pub(in crate::ui::legacy::shell) struct FakeSessionLock {
-        sender: Sender<SessionLockEvent>,
-        lock_latch: Arc<AtomicBool>,
-    }
-
-    impl FakeSessionLock {
-        /// From here on, a shell built on `cx` takes its session lock events
-        /// from the returned fake instead of from macOS.
-        pub(in crate::ui::legacy::shell) fn install(cx: &mut gpui::App) -> Self {
-            let (sender, events) = async_channel::bounded(8);
-            let lock_latch = Arc::new(AtomicBool::new(false));
-            cx.set_global(Installed {
-                events,
-                lock_latch: lock_latch.clone(),
-            });
-            Self { sender, lock_latch }
-        }
-
-        /// What the monitor does when the screen locks, the screen saver
-        /// starts or the Mac goes to sleep: set the latch, then wake the task.
-        pub(in crate::ui::legacy::shell) fn lock(&self) {
-            self.lock_latch.store(true, Ordering::Release);
-            let _ = self.sender.try_send(SessionLockEvent::Lock);
-        }
     }
 }

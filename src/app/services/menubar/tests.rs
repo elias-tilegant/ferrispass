@@ -38,6 +38,11 @@ fn click(cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
+fn is_locked(state: &AppState) -> bool {
+    // A different vault may still be open behind an unlock prompt.
+    !state.has_any_unlocked()
+}
+
 const IDLE: Duration = Duration::from_secs(600);
 
 fn idle() -> Duration {
@@ -541,6 +546,11 @@ fn the_menu_reopens_a_panel_that_closed_under_it(cx: &mut TestAppContext) {
 
 fn overdue_choice(cx: &mut TestAppContext, command: CommandId) -> Harness {
     let app = setup(cx);
+    choose_when_overdue(&app, command, cx);
+    app
+}
+
+fn choose_when_overdue(app: &Harness, command: CommandId, cx: &mut TestAppContext) {
     fake::right_click();
     cx.run_until_parked();
     let index = fake::shown_menu()
@@ -554,7 +564,6 @@ fn overdue_choice(cx: &mut TestAppContext, command: CommandId) -> Harness {
     fake::choose(index);
     cx.run_until_parked();
     assert!(app.state.read_with(cx, |state, _| is_locked(state)));
-    app
 }
 
 #[gpui::test]
@@ -572,6 +581,26 @@ fn menu_locks_before_opening_quick_access_when_the_tick_is_delayed(cx: &mut Test
 #[gpui::test]
 fn menu_locks_before_settings_when_the_tick_is_delayed(cx: &mut TestAppContext) {
     let app = overdue_choice(cx, CommandId::APP_SETTINGS);
+    assert!(app.state.read_with(cx, |state, _| matches!(
+        state.overlay(),
+        crate::app::Overlay::Settings
+    )));
+}
+
+/// The lock took the unsaved entry with it, so nothing is left that could
+/// hold the command back, although the editor's fields are only cleared once
+/// the command has run.
+#[gpui::test]
+fn menu_quits_after_an_overdue_lock_took_the_draft(cx: &mut TestAppContext) {
+    let app = dirty_editor(cx);
+    choose_when_overdue(&app, CommandId::APP_QUIT, cx);
+    assert_eq!(SHOWS.get(), 0, "the draft that is gone held Quit back");
+}
+
+#[gpui::test]
+fn menu_opens_settings_after_an_overdue_lock_took_the_draft(cx: &mut TestAppContext) {
+    let app = dirty_editor(cx);
+    choose_when_overdue(&app, CommandId::APP_SETTINGS, cx);
     assert!(app.state.read_with(cx, |state, _| matches!(
         state.overlay(),
         crate::app::Overlay::Settings
@@ -627,8 +656,10 @@ fn overdue_menu_choice_forgets_a_search_that_already_lost_focus(cx: &mut TestApp
     search_before_deadline(cx, true);
 }
 
+/// The check for an overdue lock needs no main window. Before that, the menu
+/// refused to do anything here and the vault stayed open.
 #[gpui::test]
-fn menu_cannot_show_an_open_vault_if_the_lock_check_is_unavailable(cx: &mut TestAppContext) {
+fn menu_locks_an_overdue_vault_without_a_main_window(cx: &mut TestAppContext) {
     let app = setup(cx);
     fake::right_click();
     cx.run_until_parked();
@@ -639,5 +670,8 @@ fn menu_cannot_show_an_open_vault_if_the_lock_check_is_unavailable(cx: &mut Test
     activity::reset(SystemTime::now() - IDLE);
     fake::choose(0);
     cx.run_until_parked();
-    assert!(!opened(cx));
+    assert!(app.state.read_with(cx, |state, _| is_locked(state)));
+    assert!(opened(cx), "Quick Access opens, locked");
+    let vm = cx.update(|cx| panel::for_test(cx).1.unwrap());
+    vm.read_with(cx, |vm, _| assert_eq!(vm.vault_name(), None));
 }

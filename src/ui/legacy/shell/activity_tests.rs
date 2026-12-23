@@ -7,6 +7,8 @@
 use super::*;
 use crate::app::services::activity;
 use crate::app::services::clipboard::ClipboardService;
+use crate::app::services::lock::{IDLE_CHECK_SECS, idle_check_runs};
+use crate::app::services::settings::change_in_memory;
 use crate::app::{LibrarySelection, VaultStatus};
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::keepass::VaultDocument;
@@ -18,6 +20,7 @@ use gpui::{
 use gpui_component::Root;
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::SystemTime;
 
 const VAULT: &str = "/tmp/activity-clock.kdbx";
 const TEN_MINUTES: Duration = Duration::from_secs(600);
@@ -71,30 +74,30 @@ fn open_vault_with(
     let mut shell = None;
     let window = cx.add_window(|window, cx| {
         let view = cx.new(|cx| {
-            let mut shell = AppShell::new(state.clone(), window, cx);
-            shell.settings.auto_lock_secs = auto_lock_secs;
-            shell.settings.mac_idle_lock_secs = mac_idle_lock_secs;
-            shell
+            change_in_memory(cx, |settings| {
+                settings.auto_lock_secs = auto_lock_secs;
+                settings.mac_idle_lock_secs = mac_idle_lock_secs;
+            });
+            AppShell::new(state.clone(), window, cx)
         });
         shell = Some(view.clone());
         Root::new(view, window, cx)
     });
     cx.run_until_parked();
     let shell = shell.expect("shell view");
-    // Showing the TOTP entries selects the only one. It is the first state
-    // change, so it also starts the auto-lock task.
+    // Showing the TOTP entries selects the only one.
     state.update(cx, |state, cx| {
         state.select_library(LibrarySelection::TotpEnabled, cx)
     });
     cx.run_until_parked();
     shell.read_with(cx, |shell, _| {
         assert!(shell.totp_tick.is_some(), "the TOTP tick has to run");
-        assert_eq!(
-            shell.auto_lock_task.is_some(),
-            auto_lock_secs.is_some() || mac_idle_lock_secs.is_some(),
-            "the auto-lock task runs exactly when one of the two settings is on"
-        );
     });
+    assert_eq!(
+        cx.update(|cx| idle_check_runs(cx)),
+        auto_lock_secs.is_some() || mac_idle_lock_secs.is_some(),
+        "the idle check runs exactly when one of the two settings is on"
+    );
     Harness {
         state,
         shell,
@@ -202,11 +205,11 @@ fn auto_lock_locks_once_the_clock_passes_the_threshold(cx: &mut TestAppContext) 
     let harness = open_vault(cx, Some(240));
 
     activity::reset(SystemTime::now() - Duration::from_secs(180));
-    advance(cx, AUTO_LOCK_TICK_SECS);
+    advance(cx, IDLE_CHECK_SECS);
     assert!(is_open(cx, &harness), "locked after three idle minutes");
 
     activity::reset(SystemTime::now() - Duration::from_secs(241));
-    advance(cx, AUTO_LOCK_TICK_SECS);
+    advance(cx, IDLE_CHECK_SECS);
     assert!(!is_open(cx, &harness), "still open after four idle minutes");
     harness
         .shell
@@ -218,7 +221,7 @@ fn auto_lock_starts_counting_when_the_vault_opens(cx: &mut TestAppContext) {
     // Nothing touched the clock before the vault opened, so without a new
     // baseline it reads as idle for decades.
     let harness = open_vault(cx, Some(240));
-    advance(cx, 2 * AUTO_LOCK_TICK_SECS);
+    advance(cx, 2 * IDLE_CHECK_SECS);
     assert!(is_open(cx, &harness), "locked on the first check");
 }
 
@@ -323,11 +326,11 @@ fn auto_lock_without_mac_idle_ignores_the_mac(cx: &mut TestAppContext) {
     let harness = open_vault_with(cx, AUTO_LOCK, None);
 
     app_idle_for(Duration::from_secs(180));
-    advance(cx, AUTO_LOCK_TICK_SECS);
+    advance(cx, IDLE_CHECK_SECS);
     assert!(is_open(cx, &harness), "locked after three idle minutes");
 
     app_idle_for(Duration::from_secs(241));
-    advance(cx, AUTO_LOCK_TICK_SECS);
+    advance(cx, IDLE_CHECK_SECS);
     assert!(
         !is_open(cx, &harness),
         "input in another app held off the lock while the Mac idle setting was off"
@@ -342,7 +345,7 @@ fn auto_lock_with_mac_idle_ignores_the_app_clock(cx: &mut TestAppContext) {
 
     // Past FerrisPass's own four minutes.
     app_idle_for(FIVE_MINUTES);
-    advance(cx, AUTO_LOCK_TICK_SECS);
+    advance(cx, IDLE_CHECK_SECS);
     assert!(
         is_open(cx, &harness),
         "locked by the app's own threshold while the Mac was in use"
@@ -350,7 +353,7 @@ fn auto_lock_with_mac_idle_ignores_the_app_clock(cx: &mut TestAppContext) {
 
     // Past the Mac threshold too, on the app's clock.
     app_idle_for(FIFTEEN_MINUTES + FIVE_MINUTES);
-    advance(cx, AUTO_LOCK_TICK_SECS);
+    advance(cx, IDLE_CHECK_SECS);
     assert!(
         is_open(cx, &harness),
         "locked by the app's clock while the Mac was in use"
@@ -361,14 +364,14 @@ fn auto_lock_with_mac_idle_ignores_the_app_clock(cx: &mut TestAppContext) {
 fn auto_lock_with_mac_idle_locks_when_the_mac_is_idle(cx: &mut TestAppContext) {
     mac_idle_for(cx, FIFTEEN_MINUTES - Duration::from_secs(1));
     let harness = open_vault_with(cx, AUTO_LOCK, MAC_IDLE_LOCK);
-    advance(cx, AUTO_LOCK_TICK_SECS);
+    advance(cx, IDLE_CHECK_SECS);
     assert!(
         is_open(cx, &harness),
         "locked before the Mac was idle for fifteen minutes"
     );
 
     mac_idle_for(cx, FIFTEEN_MINUTES);
-    advance(cx, AUTO_LOCK_TICK_SECS);
+    advance(cx, IDLE_CHECK_SECS);
     assert!(
         !is_open(cx, &harness),
         "still open after the Mac was idle for fifteen minutes"
@@ -385,14 +388,14 @@ fn auto_lock_with_mac_idle_falls_back_when_macos_cannot_say(cx: &mut TestAppCont
     // Past the app's own four minutes, short of the Mac threshold, which is
     // the one that applies.
     app_idle_for(FIVE_MINUTES);
-    advance(cx, AUTO_LOCK_TICK_SECS);
+    advance(cx, IDLE_CHECK_SECS);
     assert!(
         is_open(cx, &harness),
         "locked by the app's own threshold while the Mac idle setting was on"
     );
 
     app_idle_for(FIFTEEN_MINUTES);
-    advance(cx, AUTO_LOCK_TICK_SECS);
+    advance(cx, IDLE_CHECK_SECS);
     assert!(
         !is_open(cx, &harness),
         "an unreadable Mac idle time postponed the lock"
@@ -404,11 +407,11 @@ fn the_auto_lock_task_runs_with_only_the_alternative_set(cx: &mut TestAppContext
     mac_idle_for(cx, Duration::ZERO);
     // `open_vault_with` fails if the task does not start.
     let harness = open_vault_with(cx, None, MAC_IDLE_LOCK);
-    advance(cx, AUTO_LOCK_TICK_SECS);
+    advance(cx, IDLE_CHECK_SECS);
     assert!(is_open(cx, &harness), "locked while the Mac was in use");
 
     mac_idle_for(cx, FIFTEEN_MINUTES);
-    advance(cx, AUTO_LOCK_TICK_SECS);
+    advance(cx, IDLE_CHECK_SECS);
     assert!(
         !is_open(cx, &harness),
         "the Mac idle setting alone did not lock"
@@ -417,14 +420,15 @@ fn the_auto_lock_task_runs_with_only_the_alternative_set(cx: &mut TestAppContext
 
 /// Sleep, the lock screen and the screen saver lock at once, whatever the
 /// idle clocks say. The event comes from a fake in place of macOS's
-/// notifications, through the task the shell starts when it is built.
+/// notifications, through the watch the lock service starts.
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn a_session_lock_event_still_locks_with_the_alternative(cx: &mut TestAppContext) {
-    let session = cx.update(super::tasks::fake_session_lock::FakeSessionLock::install);
+    let session =
+        cx.update(crate::app::services::lock::fake_session_lock::FakeSessionLock::install);
     mac_idle_for(cx, Duration::ZERO);
     let harness = open_vault_with(cx, AUTO_LOCK, MAC_IDLE_LOCK);
-    advance(cx, AUTO_LOCK_TICK_SECS);
+    advance(cx, IDLE_CHECK_SECS);
     assert!(is_open(cx, &harness));
 
     session.lock();

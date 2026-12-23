@@ -45,11 +45,13 @@
 //!    counts every read (`start_path_never_reads_content`), and a scan in
 //!    `tests/architecture.rs` keeps the content readers of `NSPasteboard`
 //!    out of the clipboard code outside its tests.
-//! 8. Every lock ends in [`clear_owned`]: the main window's lock, and the
-//!    shell's state observer, which wipes whenever the open vault closes or
-//!    changes. Closing the window and the idle and screen locks get there
-//!    through the observer (`lock_clears_clipboard_ownership` in
-//!    `src/ui/legacy/shell/clipboard_tests.rs`).
+//! 8. Every lock ends in [`clear_owned`], with or without a window. The one
+//!    place that calls it for a lock is `wipe` in `services::lock`, which
+//!    also runs whenever the open vault closes in another way or another one
+//!    takes its place (`lock_clears_clipboard_ownership` in
+//!    `src/ui/legacy/shell/clipboard_tests.rs`, and
+//!    `a_change_of_the_open_vault_wipes_without_a_window` in
+//!    `src/app/services/lock/tests.rs`).
 //!
 //! A copy that waits, as a one-time code does for the next one, takes a
 //! [`ClipboardMark`] when it starts to wait and asks

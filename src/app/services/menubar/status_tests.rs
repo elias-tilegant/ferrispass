@@ -736,8 +736,8 @@ fn clear_copy_now_clears_ours_and_leaves_the_panel_open(cx: &mut TestAppContext)
     assert!(row(&menu_now(cx), CommandId::APP_CLEAR_COPY).is_none());
 }
 
-/// Without a main window nobody can check whether a lock is due, and the
-/// other commands wait for that. Taking a secret away does not.
+/// The clipboard belongs to the app, so the command works without a main
+/// window as well.
 #[gpui::test]
 fn clear_copy_now_needs_no_window(cx: &mut TestAppContext) {
     let bench = bench(cx);

@@ -284,7 +284,7 @@ fn content_panel(
 // --------------- General tab body ---------------
 
 fn general_tab_body(shell: &AppShell, cx: &mut Context<AppShell>) -> impl IntoElement {
-    let settings = shell.settings().clone();
+    let settings = shell.settings(cx).clone();
     let state = shell.state().read(cx);
     let favicon_status = state.favicon_status().clone();
     let update_status = state.update_status().clone();
@@ -408,16 +408,12 @@ fn cli_section(cx: &mut Context<AppShell>) -> AnyElement {
 
 fn touch_id_section(settings: &AppSettings, cx: &mut Context<AppShell>) -> impl IntoElement {
     let allow_fallback = settings.biometric_allow_passcode_fallback;
-    let baseline = settings.clone();
     let toggle = setting_switch(
         "biometric-passcode-fallback-toggle",
         allow_fallback,
         cx.listener(move |shell: &mut AppShell, _: &ClickEvent, _, cx| {
             shell.update_settings(
-                AppSettings {
-                    biometric_allow_passcode_fallback: !allow_fallback,
-                    ..baseline.clone()
-                },
+                |settings| settings.biometric_allow_passcode_fallback = !allow_fallback,
                 cx,
             );
         }),
@@ -453,24 +449,17 @@ fn touch_id_section(settings: &AppSettings, cx: &mut Context<AppShell>) -> impl 
 /// user who does not know the shortcut finds it, and where "System" is
 /// visible as a choice rather than as an invisible default.
 fn appearance_section(settings: &AppSettings, cx: &mut Context<AppShell>) -> impl IntoElement {
-    let current = settings.theme;
+    let (current, text_size) = (settings.theme, settings.text_size);
     let items: Vec<_> = [ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark]
         .into_iter()
         .map(|choice| {
-            let baseline = settings.clone();
             segment_item(
                 SharedString::from(format!("appearance-{}", choice.label())),
                 choice.label().to_string(),
                 choice == current,
                 cx.listener(move |shell: &mut AppShell, _: &ClickEvent, window, cx| {
-                    crate::ui::ds::apply_choice(choice, baseline.text_size, Some(window), cx);
-                    shell.update_settings(
-                        AppSettings {
-                            theme: choice,
-                            ..baseline.clone()
-                        },
-                        cx,
-                    );
+                    crate::ui::ds::apply_choice(choice, text_size, Some(window), cx);
+                    shell.update_settings(|settings| settings.theme = choice, cx);
                 }),
             )
         })
@@ -488,27 +477,20 @@ fn appearance_section(settings: &AppSettings, cx: &mut Context<AppShell>) -> imp
 fn text_size_section(settings: &AppSettings, cx: &mut Context<AppShell>) -> impl IntoElement {
     use crate::app::settings::TextSize;
 
-    let current = settings.text_size;
+    let (current, theme) = (settings.text_size, settings.theme);
     let items: Vec<_> = [
         (TextSize::Standard, "text-size-standard", "Standard"),
         (TextSize::Large, "text-size-large", "Large"),
     ]
     .into_iter()
     .map(|(size, id, label)| {
-        let baseline = settings.clone();
         segment_item(
             SharedString::new_static(id),
             label.to_string(),
             size == current,
             cx.listener(move |shell: &mut AppShell, _: &ClickEvent, window, cx| {
-                crate::ui::ds::apply_choice(baseline.theme, size, Some(window), cx);
-                shell.update_settings(
-                    AppSettings {
-                        text_size: size,
-                        ..baseline.clone()
-                    },
-                    cx,
-                );
+                crate::ui::ds::apply_choice(theme, size, Some(window), cx);
+                shell.update_settings(|settings| settings.text_size = size, cx);
             }),
         )
     })
@@ -531,13 +513,12 @@ fn auto_lock_section(settings: &AppSettings, cx: &mut Context<AppShell>) -> impl
         .enumerate()
         .map(|(idx, preset)| {
             let preset_value = *preset;
-            let baseline = settings.clone();
             segment_item(
                 SharedString::from(format!("auto-lock-preset-{idx}")),
                 format_auto_lock_label(preset_value),
                 preset_value == current,
                 cx.listener(move |shell: &mut AppShell, _: &ClickEvent, _, cx| {
-                    shell.update_settings(with_auto_lock(&baseline, preset_value), cx);
+                    shell.update_settings(|settings| set_auto_lock(settings, preset_value), cx);
                 }),
             )
         })
@@ -562,13 +543,12 @@ fn mac_idle_lock_section(settings: &AppSettings, cx: &mut Context<AppShell>) -> 
         .enumerate()
         .map(|(idx, preset)| {
             let preset_value = *preset;
-            let baseline = settings.clone();
             segment_item(
                 SharedString::from(format!("mac-idle-lock-preset-{idx}")),
                 format_mac_idle_lock_label(preset_value),
                 preset_value == current,
                 cx.listener(move |shell: &mut AppShell, _: &ClickEvent, _, cx| {
-                    shell.update_settings(with_mac_idle_lock(&baseline, preset_value), cx);
+                    shell.update_settings(|settings| set_mac_idle_lock(settings, preset_value), cx);
                 }),
             )
         })
@@ -595,20 +575,14 @@ fn auto_lock_description(mac_idle_set: bool) -> &'static str {
     }
 }
 
-/// `baseline` with a new auto-lock time. The Mac idle time stays as it is.
-fn with_auto_lock(baseline: &AppSettings, secs: Option<u64>) -> AppSettings {
-    AppSettings {
-        auto_lock_secs: secs,
-        ..baseline.clone()
-    }
+/// Sets the auto-lock time. The Mac idle time stays as it is.
+fn set_auto_lock(settings: &mut AppSettings, secs: Option<u64>) {
+    settings.auto_lock_secs = secs;
 }
 
-/// `baseline` with a new Mac idle time. The auto-lock time stays as it is.
-fn with_mac_idle_lock(baseline: &AppSettings, secs: Option<u64>) -> AppSettings {
-    AppSettings {
-        mac_idle_lock_secs: secs,
-        ..baseline.clone()
-    }
+/// Sets the Mac idle time. The auto-lock time stays as it is.
+fn set_mac_idle_lock(settings: &mut AppSettings, secs: Option<u64>) {
+    settings.mac_idle_lock_secs = secs;
 }
 
 fn auto_sync_section(settings: &AppSettings, cx: &mut Context<AppShell>) -> impl IntoElement {
@@ -618,19 +592,12 @@ fn auto_sync_section(settings: &AppSettings, cx: &mut Context<AppShell>) -> impl
         .enumerate()
         .map(|(idx, preset)| {
             let preset_value = *preset;
-            let baseline = settings.clone();
             segment_item(
                 SharedString::from(format!("auto-sync-preset-{idx}")),
                 format_auto_sync_label(preset_value),
                 preset_value == current,
                 cx.listener(move |shell: &mut AppShell, _: &ClickEvent, _, cx| {
-                    shell.update_settings(
-                        AppSettings {
-                            auto_sync_secs: preset_value,
-                            ..baseline.clone()
-                        },
-                        cx,
-                    );
+                    shell.update_settings(|settings| settings.auto_sync_secs = preset_value, cx);
                 }),
             )
         })
@@ -651,17 +618,13 @@ fn clipboard_section(settings: &AppSettings, cx: &mut Context<AppShell>) -> impl
         .enumerate()
         .map(|(idx, preset)| {
             let preset_value = *preset;
-            let baseline = settings.clone();
             segment_item(
                 SharedString::from(format!("clipboard-clear-preset-{idx}")),
                 format_clipboard_label(preset_value),
                 preset_value == current,
                 cx.listener(move |shell: &mut AppShell, _: &ClickEvent, _, cx| {
                     shell.update_settings(
-                        AppSettings {
-                            clipboard_clear_secs: preset_value,
-                            ..baseline.clone()
-                        },
+                        |settings| settings.clipboard_clear_secs = preset_value,
                         cx,
                     );
                 }),
@@ -688,17 +651,13 @@ fn launch_cleanup_section(settings: &AppSettings, cx: &mut Context<AppShell>) ->
         .enumerate()
         .map(|(idx, preset)| {
             let preset_value = *preset;
-            let baseline = settings.clone();
             segment_item(
                 SharedString::from(format!("launch-cleanup-preset-{idx}")),
                 SharedString::from(format!("{preset_value} s")),
                 preset_value == current,
                 cx.listener(move |shell: &mut AppShell, _: &ClickEvent, _, cx| {
                     shell.update_settings(
-                        AppSettings {
-                            launch_cleanup_secs: preset_value,
-                            ..baseline.clone()
-                        },
+                        |settings| settings.launch_cleanup_secs = preset_value,
                         cx,
                     );
                 }),
@@ -800,7 +759,7 @@ const AUTO_TYPE_SEQUENCE_PRESETS: &[(&str, &str)] = &[
 ];
 
 fn auto_type_tab_body(shell: &AppShell, cx: &mut Context<AppShell>) -> impl IntoElement {
-    let settings = shell.settings().clone();
+    let settings = shell.settings(cx).clone();
     let trusted = shell.auto_type_is_trusted();
     let quick_access_err = crate::app::services::hotkeys::error(
         crate::app::services::hotkeys::Shortcut::QuickAccess,
@@ -834,16 +793,12 @@ fn quick_access_section(
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
     let enabled = settings.quick_access_hotkey_enabled;
-    let baseline = settings.clone();
     let switch = setting_switch(
         "quick-access-toggle",
         enabled,
         cx.listener(move |shell: &mut AppShell, _: &ClickEvent, _, cx| {
             shell.update_settings(
-                AppSettings {
-                    quick_access_hotkey_enabled: !enabled,
-                    ..baseline.clone()
-                },
+                |settings| settings.quick_access_hotkey_enabled = !enabled,
                 cx,
             );
         }),
@@ -868,7 +823,6 @@ fn auto_type_toggle_section(
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
     let enabled = settings.auto_type_enabled;
-    let baseline = settings.clone();
     section_card(
         "Auto-Type",
         "When on, FerrisPass registers a system-wide hotkey. Press it from any window to \
@@ -877,13 +831,7 @@ fn auto_type_toggle_section(
             "auto-type-toggle",
             enabled,
             cx.listener(move |shell: &mut AppShell, _: &ClickEvent, _, cx| {
-                shell.update_settings(
-                    AppSettings {
-                        auto_type_enabled: !enabled,
-                        ..baseline.clone()
-                    },
-                    cx,
-                );
+                shell.update_settings(|settings| settings.auto_type_enabled = !enabled, cx);
             }),
         ),
     )
@@ -899,7 +847,6 @@ fn auto_type_hotkey_section(
         .iter()
         .enumerate()
         .map(|(idx, (combo, label))| {
-            let baseline = settings.clone();
             let combo_owned = combo.to_string();
             segment_item(
                 SharedString::from(format!("auto-type-hotkey-{idx}")),
@@ -907,10 +854,7 @@ fn auto_type_hotkey_section(
                 current == *combo,
                 cx.listener(move |shell: &mut AppShell, _: &ClickEvent, _, cx| {
                     shell.update_settings(
-                        AppSettings {
-                            auto_type_hotkey: combo_owned.clone(),
-                            ..baseline.clone()
-                        },
+                        |settings| settings.auto_type_hotkey = combo_owned.clone(),
                         cx,
                     );
                 }),
@@ -1061,16 +1005,12 @@ fn updates_section(
     };
 
     // Real toggle switch - same affordance as Auto-Type On/Off.
-    let baseline = settings.clone();
     let toggle = setting_switch(
         "auto-update-toggle",
         auto_check,
         cx.listener(move |shell: &mut AppShell, _: &ClickEvent, _, cx| {
             shell.update_settings(
-                AppSettings {
-                    auto_update_check_enabled: !auto_check,
-                    ..baseline.clone()
-                },
+                |settings| settings.auto_update_check_enabled = !auto_check,
                 cx,
             );
         }),
@@ -1222,21 +1162,22 @@ mod tests {
         );
 
         // Neither row clears the other.
-        let settings = AppSettings {
+        let mut settings = AppSettings {
             auto_lock_secs: Some(240),
             mac_idle_lock_secs: None,
             ..AppSettings::default()
         };
-        let mac_idle_on = with_mac_idle_lock(&settings, Some(900));
-        assert_eq!(mac_idle_on.mac_idle_lock_secs, Some(900));
-        assert_eq!(mac_idle_on.auto_lock_secs, Some(240));
-        let auto_lock_changed = with_auto_lock(&mac_idle_on, Some(60));
-        assert_eq!(auto_lock_changed.auto_lock_secs, Some(60));
-        assert_eq!(auto_lock_changed.mac_idle_lock_secs, Some(900));
-        let auto_lock_never = with_auto_lock(&auto_lock_changed, None);
-        assert_eq!(auto_lock_never.mac_idle_lock_secs, Some(900));
-        let mac_idle_off = with_mac_idle_lock(&auto_lock_changed, None);
-        assert_eq!(mac_idle_off.mac_idle_lock_secs, None);
-        assert_eq!(mac_idle_off.auto_lock_secs, Some(60));
+        set_mac_idle_lock(&mut settings, Some(900));
+        assert_eq!(settings.mac_idle_lock_secs, Some(900));
+        assert_eq!(settings.auto_lock_secs, Some(240));
+        set_auto_lock(&mut settings, Some(60));
+        assert_eq!(settings.auto_lock_secs, Some(60));
+        assert_eq!(settings.mac_idle_lock_secs, Some(900));
+        let mut never = settings.clone();
+        set_auto_lock(&mut never, None);
+        assert_eq!(never.mac_idle_lock_secs, Some(900));
+        set_mac_idle_lock(&mut settings, None);
+        assert_eq!(settings.mac_idle_lock_secs, None);
+        assert_eq!(settings.auto_lock_secs, Some(60));
     }
 }
