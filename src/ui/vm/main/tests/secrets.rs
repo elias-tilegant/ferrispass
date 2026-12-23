@@ -188,6 +188,7 @@ impl Texts {
                 kind: _,
                 own_title,
                 user,
+                hides_user: _,
                 address,
                 sid,
                 client,

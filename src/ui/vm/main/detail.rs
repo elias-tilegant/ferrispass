@@ -20,7 +20,7 @@ use super::landscape::{self, System, SystemRole};
 use super::rows::{Expiry, expiry};
 use super::{EntryKey, names, words};
 use crate::app::kinds::{KEY_REMOTE_CLIENT, Sid};
-use crate::domain::{CustomField, FaviconImage, VaultEntry};
+use crate::domain::{FaviconImage, VaultEntry};
 use crate::i18n::fmt;
 use crate::keepass::{Remedy, SaveTrouble};
 use crate::launch;
@@ -99,7 +99,8 @@ pub struct ProductionQuestion {
     /// The word before the sentence, which stands where labels do.
     pub word: SharedString,
     pub asks: SharedString,
-    /// The system with its client, and the user.
+    /// The system with its client, and the user who signs in. Where the
+    /// field with that user is hidden it says that and names nobody.
     pub about: SharedString,
     /// The question for VoiceOver, with whose system it is. On the screen the
     /// lines above the button say that.
@@ -536,6 +537,7 @@ pub(super) fn ask(page: &mut DetailVm, entry: &Indexed, whole: &VaultEntry, seve
         asks,
         about: match &entry.user {
             Some(user) => tr!("quick.question.about", target = system, user = user),
+            None if entry.hides_user => tr!("main.action.user_hidden", system = system),
             None => system.clone(),
         },
         says,
@@ -592,12 +594,6 @@ fn read_elsewhere(kind: ListKind, key: &str) -> bool {
     }
 }
 
-/// Whether a field somebody added is hidden: because the vault says so, or
-/// because it holds a secret all the same.
-fn is_secret(field: &CustomField) -> bool {
-    field.protected || names::holds_a_secret(&field.key, &field.value)
-}
-
 /// What the page calls a field it reads for a fact.
 fn label_elsewhere(key: &str) -> SharedString {
     match key {
@@ -618,7 +614,7 @@ fn sap_user(entry: &Indexed, whole: &VaultEntry) -> Option<FieldVm> {
         .iter()
         .find(|field| field.key == KEY_USER)
         .filter(|field| entry.kind == ListKind::Sap && !field.value.trim().is_empty())?;
-    let value = if is_secret(field) {
+    let value = if names::is_secret(field) {
         FieldValue::Secret
     } else if field.value.trim() == whole.username.trim() {
         return None;
@@ -689,7 +685,7 @@ fn fields(
             // that is what somebody wanted. Where only this window does, the
             // value stays in reach: a line says it is there, and the eye and
             // a copy work as for a password.
-            if !field.protected && is_secret(field) && field.key != KEY_USER {
+            if !field.protected && names::is_secret(field) && field.key != KEY_USER {
                 fields.push(FieldVm::new(
                     FieldId::Custom(field.key.clone().into()),
                     label_elsewhere(&field.key),
@@ -698,7 +694,7 @@ fn fields(
             }
             continue;
         }
-        let value = if is_secret(field) {
+        let value = if names::is_secret(field) {
             FieldValue::Secret
         } else {
             match names::some_name(&field.value) {

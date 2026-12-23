@@ -351,6 +351,11 @@ main:
     sign_in_confirmed:
       en: Yes, sign in to %{system}
       de: Ja, in %{system} anmelden
+    # Under the question before a production system, where quick access says
+    # "NHP 100 as N.WEISS": the vault hides who signs in.
+    user_hidden:
+      en: "%{system}, user hidden"
+      de: "%{system}, Benutzer verborgen"
     open_website:
       en: Open website
       de: Website öffnen
