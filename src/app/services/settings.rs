@@ -78,6 +78,12 @@ impl SettingsStore {
         }
     }
 
+    /// The settings for somebody who can only read the app. `None` before
+    /// anything has called [`Self::handle`], which the start of the app does.
+    pub fn shared(cx: &App) -> Option<&AppSettings> {
+        Some(cx.try_global::<SharedSettings>()?.0.read(cx).get())
+    }
+
     pub fn get(&self) -> &AppSettings {
         &self.value
     }

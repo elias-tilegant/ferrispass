@@ -53,6 +53,23 @@ pub enum Field {
     },
 }
 
+impl Field {
+    /// The shortcut that works now, while its switch is on. `None` for one
+    /// that macOS did not register.
+    pub fn in_force(&self) -> Option<Combo> {
+        match self {
+            Self::Set(combo) | Self::Fresh(combo) | Self::Worked(combo) => Some(*combo),
+            Self::Listening { still, .. } => *still,
+            Self::Off | Self::NotSetUp(_) | Self::SameAsOther(_) => None,
+        }
+    }
+
+    /// Whether it came through since somebody was asked to try it.
+    pub fn has_worked(&self) -> bool {
+        matches!(self, Self::Worked(_))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refused {
     /// `None` for a key that cannot be part of a shortcut.
@@ -94,6 +111,8 @@ impl ShortcutFields {
         if let Some(shared) = cx.try_global::<Shared>() {
             return shared.0.clone();
         }
+        // From here on they can be read without a change to the app.
+        SettingsStore::handle(cx);
         let keys = cx.intercept_keystrokes(key_pressed);
         let fields = cx.new(|_| Self {
             listening: None,
@@ -122,8 +141,8 @@ impl ShortcutFields {
 
 /// The keys `field` has in the settings, whether or not they are switched on.
 /// `None` for a text that is no shortcut, which only an edited file has.
-fn in_settings(field: Shortcut, cx: &mut App) -> Option<Combo> {
-    let settings = SettingsStore::handle(cx).read(cx).get();
+fn in_settings(field: Shortcut, cx: &App) -> Option<Combo> {
+    let settings = SettingsStore::shared(cx)?;
     Combo::from_setting(match field {
         Shortcut::QuickAccess => &settings.quick_access_hotkey,
         Shortcut::AutoType => &settings.auto_type_hotkey,
@@ -132,7 +151,7 @@ fn in_settings(field: Shortcut, cx: &mut App) -> Option<Combo> {
 
 /// The shortcut `field` shows. The one for typing in is only ever switched
 /// off together with its field.
-fn shown(field: Shortcut, cx: &mut App) -> Option<Combo> {
+fn shown(field: Shortcut, cx: &App) -> Option<Combo> {
     match field {
         Shortcut::QuickAccess => switched_on(field, cx),
         Shortcut::AutoType => in_settings(field, cx),
@@ -140,8 +159,8 @@ fn shown(field: Shortcut, cx: &mut App) -> Option<Combo> {
 }
 
 /// The shortcut `field` has, unless it is switched off.
-fn switched_on(field: Shortcut, cx: &mut App) -> Option<Combo> {
-    let settings = SettingsStore::handle(cx).read(cx).get();
+fn switched_on(field: Shortcut, cx: &App) -> Option<Combo> {
+    let settings = SettingsStore::shared(cx)?;
     let on = match field {
         Shortcut::QuickAccess => settings.quick_access_hotkey_enabled,
         Shortcut::AutoType => settings.auto_type_enabled,
@@ -156,18 +175,19 @@ fn other_than(field: Shortcut) -> Shortcut {
     }
 }
 
-/// What `field` shows now.
-pub fn field(field: Shortcut, cx: &mut App) -> Field {
+/// What `field` shows now. Whoever draws it observes
+/// [`ShortcutFields::handle`].
+pub fn field(field: Shortcut, cx: &App) -> Field {
     let still = shown(field, cx);
     let other = switched_on(other_than(field), cx);
     let failed = hotkeys::error(field, cx).is_some();
-    let fields = ShortcutFields::handle(cx);
-    let fields = fields.read(cx);
-    if let Some(listening) = &fields.listening
+    let fields = cx.try_global::<Shared>().map(|shared| shared.0.read(cx));
+    if let Some(listening) = fields.and_then(|fields| fields.listening.as_ref())
         && listening.field == field
     {
         return Field::Listening {
-            still,
+            // One that macOS did not register does not still apply.
+            still: still.filter(|_| !failed),
             refused: listening.refused.clone(),
         };
     }
@@ -181,10 +201,10 @@ pub fn field(field: Shortcut, cx: &mut App) -> Field {
             Field::NotSetUp(combo)
         };
     }
-    let trial = match field {
+    let trial = fields.and_then(|fields| match field {
         Shortcut::QuickAccess => fields.quick_access,
         Shortcut::AutoType => fields.auto_type,
-    };
+    });
     match trial.filter(|trial| trial.combo == combo) {
         Some(Trial { worked: true, .. }) => Field::Worked(combo),
         Some(_) => Field::Fresh(combo),
@@ -229,8 +249,9 @@ pub fn remove_quick_access(cx: &mut App) {
 /// Asks for the shortcut `field` has to be tried, as if it were new. The first
 /// start does this with the one FerrisPass comes with.
 pub fn ask_to_try(field: Shortcut, cx: &mut App) {
+    let fields = ShortcutFields::handle(cx);
     let combo = shown(field, cx);
-    ShortcutFields::handle(cx).update(cx, |fields, cx| {
+    fields.update(cx, |fields, cx| {
         *fields.trial(field) = combo.map(|combo| Trial {
             combo,
             worked: false,

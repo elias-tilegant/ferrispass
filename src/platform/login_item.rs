@@ -9,7 +9,7 @@
 //!   the app launches that is the launch itself, and macOS marks the one of a
 //!   login item. Asked later, it is some other event or none.
 //!
-//! None of the four needs a permission. `SMAppService` has no safe binding in
+//! None of them needs a permission. `SMAppService` has no safe binding in
 //! our dependencies, and neither has reading a parameter of an Apple event;
 //! that is the reason this file allows `unsafe_code`. Objects come and go as
 //! `Retained`, and no pointer is kept.
@@ -36,6 +36,12 @@ pub enum LoginItem {
     /// Registered, and macOS waits for somebody to allow it in System
     /// Settings. It opens nothing until then.
     NeedsApproval,
+}
+
+/// Whether this copy of FerrisPass can be a login item. That stays the same
+/// for as long as it runs, and macOS is not asked.
+pub fn is_available() -> bool {
+    system::is_available()
 }
 
 /// What macOS says now.
@@ -110,11 +116,12 @@ mod system {
         AnyClass::get(c"SMAppService")
     }
 
+    pub(super) fn is_available() -> bool {
+        std::env::current_exe().is_ok_and(|path| is_installed_app(&path)) && class().is_some()
+    }
+
     fn service() -> Option<Retained<AnyObject>> {
-        if !std::env::current_exe().is_ok_and(|path| is_installed_app(&path)) {
-            return None;
-        }
-        let class = class()?;
+        let class = class().filter(|_| is_available())?;
         // SAFETY: `+[SMAppService mainAppService]` takes nothing and returns
         // the service of this app.
         unsafe { msg_send![class, mainAppService] }
@@ -177,6 +184,10 @@ mod system {
 #[cfg(all(not(target_os = "macos"), not(test)))]
 mod system {
     use super::LoginItem;
+
+    pub(super) fn is_available() -> bool {
+        false
+    }
 
     pub(super) fn status() -> LoginItem {
         LoginItem::Unavailable
@@ -248,6 +259,10 @@ pub(crate) mod fake {
 
     pub(crate) fn settings_opened() -> usize {
         SETTINGS_OPENED.get()
+    }
+
+    pub(super) fn is_available() -> bool {
+        STATUS.get() != LoginItem::Unavailable
     }
 
     pub(super) fn status() -> LoginItem {

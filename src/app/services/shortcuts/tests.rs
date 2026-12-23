@@ -354,6 +354,41 @@ fn a_shortcut_nobody_changed_can_be_tried_as_well(cx: &mut TestAppContext) {
     assert_eq!(shows(QUICK, cx), Field::Worked(combo("⌃⌥⌘P")));
 }
 
+/// What the page of the first start says about the shortcut, from an app it
+/// can only read: the keys to hold, the last one, the signs, and whether it
+/// came through since the page is there.
+#[gpui::test]
+fn the_first_start_can_name_the_shortcut_and_see_it_work(cx: &mut TestAppContext) {
+    fn page(cx: &App) -> Option<(Vec<String>, String, String, bool)> {
+        let field = field(QUICK, cx);
+        field.in_force().map(|combo| {
+            (
+                combo.held_names(),
+                combo.key_name().to_string(),
+                combo.text().to_string(),
+                field.has_worked(),
+            )
+        })
+    }
+    let cx = start(cx);
+    let names = |worked| {
+        let held = ["Control", "Option", "Command"].map(String::from).to_vec();
+        Some((held, "P".into(), "⌃⌥⌘P".into(), worked))
+    };
+    press_anywhere(combo("⌃⌥⌘P"), cx);
+    assert_eq!(cx.update(|_, cx| page(cx)), names(false), "nobody asked");
+    for _ in 0..2 {
+        cx.update(|_, cx| ask_to_try(QUICK, cx));
+        assert_eq!(cx.update(|_, cx| page(cx)), names(false));
+        press_anywhere(combo("⌃⌥⌘P"), cx);
+        assert_eq!(cx.update(|_, cx| page(cx)), names(true));
+        cx.update(|_, cx| page_closed(cx));
+        assert_eq!(cx.update(|_, cx| page(cx)), names(false));
+    }
+    cx.update(|_, cx| remove_quick_access(cx));
+    assert_eq!(cx.update(|_, cx| page(cx)), None);
+}
+
 #[gpui::test]
 fn a_shortcut_that_could_not_be_registered_at_the_start_says_so(cx: &mut TestAppContext) {
     let cx = start(cx);
@@ -366,6 +401,11 @@ fn a_shortcut_that_could_not_be_registered_at_the_start_says_so(cx: &mut TestApp
     });
     assert_eq!(shows(QUICK, cx), Field::NotSetUp(combo("⌃⇧J")));
     listen_to(QUICK, cx);
+    let listening = Field::Listening {
+        still: None,
+        refused: None,
+    };
+    assert_eq!(shows(QUICK, cx), listening, "it does not still apply");
     press(combo("⌥⌘J"), cx);
     assert_eq!(shows(QUICK, cx), Field::Fresh(combo("⌥⌘J")));
 }
@@ -477,6 +517,15 @@ fn holds_under(steps: &[Step], cx: &mut TestAppContext) -> Result<(), TestCaseEr
         ] {
             let state = shows(field, cx);
             listening += usize::from(matches!(state, Field::Listening { .. }));
+            if field == QUICK || typing_is_on {
+                prop_assert_eq!(
+                    state.in_force().map(Combo::id),
+                    id,
+                    "{:?} {:?}",
+                    field,
+                    step
+                );
+            }
             match id {
                 Some(id) => {
                     prop_assert_eq!(Some(id), wanted.map(Combo::id), "{:?} {:?}", field, step);

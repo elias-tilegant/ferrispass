@@ -119,7 +119,11 @@ pub fn ask_for_typing(cx: &mut App) {
 /// The switch "Open at login".
 pub fn set_login_item(on: bool, cx: &mut App) {
     SystemState::handle(cx).update(cx, |state, cx| {
-        let now = login_item::set(on);
+        // Nothing to ask for where macOS has it like that already.
+        let mut now = login_item::status();
+        if is_registered(now) != on {
+            now = login_item::set(on);
+        }
         state.login_refused = Some(on);
         let may_type = state.may_type;
         state.heard(now, may_type, cx);
@@ -186,6 +190,22 @@ mod tests {
         cx.update(|cx| set_login_item(false, cx));
         assert_eq!(says(cx), (LoginItem::Off, None));
         assert_eq!(fake::asked(), [true, false]);
+    }
+
+    /// The first start asks for both, whatever holds already.
+    #[gpui::test]
+    fn what_macos_has_already_is_not_asked_for(cx: &mut TestAppContext) {
+        fake::reset();
+        assert!(login_item::is_available());
+        cx.update(|cx| set_login_item(false, cx));
+        assert_eq!(says(cx), (LoginItem::Off, None));
+        fake::change(LoginItem::NeedsApproval);
+        cx.update(|cx| set_login_item(true, cx));
+        assert_eq!(says(cx), (LoginItem::NeedsApproval, None));
+        assert!(fake::asked().is_empty());
+        cx.update(|cx| set_login_item(false, cx));
+        assert_eq!(says(cx), (LoginItem::Off, None));
+        assert_eq!(fake::asked(), [false]);
     }
 
     #[gpui::test]

@@ -37,20 +37,21 @@ mod tests {
     /// A vault with one entry, which has what SAP GUI needs or does not.
     fn vault(sap: bool) -> VaultDocument {
         let mut db = Database::new();
-        let mut root = db.root_mut();
-        let mut entry = root.add_entry();
-        entry.set_unprotected(fields::TITLE, "Payroll");
-        if sap {
+        {
+            let mut root = db.root_mut();
+            let mut entry = root.add_entry();
+            entry.set_unprotected(fields::TITLE, "Payroll");
             for (name, value) in [
                 ("SAP_SID", "PRD"),
                 ("SAP_HOST", "sap.example.org"),
                 ("SAP_INSTANCE", "00"),
                 ("SAP_CLIENT", "100"),
             ] {
-                entry.set_unprotected(name, value);
+                if sap {
+                    entry.set_unprotected(name, value);
+                }
             }
         }
-        drop(root);
         let snapshot = snapshot_from_database(&db);
         VaultDocument::new(db, snapshot, "pw".into(), None)
     }

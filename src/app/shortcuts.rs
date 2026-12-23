@@ -269,21 +269,26 @@ impl Combo {
         self.keys().concat().into()
     }
 
-    /// The shortcut as VoiceOver reads it, such as "Control Option Command P".
-    pub fn spoken(self) -> SharedString {
+    /// The names of the keys to hold, in the order macOS writes them. They
+    /// are the same in German.
+    pub fn held_names(self) -> Vec<String> {
         let held = self.held();
-        let mut words = Vec::new();
-        for (is_held, name) in [
+        [
             (held.control, "Control"),
             (held.option, "Option"),
             (held.shift, "Shift"),
             (held.command, "Command"),
-        ] {
-            if is_held {
-                words.push(SharedString::from(name));
-            }
-        }
-        words.push(self.key_name());
+        ]
+        .into_iter()
+        .filter(|(is_held, _)| *is_held)
+        .map(|(_, name)| name.to_owned())
+        .collect()
+    }
+
+    /// The shortcut as VoiceOver reads it, such as "Control Option Command P".
+    pub fn spoken(self) -> SharedString {
+        let mut words = self.held_names();
+        words.push(self.key_name().to_string());
         words.join(" ").into()
     }
 
@@ -291,7 +296,8 @@ impl Combo {
         KEYS.iter().find(|(_, key, _)| *key == self.0.key)
     }
 
-    fn key_name(self) -> SharedString {
+    /// The name of the last key, such as "P" or "Space".
+    pub fn key_name(self) -> SharedString {
         let Some((code, _, name)) = self.row() else {
             // Only a file somebody edited has such a key.
             return self.0.key.to_string().into();
