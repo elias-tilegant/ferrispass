@@ -135,10 +135,7 @@ mod tests {
         );
         for (touch_id, words) in [
             (TouchIdAfterwards::TurnedOff, "Touch ID is off now."),
-            (
-                TouchIdAfterwards::KeepsTheOld,
-                "still in your login keychain",
-            ),
+            (TouchIdAfterwards::KeepsTheOld, "still has the old one"),
         ] {
             let said = done(touch_id);
             assert!(

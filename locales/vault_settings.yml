@@ -86,7 +86,7 @@ vault_settings:
       en: Touch ID is off now. Turn it on again if you want to keep using it.
       de: Touch ID ist jetzt aus. Schalte es neu ein, wenn du es weiter benutzen willst.
     touch_id_has_the_old:
-      en: The old one is still in your login keychain. Turn Touch ID off and on again.
+      en: Your login keychain still has the old one. Turn Touch ID off and on again.
       de: Das alte liegt noch in deinem Anmelde-Schlüsselbund. Schalte Touch ID aus und wieder ein.
     # After the reason why it could not be saved.
     unchanged:
