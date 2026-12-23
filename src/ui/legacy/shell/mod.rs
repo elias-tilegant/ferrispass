@@ -6,16 +6,19 @@ use crate::{
     app::{
         AppSettings, AppState, CopyValueKind, Overlay,
         actions::{
-            APP_CONTEXT, AddSharePointVault, CancelUnlock, CopyPassword, CopyUrl, CopyUsername,
-            CreateVault, DeleteEntry, DeleteGroup, DownloadFavicons, DuplicateEntry, EditEntry,
-            FocusSearch, InstallUpdate, LockVault, MoveEntryToGroup, NewEntry, NewGroup,
-            NewSubgroup, OpenAbout, OpenAddVault, OpenConnect, OpenReconnect, OpenSettings,
-            OpenSyncSettings, OpenVault, OpenVaultSwitcher, OpenWhatsNew, PerformAutoType,
-            PerformAutoTypeForSelected, RenameGroupOp, SaveVault, SubmitPassword, SyncNow,
-            ToggleTheme,
+            APP_CONTEXT, AddSharePointVault, CancelUnlock, CopyCode, CopyPassword, CopyUrl,
+            CopyUsername, CopyUsernameFormerKey, CreateVault, DeleteEntry, DeleteGroup,
+            DownloadFavicons, DuplicateEntry, EditEntry, FocusSearch, InstallUpdate, LockVault,
+            MoveEntryToGroup, NewEntry, NewGroup, NewSubgroup, OpenAbout, OpenAddVault,
+            OpenConnect, OpenReconnect, OpenSettings, OpenSyncSettings, OpenVault,
+            OpenVaultSwitcher, OpenWhatsNew, PerformAutoType, PerformAutoTypeForSelected,
+            RenameGroupOp, SaveVault, SubmitPassword, SyncNow, ToggleTheme,
         },
         match_groups,
-        services::clipboard::ClipboardService,
+        services::{
+            clipboard::ClipboardService,
+            one_time_code::{self, Copying, Waiting},
+        },
     },
     autotype,
     keepass::{KeePassRepository, MutationError, limits::KdfCost},
@@ -171,6 +174,14 @@ pub struct AppShell {
     /// changes every 30 s so a coarser tick would also work, but 1 Hz keeps
     /// the "valid for Xs" text moving smoothly.
     totp_tick: Option<Task<()>>,
+    /// The entry whose next one-time code is copied when it starts, because
+    /// the current one was about to end when the user asked for it. Escape,
+    /// another entry, a dialog over the entry, a lock and any other copy,
+    /// also in another app, end the wait.
+    waiting_code: Option<String>,
+    /// The timer of that wait. It copies nothing unless `waiting_code` still
+    /// names its entry.
+    waiting_code_task: Option<Task<()>>,
     /// Id of the entry whose password is currently revealed in the
     /// detail panel. `None` = masked. Compared against the live selection
     /// in the state observer so switching entries (or locking) auto-masks.
@@ -402,7 +413,7 @@ impl AppShell {
                 // Auto-mask: if the user moves to a different entry (or
                 // locks the vault), drop any reveal we held. Compared by
                 // id so re-renders against the same entry don't trigger.
-                let (current_id, current_path, current_is_open, editor_is_open) = {
+                let (current_id, current_path, current_is_open, editor_is_open, covered) = {
                     let state = state.read(cx);
                     (
                         state
@@ -415,6 +426,7 @@ impl AppShell {
                             state.overlay(),
                             Overlay::AddEntry | Overlay::EditEntry { .. }
                         ),
+                        state.overlay().is_active(),
                     )
                 };
                 // Reacting to a state change, not to a paint: this writes
@@ -444,6 +456,12 @@ impl AppShell {
                 }
                 if shell.revealed_entry_id.is_some() && shell.revealed_entry_id != current_id {
                     shell.revealed_entry_id = None;
+                }
+                // A dialog over the entry hides the countdown, and behind a
+                // dialog nothing is copied, so the wait ends there too. The
+                // next Escape is then the dialog's.
+                if shell.waiting_code.is_some() && (covered || shell.waiting_code != current_id) {
+                    shell.cancel_waiting_code(cx);
                 }
                 cx.notify();
             }),
@@ -602,6 +620,8 @@ impl AppShell {
             pending_group_delete: None,
             disconnect_armed: false,
             totp_tick: None,
+            waiting_code: None,
+            waiting_code_task: None,
             revealed_entry_id: None,
             secret_context_path,
             secret_context_was_open,
@@ -740,6 +760,8 @@ mod biometric_tests;
 mod characterization_tests;
 #[cfg(test)]
 mod clipboard_tests;
+#[cfg(test)]
+mod copy_key_tests;
 #[cfg(test)]
 mod focus_tests;
 #[cfg(test)]

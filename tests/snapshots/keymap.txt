@@ -142,8 +142,10 @@ enter	FerrisPass	ferrispass::SubmitPassword
 escape	FerrisPass	ferrispass::CancelUnlock
 cmd-l	FerrisPass	ferrispass::LockVault
 cmd-f	FerrisPass	ferrispass::FocusSearch
-cmd-c	FerrisPass	ferrispass::CopyPassword
-cmd-shift-u	FerrisPass	ferrispass::CopyUsername
+cmd-c	FerrisPass	ferrispass::CopyUsername
+cmd-shift-c	FerrisPass	ferrispass::CopyPassword
+alt-cmd-c	FerrisPass	ferrispass::CopyCode
+cmd-shift-u	FerrisPass	ferrispass::CopyUsernameFormerKey
 cmd-shift-l	FerrisPass	ferrispass::CopyUrl
 cmd-,	FerrisPass	ferrispass::OpenSettings
 cmd-shift-,	FerrisPass	ferrispass::OpenSyncSettings
@@ -160,7 +162,7 @@ cmd-w	-	ferrispass::CloseWindow
 escape	Panel	ferrispass::ClosePanel
 cmd-w	Panel > Input	ferrispass::ClosePanel
 enter	Panel	ferrispass::PanelPrimary
-cmd-shift-c	Panel	ferrispass::PanelCopyUsername
+cmd-shift-c	Panel	ferrispass::PanelCopyPassword
 alt-cmd-c	Panel	ferrispass::PanelCopyCode
 cmd-shift-l	Panel	ferrispass::PanelCopyAddress
 alt-enter	Panel	ferrispass::PanelOpenAddress
@@ -169,7 +171,7 @@ cmd-l	Panel	ferrispass::PanelLockAll
 cmd-,	Panel	ferrispass::PanelSettings
 up	Panel > Input	ferrispass::PanelMoveUp
 down	Panel > Input	ferrispass::PanelMoveDown
-cmd-c	Panel > Input	ferrispass::PanelCopyPassword
+cmd-c	Panel > Input	ferrispass::PanelCopyUsername
 cmd-1	Panel > Input	ferrispass::PanelSelect
 cmd-2	Panel > Input	ferrispass::PanelSelect
 cmd-3	Panel > Input	ferrispass::PanelSelect

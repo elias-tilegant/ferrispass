@@ -311,6 +311,7 @@ fn footer_model(look: &Look) -> FooterModel {
         more: Vec::new(),
         note: (look.dots > 0).then(|| tr!("quick.locked.search_pending")),
         confirmed: None,
+        refused: None,
     }
 }
 

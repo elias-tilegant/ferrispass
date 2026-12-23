@@ -47,8 +47,8 @@ const MAIN_GLYPH: f32 = 16.0;
 /// Size of the glyph before the line about what to connect to first.
 const VIA_GLYPH: f32 = 12.0;
 
-/// Size of the tick before what was just done, in points.
-const CONFIRMED_GLYPH: f32 = 14.0;
+/// Size of the glyph before what was just done, or not done, in points.
+const OUTCOME_GLYPH: f32 = 14.0;
 
 /// Between the pairs of the second line in the description.
 const LIST_SEPARATOR: &str = ", ";
@@ -114,6 +114,37 @@ impl FooterTone {
     }
 }
 
+/// How the last thing the user asked for went, at the end of the first line.
+enum Outcome {
+    /// It was done: a tick and the words, in the green of a success.
+    Done(SharedString),
+    /// It was not: the words in the color of the text, with another glyph.
+    /// Nothing failed, so it is neither carmine nor ochre.
+    Refused(SharedString),
+}
+
+impl Outcome {
+    fn text(&self) -> &SharedString {
+        match self {
+            Self::Done(text) | Self::Refused(text) => text,
+        }
+    }
+
+    fn color(&self, colors: &ColorSet) -> Hsla {
+        match self {
+            Self::Done(_) => colors.status_ok_text.hsla,
+            Self::Refused(_) => colors.text_primary.hsla,
+        }
+    }
+
+    fn glyph(&self) -> Icon {
+        match self {
+            Self::Done(_) => Icon::new(FpIcon::Check),
+            Self::Refused(_) => Icon::new(IconName::Info),
+        }
+    }
+}
+
 /// The footer of the quick panel.
 #[derive(IntoElement)]
 pub struct PanelFooter {
@@ -121,7 +152,7 @@ pub struct PanelFooter {
     primary: Option<Shortcut>,
     more: Vec<Shortcut>,
     connect_first: Option<SharedString>,
-    confirmed: Option<SharedString>,
+    outcome: Option<Outcome>,
     sentence: Option<SharedString>,
     tone: FooterTone,
     on_more: ClickHandler,
@@ -139,7 +170,7 @@ impl PanelFooter {
             primary: None,
             more: Vec::new(),
             connect_first: None,
-            confirmed: None,
+            outcome: None,
             sentence: None,
             tone: FooterTone::Normal,
             on_more: Rc::new(on_more),
@@ -177,7 +208,15 @@ impl PanelFooter {
     /// at the end of the first line, where they move no shortcut and wrap
     /// nothing, also with larger text.
     pub fn confirmed(mut self, text: impl Into<SharedString>) -> Self {
-        self.confirmed = Some(text.into());
+        self.outcome = Some(Outcome::Done(text.into()));
+        self
+    }
+
+    /// That what was asked for did not happen, such as "Nothing copied", in
+    /// the place of the confirmation, where someone looks for it. It takes
+    /// the place of one.
+    pub fn refused(mut self, text: impl Into<SharedString>) -> Self {
+        self.outcome = Some(Outcome::Refused(text.into()));
         self
     }
 
@@ -216,7 +255,11 @@ impl PanelFooter {
         let pairs: Vec<String> = self.more.iter().map(spoken).collect();
         sentences.push(pairs.join(LIST_SEPARATOR));
         sentences.extend(self.second_note().map(ToString::to_string));
-        sentences.extend(self.confirmed.as_ref().map(ToString::to_string));
+        sentences.extend(
+            self.outcome
+                .as_ref()
+                .map(|outcome| outcome.text().to_string()),
+        );
         sentences.extend(self.connect_first.as_ref().map(ToString::to_string));
         let mut text = String::new();
         for sentence in sentences.iter().map(|sentence| sentence.trim()) {
@@ -289,7 +332,7 @@ struct Built {
     second: Div,
     more: Vec<(Div, Shortcut)>,
     note: Option<(Div, SharedString)>,
-    confirmed: Option<(Div, Icon, SharedString)>,
+    outcome: Option<(Div, Icon, SharedString)>,
     via: Option<(Div, Icon, SharedString)>,
     menu: IconButton,
 }
@@ -362,10 +405,10 @@ impl PanelFooter {
                 .text_color(self.tone.note_color(colors));
             (place, note)
         });
-        let confirmed = self.confirmed.map(|text| {
-            let color = colors.status_ok_text.hsla;
-            let place = counted(div(), "fp-footer-confirmed")
-                .debug_selector(|| "fp-footer-confirmed".into())
+        let outcome = self.outcome.map(|outcome| {
+            let color = outcome.color(colors);
+            let place = counted(div(), "fp-footer-outcome")
+                .debug_selector(|| "fp-footer-outcome".into())
                 .flex()
                 .flex_none()
                 .items_center()
@@ -374,10 +417,8 @@ impl PanelFooter {
                 .text_style(TextStyle::Callout)
                 .font_weight(MEDIUM)
                 .text_color(color);
-            let glyph = Icon::new(FpIcon::Check)
-                .size(u(CONFIRMED_GLYPH))
-                .text_color(color);
-            (place, glyph, text)
+            let glyph = outcome.glyph().size(u(OUTCOME_GLYPH)).text_color(color);
+            (place, glyph, outcome.text().clone())
         });
         let via = self.connect_first.map(|text| {
             let place = counted(div(), "fp-footer-via")
@@ -409,7 +450,7 @@ impl PanelFooter {
             second,
             more,
             note,
-            confirmed,
+            outcome,
             via,
             menu,
         }
@@ -438,7 +479,7 @@ impl PanelFooter {
             second,
             more,
             note,
-            confirmed,
+            outcome,
             via,
             menu,
         } = make().build(cx);
@@ -458,13 +499,10 @@ impl PanelFooter {
             parts.push(part("note place", place));
             parts.push(part("note", note));
         }
-        if let Some((place, glyph, text)) = confirmed {
-            parts.push(part("confirmed", place));
-            parts.push(part(
-                "confirmed glyph",
-                RenderOnce::render(glyph, window, cx),
-            ));
-            parts.push(part("confirmed text", text));
+        if let Some((place, glyph, text)) = outcome {
+            parts.push(part("outcome", place));
+            parts.push(part("outcome glyph", RenderOnce::render(glyph, window, cx)));
+            parts.push(part("outcome text", text));
         }
         if let Some((place, glyph, text)) = via {
             parts.push(part("via", place));
@@ -484,7 +522,7 @@ fn assemble(built: Built) -> Div {
     let main = built.main.children(built.glyph).children(built.primary);
     let main = main.children(
         built
-            .confirmed
+            .outcome
             .map(|(place, glyph, text)| place.child(glyph).child(text)),
     );
     let second = built
@@ -531,7 +569,7 @@ mod tests {
     fn sap_footer() -> PanelFooter {
         PanelFooter::new("footer", |_, _, _| {})
             .primary(pair("enter", "Sign in to NHP, client 100 as N.WEISS"))
-            .more(pair("cmd-c", "Password"))
+            .more(pair("cmd-shift-c", "Password"))
             .more(pair("shift-enter", "Type into SAP GUI"))
             .more(pair("right", "More"))
             .connect_first(text("Connect first: Nordhafen GP (VPN)"))
@@ -681,7 +719,7 @@ mod tests {
         let description = footer.description_text();
         assert_eq!(
             description,
-            "⏎ Sign in to NHP, client 100 as N.WEISS. ⌘C Password, ⇧⏎ Type into SAP GUI, \
+            "⏎ Sign in to NHP, client 100 as N.WEISS. ⇧⌘C Password, ⇧⏎ Type into SAP GUI, \
              → More. As of 13:40. Connect first: Nordhafen GP (VPN)"
         );
         let shown = footer.primary.iter().chain(&footer.more);
@@ -717,20 +755,40 @@ mod tests {
     }
 
     /// What was just done stands at the end of the first line, in the
-    /// green of a success, and is in the description.
+    /// green of a success, and is in the description. That nothing was done
+    /// stands in the same place, in the color of the text.
     #[gpui::test]
-    fn a_confirmation_stands_at_the_end_of_the_first_line(cx: &mut TestAppContext) {
-        let build = || sap_footer().confirmed(text("Password copied"));
-        assert!(build().description_text().contains("Password copied"));
-        let color = probe::in_frame(cx, move |_, cx| {
-            let (mut place, _, _) = build().build(cx).confirmed.expect("the confirmation");
-            Styled::text_style(&mut place).color
-        });
-        assert_eq!(color, Some(LIGHT.status_ok_text.hsla));
-        let cx = probe::window(cx, move |_, _| build().into_any_element());
-        let line = cx.debug_bounds("fp-footer-main").expect("the line");
-        let said = cx.debug_bounds("fp-footer-confirmed").expect("the tick");
-        assert_eq!(said.right(), line.right());
+    fn an_outcome_stands_at_the_end_of_the_first_line(cx: &mut TestAppContext) {
+        type Make = fn() -> PanelFooter;
+        let cases: [(Make, &str, Hsla); 2] = [
+            (
+                || sap_footer().confirmed(text("Password copied")),
+                "Password copied",
+                LIGHT.status_ok_text.hsla,
+            ),
+            (
+                || {
+                    sap_footer()
+                        .confirmed(text("Password copied"))
+                        .refused(text("Nothing copied. Press again."))
+                },
+                "Nothing copied. Press again.",
+                LIGHT.text_primary.hsla,
+            ),
+        ];
+        for (build, words, wanted) in cases {
+            assert!(build().description_text().contains(words), "{words}");
+            let (color, shown) = probe::in_frame(cx, move |_, cx| {
+                let (mut place, _, shown) = build().build(cx).outcome.expect("the outcome");
+                (Styled::text_style(&mut place).color, shown)
+            });
+            assert_eq!(color, Some(wanted), "{words}");
+            assert_eq!(shown, words);
+            let cx = probe::window(cx, move |_, _| build().into_any_element());
+            let line = cx.debug_bounds("fp-footer-main").expect("the line");
+            let said = cx.debug_bounds("fp-footer-outcome").expect("the words");
+            assert_eq!(said.right(), line.right(), "{words}");
+        }
     }
 
     /// The footer shows at most three more pairs. A fourth fails in a debug
@@ -738,11 +796,8 @@ mod tests {
     /// footer shows the first three, and its description says three.
     #[gpui::test]
     fn the_footer_shows_at_most_three_more_shortcuts(cx: &mut TestAppContext) {
-        let four = || {
-            debug_check::as_in_a_release_build(|| {
-                sap_footer().more(pair("cmd-shift-c", "User name"))
-            })
-        };
+        let four =
+            || debug_check::as_in_a_release_build(|| sap_footer().more(pair("cmd-c", "User name")));
         let description = four().description_text();
         assert!(description.contains("→ More"), "{description}");
         assert!(!description.contains("User name"), "{description}");
@@ -757,6 +812,6 @@ mod tests {
     #[cfg(debug_assertions)]
     #[should_panic(expected = "the footer shows at most three more shortcuts")]
     fn a_fourth_more_shortcut_fails_in_a_debug_build() {
-        let _ = sap_footer().more(pair("cmd-shift-c", "User name"));
+        let _ = sap_footer().more(pair("cmd-c", "User name"));
     }
 }

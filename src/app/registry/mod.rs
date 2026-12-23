@@ -9,9 +9,11 @@
 //!
 //! Return runs the main action of the selected entry, which depends on what
 //! the entry is and has ([`primary_command`]), and takes that action's word
-//! ([`primary_label`]). From an empty search it never acts on a
-//! production system the user has not picked; that rule is the availability
-//! of `entry.primary` and is written down nowhere else.
+//! ([`primary_label`]). From an empty search neither Return nor any other
+//! command that touches a secret, nor Copy user name, acts on a production
+//! system the user has not picked; that rule is the availability of those
+//! commands, `once_picked` in `commands.rs`, and is written down nowhere
+//! else.
 //!
 //! Nothing here binds a key or builds a menu yet. The surfaces do that as
 //! they are built; until then the old main window keeps its own bindings and
@@ -37,6 +39,15 @@ pub struct CommandId(&'static str);
 impl CommandId {
     pub fn as_str(self) -> &'static str {
         self.0
+    }
+
+    /// Whether the command acts only on a row the user has had in view, and
+    /// on a production system only once it was picked: every command that
+    /// touches a secret, and Copy user name, which sits on the key people
+    /// press without looking. A command that is not in the table counts as
+    /// one that does.
+    pub fn waits_for_the_row(self) -> bool {
+        self == Self::ENTRY_COPY_USERNAME || command(self).is_none_or(|spec| spec.touches_secret)
     }
 }
 
@@ -81,7 +92,9 @@ pub struct CommandSpec {
     /// Whether the command can be used in this situation.
     pub enabled: fn(&CommandCtx) -> Enablement,
     /// Whether the command reads a password or a one-time code, or hands
-    /// one on.
+    /// one on. Quick Access runs such a command, and Copy user name, only on
+    /// a row that has been in view for a moment
+    /// ([`CommandId::waits_for_the_row`]).
     pub touches_secret: bool,
 }
 
@@ -193,7 +206,7 @@ pub fn command(id: CommandId) -> Option<&'static CommandSpec> {
 /// any other entry, copies its password; one without a password is shown in
 /// FerrisPass. So Return never promises what cannot work. Whether Return may
 /// run it right now is `entry.primary`'s availability, which holds the rule
-/// for production systems, whichever command this is.
+/// for production systems whichever command this is, opening a website too.
 pub fn primary_command(selection: &Selection) -> CommandId {
     match selection.kind {
         SelectedKind::Sap { .. } if selection.sap_connection && selection.has_password => {

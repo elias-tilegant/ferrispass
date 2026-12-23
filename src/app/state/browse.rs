@@ -103,9 +103,6 @@ impl AppState {
         cx.notify();
     }
 
-    /// Compute the live TOTP code for the currently-selected entry, if any.
-    /// Recomputed on every render (cheap, ~µs); the per-second AppShell tick
-    /// triggers `cx.notify` which causes the detail panel to re-call this.
     /// The entry the detail panel is actually showing.
     ///
     /// `selected_entry_id` can point at an entry that is no longer in the
@@ -129,12 +126,14 @@ impl AppState {
         }
     }
 
-    pub fn totp_for_selected_entry(&self) -> Option<OtpDisplay> {
+    /// The one-time code of the entry the detail panel shows, at `now`
+    /// (`services::one_time_code::now`).
+    pub fn totp_for_selected_entry(&self, now: std::time::Duration) -> Option<OtpDisplay> {
         let id = self.shown_entry_id()?;
         let VaultStatus::Open { document, .. } = &self.vault else {
             return None;
         };
-        document.totp_for_entry(id)
+        document.totp_for_entry_at(id, now)
     }
 
     /// Flip the expanded/collapsed state of a sidebar group. Reads the

@@ -138,9 +138,14 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Escape unwinds in priority order: armed perma-delete → armed group
-        // delete → open overlay → unlock prompt. Each layer eats the keystroke
-        // so a single Escape never collapses two layers at once.
+        // Escape unwinds in priority order: a copy that waits for the next
+        // one-time code → armed perma-delete → armed group delete → open
+        // overlay → unlock prompt. Each layer eats the keystroke so a single
+        // Escape never collapses two layers at once.
+        if self.waiting_code.is_some() {
+            self.cancel_waiting_code(cx);
+            return;
+        }
         if self.pending_perma_delete.is_some() {
             self.clear_perma_delete(cx);
             return;
@@ -202,7 +207,17 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.copy_selected_value(CopyValueKind::Username, window, cx);
+        self.copy_shown_value(CopyValueKind::Username, window, cx);
+    }
+
+    /// Cmd+Shift+U, the key Copy Username had before.
+    pub(super) fn on_action_copy_username_former_key(
+        &mut self,
+        _: &CopyUsernameFormerKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.copy_shown_value(CopyValueKind::Username, window, cx);
     }
 
     pub(super) fn on_action_copy_url(
@@ -211,7 +226,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.copy_selected_value(CopyValueKind::Url, window, cx);
+        self.copy_shown_value(CopyValueKind::Url, window, cx);
     }
 
     pub(super) fn on_action_copy_password(
@@ -220,7 +235,45 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.copy_selected_value(CopyValueKind::Password, window, cx);
+        self.copy_shown_value(CopyValueKind::Password, window, cx);
+    }
+
+    pub(super) fn on_action_copy_code(
+        &mut self,
+        _: &CopyCode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.entry_is_covered(window, cx) {
+            return;
+        }
+        self.copy_one_time_code(window, cx);
+    }
+
+    /// A copy by key or by the Edit menu, for the entry in the detail panel.
+    fn copy_shown_value(
+        &mut self,
+        kind: CopyValueKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.entry_is_covered(window, cx) {
+            return;
+        }
+        self.copy_selected_value(kind, window, cx);
+    }
+
+    /// Whether an overlay, such as the entry editor or the settings, lies
+    /// over the entry a copy key would act on. Cmd+Shift+C also comes from
+    /// inside the overlay's text fields, and there it would copy the password
+    /// of an entry the user does not see. Nothing is copied then, and the
+    /// user is told.
+    fn entry_is_covered(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let covered = self.state.read(cx).overlay().is_active();
+        if covered {
+            window.push_notification("Nothing copied. Close this dialog first.", cx);
+        }
+        covered
     }
 
     pub(super) fn on_action_open_connect(

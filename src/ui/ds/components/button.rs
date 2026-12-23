@@ -1037,7 +1037,7 @@ mod tests {
                 .into_any_element(),
                 PanelFooter::new("footer", |_, _, _| {})
                     .primary(Shortcut::from_keystroke("enter", label("Open website")))
-                    .more(Shortcut::from_keystroke("cmd-c", label("Password")))
+                    .more(Shortcut::from_keystroke("cmd-shift-c", label("Password")))
                     .into_any_element(),
                 SecretField::new("password", label("Password"))
                     .value(zeroize::Zeroizing::new("sp-test".to_string()))

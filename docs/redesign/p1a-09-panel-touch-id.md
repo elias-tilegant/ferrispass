@@ -82,7 +82,7 @@ The unlock screen's own rule, one more automatic prompt after macOS withdrew it,
 
 `src/app/unlock/locked_panel.rs`.
 
-`return_accepted` holds Return back until the results are drawn, 300 ms have passed since (`RETURN_SETTLE`), and every vault the panel searches has finished unlocking. Return then acts on what you saw, not on a row that arrived a moment later. One exact match in a vault that was already open takes Return as soon as it is drawn, unless it is a production SAP system (`exact_hit_takes_return_at_once`, which asks `EntryKind::is_production`). Return before anything is drawn is always dropped. For now the panel searches one vault, so "every vault" is that one; a vault for which `kind` says `Unlocking` is not done.
+`return_accepted` holds Return back until the results are drawn, 300 ms have passed since (`RETURN_SETTLE`), and every vault the panel searches has finished unlocking. Return then acts on what you saw, not on a row that arrived a moment later. Since the copy keys moved, that covers only main actions without a secret: signing in and every copy of a secret or a user name ask `row_was_seen`, which wants the selected row fully in view for the same 300 ms and knows no exception (see [p1a-32-copy-shortcuts.md](p1a-32-copy-shortcuts.md)). One exact match in a vault that was already open takes Return as soon as it is drawn, unless it is a production SAP system (`exact_hit_takes_return_at_once`, which asks `EntryKind::is_production`). Return before anything is drawn is always dropped. For now the panel searches one vault, so "every vault" is that one; a vault for which `kind` says `Unlocking` is not done.
 
 `kind` decides what the locked panel offers:
 

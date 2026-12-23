@@ -25,6 +25,11 @@
 //! match in a vault that was already open, as long as it is not a production
 //! system ([`exact_hit_takes_return_at_once`]): that takes Return as soon as
 //! it is drawn.
+//!
+//! That exception ends where a secret begins. Whatever touches one, by
+//! Return, a copy key, the menu or a click, waits until the row it acts on
+//! has been fully in view for the same 300 ms ([`row_was_seen`]), an exact
+//! match included.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -94,7 +99,8 @@ pub fn kind(state: &AppState, allow_device_passcode: bool) -> Kind {
     }
 }
 
-/// How long after the results are drawn Return starts to count.
+/// How long after the results are drawn Return starts to count, and how long
+/// a row has to be fully in view before anything touches its secrets.
 pub const RETURN_SETTLE: Duration = Duration::from_millis(300);
 
 /// What the panel knows when Return comes in.
@@ -120,6 +126,16 @@ pub fn return_accepted(gate: &ReturnGate, now: Instant) -> bool {
         return true;
     }
     gate.all_vaults_done && now.saturating_duration_since(drawn) >= RETURN_SETTLE
+}
+
+/// Whether an action at `now` may touch a secret of the row it acts on, or
+/// copy its user name: the row has been fully in view since
+/// `in_view_since`, for [`RETURN_SETTLE`], and no vault the panel searches
+/// is still being unlocked. A key that comes too early is dropped, never
+/// kept for later.
+pub fn row_was_seen(in_view_since: Option<Instant>, all_vaults_done: bool, now: Instant) -> bool {
+    all_vaults_done
+        && in_view_since.is_some_and(|since| now.saturating_duration_since(since) >= RETURN_SETTLE)
 }
 
 /// Whether the results qualify for Return at once: `exact_hits` is the number
@@ -380,6 +396,21 @@ mod tests {
         };
         assert!(!return_accepted(&still_unlocking, later));
         assert!(return_accepted(&drawn_at(drawn), later));
+    }
+
+    #[test]
+    fn a_secret_waits_until_the_row_was_in_view_for_300_ms() {
+        let since = Instant::now();
+        let at = |millis: u64| since + Duration::from_millis(millis);
+        assert!(!row_was_seen(None, true, at(5000)), "not in view");
+        assert!(!row_was_seen(Some(since), true, since));
+        assert!(!row_was_seen(Some(since), true, at(299)));
+        assert!(row_was_seen(Some(since), true, at(300)));
+        assert!(row_was_seen(Some(since), true, at(60_000)));
+        assert!(
+            !row_was_seen(Some(since), false, at(60_000)),
+            "a vault is still being unlocked"
+        );
     }
 
     #[test]
