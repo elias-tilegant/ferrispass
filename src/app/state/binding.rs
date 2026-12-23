@@ -24,10 +24,11 @@ impl AppState {
         // Bail on the common case, a local-only vault, without waiting for
         // anything.
         if known_to_have_no_sync_config(crate::sync::config::config_path_for(&path)) {
+            // No push can happen, so none is held.
+            self.pushes_awaiting_restore.remove(&path);
             // What failed was a first connection, or the config has gone
-            // since. Either way no push can happen, and none is held.
+            // since.
             if self.sync_activity_for(&path) == Some(SyncActivity::Failed) {
-                self.pushes_awaiting_restore.remove(&path);
                 self.apply_sync_status_for_session(&path, session, SyncStatus::Disconnected, cx);
             }
             return;
@@ -91,11 +92,9 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let outcome = self.apply_sync_binding_restore(path, session, result);
-        // A parked vault that got its binding back can be synced from the
-        // menu bar, though the window has nothing new to show.
-        if outcome.repaint || outcome.bound {
-            cx.notify();
-        }
+        // Also for a parked vault, with which the window has nothing new to
+        // show: the menu bar says whether it can be synced and what is wrong.
+        cx.notify();
         if outcome.bound {
             self.replay_push_awaiting_restore(path, cx);
         }

@@ -35,6 +35,13 @@ menubar:
     all_locked:
       en: All vaults locked
       de: Alle Tresore gesperrt
+    # These two stand where the time of the last sync would.
+    sync_failed:
+      en: Last sync failed
+      de: Letzter Abgleich fehlgeschlagen
+    sync_waits:
+      en: Sync is waiting for you
+      de: Der Abgleich wartet auf dich
     synced:
       now:
         en: Synced just now

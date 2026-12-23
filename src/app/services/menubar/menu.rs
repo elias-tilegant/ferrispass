@@ -7,8 +7,8 @@ use chrono::{DateTime, Local};
 use gpui::SharedString;
 
 use super::copy::OurCopy;
-use crate::app::SyncOverview;
 use crate::app::registry::{self, CommandCtx, CommandId, Enablement, Surface};
+use crate::app::{SyncOverview, SyncTrouble};
 use crate::i18n;
 use crate::platform::status_item::{Menu, MenuRow};
 use crate::{tp, tr};
@@ -57,8 +57,19 @@ pub(super) fn build(facts: &Facts, now: Instant, today: DateTime<Local>) -> Menu
     } else {
         tp!("menubar.status.open", facts.unlocked)
     }];
-    if let Some(at) = facts.sync.synced.filter(|_| facts.sync.syncs) {
-        status.push(synced(at, today));
+    // What is wrong takes the place of the time: next to "Synced 3 minutes
+    // ago" nobody would look for a change that did not get out since.
+    match facts.sync {
+        SyncOverview { syncs: false, .. } => {}
+        SyncOverview {
+            trouble: Some(SyncTrouble::Waits),
+            ..
+        } => status.push(tr!("menubar.status.sync_waits")),
+        SyncOverview {
+            trouble: Some(SyncTrouble::Failed),
+            ..
+        } => status.push(tr!("menubar.status.sync_failed")),
+        SyncOverview { synced: at, .. } => status.extend(at.map(|at| synced(at, today))),
     }
     let mut groups: Vec<Vec<MenuRow>> = Vec::new();
     let mut last = None;

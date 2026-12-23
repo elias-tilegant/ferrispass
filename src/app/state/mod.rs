@@ -47,7 +47,7 @@ mod sync;
 mod sync_all;
 mod updates;
 
-pub use sync_all::{SyncNeeds, SyncOverview};
+pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
 
 /// Process-wide ids prevent an async callback from ever confusing a newly
 /// opened copy of the same path with the vault session that started the work.

@@ -15,7 +15,7 @@ use super::tests::{SHOWS, choose};
 use super::*;
 use crate::app::registry::{self, CommandCtx, Surface};
 use crate::app::services::clipboard::{ClipboardService, Countdown};
-use crate::app::{SyncOverview, SyncStatus};
+use crate::app::{SyncOverview, SyncStatus, SyncTrouble};
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::i18n::{Language, shown_in};
 use crate::keepass::{VaultDocument, repository::snapshot_from_database};
@@ -447,6 +447,7 @@ fn facts_with_everything(now: Instant) -> Facts {
         sync: SyncOverview {
             syncs: true,
             synced: Some(Local::now() - chrono::Duration::minutes(3)),
+            trouble: None,
         },
         copy: OurCopy::Running(Countdown {
             started: now,
@@ -527,6 +528,37 @@ fn the_menu_reads_from_top_to_bottom_in_both_languages() {
     );
 }
 
+/// "Synced 3 minutes ago" alone would hide that a change since then has not
+/// reached the cloud.
+#[test]
+fn what_is_wrong_with_the_sync_takes_the_place_of_its_time() {
+    let now = Instant::now();
+    let line = |trouble, syncs| {
+        let mut facts = facts_with_everything(now);
+        facts.sync.trouble = Some(trouble);
+        facts.sync.syncs = syncs;
+        menu::build(&facts, now, Local::now()).status
+    };
+    for (trouble, english, german) in [
+        (
+            SyncTrouble::Failed,
+            "Last sync failed",
+            "Letzter Abgleich fehlgeschlagen",
+        ),
+        (
+            SyncTrouble::Waits,
+            "Sync is waiting for you",
+            "Der Abgleich wartet auf dich",
+        ),
+    ] {
+        assert_eq!(line(trouble, true), ["2 vaults open", english]);
+        shown_in::with(Language::German, || {
+            assert_eq!(line(trouble, true), ["2 Tresore offen", german]);
+        });
+        assert_eq!(line(trouble, false), ["2 vaults open"]);
+    }
+}
+
 #[test]
 fn the_time_since_the_last_sync_is_given_in_its_largest_unit() {
     let today = Local::now();
@@ -536,6 +568,7 @@ fn the_time_since_the_last_sync_is_given_in_its_largest_unit() {
             sync: SyncOverview {
                 syncs: true,
                 synced: Some(today - chrono::Duration::seconds(seconds)),
+                trouble: None,
             },
             ..Default::default()
         };
@@ -625,6 +658,7 @@ fn a_vault_without_sync_and_an_empty_clipboard_leave_nothing_behind() {
         sync: SyncOverview {
             syncs: true,
             synced: None,
+            trouble: None,
         },
         ..Default::default()
     });
