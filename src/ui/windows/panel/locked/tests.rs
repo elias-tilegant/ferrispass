@@ -82,6 +82,8 @@ struct Locked {
     state: Entity<AppState>,
     store: Arc<InMemoryBiometricStore>,
     secure: Fake,
+    /// What the clipboard service writes to.
+    pasteboard: FakePasteboard,
     path: PathBuf,
     /// A window that stands for another app.
     other: AnyWindowHandle,
@@ -122,13 +124,11 @@ fn locked_app_with(cx: &mut TestAppContext, setup: Setup, api: FakeApi, titles: 
     crate::platform::activation::fake::reset();
     crate::platform::status_item::fake::reset();
     crate::ui::windows::panel::tests::apps::reset();
+    let pasteboard = FakePasteboard::new(AccessBehavior::Default);
     let secure = cx.update(|cx| {
         gpui_component::init(cx);
         actions::init(cx);
-        ClipboardService::install_for_test(
-            cx,
-            Box::new(FakePasteboard::new(AccessBehavior::Default)),
-        );
+        ClipboardService::install_for_test(cx, Box::new(pasteboard.clone()));
         secure::install(cx, api)
     });
     let dir = tempfile::tempdir().expect("a folder for the vault");
@@ -165,6 +165,7 @@ fn locked_app_with(cx: &mut TestAppContext, setup: Setup, api: FakeApi, titles: 
         state,
         store,
         secure,
+        pasteboard,
         path,
         other,
         _dir: dir,
@@ -833,6 +834,55 @@ fn typed_keys_show_as_dots_and_never_as_a_value(cx: &mut TestAppContext) {
         "the typed text reaches assistive technology:\n{}",
         found.join("\n")
     );
+}
+
+/// In the locked panel no copy does anything: not Cmd+C, not the other copy
+/// keys, not the field's own Copy and Cut as the Edit menu sends them, and
+/// not after Select All. What was typed ahead stays where it is and reaches
+/// neither the pasteboard GPUI writes to nor the clipboard service.
+#[gpui::test]
+fn no_copy_key_gets_the_typed_ahead_text_out_of_the_locked_panel(cx: &mut TestAppContext) {
+    let app = locked_app(cx, Setup::TouchId);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    type_into(cx, panel, SENTINEL);
+    let typed = SENTINEL.chars().count();
+    assert_eq!(dots(cx), typed, "the test needs text");
+    cx.executor().advance_clock(locked_panel::RETURN_SETTLE);
+    let untouched = |cx: &mut TestAppContext, step: &str| {
+        assert_eq!(cx.read_from_clipboard(), None, "{step}: an ordinary copy");
+        assert_eq!(app.pasteboard.ledger().writes, 0, "{step}: a secret copy");
+        assert_eq!(dots(cx), typed, "{step} changed what was typed");
+        assert!(panel_is_open(cx), "{step} closed the panel");
+    };
+    for keystrokes in [
+        "cmd-c",
+        "cmd-a cmd-c",
+        "cmd-x",
+        "cmd-shift-c",
+        "alt-cmd-c",
+        "cmd-shift-u",
+    ] {
+        keys(cx, panel, keystrokes);
+        untouched(cx, keystrokes);
+    }
+    let sent: [(&str, Box<dyn gpui::Action>); 8] = [
+        ("Copy", Box::new(gpui_component::input::Copy)),
+        ("Cut", Box::new(gpui_component::input::Cut)),
+        ("Copy Username", Box::new(actions::CopyUsername)),
+        ("Copy Password", Box::new(actions::CopyPassword)),
+        ("Copy One-Time Code", Box::new(actions::CopyCode)),
+        ("the user name key", Box::new(actions::PanelCopyUsername)),
+        ("the password key", Box::new(actions::PanelCopyPassword)),
+        ("the code key", Box::new(actions::PanelCopyCode)),
+    ];
+    for (step, action) in sent {
+        panel
+            .update(cx, |_, window, cx| window.dispatch_action(action, cx))
+            .expect("the panel");
+        cx.run_until_parked();
+        untouched(cx, step);
+    }
 }
 
 /// Each locked case says its sentence. The unlock button shows for Touch ID

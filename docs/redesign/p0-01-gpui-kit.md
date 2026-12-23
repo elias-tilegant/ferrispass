@@ -75,7 +75,7 @@ This is the one change the snapshot can't show. I compared the old and new handl
 It did open one gap. With an overlay open (entry editor, group, conflict, settings, switcher and so on), the search field is either not drawn or sits behind a modal, so the focus would have jumped out of the editor into a field you can't see. `AppShell::focus_search` now does nothing while an overlay is open (`Overlay::is_active`). The test `cmd_f_focuses_the_search_from_the_shell_and_from_a_text_field` covers the new behavior. The overlay case is in the manual check, because the test setup has no overlays. The 0.9.3 release note mentions the change in one sentence.
 
 Both dispatch tests run headless, without Metal:
-- `cmd_c_copies_the_password_from_the_list_but_not_from_a_text_field`: with the focus on the shell, ⌘C fires `CopyPassword`. In a focused field, ⌘C only copies the field's selection, and `CopyPassword` never fires there, with or without a selection.
+- `cmd_c_copies_the_user_name_from_the_list_but_not_from_a_text_field`: with the focus on the shell, ⌘C fires `CopyUsername` (`CopyPassword` until the copy keys moved, see [p1a-32-copy-shortcuts.md](p1a-32-copy-shortcuts.md)). In a focused field, ⌘C only copies the field's selection, and the command never fires there, with or without a selection.
 - `cmd_f_focuses_the_search_from_the_shell_and_from_a_text_field`: see above.
 
 ### Protected fields

@@ -23,6 +23,95 @@ impl AppShell {
         }
     }
 
+    /// Copies the one-time code of the entry in the detail panel, for its
+    /// key, the menus and a click on the masked code. The code is read here,
+    /// at the moment of the copy, and never travels through the view.
+    ///
+    /// A code in its last five seconds is let go: the next one is copied when
+    /// it starts, and until then the detail panel counts down to it. Anything
+    /// copied meanwhile ends that, also in quick access or in another app.
+    pub fn copy_one_time_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let entry_id = self
+            .state
+            .read(cx)
+            .vault_browser()
+            .and_then(|browser| browser.selected_entry)
+            .map(|entry| entry.id);
+        let Some(entry_id) = entry_id else {
+            window.push_notification("No one-time code to copy.", cx);
+            return;
+        };
+        let Some(starts_in) = self.copy_code_now(&entry_id, window, cx) else {
+            return;
+        };
+        let waiting = Waiting::new(&entry_id, cx);
+        self.waiting_code = Some(entry_id);
+        self.waiting_code_task = Some(cx.spawn_in(window, async move |shell, cx| {
+            let mut wait = starts_in;
+            loop {
+                cx.background_executor()
+                    .timer(Waiting::next_look(wait))
+                    .await;
+                let again = shell.update_in(cx, |shell, window, cx| {
+                    if !shell.waits_for_code(&waiting.entry_id) {
+                        return None;
+                    }
+                    if waiting.overtaken(cx) {
+                        shell.cancel_waiting_code(cx);
+                        return None;
+                    }
+                    // While the old code is still there, this says how long
+                    // it has left.
+                    shell.copy_code_now(&waiting.entry_id, window, cx)
+                });
+                match again {
+                    Ok(Some(rest)) => wait = rest,
+                    _ => break,
+                }
+            }
+        }));
+        // No notification: it would go on saying so after Escape.
+        cx.notify();
+    }
+
+    /// Copies the current code of `entry_id`, or says how long it is until
+    /// the next one starts when this one is about to end. The copy is cleared
+    /// when the code ends, if the settings do not clear it earlier.
+    fn copy_code_now(
+        &mut self,
+        entry_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Duration> {
+        let now = one_time_code::now(cx);
+        let Some(otp) = self.state.read(cx).totp_for_entry(entry_id, now) else {
+            self.cancel_waiting_code(cx);
+            window.push_notification("No one-time code to copy.", cx);
+            return None;
+        };
+        match one_time_code::copying(&otp) {
+            Copying::WhenNextStarts { starts_in } => Some(starts_in),
+            Copying::Now { code, ends_in } => {
+                let setting = self.settings.clipboard_clear_secs.map(Duration::from_secs);
+                let clear_after = one_time_code::clear_after(setting, ends_in);
+                self.copy_and_clear_after(code, "One-time code", Some(clear_after), window, cx);
+                None
+            }
+        }
+    }
+
+    /// Whether the next one-time code of `entry_id` is waited for.
+    pub fn waits_for_code(&self, entry_id: &str) -> bool {
+        self.waiting_code.as_deref() == Some(entry_id)
+    }
+
+    /// Ends a wait for the next one-time code: nothing is copied then.
+    pub(super) fn cancel_waiting_code(&mut self, cx: &mut Context<Self>) {
+        if self.waiting_code.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// Click handler for the "Additional fields" rows in the detail
     /// panel. Reads the cleartext value off the open vault, writes it
     /// to the clipboard, and schedules the standard auto-clear timer.
@@ -154,11 +243,10 @@ impl AppShell {
     }
 
     /// Put a secret on the clipboard through the clipboard service and tell
-    /// the user. Used by the saved-fields copy path (`copy_selected_value`),
-    /// custom fields and the live-TOTP copy in the detail panel. The service
-    /// replaces any earlier copy and its timer, so the latest copy always
-    /// wins. When `clipboard_clear_secs` is `None` (user picked "Never"), no
-    /// timer runs; the clipboard still gets wiped at lock and at quit.
+    /// the user. Used by the saved-fields copy path (`copy_selected_value`)
+    /// and custom fields. When `clipboard_clear_secs` is `None` (user picked
+    /// "Never"), no timer runs; the clipboard still gets wiped at lock and at
+    /// quit.
     pub fn copy_with_auto_clear(
         &mut self,
         value: Zeroizing<String>,
@@ -166,9 +254,25 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let clear_secs = self.settings.clipboard_clear_secs;
+        let clear_after = self.settings.clipboard_clear_secs.map(Duration::from_secs);
+        self.copy_and_clear_after(value, label, clear_after, window, cx);
+    }
+
+    /// The same with a time of its own until the copy is cleared, for a
+    /// one-time code, which never stays longer than it holds. The service
+    /// replaces any earlier copy and its timer, so the latest copy always
+    /// wins, also over a one-time code that was still waited for.
+    fn copy_and_clear_after(
+        &mut self,
+        value: Zeroizing<String>,
+        label: &str,
+        clear_after: Option<Duration>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancel_waiting_code(cx);
         let written = ClipboardService::handle(cx).update(cx, |service, cx| {
-            service.write_secret(value, clear_secs.map(Duration::from_secs), cx)
+            service.write_secret(value, clear_after, cx)
         });
         if written.is_err() {
             // The service failed closed: nothing was written, and an earlier
@@ -176,7 +280,7 @@ impl AppShell {
             window.push_notification(format!("Could not copy {label}."), cx);
             return;
         }
-        let toast = match clear_secs {
+        let toast = match clear_after.map(one_time_code::countdown_seconds) {
             Some(secs) => format!("{label} copied. Clipboard clears in {secs} s."),
             None => format!("{label} copied."),
         };

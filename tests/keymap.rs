@@ -7,16 +7,18 @@
 //! snapshot is regenerated.
 //!
 //! A text snapshot cannot say which binding wins when two contexts bind the
-//! same keys. Cmd+C is that case (the entry list copies the password, a text
+//! same keys. Cmd+C is that case (the entry list copies the user name, a text
 //! field copies its selection), and so is Cmd+F (the shell focuses the vault
 //! search, a text field keeps the key), so both get headless dispatch tests.
+//! Shift+Cmd+C, which copies the password, is bound once and works from a
+//! text field as well; the same test holds that.
 //!
 //! Regenerate the snapshot after a reviewed change with
 //! `UPDATE_KEYMAP_SNAPSHOT=1 cargo test --locked --test keymap`.
 
 use std::path::PathBuf;
 
-use ferrispass::app::actions::{self, APP_CONTEXT, CopyPassword, FocusSearch};
+use ferrispass::app::actions::{self, APP_CONTEXT, CopyPassword, CopyUsername, FocusSearch};
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Styled as _, TestAppContext, Window, WindowHandle, div,
@@ -108,10 +110,12 @@ fn keymap_matches_snapshot(cx: &mut TestAppContext) {
 }
 
 /// Stand-in for `AppShell`'s root: the `FerrisPass` key context on a focusable
-/// div that handles `CopyPassword` and `FocusSearch`, with a text field inside it.
+/// div that handles the copies of the user name and the password and
+/// `FocusSearch`, with a text field inside it.
 struct Shell {
     focus: FocusHandle,
     field: Entity<InputState>,
+    copy_username_calls: usize,
     copy_password_calls: usize,
     focus_search_calls: usize,
 }
@@ -121,6 +125,9 @@ impl Render for Shell {
         div()
             .key_context(APP_CONTEXT)
             .track_focus(&self.focus)
+            .on_action(cx.listener(|shell: &mut Shell, _: &CopyUsername, _, _| {
+                shell.copy_username_calls += 1;
+            }))
             .on_action(cx.listener(|shell: &mut Shell, _: &CopyPassword, _, _| {
                 shell.copy_password_calls += 1;
             }))
@@ -147,6 +154,7 @@ fn open_shell(cx: &mut TestAppContext) -> (WindowHandle<Root>, Entity<Shell>) {
         let view = cx.new(|cx| Shell {
             focus: cx.focus_handle(),
             field,
+            copy_username_calls: 0,
             copy_password_calls: 0,
             focus_search_calls: 0,
         });
@@ -158,8 +166,13 @@ fn open_shell(cx: &mut TestAppContext) -> (WindowHandle<Root>, Entity<Shell>) {
 }
 
 #[gpui::test]
-fn cmd_c_copies_the_password_from_the_list_but_not_from_a_text_field(cx: &mut TestAppContext) {
+fn cmd_c_copies_the_user_name_from_the_list_but_not_from_a_text_field(cx: &mut TestAppContext) {
     let (window, shell) = open_shell(cx);
+    let copies = |cx: &mut TestAppContext| {
+        shell.read_with(cx, |shell, _| {
+            (shell.copy_username_calls, shell.copy_password_calls)
+        })
+    };
 
     // Focus on the shell itself: what the entry list has when no field is focused.
     window
@@ -171,10 +184,12 @@ fn cmd_c_copies_the_password_from_the_list_but_not_from_a_text_field(cx: &mut Te
     cx.run_until_parked();
     cx.simulate_keystrokes(window.into(), "cmd-c");
     assert_eq!(
-        shell.read_with(cx, |shell, _| shell.copy_password_calls),
-        1,
-        "Cmd+C in the entry list must copy the password"
+        copies(cx),
+        (1, 0),
+        "Cmd+C in the entry list must copy the user name and nothing secret"
     );
+    cx.simulate_keystrokes(window.into(), "cmd-shift-c");
+    assert_eq!(copies(cx), (1, 1), "Shift+Cmd+C copies the password");
     assert_eq!(cx.read_from_clipboard(), None);
 
     // Focus in a text field: Cmd+C is the field's own Copy.
@@ -186,24 +201,31 @@ fn cmd_c_copies_the_password_from_the_list_but_not_from_a_text_field(cx: &mut Te
         .unwrap();
     cx.run_until_parked();
     // Without a selection the field has nothing to copy, and still keeps the
-    // gesture: it must not fall through to the password.
+    // gesture: it must not fall through to the entry.
     cx.simulate_keystrokes(window.into(), "cmd-c");
     assert_eq!(
-        shell.read_with(cx, |shell, _| shell.copy_password_calls),
-        1,
-        "Cmd+C in a focused text field without a selection must not copy the password"
+        copies(cx),
+        (1, 1),
+        "Cmd+C in a focused text field without a selection must not reach the entry"
     );
     assert_eq!(cx.read_from_clipboard(), None);
     cx.simulate_keystrokes(window.into(), "cmd-a cmd-c");
     assert_eq!(
-        shell.read_with(cx, |shell, _| shell.copy_password_calls),
-        1,
-        "Cmd+C in a focused text field must not copy the password"
+        copies(cx),
+        (1, 1),
+        "Cmd+C in a focused text field must not reach the entry"
     );
     assert_eq!(
         cx.read_from_clipboard().and_then(|item| item.text()),
         Some("plain text".to_string()),
         "Cmd+C in a focused text field copies its selection"
+    );
+    cx.simulate_keystrokes(window.into(), "cmd-shift-c");
+    assert_eq!(copies(cx), (1, 2), "Shift+Cmd+C in a focused text field");
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("plain text".to_string()),
+        "Shift+Cmd+C leaves the ordinary copy to the clipboard service"
     );
 }
 

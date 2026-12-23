@@ -59,6 +59,7 @@ pub mod otp;
 pub mod panel_footer;
 pub mod result_list;
 pub mod row;
+mod row_in_view;
 pub mod search_group;
 pub mod secret_field;
 pub mod shortcut;
@@ -84,6 +85,7 @@ pub use otp::{OtpRing, OtpSize};
 pub use panel_footer::{FooterTone, PanelFooter};
 pub use result_list::{ListSelection, ResultList, ResultsDrawn, move_selection, select_by_number};
 pub use row::{Row, RowDensity, RowParts};
+pub use row_in_view::RowInView;
 pub use search_group::SearchGroup;
 pub use secret_field::{CopyState, SecretField};
 pub use shortcut::Shortcut;
@@ -1000,7 +1002,7 @@ mod tests {
             Button::danger("forget", "Forget");
             super::Button::large("unlock", "Unlock");
             IconButton::new("copy", IconName::Copy, "Copy password");
-            Shortcut::from_keystroke("cmd-c", "Password");
+            Shortcut::from_keystroke("cmd-shift-c", "Password");
             TextField::new("server", &state, "Server");
             Switch::new("autolock", "Lock when idle");
             Button::primary("save", label).description("Production system");
@@ -1533,7 +1535,7 @@ mod tests {
     /// or closed.
     fn footer(tone: FooterTone, primary: bool, more: usize, via: bool, open: bool) -> PanelFooter {
         let pairs = [
-            ("cmd-c", "Password"),
+            ("cmd-shift-c", "Password"),
             ("shift-enter", "Type into SAP GUI"),
             ("right", "More"),
         ];

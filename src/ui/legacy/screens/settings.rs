@@ -670,8 +670,9 @@ fn clipboard_section(settings: &AppSettings, cx: &mut Context<AppShell>) -> impl
         .collect();
     section_card(
         "Clear clipboard after copy",
-        "Wipe a copied password / username / TOTP after this many seconds. \
-         The clipboard always wipes when you lock the vault.",
+        "Wipe a copied password / username / one-time code after this many \
+         seconds. The clipboard always wipes when you lock the vault, and a \
+         one-time code when it expires.",
         option_group(items),
     )
 }

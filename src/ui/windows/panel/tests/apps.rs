@@ -16,7 +16,8 @@ use crate::ui::ds::components::CopyState;
 use crate::ui::ds::components::Shortcut;
 use crate::ui::vm::panel::{PanelError, Value};
 use crate::ui::windows::panel::view::{
-    PreviewFlags, PreviewParts, PreviewValues, error_line, no_match, preview, preview_flags,
+    CodeShown, PreviewFlags, PreviewParts, PreviewValues, error_line, no_match, preview,
+    preview_flags,
 };
 
 thread_local! {
@@ -46,13 +47,13 @@ pub(crate) fn reset() {
 
 /// The password of the web login, which the tests look for everywhere it
 /// must not be.
-const SENTINEL: &str = "sp-pw-7Qx";
+pub(super) const SENTINEL: &str = "sp-pw-7Qx";
 
 /// A one-time code secret; the code itself changes every 30 seconds.
-const OTP: &str = "otpauth://totp/X?secret=JBSWY3DPEHPK3PXP";
+pub(super) const OTP: &str = "otpauth://totp/X?secret=JBSWY3DPEHPK3PXP";
 
 /// A web login with a user name, a password and a one-time code.
-fn sales() -> Fixture {
+pub(super) fn sales() -> Fixture {
     entry("Salesforce")
         .user("petra.engel@example.com")
         .password(SENTINEL)
@@ -60,19 +61,34 @@ fn sales() -> Fixture {
         .field("otp", OTP)
 }
 
-fn error_of(app: &Harness, cx: &mut TestAppContext) -> Option<PanelError> {
+pub(super) fn error_of(app: &Harness, cx: &mut TestAppContext) -> Option<PanelError> {
     app.vm(cx).read_with(cx, |vm, _| vm.error())
 }
 
 /// Whether the panel's last frame drew the element marked `selector`.
-fn drawn(cx: &mut TestAppContext, panel: AnyWindowHandle, selector: &'static str) -> bool {
+pub(super) fn drawn(
+    cx: &mut TestAppContext,
+    panel: AnyWindowHandle,
+    selector: &'static str,
+) -> bool {
     let mut window = VisualTestContext::from_window(panel, cx);
     window.run_until_parked();
     window.debug_bounds(selector).is_some()
 }
 
-/// Clicks the middle of the element marked `selector` in the panel.
-fn click(cx: &mut TestAppContext, panel: AnyWindowHandle, selector: &'static str) {
+/// Clicks the middle of the element marked `selector` in the panel, as
+/// someone who has looked at the row for a moment.
+pub(super) fn click(cx: &mut TestAppContext, panel: AnyWindowHandle, selector: &'static str) {
+    look(cx, panel);
+    click_at_once(cx, panel, selector);
+}
+
+/// The same without that moment.
+pub(super) fn click_at_once(
+    cx: &mut TestAppContext,
+    panel: AnyWindowHandle,
+    selector: &'static str,
+) {
     let mut window = VisualTestContext::from_window(panel, cx);
     window.run_until_parked();
     let bounds = window
@@ -383,7 +399,7 @@ fn no_code_orders_windows_or_unhides_the_app() {
 // --------------------------------------------------------- the layout --
 
 /// Where the panel's last frame drew the element marked `selector`.
-fn bounds(
+pub(super) fn bounds(
     cx: &mut TestAppContext,
     panel: AnyWindowHandle,
     selector: &'static str,
@@ -422,22 +438,32 @@ fn the_copy_buttons_of_the_preview_stand_in_one_column(
 }
 
 /// The rule over the footer stays in place, whatever the footer says: with
-/// a row, after a copy, and without a match.
+/// a row, after a copy that came too early and one that worked, and without
+/// a match.
 #[gpui::test]
 fn the_footer_keeps_its_height(cx: &mut TestAppContext) {
     let app = open_app(cx, &[sales()]);
     let panel = app.open_panel(cx);
     type_into(cx, panel, "sales");
     let row = bounds(cx, panel, "fp-footer");
+    keys_at_once(cx, panel, "cmd-c");
+    assert_eq!(
+        app.copied().0,
+        0,
+        "the test needs a copy that came too early"
+    );
+    assert!(drawn(cx, panel, "fp-footer-outcome"));
+    assert_eq!(bounds(cx, panel, "fp-footer"), row, "after no copy");
     keys(cx, panel, "cmd-c");
-    assert!(drawn(cx, panel, "fp-footer-confirmed"));
+    assert!(drawn(cx, panel, "fp-footer-outcome"));
     assert_eq!(bounds(cx, panel, "fp-footer"), row, "after a copy");
     type_into(cx, panel, "zzz");
     assert_eq!(bounds(cx, panel, "fp-footer"), row, "without a match");
 }
 
 /// Other unlocked vaults put their sentence on the footer's second line. A
-/// copy leaves that line as it is, and the footer keeps its height.
+/// copy leaves that line as it is, whether it works or came too early, and
+/// the footer keeps its height.
 #[gpui::test]
 fn a_copy_leaves_the_second_line_of_the_footer(cx: &mut TestAppContext) {
     let app = open_app(cx, &[sales()]);
@@ -460,8 +486,15 @@ fn a_copy_leaves_the_second_line_of_the_footer(cx: &mut TestAppContext) {
     let before = second(cx);
     assert_eq!(before.1, Some(tr!("quick.footer.other_vaults")));
     assert_eq!(bounds(cx, panel, "fp-footer"), row, "with other vaults");
+    keys_at_once(cx, panel, "cmd-c");
+    assert_eq!(
+        app.copied().0,
+        0,
+        "the test needs a copy that came too early"
+    );
+    assert!(second(cx) == before, "no copy changed the second line");
     keys(cx, panel, "cmd-c");
-    assert!(drawn(cx, panel, "fp-footer-confirmed"));
+    assert!(drawn(cx, panel, "fp-footer-outcome"));
     assert!(second(cx) == before, "the copy changed the second line");
     assert_eq!(bounds(cx, panel, "fp-footer"), row, "both at once");
 }
@@ -544,18 +577,23 @@ fn the_preview_shows_the_user_and_hides_the_secret_and_the_code(cx: &mut TestApp
         .expect("a preview once something is typed");
     assert_eq!(model.user.as_deref(), Some("petra.engel@example.com"));
     assert!(model.has_password && model.has_code);
-    for assistive in [false, true] {
+    for (assistive, waits) in [(false, false), (true, false), (false, true), (true, true)] {
         let state = app.state.clone();
-        let model = model.clone();
+        let mut model = model.clone();
+        model.waits_for_code = waits;
         let (texts, buttons, user, code) = probe::in_frame(cx, move |window, cx| {
             let (password, otp) = {
+                let now = crate::app::services::one_time_code::now(cx);
                 let state = state.read(cx);
                 (
                     state.password_for_entry(&model.entry_id),
-                    state.totp_for_entry(&model.entry_id),
+                    state.totp_for_entry(&model.entry_id, now),
                 )
             };
-            let otp = otp.expect("a code");
+            let mut otp = otp.expect("a code");
+            if waits {
+                otp.remaining = Duration::from_millis(2_400);
+            }
             let code: String = otp.code.chars().filter(|c| c.is_ascii_digit()).collect();
             let values = PreviewValues {
                 password,
@@ -565,7 +603,7 @@ fn the_preview_shows_the_user_and_hides_the_secret_and_the_code(cx: &mut TestApp
                 title,
                 user,
                 password,
-                code: ring,
+                code: shown,
             } = preview(
                 &model,
                 values,
@@ -584,8 +622,19 @@ fn the_preview_shows_the_user_and_hides_the_secret_and_the_code(cx: &mut TestApp
                 }
             };
             read(password.expect("the secret field").parts(window, cx));
-            let (ring, copy_code) = ring.expect("the ring");
-            read(ring.parts(window, cx));
+            let (shown, copy_code) = shown.expect("the ring or the countdown");
+            let countdown = match shown {
+                CodeShown::Ring(ring) => {
+                    read(ring.parts(window, cx));
+                    None
+                }
+                CodeShown::NextIn(text) => Some(text),
+            };
+            assert_eq!(
+                countdown,
+                waits.then(|| tr!("quick.preview.code_next_in", seconds = 3)),
+                "the countdown stands there only while a copy waits"
+            );
             let (user, copy_user) = user.expect("the user line");
             // The copy buttons as the design system hands them to GPUI: the
             // texts of their nodes by name, and the whole node, which shows
@@ -601,6 +650,7 @@ fn the_preview_shows_the_user_and_hides_the_secret_and_the_code(cx: &mut TestApp
             }
             texts.extend(nodes);
             texts.push(format!("user line: {user}"));
+            texts.extend(countdown.map(|text| format!("countdown: {text}")));
             (texts, buttons, user.to_string(), code)
         });
         assert_eq!(user, "petra.engel@example.com");
@@ -1067,8 +1117,19 @@ fn a_failed_website_shows_a_carmine_line_without_the_title(cx: &mut TestAppConte
     );
 }
 
-/// Runs `command` as a click on its row of the footer's menu does.
-fn run_command(cx: &mut TestAppContext, panel: AnyWindowHandle, command: CommandId) {
+/// Runs `command` as a click on its row of the footer's menu does, a moment
+/// after the entry came into view.
+pub(super) fn run_command(cx: &mut TestAppContext, panel: AnyWindowHandle, command: CommandId) {
+    look(cx, panel);
+    run_command_at_once(cx, panel, command);
+}
+
+/// The same without that moment.
+pub(super) fn run_command_at_once(
+    cx: &mut TestAppContext,
+    panel: AnyWindowHandle,
+    command: CommandId,
+) {
     let view = cx.update(|cx| view_for_test(cx)).expect("the view");
     panel
         .update(cx, |_, window, cx| {
@@ -1145,8 +1206,8 @@ fn a_failed_copy_names_its_value(cx: &mut TestAppContext) {
     keys(cx, panel, "escape");
     type_into(cx, panel, "bare entry");
     for (key, value) in [
-        ("cmd-c", Value::Password),
-        ("cmd-shift-c", Value::User),
+        ("cmd-shift-c", Value::Password),
+        ("cmd-c", Value::User),
         ("alt-cmd-c", Value::Code),
         ("cmd-shift-l", Value::Address),
     ] {
@@ -1172,7 +1233,7 @@ fn a_failure_and_a_confirmation_replace_each_other(cx: &mut TestAppContext) {
     let note = |cx: &mut TestAppContext| vm.read_with(cx, |vm, _| vm.footer().confirmed);
 
     app.pasteboard.fail_writes(true);
-    keys(cx, panel, "cmd-c");
+    keys(cx, panel, "cmd-shift-c");
     assert_eq!(
         error_of(&app, cx),
         Some(PanelError::CopyFailed(Value::Password))
@@ -1378,9 +1439,9 @@ fn one_and_001_are_twins(cx: &mut TestAppContext) {
 /// The menu of a web login lists its main action, its copies, showing it in
 /// FerrisPass and the app's commands, in the order of the command table;
 /// with nothing selected only the app's commands, and while locked only the
-/// settings and closing. While Return waits for a production system to be
-/// picked, the main action is left out. Open address is not listed next to
-/// Open website, which does the same.
+/// settings and closing. While a production system waits to be picked, the
+/// main action and the copies of what it signs in with are left out. Open
+/// address is not listed next to Open website, which does the same.
 #[gpui::test]
 fn the_more_menu_lists_the_panel_commands_enabled_for_the_selection(cx: &mut TestAppContext) {
     let mut entries = sample();
@@ -1397,18 +1458,25 @@ fn the_more_menu_lists_the_panel_commands_enabled_for_the_selection(cx: &mut Tes
 
     // The empty search starts on NHP 100, a production system.
     assert_eq!(app.selected_title(cx).as_deref(), Some("NHP 100"));
-    let waiting = menu(cx);
-    assert!(
-        !waiting.contains(&CommandId::ENTRY_SAP_LOGIN),
-        "{waiting:?}"
-    );
-    assert!(waiting.contains(&CommandId::ENTRY_COPY_PASSWORD));
+    let mut waiting = vec![CommandId::ENTRY_SHOW_IN_APP];
+    waiting.extend(app_commands);
+    assert_eq!(menu(cx), waiting);
+    keys(cx, panel, "down");
+    assert_eq!(app.selected_title(cx).as_deref(), Some("NHP 100"));
+    let mut picked = vec![
+        CommandId::ENTRY_SAP_LOGIN,
+        CommandId::ENTRY_COPY_USERNAME,
+        CommandId::ENTRY_COPY_PASSWORD,
+        CommandId::ENTRY_SHOW_IN_APP,
+    ];
+    picked.extend(app_commands);
+    assert_eq!(menu(cx), picked);
 
     type_into(cx, panel, "webmail");
     let mut expected = vec![
         CommandId::ENTRY_OPEN_WEBSITE,
-        CommandId::ENTRY_COPY_PASSWORD,
         CommandId::ENTRY_COPY_USERNAME,
+        CommandId::ENTRY_COPY_PASSWORD,
         CommandId::ENTRY_COPY_URL,
         CommandId::ENTRY_SHOW_IN_APP,
     ];

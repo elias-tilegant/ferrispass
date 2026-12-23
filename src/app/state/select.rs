@@ -342,13 +342,13 @@ impl AppState {
         document.password_for_entry(entry_id)
     }
 
-    /// The current one-time code of the entry with this id in the open vault,
-    /// for the quick access panel; `totp_for_selected_entry` is the main
-    /// window's. `None` while no vault is open and for an entry without one.
-    pub fn totp_for_entry(&self, entry_id: &str) -> Option<OtpDisplay> {
+    /// The one-time code at `now` (`services::one_time_code::now`) of the
+    /// entry with this id in the open vault. `None` while no vault is open
+    /// and for an entry without one.
+    pub fn totp_for_entry(&self, entry_id: &str, now: std::time::Duration) -> Option<OtpDisplay> {
         let VaultStatus::Open { document, .. } = &self.vault else {
             return None;
         };
-        document.totp_for_entry(entry_id)
+        document.totp_for_entry_at(entry_id, now)
     }
 }
