@@ -1548,6 +1548,10 @@ pub fn apply_picks(
 
     let mut merged = local.clone();
     let mut source = remote.clone();
+    // The merge gives equal contents one number. Before anything is held on to
+    // that names them, such as a history that is put back afterwards.
+    merged.share_equal_attachments();
+    source.share_equal_attachments();
 
     // The outer configuration is deliberately not merged, and this is the
     // least-bad of three bad options.
@@ -8697,6 +8701,48 @@ mod tests {
                         assert_eq!(earlier_notes(&again, id), ["a"], "{case}");
                     }
                 }
+            }
+        }
+    }
+
+    /// A copied entry has the same file under a second number. The merge keeps
+    /// one of the two, and an entry nobody touched, with its earlier versions,
+    /// has to name that one.
+    #[test]
+    fn a_copied_file_stays_with_every_version_through_a_merge() {
+        let mut base = Database::new();
+        let ids = ["GitHub", "GitHub copy"].map(|title| add(&mut base, title, "secret"));
+        for id in ids {
+            let mut entry = base.entry_mut(id).expect("entry");
+            entry.add_attachment("scan.pdf", Value::unprotected(b"the file".to_vec()));
+            history::archive(&mut entry);
+            entry.set_unprotected(fields::NOTES, "later");
+        }
+        for changed in ids {
+            let mut other = base.clone();
+            let mut entry = other.entry_mut(changed).expect("entry");
+            history::archive(&mut entry);
+            entry.set_unprotected(fields::NOTES, "changed");
+            entry.times.last_modification = Some(Times::now() + chrono::TimeDelta::seconds(5));
+            for (local, remote) in [(&base, &other), (&other, &base)] {
+                let merged = merged_with(local, remote, Side::Local);
+                assert_eq!(merged.num_attachments(), 1);
+                let mut held = 0;
+                for id in ids {
+                    let entry = merged.entry(id).expect("entry");
+                    let earlier = (0..).map_while(|at| entry.historical(at));
+                    let scans = earlier.map(|version| {
+                        let scan = version.attachment_by_name("scan.pdf").expect("its file");
+                        scan.data.get().clone()
+                    });
+                    for scan in scans.collect::<Vec<_>>() {
+                        assert_eq!(scan, b"the file");
+                        held += 1;
+                    }
+                    let scan = entry.attachment_by_name("scan.pdf").expect("its file");
+                    assert_eq!(scan.data.get(), b"the file");
+                }
+                assert_eq!(held, 3);
             }
         }
     }
