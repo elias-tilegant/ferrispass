@@ -97,7 +97,7 @@ pub enum WordLanguage {
 }
 
 impl WordLanguage {
-    fn list(self) -> &'static str {
+    pub(super) fn list(self) -> &'static str {
         match self {
             WordLanguage::English => include_str!("password_rule/english.txt"),
             WordLanguage::German => include_str!("password_rule/german.txt"),

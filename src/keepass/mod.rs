@@ -1,6 +1,7 @@
 pub mod create;
 mod document;
 pub mod limits;
+pub mod master_password;
 pub mod merge;
 pub mod password_gen;
 pub mod password_rule;
