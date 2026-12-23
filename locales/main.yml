@@ -204,24 +204,11 @@ main:
     loose:
       en: Not in a folder
       de: Ohne Ordner
-  # A system's role in the list and in its line. The entry itself says
-  # "Production system", as in the glossary.
+  # What a system is besides the roles of the glossary.
   role:
-    sandbox:
-      en: Sandbox
-      de: Spielwiese
-    development:
-      en: Development
-      de: Entwicklung
-    quality:
-      en: Quality
-      de: Qualität
     pre_production:
       en: Pre-production
       de: Vorproduktion
-    production:
-      en: Production
-      de: Produktion
     unknown:
       en: Role not known
       de: Rolle unbekannt
