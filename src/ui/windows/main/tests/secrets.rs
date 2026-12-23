@@ -2,7 +2,7 @@
 //! copied through the one service that clears it again.
 
 use super::*;
-use crate::app::services::settings::change_in_memory;
+use crate::app::services::{one_time_code, settings::change_in_memory};
 
 impl App {
     fn password_on_screen(&self, cx: &mut TestAppContext, key: &EntryKey) -> bool {
@@ -209,4 +209,73 @@ fn no_sentence_names_a_secret(cx: &mut TestAppContext) {
             assert!(!words.contains(secret), "{words}");
         }
     }
+}
+
+/// The code is about to end, so its copy waits for the next one. The password
+/// that was copied before is still on the clipboard, and its countdown on the
+/// screen.
+#[gpui::test]
+fn a_wait_for_the_code_keeps_the_countdown_of_the_copy(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let key = app.pick(cx, "NHQ 100");
+    cx.update(|cx| one_time_code::test_clock::start_with(Duration::from_secs(4), cx));
+    app.keys(cx, "cmd-shift-c");
+    app.keys(cx, "alt-cmd-c");
+    assert_eq!(app.copied().as_deref(), Some("pw-nhq"));
+    let (waits, face) = app.view.read_with(cx, |view, _| {
+        (
+            view.waits_for_code(),
+            view.copy_at(&key, &FieldId::Password).0,
+        )
+    });
+    assert!(waits);
+    assert!(matches!(face, copy::Face::Running(_)), "{face:?}");
+    app.wait(cx, Duration::from_secs(5));
+    assert_ne!(app.copied().as_deref(), Some("pw-nhq"), "then the code");
+}
+
+/// A copy that does not work names the field it was asked for.
+#[gpui::test]
+fn an_error_names_the_field(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            new("NHQ 100")
+                .login("NWEISS", "pw")
+                .system("nhq.example", "100")
+                .field("SAP_USER", "OTHER")
+                .field("Contract", "4711")
+                .add(root);
+        }),
+    );
+    let key = app.pick(cx, "NHQ 100");
+    // The page is drawn, and a sync has emptied the fields meanwhile.
+    app.state.update(cx, |state, cx| {
+        let draft = crate::keepass::EntryDraft {
+            title: "NHQ 100".into(),
+            ..Default::default()
+        };
+        state.update_entry(key.as_str(), draft, cx).expect("saved");
+    });
+    cx.run_until_parked();
+    for (field, says) in [
+        (
+            FieldId::Custom("SAP_USER".into()),
+            tr!("quick.error.nothing_to_copy.user"),
+        ),
+        (
+            FieldId::Custom("Contract".into()),
+            tr!("main.field.nothing_to_copy", field = "Contract"),
+        ),
+        (FieldId::Address, tr!("quick.error.nothing_to_copy.address")),
+        (
+            FieldId::Password,
+            tr!("quick.error.nothing_to_copy.password"),
+        ),
+    ] {
+        app.with(cx, |view, window, cx| view.copy(&key, field, window, cx));
+        let news = app.view.read_with(cx, |view, _| view.news.clone());
+        assert_eq!(news, Some(says));
+    }
+    assert_eq!(app.copied(), None);
 }

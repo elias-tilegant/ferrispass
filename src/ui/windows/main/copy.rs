@@ -193,7 +193,9 @@ impl MainView {
                 .and_then(|entry| filled(entry.username.clone())),
             FieldId::Address => entry.as_ref().and_then(|entry| filled(entry.url.clone())),
             FieldId::Password => state.password_for_entry(key.as_str()),
-            FieldId::Custom(name) => state.custom_field_value(key.as_str(), name),
+            FieldId::Custom(name) => state
+                .custom_field_value(key.as_str(), name)
+                .filter(|value| !value.trim().is_empty()),
             FieldId::Code => None,
         };
         match value {
@@ -201,7 +203,7 @@ impl MainView {
                 let clear_after = Self::clear_after(cx);
                 self.write(key, field, value, clear_after, cx);
             }
-            None => self.fail_to_copy(entry.as_ref(), &field, cx),
+            None => self.fail_to_copy(key, entry.as_ref(), &field, cx),
         }
     }
 
@@ -212,7 +214,8 @@ impl MainView {
         let Some(starts_in) = self.copy_code_now(key, cx) else {
             return;
         };
-        self.copied = None;
+        // What was copied before stays on the clipboard until then, and its
+        // countdown on the screen.
         let waiting = Waiting::new(key.as_str(), cx);
         let key = key.clone();
         let task = cx.spawn(async move |view, cx| {
@@ -250,7 +253,7 @@ impl MainView {
     fn copy_code_now(&mut self, key: &EntryKey, cx: &mut Context<Self>) -> Option<Duration> {
         let now = one_time_code::now(cx);
         let Some(otp) = self.state.read(cx).totp_for_entry(key.as_str(), now) else {
-            self.fail_to_copy(None, &FieldId::Code, cx);
+            self.fail_to_copy(key, None, &FieldId::Code, cx);
             return None;
         };
         match one_time_code::copying(&otp) {
@@ -293,7 +296,7 @@ impl MainView {
             service.write_secret(value, clears_after, cx)
         });
         if written.is_err() {
-            self.fail_to_copy(None, &field, cx);
+            self.fail_to_copy(key, None, &field, cx);
             return;
         }
         self.own_copies += 1;
@@ -360,24 +363,37 @@ impl MainView {
     /// that the clipboard did not take it. It names the field, never a value.
     fn fail_to_copy(
         &mut self,
+        key: &EntryKey,
         entry: Option<&VaultEntry>,
         field: &FieldId,
         cx: &mut Context<Self>,
     ) {
-        let (what, there) = match field {
-            FieldId::User => (
-                Value::User,
-                entry.is_none_or(|entry| !entry.username.trim().is_empty()),
-            ),
-            FieldId::Address => (
-                Value::Address,
-                entry.is_none_or(|entry| !entry.url.trim().is_empty()),
-            ),
-            FieldId::Password | FieldId::Custom(_) => (
-                Value::Password,
-                entry.is_none_or(|entry| entry.has_password),
-            ),
-            FieldId::Code => (Value::Code, self.shows_code()),
+        let filled = |value: &str| !value.trim().is_empty();
+        let there = match field {
+            FieldId::User => entry.is_none_or(|entry| filled(&entry.username)),
+            FieldId::Address => entry.is_none_or(|entry| filled(&entry.url)),
+            FieldId::Password => entry.is_none_or(|entry| entry.has_password),
+            FieldId::Code => self.shows_code(),
+            // Nothing is what was read from it.
+            FieldId::Custom(_) => entry.is_none(),
+        };
+        let what = match field {
+            FieldId::User => Value::User,
+            FieldId::Address => Value::Address,
+            FieldId::Password => Value::Password,
+            FieldId::Code => Value::Code,
+            // The user of an SAP system can stand in a field of its own.
+            FieldId::Custom(name) if name.as_ref() == KEY_USER => Value::User,
+            FieldId::Custom(_) => {
+                let field = self.label_of(key, field);
+                let words = if there {
+                    tr!("main.field.copy_failed", field = field)
+                } else {
+                    tr!("main.field.nothing_to_copy", field = field)
+                };
+                self.say(words, cx);
+                return;
+            }
         };
         let error = if there {
             PanelError::CopyFailed(what)

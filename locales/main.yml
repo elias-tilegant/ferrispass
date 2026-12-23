@@ -435,6 +435,13 @@ main:
     address:
       en: Address
       de: Adresse
+    # For a field somebody added to the entry, by its name.
+    copy_failed:
+      en: "“%{field}” couldn't be copied."
+      de: "„%{field}“ ließ sich nicht kopieren."
+    nothing_to_copy:
+      en: "“%{field}” is empty."
+      de: "„%{field}“ ist leer."
     # What VoiceOver says for a secret that is not shown. Never its length.
     hidden:
       en: "%{field}, hidden"
