@@ -1,6 +1,6 @@
 # The first start
 
-FerrisPass could not make a vault. Whoever had none needed KeePassXC first. This is what stands behind the pages for that: making a vault, learning its master password, the emergency sheet, and opening a file somebody already has. There are no pages yet. They are drawn on top of the parts below.
+FerrisPass could not make a vault. Whoever had none needed KeePassXC first. This is what stands behind the pages for that: making a vault, learning its master password, the emergency sheet, opening a file somebody already has, and joining a vault that is shared. There are no pages yet. They are drawn on top of the parts below.
 
 ## A new vault
 
@@ -56,6 +56,30 @@ A file in the older KDBX 3 format opens, and the page says that it can only be r
 ## Touch ID
 
 A vault made here offers Touch ID on the fifth unlock with the typed password. Whoever unlocks by finger from the first day forgets the words. A file somebody brought along is offered it at once. `made-here.json` counts, with paths and numbers and nothing from inside a vault.
+
+## A shared vault
+
+Somebody pastes a link to a file in SharePoint or OneDrive, signs in to Microsoft with a code, looks at the facts, and types the master password of the vault. Without a link there is a list of the vaults the account can open.
+
+`src/sync/link.rs` reads what was pasted, also inside a sentence of a mail or behind the checking address of Outlook. It says SharePoint or OneDrive and which organization, without asking anybody. A link to a folder or to a document is refused at once. No request ever goes to an address from a link: Microsoft Graph gets the link as text.
+
+**The sign-in goes to the organization of the link.** Until now every sign-in went to `common`, which gives a token for the organization of the account. With that one, nobody who was invited from outside gets to the file. If Microsoft does not know the organization by the name in the address, the sign-in falls back to `common`. The organization is kept in the vault's sync settings, so that a later sign-in and the refresh of the token go there too.
+
+`src/app/start/join.rs` is the way through the pages without a window, and `src/app/services/join.rs` asks Microsoft. The browser opens only on a click. An answer that comes after somebody went back is dropped, and so is a download. A vault that was joined before opens its copy instead of making a second one.
+
+| What stands in the way | Where it leads |
+|---|---|
+| the organization has to allow the app, or blocks codes | "Your IT can help", with a text to copy: the organization, the app ID and the permissions |
+| the account may not open the file | the account that was used, and another one to try |
+| no vault behind the link | back to the link, with what kind it has to be |
+| the code ran out | the same page with a button for a new code |
+| Microsoft cannot be reached, or is busy | the same page, and it can be tried again |
+
+"Is this the right one?" shows the name, the place, the organization, when the file was saved, and the account. The organization is compared by whether Microsoft calls the account a guest there. Another organization is a sign and a sentence and no barrier.
+
+The token is in memory while the pages are open, and goes with a lock. All tests run against a server inside the test. Requests to any other address make a test fail.
+
+To check with a real account: a link from "Copy link" in SharePoint and in OneDrive, one from another organization as a guest, one to a private OneDrive, an organization that has not allowed the app, and whether the list finds anything for a private account.
 
 ## Left to check on a Mac
 
