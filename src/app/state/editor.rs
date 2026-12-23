@@ -1,8 +1,8 @@
 //! Opening, saving and giving up an edit, for the entry editor.
 
 use super::*;
-use crate::app::editor::EditSession;
-use crate::keepass::{Editing, FieldQuestion, SaveTrouble};
+use crate::app::editor::{EditKind, EditSession, Unready};
+use crate::keepass::{FieldQuestion, SaveTrouble};
 
 #[cfg(test)]
 mod tests;
@@ -19,6 +19,8 @@ pub enum EditorSave {
     /// Nothing was written: the entry was deleted meanwhile. Handing the same
     /// value back brings it back.
     Deleted(Deleted),
+    /// Nothing was done: this has to be put right first.
+    Unready(Unready),
     /// Nothing was done: the last save of this editor is on its way into the
     /// file, and nobody knows yet whether it gets there.
     StillSaving,
@@ -44,21 +46,17 @@ impl AppState {
         };
         let editing = document.edit_entry(entry_id)?;
         let session = self.active_vault_session_id?;
-        Some(EditSession::new(session, editing, String::new()))
+        Some(EditSession::open(session, editing))
     }
 
     /// An editor for a new entry, which starts in `folder`. The entry is not
     /// there before it is saved.
-    pub fn open_new_editor(&self, folder: &str) -> Option<EditSession> {
+    pub fn open_new_editor(&self, kind: EditKind, folder: &str) -> Option<EditSession> {
         let VaultStatus::Open { .. } = &self.vault else {
             return None;
         };
         let session = self.active_vault_session_id?;
-        Some(EditSession::new(
-            session,
-            Editing::default(),
-            folder.to_string(),
-        ))
+        Some(EditSession::open_new(session, kind, folder))
     }
 
     /// Where the last save of this editor is by now. What the editor counts
@@ -100,6 +98,9 @@ impl AppState {
         }
         if self.editor_state(editor) == EditorState::OnItsWay {
             return Ok(EditorSave::StillSaving);
+        }
+        if let Some(unready) = editor.unready() {
+            return Ok(EditorSave::Unready(unready));
         }
         let VaultStatus::Open { document, .. } = &mut self.vault else {
             return Ok(EditorSave::OtherVault);

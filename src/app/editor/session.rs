@@ -8,6 +8,7 @@
 use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use zeroize::Zeroizing;
 
+use super::EditKind;
 use crate::app::state::VaultSessionId;
 use crate::domain::CustomField;
 use crate::keepass::password_rule::PasswordRule;
@@ -43,6 +44,7 @@ pub struct EditSession {
     /// What a new entry began with.
     blank: Form,
     form: Form,
+    kind: EditKind,
     /// The rule the password in the form was made with.
     rolled: Option<PasswordRule>,
 }
@@ -55,7 +57,21 @@ struct Form {
 }
 
 impl EditSession {
-    pub(in crate::app) fn new(vault: VaultSessionId, editing: Editing, folder: String) -> Self {
+    pub(in crate::app) fn open(vault: VaultSessionId, editing: Editing) -> Self {
+        let fields = editing.in_vault().map(|entry| EditKind::of(entry.fields()));
+        Self::new(
+            vault,
+            editing,
+            fields.unwrap_or(EditKind::Login),
+            String::new(),
+        )
+    }
+
+    pub(in crate::app) fn open_new(vault: VaultSessionId, kind: EditKind, folder: &str) -> Self {
+        Self::new(vault, Editing::default(), kind, folder.to_string())
+    }
+
+    fn new(vault: VaultSessionId, editing: Editing, kind: EditKind, folder: String) -> Self {
         let blank = Form {
             folder,
             ..Form::default()
@@ -65,6 +81,7 @@ impl EditSession {
             editing,
             form: blank.clone(),
             blank,
+            kind,
             rolled: None,
         };
         session.show_what_is_in_the_vault();
@@ -83,6 +100,11 @@ impl EditSession {
     /// Whether the file has no such entry yet.
     pub fn is_new(&self) -> bool {
         self.editing.in_file().is_none()
+    }
+
+    /// What kind of entry the form shows.
+    pub fn kind(&self) -> EditKind {
+        self.kind
     }
 
     /// What is in the form.

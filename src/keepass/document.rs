@@ -304,11 +304,6 @@ impl VaultDocument {
             .find(|e| e.id().to_string() == entry_id)?;
         let raw = entry.get_raw_otp_value()?;
         let totp = parse_otp_value(raw)?;
-        if totp.period == 0 {
-            // A code that holds for no time is no code, and the crate would
-            // divide by it.
-            return None;
-        }
         let period = Duration::from_secs(totp.period);
         let code = totp.value_at(now.as_secs());
         let into_the_second = Duration::from_nanos(now.subsec_nanos().into());
@@ -1376,7 +1371,55 @@ fn parse_otp_value(raw: &str) -> Option<keepass::db::TOTP> {
         let sep = if base.contains('?') { '&' } else { '?' };
         format!("{base}{sep}digits=6")
     };
-    url.parse().ok()
+    let key: keepass::db::TOTP = url.parse().ok()?;
+    // The crate divides by the one and by a power of the other.
+    let gives_codes = key.period > 0 && (1..=LONGEST_CODE).contains(&key.digits);
+    gives_codes.then_some(key)
+}
+
+/// A code is a number below 2^31, which has ten digits.
+const LONGEST_CODE: u32 = 10;
+
+/// What somebody gave as the key of their one-time codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OneTimeKey {
+    Usable,
+    /// Six or eight digits and nothing else: one of the codes. Digits can be
+    /// part of a key, so as a key they would even give codes, and wrong ones.
+    IsACode,
+    /// No codes can be made from it, or it is too short to be a key: any word
+    /// without the letters and digits that keys leave out reads as one.
+    Unusable,
+}
+
+/// The shortest key in use, 80 bits. A link says by itself what it is, so
+/// there a shorter one is taken as well.
+const SHORTEST_KEY: usize = 16;
+
+/// `None` for nothing but blanks.
+pub fn check_one_time_key(raw: &str) -> Option<OneTimeKey> {
+    let raw = raw.trim();
+    let is_sign = |sign: &char| !sign.is_whitespace() && *sign != '-';
+    let signs = raw.chars().filter(is_sign);
+    let length = signs.clone().filter(|sign| *sign != '=').count();
+    if length == 0 {
+        return None;
+    }
+    if matches!(length, 6 | 8) && signs.clone().all(|sign| sign.is_ascii_digit()) {
+        return Some(OneTimeKey::IsACode);
+    }
+    let is_link = raw.contains("://");
+    // The other kind of link counts how often it was used, which the file has
+    // no place for.
+    let by_time = !is_link || raw.starts_with("otpauth://totp");
+    let usable = by_time
+        && (is_link || length >= SHORTEST_KEY)
+        && parse_otp_value(raw).is_some_and(|key| !Zeroizing::new(key.get_secret()).is_empty());
+    Some(if usable {
+        OneTimeKey::Usable
+    } else {
+        OneTimeKey::Unusable
+    })
 }
 
 /// Cheap "is `key=` set in this URL's query string?" check. Avoids
@@ -4246,6 +4289,33 @@ mod tests {
         let raw: String = otp.code.chars().filter(|c| c.is_ascii_digit()).collect();
         assert_eq!(raw.len(), 6, "expected 6 digits, got: {}", otp.code);
         assert!(otp.remaining <= otp.period);
+    }
+
+    /// A link can say anything. The crate divides by its period and by a power
+    /// of its number of digits, so either could end the app.
+    #[test]
+    fn a_link_with_impossible_numbers_gives_no_code() {
+        let snapshot = VaultSnapshot::new(VaultGroup::default());
+        let mut doc = VaultDocument::new(Database::new(), snapshot, "pw".into(), None);
+        let root_id = doc.database.root().id().to_string();
+        for (numbers, works) in [
+            ("digits=6&period=30", true),
+            ("digits=10", true),
+            ("period=0", false),
+            ("digits=0", false),
+            ("digits=11", false),
+            ("digits=20", false),
+            ("digits=64", false),
+        ] {
+            let link = format!("otpauth://totp/Mail?secret=JBSWY3DPEHPK3PXP&{numbers}");
+            let draft = EntryDraft {
+                otp: Zeroizing::new(link),
+                ..EntryDraft::default()
+            };
+            let id = doc.create_entry(&root_id, &draft).expect("an entry");
+            let code = doc.totp_for_entry_at(&id, Duration::from_secs(59));
+            assert_eq!(code.is_some(), works, "{numbers}");
+        }
     }
 
     /// A user pasting just the base32 secret (e.g. "JBSWY3DPEHPK3PXP"),

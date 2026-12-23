@@ -250,7 +250,7 @@ fn a_rolled_password_is_known_until_another_one_is_there() {
 #[test]
 fn a_new_entry_counts_from_nothing() {
     let bench = bench();
-    let editor = bench.state.open_new_editor(&bench.other);
+    let editor = bench.state.open_new_editor(EditKind::Login, &bench.other);
     let mut editor = editor.expect("the vault is open");
     assert!(editor.is_new());
     assert_eq!(editor.entry_id(), None);

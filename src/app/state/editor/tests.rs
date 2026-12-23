@@ -2,7 +2,7 @@ use gpui::{Entity, TestAppContext};
 
 use super::*;
 use crate::app::actions::quit_waits_for_a_save;
-use crate::app::editor::FormField;
+use crate::app::editor::{FormField, Wrong};
 use crate::domain::VaultGroup;
 use crate::keepass::{EntryField, KeePassRepository};
 
@@ -125,6 +125,16 @@ fn a_save_that_failed_is_replaced_by_the_next_one(cx: &mut TestAppContext) {
     let earlier: Vec<_> = earlier.get_entries().iter().collect();
     assert_eq!(earlier.len(), 1);
     assert_eq!(earlier[0].get_password(), Some("in the file"));
+}
+
+/// The window doesn't have to ask first whether everything is right.
+#[gpui::test]
+fn a_wrong_value_is_not_saved(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    bench.editor.set_text(&EntryField::OneTimeCode, "123456");
+    let wrong = Unready::Wrong(EntryField::OneTimeCode, Wrong::CodeNotKey);
+    assert_eq!(bench.save(cx), EditorSave::Unready(wrong));
+    assert_eq!(bench.password(cx), "in the file");
 }
 
 /// Giving up a save that failed leaves nothing to save, so nothing warns about
@@ -294,7 +304,9 @@ fn a_new_entry_is_shown_and_goes_when_it_is_given_up(cx: &mut TestAppContext) {
         state.document_for_test().database().root().id().to_string()
     });
     bench.editor = bench.state.read_with(cx, |state, _| {
-        state.open_new_editor(&root).expect("the vault is open")
+        state
+            .open_new_editor(EditKind::Login, &root)
+            .expect("the vault is open")
     });
     bench.editor.set_text(&EntryField::Title, "New");
     bench.save(cx);

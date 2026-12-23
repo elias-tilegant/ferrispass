@@ -25,7 +25,6 @@ msg.folder_no_history                sync decisions
 msg.team_password_changed            unlocking a team vault
 msg.protection_raised                unlocking
 msg.protection_lowered               unlocking
-msg.sap_missing_sysnr                SAP sign-in
 msg.sap_no_launch_file               SAP sign-in
 msg.sap_quit_immediately             SAP sign-in
 msg.type_nothing_remembered          typing into other apps

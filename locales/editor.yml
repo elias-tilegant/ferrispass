@@ -70,6 +70,56 @@ editor:
     hide_other:
       en: Hide the other value
       de: Den anderen Wert verbergen
+  # Under a field that was changed, and in the line above all fields.
+  check:
+    system_number:
+      en: Two digits, for example 00, or the whole port, for example 3200.
+      de: Zwei Ziffern, zum Beispiel 00, oder der ganze Port, zum Beispiel 3200.
+    code_not_key:
+      en: This is a code, not the key. The key is on the website next to the QR code, and it is longer.
+      de: Das ist ein Code, nicht der Schlüssel. Der steht auf der Website beim QR-Code und ist länger.
+    no_key:
+      en: That is not a key. It is on the website next to the QR code, as a long run of letters and digits or as a link.
+      de: Das ist kein Schlüssel. Er steht auf der Website beim QR-Code, als lange Folge aus Buchstaben und Ziffern oder als Link.
+    key_recognized:
+      en: Key recognized. Once saved, you can copy the code.
+      de: Schlüssel erkannt. Nach dem Sichern kannst du den Code kopieren.
+    launch_file:
+      en: The launch file for SAP GUI cannot carry & and =. FerrisPass can type the password in instead.
+      de: Die Startdatei für SAP GUI kann & und = nicht übernehmen. FerrisPass kann das Passwort stattdessen eintippen.
+    # What an SAP system lacks. The fields are named by the words below, and
+    # each of them is a button.
+    missing:
+      en: "Still missing to sign in: %{fields}."
+      de: Zum Anmelden fehlen noch %{fields}.
+    and:
+      en: "%{before} and %{last}"
+      de: "%{before} und %{last}"
+    # One that is missing alone. For the system number there is a standard
+    # message.
+    missing_one:
+      en: Only the %{field} is still missing to sign in.
+      de: Nur %{field} fehlt noch zum Anmelden.
+    alone:
+      server:
+        en: server
+        de: der Server
+      password:
+        en: password
+        de: das Passwort
+    name:
+      system_number:
+        en: system number
+        de: Systemnummer
+      server:
+        en: server
+        de: Server
+      password:
+        en: password
+        de: Passwort
+    all_there:
+      en: Everything is there to sign in.
+      de: Alles da zum Anmelden.
   # The entry was deleted while the editor was open. Nothing comes back
   # without a click.
   deleted:

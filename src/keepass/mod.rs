@@ -8,8 +8,9 @@ mod save_trouble;
 
 pub use document::{
     Deleted, EditDone, EditMerge, EditOutcome, Editing, EntryDraft, EntryField, FAVORITE_TAG,
-    FieldQuestion, FieldValue, FieldWrite, MutationError, OpenedEntry, OtpDisplay, SaveAbortHandle,
-    SaveError, SavePayload, SaveReceipt, StrengthReport, VaultDocument, merge_edit,
+    FieldQuestion, FieldValue, FieldWrite, MutationError, OneTimeKey, OpenedEntry, OtpDisplay,
+    SaveAbortHandle, SaveError, SavePayload, SaveReceipt, StrengthReport, VaultDocument,
+    check_one_time_key, merge_edit,
 };
 pub use repository::KeePassRepository;
 pub use save_trouble::{Remedy, SaveTrouble};

@@ -220,6 +220,12 @@ fn expert_flag(fields: &[CustomField]) -> bool {
     )
 }
 
+/// Whether the launch file can carry this value. It has no escaping, see the
+/// module docs.
+pub(crate) fn fits_launch_file(value: &str) -> bool {
+    !value.contains(['&', '=', '\r', '\n'])
+}
+
 /// Render the `.sapc` body. **No URL-encoding** - see module docs for
 /// the bug that taught us this. SAP GUI parses literal `&`-separated
 /// `key=value` pairs and would otherwise read `%2F` as a literal
@@ -247,7 +253,7 @@ pub(crate) fn render_sapc_body(
         ("SAP_CLIENT", client),
         ("password", password),
     ] {
-        if value.contains(['&', '=', '\r', '\n']) {
+        if !fits_launch_file(value) {
             return Err(LaunchError::UnsupportedCharacter { field });
         }
     }
