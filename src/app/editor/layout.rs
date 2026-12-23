@@ -69,8 +69,8 @@ const EVERYTHING: &[Addition] = &[
     Addition::File,
 ];
 
-/// A new kind needs its line here, its name in [`EditKind::label`], and what
-/// tells it from the others in [`EditKind::of`].
+/// A new kind needs its line here, and in [`EditKind::of`] what tells it from
+/// the others. For everything else about it the compiler asks.
 pub(super) const KINDS: [KindRow; 5] = [
     KindRow {
         kind: EditKind::Login,

@@ -949,6 +949,17 @@ impl VaultDocument {
         Ok(group)
     }
 
+    /// Makes a folder for an entry. One in the Trash is refused as above: the
+    /// entry would follow it there.
+    pub(crate) fn create_folder(
+        &mut self,
+        inside: &str,
+        name: &str,
+    ) -> Result<String, MutationError> {
+        let inside = self.folder_outside_trash(inside)?.to_string();
+        self.create_group(&inside, name)
+    }
+
     /// Where an entry that is brought back belongs: the folder the editor
     /// found it in, or the top of the vault if that is gone too.
     fn home_for(&self, opened: &OpenedEntry) -> GroupId {

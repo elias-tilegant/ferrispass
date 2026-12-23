@@ -548,3 +548,79 @@ fn a_file_is_saved_with_its_entry(cx: &mut TestAppContext) {
     let entry = file.open_entry(&bench.entry).expect("the entry");
     assert_eq!(entry.fields().files, [key]);
 }
+
+/// A folder made while an entry is edited is picked there. Nothing else in the
+/// window moves, and the entry is not saved with it.
+#[gpui::test]
+fn a_new_folder_is_picked_in_the_editor(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    bench.repair(cx);
+    let state = bench.state.clone();
+    let editor = &mut bench.editor;
+    state.update(cx, |state, cx| {
+        let list = state.folders_for_editor(editor, "").expect("the vault");
+        assert!(list.folders.is_empty());
+        assert_eq!(editor.folder(), list.top);
+        let selection = |state: &AppState| {
+            let VaultStatus::Open { selection, .. } = &state.vault else {
+                panic!("the vault is open");
+            };
+            selection.clone()
+        };
+        let before = selection(state);
+
+        let made = state.create_folder_for_editor(editor, &list.top, " North ", cx);
+        assert!(made.is_ok());
+        let north = editor.folder().to_string();
+        let made = state.create_folder_for_editor(editor, &north, "Portals", cx);
+        assert!(made.is_ok());
+        let list = state.folders_for_editor(editor, "port").expect("the vault");
+        assert_eq!(list.folders.len(), 1);
+        assert_eq!(list.folders[0].id, editor.folder());
+        assert_eq!(list.folders[0].inside, "North");
+        assert!(editor.is_changed(&EntryField::Folder.into()));
+        assert_eq!(selection(state), before);
+    });
+    cx.run_until_parked();
+    let file = KeePassRepository::open_with_password(bench.there(), "pw").expect("it opens");
+    assert_eq!(file.snapshot().root.groups[0].name, "North");
+    let entry = file.password_for_entry(&bench.entry).expect("the entry");
+    assert_eq!(
+        entry.as_str(),
+        "in the file",
+        "the entry waits for its own save"
+    );
+
+    let editor = &mut bench.editor;
+    state.update(cx, |state, cx| {
+        let north = state.document_for_test().snapshot().root.groups[0]
+            .id
+            .clone();
+        let portals = editor.folder().to_string();
+        let nameless = state.create_folder_for_editor(editor, &portals, " ", cx);
+        assert!(matches!(nameless, Err(MutationError::GroupNameEmpty)));
+        state.delete_group(&north, cx).expect("into the Trash");
+        let gone = state.create_folder_for_editor(editor, &portals, "Test", cx);
+        assert!(matches!(gone, Err(MutationError::GroupInRecycleBin)));
+        assert_eq!(editor.folder(), portals);
+        let list = state.folders_for_editor(editor, "").expect("the vault");
+        assert!(list.folders.is_empty(), "the Trash is no folder");
+    });
+}
+
+/// The folders of another vault are no place for this entry.
+#[gpui::test]
+fn an_editor_makes_no_folder_in_another_vault(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    let editor = &mut bench.editor;
+    bench.state.update(cx, |state, cx| {
+        let (other, _) = document();
+        let top = other.database().root().id().to_string();
+        state.open_for_test(PathBuf::from("/nonexistent/other.kdbx"), other);
+        assert!(state.folders_for_editor(editor, "").is_none());
+        let made = state.create_folder_for_editor(editor, &top, "North", cx);
+        assert!(matches!(made, Err(MutationError::GroupNotFound)));
+        let snapshot = state.document_for_test().snapshot();
+        assert!(snapshot.root.groups.is_empty());
+    });
+}

@@ -10,6 +10,7 @@
 mod address;
 mod check;
 mod files;
+mod folders;
 mod kind;
 mod layout;
 mod password;
@@ -21,6 +22,7 @@ mod testing;
 pub use address::ServerProgram;
 pub use check::{LinePart, Remark, Unready, Wrong};
 pub use files::size_text;
+pub use folders::{Folder, FolderList};
 pub use kind::EditKind;
 pub use layout::{Addition, REMOTE_APPS, Slot};
 pub use password::{PasswordRules, roll, rolled_text, rule_kinds, strength_word, typed_text};

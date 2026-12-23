@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use super::*;
-use crate::app::editor::{EditKind, EditSession, OpenStep, Unready};
+use crate::app::editor::{EditKind, EditSession, FolderList, OpenStep, Unready};
 use crate::app::services::clipboard::ClipboardService;
 use crate::app::services::settings::SettingsStore;
 use crate::keepass::{EntryField, FieldQuestion, SaveTrouble};
@@ -135,6 +135,40 @@ impl AppState {
             Ok(()) => PreviousCopy::Copied { clear_after },
             Err(_) => PreviousCopy::Failed,
         }
+    }
+
+    /// The folders this editor can put its entry into, which are those of its
+    /// own vault. `None` while another vault is on screen, or none.
+    pub fn folders_for_editor(&self, editor: &EditSession, query: &str) -> Option<FolderList> {
+        let VaultStatus::Open { document, .. } = &self.vault else {
+            return None;
+        };
+        let is_open = self.active_vault_session_id == Some(editor.vault());
+        is_open.then(|| FolderList::of(document.snapshot(), query))
+    }
+
+    /// Makes a folder inside another one, or at the top, and picks it in the
+    /// editor. The folder is there from now on, whether the entry is saved or
+    /// not. The list in the window stays where it is.
+    pub fn create_folder_for_editor(
+        &mut self,
+        editor: &mut EditSession,
+        inside: &str,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), MutationError> {
+        let is_open = self.active_vault_session_id == Some(editor.vault());
+        let VaultStatus::Open { document, .. } = &mut self.vault else {
+            return Err(MutationError::GroupNotFound);
+        };
+        if !is_open {
+            return Err(MutationError::GroupNotFound);
+        }
+        let folder = document.create_folder(inside, name)?;
+        editor.set_folder(&folder);
+        cx.notify();
+        self.save_async(cx);
+        Ok(())
     }
 
     /// Where the last save of this editor is by now. What the editor counts
