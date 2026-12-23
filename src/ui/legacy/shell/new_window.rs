@@ -9,11 +9,12 @@
 
 use std::rc::Rc;
 
-use gpui::AnyElement;
+use gpui::{AnyElement, prelude::FluentBuilder as _};
 use gpui_component::FocusTrapElement as _;
 
 use super::*;
 use crate::app::VaultStatus;
+use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::typography::u;
 use crate::ui::windows::main::{Host, MainView, STRIP, moves_the_window};
 
@@ -114,6 +115,7 @@ impl AppShell {
         if self.main_view.is_none() {
             return screen;
         }
+        let in_halves = matches!(self.state.read(cx).overlay(), Overlay::Settings);
         div()
             .relative()
             .size_full()
@@ -125,6 +127,10 @@ impl AppShell {
                     .w_full()
                     .h(u(STRIP))
                     .overflow_hidden()
+                    // The settings have two halves in two colors. The strip
+                    // above them belongs to the window and to neither. Any
+                    // other screen goes on up to the edge of the window.
+                    .when(in_halves, |this| this.bg(cx.ds().colors.ground_bg.hsla))
                     .child(moves_the_window("shell-strip", window, cx)),
             )
             .child(div().flex_1().min_h(px(0.)).w_full().child(screen))

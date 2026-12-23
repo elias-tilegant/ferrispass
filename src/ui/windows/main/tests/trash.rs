@@ -19,7 +19,7 @@ impl App {
     /// Whether the head of the list offers to take an entry back.
     fn offers_undo(&self, cx: &mut TestAppContext) -> bool {
         self.view.read_with(cx, |view, cx| {
-            matches!(view.says(cx), Some(list::Says::InTrash))
+            matches!(view.says(cx), Some(list::Says::InTrash(_)))
         })
     }
 

@@ -17,7 +17,7 @@ use crate::app::actions::NewEntry;
 use crate::tr;
 use crate::ui::ds::components::main_window::{
     AxisLine, BlankTitle, ENTRY_ROW_GAP, EntryColumn, EntryShape, MainAction, QuietVerb, Shelf,
-    Welcome,
+    VerbTone, Welcome,
 };
 use crate::ui::ds::components::{FerrisMoment, Holds};
 use crate::ui::ds::tokens::dimension;
@@ -39,7 +39,7 @@ pub(super) fn page(
     let children = match main.vm.page()? {
         Page::Entry(_) => return None,
         Page::NewVault => return Some(new_vault(main, shape, covered)),
-        Page::NoFavorites => return Some(no_favorites(this, covered)),
+        Page::NoFavorites => return Some(no_favorites(this, shape, covered)),
         Page::NothingSelected(page) => nothing_selected(main, this, page, shape, covered),
         Page::EmptyPlace(words) => vec![
             AxisLine::bare(shape)
@@ -71,7 +71,15 @@ fn new_vault(main: &MainView, shape: EntryShape, covered: bool) -> AnyElement {
     .into_any_element()
 }
 
-fn no_favorites(this: &WeakEntity<MainView>, covered: bool) -> AnyElement {
+fn no_favorites(this: &WeakEntity<MainView>, shape: EntryShape, covered: bool) -> AnyElement {
+    // On one line where it fits. Where it does not, each sentence has its own,
+    // so that the keys do not stand alone on the second.
+    let text = tr!("main.favorites.playful.text");
+    let text = if shape.narrow() {
+        text
+    } else {
+        text.replace('\n', " ").into()
+    };
     let all = QuietVerb::new("main-show-all", tr!("main.favorites.show_all")).on_click(on(
         this,
         |main, _: &ClickEvent, window, cx| {
@@ -81,14 +89,14 @@ fn no_favorites(this: &WeakEntity<MainView>, covered: bool) -> AnyElement {
     ));
     Welcome::new(
         FerrisMoment::star_is_taken("main-star-taken").covered(covered),
-        BlankTitle::new("main-blank", tr!("main.favorites.title"))
-            .text(tr!("main.favorites.playful.text")),
+        BlankTitle::new("main-blank", tr!("main.favorites.title")).text(text),
     )
     .other(all)
     .into_any_element()
 }
 
-/// The entries used last, by day, to go on with one of them.
+/// The entries used last, by day, to go on with one of them, or some of the
+/// favorites before anything was used.
 fn nothing_selected(
     main: &MainView,
     this: &WeakEntity<MainView>,
@@ -106,7 +114,7 @@ fn nothing_selected(
         };
         FerrisMoment::back_to_where_you_were("main-ferris", holds)
     };
-    let title = if page.days.is_empty() {
+    let title = if page.fresh {
         tr!("main.recent.fresh")
     } else {
         tr!("main.recent.title")
@@ -120,12 +128,16 @@ fn nothing_selected(
         .into_any_element(),
     ];
     let vault = main.vault_name();
-    for (at, day) in page.days.iter().enumerate() {
-        let mut line = AxisLine::rows(shape, day.word.clone());
+    for (at, offer) in page.offers.iter().enumerate() {
+        let alone = offer
+            .rows
+            .first()
+            .is_some_and(|row| row.second_line.is_none());
+        let mut line = AxisLine::rows(shape, offer.word.clone(), alone);
         if at == 0 {
             line = line.under_a_shelf();
         }
-        for row in &day.rows {
+        for row in &offer.rows {
             let key = row.key.clone();
             let drawn = row_part(row_id("main-recent", row), row, vault.clone())
                 .opens(tr!("main.tools.open"))
@@ -149,8 +161,14 @@ fn no_match(
     shape: EntryShape,
     covered: bool,
 ) -> Vec<AnyElement> {
-    let title = BlankTitle::new("main-blank", tr!("main.no_match.title", query = page.query))
-        .text(page.sentence.clone());
+    // With little room the word that was searched for stands in the field
+    // alone, or the title takes three lines.
+    let title = if shape.narrow() {
+        tr!("main.no_match.title_short")
+    } else {
+        tr!("main.no_match.title", query = page.query)
+    };
+    let title = BlankTitle::new("main-blank", title).text(page.sentence.clone());
     let mut children = vec![if page.ferris {
         // He comes once the typing rests, and has his room before that.
         // Nobody sees him then, so he keeps still.
@@ -197,13 +215,20 @@ fn no_match(
         &page.locked,
         Some(tr!("main.no_match.unlock")),
     ));
-    let create = QuietVerb::new("main-create", tr!("main.no_match.create"))
-        .keys("cmd-n")
-        .on_click(|_, window, cx| window.dispatch_action(Box::new(NewEntry), cx));
-    lines.push(AxisLine::new(shape, tr!("main.no_match.instead")).text(
-        tr!("main.no_match.new_entry", query = page.query),
-        Some(create),
-    ));
+    let create = |word| {
+        QuietVerb::new("main-create", word)
+            .keys("cmd-n")
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(NewEntry), cx))
+    };
+    let instead = AxisLine::new(shape, tr!("main.no_match.instead"));
+    lines.push(if shape.narrow() {
+        instead.verb(create(tr!("main.tools.new_entry")).tone(VerbTone::Primary))
+    } else {
+        instead.text(
+            tr!("main.no_match.new_entry", query = page.query),
+            Some(create(tr!("main.no_match.create"))),
+        )
+    });
     let first = lines.remove(0);
     children.push(if page.ferris {
         first.under_a_shelf().into_any_element()

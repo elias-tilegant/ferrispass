@@ -58,7 +58,9 @@ pub use list_head::{
 pub use live::LiveLine;
 pub use main_action::{MainAction, StateLine};
 pub use mark::VaultMark;
-pub use measure::{EntryShape, EntryStep, LIST_MAX, LIST_MIN, entry_width, list_width};
+pub use measure::{
+    EntryShape, EntryStep, LIST_MAX, LIST_MIN, entry_width, list_width, sidebar_width,
+};
 pub use name::FadingName;
 pub use nodes::Announcement;
 pub use sheet::{GROUND_MARGIN, WindowGround, sheet_radius};

@@ -33,7 +33,7 @@ pub fn sheet_radius(window_radius: Pixels) -> Pixels {
 /// window.
 #[derive(IntoElement)]
 pub struct WindowGround {
-    sidebar: Option<AnyElement>,
+    sidebar: Option<(Pixels, AnyElement)>,
     list: Option<(Pixels, AnyElement)>,
     entry: AnyElement,
     radius: Pixels,
@@ -50,9 +50,11 @@ impl WindowGround {
         }
     }
 
-    /// The sidebar, 224 wide. Without one the ground shows on the left too.
-    pub fn sidebar(mut self, sidebar: impl IntoElement) -> Self {
-        self.sidebar = Some(sidebar.into_any_element());
+    /// The sidebar, `width` pixels wide, from
+    /// [`sidebar_width`](super::sidebar_width). Without one the ground shows on
+    /// the left too.
+    pub fn sidebar(mut self, width: Pixels, sidebar: impl IntoElement) -> Self {
+        self.sidebar = Some((width, sidebar.into_any_element()));
         self
     }
 
@@ -120,13 +122,10 @@ impl RenderOnce for WindowGround {
             .flex()
             .bg(colors.ground_bg.hsla)
             .text_color(colors.text_primary.hsla)
-            .children(self.sidebar.map(|sidebar| {
-                div()
-                    .flex_none()
-                    .w(px(dimension::WIDTH_SIDEBAR))
-                    .h_full()
-                    .child(sidebar)
-            }))
+            .children(
+                self.sidebar
+                    .map(|(width, sidebar)| div().flex_none().w(width).h_full().child(sidebar)),
+            )
             .child(sheet)
     }
 }
@@ -152,7 +151,7 @@ mod tests {
     fn ground(sidebar: bool) -> AnyElement {
         let ground = WindowGround::new(div().size_full()).list(px(320.), div().size_full());
         let ground = if sidebar {
-            ground.sidebar(div().size_full())
+            ground.sidebar(px(224.), div().size_full())
         } else {
             ground
         };

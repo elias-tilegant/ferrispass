@@ -334,13 +334,14 @@ impl Texts {
         match page {
             Page::Entry(entry) => self.entry(entry),
             Page::NothingSelected(NothingSelected {
-                days,
+                fresh: _,
+                offers,
                 holds: _,
                 asleep: _,
                 hint,
             }) => {
                 self.say(hint);
-                for RecentDay { word, rows } in days {
+                for Offered { word, rows } in offers {
                     self.say(word);
                     rows.iter().for_each(|row| self.row(row));
                 }

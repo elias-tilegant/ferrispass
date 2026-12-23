@@ -1231,7 +1231,7 @@ fn nothing_selected_lists_the_last_six_entries_by_day() {
         let Page::NothingSelected(page) = window.page() else {
             panic!("{:?}", window.page());
         };
-        assert!(page.days.is_empty());
+        assert!(page.fresh && page.offers.is_empty());
         assert_eq!(page.holds, None);
         assert_eq!(
             page.hint, "Such mit ⌘F oder wähl einen Eintrag aus der Liste.",
@@ -1255,7 +1255,7 @@ fn nothing_selected_lists_the_last_six_entries_by_day() {
             panic!("{:?}", window.page());
         };
         let days: Vec<String> = page
-            .days
+            .offers
             .iter()
             .map(|day| {
                 let titles: Vec<&str> = day.rows.iter().map(|row| row.title.as_ref()).collect();
@@ -1273,6 +1273,42 @@ fn nothing_selected_lists_the_last_six_entries_by_day() {
             ]
         );
         assert_eq!(page.holds, Some(ListKind::Web), "the kind used last");
+        assert!(!page.fresh);
+    });
+}
+
+/// Before anything was used the page offers the first favorites. They give way
+/// to what was used, and one that went to the trash is no offer.
+#[test]
+fn a_fresh_page_offers_up_to_three_favorites() {
+    in_german(|| {
+        let mut window = open(vault(|root| {
+            for number in 0..5 {
+                let entry = new(&format!("Eintrag {number}")).login("nora");
+                if number == 0 { entry } else { entry.starred() }.add(root);
+            }
+        }));
+        let offers = |window: &Window| -> Vec<String> {
+            let Page::NothingSelected(page) = window.page() else {
+                panic!("{:?}", window.page());
+            };
+            assert_eq!(page.holds.is_none(), page.fresh);
+            let titles = |offer: &Offered| -> Vec<String> {
+                offer.rows.iter().map(|row| row.title.to_string()).collect()
+            };
+            let words = page.offers.iter();
+            words
+                .map(|offer| format!("{}: {}", offer.word, titles(offer).join(", ")))
+                .collect()
+        };
+        assert_eq!(
+            offers(&window),
+            ["Favoriten: Eintrag 1, Eintrag 2, Eintrag 3"]
+        );
+        let key = window.key("Eintrag 0");
+        window.state.use_entry_for_test(key.as_str(), now());
+        assert!(window.refresh().page);
+        assert_eq!(offers(&window), ["Heute: Eintrag 0"]);
     });
 }
 
@@ -1639,7 +1675,7 @@ fn two_entries_used_last_are_told_apart() {
     let Page::NothingSelected(page) = window.page() else {
         panic!("{:?}", window.page());
     };
-    let mut lines: Vec<&str> = page.days[0]
+    let mut lines: Vec<&str> = page.offers[0]
         .rows
         .iter()
         .filter_map(|row| row.second_line.as_deref())

@@ -45,7 +45,7 @@ use gpui_component::tooltip::Tooltip;
 use crate::ui::ds::typography::u;
 
 /// How much of a long name fades, in points.
-const FADE: f32 = 24.;
+pub(super) const FADE: f32 = 24.;
 
 /// A name wider than its place by less than this still fits: layout rounds.
 const SLACK: f32 = 0.5;
@@ -503,6 +503,8 @@ pub(super) struct CutValue {
     all: AnyElement,
     /// Fewer words, drawn in place of what would be cut.
     fewer: Option<AnyElement>,
+    /// What is cut in the middle, see [`without_the_middle`].
+    middle: Option<SharedString>,
     whole: Whole,
     /// Several lines are cut at their height, one line at its width.
     lines: bool,
@@ -513,8 +515,10 @@ impl CutValue {
     /// a user, a host, an address.
     pub fn new(value: impl Into<SharedString>) -> Self {
         let value = value.into();
-        let text = div().truncate().text_ellipsis_middle();
-        Self::one_line(value, text)
+        Self {
+            middle: Some(value.clone()),
+            ..Self::one_line(value, div().truncate())
+        }
     }
 
     /// One line that loses its end, for words.
@@ -531,6 +535,7 @@ impl CutValue {
                 .child(value.clone())
                 .into_any_element(),
             fewer: None,
+            middle: None,
             whole: Whole::new(value),
             lines: false,
         }
@@ -559,10 +564,60 @@ impl CutValue {
                 .debug_selector(|| "fp-value-whole".into())
                 .into_any_element(),
             fewer: None,
+            middle: None,
             whole: Whole::new(value),
             lines: true,
         }
     }
+}
+
+/// `value` with `keep` of its characters, as somebody sees them, and an
+/// ellipsis for the others in the middle. A dot, a hyphen, an underscore or a
+/// space next to the ellipsis goes as well: "sap-router ... .example" would
+/// read like four dots.
+fn without_the_middle(value: &str, keep: usize) -> SharedString {
+    let mut starts: Vec<usize> = Vec::new();
+    let mut joined = false;
+    for (at, c) in value.char_indices() {
+        if !joins(c) && !joined {
+            starts.push(at);
+        }
+        joined = c == '\u{200D}';
+    }
+    let keep = keep.min(starts.len());
+    let place = |seen: usize| starts.get(seen).copied().unwrap_or(value.len());
+    let tail = keep / 2;
+    let beside = |c: char| matches!(c, '.' | '-' | '_' | '\u{2026}') || c.is_whitespace();
+    let before = value[..place(keep - tail)].trim_end_matches(beside);
+    let after = value[place(starts.len() - tail)..].trim_start_matches(beside);
+    format!("{before}\u{2026}{after}").into()
+}
+
+/// The most of `value` that fits `room` without its middle, laid out.
+fn cut_in_the_middle(value: &str, room: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+    let free = AvailableSpace::MaxContent;
+    let mut laid_out = |keep: usize| {
+        let words = without_the_middle(value, keep);
+        let mut words = div()
+            .debug_selector(|| "fp-value-cut".into())
+            .whitespace_nowrap()
+            .child(words)
+            .into_any_element();
+        let width = words.layout_as_root(size(free, free), window, cx).width;
+        (words, width <= room + px(SLACK))
+    };
+    let (mut fits, mut too_many) = (0, seen(value).max(1));
+    let mut best = laid_out(0).0;
+    while too_many - fits > 1 {
+        let keep = fits + (too_many - fits) / 2;
+        let (words, fit) = laid_out(keep);
+        if fit {
+            (fits, best) = (keep, words);
+        } else {
+            too_many = keep;
+        }
+    }
+    best
 }
 
 impl IntoElement for CutValue {
@@ -628,7 +683,12 @@ impl Element for CutValue {
                 std::mem::swap(&mut self.text, fewer);
             }
             _ if cut => {
-                self.text.prepaint(window, cx);
+                if let Some(value) = self.middle.take() {
+                    self.text = cut_in_the_middle(&value, bounds.size.width, window, cx);
+                    self.text.prepaint_at(bounds.origin, window, cx);
+                } else {
+                    self.text.prepaint(window, cx);
+                }
             }
             _ => {
                 self.all.prepaint_at(bounds.origin, window, cx);
@@ -958,6 +1018,51 @@ mod tests {
         let width = cx.update(|window, _| u(FADE).to_pixels(window.rem_size()));
         assert_eq!(fade.right(), px(120.), "at the end of the place");
         assert!((fade.size.width - width).abs() < px(0.5), "{fade:?}");
+    }
+
+    /// The dot between two parts of a name goes with the part that is cut, and
+    /// a character of several is there or it is not.
+    #[test]
+    fn nothing_stands_beside_the_ellipsis() {
+        for (value, keep, cut) in [
+            ("sap.nordhafen.example", 7, "sap\u{2026}ple"),
+            ("sap.nordhafen.example", 16, "sap.nord\u{2026}example"),
+            ("nora weiss", 9, "nora\u{2026}eiss"),
+            ("sap-router", 8, "sap\u{2026}uter"),
+            ("abcdef", 0, "\u{2026}"),
+            ("abcdef", 1, "a\u{2026}"),
+            // Four people in one, and an accent of its own.
+            (
+                "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}bcde",
+                2,
+                "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{2026}e",
+            ),
+            ("u\u{308}bung fu\u{308}r", 2, "u\u{308}\u{2026}r"),
+        ] {
+            assert_eq!(without_the_middle(value, keep), cut, "{value}, {keep}");
+        }
+    }
+
+    /// As much of a value shows as there is room for, and nothing sticks out.
+    #[gpui::test]
+    fn a_value_without_its_middle_fills_its_room(cx: &mut TestAppContext) {
+        const HOST: &str = "nhp-ascs-lb.prod.rechenzentrum-nord.nordhafen.example";
+        for width in [40., 160., 200., 260.] {
+            let cx = probe::window(cx, move |_, _| {
+                div()
+                    .debug_selector(|| "place".into())
+                    .w(px(width))
+                    .flex()
+                    .text_style(TextStyle::Body)
+                    .child(CutValue::new(HOST))
+                    .into_any_element()
+            });
+            let place = cx.debug_bounds("place").expect("the place");
+            let cut = cx.debug_bounds("fp-value-cut").expect("the value");
+            assert_eq!(cut.left(), place.left());
+            assert!(cut.right() <= place.right() + px(SLACK), "{width}: {cut:?}");
+            assert!(cut.right() > place.right() - px(50.), "{width}: {cut:?}");
+        }
     }
 
     /// The tooltip with the whole text comes for what is cut, whether it

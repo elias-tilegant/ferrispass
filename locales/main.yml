@@ -272,8 +272,8 @@ main:
       en: Copied, %{seconds} s left
       de: Kopiert, noch %{seconds} s
     copied_short:
-      en: "%{seconds} s left"
-      de: noch %{seconds} s
+      en: Copied, %{seconds} s
+      de: Kopiert, %{seconds} s
     # At the field, once the copy is gone from the clipboard.
     cleared:
       en: Cleared
@@ -504,8 +504,8 @@ main:
       de: "%{count} frühere"
   undo:
     in_trash:
-      en: In the trash
-      de: Im Papierkorb
+      en: "In the trash: %{entry}"
+      de: "Im Papierkorb: %{entry}"
     verb:
       en: Undo
       de: Widerrufen
@@ -559,8 +559,8 @@ main:
       de: Noch keine Favoriten
     playful:
       text:
-        en: This star is taken. Press ⌘D on an entry to give it one of its own.
-        de: Der Stern hier gehört Ferris. Deine eigenen vergibst du mit ⌘D auf einem Eintrag.
+        en: "This star belongs to Ferris.\nYou give yours with ⌘D."
+        de: "Der Stern hier gehört Ferris.\nDeine vergibst du mit ⌘D."
     show_all:
       en: Show all entries
       de: Alle Einträge zeigen
@@ -582,6 +582,10 @@ main:
     title:
       en: Nothing found for “%{query}”
       de: Nichts zu „%{query}“ gefunden
+    # Where there is little room. The search field has the word.
+    title_short:
+      en: Nothing found
+      de: Nichts gefunden
     # What the search really goes through. Notes are not part of it.
     searched:
       en: Searched names, users, addresses, folders and tags.
@@ -595,8 +599,8 @@ main:
       en: Searched in
       de: Gesucht in
     not_in:
-      en: Not searched
-      de: Nicht durchsucht
+      en: Not yet in
+      de: Noch nicht in
     locked:
       en: Locked
       de: Gesperrt

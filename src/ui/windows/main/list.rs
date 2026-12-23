@@ -39,7 +39,7 @@ pub(super) enum Says<'a> {
     /// What could not be done.
     News(&'a SharedString),
     /// An entry went to the trash and can still be taken back.
-    InTrash,
+    InTrash(SharedString),
     /// A copy waits for the next one-time code.
     WaitsForCode,
     /// A copy of an entry that is not shown any more.
@@ -54,8 +54,8 @@ impl MainView {
         if let Some(news) = &self.news {
             return Some(Says::News(news));
         }
-        if self.vm.undoable(cx.background_executor().now()).is_some() {
-            return Some(Says::InTrash);
+        if let Some(entry) = self.vm.undoable_title(cx.background_executor().now()) {
+            return Some(Says::InTrash(entry));
         }
         if self.waits_for_code() {
             return Some(Says::WaitsForCode);
@@ -65,15 +65,16 @@ impl MainView {
         {
             return Some(Says::Copied(copied, face));
         }
-        let head = &self.vm.list()?.head;
-        head.scope.as_ref().map(Says::Scope)
+        // Where it went says the page, when it found nothing.
+        let list = self.vm.list().filter(|list| !list.found_nothing())?;
+        list.head.scope.as_ref().map(Says::Scope)
     }
 
     fn voice(&self, this: &WeakEntity<Self>, cx: &App) -> Option<Voice> {
         Some(match self.says(cx)? {
             Says::News(words) => Voice::News(words.clone(), None),
-            Says::InTrash => Voice::News(
-                tr!("main.undo.in_trash"),
+            Says::InTrash(entry) => Voice::News(
+                tr!("main.undo.in_trash", entry = entry),
                 Some(Box::new(
                     QuietVerb::new("main-undo", tr!("main.undo.verb"))
                         .keys("cmd-z")
@@ -108,9 +109,14 @@ impl MainView {
         })
     }
 
-    /// The first line of the head: the place, or the kinds a search found.
+    /// The first line of the head: the place, or the kinds a search found. A
+    /// search that found nothing has none, "All 0" would only repeat the page.
     fn list_head(&self, this: &WeakEntity<Self>) -> Option<ListHead> {
-        let head = &self.vm.list()?.head;
+        let list = self.vm.list()?;
+        if list.found_nothing() {
+            return Some(ListHead::new("main-list-head", ""));
+        }
+        let head = &list.head;
         let open = self.menu_is_open(MenuKind::Kinds);
         let pick = |label| {
             QuietVerb::new("main-pick-kind", label)
@@ -405,7 +411,9 @@ impl Measured {
 
     /// How far the list has to be scrolled down for the item `at` to be in
     /// view, from `top` in a list of the height `view`. It keeps clear of the
-    /// head that sticks above and of the fade below.
+    /// head that sticks above and of the fade below. On the way down it stops
+    /// where the list begins with a whole row under the head of its group, or
+    /// with the head of a group itself.
     fn scroll_to(&self, at: usize, top: Pixels, view: Pixels) -> Pixels {
         let unit = self.text_size / TEXT_SIZE_STANDARD;
         let headed = self
@@ -422,13 +430,25 @@ impl Measured {
         let wanted = if upper < top {
             upper
         } else if lower > top + view {
-            lower - view
+            // In a list so low that this item alone fills it, it is the first.
+            let least = lower - view;
+            (0..at)
+                .map(|first| match self.items[first] {
+                    ListItem::Entry(_) if headed => self.edges[first] - px(HIDES * unit),
+                    _ => self.edges[first],
+                })
+                .find(|edge| *edge >= least)
+                .unwrap_or(upper)
         } else {
             top
         };
         wanted.clamp(px(0.), last)
     }
 }
+
+/// Under this much of the head that sticks nothing of a row shows, in points:
+/// what it leaves of the row above is its lower edge, which is empty.
+const HIDES: f32 = 28.;
 
 /// The room under the last row, in points.
 const ROOM: f32 = dimension::SPACE_8;
@@ -742,7 +762,14 @@ mod tests {
         let view = px(200.);
         assert_eq!(measured.scroll_to(1, px(0.), view), px(0.), "in view");
         let down = measured.scroll_to(8, px(0.), view);
-        assert_eq!(down, px(9. * 34. + FOLD - 200.), "above the fade");
+        assert!(down >= px(9. * 34. + FOLD - 200.), "above the fade");
+        assert_eq!(
+            down,
+            px(4. * 34.),
+            "a whole item under the head that sticks"
+        );
+        let low = measured.scroll_to(8, px(0.), px(60.));
+        assert_eq!(low, px(8. * 34. - 34.), "in a list with room for one");
         let up = measured.scroll_to(3, px(400.), view);
         assert_eq!(up, px(3. * 34. - 34.), "under the head that sticks");
         assert_eq!(

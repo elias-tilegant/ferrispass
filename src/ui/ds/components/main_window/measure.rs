@@ -15,6 +15,9 @@ use crate::ui::ds::typography::TextStyle;
 pub const LIST_MIN: f32 = 300.;
 pub const LIST_MAX: f32 = 400.;
 
+/// The widest sidebar, in pixels.
+pub const SIDEBAR_MAX: f32 = 300.;
+
 /// What the list leaves for the sidebar, the frame and the entry.
 const REST_MIN: f32 = 592.;
 
@@ -28,6 +31,10 @@ const COLUMN: f32 = 580.;
 /// there is more room than it needs, in pixels.
 const COLUMN_LEFT_MAX: f32 = 168.;
 
+/// With this much room on its left, in pixels, the column stands in a wide
+/// window: from 1440 on at the standard text size.
+const ROOMY: f32 = 100.;
+
 /// How wide the list is in a window `window` pixels wide: 308 at 900, 320
 /// from 912 to 1280, 400 from 1600 on.
 pub fn list_width(window: Pixels) -> Pixels {
@@ -36,15 +43,30 @@ pub fn list_width(window: Pixels) -> Pixels {
     px(grown.min(window - REST_MIN).clamp(LIST_MIN, LIST_MAX))
 }
 
-/// How wide the entry is next to a list `list` pixels wide, with or without
-/// the sidebar.
-pub fn entry_width(window: Pixels, list: Pixels, sidebar: bool) -> Pixels {
-    let left = if sidebar {
-        dimension::WIDTH_SIDEBAR
-    } else {
-        dimension::SPACE_8
-    };
-    window - list - px(left + dimension::SPACE_8)
+/// How wide the sidebar is in a window `window` pixels wide with text set at
+/// `text_size`. It grows with the text, so that larger names do not fade in it
+/// while there is free room beside them. It takes no room the entry needs: the
+/// entry keeps the step it has beside a sidebar of the standard width.
+pub fn sidebar_width(window: Pixels, text_size: Pixels) -> Pixels {
+    let least = dimension::WIDTH_SIDEBAR;
+    let scale = f32::from(text_size) / TEXT_SIZE_STANDARD;
+    let shared = f32::from(window - list_width(window)) - dimension::SPACE_8;
+    let step = EntryShape::for_width(px(shared - least), text_size).step();
+    let next = EntryStep::BORDERS.iter().find(|(next, _)| *next > step);
+    let entry = next.map_or(0., |(_, widest)| (widest * scale).floor() + 1.);
+    let free = shared - entry.max(dimension::WIDTH_DETAIL_MIN);
+    px((least * scale)
+        .min(SIDEBAR_MAX)
+        .min(free)
+        .max(least)
+        .floor())
+}
+
+/// How wide the entry is next to a list `list` pixels wide and a sidebar of
+/// the width `sidebar`, or none.
+pub fn entry_width(window: Pixels, list: Pixels, sidebar: Option<Pixels>) -> Pixels {
+    let left = sidebar.unwrap_or(px(dimension::SPACE_8));
+    window - list - left - px(dimension::SPACE_8)
 }
 
 /// What the entry has given up at its width, from nothing to the most. Each
@@ -115,6 +137,12 @@ impl EntryShape {
     /// How far the column stands from the left edge of the entry.
     pub fn left(self) -> Pixels {
         self.left
+    }
+
+    /// The column has much free room around it. A page with little on it is
+    /// drawn larger then.
+    pub fn roomy(self) -> bool {
+        self.left >= px(ROOMY)
     }
 
     /// Labels, gaps and wording of the narrow entry.
@@ -311,11 +339,51 @@ mod tests {
             (1152., true, 600., EntryStep::NoCopiedDots),
         ] {
             let window = px(window);
+            let sidebar = sidebar.then(|| sidebar_width(window, px(13.)));
             let width = entry_width(window, list_width(window), sidebar);
             assert_eq!(width, px(entry), "in {window:?}");
             assert_eq!(EntryShape::for_width(width, px(13.)).step(), step);
         }
         let large = EntryShape::for_width(px(360.), px(15.));
         assert!(large.stacked(), "large text at 900");
+    }
+
+    /// The sidebar grows with the text where there is room for it, and never
+    /// at the price of a step of the entry.
+    #[test]
+    fn the_sidebar_grows_into_free_room_only() {
+        for (window, text_size, sidebar) in [
+            (900., 13., 224.),
+            (1600., 13., 224.),
+            // Large text, beside an entry as narrow as it gets.
+            (900., 15., 224.),
+            // One more and the second action would go below the button.
+            (1180., 15., 251.),
+            (1280., 15., 258.),
+            (1600., 15., 258.),
+            (1800., 20., 300.),
+        ] {
+            let (window, text_size) = (px(window), px(text_size));
+            let width = sidebar_width(window, text_size);
+            assert_eq!(width, px(sidebar), "in {window:?} at {text_size:?}");
+            let list = list_width(window);
+            let step = |sidebar| {
+                let entry = entry_width(window, list, Some(sidebar));
+                assert!(entry >= px(dimension::WIDTH_DETAIL_MIN));
+                EntryShape::for_width(entry, text_size).step()
+            };
+            assert_eq!(step(width), step(px(dimension::WIDTH_SIDEBAR)));
+        }
+    }
+
+    /// From 1440 on a page with little on it is drawn larger.
+    #[test]
+    fn a_wide_window_is_roomy() {
+        for (window, roomy) in [(1180., false), (1430., false), (1440., true), (2560., true)] {
+            let window = px(window);
+            let entry = entry_width(window, list_width(window), Some(px(224.)));
+            let shape = EntryShape::for_width(entry, px(13.));
+            assert_eq!(shape.roomy(), roomy, "in {window:?}");
+        }
     }
 }

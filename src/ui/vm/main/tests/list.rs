@@ -94,6 +94,21 @@ fn all_entries_stand_by_folder_and_keep_the_order_inside() {
     });
 }
 
+/// Rows without the head of a group begin a little lower, see `ListHead`.
+#[test]
+fn a_list_says_whether_it_begins_with_a_head() {
+    let mut window = open(consultant());
+    assert!(window.list().is_grouped());
+    window.search("nhp");
+    assert!(!window.list().is_grouped() && !window.list().found_nothing());
+    window.search("zzq");
+    assert!(!window.list().is_grouped() && window.list().found_nothing());
+    window.search("");
+    window.go_to(Place::Trash);
+    let list = window.list();
+    assert!(!list.is_grouped() && !list.found_nothing(), "only empty");
+}
+
 /// Where nothing above a row names its folder, the row does. Two customers
 /// have an NHP 100, and a list with both has to tell them apart.
 #[test]

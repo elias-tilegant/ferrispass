@@ -263,7 +263,7 @@ fn a_countdown_leaves_the_sidebar_and_the_list_alone(cx: &mut TestAppContext) {
             div().w(px(1180.)).h(px(760.)).child(
                 WindowGround::new(entry)
                     .list(px(320.), list)
-                    .sidebar(sidebar),
+                    .sidebar(px(224.), sidebar),
             )
         }
     }

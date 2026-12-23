@@ -66,6 +66,8 @@ The pointer over the list draws the rows on the screen again, since a row shows 
 
 The line that says what was copied elsewhere makes the head of the list higher. A list that is scrolled keeps its rows where they are, and a selected row on the screen stays clear of the edge. At the top the rows move down.
 
+When the arrows scroll the list down it stops where a whole row, or the head of a group, stands at its upper edge. The rest of a row under the head that sticks looks like a mistake. After the head has grown over a scrolled list that rest can show until the next key, since the rows keep their place.
+A search that found nothing is said on the page, so the head of the list is empty then.
 ### Keys
 
 The view adds a key context, `MainWindow`, beside the one of the app while a vault shows and nothing lies over it. Return and Escape are bound to the unlock screen for the whole app. Inside the new context they mean the entry and the way back. A button that has the focus keeps Return for itself: Return on "Cancel" does not sign in.
@@ -103,7 +105,7 @@ The keys that copy, show, change or type an entry do nothing to one in the trash
 
 ## What it does not do yet
 
-These still have their old shape. The editor with its toasts, the dialog for a folder and the vault switcher lie over the new window. Settings, a sync conflict and connecting a team vault take its place, below a strip as high as a title bar that moves the window.
+These still have their old shape. The editor with its toasts, the dialog for a folder and the vault switcher lie over the new window. Settings, a sync conflict and connecting a team vault take its place, below a strip as high as a title bar that moves the window. Above the settings the strip has the color of the ground.
 
 A window that was saved smaller than 900 x 600, which the old one allows, opens at that size and in its place.
 

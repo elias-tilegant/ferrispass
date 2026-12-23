@@ -47,8 +47,12 @@ impl BlankTitle {
 
     /// The title of a page that stands in the middle, which is larger.
     fn centered(mut self) -> Self {
-        self.size = TextStyle::Display;
         self.centered = true;
+        self.large()
+    }
+
+    fn large(mut self) -> Self {
+        self.size = TextStyle::Display;
         self
     }
 }
@@ -100,6 +104,11 @@ impl RenderOnce for BlankTitle {
     }
 }
 
+/// The room over the words of a page and between them and the line that
+/// follows, in points.
+const ABOVE_WORDS: f32 = 2.;
+const BELOW_WORDS: f32 = 14.;
+
 /// The head of a page with somebody on it: he sits on the line under the
 /// head, where the labels are, and the words stand on the axis. Where the
 /// labels stand over their values, he stands over the words.
@@ -111,16 +120,23 @@ pub struct Shelf {
 }
 
 impl Shelf {
-    /// How wide the figure is, in points.
+    /// How wide the figure is, in points. In a wide window it and the title
+    /// are larger, so that the free room around them looks intended.
     pub fn figure_width(shape: EntryShape) -> f32 {
-        if shape.narrow() { 80. } else { 90. }
+        if shape.roomy() {
+            120.
+        } else if shape.narrow() {
+            80.
+        } else {
+            90.
+        }
     }
 
     pub fn new(shape: EntryShape, figure: impl IntoElement, title: BlankTitle) -> Self {
         Self {
             shape,
             figure: figure.into_any_element(),
-            title,
+            title: if shape.roomy() { title.large() } else { title },
         }
     }
 }
@@ -138,13 +154,19 @@ impl RenderOnce for Shelf {
                 .flex_col()
                 .items_start()
                 .gap(u(dimension::SPACE_8))
-                .pb(u(14.))
+                .pb(u(BELOW_WORDS))
                 .child(self.figure)
                 .child(div().w_full().child(self.title));
         }
         // The figure is wider than a label. What it has more of stands out to
         // the left, and the words stay on the axis.
-        let out = if shape.narrow() { 10. } else { 16. };
+        let out = if shape.roomy() {
+            46.
+        } else if shape.narrow() {
+            10.
+        } else {
+            16.
+        };
         shelf
             .items_end()
             .ml(u(-out))
@@ -163,8 +185,8 @@ impl RenderOnce for Shelf {
                 div()
                     .flex_1()
                     .min_w(px(0.))
-                    .pt(u(2.))
-                    .pb(u(14.))
+                    .pt(u(ABOVE_WORDS))
+                    .pb(u(BELOW_WORDS))
                     .child(self.title),
             )
     }
@@ -181,35 +203,48 @@ pub struct AxisLine {
     under_a_shelf: bool,
 }
 
+/// The height of a row of text beside a label, and under one, where it is as
+/// far from its label as a value of an entry is, in points.
+const TEXT_ROW: (f32, f32) = (28., 26.);
+
 impl AxisLine {
-    /// A line of one or more rows of text of 24 each.
+    /// A line of one or more rows of text.
     pub fn new(shape: EntryShape, label: impl Into<SharedString>) -> Self {
         Self {
             shape,
             label: Some(label.into()),
+            // The label is smaller than the text beside it and stands on the
+            // baseline of its first row.
             top: 14.,
-            value: div().py(u(9.)),
+            value: if shape.stacked() {
+                div().pb(u(dimension::SPACE_6))
+            } else {
+                div().py(u(9.))
+            },
             lined: true,
             under_a_shelf: false,
         }
     }
 
-    /// Without a label: the title of a page.
+    /// Without a label: the title of a page with nobody on it. It is as far
+    /// from the line that follows as on a [`Shelf`].
     pub fn bare(shape: EntryShape) -> Self {
         Self {
             shape,
             label: None,
             top: 0.,
-            value: div(),
+            value: div().pt(u(ABOVE_WORDS)).pb(u(BELOW_WORDS)),
             lined: false,
             under_a_shelf: false,
         }
     }
 
-    /// Rows of the list, whose tiles stand on the axis.
-    pub fn rows(shape: EntryShape, label: impl Into<SharedString>) -> Self {
+    /// Rows of the list, whose tiles stand on the axis. The label stands on
+    /// the baseline of the first line of the first row, which is in the
+    /// middle of its tile when the row has no second one.
+    pub fn rows(shape: EntryShape, label: impl Into<SharedString>, first_is_alone: bool) -> Self {
         Self {
-            top: 22.,
+            top: if first_is_alone { 20.5 } else { 12.5 },
             value: div().py(u(dimension::SPACE_8)),
             ..Self::new(shape, label)
         }
@@ -223,15 +258,28 @@ impl AxisLine {
         self
     }
 
+    fn row(&self) -> gpui::Div {
+        let height = if self.shape.stacked() {
+            TEXT_ROW.1
+        } else {
+            TEXT_ROW.0
+        };
+        div().flex().items_center().h(u(height))
+    }
+
+    /// A row with nothing but what can be done. Its word begins on the axis.
+    pub fn verb(mut self, verb: QuietVerb) -> Self {
+        let row = self.row().ml(u(-dimension::SPACE_8));
+        self.value = self.value.child(row.child(verb));
+        self
+    }
+
     /// A row of text with what can be done about it.
     pub fn text(mut self, text: impl Into<SharedString>, verb: Option<QuietVerb>) -> Self {
+        let row = self.row();
         self.value = self.value.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
+            row.justify_between()
                 .gap(u(dimension::SPACE_12))
-                .h(u(28.))
                 .child(div().min_w(px(0.)).truncate().child(text.into()))
                 .children(
                     // The word of a verb ends at the edge, not its box.
@@ -259,7 +307,8 @@ impl RenderOnce for AxisLine {
         line(
             self.shape,
             self.label.map(|label| div().child(label)),
-            self.top,
+            // The hairline is over the value and not over the label.
+            self.top + if self.lined { 1. } else { 0. },
             self.value,
             if self.lined {
                 Hairline::Above

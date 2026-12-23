@@ -27,7 +27,12 @@ use crate::{
     keepass::{KeePassRepository, MutationError, limits::KdfCost},
     launch::{self, LaunchContext, LaunchError},
     platform::secure_input::{self, HoldError, SecureInputGuard},
-    ui::{ds::motion::Moment, errors, widgets::secret_input::SecretInput, windows::main::MainView},
+    ui::{
+        ds::{components::after_the_caret, motion::Moment},
+        errors,
+        widgets::secret_input::SecretInput,
+        windows::main::MainView,
+    },
 };
 pub use lock_screen::LockScreen;
 use lock_screen::{Leaving, LockParts, LockVisit};
@@ -306,7 +311,7 @@ impl AppShell {
         let password_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
-                .placeholder(crate::tr!("glossary.password.master"))
+                .placeholder(after_the_caret(crate::tr!("glossary.password.master")))
         });
         SecretInput::made_masked(&password_input, cx);
         let keyfile_input = cx.new(|cx| {

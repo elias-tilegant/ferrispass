@@ -74,10 +74,13 @@ use crate::app::services::clipboard::{ClipboardEvent, ClipboardService};
 use crate::app::services::copy_clock::CopyClock;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
-use crate::ui::ds::components::main_window::{ListHead, ListZone, WindowGround, list_width};
+use crate::ui::ds::components::after_the_caret;
+use crate::ui::ds::components::main_window::{
+    ListHead, ListZone, WindowGround, list_width, sidebar_width,
+};
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{
-    DetailVm, EntryKey, MainWindowVm, Page, Place, Refreshed, SapGui, Surroundings,
+    DetailVm, EntryKey, ListVm, MainWindowVm, Page, Place, Refreshed, SapGui, Surroundings,
 };
 use crate::ui::vm::question::{QUESTION_RESTS, Question};
 
@@ -215,7 +218,8 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("main.search.short")));
+        let placeholder = after_the_caret(tr!("main.search.short"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let clock = cx.new(CopyClock::new);
         let clipboard = ClipboardService::handle(cx);
         let this = cx.weak_entity();
@@ -737,7 +741,8 @@ impl Render for MainView {
         let mut ground = WindowGround::new(pane(&self.page_pane, full.clone(), window));
         if !self.starts() {
             // The head has a second line only while it has something to say.
-            let head = ListZone::HEIGHT + ListHead::height(self.says(cx).is_some());
+            let grouped = self.vm.list().is_none_or(ListVm::is_grouped);
+            let head = ListZone::HEIGHT + ListHead::height(self.says(cx).is_some(), grouped);
             let height = u(head).to_pixels(window.rem_size());
             self.rows_pane.update(cx, |rows, _| rows.head_is(height));
             let above = StyleRefinement::default().flex_none().w_full().h(u(head));
@@ -753,6 +758,7 @@ impl Render for MainView {
         if self.has_sidebar() {
             // Tab comes to the sidebar last, after the list and the entry.
             ground = ground.sidebar(
+                sidebar_width(window.viewport_size().width, px(cx.ds().text_size)),
                 div()
                     .size_full()
                     .tab_group()

@@ -37,6 +37,8 @@ The groups of a folder go by kind and line, not by the words of their heads. Som
 
 "Recently used" does not move the row somebody copies from. It puts itself in order once nothing is selected and when somebody opens it again.
 
+With nothing selected the page offers the last six entries used since the vault was unlocked. While there are none, it offers up to three favorites.
+
 A kind that was chosen never makes a place or a search look empty. While there is nothing of that kind the list shows all of them, and the choice in the head says so.
 
 ### Kinds

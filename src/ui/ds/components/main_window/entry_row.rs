@@ -35,7 +35,7 @@ use super::super::button::{ClickHandler, voiceover_press};
 use super::super::{AccessibilityId, RowParts};
 use super::control::inside_ring;
 use super::mark::VaultMark;
-use super::name::FadingName;
+use super::name::{FADE, FadingName, fade_right};
 use super::nodes::spoken;
 use super::tile::EntryTile;
 use crate::ui::ds::ActiveTokens as _;
@@ -289,16 +289,32 @@ impl RenderOnce for EntryRow {
         };
         let links = self.opens.is_some();
         let opens = self.opens.clone().map(|verb| {
+            // It lies on what the row says there, on the surface the row has
+            // under the pointer, and what is before it fades into that.
             div()
                 .debug_selector(|| "fp-entry-opens".into())
                 .absolute()
+                .top_0()
                 .right(px(dimension::SPACE_8))
+                .h_full()
+                .flex()
+                .items_center()
                 .text_style(TextStyle::Callout)
                 .font_weight(MEDIUM)
                 .text_color(colors.text_primary.hsla)
                 .opacity(0.)
                 .group_hover(group.clone(), |style| style.opacity(1.))
-                .child(verb)
+                .child(div().w(u(FADE)).h_full().bg(fade_right(hover)))
+                .child(
+                    div()
+                        .debug_selector(|| "fp-entry-opens-word".into())
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .pl(u(dimension::SPACE_4))
+                        .bg(hover)
+                        .child(verb),
+                )
         });
         let compact = self.compact;
         let share = |part: Div| {
@@ -669,6 +685,23 @@ mod tests {
 
     /// The ring of the arrow keys lies inside the edge of the row, and the
     /// row is no stop for Tab: the list is.
+    /// The word that comes up under the pointer covers what the row says in
+    /// its place, on both lines, and does not stand on top of it.
+    #[gpui::test]
+    fn the_word_under_the_pointer_covers_what_is_there(cx: &mut TestAppContext) {
+        let cx = probe::window(cx, |_, _| {
+            div()
+                .w(u(200.))
+                .child(row("a").second("somebody@somewhere.example").opens("Open"))
+                .into_any_element()
+        });
+        let row = cx.debug_bounds("fp-entry-row").expect("the row");
+        let word = cx.debug_bounds("fp-entry-opens-word").expect("the word");
+        assert_eq!((word.top(), word.bottom()), (row.top(), row.bottom()));
+        let faded = cx.debug_bounds("fp-entry-opens").expect("its fade");
+        assert!(faded.left() < word.left(), "what is before it fades");
+    }
+
     #[gpui::test]
     fn the_ring_lies_inside_and_the_row_is_no_stop(cx: &mut TestAppContext) {
         let cx = probe::window(cx, |_, _| {

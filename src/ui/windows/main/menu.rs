@@ -298,14 +298,9 @@ fn list(
                 Some(count) => SharedString::from(format!("{}, {count}", row.label)),
                 None => row.label.clone(),
             };
-            let words = match row.keys {
-                Some(keys) => Shortcut::from_keystroke(keys, row.label.clone())
-                    .in_menu()
-                    .text_style(TextStyle::Body)
-                    .text_color(colors.text_primary.hsla)
-                    .into_any_element(),
-                None => div().child(row.label.clone()).into_any_element(),
-            };
+            let keys = row
+                .keys
+                .map(|keys| Shortcut::from_keystroke(keys, row.label.clone()).keys_text());
             div()
                 .id(("main-menu-row", at))
                 .debug_selector(move || format!("fp-main-menu-row-{at}"))
@@ -313,6 +308,7 @@ fn list(
                 .aria_label(label)
                 .aria_position_in_set(at + 1)
                 .aria_size_of_set(of)
+                .when_some(keys.clone(), |this, keys| this.aria_keyshortcuts(keys))
                 .when_some(row.chosen, |this, chosen| {
                     this.aria_toggled(if chosen {
                         accesskit::Toggled::True
@@ -360,7 +356,15 @@ fn list(
                             .text_color(colors.text_primary.hsla)
                     })))
                 })
-                .child(div().flex_1().min_w(px(0.)).child(words))
+                .child(div().flex_1().min_w(px(0.)).child(row.label.clone()))
+                // As beside every other verb of this window.
+                .children(keys.map(|keys| {
+                    div()
+                        .flex_none()
+                        .text_style(TextStyle::Caption)
+                        .text_color(colors.text_tertiary.hsla)
+                        .child(keys)
+                }))
                 .children(row.count.map(|count| {
                     div()
                         .flex_none()

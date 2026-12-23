@@ -420,12 +420,14 @@ pub struct ListHead {
 
 impl ListHead {
     /// How high it is, in points, with a second line or without. The rows
-    /// begin under it, in a view of their own.
-    pub fn height(voice: bool) -> f32 {
-        if voice {
-            dimension::HEIGHT_LIST_HEAD
-        } else {
-            dimension::HEIGHT_LIST_HEAD - LINE
+    /// begin under it, in a view of their own. The head of a group brings the
+    /// room over its rows with it. Rows without one (`grouped` is false) would
+    /// stand right under the name of the list, so they begin a little lower.
+    pub fn height(voice: bool, grouped: bool) -> f32 {
+        match (voice, grouped) {
+            (true, _) => dimension::HEIGHT_LIST_HEAD,
+            (false, true) => dimension::HEIGHT_LIST_HEAD - LINE,
+            (false, false) => dimension::HEIGHT_LIST_HEAD - LINE + dimension::SPACE_8,
         }
     }
 
@@ -804,7 +806,7 @@ impl RenderOnce for ListHead {
             }
             Title::Kinds(kinds, all) => one.child(KindLine::new(kinds, *all)),
         };
-        let height = Self::height(self.voice.is_some());
+        let height = Self::height(self.voice.is_some(), true);
         div()
             .debug_selector(|| "fp-list-head".into())
             .flex_none()

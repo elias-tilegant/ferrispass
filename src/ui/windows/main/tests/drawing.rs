@@ -332,6 +332,40 @@ fn the_first_frame_is_complete(cx: &mut TestAppContext) {
     });
 }
 
+/// On the way down the list begins with a whole row under the head of its
+/// group, or with the head of a group. Nothing of the row above looks out.
+#[gpui::test]
+fn on_the_way_down_the_list_begins_with_a_whole_row(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            for name in ["Brenner", "Nordhafen", "Ostheim"] {
+                folder(root, name, |group| {
+                    for at in 0..14 {
+                        let title = format!("{name} {at:02}");
+                        new(&title).login("nora", "pw").add(group);
+                    }
+                });
+            }
+        }),
+    );
+    app.pick(cx, "Brenner 00");
+    let top_of_the_list = app.at(cx, "fp-entry-list").expect("the list").top();
+    let mut begins = std::collections::BTreeSet::new();
+    for _ in 0..38 {
+        app.keys(cx, "down");
+        let first = app.view.read_with(cx, |view, cx| {
+            let rows = view.rows_pane.read(cx);
+            let list = view.vm.list().expect("a list");
+            let tops = list.rows().map(|row| rows.place_of(Some(&row.key)).0);
+            tops.map(|top| top - top_of_the_list)
+                .find(|top| *top >= px(0.))
+        });
+        begins.insert(f32::from(first.expect("a row")).round() as i32);
+    }
+    assert_eq!(begins.into_iter().collect::<Vec<_>>(), [28, 34]);
+}
+
 /// The line about a copy comes into the head of the list with the click on
 /// another row and goes again by itself. A list that is scrolled keeps its
 /// rows where they are, and the last row in view does not end up in the fade.

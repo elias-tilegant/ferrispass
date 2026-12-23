@@ -37,6 +37,20 @@ fn no_favorites_leads_to_all_entries(cx: &mut TestAppContext) {
     assert!(app.at(cx, "fp-entry-row").is_some());
 }
 
+/// The page says that nothing was found, so the head of the list does not say
+/// "All 0" as well.
+#[gpui::test]
+fn a_search_without_a_match_has_no_heading(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.keys(cx, "cmd-f n h p");
+    assert!(app.at(cx, "fp-kind-word").is_some());
+    assert!(app.at(cx, "fp-list-voice").is_some(), "where it searched");
+    app.keys(cx, "z z q");
+    assert!(app.at(cx, "fp-shelf").is_some(), "the page without a match");
+    assert!(app.at(cx, "fp-kind-word").is_none());
+    assert!(app.at(cx, "fp-list-voice").is_none());
+}
+
 /// Ferris comes to the page without a match once the typing rests, and never
 /// while a letter follows the other.
 #[gpui::test]

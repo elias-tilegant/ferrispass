@@ -14,6 +14,9 @@ use crate::tr;
 /// How many of the entries used last the page lists.
 const RECENT: usize = 6;
 
+/// How many favorites it lists while nothing was used yet.
+const FAVORITES: usize = 3;
+
 /// The hours in which Ferris sleeps, on the clock on the wall.
 const EVENING_FROM: u32 = 21;
 const EVENING_TO: u32 = 5;
@@ -40,17 +43,21 @@ impl Page {
     }
 }
 
-/// The entries used last on one day.
+/// Entries to go on with, and the word for them: the day they were used on,
+/// or "Favorites".
 #[derive(Clone, PartialEq)]
-pub struct RecentDay {
+pub struct Offered {
     pub word: SharedString,
     pub rows: Vec<EntryRow>,
 }
 
 #[derive(Clone, PartialEq)]
 pub struct NothingSelected {
-    /// The last six entries used since the vault was unlocked, by day.
-    pub days: Vec<RecentDay>,
+    /// Nothing was used since the vault was unlocked.
+    pub fresh: bool,
+    /// The last six entries used since then, by day. While there are none, up
+    /// to three favorites.
+    pub offers: Vec<Offered>,
     /// The kind of the entry used last, which Ferris holds.
     pub holds: Option<ListKind>,
     /// It is late, and he sleeps.
@@ -148,7 +155,7 @@ pub(super) fn nothing_selected(
     now: &DateTime<Local>,
     says_evening: bool,
 ) -> NothingSelected {
-    let mut days: Vec<(NaiveDate, RecentDay)> = Vec::new();
+    let mut days: Vec<(NaiveDate, Offered)> = Vec::new();
     let mut holds = None;
     for entry in vault
         .entries_in(&Place::RecentlyUsed, "")
@@ -167,22 +174,37 @@ pub(super) fn nothing_selected(
             Some((last, group)) if *last == day => group.rows.push(row),
             _ => days.push((
                 day,
-                RecentDay {
+                Offered {
                     word: day_word(&used, now),
                     rows: vec![row],
                 },
             )),
         }
     }
-    // Right after unlocking there is nothing to go on with.
-    let nothing_used = days.is_empty();
+    // Right after unlocking there is nothing to go on with, and the favorites
+    // are the best guess.
+    let fresh = days.is_empty();
+    let mut offers: Vec<Offered> = days.into_iter().map(|(_, day)| day).collect();
+    if fresh {
+        let rows: Vec<EntryRow> = index.entries[..index.live]
+            .iter()
+            .filter(|entry| entry.starred)
+            .take(FAVORITES)
+            .map(|entry| rows::lone_row(index, entry, now))
+            .collect();
+        offers.extend((!rows.is_empty()).then(|| Offered {
+            word: tr!("main.place.favorites"),
+            rows,
+        }));
+    }
     NothingSelected {
-        days: days.into_iter().map(|(_, day)| day).collect(),
+        fresh,
+        offers,
         holds,
         asleep: evening(now).is_some(),
         hint: if says_evening {
             tr!("main.recent.playful.evening")
-        } else if nothing_used {
+        } else if fresh {
             tr!("main.recent.fresh_hint")
         } else {
             tr!("main.recent.hint")
@@ -200,9 +222,10 @@ fn day_word(at: &DateTime<Local>, now: &DateTime<Local>) -> SharedString {
 
 impl std::fmt::Debug for NothingSelected {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let rows: Vec<usize> = self.days.iter().map(|day| day.rows.len()).collect();
+        let rows: Vec<usize> = self.offers.iter().map(|offer| offer.rows.len()).collect();
         formatter
             .debug_struct("NothingSelected")
+            .field("fresh", &self.fresh)
             .field("rows", &rows)
             .field("holds", &self.holds)
             .field("asleep", &self.asleep)

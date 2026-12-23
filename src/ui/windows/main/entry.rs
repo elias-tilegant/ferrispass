@@ -23,7 +23,7 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
     EntryColumn, EntryShape, EntryTitle, EntryTop, Fact, Facts, FieldLine, FirstStep, LiveLine,
     MainAction, NoteText, Notice as NoticeLine, NoticeTone, QuietVerb, StateLine, SystemLine,
-    SystemRole as RoleColumn, SystemStop, Tool, VaultMark, entry_width, list_width,
+    SystemRole as RoleColumn, SystemStop, Tool, VaultMark, entry_width, list_width, sidebar_width,
 };
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
@@ -110,10 +110,9 @@ impl MainView {
         } else {
             list_width(width)
         };
-        EntryShape::for_width(
-            entry_width(width, list, self.has_sidebar()),
-            px(cx.ds().text_size),
-        )
+        let text_size = px(cx.ds().text_size);
+        let sidebar = self.has_sidebar().then(|| sidebar_width(width, text_size));
+        EntryShape::for_width(entry_width(width, list, sidebar), text_size)
     }
 }
 

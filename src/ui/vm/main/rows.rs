@@ -221,6 +221,16 @@ pub struct ListVm {
 }
 
 impl ListVm {
+    /// Whether the first row stands under the head of its group.
+    pub fn is_grouped(&self) -> bool {
+        matches!(self.items.first(), Some(ListItem::Head(_)))
+    }
+
+    /// Whether a search found nothing at all.
+    pub fn found_nothing(&self) -> bool {
+        self.head.searching && self.head.count == 0
+    }
+
     /// The entries in the order they are shown.
     pub fn rows(&self) -> impl DoubleEndedIterator<Item = &EntryRow> {
         self.items.iter().filter_map(ListItem::entry)

@@ -107,6 +107,14 @@ const COLUMNS: usize = 3;
 /// Between two rows of roles, in points.
 const ROWS: f32 = 14.;
 
+/// How much lower the label begins than the first role beside it, and the gap
+/// between its two lines, in points. The label is set a little larger than a
+/// role and smaller than a system. With these its first line stands on the
+/// baseline of the roles, and the name of the landscape on that of the first
+/// systems.
+const LABEL_DROPS: f32 = -0.5;
+const LABEL_GAP: f32 = 5.;
+
 /// The systems of a landscape by role.
 #[derive(IntoElement)]
 pub struct SystemLine {
@@ -183,13 +191,18 @@ impl RenderOnce for SystemLine {
                     .rounded(px(dimension::RADIUS_XS))
                     .text_style(TextStyle::Body)
                     .line_height(u(16.))
-                    .text_color(colors.text_secondary.hsla)
+                    .text_color(if opens || stop.open {
+                        colors.text_primary.hsla
+                    } else {
+                        colors.text_secondary.hsla
+                    })
                     .when(stop.open, |this| {
                         this.font_weight(TextStyle::Headline.weight())
-                            .text_color(colors.text_primary.hsla)
                     })
                     .when(opens, |this| {
-                        this.hover(|style| style.text_color(colors.text_primary.hsla))
+                        // Their color says that they lead somewhere, and the
+                        // line under one that the pointer is on it.
+                        this.hover(|style| style.underline())
                     })
                     .child(wrapped(stop.name));
                 let place = SharedString::from(format!("system {column} {index}"));
@@ -315,7 +328,7 @@ impl RenderOnce for SystemLine {
                     this.flex_wrap().gap(u(dimension::SPACE_4))
                 } else {
                     // As wide as the column, which the labels then share.
-                    this.w_full().flex_col().items_end().gap(u(3.))
+                    this.w_full().flex_col().items_end().gap(u(LABEL_GAP))
                 }
             })
             .child(label(shape, self.label))
@@ -323,7 +336,7 @@ impl RenderOnce for SystemLine {
         line(
             shape,
             Some(label),
-            if shape.narrow() { 11. } else { 13. },
+            pad + LABEL_DROPS,
             div().child(value),
             Hairline::Above,
             cx,

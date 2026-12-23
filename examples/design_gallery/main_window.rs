@@ -23,7 +23,7 @@ use ferrispass::ui::ds::components::main_window::{
     NoticeTone, PlaceRow, PlaceZone, QuietVerb, RowName, RowWord, SaveButton, SearchCapsule,
     SelectField, Sidebar, StateLine, SyncLine, SyncState, SystemLine, SystemRole, SystemStop,
     TileLetter, Tool, Underlay, VaultMark, Voice, WindowGround, WindowThread, entry_width,
-    list_width,
+    list_width, sidebar_width,
 };
 use ferrispass::ui::ds::components::{Chest, RowParts, ThreadState};
 use ferrispass::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -420,11 +420,12 @@ fn around(
     cx: &App,
 ) -> Div {
     let list = list_width(px(width));
-    let room = entry_width(px(width), list, true);
+    let side = sidebar_width(px(width), px(cx.ds().text_size));
+    let room = entry_width(px(width), list, Some(side));
     let shape = EntryShape::for_width(room, px(cx.ds().text_size));
     let ground = WindowGround::new(entry(samples, shape, cx))
         .list(list, entries)
-        .sidebar(sidebar(samples, scene, cx));
+        .sidebar(side, sidebar(samples, scene, cx));
     div()
         .flex_none()
         .relative()
@@ -1146,7 +1147,7 @@ fn sheet_parts(cx: &App) -> Div {
             "the sheet in two tones, beside the sidebar",
             WindowGround::new(word("entry"))
                 .list(px(90.), list())
-                .sidebar(div()),
+                .sidebar(px(dimension::WIDTH_SIDEBAR), div()),
         ))
         .child(cell(
             "the sidebar hidden",

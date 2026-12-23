@@ -37,7 +37,7 @@ A folder stands 16 further in than the one it is in, down to the fourth level; d
 | `EntryTile` | The square of an entry, in the row and large in the title. A website icon takes its place when it has the pixels for it, and else stands on it in its own size. A website without an icon has the first letter of its name there, `TileLetter`, so that a list of websites is no column of the same globe. The globe is left for a name without a letter and for compact rows | An icon next to words, for which there is a glyph |
 | `FadingName` | A name that may be too long. Its last 24 points fade and a tooltip has all of it | A host or a number: both of their ends say something, so they lose their middle |
 
-`list_width` says how wide the list is in a window.
+`list_width` says how wide the list is in a window, and `sidebar_width` the same for the sidebar. That one has 224 points and grows with the text, up to 300, but only into room the entry does not need: at 900 wide it stays at 224.
 
 In a row the name keeps most of the room: the role before it and the word after it take at most half between them and then fade, with a tooltip. A legend that has no room for every vault leaves out the last ones and says how many; the tooltip has all of them.
 
@@ -53,7 +53,7 @@ Everything stands on one axis: labels end on its left, values start on its right
 | `FirstStep` | What has to happen before the main action, with the entry that does it | Advice. Without the step the action fails |
 | `MainAction` with a `StateLine` | The one thing the entry is for, a second way to do it, and what became of it or what is missing. The room for the line is always there, one line in a wide entry and two in a narrow one, so a question moves nothing. `StateLine::confirms` is the question before a production system: its first word stands where labels do, and the system with the user stands behind it | A second main action. It is the one copper surface of the window |
 | `FieldLine` | One value to copy: plain text, an identifier, a secret or a code. A text or an identifier that is cut has a tooltip with all of it, a secret never. A website and a user name are texts; an identifier, in the monospaced font, is the host of a server, an id or a code | A value nobody copies, for which there is `Facts` |
-| `SystemLine` | The systems of a landscape by role, up to three beside each other, more in a second row. A role without an entry says so. A system that opens something is a button, any other only an item of the list | Folders or tags |
+| `SystemLine` | The systems of a landscape by role, up to three beside each other, more in a second row. A role without an entry says so. A system that opens something is a button in the primary color, with a line under it while the pointer is on it, any other only an item of the list | Folders or tags |
 | `Facts` | Short values to read, one line each. The last row of an entry is one too | Secrets |
 | `NoteText` | Notes under a label, or the text of a secure note without one | One short value, for which there is `Facts` |
 | `EntryTop` | The head from the title to the main action with the room between its parts | Anything that scrolls into a second screen: it is what shows first |
@@ -68,6 +68,8 @@ Everything stands on one axis: labels end on its left, values start on its right
 
 Larger text needs more room, so the steps count in points of the text.
 
+There is a step in the other direction for the pages without an entry. From a window of 1440 on (`EntryShape::roomy`) the figure is 120 wide and the title larger, so that the free room looks intended.
+
 ## Words without room
 
 Names come from people and labels in several languages, so any of them can be too long for its place. Each kind of text has one rule, in one place:
@@ -79,7 +81,7 @@ Names come from people and labels in several languages, so any of them can be to
 | A name in a row | Fades at its end, with a tooltip | `FadingName` |
 | The title | Two lines, then it is cut, with a tooltip | `CutValue::in_lines` |
 | The label of a button, a short value to read | Is cut at its end, with a tooltip | `CutValue::at_end` |
-| A host, an id | Is cut in its middle, with a tooltip | `CutValue::new` |
+| A host, an id | Is cut in its middle, with a tooltip. No dot, dash or space is left beside the ellipsis | `CutValue::new` |
 | A verb | Its short words, then no words but its glyph, then cut; with a tooltip each time | `QuietVerb` |
 | What a copy says beside its value | The short sentence, then none. VoiceOver reads the long one | `Fitting` |
 | The dots of a secret | Get fewer, before a word or a verb beside them is cut. They say no length | `FieldLine`, `HiddenField` |
@@ -206,6 +208,8 @@ Names, hosts and icons are made up. The lock button is the chest, `Chest`, whose
 | Words give way before they are cut | `the_count_is_never_cut`, `the_question_shows_at_every_width`, `many_kinds_stay_inside_the_head`, `no_line_starts_with_the_dot` |
 | A website icon is never drawn larger than it is | `a_website_icon_fills_its_tile_or_stands_on_it` |
 | A website without an icon shows its letter, and the globe where there is none | `a_website_has_the_letter_of_its_name`, `a_website_without_an_icon_shows_its_letter` |
+| The middle is cut cleanly, and as little of it as possible | `nothing_stands_beside_the_ellipsis`, `a_value_without_its_middle_fills_its_room` |
+| The sidebar takes no room from the entry | `the_sidebar_grows_into_free_room_only` |
 | The samples of a private person say nothing about work | `a_private_vault_says_nothing_about_work` |
 | A copy moves nothing | `a_copy_does_not_move_the_lines`, `a_shown_secret_does_not_move_when_it_is_copied`, `the_state_line_moves_nothing` |
 
