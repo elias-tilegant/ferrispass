@@ -190,6 +190,20 @@ fn everything_is_on_the_page_and_nothing_on_top_of_another() {
     }
 }
 
+/// Whoever finds the sheet may never have heard of either app.
+#[test]
+fn the_sheet_says_where_the_apps_come_from() {
+    for file in [ON_THE_MAC, IN_ICLOUD, ON_A_STICK] {
+        for language in Language::ALL {
+            let notes = drawn(file, Paper::A4, language);
+            for address in ["github.com/elias-tilegant/ferrispass", "keepassxc.org"] {
+                let is_there = notes.texts.iter().any(|it| it.text.contains(address));
+                assert!(is_there, "{file} {language:?} {address}");
+            }
+        }
+    }
+}
+
 #[test]
 fn the_pdf_is_named_after_the_vault() {
     let names = Language::ALL.map(|it| with(it, || sheet_for(ON_THE_MAC).file_name()));

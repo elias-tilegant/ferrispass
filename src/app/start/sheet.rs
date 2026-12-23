@@ -140,9 +140,17 @@ impl EmergencySheet {
         let button = tr!("start.welcome.existing.title");
         let icloud = self.is_for_icloud();
         let new_mac = if icloud {
-            tr!("start.paper.new_mac.icloud", button = button)
+            tr!(
+                "start.paper.new_mac.icloud",
+                button = button,
+                address = address()
+            )
         } else {
-            tr!("start.paper.new_mac.text", button = button)
+            tr!(
+                "start.paper.new_mac.text",
+                button = button,
+                address = address()
+            )
         };
         let last = if icloud {
             (
@@ -169,6 +177,12 @@ impl EmergencySheet {
         ]
         .map(|(title, text)| (title.to_string(), text.to_string()))
     }
+}
+
+/// Where FerrisPass comes from, as somebody types it off the paper.
+fn address() -> &'static str {
+    let address = env!("CARGO_PKG_REPOSITORY");
+    address.strip_prefix("https://").unwrap_or(address)
 }
 
 /// The paper in the printer, in points.

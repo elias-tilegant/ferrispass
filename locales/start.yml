@@ -368,22 +368,23 @@ start:
         en: Nobody can reset the master password. Without it the vault stays shut. That is why this sheet exists.
         de: Niemand kann das Master-Passwort zurücksetzen. Ohne es bleibt der Tresor zu. Darum gibt es dieses Blatt.
     new_mac:
+      # The address is where FerrisPass can be downloaded, without https://.
       title:
         en: A new Mac?
         de: Neuer Mac?
       text:
-        en: Copy the file to the new Mac, open FerrisPass, choose “%{button}” and type the master password.
-        de: Kopier die Datei auf den neuen Mac, öffne FerrisPass, wähl „%{button}“ und tipp das Master-Passwort ein.
+        en: Get FerrisPass (%{address}) and copy the file to the new Mac. Open FerrisPass, choose “%{button}” and type the master password.
+        de: Hol dir FerrisPass (%{address}) und kopier die Datei auf den neuen Mac. Öffne FerrisPass, wähl „%{button}“ und tipp das Master-Passwort ein.
       icloud:
-        en: Sign in to the new Mac with the Apple Account. Open FerrisPass, choose “%{button}” and then the file in iCloud Drive.
-        de: Melde dich auf dem neuen Mac mit dem Apple-Account an. Öffne FerrisPass, wähl „%{button}“ und dann die Datei in iCloud Drive.
+        en: Sign in to the new Mac with the Apple Account and get FerrisPass (%{address}). Open it, choose “%{button}” and then the file in iCloud Drive.
+        de: Melde dich auf dem neuen Mac mit dem Apple-Account an und hol dir FerrisPass (%{address}). Öffne es, wähl „%{button}“ und dann die Datei in iCloud Drive.
     without:
       title:
         en: No FerrisPass at hand?
         de: Kein FerrisPass zur Hand?
       text:
-        en: It is a KeePass file. Other apps open it with the same password, for example KeePassXC on Mac, Windows and Linux.
-        de: Es ist eine KeePass-Datei. Auch andere Programme öffnen sie mit demselben Passwort, zum Beispiel KeePassXC auf Mac, Windows und Linux.
+        en: It is a KeePass file. Other apps open it with the same password, for example KeePassXC (keepassxc.org) on Mac, Windows and Linux.
+        de: Es ist eine KeePass-Datei. Auch andere Programme öffnen sie mit demselben Passwort, zum Beispiel KeePassXC (keepassxc.org) auf Mac, Windows und Linux.
     two_things:
       title:
         en: Two things protect you
