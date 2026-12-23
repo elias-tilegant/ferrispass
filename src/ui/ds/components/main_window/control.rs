@@ -89,7 +89,7 @@ impl Underlay {
 /// How a control is pressed and what VoiceOver knows about it. It makes a
 /// button out of a box: Tab reaches it, a click, Space, Return and VoiceOver's
 /// press run the handler.
-pub(super) struct Press {
+pub(in crate::ui::ds::components) struct Press {
     pub id: ElementId,
     pub role: Role,
     pub name: SharedString,
@@ -189,7 +189,7 @@ impl Press {
 /// again, so a press that starts on a control and ends beside it would click
 /// the row around it. `focus` gets the focus, as it does by itself without
 /// this: the control's own, or that of the zone it stands in.
-pub(super) fn keep_press<E: gpui::InteractiveElement>(
+pub(in crate::ui::ds::components) fn keep_press<E: gpui::InteractiveElement>(
     control: E,
     focus: impl Into<Option<FocusHandle>>,
 ) -> E {
@@ -204,7 +204,7 @@ pub(super) fn keep_press<E: gpui::InteractiveElement>(
 }
 
 /// The focus ring of a row or a field, inside its edge.
-pub(super) fn inside_ring(color: Hsla, radius: Option<f32>) -> Div {
+pub(in crate::ui::ds::components) fn inside_ring(color: Hsla, radius: Option<f32>) -> Div {
     inner_ring(color, radius).top_0().left_0().size_full()
 }
 
@@ -222,7 +222,7 @@ pub(super) fn inner_ring(color: Hsla, radius: Option<f32>) -> Div {
 }
 
 /// The focus ring of a button, outside it with a gap of 1.
-pub(super) fn outside_ring(color: Hsla, radius: Option<f32>) -> Div {
+pub(in crate::ui::ds::components) fn outside_ring(color: Hsla, radius: Option<f32>) -> Div {
     let outset = dimension::FOCUS_GAP + dimension::FOCUS_WIDTH;
     div()
         .debug_selector(|| "fp-focus-ring".into())
@@ -549,6 +549,12 @@ impl QuietVerb {
         self
     }
 
+    /// An arrow out of a box: the verb opens another program.
+    pub fn leads_out(mut self) -> Self {
+        self.chevron = Some(FpIcon::OpenExternal);
+        self
+    }
+
     /// A chevron downwards: the verb opens a pick, and whether it is open.
     pub fn opens(mut self, open: bool) -> Self {
         self.chevron = Some(FpIcon::ChevronDown);
@@ -644,6 +650,10 @@ impl QuietVerb {
             // Its box is that much smaller: a negative margin would be left
             // out of the width the verb asks for.
             .children(self.chevron.map(|icon| {
+                if icon == FpIcon::OpenExternal {
+                    // This one fills its box.
+                    return div().flex_none().child(drawn(icon, IconSize::Chip12));
+                }
                 div()
                     .flex_none()
                     .relative()

@@ -139,7 +139,7 @@ fn runs(text: &str, from_right: bool) -> Vec<(String, bool)> {
 /// the right is set word by word, each a text of its own: the words follow
 /// each other from the side the text begins at, and words of the other
 /// direction that belong together stay together.
-pub(super) fn wrapped(text: impl Into<SharedString>) -> Div {
+pub(in crate::ui::ds::components) fn wrapped(text: impl Into<SharedString>) -> Div {
     let text = text.into();
     if !text.chars().any(is_from_the_right) {
         return div().child(text);
@@ -285,7 +285,9 @@ pub(super) fn fade_down(surface: Hsla) -> Background {
 }
 
 /// The tooltip with all of `whole`.
-pub(super) fn tip(whole: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+pub(in crate::ui::ds::components) fn tip(
+    whole: SharedString,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |window, cx| {
         let whole = whole.clone();
         Tooltip::element(move |_, _| {

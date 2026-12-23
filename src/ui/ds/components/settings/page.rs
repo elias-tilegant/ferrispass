@@ -1,0 +1,198 @@
+//! A page of settings: its title, then groups of options on one axis.
+
+use gpui::{
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, px,
+};
+
+use super::super::main_window::{VaultMark, fold, more_below, spoken, wrapped};
+use super::OptionRow;
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::tokens::dimension;
+use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
+
+/// The width of a word before the axis, in points, and the space between it
+/// and the axis.
+const LABEL: f32 = 116.;
+const GAP: f32 = 20.;
+
+/// Between the column and the edges of the sheet.
+const RIM: f32 = dimension::SPACE_32;
+
+/// From the hairline of a group to the top of its first line, in points.
+const TO_LINE: f32 = 3. + 9.;
+
+/// Options that belong together, with a word for them before the axis.
+#[derive(IntoElement)]
+pub struct OptionGroup {
+    id: ElementId,
+    label: SharedString,
+    /// The height of the first line, in points.
+    line: Option<f32>,
+    parts: Vec<AnyElement>,
+}
+
+impl OptionGroup {
+    /// `label` may be empty, for a group that needs no word.
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            line: None,
+            parts: Vec::new(),
+        }
+    }
+
+    pub fn row(mut self, row: OptionRow) -> Self {
+        self.line.get_or_insert(row.line());
+        self.parts.push(row.into_any_element());
+        self
+    }
+
+    /// Something else on the axis, such as the three looks.
+    pub fn part(mut self, part: impl IntoElement) -> Self {
+        self.line.get_or_insert(18.);
+        self.parts.push(part.into_any_element());
+        self
+    }
+}
+
+impl RenderOnce for OptionGroup {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        // A line of a label is 16 high.
+        let level = TO_LINE + (self.line.unwrap_or(18.) - 16.) / 2.;
+        let label = div()
+            .debug_selector(|| "fp-option-label".into())
+            .flex_none()
+            .w(u(LABEL))
+            .pt(u(level))
+            .mt(px(1.))
+            .text_right()
+            .text_style(TextStyle::Callout)
+            .text_color(colors.text_secondary.hsla)
+            .child(wrapped(self.label.clone()).debug_selector(|| "fp-option-word".into()));
+        let options = div()
+            .debug_selector(|| "fp-options".into())
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.))
+            .border_t_1()
+            .border_color(colors.entry_line.hsla)
+            .pt(u(3.))
+            .pb(u(9.))
+            .children(self.parts);
+        let group = div().id(self.id);
+        let group = if self.label.is_empty() {
+            group
+        } else {
+            spoken(group.role(Role::Group).aria_label(self.label))
+        };
+        group
+            .flex()
+            .flex_none()
+            .w_full()
+            .gap(u(GAP))
+            .child(label)
+            .child(options)
+    }
+}
+
+/// A page on the sheet, as wide as the sheet. It scrolls when it is longer.
+#[derive(IntoElement)]
+pub struct OptionPage {
+    id: ElementId,
+    title: SharedString,
+    under: Option<(Option<VaultMark>, SharedString)>,
+    groups: Vec<OptionGroup>,
+    scroll: ScrollHandle,
+}
+
+impl OptionPage {
+    /// The window keeps `scroll`, one for each page.
+    pub fn new(
+        id: impl Into<ElementId>,
+        title: impl Into<SharedString>,
+        scroll: &ScrollHandle,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            under: None,
+            groups: Vec::new(),
+            scroll: scroll.clone(),
+        }
+    }
+
+    /// The line under the title: "187 entries", with the mark of the vault.
+    pub fn under(mut self, mark: Option<VaultMark>, words: impl Into<SharedString>) -> Self {
+        self.under = Some((mark, words.into()));
+        self
+    }
+
+    pub fn group(mut self, group: OptionGroup) -> Self {
+        self.groups.push(group);
+        self
+    }
+}
+
+impl RenderOnce for OptionPage {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        let title = div()
+            .id((self.id.clone(), "title"))
+            .debug_selector(|| "fp-option-title".into())
+            .role(Role::Heading)
+            .aria_level(1)
+            .aria_label(self.title.clone())
+            .text_style(TextStyle::Title1)
+            .child(wrapped(self.title));
+        let title = spoken(title);
+        let under = self.under.map(|(mark, words)| {
+            let text = div()
+                .id((self.id.clone(), "under"))
+                .role(Role::Label)
+                .aria_value(words.clone());
+            spoken(text)
+                .flex()
+                .items_center()
+                .pt(u(dimension::SPACE_4))
+                .gap(u(7.))
+                .text_style(TextStyle::Callout)
+                .text_color(colors.text_secondary.hsla)
+                .children(mark)
+                .child(words)
+        });
+        let head = div()
+            .pl(u(LABEL + GAP))
+            .pb(u(18.))
+            .child(title)
+            .children(under);
+        let scroll = self.scroll.clone();
+        div()
+            .relative()
+            .size_full()
+            .child(
+                div()
+                    .id(self.id)
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .pt(u(26.))
+                            .pb(u(dimension::SPACE_24))
+                            .px(px(RIM))
+                            .text_color(colors.text_primary.hsla)
+                            .child(head)
+                            .children(self.groups),
+                    ),
+            )
+            .child(fold(colors.bg_entry.hsla, move || more_below(&scroll)))
+    }
+}

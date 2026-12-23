@@ -46,13 +46,13 @@ pub(super) const BY_TILE: f32 = 8.;
 const FOOT: f32 = dimension::SPACE_12;
 
 /// What a list asks its caller to do with the row at a place.
-pub(super) type RowHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+pub(in crate::ui::ds::components) type RowHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 /// What it asks without a row.
-pub(super) type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(in crate::ui::ds::components) type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// What the keys and the pointer do in a list.
 #[derive(Clone, Default)]
-pub(super) struct Hands {
+pub(in crate::ui::ds::components) struct Hands {
     /// The mark goes to this row.
     pub on_move: Option<RowHandler>,
     /// Somebody takes this row.
@@ -90,7 +90,7 @@ impl Hands {
 
 /// What a row begins with.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) enum Sign {
+pub(in crate::ui::ds::components) enum Sign {
     /// Nothing, but the room for a glyph.
     #[default]
     Room,
@@ -102,7 +102,7 @@ pub(super) enum Sign {
 
 /// What a row ends with.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) enum End {
+pub(in crate::ui::ds::components) enum End {
     #[default]
     Nothing,
     Words(SharedString),
@@ -120,7 +120,7 @@ pub(super) enum End {
 
 /// A row of a list.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct DropRow {
+pub(in crate::ui::ds::components) struct DropRow {
     pub sign: Sign,
     pub label: SharedString,
     /// The part of the label that was searched for.
@@ -175,7 +175,7 @@ impl DropRow {
 
 /// What a key does in an open list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Act {
+pub(in crate::ui::ds::components) enum Act {
     Move(usize),
     Pick(usize),
     Close,
@@ -183,7 +183,7 @@ pub(super) enum Act {
 
 /// Which keys a list takes besides the arrows, Return and Escape.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Typed {
+pub(in crate::ui::ds::components) enum Typed {
     #[default]
     Nothing,
     /// A digit takes the row that ends with it.
@@ -279,7 +279,7 @@ fn mark_edge(cx: &App) -> Div {
 
 /// How the rows of a list speak.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Speaks {
+pub(in crate::ui::ds::components) enum Speaks {
     Menu,
     Tree,
     Radios,
@@ -477,7 +477,7 @@ pub(super) fn rows(
 }
 
 /// `rows` as a list that has the keyboard itself.
-pub(super) struct DropList {
+pub(in crate::ui::ds::components) struct DropList {
     pub id: ElementId,
     /// What VoiceOver reads for the list.
     pub name: SharedString,
@@ -531,7 +531,7 @@ impl DropList {
 
 /// Lies over what opened a list while that is open. A press there closes the
 /// list, as one beside it does, and must not open it again.
-pub(super) fn cover() -> Div {
+pub(in crate::ui::ds::components) fn cover() -> Div {
     div()
         .absolute()
         .inset_0()

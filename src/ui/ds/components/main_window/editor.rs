@@ -1357,7 +1357,12 @@ fn in_one_line(shape: EntryShape, words: &str, changed: bool, window: &Window) -
 
 /// How wide `words` are in one line, in points. GPUI gives a text whole
 /// pixels.
-pub(super) fn width_of(words: &str, style: TextStyle, weight: FontWeight, window: &Window) -> f32 {
+pub(in crate::ui::ds::components) fn width_of(
+    words: &str,
+    style: TextStyle,
+    weight: FontWeight,
+    window: &Window,
+) -> f32 {
     // GPUI measures one line, whatever a field of somebody's own is called.
     let words = SharedString::from(words.replace('\n', " "));
     let mut run = window.text_style().to_run(words.len());

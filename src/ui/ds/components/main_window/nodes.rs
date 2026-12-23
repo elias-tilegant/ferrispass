@@ -19,15 +19,17 @@ use super::super::announced::{self, Announced};
 
 /// `element`, which has its role and everything it says.
 #[cfg(not(test))]
-pub(super) fn spoken(element: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+pub(in crate::ui::ds::components) fn spoken(
+    element: gpui::Stateful<gpui::Div>,
+) -> gpui::Stateful<gpui::Div> {
     element
 }
 
 #[cfg(test)]
-pub(super) use heard::spoken;
+pub(in crate::ui::ds::components) use heard::spoken;
 
 /// [`announced::announced`], which a test can read as well.
-pub(super) fn announced(
+pub(in crate::ui::ds::components) fn announced(
     line: Stateful<Div>,
     says: impl Into<SharedString>,
     live: Live,
@@ -77,7 +79,7 @@ impl RenderOnce for Announcement {
 }
 
 #[cfg(test)]
-pub(super) mod heard {
+pub(in crate::ui::ds::components) mod heard {
     use std::cell::RefCell;
     use std::time::Duration;
 
@@ -240,21 +242,25 @@ mod tests {
     /// its own.
     #[test]
     fn every_node_of_the_parts_can_be_heard_by_a_test() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/ds/components/main_window");
-        let mut files = Vec::new();
-        probe::rust_files(&folder, &mut files);
-        assert!(files.len() > 8, "{files:?}");
-        for path in files {
-            let name = path.file_name().expect("a name").to_string_lossy();
-            if name == "nodes.rs" {
-                continue;
+        for parts in ["main_window", "settings"] {
+            let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("src/ui/ds/components")
+                .join(parts);
+            let mut files = Vec::new();
+            probe::rust_files(&folder, &mut files);
+            assert!(files.len() > 8, "{files:?}");
+            for path in files {
+                let name = path.file_name().expect("a name").to_string_lossy();
+                if ["nodes.rs", "tests.rs"].contains(&&*name) {
+                    continue;
+                }
+                let file = format!("{parts}/{name}");
+                let mut roles = probe::calls_in(&file, ".role(").len();
+                roles += probe::calls_in(&file, ".make(").len();
+                roles -= probe::calls_in(&file, ".role(self.role)").len();
+                let heard = probe::calls_in(&file, "spoken(").len();
+                assert_eq!(roles, heard, "{file}");
             }
-            let file = format!("main_window/{name}");
-            let mut roles = probe::calls_in(&file, ".role(").len();
-            roles += probe::calls_in(&file, ".make(").len();
-            roles -= probe::calls_in(&file, ".role(self.role)").len();
-            let heard = probe::calls_in(&file, "spoken(").len();
-            assert_eq!(roles, heard, "{file}");
         }
     }
 

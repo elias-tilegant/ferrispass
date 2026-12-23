@@ -46,6 +46,17 @@ mod sidebar;
 mod system_line;
 mod tile;
 
+// What the parts of the settings window share with these.
+#[cfg(test)]
+pub(super) use nodes::heard;
+pub(super) use {
+    control::{Press, inside_ring, keep_press, outside_ring},
+    drop_list::{DropList, DropRow, Hands, Sign, Speaks, Typed, cover},
+    editor::width_of,
+    name::{tip, wrapped},
+    nodes::{announced, spoken},
+};
+
 pub use axis::EntryColumn;
 pub use blank::{AxisLine, BlankTitle, Shelf, Welcome};
 pub use control::{QuietVerb, Tool, Underlay, VerbSize, VerbTone};
