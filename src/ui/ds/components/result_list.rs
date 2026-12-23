@@ -16,7 +16,8 @@
 //!
 //! The list also notes when it first built rows for a frame, in
 //! [`ResultsDrawn`], for the panel, which holds Return back until the
-//! results have been on screen for a moment.
+//! results have been on screen for a moment. Through [`RowInView`] it says
+//! for every frame whether the selected row is fully in view, and since when.
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -29,7 +30,7 @@ use gpui::{
     UniformListScrollHandle, Window, div, uniform_list,
 };
 
-use super::Row;
+use super::{Row, RowInView};
 
 /// Which row of a list is selected, if any, in a list of how many rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,6 +142,7 @@ pub struct ResultList {
     render_row: RenderRow,
     selected: Option<usize>,
     drawn: Option<ResultsDrawn>,
+    in_view: Option<RowInView>,
 }
 
 impl ResultList {
@@ -163,6 +165,7 @@ impl ResultList {
             render_row: Rc::new(render_row),
             selected: None,
             drawn: None,
+            in_view: None,
         }
     }
 
@@ -178,6 +181,13 @@ impl ResultList {
     /// Notes in `drawn` when the list first builds rows for a frame.
     pub fn report_drawn(mut self, drawn: &ResultsDrawn) -> Self {
         self.drawn = Some(drawn.clone());
+        self
+    }
+
+    /// Notes in `in_view` with every frame whether the selected row is
+    /// fully in view, and scrolls to it when `in_view` asks for that.
+    pub fn report_in_view(mut self, in_view: &RowInView) -> Self {
+        self.in_view = Some(in_view.clone());
         self
     }
 
@@ -262,10 +272,11 @@ impl RenderOnce for ResultList {
             })
             .read(cx)
             .clone();
-        // The list scrolls only when the selection changes, so a list
-        // scrolled by the pointer stays where it was put.
+        // The list scrolls only when the selection changes or `in_view` asks
+        // for it, so a list scrolled by the pointer stays where it was put.
         let shown = window.use_keyed_state((self.id.clone(), "selected"), cx, |_, _| None);
-        if *shown.read(cx) != self.selected {
+        let reveal = self.in_view.as_ref().is_some_and(RowInView::take_reveal);
+        if reveal || *shown.read(cx) != self.selected {
             if let Some(index) = self.selected {
                 scroll.scroll_to_item(index, ScrollStrategy::Nearest);
             }
@@ -273,12 +284,18 @@ impl RenderOnce for ResultList {
             shown.update(cx, |shown, _| *shown = selected);
         }
         let rows = self.rows(&scroll);
+        let watch = self
+            .in_view
+            .as_ref()
+            .map(|in_view| in_view.watch(self.selected, self.count, &scroll));
         div()
             .id(self.id)
             .role(Role::ListBox)
             .aria_label(self.name)
+            .relative()
             .size_full()
             .child(rows)
+            .children(watch)
     }
 }
 

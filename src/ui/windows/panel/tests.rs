@@ -2,6 +2,7 @@
 //! panel as a second window, driven by its keys and actions.
 
 pub(crate) mod apps;
+mod copying;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -284,16 +285,40 @@ fn type_into(cx: &mut TestAppContext, panel: AnyWindowHandle, text: &str) {
     cx.run_until_parked();
 }
 
-/// Presses `keystrokes` in the panel. Return counts only once the results
-/// have been on screen for a moment, as for someone who reads them first,
-/// so before a Return the clock moves on by that moment.
+/// The keys that count only once the selected row, or for Return the results,
+/// have been on screen for a moment.
+const KEYS_THAT_WAIT: [&str; 4] = ["enter", "cmd-c", "cmd-shift-c", "alt-cmd-c"];
+
+/// Presses `keystrokes` in the panel, one after the other, as someone who
+/// looks first: before Return and before a copy the clock moves on by the
+/// moment these keys need. `keys_at_once` leaves that out.
 fn keys(cx: &mut TestAppContext, panel: AnyWindowHandle, keystrokes: &str) {
-    if keystrokes.split(' ').any(|keystroke| keystroke == "enter") {
-        cx.executor()
-            .advance_clock(crate::app::unlock::locked_panel::RETURN_SETTLE);
-        cx.run_until_parked();
+    for keystroke in keystrokes.split(' ') {
+        if KEYS_THAT_WAIT.contains(&keystroke) {
+            look(cx, panel);
+        }
+        keys_at_once(cx, panel, keystroke);
     }
+}
+
+/// Lets that moment pass in a panel that has the keyboard, as it does for
+/// someone who is about to press a key in it. Without the keyboard the panel
+/// would close by itself after a second.
+fn look(cx: &mut TestAppContext, panel: AnyWindowHandle) {
+    activate(cx, panel);
+    settle(cx);
+}
+
+/// Presses `keystrokes` in the panel without waiting for anything.
+fn keys_at_once(cx: &mut TestAppContext, panel: AnyWindowHandle, keystrokes: &str) {
     cx.simulate_keystrokes(panel, keystrokes);
+    cx.run_until_parked();
+}
+
+/// Lets the moment pass that a row has to be in view, written out rather
+/// than read from the constant.
+fn settle(cx: &mut TestAppContext) {
+    cx.executor().advance_clock(Duration::from_millis(300));
     cx.run_until_parked();
 }
 
@@ -525,7 +550,13 @@ fn up_and_down_never_wrap_and_cmd_numbers_select(cx: &mut TestAppContext) {
 /// as it always does in the panel.
 #[gpui::test]
 fn arrow_keys_and_cmd_c_reach_the_panel_while_the_search_field_is_focused(cx: &mut TestAppContext) {
-    let app = open_app(cx, &sample());
+    let app = open_app(
+        cx,
+        &[
+            entry("NHQ 100").user("first").password("sp-1"),
+            entry("NHQ 200").user("second").password("sp-2"),
+        ],
+    );
     let panel = app.open_panel(cx);
     type_into(cx, panel, "nh");
     let titles = app.titles(cx);
@@ -546,20 +577,22 @@ fn arrow_keys_and_cmd_c_reach_the_panel_while_the_search_field_is_focused(cx: &m
         "cmd-2 picked"
     );
 
-    let password = sample()
-        .into_iter()
-        .find(|fixture| fixture.title == titles[1])
-        .map(|fixture| fixture.password)
-        .expect("a sample entry");
+    let (user, password) = match titles[1].as_str() {
+        "NHQ 100" => ("first", "sp-1"),
+        _ => ("second", "sp-2"),
+    };
     keys(cx, panel, "cmd-c");
     assert_eq!(
         app.copied(),
-        (1, Some(password.to_string())),
-        "cmd-c copied the selected entry's password, once"
+        (1, Some(user.to_string())),
+        "cmd-c copied the selected entry's user name, once"
     );
-    // Even with the search text marked.
-    keys(cx, panel, "cmd-a cmd-c");
-    assert_eq!(app.copied(), (2, Some(password.to_string())));
+    keys(cx, panel, "cmd-shift-c");
+    assert_eq!(
+        app.copied(),
+        (2, Some(password.to_string())),
+        "shift-cmd-c copied its password"
+    );
     assert_eq!(app.query(cx), "nh", "the search is untouched");
 }
 
@@ -591,7 +624,7 @@ fn panel_actions_use_the_panel_selection_not_the_main_windows(cx: &mut TestAppCo
     let panel = app.open_panel(cx);
     type_into(cx, panel, "bravo");
     assert_eq!(app.selected_title(cx).as_deref(), Some("Bravo"));
-    keys(cx, panel, "cmd-c");
+    keys(cx, panel, "cmd-shift-c");
     assert_eq!(app.copied(), (1, Some("sp-panel-B".to_string())));
     assert_eq!(
         main_selection(cx),
@@ -600,7 +633,7 @@ fn panel_actions_use_the_panel_selection_not_the_main_windows(cx: &mut TestAppCo
     );
     assert_eq!(app.recently_used(cx), ["Bravo"], "Bravo counts as used");
 
-    keys(cx, panel, "cmd-shift-c");
+    keys(cx, panel, "cmd-c");
     assert_eq!(app.copied(), (2, Some("panel-user".to_string())));
 
     keys(cx, panel, "cmd-o");
@@ -840,6 +873,7 @@ fn return_in_the_open_panel_goes_through_the_gate(cx: &mut TestAppContext) {
     // Each part starts from an empty search, not the one kept from before.
     vm.update(cx, |vm, _| vm.forget());
     let panel = app.open_panel(cx);
+    activate(cx, panel);
     type_into(cx, panel, "webm");
     cx.executor().advance_clock(Duration::from_secs(1));
     let now = cx.executor().now();
@@ -2048,7 +2082,7 @@ fn copies_go_through_the_clipboard_service_and_keep_the_panel_open(cx: &mut Test
     let note = |cx: &mut TestAppContext| app.vm(cx).read_with(cx, |vm, _| vm.footer().confirmed);
 
     type_into(cx, panel, "salesforce");
-    keys(cx, panel, "cmd-c");
+    keys(cx, panel, "cmd-shift-c");
     assert_eq!(app.copied(), (1, Some("sp-sales".to_string())));
     assert!(
         cx.update(|cx| ClipboardService::handle(cx).read(cx).deadline())
@@ -2058,7 +2092,7 @@ fn copies_go_through_the_clipboard_service_and_keep_the_panel_open(cx: &mut Test
     assert!(panel_is_open(cx), "a copy keeps the panel open");
     assert_eq!(note(cx), Some(tr!("quick.footer.copied.password")));
 
-    keys(cx, panel, "cmd-shift-c");
+    keys(cx, panel, "cmd-c");
     assert_eq!(app.copied(), (2, Some("nora@example.com".to_string())));
     assert_eq!(note(cx), Some(tr!("quick.footer.copied.user")));
 
@@ -2140,7 +2174,7 @@ fn a_copy_is_cleared_after_the_time_the_settings_give(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let panel = app.open_panel(cx);
     type_into(cx, panel, "salesforce");
-    keys(cx, panel, "cmd-c");
+    keys(cx, panel, "cmd-shift-c");
     assert_eq!(app.copied(), (1, Some("sp-sales".to_string())));
     let left = cx
         .update(|cx| ClipboardService::handle(cx).read(cx).deadline())
@@ -2194,19 +2228,19 @@ fn what_the_panel_says_stays_in_its_footer(cx: &mut TestAppContext) {
     for (query, keystrokes, said, failed) in [
         (
             "salesforce",
-            "cmd-c",
+            "cmd-shift-c",
             Some(tr!("quick.footer.copied.password")),
             None,
         ),
         (
             "salesforce",
-            "cmd-shift-c",
+            "cmd-c",
             Some(tr!("quick.footer.copied.user")),
             None,
         ),
         (
             "locker",
-            "cmd-c",
+            "cmd-shift-c",
             None,
             Some(crate::ui::vm::panel::PanelError::NothingToCopy(
                 crate::ui::vm::panel::Value::Password,
@@ -2495,12 +2529,11 @@ fn the_footer_names_the_title_when_two_customers_share_a_system(cx: &mut TestApp
     assert_eq!(said(cx), (by_system("P04"), FooterTone::Normal));
 }
 
-/// The search field's own Copy and Cut, from a key, the Edit menu or the
-/// field's edit menu, would write the search to the pasteboard past the
-/// clipboard service. In the panel, Copy copies the password as Cmd+C does,
-/// and Cut does nothing.
+/// The search field's own Cut does nothing in the panel, from a key or a
+/// menu. Its Copy means what Cmd+C means: with text selected, that text, the
+/// ordinary way; with none, the user name, through the clipboard service.
 #[gpui::test]
-fn the_search_field_never_writes_its_text_to_the_pasteboard(cx: &mut TestAppContext) {
+fn the_search_fields_own_copy_and_cut_go_by_the_panels_rules(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
     let panel = app.open_panel(cx);
     type_into(cx, panel, "nhq");
@@ -2512,13 +2545,16 @@ fn the_search_field_never_writes_its_text_to_the_pasteboard(cx: &mut TestAppCont
     cx.dispatch_action(panel, gpui_component::input::Cut);
     cx.run_until_parked();
     assert_eq!(cx.read_from_clipboard(), None, "Cut wrote the search");
+    assert_eq!(app.query(cx), "nhq", "Cut took the search away");
+    keys(cx, panel, "right");
+    look(cx, panel);
     cx.dispatch_action(panel, gpui_component::input::Copy);
     cx.run_until_parked();
     assert_eq!(cx.read_from_clipboard(), None, "Copy wrote the search");
     assert_eq!(
         app.copied(),
-        (1, Some("sp-nhq".to_string())),
-        "Copy copies the password, through the clipboard service"
+        (1, Some("N.WEISS".to_string())),
+        "Copy copies the user name, through the clipboard service"
     );
     assert_eq!(app.query(cx), "nhq");
 }
@@ -2528,11 +2564,11 @@ fn a_copy_marks_the_entry_as_recently_used(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
     let panel = app.open_panel(cx);
     type_into(cx, panel, "webmail");
-    keys(cx, panel, "cmd-c");
+    keys(cx, panel, "cmd-shift-c");
     assert_eq!(app.recently_used(cx), ["Webmail"]);
     keys(cx, panel, "escape");
     type_into(cx, panel, "vpn");
-    keys(cx, panel, "cmd-shift-c");
+    keys(cx, panel, "cmd-c");
     assert_eq!(app.recently_used(cx), ["Nordhafen VPN", "Webmail"]);
 }
 

@@ -8,15 +8,18 @@ use gpui_component::{Sizable as _, h_flex, input::Input, menu::ContextMenuExt as
 
 use zeroize::Zeroizing;
 
+use crate::app::services::one_time_code;
 use crate::app::{
     AppState, CopyValueKind, SaveStatus, SyncTone, VaultBrowserModel, VaultStatus, VaultSummary,
     actions::{
-        CopyPassword, CopyUrl, CopyUsername, DeleteEntry, DeleteGroup, DuplicateEntry, EditEntry,
-        LockVault, MoveEntryToGroup, NewEntry, NewGroup, NewSubgroup, OpenAddVault, OpenSettings,
-        OpenSyncSettings, OpenVault, OpenVaultSwitcher, RenameGroupOp, SaveVault, SyncNow,
+        CopyCode, CopyPassword, CopyUrl, CopyUsername, DeleteEntry, DeleteGroup, DuplicateEntry,
+        EditEntry, LockVault, MoveEntryToGroup, NewEntry, NewGroup, NewSubgroup, OpenAddVault,
+        OpenSettings, OpenSyncSettings, OpenVault, OpenVaultSwitcher, RenameGroupOp, SaveVault,
+        SyncNow,
     },
 };
 use crate::domain::{FaviconImage, VaultEntry, VaultGroup, VaultSnapshot};
+use crate::keepass::OtpDisplay;
 use crate::ui::app_shell::AppShell;
 use crate::ui::icons::AppIcon;
 use crate::ui::palette;
@@ -1284,6 +1287,9 @@ fn vault_split(
                     None
                 }
             }),
+            selected_entry
+                .as_ref()
+                .is_some_and(|entry| shell.waits_for_code(&entry.id)),
             shell.state().clone(),
             cx,
         ))
@@ -1704,6 +1710,7 @@ fn entry_row(
     let tags = entry.tags.clone();
     let fav = entry.favicon.clone();
     let in_recycle_bin = entry.in_recycle_bin;
+    let has_otp = entry.has_otp;
     let entry_id_for_menu = entry_id.clone();
     let state_for_menu = state_entity.clone();
 
@@ -1839,13 +1846,16 @@ fn entry_row(
         // commands below apply to an entry that is already deleted.
         return row.into_any_element();
     }
-    row.context_menu(|menu, _, _| {
+    row.context_menu(move |menu, _, _| {
         menu.menu("Edit…", Box::new(EditEntry))
             .menu("Duplicate", Box::new(DuplicateEntry))
             .menu("Move to Group…", Box::new(MoveEntryToGroup))
             .separator()
             .menu("Copy Username", Box::new(CopyUsername))
             .menu("Copy Password", Box::new(CopyPassword))
+            .when(has_otp, |menu| {
+                menu.menu("Copy One-Time Code", Box::new(CopyCode))
+            })
             .menu("Copy URL", Box::new(CopyUrl))
             .separator()
             .menu("Move to Trash", Box::new(DeleteEntry))
@@ -1858,6 +1868,7 @@ fn entry_detail(
     selected_strength: Option<crate::keepass::StrengthReport>,
     pending_perma_delete: Option<String>,
     revealed_password: Option<Zeroizing<String>>,
+    waits_for_code: bool,
     state_entity: gpui::Entity<AppState>,
     cx: &mut Context<AppShell>,
 ) -> impl gpui::IntoElement {
@@ -1867,6 +1878,7 @@ fn entry_detail(
             selected_strength,
             pending_perma_delete,
             revealed_password,
+            waits_for_code,
             state_entity,
             cx,
         )
@@ -1904,6 +1916,7 @@ fn entry_detail_body(
     selected_strength: Option<crate::keepass::StrengthReport>,
     pending_perma_delete: Option<String>,
     revealed_password: Option<Zeroizing<String>>,
+    waits_for_code: bool,
     state_entity: gpui::Entity<AppState>,
     cx: &mut Context<AppShell>,
 ) -> impl gpui::IntoElement {
@@ -1917,6 +1930,7 @@ fn entry_detail_body(
             &entry,
             selected_strength,
             revealed_password,
+            waits_for_code,
             state_entity.clone(),
             cx,
         ))
@@ -2023,12 +2037,14 @@ fn entry_detail_header(entry: &VaultEntry, cx: &mut Context<AppShell>) -> impl g
         )
 }
 
-/// The field rows: username, password, URL, TOTP, notes, custom fields.
+/// The field rows: username, password, URL, one-time code, notes, custom
+/// fields.
 /// Everything here is click-to-copy and reads from the snapshot.
 fn entry_detail_fields(
     entry: &VaultEntry,
     selected_strength: Option<crate::keepass::StrengthReport>,
     revealed_password: Option<Zeroizing<String>>,
+    waits_for_code: bool,
     state_entity: gpui::Entity<AppState>,
     cx: &mut Context<AppShell>,
 ) -> impl gpui::IntoElement {
@@ -2089,83 +2105,7 @@ fn entry_detail_fields(
         ));
 
     if has_otp {
-        // Pull the live code each render - the AppShell tick fires `cx.notify`
-        // on AppState every second, which causes this re-render with a fresh
-        // value + countdown. Read once to avoid borrowing state twice.
-        let otp = state_entity.read(cx).totp_for_selected_entry();
-        // The label carries the warning too, not just the colour: a colour on
-        // its own is invisible to anyone who cannot distinguish it, and this
-        // is the only signal that the code is about to rotate.
-        let label_text = match &otp {
-            Some(o) if o.remaining_secs <= 5 => {
-                format!("TOTP · expires in {}s", o.remaining_secs)
-            }
-            Some(o) => format!("TOTP · {}s", o.remaining_secs),
-            None => "TOTP".to_string(),
-        };
-        let display = otp
-            .as_ref()
-            .map(|o| o.code.clone())
-            .unwrap_or_else(|| "-".to_string());
-
-        // Warn the user when the code is about to rotate. The threshold
-        // mirrors KeePassXC: 5 s or less, then back to neutral once a fresh
-        // code lands.
-        let warning = otp.as_ref().is_some_and(|o| o.remaining_secs <= 5);
-        let (border_color, text_color) = if warning {
-            (palette::orange(), palette::orange_deep())
-        } else {
-            (palette::border(), palette::text())
-        };
-
-        // Raw digits (without the thin space we insert for readability) for
-        // clipboard. Closure captures by move into the click handler.
-        let raw_for_clipboard = otp
-            .as_ref()
-            .map(|o| o.code.replace(' ', ""))
-            .unwrap_or_default();
-        let copyable = !raw_for_clipboard.is_empty();
-
-        body_col = body_col.child(
-            v_flex()
-                .gap_1()
-                .min_w(px(0.))
-                .child(label(label_text))
-                .child({
-                    // Single-line mono code box. Click → copy raw digits +
-                    // toast. When copyable it gets the hand cursor plus hover /
-                    // press feedback via `hover_press`.
-                    let mut row = div()
-                        .id("detail-totp-code")
-                        .h(px(34.))
-                        .w_full()
-                        .min_w(px(0.))
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_color(border_color)
-                        .bg(palette::sidebar())
-                        .px_3()
-                        .py_2()
-                        .text_sm()
-                        .text_color(text_color)
-                        .truncate()
-                        .font_family("JetBrains Mono")
-                        .child(display);
-                    if copyable {
-                        row = row.hover_press(palette::panel()).on_click(cx.listener(
-                            move |shell: &mut AppShell, _: &ClickEvent, window, cx| {
-                                shell.copy_with_auto_clear(
-                                    Zeroizing::new(raw_for_clipboard.clone()),
-                                    "TOTP",
-                                    window,
-                                    cx,
-                                );
-                            },
-                        ));
-                    }
-                    row
-                }),
-        );
+        body_col = body_col.child(one_time_code_row(waits_for_code, &state_entity, cx));
     }
 
     body_col = body_col
@@ -2219,6 +2159,101 @@ fn entry_detail_fields(
                 }),
         );
     body_col
+}
+
+/// What a masked one-time code shows, whatever its digits.
+const MASKED_CODE: &str = "••• •••";
+
+/// Everything the detail panel says about a one-time code.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct CodeTexts {
+    pub(crate) label: String,
+    pub(crate) shown: String,
+}
+
+/// The texts for `otp`, `None` when no code can be made from the entry's
+/// field. They never hold a digit of the code: masked, with the time it has
+/// left, or, while a copy waits for the next code, how long that takes.
+pub(crate) fn code_texts(otp: Option<&OtpDisplay>, waits_for_code: bool) -> CodeTexts {
+    let label = "One-time code";
+    let Some(otp) = otp else {
+        return CodeTexts {
+            label: label.to_string(),
+            shown: "-".to_string(),
+        };
+    };
+    let seconds = one_time_code::countdown_seconds(otp.remaining);
+    match (one_time_code::about_to_end(otp), waits_for_code) {
+        (true, true) => CodeTexts {
+            label: label.to_string(),
+            shown: format!("New code in {seconds} s · Esc cancels"),
+        },
+        (true, false) => CodeTexts {
+            label: format!("{label} · expires in {seconds} s"),
+            shown: MASKED_CODE.to_string(),
+        },
+        (false, _) => CodeTexts {
+            label: format!("{label} · {seconds} s"),
+            shown: MASKED_CODE.to_string(),
+        },
+    }
+}
+
+/// The one-time code: masked, with the time it has left in the label. A click
+/// copies it without showing it. The shell reads the code when it copies, so
+/// no digit of it is in here.
+///
+/// The seconds are read with every render; the shell notifies `AppState` once
+/// a second while the entry has a code. In its last five seconds the code
+/// turns orange, and the label says so in words for anyone who cannot tell
+/// the color. A copy then waits for the next code, and the row counts down to
+/// it.
+fn one_time_code_row(
+    waits_for_code: bool,
+    state_entity: &gpui::Entity<AppState>,
+    cx: &mut Context<AppShell>,
+) -> impl gpui::IntoElement + use<> {
+    let now = one_time_code::now(cx);
+    let otp = state_entity.read(cx).totp_for_selected_entry(now);
+    let texts = code_texts(otp.as_ref(), waits_for_code);
+    let ending = otp.as_ref().is_some_and(one_time_code::about_to_end);
+    let (border_color, text_color) = if ending {
+        (palette::orange(), palette::orange_deep())
+    } else {
+        (palette::border(), palette::text())
+    };
+    let mut row = div()
+        .id("detail-totp-code")
+        .debug_selector(|| "fp-detail-code".into())
+        .h(px(34.))
+        .w_full()
+        .min_w(px(0.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(border_color)
+        .bg(palette::sidebar())
+        .px_3()
+        .py_2()
+        .text_sm()
+        .text_color(text_color)
+        .truncate()
+        // The dots stand where digits would; the countdown is a sentence.
+        .when(!(ending && waits_for_code), |row| {
+            row.font_family("JetBrains Mono")
+        })
+        .child(texts.shown);
+    if otp.is_some() {
+        row = row.hover_press(palette::panel()).on_click(cx.listener(
+            |shell: &mut AppShell, _: &ClickEvent, window, cx| {
+                shell.copy_one_time_code(window, cx);
+            },
+        ));
+    }
+    v_flex()
+        .gap_1()
+        .min_w(px(0.))
+        .child(label(texts.label))
+        .child(row)
 }
 
 /// The action bar, which is three different bars: the armed permanent

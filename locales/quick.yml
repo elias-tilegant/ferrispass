@@ -25,10 +25,25 @@ quick:
     copy_password:
       en: Copy password
       de: Passwort kopieren
-    # With an empty search, ⏎ never acts on a production system.
+    # With an empty search, neither ⏎ nor a copy acts on a production system.
     prd_select_first:
-      en: "Production system: select it first (↓ or ⌘1), then ⏎"
-      de: "Produktivsystem: erst wählen (↓ oder ⌘1), dann ⏎"
+      en: "Production system: select it first (↓ or ⌘1)"
+      de: "Produktivsystem: erst wählen (↓ oder ⌘1)"
+    # In the place of the confirmation, when the clipboard is as it was.
+    nothing_copied:
+      # A copy key or a click came too early. The next one works.
+      again:
+        en: Nothing copied. Press again.
+        de: Nichts kopiert. Erneut drücken.
+      # On a production system nobody picked. prd_select_first stands at the
+      # start of the same line and says what to do.
+      pick_first:
+        en: Nothing copied
+        de: Nichts kopiert
+    # In the last five seconds of a one-time code. The preview counts down.
+    waiting_for_code:
+      en: The new code will be copied. Esc cancels.
+      de: Der neue Code wird kopiert. Esc bricht ab.
     # Copies keep the panel open; the footer confirms them.
     copied:
       password:
@@ -43,6 +58,10 @@ quick:
       address:
         en: Address copied
         de: Adresse kopiert
+      # ⌘C with text selected in the search field, not the user name.
+      text:
+        en: Selected text copied
+        de: Markierter Text kopiert
     # What was typed while locked had expired or looked like a password.
     typed_dropped:
       en: What you typed was discarded.
@@ -59,12 +78,16 @@ quick:
       other:
         en: "%{count} identical matches"
         de: "%{count} gleiche Treffer"
-  # The preview of the selected entry. One word each: the labels stand in a
-  # narrow column. VoiceOver gets the full names from the values.
+  # The preview of the selected entry. Each label stands over its value,
+  # followed by the key that copies it: "Password · ⇧⌘C".
   preview:
     code:
-      en: Code
-      de: Code
+      en: One-time code
+      de: Einmalcode
+    # A copy waits for the next code.
+    code_next_in:
+      en: New code in %{seconds} s
+      de: Neuer Code in %{seconds} s
     user:
       en: User name
       de: Benutzer

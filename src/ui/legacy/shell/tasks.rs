@@ -268,11 +268,13 @@ impl AppShell {
         );
     }
 
-    /// Drop reveal state, clear our clipboard copy if it is still the newest
-    /// thing on the clipboard, and delete pending launch payloads. Nothing
-    /// here retains or compares the copied secret.
+    /// Drop reveal state, end a wait for the next one-time code, clear our
+    /// clipboard copy if it is still the newest thing on the clipboard, and
+    /// delete pending launch payloads. Nothing here retains or compares the
+    /// copied secret.
     pub(super) fn wipe_session_secrets(&mut self, cx: &mut Context<Self>) {
         self.revealed_entry_id = None;
+        self.cancel_waiting_code(cx);
         crate::app::services::clipboard::clear_owned(cx);
         // Drop any pending launch payloads - each handle's Drop unlinks
         // its file. Cancel the cleanup timers since we just did the
