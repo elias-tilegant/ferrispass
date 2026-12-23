@@ -9,6 +9,10 @@ use keepass::{
     db::{DatabaseOpenError, EntryId, EntryRef, GroupId, GroupRef, fields},
 };
 
+/// The title an entry without one gets in the snapshot. A window that words
+/// it in its own language compares with this.
+pub(crate) const UNTITLED: &str = "Untitled";
+
 /// The six KeePass-standard string fields. Anything stored on `Entry.fields`
 /// outside this set is surfaced as a custom field - that's the same line
 /// KeePassXC draws between "main attributes" and "Additional attributes".
@@ -305,7 +309,7 @@ fn entry_from_ref(
     group_auto_type: bool,
     icons: &mut CustomIcons,
 ) -> VaultEntry {
-    let title = non_empty(entry.get_title().unwrap_or_default(), "Untitled");
+    let title = non_empty(entry.get_title().unwrap_or_default(), UNTITLED);
     let username = entry.get_username().unwrap_or_default().to_string();
     let url = entry.get_url().unwrap_or_default().to_string();
     let notes = entry.get("Notes").unwrap_or_default().to_string();

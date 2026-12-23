@@ -1,0 +1,547 @@
+//! The list in the middle: its head, the heads of its groups and its rows.
+//!
+//! A row is what the view draws of an entry, without the entry. It names the
+//! folders from the customer down wherever nothing above it does: two
+//! customers can both have an NHP 100, and a list that shows both has to tell
+//! them apart, also when each has it in a folder "SAP".
+//!
+//! # Groups
+//!
+//! - A place with folders in it, "All entries" above all, has one group for
+//!   each folder of the next level. Entries of the place itself come first.
+//! - A place without folders in it has a group for each kind: the way into
+//!   the network, each system line by its name, the systems without a line,
+//!   websites, servers, passwords, notes and the rest. One kind alone needs
+//!   no head.
+//! - The folders in a folder called "Customers" are the customers, and each
+//!   is a group of its own.
+//! - A search, the recently used entries and the trash have no groups. Their
+//!   order is their own: how well an entry matches, when it was used, and
+//!   where it lay.
+
+use std::rc::Rc;
+
+use chrono::{DateTime, Local, TimeZone};
+use gpui::SharedString;
+
+use super::index::{Index, Indexed, ListKind};
+use super::landscape::SystemRole;
+use super::{EntryKey, Place, words};
+use crate::app::kinds::Sid;
+use crate::app::read::OpenVault;
+use crate::domain::FaviconImage;
+use crate::keepass::EntryTimes;
+use crate::tr;
+use crate::ui::ds::components::RowParts;
+
+/// How many days before its date an entry says that it expires. Two weeks
+/// leave time to ask somebody for a new password.
+pub const EXPIRES_SOON_DAYS: i64 = 14;
+
+/// Where an entry stands with its date of expiry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Expiry {
+    /// It expires in so many days, 0 being later today.
+    In(usize),
+    /// It expired so many days ago, 0 being earlier today.
+    Since(usize),
+}
+
+/// How an entry stands with its date at `now`, counted in days of the
+/// calendar `now` is in. `None` without a date and while it is further away
+/// than [`EXPIRES_SOON_DAYS`].
+pub fn expiry<Tz: TimeZone>(times: &EntryTimes, now: &DateTime<Tz>) -> Option<Expiry> {
+    let at = times.expires_at?;
+    let day = at.with_timezone(&now.timezone()).date_naive();
+    let days = (day - now.date_naive()).num_days();
+    let count = usize::try_from(days.unsigned_abs()).unwrap_or(usize::MAX);
+    if at <= *now {
+        Some(Expiry::Since(count))
+    } else {
+        (days <= EXPIRES_SOON_DAYS).then_some(Expiry::In(count))
+    }
+}
+
+/// The one word on the state of an entry its row has room for.
+///
+/// "New" and "changed" belong here as well, once something says which
+/// entries a sync brought: the app keeps their titles and no ids today.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowState {
+    Expires,
+    Expired,
+}
+
+/// One entry in the list.
+#[derive(Clone, PartialEq)]
+pub struct EntryRow {
+    pub key: EntryKey,
+    pub kind: ListKind,
+    /// The whole title. The view cuts it to the width there is.
+    pub title: SharedString,
+    /// What stands under the title: the folders where nothing else says
+    /// them, the line or the program, and the user. An entry with none of
+    /// them says its address or its kind. `None` when that is not known
+    /// either; the title stands alone then.
+    pub second_line: Option<SharedString>,
+    pub role: Option<SystemRole>,
+    pub production: bool,
+    pub state: Option<RowState>,
+    /// The letters on the tile of an SAP system.
+    pub sid: Option<Sid>,
+    /// The picture on the tile of a web login, when the vault has one.
+    pub icon: Option<FaviconImage>,
+    pub starred: bool,
+    // For the name VoiceOver reads.
+    pub(super) folder: Option<SharedString>,
+    pub(super) client: Option<SharedString>,
+    pub(super) user: Option<SharedString>,
+}
+
+impl EntryRow {
+    /// The system's role as a word, for the first line of the right slot.
+    pub fn role_word(&self) -> Option<SharedString> {
+        self.role.map(words::role)
+    }
+
+    /// The state as a word, for the second line of the right slot.
+    pub fn state_word(&self) -> Option<SharedString> {
+        self.state.map(|state| match state {
+            RowState::Expires => tr!("main.state.expires"),
+            RowState::Expired => tr!("main.state.expired"),
+        })
+    }
+
+    /// What VoiceOver reads: the kind, where it is known, and the title, then
+    /// the role, the folders, the client, the user, the vault and the state,
+    /// each where there is one. Names the row cuts are read in full. Worked
+    /// out when a row is drawn, which is for a few at a time.
+    pub fn accessible_name(&self, vault: &SharedString) -> SharedString {
+        let kind = words::kind(self.kind).unwrap_or_default();
+        let mut parts = RowParts::new(kind, self.title.clone());
+        if let Some(role) = self.role {
+            parts = parts.role_word(words::system(role));
+        }
+        if let Some(folder) = &self.folder {
+            parts = parts.customer(folder.clone());
+        }
+        if let Some(client) = &self.client {
+            parts = parts.client(format!("{} {client}", tr!("glossary.sap_client")));
+        }
+        if let Some(user) = &self.user {
+            parts = parts.user(user.clone());
+        }
+        let name = parts.vault(vault.clone()).accessible_name();
+        match self.state_word() {
+            Some(state) => format!("{name}, {state}").into(),
+            None => name,
+        }
+    }
+}
+
+/// How tall the rows of the list are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Density {
+    #[default]
+    Comfortable,
+    Compact,
+}
+
+/// A line of the list.
+#[derive(Clone, PartialEq)]
+pub enum ListItem {
+    /// The head of a group. No key and no click selects it.
+    Head(SharedString),
+    Entry(EntryRow),
+}
+
+impl ListItem {
+    /// The height of the line in points at text size 13, the gap under a row
+    /// included. The view keeps the heights of a list for as long as the
+    /// list is the same `Rc`.
+    pub fn height(&self, density: Density) -> f32 {
+        match (self, density) {
+            (Self::Head(_), Density::Comfortable) => 34.,
+            (Self::Entry(_), Density::Comfortable) => 46.,
+            (_, Density::Compact) => 28.,
+        }
+    }
+
+    pub fn entry(&self) -> Option<&EntryRow> {
+        match self {
+            Self::Entry(row) => Some(row),
+            Self::Head(_) => None,
+        }
+    }
+}
+
+/// A kind the list can be narrowed to, with how many entries it would show.
+/// Only kinds that occur are among them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KindCount {
+    /// `None` for all kinds.
+    pub kind: Option<ListKind>,
+    pub word: SharedString,
+    pub count: usize,
+    pub chosen: bool,
+}
+
+/// What stands above the rows.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ListHead {
+    /// The place. While a search is shown the kinds stand in its stead.
+    pub name: SharedString,
+    /// How many entries the list shows.
+    pub count: usize,
+    pub searching: bool,
+    /// Where a search went, for the line under the kinds. The vaults this
+    /// window can search are one: the one it shows.
+    pub scope: Option<SharedString>,
+    /// The kinds to choose from, all of them first. Empty outside a search
+    /// when the place has entries of one kind only.
+    pub kinds: Vec<KindCount>,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct ListVm {
+    pub head: ListHead,
+    pub items: Rc<[ListItem]>,
+}
+
+impl ListVm {
+    /// The entries in the order they are shown.
+    pub fn rows(&self) -> impl DoubleEndedIterator<Item = &EntryRow> {
+        self.items.iter().filter_map(ListItem::entry)
+    }
+
+    pub fn row(&self, key: &EntryKey) -> Option<&EntryRow> {
+        self.rows().find(|row| row.key == *key)
+    }
+
+    /// Where the row of an entry stands among all lines, to scroll to it.
+    pub fn position(&self, key: &EntryKey) -> Option<usize> {
+        self.items
+            .iter()
+            .position(|item| item.entry().is_some_and(|row| row.key == *key))
+    }
+}
+
+/// What decides on the list besides the vault.
+pub(super) struct Asked<'a> {
+    pub place: &'a Place,
+    pub query: &'a str,
+    pub filter: Option<ListKind>,
+    pub now: DateTime<Local>,
+}
+
+pub(super) fn build(index: &Index, vault: &OpenVault<'_>, asked: &Asked<'_>) -> ListVm {
+    let searching = !asked.query.trim().is_empty();
+    let listed = listed(index, vault, asked, searching);
+    // A search that goes on can leave the chosen kind behind. All kinds are
+    // shown then: "nothing found" would be wrong. The choice is kept, for
+    // when the kind is back.
+    let filter = asked
+        .filter
+        .filter(|kind| listed.iter().any(|entry| entry.kind == *kind));
+
+    let mut kinds: Vec<KindCount> = ListKind::ALL
+        .into_iter()
+        .map(|kind| KindCount {
+            kind: Some(kind),
+            word: words::kind_choice(kind),
+            count: listed.iter().filter(|entry| entry.kind == kind).count(),
+            chosen: filter == Some(kind),
+        })
+        .filter(|choice| choice.count > 0)
+        .collect();
+    if searching || kinds.len() > 1 {
+        kinds.insert(
+            0,
+            KindCount {
+                kind: None,
+                word: if searching {
+                    tr!("main.kind.all")
+                } else {
+                    tr!("main.kind.any")
+                },
+                count: listed.len(),
+                chosen: filter.is_none(),
+            },
+        );
+    } else {
+        kinds.clear();
+    }
+
+    let shown: Vec<&Indexed> = listed
+        .into_iter()
+        .filter(|entry| filter.is_none_or(|kind| entry.kind == kind))
+        .collect();
+    let items = if searching || matches!(asked.place, Place::RecentlyUsed | Place::Trash) {
+        shown
+            .iter()
+            .map(|entry| ListItem::Entry(row(index, entry, Said::Nothing, &asked.now)))
+            .collect()
+    } else {
+        grouped(index, &shown, asked)
+    };
+    ListVm {
+        head: ListHead {
+            name: place_name(index, asked.place),
+            count: shown.len(),
+            searching,
+            scope: searching.then(|| tr!("main.search.scope", vault = index.vault)),
+            kinds,
+        },
+        items,
+    }
+}
+
+/// The entries of the place or of the search, in the order of the list. A
+/// search keeps the order the ranking gives it, which is the old window's.
+fn listed<'i>(
+    index: &'i Index,
+    vault: &OpenVault<'_>,
+    asked: &Asked<'_>,
+    searching: bool,
+) -> Vec<&'i Indexed> {
+    let live = &index.entries[..index.live];
+    match asked.place {
+        _ if searching => {}
+        Place::AllItems => return live.iter().collect(),
+        Place::Group(id) => {
+            return match index.folder(id) {
+                Some(folder) => index.entries[folder.all.clone()].iter().collect(),
+                None => Vec::new(),
+            };
+        }
+        Place::Trash => return index.entries[index.live..].iter().collect(),
+        Place::Favorites | Place::RecentlyUsed | Place::Tag(_) | Place::TotpEnabled => {}
+    }
+    let found = vault
+        .entries_in(asked.place, asked.query)
+        .into_iter()
+        .map(|entry| EntryKey::new(&entry.id));
+    if searching || matches!(asked.place, Place::RecentlyUsed) {
+        return found.filter_map(|key| index.get(&key)).collect();
+    }
+    let found: std::collections::HashSet<EntryKey> = found.collect();
+    live.iter()
+        .filter(|entry| found.contains(&entry.key))
+        .collect()
+}
+
+/// What the head above a row says already.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Said {
+    Nothing,
+    /// The folder at this depth and all above it.
+    Folder(usize),
+    /// The place says the folder, and the head the line or the kind.
+    Line,
+}
+
+/// The rows with the heads of their groups.
+fn grouped(index: &Index, shown: &[&Indexed], asked: &Asked<'_>) -> Rc<[ListItem]> {
+    let top = match asked.place {
+        Place::Group(id) => index.folders.iter().position(|folder| folder.id == *id),
+        _ => None,
+    }
+    .unwrap_or(0);
+    let has_folders = shown.iter().any(|entry| entry.folder != top);
+    let mut items = Vec::with_capacity(shown.len() + 8);
+    if has_folders {
+        let mut last = None;
+        for entry in shown {
+            let group = group_of(index, top, entry.folder);
+            if last != Some(group) {
+                last = Some(group);
+                items.push(ListItem::Head(if group == 0 {
+                    tr!("main.group.loose")
+                } else {
+                    index.folders[group].name.clone()
+                }));
+            }
+            let said = Said::Folder(index.folders[group].depth);
+            items.push(ListItem::Entry(row(index, entry, said, &asked.now)));
+        }
+        return items.into();
+    }
+    // Beside SAP systems and the way to them a website is somebody's portal.
+    let at_work = shown
+        .iter()
+        .any(|entry| matches!(entry.kind, ListKind::Remote | ListKind::Sap));
+    let mut last = None;
+    let mut heads = 0;
+    for entry in shown {
+        let head = kind_head(entry, at_work);
+        if last.as_ref() != Some(&head) {
+            items.push(ListItem::Head(head.clone()));
+            last = Some(head);
+            heads += 1;
+        }
+        items.push(ListItem::Entry(row(index, entry, Said::Line, &asked.now)));
+    }
+    // One kind alone, named by nothing but the kind, is what the place says.
+    let named = shown.first().is_some_and(|entry| entry.line.is_some());
+    if heads == 1 && !named {
+        items.remove(0);
+    }
+    items.into()
+}
+
+/// The folder whose head an entry in `folder` stands under in the list of
+/// `top`: the one directly below `top`, the customer when that one holds
+/// customers, or `top` itself for its own entries.
+fn group_of(index: &Index, top: usize, folder: usize) -> usize {
+    let mut at = folder;
+    let mut below = None;
+    while at != top {
+        match index.folders[at].parent {
+            Some(parent) if parent != top => {
+                below = Some(at);
+                at = parent;
+            }
+            _ => break,
+        }
+    }
+    below
+        .filter(|_| at != top && index.folders[at].holds_customers)
+        .unwrap_or(at)
+}
+
+fn kind_head(entry: &Indexed, at_work: bool) -> SharedString {
+    match entry.kind {
+        ListKind::Remote => tr!("main.group.network"),
+        ListKind::Sap => entry
+            .line
+            .clone()
+            .unwrap_or_else(|| tr!("main.group.systems")),
+        ListKind::Web if at_work => tr!("main.group.portals"),
+        ListKind::Web => tr!("main.group.websites"),
+        ListKind::Server => tr!("main.group.servers"),
+        ListKind::Password => tr!("main.group.passwords"),
+        ListKind::Note => tr!("main.group.notes"),
+        ListKind::Other => tr!("main.group.rest"),
+    }
+}
+
+fn row(index: &Index, entry: &Indexed, said: Said, now: &DateTime<Local>) -> EntryRow {
+    let folder = index.folder_name(entry);
+    let folder_unsaid = match said {
+        Said::Nothing => folder.clone(),
+        Said::Folder(depth) => index.folder_below(entry, depth),
+        Said::Line => None,
+    };
+    let what = match entry.kind {
+        ListKind::Sap if said == Said::Line => None,
+        ListKind::Sap => entry.line.clone(),
+        ListKind::Remote => entry.program.clone(),
+        ListKind::Web
+        | ListKind::Server
+        | ListKind::Password
+        | ListKind::Note
+        | ListKind::Other => None,
+    };
+    // A search has room for the folder and the user; what the line is can be
+    // read in the entry.
+    let what = what.filter(|_| said != Said::Nothing || folder.is_none());
+    let parts: Vec<SharedString> = [folder_unsaid, what, entry.user.clone()]
+        .into_iter()
+        .flatten()
+        .collect();
+    EntryRow {
+        key: entry.key.clone(),
+        kind: entry.kind,
+        title: entry.title(),
+        second_line: if parts.is_empty() {
+            instead(entry)
+        } else {
+            Some(parts.join(" · ").into())
+        },
+        role: entry.role,
+        production: entry.production,
+        state: expiry(&entry.times, now).map(|expiry| match expiry {
+            Expiry::In(_) => RowState::Expires,
+            Expiry::Since(_) => RowState::Expired,
+        }),
+        sid: entry.sid.clone(),
+        icon: entry.icon.clone(),
+        starred: entry.starred,
+        folder,
+        client: entry.client.clone(),
+        user: entry.user.clone(),
+    }
+}
+
+/// A row outside the list, for the entries used last.
+pub(super) fn lone_row(index: &Index, entry: &Indexed, now: &DateTime<Local>) -> EntryRow {
+    let mut row = row(index, entry, Said::Nothing, now);
+    row.second_line = row
+        .folder
+        .clone()
+        .or_else(|| row.user.clone())
+        .or_else(|| instead(entry));
+    row
+}
+
+/// What stands under a title when there is no folder and no user to name.
+/// An entry that is nothing but a one-time code says so.
+fn instead(entry: &Indexed) -> Option<SharedString> {
+    entry
+        .address
+        .clone()
+        .or_else(|| words::kind(entry.kind))
+        .or_else(|| entry.has_code.then(|| tr!("glossary.one_time_code")))
+}
+
+pub(super) fn place_name(index: &Index, place: &Place) -> SharedString {
+    match place {
+        Place::AllItems => tr!("main.place.all"),
+        Place::Favorites => tr!("main.place.favorites"),
+        Place::RecentlyUsed => tr!("main.place.recent"),
+        Place::Trash => tr!("glossary.trash"),
+        Place::TotpEnabled => tr!("main.place.codes"),
+        Place::Tag(tag) => super::names::name(tag),
+        Place::Group(id) => index
+            .folder(id)
+            .map(|folder| folder.name.clone())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| index.vault.clone()),
+    }
+}
+
+impl std::fmt::Debug for EntryRow {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EntryRow")
+            .field("key", &self.key)
+            .field("kind", &self.kind)
+            .field("role", &self.role)
+            .field("production", &self.production)
+            .field("state", &self.state)
+            .field("has_icon", &self.icon.is_some())
+            .field("has_user", &self.user.is_some())
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for ListItem {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Head(_) => formatter.write_str("Head"),
+            Self::Entry(row) => row.fmt(formatter),
+        }
+    }
+}
+
+impl std::fmt::Debug for ListVm {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ListVm")
+            .field("count", &self.head.count)
+            .field("searching", &self.head.searching)
+            .field("kinds", &self.head.kinds)
+            .field("items", &self.items)
+            .finish()
+    }
+}

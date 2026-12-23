@@ -39,6 +39,7 @@ mod lock;
 mod mutate;
 mod open;
 mod present;
+pub mod read;
 mod routing;
 mod save;
 mod select;
@@ -1307,6 +1308,9 @@ mod selection_tests;
 
 #[cfg(test)]
 mod search_tests;
+
+#[cfg(test)]
+mod read_tests;
 
 #[cfg(test)]
 mod characterization_tests;

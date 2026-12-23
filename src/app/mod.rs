@@ -15,6 +15,7 @@ pub mod unlock;
 pub use recents::{RecentEntry, RecentsError};
 pub(crate) use search::match_groups;
 pub use settings::AppSettings;
+pub use state::read;
 pub use state::{
     AppState, BiometricAttempt, BiometricLaunch, ConflictState, ConnectFlow, CopyValueKind,
     FaviconDownloadStatus, LibrarySelection, Overlay, SaveStatus, SyncActivity, SyncBinding,

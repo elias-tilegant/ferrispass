@@ -1,0 +1,627 @@
+_version: 2
+# The main window: places at the side, the list, and the entry. The words
+# for kinds of entries, the SAP client, the system number, the trash and the
+# one-time code are those of the glossary, and "Cancel", "Back" and "Later"
+# are those of common.yml. Keycaps that stand on their own are drawn by the
+# window; the ones inside a sentence are part of the text.
+main:
+  region:
+    places:
+      en: Places
+      de: Orte
+    entries:
+      en: Entries
+      de: Einträge
+    entry:
+      en: Entry
+      de: Eintrag
+  place:
+    all:
+      en: All entries
+      de: Alle Einträge
+    favorites:
+      en: Favorites
+      de: Favoriten
+    recent:
+      en: Recently used
+      de: Zuletzt benutzt
+    codes:
+      en: One-time codes
+      de: Einmalcodes
+    # Heads over the folders and over the vaults.
+    folders:
+      en: Folders
+      de: Ordner
+    # Over the folders in a folder somebody called "Customers". Never a
+    # guess from what the entries hold.
+    customers:
+      en: Customers
+      de: Kunden
+    all_customers:
+      en: All customers
+      de: Alle Kunden
+    vaults:
+      en: Vaults
+      de: Tresore
+    security:
+      en: Security
+      de: Sicherheit
+    security_notices:
+      one:
+        en: "%{count} notice"
+        de: "%{count} Hinweis"
+      other:
+        en: "%{count} notices"
+        de: "%{count} Hinweise"
+    personal:
+      en: Personal
+      de: Persönlich
+    # Two vaults with files of the same name: the folder the file is in.
+    vault_in_folder:
+      en: "%{vault} (%{folder})"
+      de: "%{vault} (%{folder})"
+    # What VoiceOver says after the name of a vault.
+    vault_locked:
+      en: locked
+      de: gesperrt
+    vault_attention:
+      en: needs you
+      de: braucht dich
+    folder_closed:
+      en: folded in
+      de: eingeklappt
+  sidebar:
+    show:
+      en: Show sidebar
+      de: Seitenleiste einblenden
+    hide:
+      en: Hide sidebar
+      de: Seitenleiste ausblenden
+    lock_all:
+      en: Lock everything
+      de: Alles sperren
+  sync:
+    up_to_date:
+      en: Up to date, %{time}
+      de: Aktuell, %{time}
+    running:
+      en: Syncing...
+      de: Gleicht ab ...
+    offline:
+      en: Offline
+      de: Offline
+    sign_in_needed:
+      en: Sign-in needed
+      de: Anmelden nötig
+    decision:
+      en: Decision needed
+      de: Entscheidung nötig
+    failed:
+      en: Not synced
+      de: Nicht abgeglichen
+    not_saved:
+      en: Not saved
+      de: Nicht gesichert
+    # The page over the foot of the sidebar when the sync needs somebody.
+    popover:
+      name:
+        en: Sync of %{vault}
+        de: Abgleich von %{vault}
+      title:
+        en: "%{vault} is not syncing"
+        de: "%{vault} gleicht nicht ab"
+      last:
+        en: Last synced %{when}.
+        de: Zuletzt abgeglichen %{when}.
+      waiting:
+        one:
+          en: One change since then is on this Mac only.
+          de: Seitdem liegt eine Änderung nur auf diesem Mac.
+        other:
+          en: "%{count} changes since then are on this Mac only."
+          de: "Seitdem liegen %{count} Änderungen nur auf diesem Mac."
+      sign_in:
+        en: Sign in
+        de: Anmelden
+  search:
+    # A search goes through the vault that is shown, so it names that one.
+    in_vault:
+      en: Search %{vault}
+      de: In %{vault} suchen
+    # Once a search goes through every unlocked vault.
+    everywhere:
+      en: Search all vaults
+      de: In allen Tresoren suchen
+    short:
+      en: Search
+      de: Suchen
+    clear:
+      en: Clear search
+      de: Suche leeren
+    # Under the kinds that were found: where the search went.
+    scope:
+      en: In %{vault}
+      de: In %{vault}
+    scope_everywhere:
+      en: In all unlocked vaults
+      de: In allen entsperrten Tresoren
+    in_the_name:
+      en: In the name
+      de: Im Namen
+    in_other_fields:
+      en: In other fields
+      de: In anderen Feldern
+  kind:
+    any:
+      en: All kinds
+      de: Alle Arten
+    all:
+      en: All
+      de: Alle
+    sap:
+      en: SAP
+      de: SAP
+    web:
+      en: Web
+      de: Web
+    # An entry without an address, such as a Wi-Fi password.
+    password:
+      en: Password
+      de: Passwort
+  group:
+    network:
+      en: Way into the network
+      de: Weg ins Netz
+    # Systems no line is written down for.
+    systems:
+      en: SAP systems
+      de: SAP-Systeme
+    # Websites beside SAP systems, and websites everywhere else.
+    portals:
+      en: Portals
+      de: Portale
+    websites:
+      en: Websites
+      de: Websites
+    passwords:
+      en: Passwords
+      de: Passwörter
+    servers:
+      en: Servers
+      de: Server
+    notes:
+      en: Notes
+      de: Notizen
+    # Entries nothing says the kind of.
+    rest:
+      en: Other
+      de: Weitere
+    loose:
+      en: Not in a folder
+      de: Ohne Ordner
+  # A system's role in the list and in its line. The entry itself says
+  # "Production system", as in the glossary.
+  role:
+    sandbox:
+      en: Sandbox
+      de: Spielwiese
+    development:
+      en: Development
+      de: Entwicklung
+    quality:
+      en: Quality
+      de: Qualität
+    pre_production:
+      en: Pre-production
+      de: Vorproduktion
+    production:
+      en: Production
+      de: Produktion
+    unknown:
+      en: Role not known
+      de: Rolle unbekannt
+  state:
+    new:
+      en: new
+      de: neu
+    changed:
+      en: changed
+      de: geändert
+    expires:
+      en: expires
+      de: läuft ab
+    expired:
+      en: expired
+      de: abgelaufen
+  head:
+    new_since:
+      one:
+        en: "%{count} new since %{time}"
+        de: "%{count} neu seit %{time}"
+      other:
+        en: "%{count} new since %{time}"
+        de: "%{count} neu seit %{time}"
+    show_new:
+      en: Show
+      de: Zeigen
+    # In the head of the list while another entry is shown than the one the
+    # copy is from.
+    copied_password:
+      en: Password copied, %{seconds} s left
+      de: Passwort kopiert, noch %{seconds} s
+    copied_user:
+      en: User copied, %{seconds} s left
+      de: Benutzer kopiert, noch %{seconds} s
+    copied_code:
+      en: One-time code copied, %{seconds} s left
+      de: Einmalcode kopiert, noch %{seconds} s
+    # At the field, and in the head when there is little room.
+    copied:
+      en: Copied, %{seconds} s left
+      de: Kopiert, noch %{seconds} s
+  tools:
+    new_entry:
+      en: New entry
+      de: Neuer Eintrag
+    edit:
+      en: Edit
+      de: Bearbeiten
+    more:
+      en: More actions
+      de: Weitere Aktionen
+    clear_now:
+      en: Clear now
+      de: Jetzt löschen
+    open:
+      en: Open
+      de: Öffnen
+  notice:
+    expires_today:
+      en: Password expires today
+      de: Passwort läuft heute ab
+    expires_in:
+      one:
+        en: Password expires in %{count} day
+        de: Passwort läuft in %{count} Tag ab
+      other:
+        en: Password expires in %{count} days
+        de: Passwort läuft in %{count} Tagen ab
+    expired_today:
+      en: Password has expired today
+      de: Passwort ist heute abgelaufen
+    expired_since:
+      one:
+        en: Password expired %{count} day ago
+        de: Passwort seit %{count} Tag abgelaufen
+      other:
+        en: Password expired %{count} days ago
+        de: Passwort seit %{count} Tagen abgelaufen
+    change_password:
+      en: Change password
+      de: Passwort wechseln
+    not_saved:
+      en: Not saved. FerrisPass keeps trying while it is running.
+      de: Nicht gesichert. FerrisPass versucht es weiter, solange es offen ist.
+    new_password:
+      en: New password, taken over at %{time}
+      de: Neues Passwort, übernommen um %{time}
+    see_previous:
+      en: See the previous one
+      de: Voriges ansehen
+  first:
+    label:
+      en: Connect first
+      de: Erst verbinden
+    type_there:
+      en: Type in there
+      de: Dort eintippen
+    typed:
+      en: Typed in, %{time}
+      de: Eingetippt, %{time}
+    copy_password:
+      en: Copy password of %{entry}
+      de: Passwort von %{entry} kopieren
+  entry:
+    # In the place of a title, for an entry without one.
+    untitled:
+      en: Untitled
+      de: Ohne Titel
+  action:
+    # The system by its id and client, such as NHP 100, or by its title.
+    sign_in:
+      en: Sign in to %{system}
+      de: In %{system} anmelden
+    sign_in_confirmed:
+      en: Yes, sign in to %{system}
+      de: Ja, in %{system} anmelden
+    open_website:
+      en: Open website
+      de: Website öffnen
+    type_into:
+      en: Type into %{program}
+      de: In %{program} eintippen
+    type_in:
+      en: Type in ...
+      de: Eintippen ...
+    copy_password:
+      en: Copy password
+      de: Passwort kopieren
+    restore:
+      en: Restore
+      de: Wiederherstellen
+    delete_forever:
+      en: Delete forever ...
+      de: Endgültig löschen ...
+    complete:
+      en: Add it
+      de: Ergänzen
+    # Under a button that does not act yet.
+    missing:
+      en: "Still missing: %{fields}."
+      de: "Es fehlt noch: %{fields}."
+    no_sap_gui:
+      en: SAP GUI is not installed on this Mac.
+      de: SAP GUI ist auf diesem Mac nicht installiert.
+    pick_production:
+      en: "Production system: select it with ↓ first, then ⏎."
+      de: "Produktivsystem: erst mit ↓ auswählen, dann ⏎."
+    # The entry that was selected is gone and this is the one next to it.
+    pick_neighbor:
+      en: Select this entry with ↓ first, then ⏎.
+      de: Diesen Eintrag erst mit ↓ auswählen, dann ⏎.
+    handed_over:
+      en: Handed to SAP GUI, %{time}. Launch file is deleted in %{seconds} s.
+      de: An SAP GUI übergeben, %{time}. Startdatei wird in %{seconds} s gelöscht.
+  field:
+    user:
+      en: User
+      de: Benutzer
+    # The user SAP GUI signs in with, when the entry has another one.
+    sap_user:
+      en: SAP user
+      de: SAP-Benutzer
+    password:
+      en: Password
+      de: Passwort
+    website:
+      en: Website
+      de: Website
+    address:
+      en: Address
+      de: Adresse
+    # What VoiceOver says for a secret that is not shown. Never its length.
+    hidden:
+      en: "%{field}, hidden"
+      de: "%{field}, verborgen"
+    show:
+      en: Show %{field}
+      de: "%{field} zeigen"
+    hide:
+      en: Hide %{field}
+      de: "%{field} verbergen"
+    copy:
+      en: Copy %{field}
+      de: "%{field} kopieren"
+  line:
+    label:
+      en: System line
+      de: Systemlinie
+    leads_to:
+      en: Leads to
+      de: Führt zu
+    # A role nobody has in this line.
+    missing:
+      en: missing
+      de: fehlt
+    # What VoiceOver says for the system that is shown.
+    shown:
+      en: shown
+      de: geöffnet
+  facts:
+    server:
+      en: Server
+      de: Server
+    program:
+      en: App
+      de: Programm
+    portal:
+      en: Portal
+      de: Portal
+    window:
+      en: Window
+      de: Fenster
+    valid_until:
+      en: Valid until
+      de: Gültig bis
+    notes:
+      en: Notes
+      de: Notizen
+    changed:
+      en: Changed
+      de: Geändert
+    today:
+      en: today, %{time}
+      de: heute, %{time}
+    yesterday:
+      en: yesterday, %{time}
+      de: gestern, %{time}
+    earlier_versions:
+      one:
+        en: "%{count} earlier version"
+        de: "%{count} frühere Version"
+      other:
+        en: "%{count} earlier versions"
+        de: "%{count} frühere Versionen"
+    earlier_versions_short:
+      en: "%{count} earlier"
+      de: "%{count} frühere"
+  undo:
+    in_trash:
+      en: In the trash
+      de: Im Papierkorb
+    verb:
+      en: Undo
+      de: Widerrufen
+  # Nothing is selected.
+  recent:
+    title:
+      en: Back to where you were
+      de: Weiter, wo du warst
+    hint:
+      en: Or search with ⌘F.
+      de: Oder such mit ⌘F.
+    today:
+      en: Today
+      de: Heute
+    yesterday:
+      en: Yesterday
+      de: Gestern
+    # Once per evening, in the place of the hint.
+    playful:
+      evening:
+        en: Ferris has turned in. When you do too, ⌘L locks everything.
+        de: Ferris hat schon Feierabend. Du auch? ⌘L sperrt alles.
+  # A vault without a single entry.
+  start:
+    title:
+      en: Your vault is ready
+      de: Dein Tresor ist bereit
+    playful:
+      text:
+        en: Ferris has cleared his things out. Create your first entry or bring your passwords from another app.
+        de: Ferris hat schon Platz gemacht. Leg deinen ersten Eintrag an oder bring deine Passwörter aus einer anderen App mit.
+    create:
+      en: Create first entry
+      de: Ersten Eintrag anlegen
+    import:
+      en: Import passwords ...
+      de: Passwörter importieren ...
+    team_vault:
+      en: Connect team vault ...
+      de: Team-Tresor verbinden ...
+  favorites:
+    title:
+      en: No favorites yet
+      de: Noch keine Favoriten
+    playful:
+      text:
+        en: This star is taken. Press ⌘D on an entry to give it one of its own.
+        de: Der Stern hier gehört Ferris. Deine eigenen vergibst du mit ⌘D auf einem Eintrag.
+    show_all:
+      en: Show all entries
+      de: Alle Einträge zeigen
+  # Other places without entries.
+  empty:
+    folder:
+      en: Nothing in this folder yet
+      de: In diesem Ordner liegt noch nichts
+    recent:
+      en: Nothing used since you unlocked
+      de: Seit dem Entsperren nichts benutzt
+    codes:
+      en: No one-time codes yet
+      de: Noch keine Einmalcodes
+    trash:
+      en: The trash is empty
+      de: Der Papierkorb ist leer
+  no_match:
+    title:
+      en: Nothing found for “%{query}”
+      de: Nichts zu „%{query}“ gefunden
+    # What the search really goes through. Notes are not part of it.
+    searched:
+      en: Searched names, users, addresses, folders and tags.
+      de: Gesucht in Namen, Benutzern, Adressen, Ordnern und Schlagwörtern.
+    playful:
+      searched:
+        en: "Ferris turned everything upside down: names, users, addresses, folders and tags."
+        de: "Ferris hat alles auf den Kopf gestellt: Namen, Benutzer, Adressen, Ordner und Schlagwörter."
+    # In front of the vaults: searched, unlocked but not searched, locked.
+    in:
+      en: Searched in
+      de: Gesucht in
+    not_in:
+      en: Not searched
+      de: Nicht durchsucht
+    locked:
+      en: Locked
+      de: Gesperrt
+    unlock:
+      en: Unlock
+      de: Entsperren
+    switch:
+      en: Switch
+      de: Wechseln
+    instead:
+      en: Instead
+      de: Stattdessen
+    new_entry:
+      en: New entry “%{query}”
+      de: Neuer Eintrag „%{query}“
+    create:
+      en: Create
+      de: Anlegen
+  password:
+    roll:
+      en: Roll
+      de: Würfeln
+    roll_name:
+      en: Roll a new password
+      de: Neues Passwort würfeln
+    new:
+      en: New password
+      de: Neues Passwort
+  edit:
+    applies_to:
+      en: Once saved, this applies to all in %{vault}
+      de: Gilt nach dem Sichern für alle in %{vault}
+    changes:
+      one:
+        en: One change, not saved yet
+        de: Eine Änderung, noch nicht gesichert
+      other:
+        en: "%{count} changes, not saved yet"
+        de: "%{count} Änderungen, noch nicht gesichert"
+    changes_short:
+      one:
+        en: One change
+        de: Eine Änderung
+      other:
+        en: "%{count} changes"
+        de: "%{count} Änderungen"
+    save:
+      en: Save
+      de: Sichern
+    save_first:
+      en: Save first?
+      de: Erst sichern?
+    discard:
+      en: Discard
+      de: Verwerfen
+    keep_editing:
+      en: Keep editing
+      de: Weiter bearbeiten
+    more_fields:
+      en: More fields
+      de: Weitere Felder
+    more_fields_hint:
+      en: Valid until, tags, one-time code
+      de: Gültig bis, Schlagwörter, Einmalcode
+    complete:
+      en: Everything is there to sign in.
+      de: Alles da, um dich anzumelden.
+    system_number_wrong:
+      en: The system number has two digits, for example 00.
+      de: Die Systemnummer hat zwei Ziffern, zum Beispiel 00.
+# The question before the first sign-in to a production system since the
+# vault was unlocked. "SAP client" is a word of SAP entries. The system comes
+# with the folders it is in, "Nordhafen AG, SAP, NHP": two customers can both
+# have an NHP with a client 100.
+entry:
+  sap:
+    production_question:
+      en: "You are signing in to a production system: %{system}, client %{client}."
+      de: "Du meldest dich in einem Produktivsystem an: %{system}, Mandant %{client}."
+    production_question_plain:
+      en: "%{system} is a production system. Sign in?"
+      de: "%{system} ist ein Produktivsystem. Anmelden?"

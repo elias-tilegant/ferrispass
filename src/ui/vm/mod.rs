@@ -4,4 +4,5 @@
 //! rules can be tested without a window.
 
 pub mod lock;
+pub mod main;
 pub mod panel;

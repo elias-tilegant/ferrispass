@@ -1,0 +1,218 @@
+//! What a window reads of the open vault without moving anything in it.
+//!
+//! The main window's new model (`ui::vm::main`) keeps a place, a search and
+//! a selection of its own, as the quick access panel does. It asks here for
+//! what it shows: the entries of any place and any search, the times of the
+//! entries, their earlier versions, and which vaults FerrisPass knows. No
+//! function here changes the state, so nothing it is asked for can move the
+//! list or the selection of the old window.
+//!
+//! [`AppState::open_vault`] lends the open vault out rather than copying it.
+//! A copy of an entry holds the values of its protected fields in plain
+//! text; with references there is no second copy to wipe.
+
+use super::*;
+use crate::keepass::{EntryTimes, EntryVersion};
+
+/// Which vault something was read from, and in which state. Two equal ids
+/// mean that nothing in the vault changed in between. It says nothing about
+/// which entries were used, which is not part of the vault.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SnapshotId {
+    /// The time the vault was unlocked. Another vault, and the same one
+    /// after a lock, is another session, whatever its generation says.
+    session: Option<VaultSessionId>,
+    generation: u64,
+}
+
+impl SnapshotId {
+    /// Whether both were read from the same vault since it was unlocked.
+    pub fn same_session(self, other: SnapshotId) -> bool {
+        self.session == other.session
+    }
+}
+
+/// The vault that is open, to read from.
+#[derive(Clone, Copy)]
+pub struct OpenVault<'a> {
+    id: SnapshotId,
+    path: &'a Path,
+    document: &'a VaultDocument,
+    last_used: &'a HashMap<String, DateTime<Local>>,
+}
+
+impl<'a> OpenVault<'a> {
+    pub fn id(&self) -> SnapshotId {
+        self.id
+    }
+
+    pub fn path(&self) -> &'a Path {
+        self.path
+    }
+
+    pub fn snapshot(&self) -> &'a VaultSnapshot {
+        self.document.snapshot()
+    }
+
+    /// The entries of `place`, or what `query` finds when it has words, in
+    /// the order the old window lists them. A search looks through the whole
+    /// vault whatever the place is.
+    pub fn entries_in<'b>(&self, place: &LibrarySelection, query: &'b str) -> Vec<&'b VaultEntry>
+    where
+        'a: 'b,
+    {
+        entries_of(self.snapshot(), place, query, self.last_used)
+    }
+
+    /// The times of every entry, deleted ones included, by id.
+    pub fn entry_times(&self) -> HashMap<String, EntryTimes> {
+        self.document.entry_times()
+    }
+
+    /// When a value of this entry was last copied or used since the vault
+    /// was unlocked.
+    pub fn last_used(&self, entry_id: &str) -> Option<DateTime<Local>> {
+        self.last_used.get(entry_id).copied()
+    }
+
+    /// When any entry was last used, to see that one has been since.
+    pub fn latest_use(&self) -> Option<DateTime<Local>> {
+        self.last_used.values().max().copied()
+    }
+}
+
+/// How far a vault is from being read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VaultStanding {
+    /// The one the window shows and searches.
+    Shown,
+    /// Unlocked and set aside. Its entries are neither shown nor searched.
+    Unlocked,
+    Locked,
+}
+
+/// A vault FerrisPass knows: an unlocked one, or one it opened before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnownVault {
+    pub path: PathBuf,
+    pub standing: VaultStanding,
+}
+
+impl AppState {
+    /// The open vault, or `None` while none is.
+    pub fn open_vault(&self) -> Option<OpenVault<'_>> {
+        let VaultStatus::Open {
+            path,
+            document,
+            last_used,
+            ..
+        } = &self.vault
+        else {
+            return None;
+        };
+        Some(OpenVault {
+            id: SnapshotId {
+                session: self.active_vault_session_id,
+                generation: document.generation(),
+            },
+            path,
+            document,
+            last_used,
+        })
+    }
+
+    /// Every vault FerrisPass knows, the unlocked ones first. A vault that
+    /// was opened before and is not unlocked now counts as locked.
+    pub fn known_vaults(&self) -> Vec<KnownVault> {
+        let shown = self.open_vault().map(|vault| vault.path().to_path_buf());
+        let unlocked = self.unlocked_paths();
+        let locked: Vec<PathBuf> = self
+            .recents
+            .iter()
+            .map(|recent| &recent.path)
+            .filter(|path| !unlocked.contains(path))
+            .cloned()
+            .collect();
+        let standing = |path: &PathBuf| match &shown {
+            Some(shown) if shown == path => VaultStanding::Shown,
+            _ => VaultStanding::Unlocked,
+        };
+        unlocked
+            .into_iter()
+            .map(|path| KnownVault {
+                standing: standing(&path),
+                path,
+            })
+            .chain(locked.into_iter().map(|path| KnownVault {
+                path,
+                standing: VaultStanding::Locked,
+            }))
+            .collect()
+    }
+
+    /// The earlier versions of an entry of the open vault, newest first and
+    /// without any of their values, with the state of the vault they were
+    /// read in. [`Self::version_secret`] wants it back.
+    pub fn versions(&self, entry_id: &str) -> Option<(SnapshotId, Vec<EntryVersion>)> {
+        let vault = self.open_vault()?;
+        Some((vault.id, vault.document.versions(entry_id)))
+    }
+
+    /// The password an earlier version had, for a button somebody pressed.
+    /// `seen` is what [`Self::versions`] returned with the list the number is
+    /// from. Once the vault has changed since then the answer is `None`: an
+    /// edit or a sync puts a new version on top, and the same number would
+    /// hand out another password than the one that was pointed at.
+    pub fn version_secret(
+        &self,
+        entry_id: &str,
+        number: usize,
+        seen: SnapshotId,
+    ) -> Option<Zeroizing<String>> {
+        let vault = self.open_vault()?;
+        if vault.id != seen {
+            return None;
+        }
+        vault.document.version_secret(entry_id, number)
+    }
+}
+
+/// The entries of `place`, or what `query` finds. Lends them out of the
+/// snapshot, where `entries_for_selection` of the old window copies them;
+/// `lists_what_the_old_window_lists` holds the two to the same entries in the
+/// same order for as long as both exist.
+fn entries_of<'a>(
+    snapshot: &'a VaultSnapshot,
+    place: &LibrarySelection,
+    query: &'a str,
+    last_used: &'a HashMap<String, DateTime<Local>>,
+) -> Vec<&'a VaultEntry> {
+    let query = query.trim();
+    if !query.is_empty() {
+        use crate::app::search::rank::{RankInput, rank};
+        return rank(RankInput::new(snapshot, query, last_used))
+            .into_iter()
+            .map(|ranked| ranked.entry)
+            .collect();
+    }
+    match place {
+        LibrarySelection::Group(id) => snapshot
+            .find_group(id)
+            .unwrap_or(&snapshot.root)
+            .live_entries_recursive(),
+        LibrarySelection::AllItems => snapshot.live_entries(),
+        LibrarySelection::Favorites => snapshot.entries_starred(),
+        LibrarySelection::RecentlyUsed => {
+            let mut entries: Vec<&VaultEntry> = snapshot
+                .live_entries()
+                .into_iter()
+                .filter(|entry| last_used.contains_key(&entry.id))
+                .collect();
+            entries.sort_by_key(|entry| std::cmp::Reverse(last_used.get(&entry.id)));
+            entries
+        }
+        LibrarySelection::Trash => snapshot.trashed_entries(),
+        LibrarySelection::Tag(name) => snapshot.entries_with_tag(name),
+        LibrarySelection::TotpEnabled => snapshot.entries_with_otp(),
+    }
+}
