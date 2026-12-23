@@ -14,6 +14,20 @@ Unit tests no longer read or write FerrisPass's folder in Application Support on
 
 Both switches are `#[cfg(test)]` items. A release build has the same paths as before.
 
+## What the tests press, copy and start
+
+A test that ran Auto-Type to its end once pressed real keys in whatever program was in front. Since then what reaches out of FerrisPass is switched off in a test build in the place where it is written, so that no test has to think of it:
+
+| Way out | In a test build |
+|---|---|
+| The keyboard, `src/autotype/typer.rs` | What would be typed goes to `typer::fake::take_typed()` |
+| The app in front, its windows and the permission for Accessibility, `src/autotype` | An app that does not exist; nothing is asked |
+| The clipboard, `src/clipboard_macos.rs` | An empty pasteboard that nobody else knows |
+| Secure event input, `src/platform/secure_input.rs` | Nothing is switched |
+| SAP GUI, the browser, the installer of the CLI | Not started |
+
+`a_test_run_stays_off_the_keyboard_and_the_clipboard` in `tests/architecture.rs` reads the sources and finds each of these calls that a test build would contain. A new one needs a stand-in, or that test fails. Integration tests and examples get the library without the stand-ins, so the same test keeps Auto-Type and the clipboard out of them.
+
 ## Recently used
 
 The Recently used list shows the entries used since the vault was unlocked. Copying the password, the username or a custom field counts, and so do launching the entry and Auto-Type. Copying the URL does not: someone passing on a link has not signed in with the entry. The new tests hold the rule for the three values the copy commands take:
