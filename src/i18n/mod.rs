@@ -10,9 +10,9 @@
 //!
 //! German stays off until the old main window is translated as well. Until
 //! then the app is English throughout, whatever macOS asks for, so the two
-//! languages never appear side by side. The command line tool never uses
-//! text keys and never calls [`init`]: its output is an interface for scripts
-//! and stays English.
+//! languages never appear side by side. The command line tool prints no text
+//! that comes from a key and never calls [`init`]: its output is an interface
+//! for scripts and stays English.
 
 #![forbid(unsafe_code)]
 

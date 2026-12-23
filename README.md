@@ -39,7 +39,7 @@ FerrisPass is still young, so this matrix is intentionally honest about what is 
 | Browser or OS AutoFill | Not yet | Browser extension | iOS/macOS AutoFill | iOS/macOS AutoFill and browser extensions |
 | Auto-Type | Yes, global hotkey | Yes | Not a primary feature | Not a primary feature |
 | Cloud sync | SharePoint, iCloud Drive | File-based / bring your own sync | Broad Files app and direct cloud support | Broad cloud, WebDAV, SFTP support |
-| Conflict handling / merge | Two-file merge for SharePoint and iCloud | KeeShare / database tools | Merge support | Advanced sync and merge |
+| Conflict handling / merge | Two-file merge for SharePoint, iCloud and a file another program changed | KeeShare / database tools | Merge support | Advanced sync and merge |
 | Passkeys | Not yet | Yes | Yes | Yes |
 | Hardware keys | Not yet | YubiKey / OnlyKey challenge-response | YubiKey | YubiKey |
 | Password auditing | Not yet | Yes | Premium leak audit | Yes |

@@ -626,10 +626,13 @@ impl AppShell {
     /// since, or one is typed there.
     fn take_key_file(&mut self, found: Option<PathBuf>, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
+        let Some(path) = state.pending_unlock_path() else {
+            return;
+        };
         if found.is_none()
             || self.visit.key_file_found.is_some()
-            || state.pending_unlock_path().is_none()
             || state.pending_unlock_keyfile().is_some()
+            || state.holds_unsaved_changes_of(&path)
         {
             return;
         }

@@ -2,7 +2,8 @@
 //! secure event input for the master password field.
 
 use super::*;
-use crate::app::unlock::failure::{Refusal, UnlockFailure};
+use crate::app::unlock::failure::UnlockFailure;
+use crate::app::unlock::held;
 use crate::app::unlock::touch_id::{self, Answer};
 use gpui::App;
 
@@ -104,7 +105,9 @@ impl AppShell {
             .pending_biometric_enrollment()
             .then(|| password.clone());
 
-        let look_for_key_file = keyfile.is_none() && self.key_file_is_unknown();
+        // The vault that waits with its changes opens with the key it had.
+        let is_held = self.state.read(cx).holds_unsaved_changes_of(&path);
+        let look_for_key_file = keyfile.is_none() && !is_held && self.key_file_is_unknown();
         self.confirm_pending_kdf_cost(cx);
         self.clear_unlock_form(window, cx);
         self.note_password_sent(cx);
@@ -114,6 +117,7 @@ impl AppShell {
         });
         self.password_to_enroll = password_for_enroll.map(|password| (attempt, password));
 
+        let held = self.state.read(cx).held_key(&path);
         let state = self.state.downgrade();
         let path_for_task = path.clone();
         let open_task = cx.background_spawn(async move {
@@ -126,8 +130,7 @@ impl AppShell {
             // a missing key file from a missing vault takes a look at the
             // disk.
             // `open` drops the password before the key derivation.
-            let result = KeePassRepository::open(&path_for_task, password, keyfile.as_deref())
-                .map_err(|error| Refusal::of(&error, &path_for_task, keyfile.as_deref()));
+            let result = held::open(&path_for_task, password, keyfile.as_deref(), held);
 
             (path_for_task, keyfile, result)
         });

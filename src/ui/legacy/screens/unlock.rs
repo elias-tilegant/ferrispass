@@ -262,11 +262,7 @@ fn one_button(ask: &Ask, cx: &mut Context<AppShell>) -> Div {
                 BUTTON_WIDTH
             },
         ))
-        .children(
-            ask.error
-                .clone()
-                .map(|error| errors_below([("lock-error", error)], cx)),
-        )
+        .children(said(ask).map(|said| said_below([said], cx)))
         .children(ask.second.map(|_| {
             div().pt(u(dimension::SPACE_12)).child(
                 Button::quiet("lock-use-password", Way::MasterPassword.second(allows_cost))
@@ -372,14 +368,27 @@ fn password_way(
         )
 }
 
+/// What the screen says about the last try: what went wrong, or calmly why
+/// the vault is still locked although nothing did.
+fn said(ask: &Ask) -> Option<Said> {
+    let error = ask.error.clone();
+    error
+        .map(|error| ("lock-error", NoteTone::Error, error))
+        .or_else(|| {
+            let note = ask.note.clone()?;
+            Some(("lock-note", NoteTone::Hint, note))
+        })
+}
+
+/// The id of a sentence, how it looks, and the sentence.
+type Said = (&'static str, NoteTone, SharedString);
+
 /// The sentences right below the password field, which is `width` wide. One
 /// about the key file stands at the field for that.
 fn notes(ask: &Ask, field: &PasswordField, width: f32, cx: &Context<AppShell>) -> Option<Div> {
-    let error = ask
-        .error
-        .clone()
+    let error = said(ask)
         .filter(|_| !field.key_file_wrong)
-        .map(|error| field_note("lock-error", NoteTone::Error, error, cx).into_any_element());
+        .map(|(id, tone, sentence)| field_note(id, tone, sentence, cx).into_any_element());
     let written_down = field.written_down.then(|| {
         field_note("lock-hint", NoteTone::Hint, tr!("lock.written_down"), cx).into_any_element()
     });
@@ -490,10 +499,10 @@ fn another_vault(
             )),
             BUTTON_WIDTH,
         ))
-        .child(errors_below(
+        .child(said_below(
             [
-                Some(("lock-unusable", why)),
-                error.map(|error| ("lock-error", error)),
+                Some(("lock-unusable", NoteTone::Error, why)),
+                error.map(|error| ("lock-error", NoteTone::Error, error)),
             ]
             .into_iter()
             .flatten(),
@@ -501,12 +510,9 @@ fn another_vault(
         ))
 }
 
-/// What went wrong, in the middle below the button. Two sentences begin at
-/// the same edge.
-fn errors_below(
-    errors: impl IntoIterator<Item = (&'static str, SharedString)>,
-    cx: &Context<AppShell>,
-) -> Div {
+/// What there is to say, in the middle below the button. Two sentences begin
+/// at the same edge.
+fn said_below(said: impl IntoIterator<Item = Said>, cx: &Context<AppShell>) -> Div {
     column(FIELD_WIDTH).pt(u(dimension::SPACE_12)).child(
         div()
             .flex()
@@ -514,9 +520,8 @@ fn errors_below(
             .max_w_full()
             .gap(u(dimension::SPACE_8))
             .children(
-                errors
-                    .into_iter()
-                    .map(|(id, sentence)| field_note(id, NoteTone::Error, sentence, cx)),
+                said.into_iter()
+                    .map(|(id, tone, sentence)| field_note(id, tone, sentence, cx)),
             ),
     )
 }
@@ -559,9 +564,12 @@ fn footer(screen: &LockScreen, shell: &AppShell, cx: &mut Context<AppShell>) -> 
         Stage::Unusable { .. } => false,
         Stage::Confirm(_) | Stage::Opening => return strip(),
     };
-    // What Escape does: back to a vault that is still open, or to the list of
-    // vaults. A vault that can't be opened has that as its one button.
-    let leaves_for = if !shell.state().read(cx).unlocked_paths().is_empty() {
+    // What Escape does: back to a vault that is still open, back to the screen
+    // where unsaved changes wait and can be discarded, or to the list of
+    // vaults. A vault that can't be opened has the list as its one button.
+    let state = shell.state().read(cx);
+    let leads_back = !state.unlocked_paths().is_empty() || state.changes_wait_behind_the_lock();
+    let leaves_for = if leads_back {
         Some(tr!("common.back"))
     } else if matches!(screen.stage, Stage::Unusable { .. }) {
         None
@@ -635,5 +643,36 @@ pub(crate) fn unlock_duration(cost: &KdfCost) -> String {
     match cost.estimated_seconds() {
         seconds @ ..60 => format!("about {seconds} seconds"),
         _ => "over a minute".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::unlock::failure::UnlockFailure;
+    use crate::ui::vm::lock::{
+        Facts,
+        tests::{ask, facts},
+    };
+
+    /// Changes that were saved meanwhile are good news, so the sentence has
+    /// neither the color nor the glyph of an error.
+    #[test]
+    fn what_was_saved_meanwhile_is_said_as_a_hint() {
+        let after = |failure| {
+            let ask = ask(&Facts {
+                failure: Some(failure),
+                ..facts()
+            });
+            said(&ask).map(|(id, tone, _)| (id, tone))
+        };
+        assert_eq!(
+            after(UnlockFailure::SavedMeanwhile),
+            Some(("lock-note", NoteTone::Hint))
+        );
+        assert_eq!(
+            after(UnlockFailure::Unreadable),
+            Some(("lock-error", NoteTone::Error))
+        );
     }
 }

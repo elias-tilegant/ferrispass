@@ -162,6 +162,23 @@ impl File {
         fs::rename(self.away(), &self.path).expect("the file comes back");
     }
 
+    /// Another program changes the file. Returns the bytes it has now.
+    fn written_with(&self, password: &str, change: impl FnOnce(&mut Database)) -> Vec<u8> {
+        let mut theirs = self.saved();
+        change(&mut theirs);
+        let mut bytes = Vec::new();
+        theirs
+            .save(&mut bytes, DatabaseKey::new().with_password(password))
+            .expect("the other program's bytes");
+        fs::write(&self.path, &bytes).expect("the other program writes");
+        bytes
+    }
+
+    fn saved(&self) -> Database {
+        let mut file = fs::File::open(&self.path).expect("the file");
+        Database::open(&mut file, DatabaseKey::new().with_password("pw")).expect("it opens")
+    }
+
     fn saved_username(&self) -> String {
         let document = self.unlocked();
         let entry = document.open_entry(&self.entry).expect("the entry");
@@ -247,17 +264,16 @@ fn a_save_that_cannot_work_alone_is_tried_rarely(cx: &mut TestAppContext) {
     assert_eq!(file.saved_username(), "new");
 }
 
-/// Another program changed the file, so the same save never works there. It
-/// is not tried by itself, not over and over and not with a wake-up or a lock.
-/// Somebody who asks gets a try all the same.
+/// Somebody gave the file another password, so the same save never works
+/// there. It is not tried by itself, not over and over and not with a wake-up
+/// or a lock. Somebody who asks gets a try all the same.
 #[gpui::test]
-fn a_file_changed_elsewhere_is_never_written_over(cx: &mut TestAppContext) {
+fn a_file_with_another_password_is_never_written_over(cx: &mut TestAppContext) {
     let app = bench(cx);
     let file = app.open("work.kdbx", cx);
-    let theirs = b"another program wrote this".to_vec();
-    fs::write(&file.path, &theirs).expect("the other program writes");
+    let theirs = file.written_with("another", |_| ());
     app.edit(&file, "mine", cx);
-    assert_eq!(app.trouble(cx), Some(SaveTrouble::ChangedElsewhere));
+    assert_eq!(app.trouble(cx), Some(SaveTrouble::OtherKey));
     let failed_once = app.unsaved(cx);
     assert_eq!(waiting(cx), 0, "a timer that can't help");
     after(LONGEST_PAUSE * 2, cx);
@@ -280,6 +296,7 @@ fn a_file_changed_elsewhere_is_never_written_over(cx: &mut TestAppContext) {
     assert!(app.unsaved(cx)[0].is_the_same_failure(&asked[0]));
     app.state.read_with(cx, |state, _| {
         assert!(!state.saving_again_can_help(), "a button that can't help");
+        assert!(state.has_to_be_unlocked_to_save());
         assert!(state.can_discard_deferred_saves(), "and no way out");
     });
     app.state.update(cx, |state, cx| state.save_on_request(cx));
@@ -565,8 +582,12 @@ fn a_file_that_waits_for_its_confirmation_is_not_written_again(cx: &mut TestAppC
     folder(0o300);
     app.edit(&file, "fourth", cx);
     assert_eq!(app.trouble(cx), Some(SaveTrouble::Unconfirmed));
-    fs::write(&file.path, b"another program wrote this").expect("the file");
+    file.written_with("pw", |database| {
+        database.root_mut().add_group().name = "Theirs".to_string();
+    });
     folder(0o700);
     after(FIRST_PAUSE, cx);
-    assert_eq!(app.trouble(cx), Some(SaveTrouble::ChangedElsewhere));
+    assert_eq!(app.trouble(cx), None);
+    assert_eq!(file.saved_username(), "fourth");
+    assert_eq!(file.saved().root().groups().count(), 1);
 }

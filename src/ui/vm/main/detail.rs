@@ -22,7 +22,7 @@ use super::{EntryKey, names, words};
 use crate::app::kinds::{KEY_REMOTE_CLIENT, Sid};
 use crate::domain::{CustomField, FaviconImage, VaultEntry};
 use crate::i18n::fmt;
-use crate::keepass::{Remedy, SaveTrouble};
+use crate::keepass::SaveTrouble;
 use crate::launch;
 use crate::launch::sap::{KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_USER, normalize_client};
 use crate::ui::ds::components::main_window::TileLetter;
@@ -139,12 +139,11 @@ impl Notice {
     }
 
     /// The word of the notice's button, when it has one. A save that can
-    /// never work is not offered again.
+    /// never work is not offered again, and with two versions of the same
+    /// thing it is the way to the question.
     pub fn verb(self) -> Option<SharedString> {
         match self {
-            Self::NotSaved(unsaved) => {
-                (unsaved.trouble.remedy() != Remedy::NoSave).then(|| tr!("save.again"))
-            }
+            Self::NotSaved(unsaved) => save::action(unsaved.trouble),
             Self::Password(_) => Some(tr!("main.notice.change_password")),
         }
     }

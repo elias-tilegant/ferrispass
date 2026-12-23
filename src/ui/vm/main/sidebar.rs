@@ -126,7 +126,9 @@ impl SyncState {
             return Self::NotSaved;
         }
         match sync {
-            SyncStatus::Disconnected | SyncStatus::Idle => Self::Silent,
+            // `Waiting` is there only while a save waits for an answer, which
+            // is said above.
+            SyncStatus::Disconnected | SyncStatus::Idle | SyncStatus::Waiting => Self::Silent,
             SyncStatus::Connecting | SyncStatus::Restoring | SyncStatus::Syncing => Self::Running,
             SyncStatus::Synced { at, .. } => Self::UpToDate(*at),
             SyncStatus::Conflict(_) => Self::DecisionNeeded,

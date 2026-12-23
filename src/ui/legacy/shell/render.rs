@@ -34,6 +34,7 @@ impl AppShell {
             | crate::app::VaultStatus::Opening { .. } => div().into_any_element(),
             crate::app::VaultStatus::Open { .. } => match overlay {
                 Overlay::Conflict => crate::ui::screens::conflict::render(self, cx),
+                Overlay::FileConflict => crate::ui::screens::conflict::render_file(self, cx),
                 Overlay::AddEntry | Overlay::EditEntry { .. } => {
                     // The same modal renders both Add and Edit; the variant
                     // tells the inner save handler which AppState method to call.
@@ -86,6 +87,9 @@ impl AppShell {
         }
         if matches!(overlay, Overlay::WhatsNew { .. }) {
             return Some(crate::ui::screens::whats_new::render(self, cx));
+        }
+        if matches!(overlay, Overlay::NotSaved) {
+            return crate::ui::screens::not_saved::render(self, cx);
         }
         if matches!(overlay, Overlay::About) {
             return Some(crate::ui::screens::about::render(self, cx));

@@ -114,6 +114,8 @@ impl AppState {
         self.parked_order.clear();
         self.active_vault_session_id = None;
         self.overlay = Overlay::None;
+        self.file_conflict = None;
+        self.merged_files.clear();
         self.sync = None;
         self.sync_status = SyncStatus::Disconnected;
         self.deferred_conflicts.clear();
@@ -154,6 +156,8 @@ impl AppState {
         self.vault = VaultStatus::Empty;
         self.active_vault_session_id = None;
         self.overlay = Overlay::None;
+        self.file_conflict = None;
+        self.merged_files.clear();
         self.save_status = SaveStatus::Idle;
         self.sync = None;
         self.sync_status = SyncStatus::Disconnected;

@@ -5,18 +5,24 @@
 //! - "FerrisPass keeps trying" stands only where trying can help. Elsewhere
 //!   stands what to do: a folder nobody may write to doesn't open by waiting.
 //! - "Save again" is offered only where the same save can ever work.
-//! - Behind the lock nobody can look at an entry or delete one, so nothing
-//!   there tells the person to.
+//! - Behind the lock nobody can look at an entry, delete one or choose between
+//!   two, so where that is needed the screen says to unlock the vault first.
 //! - That the changes are only in FerrisPass is said wherever they are.
+//! - The status bar has room for a few words and a button, and nothing in it
+//!   may be cut off. Everything else stands in the sheet the button opens.
 
 use gpui::SharedString;
 
-use crate::keepass::{Remedy, SaveTrouble};
+use crate::keepass::SaveTrouble;
 use crate::tr;
 
 /// The sentences about a failed save, for a window to place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NotSaved {
+    /// What happened, in a few words.
+    pub in_short: SharedString,
+    /// What happened, without a word about the save.
+    pub why: SharedString,
     /// What happened.
     pub said: SharedString,
     /// Where the changes are, unless they are in the file as well.
@@ -39,6 +45,8 @@ pub fn not_saved(trouble: SaveTrouble, locked: bool) -> NotSaved {
     let (why, next) = match trouble {
         SaveTrouble::Unconfirmed => {
             return NotSaved {
+                in_short: in_short(trouble),
+                why: tr!("save.unconfirmed"),
                 said: tr!("save.unconfirmed"),
                 still_here: None,
                 next: tr!("save.next.keeps_trying"),
@@ -53,31 +61,136 @@ pub fn not_saved(trouble: SaveTrouble, locked: bool) -> NotSaved {
             tr!("save.why.changed_elsewhere"),
             tr!("save.next.changed_elsewhere"),
         ),
+        SaveTrouble::JustChanged => (tr!("save.why.just_changed"), tr!("save.next.keeps_trying")),
+        SaveTrouble::BothChanged => (tr!("save.why.both_changed"), tr!("save.next.both_changed")),
+        SaveTrouble::OtherKey => (tr!("save.why.other_key"), tr!("save.next.other_key")),
+        SaveTrouble::NoVault => (tr!("save.why.no_vault"), tr!("save.next.no_vault")),
+        SaveTrouble::CostQuestion => (
+            tr!("save.why.cost_question"),
+            tr!("save.next.cost_question"),
+        ),
         SaveTrouble::TooLarge => (
             tr!("save.why.too_large", limit = "250 MB"),
             tr!("save.next.too_large"),
+        ),
+        SaveTrouble::FileTooLarge => (
+            tr!("save.why.file_too_large", limit = "250 MB"),
+            tr!("save.next.file_too_large"),
+        ),
+        SaveTrouble::FileTooCostly => (
+            tr!("save.why.file_too_costly"),
+            tr!("save.next.file_too_costly"),
         ),
         SaveTrouble::SecondName => (tr!("save.why.second_name"), tr!("save.next.second_name")),
         SaveTrouble::OldFormat => (tr!("save.why.old_format"), tr!("save.next.old_format")),
     };
     // What helps there is something to do in the unlocked vault.
-    let next = if locked && trouble.remedy() == Remedy::NoSave {
-        tr!("save.next.only_discard")
-    } else {
-        next
+    let next = match trouble {
+        _ if !locked || trouble.remedy().saving_again_helps() => next,
+        SaveTrouble::BothChanged => tr!("save.next.unlock_to_choose"),
+        SaveTrouble::CostQuestion => tr!("save.next.unlock_to_allow"),
+        _ => tr!("save.next.unlock_to_see"),
     };
     NotSaved {
-        said: tr!("save.not_saved", why = why),
+        in_short: in_short(trouble),
+        said: tr!("save.not_saved", why = &why),
+        why,
         still_here: Some(tr!("save.still_here")),
         next,
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+fn in_short(trouble: SaveTrouble) -> SharedString {
+    let why = match trouble {
+        SaveTrouble::Unconfirmed => return tr!("save.short.unconfirmed"),
+        SaveTrouble::NoRoom => tr!("save.short.no_room"),
+        SaveTrouble::InUse => tr!("save.short.in_use"),
+        SaveTrouble::Other => tr!("save.short.not_written"),
+        SaveTrouble::NotAllowed => tr!("save.short.not_allowed"),
+        SaveTrouble::Missing => tr!("save.short.missing"),
+        SaveTrouble::ChangedElsewhere => tr!("save.short.changed_elsewhere"),
+        SaveTrouble::JustChanged => tr!("save.short.just_changed"),
+        SaveTrouble::BothChanged => tr!("save.short.both_changed"),
+        SaveTrouble::OtherKey => tr!("save.short.other_key"),
+        SaveTrouble::NoVault => tr!("save.short.no_vault"),
+        SaveTrouble::CostQuestion => tr!("save.short.cost_question"),
+        SaveTrouble::TooLarge => tr!("save.short.too_large"),
+        SaveTrouble::FileTooLarge => tr!("save.short.file_too_large"),
+        SaveTrouble::FileTooCostly => tr!("save.short.file_too_costly"),
+        SaveTrouble::SecondName => tr!("save.short.second_name"),
+        SaveTrouble::OldFormat => tr!("save.short.old_format"),
+    };
+    tr!("save.in_short", why = why)
+}
 
-    const ALL: [SaveTrouble; 10] = [
+/// The button next to the reason in the status bar. Behind the lock there is
+/// none: the screen above the bar says all of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InTheBar {
+    /// Opens the sheet with the rest.
+    WhatToDo,
+    /// Leads to the question about two versions, which is the sheet for that.
+    Choose,
+}
+
+impl InTheBar {
+    pub fn of(trouble: SaveTrouble) -> Self {
+        match trouble {
+            SaveTrouble::BothChanged => Self::Choose,
+            _ => Self::WhatToDo,
+        }
+    }
+
+    pub fn label(self) -> SharedString {
+        match self {
+            Self::WhatToDo => tr!("save.what_to_do"),
+            Self::Choose => tr!("save.choose"),
+        }
+    }
+}
+
+/// The button of the sheet that does something about it, if FerrisPass can.
+/// Either way it is a save: with two versions of the same thing, that finds
+/// the question again and brings it up.
+pub fn action(trouble: SaveTrouble) -> Option<SharedString> {
+    match trouble {
+        SaveTrouble::BothChanged => Some(tr!("save.choose")),
+        _ if trouble.remedy().saving_again_helps() => Some(tr!("save.again")),
+        _ => None,
+    }
+}
+
+/// Everything there is to say about a failed save over the open vault, in the
+/// order in which it is read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sheet {
+    pub title: SharedString,
+    pub sentences: Vec<SharedString>,
+    /// The error in its own words, where FerrisPass has no better name for it.
+    pub exactly: Option<SharedString>,
+    pub action: Option<SharedString>,
+}
+
+/// `message` is the error in its own words.
+pub fn sheet(trouble: SaveTrouble, message: &str) -> Sheet {
+    let text = not_saved(trouble, false);
+    Sheet {
+        title: text.in_short,
+        sentences: [Some(text.why), text.still_here, Some(text.next)]
+            .into_iter()
+            .flatten()
+            .collect(),
+        exactly: (trouble == SaveTrouble::Other).then(|| tr!("save.exactly", error = message)),
+        action: action(trouble),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::keepass::Remedy;
+
+    pub(crate) const ALL: [SaveTrouble; 17] = [
         SaveTrouble::NoRoom,
         SaveTrouble::InUse,
         SaveTrouble::Unconfirmed,
@@ -85,7 +198,14 @@ mod tests {
         SaveTrouble::NotAllowed,
         SaveTrouble::Missing,
         SaveTrouble::ChangedElsewhere,
+        SaveTrouble::JustChanged,
+        SaveTrouble::BothChanged,
+        SaveTrouble::OtherKey,
+        SaveTrouble::NoVault,
+        SaveTrouble::CostQuestion,
         SaveTrouble::TooLarge,
+        SaveTrouble::FileTooLarge,
+        SaveTrouble::FileTooCostly,
         SaveTrouble::SecondName,
         SaveTrouble::OldFormat,
     ];
@@ -94,9 +214,12 @@ mod tests {
     fn only_a_failure_that_can_pass_gets_a_promise() {
         for (trouble, locked) in ALL.iter().flat_map(|it| [(*it, false), (*it, true)]) {
             let shown = not_saved(trouble, locked).in_full();
-            let promise = [tr!("save.next.keeps_trying"), tr!("save.next.no_room")]
-                .iter()
-                .any(|promise| shown.contains(&**promise));
+            let promises = [
+                tr!("save.next.keeps_trying"),
+                tr!("save.next.no_room"),
+                tr!("save.next.no_vault"),
+            ];
+            let promise = promises.iter().any(|promise| shown.contains(&**promise));
             let passes = trouble.remedy() == Remedy::Time;
             assert_eq!(promise, passes, "{trouble:?}: {shown}");
             // Nobody is sent to a button that is not there, or that can't help.
@@ -105,23 +228,28 @@ mod tests {
         }
     }
 
-    /// Noting a change, deleting an entry and repeating a change all need the
-    /// vault unlocked. What Finder can solve is the same on both sides.
+    /// Noting a change, deleting an entry and choosing between two versions
+    /// all need the vault unlocked. What Finder or KeePassXC can solve is the
+    /// same on both sides.
     #[test]
     fn a_locked_vault_gets_no_advice_that_needs_it_unlocked() {
         for trouble in ALL {
             let needs_the_vault = [
                 tr!("save.next.changed_elsewhere"),
+                tr!("save.next.both_changed"),
+                tr!("save.next.other_key"),
+                tr!("save.next.cost_question"),
                 tr!("save.next.too_large"),
-                tr!("save.next.old_format"),
             ]
             .contains(&not_saved(trouble, false).next);
             let locked = not_saved(trouble, true);
             assert_eq!(
-                locked.next == tr!("save.next.only_discard"),
+                locked.next.starts_with("Unlock the vault"),
                 needs_the_vault,
                 "{trouble:?}"
             );
+            // The button next to it is the one for that.
+            assert_ne!(needs_the_vault, trouble.remedy().saving_again_helps());
             assert_eq!(locked.said, not_saved(trouble, false).said);
         }
     }
@@ -136,6 +264,12 @@ mod tests {
         assert_eq!(
             not_saved(SaveTrouble::TooLarge, false).said,
             "Not saved. The vault has grown larger than 250 MB."
+        );
+        assert_eq!(
+            not_saved(SaveTrouble::FileTooLarge, false).in_full(),
+            "Not saved. The file is now larger than 250 MB. Your changes are still in \
+             FerrisPass, but not in the file. Make it smaller in the program that changed it, \
+             then save again."
         );
         assert_eq!(crate::keepass::limits::MAX_KDBX_BYTES, 250_000_000);
         let mut said: Vec<SharedString> =

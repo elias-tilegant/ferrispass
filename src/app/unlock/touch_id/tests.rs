@@ -1109,6 +1109,53 @@ fn flagging(flag: &Rc<Cell<bool>>) -> OnAnswered {
     Box::new(move |_| flag.set(true))
 }
 
+/// The vault waits behind the lock with changes that only its owner can get
+/// into the file, and the lock screen is up to let them in. Touch ID gives the
+/// password it was opened with, so the vault comes back with its changes.
+#[gpui::test]
+fn touch_id_brings_back_a_vault_with_unsaved_changes(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("touch_id_brings_back_a_vault_with_unsaved_changes") {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a folder for the vault");
+    let path = vault_file(dir.path());
+    let vault = waiting(cx, &path, InMemoryBiometricStore::available());
+    let document =
+        crate::keepass::KeePassRepository::open_with_password(&path, PASSWORD).expect("it opens");
+    // Somebody changes the password of the file. The changes can't go in.
+    let mut theirs = std::fs::File::create(&path).expect("the vault file");
+    Database::new()
+        .save(&mut theirs, DatabaseKey::new().with_password("another"))
+        .expect("the other program's file");
+    vault.state.update(cx, |state, cx| {
+        state.open_for_test(path.clone(), document);
+        let document = state.document_for_test();
+        let root = document.database().root().id().to_string();
+        document.create_group(&root, "Unsaved").expect("a folder");
+        state.save_async(cx);
+    });
+    cx.run_until_parked();
+    vault.state.update(cx, |state, cx| {
+        assert!(!state.lock_vault(cx), "the changes have to wait");
+        state.unlock_unsaved_vault(cx);
+    });
+    let answers = Answers::default();
+    let done = noting(&answers, "unlock");
+    let state = vault.state.clone();
+    cx.update(|cx| {
+        let _ = unlock_from_lock_screen(state, false, done, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        *answers.borrow(),
+        [("unlock", Answer::Opened(path.clone()))]
+    );
+    vault.state.update(cx, |state, _| {
+        let folders = state.document_for_test().database().num_groups();
+        assert_eq!(folders, 2, "the one that is only in memory");
+    });
+}
+
 /// Runs the executor one task at a time until `answered` is set. The step
 /// that sets it is the one that took macOS's answer; an open it spawned has
 /// not run yet when this returns.
