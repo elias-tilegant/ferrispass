@@ -253,7 +253,11 @@ impl CapsuleField {
 
 impl RenderOnce for CapsuleField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let offset = self.shake.and_then(|shake| shake.offset(cx));
+        // Nothing moves in a window that is not in front.
+        let offset = self
+            .shake
+            .filter(|_| window.is_window_active())
+            .and_then(|shake| shake.offset(cx));
         if offset.is_some() {
             window.request_animation_frame();
         }
@@ -332,6 +336,18 @@ pub fn field_note(
     cx: &App,
 ) -> impl IntoElement {
     note_line(id.into(), tone, sentence.into(), cx)
+}
+
+/// A field with buttons inside, and its sentences below. VoiceOver reads the
+/// sentences before the field: after it they would come behind the buttons,
+/// where nobody who has just heard the field looks for them.
+pub fn field_with_notes(field: impl IntoElement, notes: Option<impl IntoElement>) -> Div {
+    div()
+        .flex()
+        .flex_col_reverse()
+        .flex_none()
+        .children(notes)
+        .child(field)
 }
 
 /// The sentence under a field with an error. The Kit input takes no
@@ -619,6 +635,35 @@ mod tests {
                 .shape_line(text.into(), size, &[run], None)
                 .width
         })
+    }
+
+    /// The order in which the parts are drawn is the order VoiceOver reads
+    /// them in.
+    #[gpui::test]
+    fn a_note_below_a_field_is_read_before_it(cx: &mut TestAppContext) {
+        type Read = Vec<(&'static str, Bounds<Pixels>)>;
+        let read: Rc<RefCell<Read>> = Rc::default();
+        let noted = read.clone();
+        probe::window(cx, move |_, _| {
+            let part = |name: &'static str| {
+                let noted = noted.clone();
+                gpui::canvas(
+                    move |bounds, _, _| noted.borrow_mut().push((name, bounds)),
+                    |_, _, _, _| {},
+                )
+                .w(px(200.))
+                .h(px(20.))
+            };
+            noted.borrow_mut().clear();
+            field_with_notes(part("the field"), Some(part("the note"))).into_any_element()
+        });
+        let read = read.borrow();
+        let [(first, note), (second, field)] = read[..] else {
+            panic!("two parts: {read:?}");
+        };
+        assert_eq!((first, second), ("the note", "the field"));
+        assert!(note.top() >= field.bottom(), "{note:?} below {field:?}");
+        assert_eq!(note.left(), field.left());
     }
 
     /// The error sentence is part of the field: the field draws it below

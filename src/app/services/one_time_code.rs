@@ -31,6 +31,11 @@ pub const LAST_SECONDS: Duration = Duration::from_secs(5);
 /// more right before the code is written.
 const LOOK: Duration = Duration::from_millis(250);
 
+/// The shortest sleep between two looks. The timer and the wall clock, which
+/// the codes follow, are not the same clock: a timer can be over a moment
+/// before the next code starts.
+const SHORTEST_LOOK: Duration = Duration::from_millis(10);
+
 /// A wait for the next code of one entry, from the moment it was asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waiting {
@@ -58,7 +63,7 @@ impl Waiting {
     /// How long to sleep before looking again, when the next code starts in
     /// `starts_in`.
     pub fn next_look(starts_in: Duration) -> Duration {
-        starts_in.min(LOOK)
+        starts_in.clamp(SHORTEST_LOOK, LOOK)
     }
 }
 
@@ -205,6 +210,17 @@ mod tests {
         assert_eq!(clear_after(Some(secs(10)), secs(6)), secs(6));
         assert_eq!(clear_after(Some(secs(60)), secs(30)), secs(30));
         assert_eq!(clear_after(None, secs(17)), secs(17), "with Never as well");
+    }
+
+    /// Right before the next code a wait looks again soon, but never at
+    /// once, or it would keep the main thread busy until the code starts.
+    #[test]
+    fn a_wait_sleeps_between_two_looks() {
+        let millis = Duration::from_millis;
+        assert_eq!(Waiting::next_look(millis(3_000)), millis(250));
+        assert_eq!(Waiting::next_look(millis(100)), millis(100));
+        assert_eq!(Waiting::next_look(Duration::from_nanos(1)), millis(10));
+        assert_eq!(Waiting::next_look(Duration::ZERO), millis(10));
     }
 
     #[test]

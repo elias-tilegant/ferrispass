@@ -35,7 +35,7 @@ use crate::ui::app_shell::{AppShell, LockScreen};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::{
     Button, CapsuleField, Ferris, LOCK_SCREEN_WIDTH, NoteTone, Switch, TextField, WakeUp,
-    field_note,
+    field_note, field_with_notes,
 };
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
@@ -50,9 +50,9 @@ const CONTENT_WIDTH: f32 = 440.0;
 const BUTTON_WIDTH: f32 = 320.0;
 /// The password field and everything that belongs to it.
 const FIELD_WIDTH: f32 = 360.0;
-/// The same while the button in the field also allows a cost, which takes a
-/// longer label.
-const FIELD_WIDTH_WITH_COST: f32 = CONTENT_WIDTH;
+/// Both of them while the button also allows a cost, which takes a longer
+/// label.
+const WIDTH_WITH_COST: f32 = CONTENT_WIDTH;
 /// The strip at the bottom of the window with the two quiet buttons.
 const FOOTER_HEIGHT: f32 = 64.0;
 /// The height of the figure, the title, the name, the button and the second
@@ -77,10 +77,11 @@ pub fn render(
 ) -> AnyElement {
     let place = place(window);
     let figure = if screen.uncovered {
-        Ferris::breathing("lock-ferris").noting(shell.breath())
+        Ferris::breathing("lock-ferris")
     } else {
         Ferris::asleep()
     }
+    .noting(shell.breath())
     .width(place.figure);
     let footer = footer(&screen, shell, cx);
     let heading = heading(&screen.vault, Some(&screen.path), cx);
@@ -254,7 +255,11 @@ fn one_button(ask: &Ask, cx: &mut Context<AppShell>) -> Div {
         .children(ask.cost.as_ref().map(|cost| cost_question(cost, cx)))
         .child(primary(
             dialog_button(ask.way, allows_cost, cx),
-            BUTTON_WIDTH,
+            if allows_cost {
+                WIDTH_WITH_COST
+            } else {
+                BUTTON_WIDTH
+            },
         ))
         .children(
             ask.error
@@ -311,7 +316,7 @@ fn password_way(
             shell.submit_password(window, cx);
         }));
     let width = if allows_cost {
-        FIELD_WIDTH_WITH_COST
+        WIDTH_WITH_COST
     } else {
         FIELD_WIDTH
     };
@@ -331,13 +336,13 @@ fn password_way(
 
     action()
         .children(ask.cost.as_ref().map(|cost| cost_question(cost, cx)))
-        .child(
+        .child(field_with_notes(
             div()
                 .debug_selector(|| "unlock-submit".into())
                 .w(u(width))
                 .child(capsule),
-        )
-        .children(notes(ask, field, width, cx))
+            notes(ask, field, width, cx),
+        ))
         .when(field.key_file == KeyFile::Field, |this| {
             this.child(
                 column(width)
@@ -349,7 +354,13 @@ fn password_way(
                             shell.keyfile_input(),
                             tr!("lock.key_file.label"),
                         )
-                        .ring_while_focused(),
+                        .ring_while_focused()
+                        .map(|key_file| {
+                            match ask.error.clone().filter(|_| field.key_file_wrong) {
+                                Some(error) => key_file.error(error),
+                                None => key_file,
+                            }
+                        }),
                     ),
             )
         })
@@ -360,11 +371,13 @@ fn password_way(
         )
 }
 
-/// The sentences right below the password field, which is `width` wide.
+/// The sentences right below the password field, which is `width` wide. One
+/// about the key file stands at the field for that.
 fn notes(ask: &Ask, field: &PasswordField, width: f32, cx: &Context<AppShell>) -> Option<Div> {
     let error = ask
         .error
         .clone()
+        .filter(|_| !field.key_file_wrong)
         .map(|error| field_note("lock-error", NoteTone::Error, error, cx).into_any_element());
     let written_down = field.written_down.then(|| {
         field_note("lock-hint", NoteTone::Hint, tr!("lock.written_down"), cx).into_any_element()

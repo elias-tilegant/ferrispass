@@ -5,7 +5,7 @@
 //! the lock screen's (`ui::vm::lock`), so that the same failure reads the
 //! same whether a password or Touch ID ran into it.
 
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read as _};
 use std::path::Path;
 
 use keepass::db::DatabaseOpenError;
@@ -55,10 +55,8 @@ impl UnlockFailure {
     pub fn of(error: &DatabaseOpenError, vault: &Path, keyfile: Option<&Path>) -> Self {
         // Not for a password that does not fit: only for an error reading a
         // file, and only while the vault itself is there.
-        let key_file_unreadable = || {
-            keyfile.is_some_and(|keyfile| std::fs::File::open(keyfile).is_err())
-                && std::fs::File::open(vault).is_ok()
-        };
+        let key_file_unreadable =
+            || keyfile.is_some_and(|keyfile| !can_be_read(keyfile)) && can_be_read(vault);
         match error {
             DatabaseOpenError::Key(
                 DatabaseKeyError::Io(_)
@@ -108,6 +106,14 @@ impl UnlockFailure {
     pub fn is_about_the_vault(self) -> bool {
         matches!(self, Self::Format | Self::NotAVault | Self::Limit(_))
     }
+}
+
+/// Whether there is a file at `path` and macOS lets FerrisPass read it. It
+/// also opens a folder, and only reading from it fails.
+fn can_be_read(path: &Path) -> bool {
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read(&mut [0]))
+        .is_ok()
 }
 
 /// What a vault that did not open leaves for the foreground.
@@ -183,6 +189,19 @@ mod tests {
             UnlockFailure::of(&missing, &vault, None),
             UnlockFailure::FileMissing,
             "without a key file it can only be the vault"
+        );
+    }
+
+    /// macOS opens a folder like a file and fails to read from it.
+    #[test]
+    fn a_folder_is_no_key_file() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let vault = dir.path().join("vault.kdbx");
+        std::fs::write(&vault, b"x").expect("write the vault");
+        let error = std::fs::read(dir.path()).expect_err("a folder");
+        assert_eq!(
+            UnlockFailure::of(&error.into(), &vault, Some(dir.path())),
+            UnlockFailure::KeyFile
         );
     }
 
