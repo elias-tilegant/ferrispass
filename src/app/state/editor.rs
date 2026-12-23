@@ -3,10 +3,10 @@
 use std::time::Duration;
 
 use super::*;
-use crate::app::editor::{EditKind, EditSession, Unready};
+use crate::app::editor::{EditKind, EditSession, OpenStep, Unready};
 use crate::app::services::clipboard::ClipboardService;
 use crate::app::services::settings::SettingsStore;
-use crate::keepass::{FieldQuestion, SaveTrouble};
+use crate::keepass::{EntryField, FieldQuestion, SaveTrouble};
 
 #[cfg(test)]
 mod tests;
@@ -75,6 +75,39 @@ impl AppState {
         Some(EditSession::open_new(session, kind, folder))
     }
 
+    /// Whether the vault on screen keeps what a save replaces. For
+    /// [`EditSession::after_roll`].
+    pub fn keeps_earlier_versions(&self) -> bool {
+        let VaultStatus::Open { document, .. } = &self.vault else {
+            return true;
+        };
+        document.keeps_earlier_versions()
+    }
+
+    /// What is still to be done about a new password: it has to be changed
+    /// where somebody signs in with it. `None` until the file has the password
+    /// and once this is marked as done. It is only in memory and ends with a
+    /// lock.
+    pub fn open_step(&self, entry_id: &str) -> Option<OpenStep> {
+        let VaultStatus::Open { document, .. } = &self.vault else {
+            return None;
+        };
+        if !document.has_open_step(entry_id) {
+            return None;
+        }
+        let fields = document.fields_of(entry_id)?;
+        let has_previous = document.has_previous_password(entry_id);
+        Some(crate::app::editor::open_step(&fields, has_previous))
+    }
+
+    /// The password is changed there as well.
+    pub fn finish_step(&mut self, entry_id: &str, cx: &mut Context<Self>) {
+        if let VaultStatus::Open { document, .. } = &mut self.vault {
+            document.mark_step(entry_id, false);
+            cx.notify();
+        }
+    }
+
     /// Whether [`Self::copy_previous_password`] has something to copy.
     pub fn has_previous_password(&self, entry_id: &str) -> bool {
         let VaultStatus::Open { document, .. } = &self.vault else {
@@ -117,6 +150,7 @@ impl AppState {
             document.settle_editing(&mut editor.editing);
             if !editor.is_unsaved() {
                 editor.forget_the_rule();
+                editor.step_before = None;
             }
         }
         if !editor.is_unsaved() {
@@ -152,6 +186,9 @@ impl AppState {
         };
         let was_in_file = document.is_in_file();
         let (fields, folder) = (editor.to_save(), editor.folder().to_string());
+        let is_new_password = editor.is_changed(&EntryField::Password.into());
+        // One that somebody typed may be the one that counts there.
+        let has_to_change_there = editor.replaces_password();
         let outcome = document.save_editing(&mut editor.editing, &fields, &folder, bring_back)?;
         let done = match outcome {
             EditOutcome::Done(done) => done,
@@ -159,6 +196,12 @@ impl AppState {
             EditOutcome::Deleted(deleted) => return Ok(EditorSave::Deleted(deleted)),
         };
         editor.show_what_is_in_the_vault();
+        // The try this one takes the place of never counted.
+        put_step_back(document, editor);
+        if is_new_password && let Some(entry_id) = editor.entry_id() {
+            let before = document.mark_step(entry_id, has_to_change_there);
+            editor.step_before = editor.is_unsaved().then_some(before);
+        }
         if let Some(entry_id) = editor.entry_id() {
             self.show_edited_entry(entry_id, &done, cx);
         }
@@ -189,6 +232,7 @@ impl AppState {
         let was_unsaved = editor.is_unsaved();
         let was_in_file = document.is_in_file();
         document.discard_editing(&mut editor.editing)?;
+        put_step_back(document, editor);
         editor.forget_the_rule();
         editor.show_what_is_in_the_vault();
         if was_unsaved {
@@ -221,5 +265,14 @@ impl AppState {
         } else {
             self.save_on_request(cx);
         }
+    }
+}
+
+/// Undoes what the last save of this editor did to the open step of its entry,
+/// if that save is not in the file.
+fn put_step_back(document: &mut VaultDocument, editor: &mut EditSession) {
+    let before = editor.step_before.take();
+    if let Some((entry_id, before)) = editor.entry_id().zip(before) {
+        document.put_step_back(entry_id, before);
     }
 }

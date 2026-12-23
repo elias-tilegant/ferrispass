@@ -669,6 +669,11 @@ impl VaultDocument {
         })
     }
 
+    /// The fields of an entry, for whoever only wants to read them.
+    pub(crate) fn fields_of(&self, entry_id: &str) -> Option<EntryDraft> {
+        self.held_fields(find_entry_id(&self.database, entry_id)?)
+    }
+
     /// Saves what an editor changed, and only that. `opened` is the entry as
     /// the editor found it, `mine` what the editor holds now, and `folder` the
     /// folder picked in it, if one was.

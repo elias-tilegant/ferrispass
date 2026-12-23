@@ -15,7 +15,7 @@ use crate::app::state::VaultSessionId;
 use crate::domain::CustomField;
 use crate::keepass::password_rule::PasswordRule;
 use crate::keepass::{
-    Editing, EntryDraft, EntryField, FieldQuestion, FieldValue, FieldWrite, merge_edit,
+    Editing, EntryDraft, EntryField, FieldQuestion, FieldValue, FieldWrite, OpenSince, merge_edit,
 };
 
 #[cfg(test)]
@@ -74,6 +74,9 @@ pub struct EditSession {
     server: ServerAddress,
     /// The rule the password in the form was made with.
     rolled: Option<PasswordRule>,
+    /// The open step the entry had before a save that changed it and did not
+    /// reach the file yet, see [`crate::app::AppState::open_step`].
+    pub(in crate::app) step_before: Option<Option<OpenSince>>,
 }
 
 /// Wiped when dropped, as [`EntryDraft`] is, and as silent about its content.
@@ -108,6 +111,7 @@ impl EditSession {
             opened: Vec::new(),
             server: ServerAddress::default(),
             rolled: None,
+            step_before: None,
         };
         session.show_what_is_in_the_vault();
         session

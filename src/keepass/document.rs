@@ -5,6 +5,7 @@ use crate::keepass::repository::{find_entry_id, find_group_id, snapshot_with_ico
 use keepass::{Database, DatabaseKey, db::fields};
 use sha2::{Digest as _, Sha256};
 use std::{
+    collections::HashMap,
     fmt, fs,
     io::{self, Read as _, Write as _},
     path::{Path, PathBuf},
@@ -17,6 +18,7 @@ use zeroize::Zeroizing;
 
 mod editing;
 mod entry_edit;
+mod open_steps;
 mod previous;
 
 pub use editing::Editing;
@@ -24,6 +26,7 @@ pub use entry_edit::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryField, FieldQuestion, FieldValue, FieldWrite,
     OpenedEntry, merge_edit,
 };
+pub(crate) use open_steps::OpenSince;
 
 /// Tag we use to mark favourites. Compared case-insensitively on read so
 /// vaults that already use "favorite" / "FAVORITE" / etc. just work.
@@ -51,6 +54,8 @@ pub struct VaultDocument {
     generation: u64,
     /// The newest `generation` that is in the file.
     in_file: u64,
+    /// See [`Self::has_open_step`].
+    open_steps: HashMap<String, OpenSince>,
     /// How often a merged database took the place of this one. An entry from
     /// before cannot be put back into that: the files and icons it refers to
     /// may have other numbers there.
@@ -150,6 +155,7 @@ impl VaultDocument {
             generation: 0,
             in_file: 0,
             replaced: 0,
+            open_steps: HashMap::new(),
             storage: Arc::new(Mutex::new(None)),
         }
     }
@@ -178,6 +184,7 @@ impl VaultDocument {
             generation: 0,
             in_file: 0,
             replaced: 0,
+            open_steps: HashMap::new(),
             storage: Arc::new(Mutex::new(Some(StorageState {
                 path: storage_path,
                 revision,

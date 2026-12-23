@@ -6,6 +6,7 @@ pub mod password_rule;
 pub(crate) mod repository;
 mod save_trouble;
 
+pub(crate) use document::OpenSince;
 pub use document::{
     Deleted, EditDone, EditMerge, EditOutcome, Editing, EntryDraft, EntryField, FAVORITE_TAG,
     FieldQuestion, FieldValue, FieldWrite, MutationError, OneTimeKey, OpenedEntry, OtpDisplay,

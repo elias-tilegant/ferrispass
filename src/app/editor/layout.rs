@@ -12,7 +12,7 @@ use crate::app::kinds::{
     EntryKind, KEY_LINE, KEY_REMOTE_CLIENT, KEY_ROLE, KEY_SID, RemoteProgram, SapRole, classify,
 };
 use crate::domain::CustomField;
-use crate::keepass::EntryField;
+use crate::keepass::{EntryDraft, EntryField};
 use crate::launch::sap::{KEY_CLIENT, KEY_HOST, KEY_INSTANCE};
 use crate::tr;
 
@@ -448,42 +448,52 @@ impl EditSession {
     }
 
     fn read_as(&self, kind: &str) -> EntryKind {
-        classify(&super::kind::as_shown(self.fields()), Some(kind))
+        read_as(self.fields(), kind)
     }
 
     fn proposed_name(&self) -> Option<String> {
-        let url = &self.fields().url;
+        let fields = self.fields();
         match self.kind() {
-            EditKind::Login | EditKind::Remote => site_name(url),
-            EditKind::Server => {
-                let host = host_as_typed(url)?;
-                let is_number = host.parse::<std::net::IpAddr>().is_ok();
-                let name = if is_number {
-                    host
-                } else {
-                    host.split('.').next()?
-                };
-                Some(name.to_string())
-            }
-            EditKind::Sap => {
-                let EntryKind::Sap(system) = self.read_as("sap") else {
-                    return None;
-                };
-                let sid = system.sid?;
-                let sid = sid.as_str();
-                Some(match system.client {
-                    Some(client) => format!("{sid} {client}"),
-                    None => sid.to_string(),
-                })
-            }
+            EditKind::Login | EditKind::Remote => site_name(&fields.url),
+            EditKind::Server => server_name(&fields.url),
+            EditKind::Sap => system_name(fields),
             EditKind::Note => None,
         }
     }
 }
 
+fn read_as(fields: &EntryDraft, kind: &str) -> EntryKind {
+    classify(&super::kind::as_shown(fields), Some(kind))
+}
+
+/// "MEP 200", from the SID and the client.
+pub(super) fn system_name(fields: &EntryDraft) -> Option<String> {
+    let EntryKind::Sap(system) = read_as(fields, "sap") else {
+        return None;
+    };
+    let sid = system.sid?;
+    let sid = sid.as_str();
+    Some(match system.client {
+        Some(client) => format!("{sid} {client}"),
+        None => sid.to_string(),
+    })
+}
+
+/// "mw-db02" for `ssh://root@mw-db02.north.example:22`.
+pub(super) fn server_name(url: &str) -> Option<String> {
+    let host = host_as_typed(url)?;
+    let is_number = host.parse::<std::net::IpAddr>().is_ok();
+    let name = if is_number {
+        host
+    } else {
+        host.split('.').next()?
+    };
+    Some(name.to_string())
+}
+
 /// The host in an address, spelled as somebody typed it: the parser would
 /// write `müller.example` as `xn--mller-kva.example`.
-fn host_as_typed(url: &str) -> Option<&str> {
+pub(super) fn host_as_typed(url: &str) -> Option<&str> {
     let url = url.trim();
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let host = rest.split(['/', '\\', '?', '#']).next()?;

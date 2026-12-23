@@ -7,7 +7,12 @@ use crate::app::services::settings::change_in_memory;
 use crate::clipboard::AccessBehavior;
 use crate::clipboard::fake::FakePasteboard;
 use crate::domain::VaultGroup;
+use crate::keepass::password_rule::{PasswordRule, RuleKind};
 use crate::keepass::{EntryField, KeePassRepository};
+
+fn rule() -> PasswordRule {
+    PasswordRule::new(RuleKind::Mixed)
+}
 
 const AWAY: &str = "/nonexistent/ferrispass-editor/work.kdbx";
 
@@ -75,13 +80,21 @@ impl Bench {
 
     /// The file can be written from here on.
     fn repair(&self, cx: &mut TestAppContext) {
-        let there = self.there();
+        self.point_to(cx, self.there());
+    }
+
+    fn point_to(&self, cx: &mut TestAppContext, there: PathBuf) -> PathBuf {
         self.state.update(cx, |state, _| {
             let VaultStatus::Open { path, .. } = &mut state.vault else {
                 panic!("the vault is open");
             };
-            *path = there;
-        });
+            std::mem::replace(path, there)
+        })
+    }
+
+    /// The file can't be written until it is pointed to again.
+    fn break_file(&self, cx: &mut TestAppContext) -> PathBuf {
+        self.point_to(cx, AWAY.into())
     }
 
     fn password(&self, cx: &mut TestAppContext) -> String {
@@ -376,4 +389,139 @@ fn the_previous_password_is_copied_like_any_other(cx: &mut TestAppContext) {
 
     pasteboard.fail_writes(true);
     assert_eq!(copy(&bench.state, cx), PreviousCopy::Failed);
+}
+
+/// The website still has the old password. That is remembered until somebody
+/// says it is done, whatever else is saved in between, and only for a password
+/// that was made here.
+#[gpui::test]
+fn a_new_password_leaves_a_step_open(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    bench.repair(cx);
+    let entry = bench.entry.clone();
+    let step = |bench: &Bench, cx: &mut TestAppContext| {
+        bench
+            .state
+            .read_with(cx, |state, _| state.open_step(&entry))
+    };
+    bench.save(cx);
+    cx.run_until_parked();
+    assert_eq!(bench.now(cx), EditorState::InFile);
+    assert_eq!(step(&bench, cx), None, "it was typed");
+
+    bench.editor.roll_password(rule());
+    assert_eq!(step(&bench, cx), None, "it is not saved yet");
+    bench.save(cx);
+    cx.run_until_parked();
+    assert_eq!(bench.now(cx), EditorState::InFile);
+    let open = step(&bench, cx).expect("a step");
+    assert!(open.has_previous);
+    assert!(open.text.starts_with("The new password is saved."));
+
+    bench.editor.set_text(EntryField::Notes, "x");
+    bench.save(cx);
+    cx.run_until_parked();
+    assert_eq!(bench.now(cx), EditorState::InFile);
+    assert!(step(&bench, cx).is_some(), "the notes are no answer");
+    let file = KeePassRepository::open_with_password(bench.there(), "pw").expect("it opens");
+    assert!(!file.has_open_step(&entry), "it is in no file");
+
+    bench
+        .state
+        .update(cx, |state, cx| state.finish_step(&entry, cx));
+    assert_eq!(step(&bench, cx), None);
+
+    bench.editor.roll_password(rule());
+    bench.save(cx);
+    cx.run_until_parked();
+    assert_eq!(bench.now(cx), EditorState::InFile);
+    assert!(step(&bench, cx).is_some());
+    bench
+        .editor
+        .set_text(EntryField::Password, "from the website");
+    bench.save(cx);
+    assert_eq!(step(&bench, cx), None, "this one may be the one there");
+}
+
+/// Before the file has the new password, nobody should change it anywhere
+/// else. A save that failed and is given up or replaced leaves the step as it
+/// was.
+#[gpui::test]
+fn a_step_waits_for_the_file_and_goes_with_a_save_that_failed(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    let entry = bench.entry.clone();
+    let is_open = |bench: &Bench, cx: &mut TestAppContext| {
+        let state = &bench.state;
+        state.read_with(cx, |state, _| state.open_step(&entry).is_some())
+    };
+    let roll = |bench: &mut Bench, cx: &mut TestAppContext| {
+        bench.editor.roll_password(rule());
+        bench.save(cx);
+        cx.run_until_parked();
+        assert!(matches!(bench.now(cx), EditorState::NotSaved(_)));
+        assert!(!is_open(bench, cx), "the file has the old one");
+    };
+    roll(&mut bench, cx);
+    assert!(bench.discard(cx));
+    roll(&mut bench, cx);
+    bench.editor.take_back(&EntryField::Password.into());
+    bench.editor.set_text(EntryField::Notes, "x");
+    bench.repair(cx);
+    bench.save(cx);
+    cx.run_until_parked();
+    assert_eq!(bench.now(cx), EditorState::InFile);
+    assert!(!is_open(&bench, cx), "neither try counted");
+
+    bench.editor.roll_password(rule());
+    bench.save(cx);
+    cx.run_until_parked();
+    assert_eq!(bench.now(cx), EditorState::InFile);
+    assert!(is_open(&bench, cx));
+    let good = bench.break_file(cx);
+    bench.editor.set_text(EntryField::Password, "typed");
+    bench.save(cx);
+    cx.run_until_parked();
+    assert!(!is_open(&bench, cx));
+    assert!(bench.discard(cx));
+    assert!(is_open(&bench, cx), "the one before is still to be done");
+    bench.point_to(cx, good);
+
+    // Typed here what somebody else put into the vault: nothing to write, and
+    // nothing to put back later.
+    bench.state.update(cx, |state, _| {
+        let document = state.document_for_test();
+        let changed = document.change_entry(&entry, |fields| {
+            fields.password = Zeroizing::new("theirs".into());
+        });
+        changed.expect("changed elsewhere");
+    });
+    bench.editor.set_text(EntryField::Password, "theirs");
+    bench.save(cx);
+    cx.run_until_parked();
+    assert!(!is_open(&bench, cx));
+    bench.editor.set_text(EntryField::Notes, "y");
+    bench.save(cx);
+    cx.run_until_parked();
+    assert_eq!(bench.now(cx), EditorState::InFile);
+    assert!(!is_open(&bench, cx));
+}
+
+/// Nothing about it outlives the open vault.
+#[gpui::test]
+fn a_lock_ends_every_open_step(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    bench.repair(cx);
+    let entry = bench.entry.clone();
+    bench.editor.roll_password(rule());
+    bench.save(cx);
+    cx.run_until_parked();
+    let there = bench.there();
+    bench.state.update(cx, |state, cx| {
+        assert!(state.open_step(&entry).is_some());
+        assert!(state.lock_vault(cx));
+        assert_eq!(state.open_step(&entry), None);
+        let file = KeePassRepository::open_with_password(there.clone(), "pw");
+        state.open_for_test(there, file.expect("it opens"));
+        assert_eq!(state.open_step(&entry), None);
+    });
 }

@@ -179,6 +179,52 @@ editor:
     all_there:
       en: Everything is there to sign in.
       de: Alles da zum Anmelden.
+  # A new password was made for an entry that had one. It is new only in
+  # FerrisPass: the website or the system still has the old one.
+  step:
+    # Under the password, before saving.
+    before:
+      en: After saving, change it %{place} too%{reason}.
+      de: Ändere es nach dem Sichern auch %{place}%{reason}.
+    # The reason for an SAP system. Empty for every other entry.
+    or_it_fails:
+      en: ", or it won't work there"
+      de: ", sonst gilt es dort nicht"
+    place:
+      website:
+        en: on the website
+        de: auf der Website
+      # A server, by its name.
+      host:
+        en: on %{name}
+        de: auf %{name}
+      # An SAP system, such as NHP 100.
+      system:
+        en: in %{name}
+        de: in %{name}
+      unknown:
+        en: where you sign in with it
+        de: dort, wo du dich damit anmeldest
+    kept:
+      en: The old one stays under Earlier versions.
+      de: Das bisherige bleibt unter Frühere Versionen.
+    kept_short:
+      en: The old one is kept.
+      de: Das bisherige bleibt erhalten.
+    lost:
+      en: This vault keeps no earlier versions. Once saved, the old password is gone, and you may still need it %{place}.
+      de: Dieser Tresor hebt keine früheren Versionen auf. Nach dem Sichern ist das bisherige Passwort weg, und vielleicht brauchst du es noch %{place}.
+    # Next to the entry, after saving, until somebody marks it as done.
+    after:
+      en: The new password is saved. Now change it %{place} too.
+      de: Das neue Passwort ist gesichert. Ändere es jetzt auch %{place}.
+    after_system:
+      en: "%{system} does not know the new password yet. Change it there right away, or signing in fails."
+      de: "%{system} kennt das neue Passwort noch nicht. Ändere es dort gleich, sonst scheitert das Anmelden."
+    # Why the button that signs in to an SAP system has to wait.
+    signing_in:
+      en: Uses the new password, which is not valid there yet.
+      de: Nimmt das neue Passwort, das dort noch nicht gilt.
   # The entry was deleted while the editor was open. Nothing comes back
   # without a click.
   deleted:
