@@ -38,6 +38,17 @@ impl AppState {
         }
         cx.notify();
     }
+
+    /// A try of the vault behind the lock is past the point where it can be
+    /// stopped, and does not end.
+    pub(crate) fn pretend_a_try_publishes(&mut self, cx: &mut Context<Self>) {
+        let session = self.failed_session_behind_the_lock().expect("a vault");
+        let path = self.path_for_vault_session(session).expect("its file");
+        let writer = QueuedSave::new(session);
+        assert!(writer.abort.try_begin_publish());
+        self.saves_in_flight.insert(path, writer);
+        cx.notify();
+    }
 }
 
 #[cfg(test)]
@@ -242,23 +253,30 @@ impl AppState {
         )
     }
 
-    /// The oldest of the failed saves the lock waits for, so that the same one
-    /// is named each time.
+    /// The failed save the screen behind the lock speaks of, in its text and
+    /// with its buttons, and the same one each time.
     pub(super) fn failed_session_behind_the_lock(&self) -> Option<VaultSessionId> {
         self.deferred_lock_sessions
             .keys()
             .copied()
             .filter(|session| self.save_is_stalled(*session))
-            .min_by_key(|session| session.0)
+            .min_by_key(|session| self.place_behind_the_lock(*session))
     }
 
-    /// Whether saving again can do anything for one of the vaults behind the
-    /// lock.
+    /// Vaults that saving again can help come first, and then the one that was
+    /// unlocked first. Giving up the changes gives up those of every vault, so
+    /// that is no advice while one of them can still be saved.
+    pub(super) fn place_behind_the_lock(&self, session: VaultSessionId) -> impl Ord + use<> {
+        let failed = self.failed_saves.get(&session);
+        let hopeless = failed.is_some_and(|failed| failed.trouble.remedy() == Remedy::NoSave);
+        (hopeless, session.0)
+    }
+
+    /// Whether saving again can do anything for the vault the screen behind
+    /// the lock speaks of.
     pub fn saving_again_can_help(&self) -> bool {
-        self.unpersisted_vault_sessions.iter().any(|session| {
-            let failed = self.failed_saves.get(session);
-            failed.is_none_or(|failed| failed.trouble.remedy() != Remedy::NoSave)
-        })
+        self.save_trouble()
+            .is_some_and(|trouble| trouble.remedy() != Remedy::NoSave)
     }
 }
 
@@ -329,6 +347,50 @@ mod tests {
             state.publish_stalled_save();
             let vaults: Vec<_> = (0..4).map(|index| format!("vault-{index}.kdbx")).collect();
             assert_eq!(stalled_save_vaults(), vaults);
+        });
+    }
+
+    /// Of two vaults behind the lock only the second can still be saved. The
+    /// screen speaks of that one: giving up the changes would give up both.
+    /// Once it is saved, or while its first save has yet to end, the screen
+    /// speaks of the other, and there "Save again" can't help.
+    #[gpui::test]
+    fn text_and_buttons_behind_the_lock_are_about_the_same_vault(cx: &mut gpui::TestAppContext) {
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            let mut fail = |name: &str, trouble: SaveTrouble| {
+                state.park_active();
+                let (path, session) = open(state, name);
+                state.mark_vault_session_unpersisted(session);
+                state.save_failed(&path, session, trouble, false, format!("of {name}"), cx);
+                session
+            };
+            fail("hopeless", SaveTrouble::ChangedElsewhere);
+            let other = fail("other", SaveTrouble::Other);
+            state.quarantine_sessions_for_deferred_lock();
+            let screen = |state: &AppState| {
+                let vault = state.failed_save_behind_the_lock();
+                let trouble = state.save_trouble();
+                (vault, trouble, state.saving_again_can_help())
+            };
+            let named = |name: &str| Some(format!("{name}.kdbx"));
+            assert_eq!(
+                screen(state),
+                (named("other"), Some(SaveTrouble::Other), true)
+            );
+            assert_eq!(state.save_status, SaveStatus::Failed("of other".into()));
+
+            let only_the_hopeless_one = (
+                named("hopeless"),
+                Some(SaveTrouble::ChangedElsewhere),
+                false,
+            );
+            state.save_worked(other);
+            let behind = state.deferred_lock_sessions.get_mut(&other);
+            behind.expect("it is there").save_status = SaveStatus::Saving;
+            assert_eq!(screen(state), only_the_hopeless_one, "its save is running");
+            state.mark_vault_session_persisted(other);
+            assert_eq!(screen(state), only_the_hopeless_one);
         });
     }
 
@@ -588,6 +650,45 @@ mod tests {
             assert_eq!(inode(), written, "written again");
         }
         assert_eq!(trouble(cx), None);
+    }
+
+    /// The same for a merge: it is in the file, and only the edit made while
+    /// it was written is on its way.
+    #[gpui::test]
+    fn an_edit_while_a_merge_is_written_starts_afresh(cx: &mut gpui::TestAppContext) {
+        let folder = tempfile::tempdir().expect("a folder");
+        let (state, there, session) = failed_once(&folder, cx);
+        state.update(cx, |state, cx| {
+            let binding = super::super::park_tests::fake_binding_for(
+                "a@example.invalid",
+                there.clone(),
+                "item",
+            );
+            state.sync = Some(binding);
+            merge_an_entry(state, &there, session, cx);
+            let document = state.document_for_test();
+            let root = document.database().root().id().to_string();
+            document.create_group(&root, "Added").expect("a folder");
+            state.save_async_local_only(cx);
+        });
+        run_until(&state, cx, |state| {
+            there.exists() && state.saves_in_flight[&there].pending_session.is_none()
+        });
+        state.read_with(cx, |state, _| {
+            assert!(!state.save_has_failed_before(session), "that one is over");
+            assert_eq!(stalled_save_vaults(), [""; 0], "a healthy save is running");
+        });
+        for _ in 0..2 {
+            assert!(
+                cx.update(crate::app::actions::quit_waits_for_a_save),
+                "quitting lost an edit nobody was told about"
+            );
+        }
+        cx.run_until_parked();
+        let document = crate::keepass::KeePassRepository::open_with_password(&there, "pw");
+        let document = document.expect("it opens");
+        let mut folders = document.snapshot().root.groups.iter();
+        assert!(folders.any(|folder| folder.name == "Added"));
     }
 
     /// One vault failed, and another one is being saved for the first time.

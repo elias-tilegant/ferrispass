@@ -891,6 +891,44 @@ fn a_secret_that_is_taken_over_stays_covered(cx: &mut TestAppContext) {
     );
 }
 
+/// The person took the protection away here, and a new protected value came
+/// from elsewhere. Taking that one takes its protection as well, in the field
+/// and in the vault.
+#[gpui::test]
+fn taking_the_other_value_takes_its_protection_back(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.typed(cx, EntryField::Password, "typed here");
+    app.typed_row(cx, "KEY_FILE", "KEY_FILE", "placeholder");
+    app.in_shell(cx, |shell, _, cx| {
+        let mut rows = shell.new_entry_custom_fields.iter();
+        let row = rows.find(|row| row.key_input.read(cx).value() == "KEY_FILE");
+        let row = row.expect("its row").id;
+        shell.toggle_custom_field_protected(row, cx);
+    });
+    app.fields_elsewhere(cx, |entry| {
+        entry.password = Zeroizing::new("from elsewhere".into());
+        entry.custom_fields = vec![field("KEY_FILE", "new secret", true)];
+    });
+    app.save(cx);
+    assert_eq!(app.asked(cx), [EntryField::Password, extra("KEY_FILE")]);
+    app.choose(cx, 1, Choice::Other);
+    app.save(cx);
+    assert_eq!(app.asked(cx), [EntryField::Password], "still open");
+    app.shell.read_with(cx, |shell, cx| {
+        let mut rows = shell.new_entry_custom_fields.iter();
+        let row = rows.find(|row| row.key_input.read(cx).value() == "KEY_FILE");
+        let row = row.expect("its row");
+        assert_eq!(row.value_input.read(cx).value(), "new secret");
+        assert!(row.protected && row.value_input.read(cx).presentation().is_masked());
+    });
+    app.choose(cx, 0, Choice::Mine);
+    assert!(!app.editor_is_open(cx));
+    assert_eq!(
+        app.fields(cx).custom_fields,
+        [field("KEY_FILE", "new secret", true)]
+    );
+}
+
 /// An extra field called like a built-in one used to replace it, past every
 /// question. Two extra fields of one name kept only the last.
 #[gpui::test]

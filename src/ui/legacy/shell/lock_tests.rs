@@ -503,6 +503,33 @@ fn the_buttons_behind_the_lock_stay_in_place_while_a_try_runs(cx: &mut TestAppCo
     assert!(discard.is_some(), "and no way out");
 }
 
+/// The person is about to confirm the discard, and just then a try gets past
+/// the point where it can be stopped. The button is dimmed until that is over.
+#[gpui::test]
+fn a_discard_cannot_be_confirmed_while_a_try_publishes(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    app.unlock(cx);
+    lock_over_a_save_that_fails(&app, cx);
+    app.state
+        .update(cx, |state, cx| state.arm_discard_deferred(true, cx));
+    let confirm = |cx: &mut TestAppContext| {
+        let mut window = gpui::VisualTestContext::from_window(main, cx);
+        let button = window.debug_bounds("locked-discard-confirm");
+        button.expect("the button stays there")
+    };
+    let before = confirm(cx);
+    app.state
+        .update(cx, |state, cx| state.pretend_a_try_publishes(cx));
+    assert_eq!(confirm(cx), before);
+    let mut window = gpui::VisualTestContext::from_window(main, cx);
+    window.simulate_click(before.center(), gpui::Modifiers::none());
+    app.state.read_with(cx, |state, _| {
+        assert!(state.discard_deferred_armed(), "the click went through");
+        assert!(state.failed_save_behind_the_lock().is_some());
+    });
+}
+
 #[gpui::test]
 fn a_save_that_fails_after_the_lock_waits_for_the_next_window(cx: &mut TestAppContext) {
     let app = bench(cx);

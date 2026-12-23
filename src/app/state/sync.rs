@@ -974,6 +974,12 @@ impl AppState {
                     if state.document_generation_for_session(&callback_path, session.vault)
                         != Some(base_generation)
                     {
+                        // What failed before is over all the same. The save
+                        // that follows is no repeat of it, and nobody may
+                        // quit over it.
+                        if receipt.is_durable() && state.save_worked(session.vault) {
+                            cx.notify();
+                        }
                         state.request_save_for_session(
                             callback_path.clone(),
                             session.vault,

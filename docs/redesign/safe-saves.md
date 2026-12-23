@@ -30,7 +30,7 @@ There is no new screen. The editor has a question for the first, in the look of 
 
 ### In the editor
 
-`src/ui/legacy/shell/entry_edit.rs` holds the opened entry, the questions and the answers; `src/ui/legacy/screens/entry_question.rs` draws them. Each question is one sentence, the other value and two buttons. The other value of a secret is covered by a fixed number of dots until its eye is clicked. A field another client has protected is a secret there too, also the username or the notes. The questions stay in their place until all of them have an answer, so a double click never answers the next one. With more than one, a line above them says how many are left, since only the first few are in view. With the last answer the save goes on.
+`src/ui/legacy/shell/entry_edit.rs` holds the opened entry, the questions and the answers; `src/ui/legacy/screens/entry_question.rs` draws them. Each question is one sentence, the other value and two buttons. The other value of a secret is covered by a fixed number of dots until its eye is clicked. A field another client has protected is a secret there too, also the username or the notes. Taking the other value takes its protection too, also where the person had turned that off. The questions stay in their place until all of them have an answer, so a double click never answers the next one. With more than one, a line above them says how many are left, since only the first few are in view. With the last answer the save goes on.
 
 A text field of one line drops line breaks, and it shows "Untitled" for an entry without a title. So the editor remembers for each field the value it was filled with and what the field showed of it. While the field shows the same, it stands for the whole value; as soon as it shows something else, for exactly what is typed. An answer does not change that: "Keep mine" writes what is on the screen, and "Take the other one" fills the field anew, line breaks included. Before, every save joined the lines of notes with more than one, and gave an entry without a title the name "Untitled".
 
@@ -89,7 +89,7 @@ A try is an ordinary save. There is one writer for each file, and a vault with a
 
 "FerrisPass keeps trying while it is running" stands only where that can help. Elsewhere stands what to do. Where the same save never works there is no "Save again" either. Command-S still tries: the file may be the old one again. Behind the lock nobody can look up a change or delete an entry, so for these three the only way out there is to discard the changes. The screen says so, and that button is the main one.
 
-**Behind the lock nothing moves while a try runs.** The text stands above the middle and the buttons below it, so a longer sentence moves no button. The reason stays, and a button that can't be pressed for the moment is dimmed and keeps its place. If more than one vault failed, the one unlocked first is named and explained.
+**Behind the lock nothing moves while a try runs.** The text stands above the middle and the buttons below it, so a longer sentence moves no button. The reason stays, and a button that can't be pressed for the moment is dimmed and keeps its place. If more than one vault failed, text and buttons are about the same one: a vault that saving again can help comes first, and then the one unlocked first. Giving up the changes gives up those of every vault, so nobody is told to while one of them can still be saved.
 
 ## Tests
 
@@ -103,17 +103,17 @@ A try is an ordinary save. There is one writer for each file, and a vault with a
 | `nothing_here_prints_a_value`, `the_other_secret_is_covered_until_its_eye_is_clicked`, `a_lock_takes_the_held_entry_and_the_questions` | the secrets in it |
 | `keeping_mine_writes_what_is_on_screen`, `taking_the_other_value_keeps_its_line_breaks`, `an_answer_reaches_the_field_it_was_asked_about`, `the_other_title_fills_an_empty_one`, `a_missing_title_does_not_answer_for_a_deleted_entry` | an answer, as the person sees it |
 | `an_extra_field_with_a_name_that_is_taken_is_refused`, `an_extra_field_needs_a_name_of_its_own` | the names of extra fields |
-| `a_field_another_client_protects_is_covered_in_its_question`, `a_secret_that_is_taken_over_stays_covered`, `keeping_mine_takes_no_protection_away` | secrets that another client made |
+| `a_field_another_client_protects_is_covered_in_its_question`, `a_secret_that_is_taken_over_stays_covered`, `taking_the_other_value_takes_its_protection_back`, `keeping_mine_takes_no_protection_away` | secrets that another client made |
 | `saving_writes_what_was_typed_and_keeps_the_rest`, `each_question_waits_for_its_own_answer` and the others in `src/ui/legacy/shell/entry_edit/tests.rs` | the editor over it |
 | `an_update_writes_only_the_fields_it_names`, `a_fetched_icon_goes_only_to_the_entry_it_was_fetched_for`, `a_folder_renamed_elsewhere_keeps_that_name_or_says_it_once`, `a_folder_dialog_knows_what_was_typed_and_what_is_there` | the other places |
 | `a_failed_save_is_tried_again_after_five_seconds`, `the_pauses_double_up_to_five_minutes`, `other_changes_do_not_put_the_next_try_off`, `a_save_that_cannot_work_alone_is_tried_rarely` | when the next try comes |
 | `a_wake_up_tries_at_once`, `asking_for_a_save_tries_every_vault_at_once` | what makes it come at once |
 | `a_vault_behind_another_one_is_tried_too`, `a_save_that_fails_behind_another_vault_is_heard`, `a_try_behind_the_lock_ends_the_wait` | vaults nobody looks at |
 | `a_vault_has_one_save_at_a_time`, `a_file_changed_elsewhere_is_never_written_over`, `nothing_is_tried_after_a_discard` | what a try must not do |
-| `a_running_try_leaves_the_ways_out_open`, `quitting_asks_again_after_every_new_failure`, `the_warning_before_quitting_ends_when_everything_is_saved`, `an_edit_during_the_try_that_works_starts_afresh`, `a_first_save_beside_a_failed_one_only_has_to_end` | discarding and quitting |
+| `a_running_try_leaves_the_ways_out_open`, `quitting_asks_again_after_every_new_failure`, `the_warning_before_quitting_ends_when_everything_is_saved`, `an_edit_during_the_try_that_works_starts_afresh`, `an_edit_while_a_merge_is_written_starts_afresh`, `a_first_save_beside_a_failed_one_only_has_to_end` | discarding and quitting |
 | `a_file_that_waits_for_its_confirmation_is_not_written_again`, `a_merge_that_waits_for_its_confirmation_is_not_written_again` | a file that is only not confirmed |
 | `a_merge_whose_save_failed_is_what_the_next_try_writes`, `an_unsaved_merge_stays_unless_the_vault_was_changed` | a merge whose save failed |
-| `the_buttons_behind_the_lock_stay_in_place_while_a_try_runs`, `the_screen_behind_the_lock_stays_the_same_while_a_try_runs`, `the_vault_that_is_named_is_the_one_that_is_explained` | the screen behind the lock |
+| `the_buttons_behind_the_lock_stay_in_place_while_a_try_runs`, `the_screen_behind_the_lock_stays_the_same_while_a_try_runs`, `the_vault_that_is_named_is_the_one_that_is_explained`, `text_and_buttons_behind_the_lock_are_about_the_same_vault`, `a_discard_cannot_be_confirmed_while_a_try_publishes` | the screen behind the lock |
 | `the_push_of_a_failed_save_comes_with_the_one_that_works` | the push, and that it asks nothing |
 | `each_failed_save_has_its_name`, `only_a_failure_that_can_pass_gets_a_promise`, `a_locked_vault_gets_no_advice_that_needs_it_unlocked`, `the_lock_screen_names_the_reason_of_the_save_that_failed` | the reasons and their sentences |
 
