@@ -7,10 +7,11 @@ mod save_trouble;
 
 pub(crate) use document::DecodedDatabase;
 pub use document::{
-    Deleted, EditDone, EditMerge, EditOutcome, EntryDraft, EntryField, EntryTimes, EntryVersion,
-    FAVORITE_TAG, FieldQuestion, FieldValue, FieldWrite, MutationError, OpenedEntry, OtpDisplay,
+    Deleted, EditDone, EditMerge, EditOutcome, EntryDraft, EntryField, EntryPast, EntryTimes,
+    EntryVersion, FAVORITE_TAG, FieldQuestion, FieldValue, FieldWrite, HeldEntry, KnownStrength,
+    MutationError, OpenedEntry, OtpDisplay, PasswordStamp, PasswordState, PasswordToEstimate,
     SaveAbortHandle, SaveError, SavePayload, SaveReceipt, StrengthReport, VaultDocument,
-    merge_edit,
+    is_reference, merge_edit,
 };
 pub use repository::KeePassRepository;
 pub use save_trouble::{Remedy, SaveTrouble};

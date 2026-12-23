@@ -166,6 +166,10 @@ pub fn init() {
 const CATALOGUES: &[(&str, &str)] = &[
     ("a11y.yml", include_str!("../../locales/a11y.yml")),
     ("action.yml", include_str!("../../locales/action.yml")),
+    (
+        "after_leave.yml",
+        include_str!("../../locales/after_leave.yml"),
+    ),
     ("bundle.yml", include_str!("../../locales/bundle.yml")),
     ("common.yml", include_str!("../../locales/common.yml")),
     ("editor.yml", include_str!("../../locales/editor.yml")),
@@ -177,6 +181,7 @@ const CATALOGUES: &[(&str, &str)] = &[
     ("msg.yml", include_str!("../../locales/msg.yml")),
     ("quick.yml", include_str!("../../locales/quick.yml")),
     ("save.yml", include_str!("../../locales/save.yml")),
+    ("security.yml", include_str!("../../locales/security.yml")),
 ];
 
 /// The text for `key` in the current language. Use [`tr!`](crate::tr).

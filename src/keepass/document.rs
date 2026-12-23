@@ -21,10 +21,16 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 mod entry_edit;
+mod health;
 
 pub use entry_edit::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryField, FieldQuestion, FieldValue, FieldWrite,
     OpenedEntry, merge_edit,
+};
+use health::Strengths;
+pub use health::{
+    EntryPast, HeldEntry, KnownStrength, PasswordStamp, PasswordState, PasswordToEstimate,
+    is_reference,
 };
 
 /// Tag we use to mark favourites. Compared case-insensitively on read so
@@ -84,6 +90,8 @@ pub struct VaultDocument {
     /// the user edited the document mid-merge, and installing the merged
     /// copy would silently discard that edit.
     generation: u64,
+    /// How strong the passwords are, as far as the page "Security" has asked.
+    strengths: Strengths,
     /// Canonical write target plus the exact bytes revision that was opened or
     /// last saved. Shared with background save payloads so a completed save
     /// advances the baseline before a queued save snapshots again.
@@ -206,6 +214,7 @@ impl VaultDocument {
             keyfile_path,
             database_key,
             generation: 0,
+            strengths: Strengths::default(),
             storage: Arc::new(Mutex::new(None)),
         }
     }
@@ -232,6 +241,7 @@ impl VaultDocument {
             keyfile_path,
             database_key,
             generation: 0,
+            strengths: Strengths::default(),
             storage: Arc::new(Mutex::new(Some(StorageState {
                 path: storage_path,
                 revision,
@@ -294,13 +304,8 @@ impl VaultDocument {
         let entropy = zxcvbn::zxcvbn(&password, &[]);
         let score = entropy.score() as u8;
         let bits = (entropy.guesses() as f64).log2().round().max(0.0) as u32;
-        let strength = match score {
-            0 | 1 => crate::domain::Strength::Weak,
-            2 => crate::domain::Strength::Fair,
-            _ => crate::domain::Strength::Strong,
-        };
         Some(StrengthReport {
-            strength,
+            strength: health::strength_of_score(score),
             length,
             bits,
             score,
