@@ -1362,8 +1362,9 @@ fn lint_levels_are_read_from_the_lints_table() {
 /// in the workflow or in that script: it ranks `0.10.0-pre.1` above
 /// `0.10.0`. No step or job may fail quietly.
 ///
-/// CI and CodeQL run for pushes to `master` and `rebuild` and for pull
-/// requests into either, so merges from `master` into the long-lived
+/// CI runs for pushes to `master` and `rebuild` and for pull requests into
+/// either. CodeQL runs for the pushes only, so what a pull request brings is
+/// scanned once it is merged. Merges from `master` into the long-lived
 /// `rebuild` branch are built and scanned like everything else.
 #[test]
 fn release_pipeline_rules_hold() {
@@ -1389,9 +1390,13 @@ fn release_pipeline_rules_hold() {
             "{CHANNEL_SCRIPT}: `{sort}` does not order versions by SemVer precedence"
         ));
     }
-    for name in [".github/workflows/ci.yml", ".github/workflows/codeql.yml"] {
+    let triggers: [(&str, &[&str]); 2] = [
+        (".github/workflows/ci.yml", &["push", "pull_request"]),
+        (".github/workflows/codeql.yml", &["push"]),
+    ];
+    for (name, events) in triggers {
         let workflow = read(name);
-        for event in ["push", "pull_request"] {
+        for event in events {
             match branch_filter(&workflow, event) {
                 Ok(None) => {}
                 Ok(Some(branches)) => {
