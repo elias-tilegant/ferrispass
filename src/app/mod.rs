@@ -51,6 +51,7 @@ impl gpui::Global for SharedAppShell {}
 fn share_state(state: &Entity<AppState>, cx: &mut App) {
     cx.set_global(SharedAppState(state.clone()));
     services::lock::install(state, cx);
+    services::save_retry::install(state, cx);
 }
 
 /// Called by the shell when it is built.

@@ -1523,13 +1523,13 @@ fn execute_entry(
         }
         EntryCommand::Update(a) => {
             let patch: EntryPatch = read_json_fd(a.input_fd)?;
-            let (draft, tags) = patched_draft(doc, &a.id, patch)?;
+            if doc.snapshot().find_entry(&a.id).is_none() {
+                return Err(not_found());
+            }
+            let patch = CheckedPatch::new(patch)?;
             mutation(doc, vault, a.commit, "entry.update", |d| {
-                d.update_entry(&a.id, &draft)?;
-                if let Some(tags) = tags {
-                    d.set_entry_tags(&a.id, tags)?;
-                }
-                Ok(json!({"id":a.id}))
+                d.change_entry(&a.id, |draft| patch.apply(draft))
+                    .map(|()| json!({"id":a.id}))
             })
         }
         EntryCommand::Move(a) => mutation(doc, vault, a.commit, "entry.move", |d| {
@@ -1724,43 +1724,54 @@ fn convert_custom(input: Vec<CustomFieldInput>) -> Result<Vec<CustomField>, CliE
     }
     Ok(out)
 }
-fn patched_draft(
-    doc: &VaultDocument,
-    id: &str,
-    p: EntryPatch,
-) -> Result<(EntryDraft, Option<Vec<String>>), CliError> {
-    let e = doc.snapshot().find_entry(id).ok_or_else(not_found)?;
-    let mut d = EntryDraft {
-        title: e.title.clone(),
-        username: e.username.clone(),
-        password: doc.password_for_entry(id).unwrap_or_default(),
-        url: e.url.clone(),
-        notes: e.notes.clone(),
-        tags: e.tags.clone(),
-        otp: doc.otp_url_for_entry(id).unwrap_or_default(),
-        custom_fields: e.custom_fields.clone(),
-    };
-    apply_patch(&mut d.title, p.title);
-    apply_patch(&mut d.username, p.username);
-    apply_patch(&mut d.password, p.password);
-    apply_patch(&mut d.url, p.url);
-    apply_patch(&mut d.notes, p.notes);
-    apply_patch(&mut d.otp, p.otp);
-    let tags = match p.tags {
-        Patch::Missing => None,
-        Patch::Clear => Some(Vec::new()),
-        Patch::Set(v) => Some(v),
-    };
-    match p.custom_fields {
-        Patch::Missing => {}
-        Patch::Clear => d.custom_fields.clear(),
-        Patch::Set(v) => d.custom_fields = convert_custom(v)?,
-    }
-    if d.title.trim().is_empty() {
-        return Err(CliError::new("invalid_input", 6, "title must not be empty"));
-    }
-    Ok((d, tags))
+
+/// A patch that was looked through before anything is changed. It names only
+/// the fields it is about, and only those are written: every other field stays
+/// as the entry has it.
+struct CheckedPatch {
+    fields: EntryPatch,
+    custom_fields: Option<Vec<CustomField>>,
 }
+
+impl CheckedPatch {
+    fn new(mut fields: EntryPatch) -> Result<Self, CliError> {
+        let no_title = match &fields.title {
+            Patch::Missing => false,
+            Patch::Clear => true,
+            Patch::Set(title) => title.trim().is_empty(),
+        };
+        if no_title {
+            return Err(CliError::new("invalid_input", 6, "title must not be empty"));
+        }
+        let custom_fields = match std::mem::take(&mut fields.custom_fields) {
+            Patch::Missing => None,
+            Patch::Clear => Some(Vec::new()),
+            Patch::Set(input) => Some(convert_custom(input)?),
+        };
+        Ok(Self {
+            fields,
+            custom_fields,
+        })
+    }
+
+    fn apply(self, draft: &mut EntryDraft) {
+        apply_patch(&mut draft.title, self.fields.title);
+        apply_patch(&mut draft.username, self.fields.username);
+        apply_patch(&mut draft.password, self.fields.password);
+        apply_patch(&mut draft.url, self.fields.url);
+        apply_patch(&mut draft.notes, self.fields.notes);
+        apply_patch(&mut draft.otp, self.fields.otp);
+        match self.fields.tags {
+            Patch::Missing => {}
+            Patch::Clear => draft.tags.clear(),
+            Patch::Set(tags) => draft.tags = tags,
+        }
+        if let Some(custom_fields) = self.custom_fields {
+            draft.custom_fields = custom_fields;
+        }
+    }
+}
+
 fn apply_patch(target: &mut String, p: Patch<String>) {
     match p {
         Patch::Missing => {}
@@ -1852,6 +1863,53 @@ mod tests {
     fn input_rejects_unknown_fields() {
         let result = serde_json::from_str::<EntryInput>(r#"{"title":"x","surprise":true}"#);
         assert!(result.is_err());
+    }
+
+    /// `entry update` names some fields. The others stay as the vault has
+    /// them, down to a missing title, blanks around a key or a value, and
+    /// what KeePass keeps protected.
+    #[test]
+    fn an_update_writes_only_the_fields_it_names() {
+        use keepass::db::{Database, fields};
+        let mut database = Database::new();
+        let id = {
+            let mut root = database.root_mut();
+            let mut entry = root.add_entry();
+            entry.set_protected(fields::USERNAME, "alice");
+            entry.set_unprotected(fields::PASSWORD, "first");
+            entry.set_unprotected(fields::NOTES, "one\r\ntwo");
+            entry.set_protected("PIN", "1234");
+            entry.set_unprotected(" Code ", "42");
+            entry.set_protected(fields::OTP, "JBSWY3DPEHPK3PXP ");
+            entry.id()
+        };
+        let snapshot = crate::keepass::repository::snapshot_from_database(&database);
+        let mut doc = VaultDocument::new(database, snapshot, "pw".into(), None);
+        let before = doc.database().entry(id).expect("the entry").fields.clone();
+
+        let patch = serde_json::from_str(r#"{"password":"second"}"#).expect("a patch");
+        let patch = CheckedPatch::new(patch).expect("a patch without a title is fine");
+        doc.change_entry(&id.to_string(), |draft| patch.apply(draft))
+            .expect("the entry is there");
+
+        let entry = doc.database().entry(id).expect("the entry");
+        assert_eq!(entry.get(fields::PASSWORD), Some("second"));
+        for (key, value) in &before {
+            if key != fields::PASSWORD {
+                assert_eq!(entry.fields.get(key), Some(value), "{key} was written");
+            }
+        }
+        assert_eq!(entry.fields.len(), before.len(), "a field was added");
+        let history = entry
+            .history
+            .as_ref()
+            .map_or(0, |it| it.get_entries().len());
+        assert_eq!(history, 1, "one change is one earlier version");
+
+        for no_title in [r#"{"title":" "}"#, r#"{"title":null}"#] {
+            let patch = serde_json::from_str(no_title).expect("a patch");
+            assert!(CheckedPatch::new(patch).is_err(), "{no_title}");
+        }
     }
 
     #[test]

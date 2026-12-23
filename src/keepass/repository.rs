@@ -28,6 +28,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// What the list shows for an entry without a title.
+pub(crate) const UNTITLED: &str = "Untitled";
+
 pub struct KeePassRepository;
 
 impl KeePassRepository {
@@ -309,7 +312,7 @@ fn entry_from_ref(
     group_auto_type: bool,
     icons: &mut CustomIcons,
 ) -> VaultEntry {
-    let title = non_empty(entry.get_title().unwrap_or_default(), "Untitled");
+    let title = non_empty(entry.get_title().unwrap_or_default(), UNTITLED);
     let username = entry.get_username().unwrap_or_default().to_string();
     let url = entry.get_url().unwrap_or_default().to_string();
     let notes = entry.get("Notes").unwrap_or_default().to_string();

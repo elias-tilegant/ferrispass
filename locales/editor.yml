@@ -1,0 +1,107 @@
+_version: 2
+# The entry editor: what it says when the entry was changed elsewhere while
+# the editor was open.
+editor:
+  # The same field was changed here and elsewhere. One sentence, and two
+  # buttons that say which value stays.
+  changed:
+    title:
+      en: The title was changed elsewhere too.
+      de: Der Titel wurde inzwischen auch woanders geändert.
+    username:
+      en: The username was changed elsewhere too.
+      de: Der Benutzername wurde inzwischen auch woanders geändert.
+    password:
+      en: The password was changed elsewhere too.
+      de: Das Passwort wurde inzwischen auch woanders geändert.
+    url:
+      en: The address was changed elsewhere too.
+      de: Die Adresse wurde inzwischen auch woanders geändert.
+    notes:
+      en: The notes were changed elsewhere too.
+      de: Die Notizen wurden inzwischen auch woanders geändert.
+    one_time_code:
+      en: The one-time code was changed elsewhere too.
+      de: Der Einmalcode wurde inzwischen auch woanders geändert.
+    folder:
+      en: The folder was changed elsewhere too.
+      de: Der Ordner wurde inzwischen auch woanders geändert.
+    # An extra field, by its name.
+    extra:
+      en: The field '%{field}' was changed elsewhere too.
+      de: Das Feld '%{field}' wurde inzwischen auch woanders geändert.
+    extra_gone:
+      en: Elsewhere the field '%{field}' was removed. You changed it.
+      de: Woanders wurde das Feld '%{field}' entfernt. Du hast es geändert.
+    extra_removed_here:
+      en: You removed the field '%{field}'. Elsewhere it was changed.
+      de: Du hast das Feld '%{field}' entfernt. Woanders wurde es geändert.
+    # Above the questions when there is more than one: how many are open.
+    open_questions:
+      one:
+        en: "%{count} question left before this is saved."
+        de: "Noch %{count} Frage, bevor gesichert wird."
+      other:
+        en: "%{count} questions left before this is saved."
+        de: "Noch %{count} Fragen, bevor gesichert wird."
+    # In front of the other value.
+    there:
+      en: Elsewhere
+      de: Woanders
+    there_empty:
+      en: It is empty there now.
+      de: Dort ist es jetzt leer.
+    keep_mine:
+      en: Keep mine
+      de: Meins behalten
+    take_other:
+      en: Take the other one
+      de: Das andere übernehmen
+    # Instead of one of the two, where that side has removed the field.
+    remove_field:
+      en: Remove the field
+      de: Feld entfernen
+    show_other:
+      en: Show the other value
+      de: Den anderen Wert zeigen
+    hide_other:
+      en: Hide the other value
+      de: Den anderen Wert verbergen
+  # The entry was deleted while the editor was open. Nothing comes back
+  # without a click.
+  deleted:
+    in_trash:
+      en: This entry was deleted in the meantime and is in the Trash. What you typed is still here.
+      de: Dieser Eintrag wurde inzwischen gelöscht und liegt im Papierkorb. Was du eingegeben hast, ist noch da.
+    put_back:
+      en: Put it back and save
+      de: Zurückholen und sichern
+    for_good:
+      en: The entry no longer exists, it was deleted for good. What you typed is still here.
+      de: Den Eintrag gibt es nicht mehr, er wurde endgültig gelöscht. Was du eingegeben hast, ist noch da.
+    save_as_new:
+      en: Save as a new entry
+      de: Als neuen Eintrag sichern
+  # Notices after a save.
+  saved:
+    moved_elsewhere:
+      en: Saved. The entry was moved elsewhere and is in '%{folder}' now.
+      de: Gesichert. Der Eintrag wurde woanders verschoben und liegt jetzt in '%{folder}'.
+    back:
+      en: Saved. The entry is out of the Trash and in '%{folder}'.
+      de: Gesichert. Der Eintrag ist nicht mehr im Papierkorb und liegt in '%{folder}'.
+    as_new:
+      en: Saved as a new entry in '%{folder}'.
+      de: Als neuer Eintrag in '%{folder}' gesichert.
+  # The name of an extra field, at the foot of the form.
+  field_name:
+    built_in:
+      en: Every entry already has a field called '%{field}'. Give the extra one another name.
+      de: Ein Feld namens '%{field}' hat jeder Eintrag schon. Gib dem eigenen einen anderen Namen.
+    twice:
+      en: Two extra fields are called '%{field}'. Give one of them another name.
+      de: Zwei eigene Felder heißen '%{field}'. Gib einem davon einen anderen Namen.
+  # In the dialog that renames a folder.
+  folder_renamed:
+    en: This folder is called '%{folder}' by now. Save again to use your name.
+    de: Dieser Ordner heißt inzwischen '%{folder}'. Sichere noch einmal, um deinen Namen zu nehmen.

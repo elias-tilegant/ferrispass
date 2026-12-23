@@ -60,6 +60,11 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
 
 fn modal_card(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
     let title_input = shell.new_entry_title_input().clone();
+    // Any other error is about something further down, which may be the only
+    // part in view, so the footer says it.
+    let title_error = shell
+        .entry_form_error()
+        .filter(|_| title_input.read(cx).value().trim().is_empty());
     let username_input = shell.new_entry_username_input().clone();
     let password_input = shell.new_entry_password_input().clone();
     let url_input = shell.new_entry_url_input().clone();
@@ -76,8 +81,8 @@ fn modal_card(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
 
     // Resolve the group the picker shows as chosen. Priority:
     //   1. user's explicit pick from the inline group picker, if any
-    //   2. Edit: the group the entry is in; a pick replaces it and the
-    //      entry moves there on save
+    //   2. Edit: the group the entry was in when the editor opened; a pick
+    //      replaces it and the entry moves there on save
     //   3. Add: the sidebar's currently-selected group, or the vault root
     //      when the user was viewing a tag / library filter with no
     //      specific group context
@@ -85,14 +90,14 @@ fn modal_card(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
         .new_entry_target_group_id()
         .map(ToOwned::to_owned)
         .or_else(|| {
-            let browser = shell.state().read(cx).vault_browser()?;
-            match &editing_id {
-                Some(id) => browser.snapshot.find_entry_group_id(id),
-                None => Some(match browser.selection {
-                    crate::app::LibrarySelection::Group(id) => id,
-                    _ => browser.snapshot.root.id.clone(),
-                }),
+            if is_edit {
+                return shell.entry_editor_folder(cx);
             }
+            let browser = shell.state().read(cx).vault_browser()?;
+            Some(match browser.selection {
+                crate::app::LibrarySelection::Group(id) => id,
+                _ => browser.snapshot.root.id.clone(),
+            })
         });
     // Snapshot the root group so the inline picker can render the full
     // tree without re-borrowing AppState across the closure boundary
@@ -257,6 +262,7 @@ fn modal_card(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
                 cx,
             ))
         })
+        .children(super::entry_question::banner(shell, cx))
         .child(
             // Form body claims the remaining vertical space and scrolls
             // internally - header (above) and footer (below) stay pinned so
@@ -277,7 +283,7 @@ fn modal_card(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
                         // Inline, under the field it is about. A toast for a
                         // missing title floated away from the form and read
                         // like the result of an async operation.
-                        .when_some(shell.entry_form_error(), |this, message| {
+                        .when_some(title_error, |this, message| {
                             this.child(
                                 div()
                                     .text_xs()
@@ -365,12 +371,14 @@ fn modal_card(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
                     div()
                         .flex_1()
                         .min_w(px(0.))
-                        .truncate()
                         .text_xs()
-                        .text_color(if shell.entry_discard_armed() {
-                            palette::red()
-                        } else {
-                            palette::text_muted()
+                        .map(|this| match shell.entry_form_error() {
+                            _ if shell.entry_discard_armed() => {
+                                this.truncate().text_color(palette::red())
+                            }
+                            // As many lines as it takes.
+                            Some(_) => this.text_color(palette::red()),
+                            None => this.truncate().text_color(palette::text_muted()),
                         })
                         .child(footer_hint(shell, cx)),
                 )
@@ -382,10 +390,14 @@ fn modal_card(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
 
 /// Footer line under the form. Normally says where the entry lands; once a
 /// discard is armed it says what the next Escape or Cancel will throw away,
-/// because that used to happen silently on the first keystroke of Escape.
+/// because that used to happen silently on the first keystroke of Escape. A
+/// save that was refused says why, as the footer is always in view.
 fn footer_hint(shell: &AppShell, cx: &Context<AppShell>) -> String {
     if shell.entry_discard_armed() {
         return "Discard your changes? Press Escape or Cancel again.".to_string();
+    }
+    if let Some(error) = shell.entry_form_error() {
+        return error.to_string();
     }
     shell
         .state()

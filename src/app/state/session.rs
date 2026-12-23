@@ -84,6 +84,16 @@ impl AppState {
         self.active_vault_session_id = Some(VaultSessionId::next());
     }
 
+    /// The document of the vault on screen, for a test that changes it the way
+    /// a sync does.
+    #[cfg(test)]
+    pub(crate) fn document_for_test(&mut self) -> &mut VaultDocument {
+        let VaultStatus::Open { document, .. } = &mut self.vault else {
+            panic!("no vault is open");
+        };
+        document
+    }
+
     /// Production wiring used by `app::run` after the AppState entity
     /// has already been constructed (e.g. when we want to load the
     /// registry off the UI thread). Not used today; included so

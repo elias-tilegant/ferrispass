@@ -56,6 +56,7 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 mod auto_type;
+pub mod entry_edit;
 mod forms;
 mod handlers;
 mod inputs;
@@ -65,17 +66,6 @@ mod render;
 mod secrets;
 mod tasks;
 mod unlock;
-
-struct EditPrefill {
-    id: String,
-    title: String,
-    username: String,
-    url: String,
-    notes: String,
-    password: Zeroizing<String>,
-    otp: Zeroizing<String>,
-    custom_fields: Vec<crate::domain::CustomField>,
-}
 
 /// One row in the AddEntry / EditEntry modal's "Additional fields"
 /// section. Each row owns its own pair of `InputState` entities so
@@ -241,6 +231,10 @@ pub struct AppShell {
     /// modal. Reset by `clear_entry_form`, populated by
     /// `prefill_edit_form`. Saved into `EntryDraft.custom_fields`.
     new_entry_custom_fields: Vec<CustomFieldDraftInputs>,
+    /// The entry the editor was opened on, and the questions about it.
+    entry_edit: entry_edit::EntryEdit,
+    /// The name a folder had when its rename dialog opened.
+    renaming: Option<entry_edit::Renaming>,
     /// Monotonic source for `CustomFieldDraftInputs.id`. Wraps to 0
     /// on overflow, but at one increment per editor row that's never
     /// going to happen in practice.
@@ -430,6 +424,13 @@ impl AppShell {
                 } else if editor_closed {
                     shell.clear_entry_form(window, cx);
                 }
+                let naming_a_folder = matches!(
+                    state.read(cx).overlay(),
+                    Overlay::AddGroup { .. } | Overlay::RenameGroup { .. }
+                );
+                if !naming_a_folder {
+                    shell.forget_folder_dialog(window, cx);
+                }
                 if shell.revealed_entry_id.is_some() && shell.revealed_entry_id != current_id {
                     shell.revealed_entry_id = None;
                 }
@@ -618,6 +619,8 @@ impl AppShell {
             new_entry_target_group_id: None,
             new_entry_picker_open: false,
             new_entry_custom_fields: Vec::new(),
+            entry_edit: Default::default(),
+            renaming: None,
             next_custom_field_id: 0,
             auto_type_sequence_error: None,
             automatic_biometric_attempted_for: None,
