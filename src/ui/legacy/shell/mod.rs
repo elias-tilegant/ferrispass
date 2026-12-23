@@ -454,6 +454,13 @@ impl AppShell {
             cx.on_focus_out(&password_focus, window, |shell, _, _, _| {
                 shell.secure_input = None;
             }),
+            // A field that goes away with the focus still in it, such as the
+            // password field after an unlock, leaves the window without any.
+            // The shortcuts are bound to the shell, so Cmd+L would do nothing
+            // until the next click.
+            cx.on_focus_lost(window, |shell, window, cx| {
+                window.focus(&shell.focus_handle, cx);
+            }),
             cx.subscribe_in(&keyfile_input, window, Self::on_keyfile_input_event),
             cx.subscribe_in(&search_input, window, Self::on_search_input_event),
             cx.subscribe_in(&picker_query_input, window, Self::on_picker_query_event),
@@ -730,5 +737,7 @@ mod biometric_tests;
 mod characterization_tests;
 #[cfg(test)]
 mod clipboard_tests;
+#[cfg(test)]
+mod focus_tests;
 #[cfg(test)]
 mod secure_input_tests;
