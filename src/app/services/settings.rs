@@ -16,7 +16,9 @@
 //! 4. Where the window is goes the same way, but is written at once and not
 //!    in the background: the app may be about to quit. A change whose write
 //!    is still queued goes to disk with it.
-//! 5. If the file was there and could not be read, the app runs on the
+//! 5. The app ends with [`SettingsStore::flush`], which writes what is still
+//!    queued, however the quit started and before a restart into an update.
+//! 6. If the file was there and could not be read, the app runs on the
 //!    defaults, and those are not what the user chose. Until the user changes
 //!    a setting, only the one field that is due is put into the file, if it
 //!    can be read by then.
@@ -35,7 +37,7 @@ impl Global for SharedSettings {}
 pub struct SettingsStore {
     value: AppSettings,
     /// The file was there and could not be read, and the user has not changed
-    /// a setting since: `value` is not theirs, see rule 5.
+    /// a setting since: `value` is not theirs, see rule 6.
     not_the_users: bool,
     /// The settings the next write takes to disk. `None` when a write has
     /// taken them already.
@@ -114,6 +116,16 @@ impl SettingsStore {
             self.put_up_for_writing();
         }
         let _ = settings::write_newest(&self.unwritten);
+    }
+
+    /// Writes a change that is not on disk yet, for an app about to end: the
+    /// task that would write it may not run again. A write under way is waited
+    /// for, and one that failed is tried once more. Nobody is told if this
+    /// one fails.
+    pub(crate) fn flush(cx: &App) {
+        if let Some(shared) = cx.try_global::<SharedSettings>() {
+            let _ = settings::write_newest(&shared.0.read(cx).unwritten);
+        }
     }
 
     /// Notes that the reminder about the hidden menu bar item was shown. It

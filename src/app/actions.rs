@@ -252,7 +252,10 @@ fn block_lifecycle_action_while_saving(window: Option<&mut Window>, cx: &mut App
 
 /// The save veto only covers changes that already reached the vault. A
 /// half-written entry lives in the editor's inputs, and locking or hiding the
-/// window clears it, so quitting and closing have to ask the editor too.
+/// window clears it, so the Quit command and closing the window ask the editor
+/// too. Quit in the Dock, logging out and shutting down ask neither: GPUI only
+/// tells the app once it ends. The entry is lost then, and so are changes
+/// whose save had not replaced the vault's file yet.
 ///
 /// Returns `true` when the caller must stand down. The first attempt arms the
 /// discard banner in the editor and refuses; repeating the gesture goes
@@ -291,10 +294,11 @@ pub(super) fn quit(cx: &mut App) {
 
 /// Restart into an installed update once nothing holds it back. GPUI quits
 /// this process before the new one starts, so the cleanup is the same as
-/// [`quit`]'s.
+/// [`quit`]'s. The new one reads the settings, so they are on disk first.
 pub(super) fn restart(cx: &mut App) {
     crate::platform::secure_input::release_all(cx);
     lock::wipe(cx);
+    SettingsStore::flush(cx);
     cx.restart();
 }
 

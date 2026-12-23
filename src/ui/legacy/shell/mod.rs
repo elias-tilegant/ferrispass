@@ -100,6 +100,9 @@ pub struct CustomFieldDraftInputs {
 pub struct AppShell {
     state: Entity<AppState>,
     password_input: Entity<InputState>,
+    /// The password that was sent, while its vault opens and "Enable Touch ID"
+    /// was ticked, with the number of the attempt. A lock drops it.
+    password_to_enroll: Option<(u64, Zeroizing<String>)>,
     /// Keeps secure event input on while the master password field has
     /// focus, so other programs on this Mac don't see what is typed there.
     /// Dropped when the field loses focus, when the window stops being the
@@ -576,6 +579,7 @@ impl AppShell {
         let mut shell = Self {
             state,
             password_input,
+            password_to_enroll: None,
             secure_input: None,
             keyfile_input,
             search_input,

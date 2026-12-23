@@ -10,6 +10,8 @@ use super::fake_session_lock::FakeSessionLock;
 use super::*;
 use crate::app::services::clipboard::ClipboardService;
 use crate::app::services::settings::change_in_memory;
+use crate::app::settings;
+use crate::app::time::wall_clock_for_test;
 use crate::app::{VaultStatus, share_state_for_test};
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::keepass::{VaultDocument, repository::snapshot_from_database};
@@ -194,6 +196,95 @@ fn a_quit_that_asked_nobody_wipes_too(cx: &mut TestAppContext) {
     assert_eq!(app.pasteboard.ledger().text, None);
 }
 
+fn set_clear_time(secs: u64, cx: &mut App) {
+    SettingsStore::handle(cx).update(cx, |store, cx| {
+        store.update(|settings| settings.clipboard_clear_secs = Some(secs), cx);
+    });
+}
+
+fn clear_time_on_disk() -> Option<u64> {
+    settings::load().clipboard_clear_secs
+}
+
+/// The task that writes a change gets no turn once the app ends.
+#[gpui::test]
+fn a_change_made_right_before_quitting_is_on_disk(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "a_change_made_right_before_quitting_is_on_disk",
+    ) {
+        return;
+    }
+    let _app = bench(cx);
+    cx.update(|cx| {
+        set_clear_time(17, cx);
+        cx.quit();
+    });
+    assert_ne!(clear_time_on_disk(), Some(17), "the test needs it queued");
+    // What the platform does with that. No task runs in between.
+    cx.quit();
+    assert_eq!(clear_time_on_disk(), Some(17));
+}
+
+/// The new process reads the settings as soon as this one is gone.
+#[gpui::test]
+fn a_change_made_right_before_a_restart_is_on_disk(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "a_change_made_right_before_a_restart_is_on_disk",
+    ) {
+        return;
+    }
+    let _app = bench(cx);
+    cx.update(|cx| {
+        set_clear_time(17, cx);
+        actions::restart(cx);
+        assert_eq!(clear_time_on_disk(), Some(17));
+    });
+}
+
+#[gpui::test]
+fn quitting_tries_a_failed_write_once_more(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "quitting_tries_a_failed_write_once_more") {
+        return;
+    }
+    let _app = bench(cx);
+    // A folder where the temporary file goes.
+    let in_the_way = crate::sync::config::app_support_dir()
+        .unwrap()
+        .join("settings.json.tmp");
+    std::fs::create_dir_all(&in_the_way).unwrap();
+    cx.update(|cx| set_clear_time(17, cx));
+    cx.run_until_parked();
+    assert_ne!(clear_time_on_disk(), Some(17), "the test needs it to fail");
+
+    std::fs::remove_dir(&in_the_way).unwrap();
+    cx.quit();
+    assert_eq!(clear_time_on_disk(), Some(17));
+}
+
+/// Nobody knows what such a file says, so quitting does not put this app's
+/// defaults and the user's one change in its place either.
+#[gpui::test]
+fn quitting_leaves_a_settings_file_nobody_could_read(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "quitting_leaves_a_settings_file_nobody_could_read",
+    ) {
+        return;
+    }
+    let folder = crate::sync::config::app_support_dir().unwrap();
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("settings.json");
+    // Not UTF-8.
+    let damaged = b"{\"auto_lock_secs\":73,\"note\":\"\xff\"}";
+    std::fs::write(&file, damaged).unwrap();
+    let _app = bench(cx);
+    cx.update(|cx| set_clear_time(17, cx));
+    cx.quit();
+    assert_eq!(std::fs::read(&file).unwrap(), damaged);
+}
+
 #[gpui::test]
 fn the_idle_check_follows_the_settings_while_a_vault_is_open(cx: &mut TestAppContext) {
     let app = bench(cx);
@@ -250,6 +341,44 @@ fn a_wake_up_locks_unless_the_user_is_already_back(cx: &mut TestAppContext) {
     assert!(app.is_empty(cx), "a lock has no such grace");
 }
 
+/// The Mac slept while a key was being derived, and the app missed the lock.
+/// The vault opens after the Mac woke up and the report comes right behind it:
+/// the unlock was started before the sleep, so the vault locks. The same for a
+/// vault that was open before and is parked behind one unlocked just now.
+#[gpui::test]
+fn a_wake_up_locks_what_was_unlocked_before_the_sleep(cx: &mut TestAppContext) {
+    const ASLEEP: Duration = Duration::from_secs(3600);
+    let app = bench(cx);
+    wall_clock_for_test::reset();
+    let begin = |name: &str, cx: &mut TestAppContext| {
+        app.state
+            .update(cx, |state, cx| state.begin_open(vault(name), cx));
+    };
+    let finish = |name: &str, cx: &mut TestAppContext| {
+        app.state.update(cx, |state, cx| {
+            assert!(state.finish_open_attempt(vault(name), Ok(document()), cx));
+        });
+        cx.run_until_parked();
+    };
+
+    begin("Work", cx);
+    wall_clock_for_test::move_forward(ASLEEP);
+    finish("Work", cx);
+    app.session.wake();
+    cx.run_until_parked();
+    assert!(app.is_empty(cx), "the unlock counted from its end");
+
+    begin("Private", cx);
+    finish("Private", cx);
+    wall_clock_for_test::move_forward(ASLEEP);
+    begin("Work", cx);
+    finish("Work", cx);
+    app.session.wake();
+    cx.run_until_parked();
+    assert!(app.is_empty(cx), "the new vault covered the old one");
+    wall_clock_for_test::reset();
+}
+
 /// Another vault in front, or a lock that did not come through `lock_all`:
 /// the copy and the launch file belong to what is no longer there.
 #[gpui::test]
@@ -302,4 +431,24 @@ fn a_launch_file_is_kept_for_the_time_the_settings_give(cx: &mut TestAppContext)
     cx.executor().advance_clock(Duration::from_secs(10));
     cx.run_until_parked();
     assert!(!first.exists());
+}
+
+/// A task that is done leaves the list with the next sign-in. One that still
+/// waits owns its file, so taking it off the list would delete that.
+#[gpui::test]
+fn only_finished_launch_tasks_leave_the_list(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let folder = tempfile::tempdir().expect("a folder");
+    app.unlock("Work", cx);
+    cx.update(|cx| change_in_memory(cx, |settings| settings.launch_cleanup_secs = 40));
+    let waiting = launch_in(folder.path(), cx);
+    cx.update(|cx| change_in_memory(cx, |settings| settings.launch_cleanup_secs = 10));
+    for _ in 0..3 {
+        let done = launch_in(folder.path(), cx);
+        cx.executor().advance_clock(Duration::from_secs(11));
+        cx.run_until_parked();
+        assert!(!done.exists());
+        assert!(waiting.exists(), "a file went with its task");
+        assert_eq!(cx.update(|cx| launches::listed(cx)), 2);
+    }
 }

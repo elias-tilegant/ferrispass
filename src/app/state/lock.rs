@@ -4,6 +4,16 @@
 
 use super::*;
 
+/// Whether `at` is less than `window` ago by the clock that goes on while the
+/// Mac sleeps. A clock that went backwards says no, which locks.
+fn is_within(at: Option<std::time::SystemTime>, window: std::time::Duration) -> bool {
+    at.is_some_and(|at| {
+        crate::app::time::wall_clock()
+            .duration_since(at)
+            .is_ok_and(|elapsed| elapsed < window)
+    })
+}
+
 impl AppState {
     pub fn fail_vault_selection(
         &mut self,
@@ -210,19 +220,22 @@ impl AppState {
         self.failed_save_paths().next().map(file_name)
     }
 
-    /// `true` when a vault finished unlocking less than `window` ago.
+    /// `true` when every open vault comes from an unlock that was started
+    /// less than `window` ago, sleep included.
     /// `NSWorkspaceDidWakeNotification` and friends routinely arrive
     /// seconds after the user is already back and re-authenticated; without
     /// this grace check the session-lock monitor would re-lock the vault
-    /// mid-typing on every wake.
+    /// mid-typing on every wake. The start counts and not the end: an unlock
+    /// can begin before the Mac sleeps and end after it woke up.
     pub fn unlocked_within(&self, window: std::time::Duration) -> bool {
-        // A backwards clock jump makes `duration_since` fail - treat that
-        // as "grace expired": the fail-safe direction is locking.
-        self.last_unlock_at.is_some_and(|at| {
-            std::time::SystemTime::now()
-                .duration_since(at)
-                .is_ok_and(|elapsed| elapsed < window)
-        })
+        is_within(self.unlocked_since, window)
+    }
+
+    /// `true` while a vault is being opened with the password Touch ID gave,
+    /// for an unlock that was started `window` ago or earlier. The vault is
+    /// not `Opening` during that time.
+    pub(crate) fn touch_id_opens_since(&self, window: std::time::Duration) -> bool {
+        self.biometric_answer_is_in() && !is_within(self.unlock_started_at, window)
     }
 
     /// Whether the deferred-lock screen may offer "Discard changes and

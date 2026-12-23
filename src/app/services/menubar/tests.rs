@@ -675,3 +675,32 @@ fn menu_locks_an_overdue_vault_without_a_main_window(cx: &mut TestAppContext) {
     let vm = cx.update(|cx| panel::for_test(cx).1.unwrap());
     vm.read_with(cx, |vm, _| assert_eq!(vm.vault_name(), None));
 }
+
+/// The overdue lock runs before the command. If that command is Lock
+/// everything, it is done already. A lock that waits for a save still brings
+/// the main window forward, as after a lock from the menu.
+#[gpui::test]
+fn lock_everything_adds_nothing_to_an_overdue_lock(cx: &mut TestAppContext) {
+    let app = setup(cx);
+    let reasons = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let service = cx.update(|cx| lock::install(&app.state, cx));
+    cx.update(|cx| {
+        let reasons = reasons.clone();
+        cx.subscribe(&service, move |_, event: &lock::Locked, _| {
+            reasons.borrow_mut().push(event.reason);
+        })
+        .detach();
+    });
+    for save_fails in [false, true] {
+        unlock(&app.state, cx);
+        if save_fails {
+            // Its folder does not exist.
+            app.state.update(cx, |state, cx| state.save_async(cx));
+            cx.run_until_parked();
+        }
+        SHOWS.set(0);
+        choose_when_overdue(&app, CommandId::APP_LOCK_ALL, cx);
+        assert_eq!(reasons.take(), [LockReason::Idle], "{save_fails}");
+        assert_eq!(SHOWS.get(), usize::from(save_fails));
+    }
+}

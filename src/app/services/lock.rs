@@ -44,8 +44,8 @@ use crate::ui::windows::panel;
 /// idle times, so the lock comes at most this much late.
 pub(crate) const IDLE_CHECK_SECS: u64 = 5;
 
-/// After an unlock, how long a wake-up report from macOS locks nothing. Such
-/// reports trail in seconds after the user is back.
+/// From the start of an unlock on, how long a wake-up report from macOS locks
+/// nothing. Such reports trail in seconds after the user is back.
 #[cfg(target_os = "macos")]
 const POST_UNLOCK_GRACE: Duration = Duration::from_secs(5);
 
@@ -217,8 +217,11 @@ impl LockService {
                 // Quit in the Dock, logging out and shutting down come here
                 // alone, and the tasks that own the launch files end with the
                 // process, so the files would stay.
+                // The settings come last: a disk that hangs must not hold up
+                // the rest.
                 cx.on_app_quit(|_, cx| {
                     wipe(cx);
+                    SettingsStore::flush(cx);
                     async {}
                 }),
             ],
@@ -313,21 +316,25 @@ impl LockService {
 
 /// What a report from macOS does. A wake-up locks as well, in case the Mac
 /// went to sleep before the app heard of it, but not when the user is
-/// already back. They are if they have just unlocked, and the lock would
-/// close the vault while they type. They are too if the quick access panel is
-/// open: the lock would take the panel away and the next keys would go to the
-/// app in front. That one only counts with no vault unlocked or being opened,
-/// since the panel can have been open all along.
+/// already back. They are if they have just started the unlock, and the lock
+/// would close the vault while they type. An unlock from before the sleep is
+/// longer ago than that, however late its vault opens. They are too if the
+/// quick access panel is open: the lock would take the panel away and the next
+/// keys would go to the app in front. That one only counts with no vault
+/// unlocked or being opened, since the panel can have been open all along. For
+/// the same reason what was typed into it has its 30 seconds checked here.
 #[cfg(target_os = "macos")]
 fn session_changed(event: SessionLockEvent, cx: &mut App) {
     let Some(shared) = cx.try_global::<SharedLock>() else {
         return;
     };
     let state = shared.0.read(cx).state.read(cx);
-    let at_risk =
-        state.has_any_unlocked() || matches!(state.vault_status(), VaultStatus::Opening { .. });
+    let at_risk = state.has_any_unlocked()
+        || matches!(state.vault_status(), VaultStatus::Opening { .. })
+        || state.touch_id_opens_since(POST_UNLOCK_GRACE);
     let user_is_back = state.unlocked_within(POST_UNLOCK_GRACE) || panel::is_open(cx) && !at_risk;
     if event == SessionLockEvent::PostWake && user_is_back {
+        panel::locked::look_at_the_clock(cx);
         return;
     }
     lock_all(LockReason::Session, cx);
@@ -407,6 +414,12 @@ pub(crate) mod fake_session_lock {
             for (sender, _) in self.0.borrow().iter() {
                 let _ = sender.try_send(SessionLockEvent::PostWake);
             }
+        }
+
+        /// The same, handled before this returns, for a test that holds
+        /// other tasks midway.
+        pub(crate) fn wake_at_once(cx: &mut gpui::App) {
+            super::session_changed(SessionLockEvent::PostWake, cx);
         }
 
         /// How many watches were started, and how many of them still listen.
