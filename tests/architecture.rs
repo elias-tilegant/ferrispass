@@ -1477,16 +1477,17 @@ fn content_reads_are_found_outside_tests_only() {
 
 // ------------------------------------------------- test runs and the Mac --
 
-/// Crates and modules that reach the keyboard and the other programs of the
-/// Mac, and the one file that names each. Real key events go to the program
+/// Names that lead to the keyboard, the clipboard and the other programs of
+/// the Mac, and the one file that has each. Real key events go to the program
 /// in front: a unit test that got as far as enigo once typed a user name, a
-/// password and Return into it.
+/// password and Return into it. The clipboard is the user's as well.
 const KEPT_FROM_TESTS: &[(&str, &str)] = &[
     ("enigo", "src/autotype/typer.rs"),
     ("Enigo", "src/autotype/typer.rs"),
     ("active_win_pos_rs", "src/autotype/window.rs"),
     ("macos_accessibility_client", "src/autotype/permissions.rs"),
     ("carbon", "src/platform/secure_input.rs"),
+    ("generalPasteboard", "src/clipboard_macos.rs"),
 ];
 
 /// Beginnings of the system calls that send a key or a click. enigo makes
@@ -1502,16 +1503,19 @@ const EVENT_SENDERS: &[&str] = &[
     "AXUIElementPostKeyboardEvent",
 ];
 
+/// Modules and types that integration tests and examples stay away from: they
+/// get the library without the stand-ins.
+const NOT_WITHOUT_STAND_INS: &[&str] = &["autotype", "SystemPasteboard", "write_secret_text"];
+
 /// Files that start another program in a unit test build as well. `run`
 /// starts the one the user names on the command line.
 const STARTS_PROGRAMS: &[&str] = &["src/cli.rs"];
 
 /// Unit tests press no key and start no app on the developer's Mac. What does
 /// is switched off in a test build, where it is written, so no test has to
-/// know about it. Integration tests and examples get the library without
-/// that, so they stay away from Auto-Type.
+/// know about it. The same goes for the clipboard.
 #[test]
-fn a_test_run_stays_off_the_keyboard() {
+fn a_test_run_stays_off_the_keyboard_and_the_clipboard() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let sources: Vec<(String, String)> = rust_sources(root)
         .into_iter()
@@ -1539,7 +1543,7 @@ fn a_test_run_stays_off_the_keyboard() {
                     KEPT_FROM_TESTS.contains(&place) && build == Build::NeverInTests
                 }
                 Way::Sender(_) => false,
-                Way::AutoType => rel.starts_with("src/"),
+                Way::Module(_) => rel.starts_with("src/"),
                 Way::Program => {
                     let unit_tests_only = in_tests || build == Build::OnlyInTests;
                     !rel.starts_with("src/")
@@ -1555,7 +1559,7 @@ fn a_test_run_stays_off_the_keyboard() {
     }
     assert!(
         problems.is_empty(),
-        "a test run could reach the keyboard or another program of this Mac. Put it behind \
+        "a test run could reach the keyboard, the clipboard or another program of this Mac. Put it behind \
          `#[cfg(not(test))]`, with a stand-in for the tests:\n{}",
         problems.join("\n")
     );
@@ -1578,9 +1582,9 @@ enum Way {
     Name(String),
     /// A call from [`EVENT_SENDERS`].
     Sender(String),
-    /// The module that types. An entry of the keepass crate has a field of
-    /// that name, which is something else.
-    AutoType,
+    /// A name from [`NOT_WITHOUT_STAND_INS`]. An entry of the keepass crate
+    /// has a field `autotype`, which is something else.
+    Module(String),
     /// `Command::new`.
     Program,
 }
@@ -1591,7 +1595,8 @@ struct Reach {
     build: Build,
 }
 
-/// Everything in code that could reach the keyboard or another program.
+/// Everything in code that could reach the keyboard, the clipboard or another
+/// program.
 fn reaches(source: &str) -> Result<Vec<Reach>, String> {
     let p = parse(source)?;
     let only = cfg_test_items(&p);
@@ -1611,8 +1616,8 @@ fn reaches(source: &str) -> Result<Vec<Reach>, String> {
             Way::Name(name.to_string())
         } else if EVENT_SENDERS.iter().any(|sends| name.starts_with(sends)) {
             Way::Sender(name.to_string())
-        } else if name == "autotype" && !(i > 0 && t[i - 1].is_punct('.')) {
-            Way::AutoType
+        } else if NOT_WITHOUT_STAND_INS.contains(&name) && !(i > 0 && t[i - 1].is_punct('.')) {
+            Way::Module(name.to_string())
         } else if name == "Command" && makes_new(i) {
             Way::Program
         } else {
@@ -1667,7 +1672,7 @@ fn not_test_items(p: &Parsed) -> Vec<std::ops::RangeInclusive<usize>> {
 }
 
 #[test]
-fn ways_to_the_keyboard_are_found_with_their_build() {
+fn ways_out_of_a_test_are_found_with_their_build() {
     let source = r##"
         // Enigo::new in a comment
         const NOTE: &str = "Enigo::new(&settings)";
@@ -1683,6 +1688,7 @@ fn ways_to_the_keyboard_are_found_with_their_build() {
         mod tests { fn child() { Command::new("/bin/sh"); } }
         fn real() { CGEventPostToPid(1, event); crate::autotype::execute(plan); }
         fn field() { entry.autotype.is_some(); }
+        fn copy() { NSPasteboard::generalPasteboard(); }
     "##;
     let found: Vec<_> = reaches(source)
         .expect("scan")
@@ -1702,7 +1708,8 @@ fn ways_to_the_keyboard_are_found_with_their_build() {
             (11, Way::Keyboard, Build::Any),
             (13, Way::Program, Build::OnlyInTests),
             (14, Way::Sender("CGEventPostToPid".to_string()), Build::Any),
-            (14, Way::AutoType, Build::Any),
+            (14, Way::Module("autotype".to_string()), Build::Any),
+            (16, name("generalPasteboard"), Build::Any),
         ]
     );
 }
