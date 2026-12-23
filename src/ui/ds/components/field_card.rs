@@ -428,7 +428,7 @@ mod tests {
         ("user", || {
             FieldCard::user("card", "n.weiss").shortcut("cmd-shift-c")
         }),
-        ("password", || FieldCard::password("card").shortcut("cmd-c")),
+        ("password", || FieldCard::password("card").shortcut("cmd-shift-c")),
         ("code", || {
             FieldCard::code("card", Duration::from_secs(12), PERIOD).shortcut("alt-cmd-c")
         }),
