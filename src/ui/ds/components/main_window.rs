@@ -19,14 +19,13 @@
 mod axis;
 mod blank;
 mod control;
-// Not every list that hangs in the editor is here yet, and the others need
-// more of this one.
-#[allow(dead_code)]
 mod drop_list;
 mod edit_bar;
 mod edit_head;
 mod edit_kinds;
+mod edit_password;
 mod edit_place;
+mod edit_rule;
 mod edit_words;
 mod editor;
 mod entry_head;
@@ -54,7 +53,9 @@ pub use drop_list::HangRoom;
 pub use edit_bar::{EditBar, SaveButton};
 pub use edit_head::EditTitle;
 pub use edit_kinds::{KindChoice, KindPick, KindWords, KindsOpen};
+pub use edit_password::PasswordField;
 pub use edit_place::{PlaceChoice, PlaceList, PlacePick, PlaceWord};
+pub use edit_rule::{RuleKind, RuleList, RulePick};
 pub use edit_words::AddLine;
 pub use editor::{
     EditField, EditLine, EditNote, EditPart, HiddenField, RemovedField, Replaced, SelectField,

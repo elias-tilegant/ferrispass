@@ -6,11 +6,11 @@
 
 use ferrispass::tr;
 use ferrispass::ui::ds::components::main_window::{
-    EditField, EditLine, EditNote, EditTitle, KindWords, KindsOpen, PlaceList, PlaceWord,
-    SelectField,
+    EditField, EditLine, EditNote, EditTitle, KindWords, KindsOpen, PasswordField, PlaceList,
+    PlaceWord, RuleKind, RuleList, SelectField,
 };
 
-use super::editor::{Add, Ed, Kind, Uses, file_stays};
+use super::editor::{Add, Ed, Kind, Rolled, Uses, file_stays};
 use super::*;
 
 /// The page: what is around the fields, the fields, and the password, in a
@@ -22,10 +22,11 @@ pub fn page(wide: &Samples, narrow: &Samples, cx: &App) -> Div {
         (narrow, EntryShape::of(EntryStep::Narrow), 360., 20.),
     ];
     type Parts = fn(&Ed) -> Vec<Div>;
-    let rows: [(&str, Parts); 3] = [
+    let rows: [(&str, Parts); 4] = [
         ("around", around_the_fields),
         ("lists", lists),
         ("fields", fields),
+        ("password", passwords),
     ];
     div()
         .flex()
@@ -218,5 +219,83 @@ fn fields(ed: &Ed) -> Vec<Div> {
         ),
         part("the notes", ed.notes("city")),
         part("the notes, changed", ed.notes("city-more")),
+    ]
+}
+
+fn passwords(ed: &Ed) -> Vec<Div> {
+    let then = || tr!("main.password.then_website");
+    let field = || ed.password_field();
+    let easy = || {
+        let list = RuleList::new(RuleKind::EasyToType, 16, 1)
+            .between(4, 64)
+            .says(
+                tr!(
+                    "main.password.made_of.easy_to_type",
+                    strength = tr!("main.password.strength.medium"),
+                    count = 16
+                ),
+                None,
+            );
+        field()
+            .revealed(Zeroizing::new("hkma 7wpe 3tqx 9bnr".into()), true)
+            .rule(Some(list))
+    };
+    let number = || ed.card_secret("card-number", tr!("main.edit.card_number"));
+    let shown = |digits: &str| number().revealed(Zeroizing::new(digits.into()), false);
+    let card =
+        |field: PasswordField| EditLine::new(ed.shape, tr!("main.edit.card_number")).field(field);
+    let ruled = |rolled: Rolled| {
+        field()
+            .revealed(rolled.secret(), rolled == Rolled::Words)
+            .rule(Some(rolled.rule()))
+    };
+    vec![
+        part("empty", ed.password(ed.password_empty())),
+        part(
+            "empty, somebody types",
+            ed.password(ed.password_empty().ringed(true)),
+        ),
+        part("hidden", ed.password(field())),
+        part(
+            "somebody goes into it: all of it is selected",
+            ed.password(field().ringed(true)),
+        ),
+        part(
+            "rolled",
+            ed.password(field().on_undo(|_, _, _| {}).roll_ringed(true))
+                .under(ed.rolled_says(Rolled::Mixed, then(), false)),
+        ),
+        part(
+            "rolled and shown",
+            ed.password(
+                field()
+                    .revealed(Rolled::Mixed.secret(), false)
+                    .on_undo(|_, _, _| {}),
+            ),
+        ),
+        part(
+            "made of words",
+            ed.password(field().revealed(Rolled::Words.secret(), true)),
+        ),
+        part(
+            "the vault keeps no earlier versions",
+            ed.password(field().on_undo(|_, _, _| {}))
+                .under(EditNote::hint("old-says", tr!("main.password.old_is_gone"))),
+        ),
+        part("the number of a card", card(number())),
+        part("shown, in groups of four", card(shown("0000111122223333"))),
+        part(
+            "the one of a library card, as it was typed",
+            card(shown("B-4471 7209")),
+        ),
+        with_room("the rule: mixed", ed.password(ruled(Rolled::Mixed)), 330.),
+        with_room("easy to type", ed.password(easy()), 300.),
+        with_room("words", ed.password(ruled(Rolled::Words)), 300.),
+        with_room("digits", ed.password(ruled(Rolled::Digits)), 320.),
+        with_room(
+            "for the entry of an SAP system",
+            ed.password(ruled(Rolled::SapGui)),
+            360.,
+        ),
     ]
 }

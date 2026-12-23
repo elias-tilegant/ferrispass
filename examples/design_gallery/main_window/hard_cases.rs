@@ -474,6 +474,7 @@ fn hard_editor(samples: &Samples, shape: EntryShape, cx: &App) -> Vec<Div> {
         room: HangRoom::default(),
         cx,
     };
+    let recovery = say("Wiederherstellungsschlüssel", "Recovery key of the account");
     let label = "Rechnungsempfängerkennzeichen";
     vec![
         part("the bar", ed.bar(1_234)),
@@ -495,6 +496,10 @@ fn hard_editor(samples: &Samples, shape: EntryShape, cx: &App) -> Vec<Div> {
             "the fields of the editor",
             div()
                 .child(
+                    EditLine::new(shape, recovery.clone())
+                        .field(ed.password_field().on_undo(|_, _, _| {})),
+                )
+                .child(
                     EditLine::new(shape, label).field(
                         ed.text("long-host", label, "long-host")
                             .identifier()
@@ -507,6 +512,12 @@ fn hard_editor(samples: &Samples, shape: EntryShape, cx: &App) -> Vec<Div> {
                             .production(true)
                             .on_undo(|_, _, _| {})
                             .on_open(|_, _, _| {}),
+                    ),
+                )
+                .child(
+                    EditLine::new(shape, recovery.clone()).field(
+                        ed.password_field()
+                            .revealed(Zeroizing::new(LONG.replace(' ', "-") + HOST), false),
                     ),
                 )
                 .child(ed.adds(&Add::ALL)),

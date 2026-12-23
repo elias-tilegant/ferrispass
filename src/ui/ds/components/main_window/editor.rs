@@ -492,9 +492,27 @@ impl EditField {
         self
     }
 
+    /// How far the value is from what is saved, for a part made of this one.
+    pub(super) fn change(mut self, change: Change) -> Self {
+        self.change = change;
+        self
+    }
+
+    /// Something else at the end, such as the verb that rolls a password.
+    pub(super) fn end(mut self, end: impl IntoElement) -> Self {
+        self.ends.push(end.into_any_element());
+        self
+    }
+
     /// Draws the focus ring without the focus, for a picture of it.
     pub fn ringed(mut self, ringed: bool) -> Self {
         self.ringed = ringed;
+        self
+    }
+
+    /// The input the caller brings shows a secret, in its type.
+    pub(super) fn secret(mut self) -> Self {
+        self.style = Some(TextStyle::Secret);
         self
     }
 
@@ -744,6 +762,18 @@ impl HiddenField {
 
     pub fn tool(mut self, tool: Tool) -> Self {
         self.ends.push(tool.in_field().into_any_element());
+        self
+    }
+
+    /// See [`EditField::change`].
+    pub(super) fn change(mut self, change: Change) -> Self {
+        self.change = change;
+        self
+    }
+
+    /// See [`EditField::end`].
+    pub(super) fn end(mut self, end: impl IntoElement) -> Self {
+        self.ends.push(end.into_any_element());
         self
     }
 
@@ -2235,7 +2265,7 @@ mod tests {
         }
     }
 
-    /// So does an input the caller brings. A hidden secret
+    /// So does an input the caller brings, in the type it has. A hidden secret
     /// is left alone: nothing measures its text.
     #[gpui::test]
     fn the_input_of_the_caller_fades_as_well(cx: &mut TestAppContext) {
@@ -2246,7 +2276,7 @@ mod tests {
                 let state = text(&kept, value, window, cx);
                 state.update(cx, |state, cx| state.set_masked(masked, window, cx));
                 let input = Input::new(&state).appearance(false).p_0();
-                let field = EditField::framing("p", "Password", input, Some(&state)).identifier();
+                let field = EditField::framing("p", "Password", input, Some(&state)).secret();
                 div().p(px(20.)).w(px(240.)).child(field).into_any_element()
             });
             draw(cx);

@@ -5,8 +5,9 @@
 
 use ferrispass::ui::ds::components::main_window::{
     AddLine, EditBar, EditField, EditLine, EditNote, HiddenField, KindChoice, KindWords,
-    PlaceChoice, PlaceList, PlaceWord, RemovedField, SaveButton,
+    PasswordField, PlaceChoice, PlaceList, PlaceWord, RemovedField, RuleKind, RuleList, SaveButton,
 };
+use ferrispass::ui::widgets::secret_input::SecretInput;
 use ferrispass::{tp, tr};
 use gpui_component::input::TextareaState;
 
@@ -14,6 +15,15 @@ use super::*;
 
 /// The mail address of the private person.
 const MAIL: &str = "nele.weiss@post.example";
+
+/// Passwords that open nothing, one for each kind of rule.
+const MIXED: &str = "vT4-hq9_Rw7mLc2+Zx8d";
+const DIGITS: &str = "471902";
+const SAP_GUI: &str = "Kw7-Tq2_hR9mZx4+";
+
+fn of_words() -> SharedString {
+    say("Tulpe-Regal-Mond-Boot-Igel", "tulip-shelf-moon-boat-owl")
+}
 
 // ------------------------------------------------------------ fields --
 
@@ -37,6 +47,9 @@ type WhileEmpty = fn(bool) -> SharedString;
 /// The fields of one line: the key of each, what is in it, and what it says
 /// while it is empty.
 const LINES: &[(&str, Words, WhileEmpty)] = &[
+    ("password", nothing, |narrow| {
+        PasswordField::empty_words(shape_of(narrow))
+    }),
     ("mail", mail, silent),
     ("folders", nothing, |_| tr!("main.edit.search_folders")),
     ("folders-test", || "test".into(), silent),
@@ -87,6 +100,14 @@ fn city_note_and_more() -> SharedString {
         "Monthly payment since January: 84 euros.",
     );
     format!("{} {more}", city_note()).into()
+}
+
+fn shape_of(narrow: bool) -> EntryShape {
+    if narrow {
+        EntryShape::of(EntryStep::Narrow)
+    } else {
+        EntryShape::default()
+    }
 }
 
 /// The inputs of the editor, each with what somebody typed in it.
@@ -205,6 +226,64 @@ impl Uses {
         match self {
             Self::Private => (&[Web, Note, Wifi, Card, Server, Remote, Sap], 4),
             Self::Work => (&[Web, Sap, Remote, Server, Note, Wifi, Card], 4),
+        }
+    }
+}
+
+/// A rolled password, by its rule.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Rolled {
+    Mixed,
+    Words,
+    Digits,
+    SapGui,
+}
+
+impl Rolled {
+    /// How strong it is and what it is made of.
+    fn made_of(self) -> SharedString {
+        let strong = tr!("main.password.strength.strong");
+        match self {
+            Self::Mixed => tr!("main.password.made_of.mixed", strength = strong, count = 20),
+            Self::Words => tr!("main.password.made_of.words", strength = strong, count = 5),
+            Self::Digits => tr!(
+                "main.password.made_of.digits",
+                strength = tr!("main.password.strength.weak"),
+                count = 6
+            ),
+            Self::SapGui => tr!(
+                "main.password.made_of.sap_gui",
+                strength = strong,
+                count = 16
+            ),
+        }
+    }
+
+    pub fn secret(self) -> Zeroizing<String> {
+        let secret = match self {
+            Self::Mixed => MIXED.to_string(),
+            Self::Words => of_words().to_string(),
+            Self::Digits => DIGITS.to_string(),
+            Self::SapGui => SAP_GUI.to_string(),
+        };
+        Zeroizing::new(secret)
+    }
+
+    /// The open rule it was rolled by.
+    pub fn rule(self) -> RuleList {
+        let (kind, length, at) = match self {
+            Self::Mixed => (RuleKind::Mixed, 20, 0),
+            Self::Words => (RuleKind::Words, 5, 2),
+            Self::Digits => (RuleKind::Digits, 6, 3),
+            Self::SapGui => (RuleKind::SapGui, 16, 0),
+        };
+        let hint = (self == Self::Digits).then(|| tr!("main.password.digits_hint"));
+        let list = RuleList::new(kind, length, at)
+            .between(4, 64)
+            .says(self.made_of(), hint);
+        match self {
+            Self::Mixed | Self::SapGui => list.symbols(true),
+            Self::Words | Self::Digits => list,
         }
     }
 }
@@ -330,6 +409,58 @@ impl Ed<'_> {
         EditLine::new(self.shape, name).field(field)
     }
 
+    /// The field for a password, hidden, with everything it can do.
+    pub fn password_field(&self) -> PasswordField {
+        PasswordField::new("password", tr!("main.field.password"), self.shape)
+            .hangs_in(&self.room)
+            .on_eye(|_, _, _| {})
+            .on_edit(|_, _| {})
+            .on_replace(|_, _, _| {})
+            .on_roll(|_, _, _| {})
+            .on_rule(|_, _, _| {})
+            .on_open(0, |_, _, _| {})
+            .on_move(|_, _, _| {})
+    }
+
+    pub fn password_empty(&self) -> PasswordField {
+        let state = self.samples.fields.line("password");
+        self.password_field()
+            .empty(self.secret_input(state, true), state)
+    }
+
+    fn secret_input(&self, state: &Entity<InputState>, protected: bool) -> SecretInput {
+        SecretInput::new(state, protected, None)
+            .name(tr!("main.field.password"))
+            .in_password_field()
+    }
+
+    pub fn password(&self, field: PasswordField) -> EditLine {
+        EditLine::new(self.shape, tr!("main.field.password")).field(field)
+    }
+
+    /// What was rolled, what becomes of the old one, and what is still to do
+    /// elsewhere.
+    pub fn rolled_says(&self, rolled: Rolled, then: SharedString, away: bool) -> EditNote {
+        let narrow = self.shape.narrow();
+        let made_of = if narrow && rolled == Rolled::SapGui {
+            tr!(
+                "main.password.made_of.short",
+                strength = tr!("main.password.strength.strong"),
+                count = 16
+            )
+        } else {
+            rolled.made_of()
+        };
+        let old = if narrow {
+            tr!("main.password.old_stays_short")
+        } else {
+            tr!("main.password.old_stays")
+        };
+        EditNote::new("password-says", format!("{made_of} {old}"))
+            .then(then)
+            .away(away)
+    }
+
     pub fn adds(&self, words: &[Add]) -> AddLine {
         words
             .iter()
@@ -376,6 +507,19 @@ impl Add {
             Self::Own => tr!("main.edit.own_field"),
             Self::File => tr!("main.edit.file"),
         }
+    }
+}
+
+// ------------------------------------------------------- new entries --
+
+impl Ed<'_> {
+    /// A secret of a card: hidden like a password, and nobody rolls it.
+    pub fn card_secret(&self, id: &'static str, name: SharedString) -> PasswordField {
+        PasswordField::new(id, name, self.shape)
+            .number()
+            .on_eye(|_, _, _| {})
+            .on_edit(|_, _| {})
+            .on_replace(|_, _, _| {})
     }
 }
 

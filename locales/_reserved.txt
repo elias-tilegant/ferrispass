@@ -71,10 +71,23 @@ main.facts.earlier_versions_short    the main window: the page of an entry
 main.facts.window                    the main window: the page of an entry
 main.start.import                    the main window: a new vault
 main.start.team_vault                the main window: a new vault
-main.password.roll                   the main window: the editor
-main.password.roll_name              the main window: the editor
+main.password.digits_hint            the main window: the editor
+main.password.made_of.digits         the main window: the editor
+main.password.made_of.easy_to_type   the main window: the editor
+main.password.made_of.mixed          the main window: the editor
+main.password.made_of.sap_gui        the main window: the editor
+main.password.made_of.short          the main window: the editor
+main.password.made_of.words          the main window: the editor
+main.password.old_is_gone            the main window: the editor
+main.password.old_stays              the main window: the editor
+main.password.old_stays_short        the main window: the editor
+main.password.strength.medium        the main window: the editor
+main.password.strength.strong        the main window: the editor
+main.password.strength.weak          the main window: the editor
+main.password.then_website           the main window: the editor
 main.edit.applies_to                 the main window: the editor
 main.edit.cancel                     the main window: the editor
+main.edit.card_number                the main window: the editor
 main.edit.changes                    the main window: the editor
 main.edit.changes_short              the main window: the editor
 main.edit.close                      the main window: the editor
