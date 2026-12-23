@@ -386,11 +386,6 @@ fn touch_id_sentence(failure: &BiometricError) -> Option<SharedString> {
 }
 
 fn cost_question(cost: &KdfCost) -> CostQuestion {
-    let language = i18n::current_language();
-    let variant = match cost.variant {
-        Argon2Variant::Argon2d => "Argon2d",
-        Argon2Variant::Argon2id => "Argon2id",
-    };
     CostQuestion {
         // Past a minute the exact figure is noise.
         sentence: match cost.estimated_seconds() {
@@ -398,14 +393,23 @@ fn cost_question(cost: &KdfCost) -> CostQuestion {
             _ => tr!("lock.cost.long"),
         },
         exact: tr!("lock.cost.exact"),
-        settings: tr!(
-            "lock.tech.settings",
-            variant = variant,
-            memory = memory(cost.memory, language),
-            iterations = tp!("lock.tech.iterations", cost.iterations as usize),
-            threads = tp!("lock.tech.threads", cost.parallelism as usize),
-        ),
+        settings: cost_settings(cost),
     }
+}
+
+/// The settings a cost comes from, in the words of the trade.
+pub fn cost_settings(cost: &KdfCost) -> SharedString {
+    let variant = match cost.variant {
+        Argon2Variant::Argon2d => "Argon2d",
+        Argon2Variant::Argon2id => "Argon2id",
+    };
+    tr!(
+        "lock.tech.settings",
+        variant = variant,
+        memory = memory(cost.memory, i18n::current_language()),
+        iterations = tp!("lock.tech.iterations", cost.iterations as usize),
+        threads = tp!("lock.tech.threads", cost.parallelism as usize),
+    )
 }
 
 /// Exact, because exactly this is allowed: whole MiB when it is one, as

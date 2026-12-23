@@ -427,3 +427,66 @@ fn disconnecting_a_vault_leaves_the_others_alone(cx: &mut TestAppContext) {
     assert_eq!(app.stored("two", cx), only_touch_id);
     assert_eq!(app.listed(cx).len(), 3);
 }
+
+/// What the settings show is read here, where vaults are in the list, with
+/// Touch ID and a sync.
+#[gpui::test]
+fn the_settings_read_what_there_is(cx: &mut TestAppContext) {
+    use crate::ui::vm::settings::{touch_id, vault};
+
+    if !run_in_own_home(module_path!(), "the_settings_read_what_there_is") {
+        return;
+    }
+    let app = bench(&["one", "two", "three"], cx);
+    let read = |name: &str, cx: &mut TestAppContext| {
+        let path = app.path(name);
+        cx.update(|cx| vault::Facts::read(&path, &app.state, cx))
+    };
+    let alone = read("one", cx);
+    assert_eq!((alone.synced_vaults, alone.any_in_sharepoint), (0, false));
+    assert!(alone.open.is_none() && alone.file_is_there && !alone.in_icloud);
+    assert_eq!(alone.stored, NOTHING);
+    assert_eq!(alone.name, "one");
+    let folder = app.folder.path().file_name().expect("a name");
+    assert_eq!(alone.folder, folder.to_string_lossy().into_owned());
+
+    app.store_everything("one", cx);
+    app.open("one", cx);
+    for name in ["two", "three"] {
+        let config = sharepoint(&app.path(name), "anna@example.invalid");
+        crate::sync::config::save(&config).expect("it is written");
+    }
+    // One that is not in the list any more counts for nothing.
+    crate::sync::config::save(&icloud(Path::new("/nowhere/gone.kdbx"))).expect("it is written");
+    let one = read("one", cx);
+    assert_eq!((one.synced_vaults, one.any_in_sharepoint), (3, true));
+    assert_eq!(one.stored, EVERYTHING);
+    assert_eq!(one.sign_in, vault::SignIn::Unsaid);
+    assert!(one.open.expect("unlocked").sync.is_some());
+    let two = read("two", cx);
+    assert!(two.open.is_none());
+    assert_eq!(two.sign_in, vault::SignIn::NeededBy(vec!["three".into()]));
+
+    std::fs::remove_file(app.path("three")).expect("it goes");
+    assert!(!read("three", cx).file_is_there);
+    cx.update(|cx| vault::set_often(None, cx));
+    assert_eq!(read("two", cx).often, None);
+    cx.update(|cx| vault::set_often(Some(1800), cx));
+    assert_eq!(read("two", cx).often, Some(1800));
+
+    let facts = cx.update(|cx| touch_id::Facts::read(&app.state, cx));
+    assert!(facts.sensor && !facts.mac_password);
+    let rows: Vec<(&str, bool, bool)> = facts
+        .vaults
+        .iter()
+        .map(|vault| (&*vault.name, vault.on, vault.open))
+        .collect();
+    let expected = [
+        ("one", true, true),
+        ("two", false, false),
+        ("three", false, false),
+    ];
+    assert_eq!(rows, expected);
+    cx.update(|cx| touch_id::set_mac_password(true, cx));
+    assert!(cx.update(|cx| touch_id::Facts::read(&app.state, cx).mac_password));
+}

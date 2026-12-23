@@ -150,6 +150,10 @@ impl AppState {
                 // retries on its own from here: the next save or "Sync now"
                 // does, and so does the Retry button on the restore card
                 // (`retry_sync_restore`).
+                if self.sync_session_is_current(path, session) {
+                    self.sync_failures
+                        .insert(path.to_path_buf(), SyncFailure::of(&error));
+                }
                 RestoreOutcome {
                     bound: false,
                     repaint: self.route_sync_status_for_session(
@@ -175,6 +179,8 @@ impl AppState {
         target: &Path,
         error: crate::sync::service::ServiceError,
     ) -> SyncStatus {
+        self.sync_failures
+            .insert(target.to_path_buf(), SyncFailure::of(&error));
         if let Some(retry_after) = error.throttle_retry_after() {
             self.record_sync_throttle(target, retry_after);
             return SyncStatus::Failed(

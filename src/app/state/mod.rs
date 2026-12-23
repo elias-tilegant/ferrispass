@@ -54,6 +54,7 @@ mod sync_all;
 mod sync_question;
 mod touch_id;
 mod updates;
+mod vault_page;
 
 pub(crate) use failed_saves::UnsavedVault;
 pub use master_password::{PasswordChange, PasswordRefused, TouchIdAfterwards};
@@ -61,6 +62,7 @@ pub use removal::{RemovalRefused, SignInAfterwards, StoredForVault};
 pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
 pub use sync_question::SyncQuestion;
 pub use touch_id::TouchIdRefused;
+pub use vault_page::{OpenVault, SyncFailure, SyncStage, VaultSync};
 
 /// Process-wide ids prevent an async callback from ever confusing a newly
 /// opened copy of the same path with the vault session that started the work.
@@ -451,6 +453,9 @@ pub struct AppState {
     /// so the tick that follows can tell "still the same disagreement" from
     /// "something new to say" without paying for the whole file again.
     deferred_conflicts: HashMap<PathBuf, String>,
+    /// Why the sync of a vault is `Failed`, for the page of the vault. Goes
+    /// with that status.
+    sync_failures: HashMap<PathBuf, SyncFailure>,
     /// Disk-save serialization per vault path. A key being present means a
     /// background `save_to` is running for that path; the value records
     /// whether another save was requested in the meantime. Only one writer
@@ -755,6 +760,7 @@ impl Default for AppState {
             biometric_failure: None,
             auto_sync_in_flight: HashSet::new(),
             deferred_conflicts: HashMap::new(),
+            sync_failures: HashMap::new(),
             saves_in_flight: HashMap::new(),
             syncs_in_flight: HashMap::new(),
             pushes_awaiting_restore: HashMap::new(),

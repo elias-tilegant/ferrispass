@@ -271,6 +271,16 @@ pub fn vaults_of_account(account_email: &str) -> Result<Vec<PathBuf>, ConfigErro
     vaults_of_account_in(&sync_dir()?, account_email)
 }
 
+/// Every vault that syncs, and with what.
+pub fn synced_vaults() -> Result<Vec<(PathBuf, SyncProvider)>, ConfigError> {
+    let mut vaults = Vec::new();
+    for_bindings(&sync_dir()?, |config| {
+        vaults.push((config.local_path, config.provider));
+        true
+    })?;
+    Ok(vaults)
+}
+
 // --- *_in variants take the directory explicitly so tests can use a tempdir
 // without mutating $HOME (which would require unsafe under the 2024 edition,
 // blocked by the crate's `forbid(unsafe_code)` policy).
@@ -377,6 +387,18 @@ fn for_bindings_of_account(
     account_email: &str,
     mut wants_more: impl FnMut(SyncConfig) -> bool,
 ) -> Result<(), ConfigError> {
+    for_bindings(dir, |config| {
+        let is_one = config.provider == SyncProvider::SharePoint
+            && config.account_email.eq_ignore_ascii_case(account_email);
+        !is_one || wants_more(config)
+    })
+}
+
+/// The same for every config that can be read.
+fn for_bindings(
+    dir: &Path,
+    mut wants_more: impl FnMut(SyncConfig) -> bool,
+) -> Result<(), ConfigError> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -396,10 +418,7 @@ fn for_bindings_of_account(
         let Ok(config) = serde_json::from_str::<SyncConfig>(&text) else {
             continue;
         };
-        if config.provider == SyncProvider::SharePoint
-            && config.account_email.eq_ignore_ascii_case(account_email)
-            && !wants_more(config)
-        {
+        if !wants_more(config) {
             break;
         }
     }

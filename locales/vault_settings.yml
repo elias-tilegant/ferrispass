@@ -1,8 +1,388 @@
 _version: 2
-# The page of one vault in the settings.
+# The page of one vault in the settings, what it asks, and Touch ID on the
+# page Locking and copying. The sentences of a row are put together from
+# these, each one complete.
 vault_settings:
+  # The names of the groups, in the column on the left.
+  section:
+    password:
+      en: Password
+      de: Passwort
+    sync:
+      en: Sync
+      de: Abgleich
+    file:
+      en: File
+      de: Datei
+    icons:
+      en: Icons
+      de: Symbole
+    vault:
+      en: Vault
+      de: Tresor
+  locked:
+    state:
+      en: Locked
+      de: Gesperrt
+    more:
+      en: You see more once it is open
+      de: Mehr siehst du, wenn er offen ist
+    unlock:
+      en: Unlock …
+      de: Entsperren …
+  password:
+    change:
+      en: Change …
+      de: Ändern …
+    about:
+      en: The old one still opens older copies.
+      de: Ältere Kopien der Datei lassen sich weiter mit dem alten öffnen.
+    touch_id:
+      en: Touch ID keeps working.
+      de: Touch ID gilt danach weiter.
+  key_file:
+    name:
+      en: Key file %{file}
+      de: Schlüsseldatei %{file}
+    about:
+      en: Without it the vault does not unlock, not even with the password. Keep a copy in another place.
+      de: Ohne sie geht der Tresor nicht auf, auch nicht mit dem Passwort. Bewahr eine Kopie an einem anderen Ort auf.
+  # The step that changes the master password, and how it went.
+  new_password:
+    current:
+      en: Current password
+      de: Bisheriges Passwort
+    new:
+      en: New password
+      de: Neues Passwort
+    again:
+      en: New password again
+      de: Neues Passwort noch einmal
+    change:
+      en: Change
+      de: Ändern
+    empty:
+      en: Enter a new password.
+      de: Gib ein neues Passwort ein.
+    the_same:
+      en: This is the current password.
+      de: Das ist das bisherige Passwort.
+    differs:
+      en: The two new passwords are not the same.
+      de: Die beiden neuen Passwörter sind nicht gleich.
+    locked:
+      en: The vault is locked now.
+      de: Der Tresor ist inzwischen gesperrt.
+    saving:
+      en: Saving the new password ...
+      de: Das neue Passwort wird gesichert ...
+    done:
+      en: The new master password applies now.
+      de: Ab jetzt gilt das neue Master-Passwort.
+    touch_id_goes_on:
+      en: Touch ID works as before.
+      de: Touch ID gilt weiter.
+    touch_id_off:
+      en: Touch ID is off now. Turn it on again if you want to keep using it.
+      de: Touch ID ist jetzt aus. Schalte es neu ein, wenn du es weiter benutzen willst.
+    touch_id_has_the_old:
+      en: The old one is still in your login keychain. Turn Touch ID off and on again.
+      de: Das alte liegt noch in deinem Anmelde-Schlüsselbund. Schalte Touch ID aus und wieder ein.
+    # After the reason why it could not be saved.
+    unchanged:
+      en: The password has not changed.
+      de: Es bleibt beim bisherigen Passwort.
+  sync:
+    up_to_date:
+      en: Up to date, %{time}
+      de: Aktuell, %{time}
+    connecting:
+      en: Connecting ...
+      de: Verbindet ...
+    running:
+      en: Syncing ...
+      de: Gleicht ab ...
+    # Unlocked a moment ago.
+    ready:
+      en: Not synced since you unlocked it
+      de: Seit dem Entsperren nicht abgeglichen
+    offline:
+      en: Offline
+      de: Offline
+    sign_in_needed:
+      en: Sign-in needed
+      de: Anmelden nötig
+    decision:
+      en: Decision needed
+      de: Entscheidung nötig
+    failed:
+      en: Not synced
+      de: Nicht abgeglichen
+    none:
+      en: FerrisPass does not sync this vault
+      de: FerrisPass gleicht diesen Tresor nicht ab
+    # Where it is, below the state.
+    with_account:
+      en: With %{place}, signed in as %{account}.
+      de: Mit %{place}, angemeldet als %{account}.
+    icloud:
+      en: With iCloud Drive. macOS brings it to your other devices.
+      de: Mit iCloud Drive. macOS bringt ihn auf deine anderen Geräte.
+    last:
+      en: Last synced %{when}.
+      de: Zuletzt abgeglichen %{when}.
+    ahead:
+      en: Your latest changes are on this Mac only.
+      de: Deine letzten Änderungen liegen nur auf diesem Mac.
+    did_not_work:
+      en: The last attempt did not work.
+      de: Der letzte Versuch hat nicht geklappt.
+    # It goes on with a new sync, which starts by disconnecting.
+    file_gone:
+      en: The file is no longer in %{place}. Disconnect it and set sync up again.
+      de: Die Datei liegt nicht mehr in %{place}. Trenne sie und richte den Abgleich neu ein.
+    other_password:
+      en: The master password of the copy in %{place} is a different one. If you changed it on another device, change it to the same one here.
+      de: Das Master-Passwort der Kopie in %{place} ist ein anderes. Hast du es auf einem anderen Gerät geändert, ändere es hier auf dasselbe.
+    why_sync:
+      en: With sync you have it on your other Macs as well.
+      de: Mit einem Abgleich hast du ihn auch auf deinen anderen Macs.
+    # A vault whose own file is there, without a sync of FerrisPass.
+    in_icloud:
+      en: The file itself is in iCloud Drive. macOS brings it to your other devices.
+      de: Die Datei selbst liegt in iCloud Drive. macOS bringt sie auf deine anderen Geräte.
+    set_up:
+      en: Set up …
+      de: Einrichten …
+    now:
+      en: Sync now
+      de: Jetzt abgleichen
+    sign_in:
+      en: Sign in
+      de: Anmelden
+    look:
+      en: Look at it …
+      de: Ansehen …
+    disconnect:
+      en: Disconnect …
+      de: Trennen …
+  # The copy in the cloud takes longer to unlock than FerrisPass accepts on
+  # its own.
+  cost:
+    copy:
+      en: The copy in %{place} now takes %{long} to unlock.
+      de: Die Kopie in %{place} braucht zum Entsperren jetzt %{long}.
+    longer:
+      en: longer
+      de: länger
+    seconds:
+      one:
+        en: about %{count} second
+        de: etwa %{count} Sekunde
+      other:
+        en: about %{count} seconds
+        de: etwa %{count} Sekunden
+    minutes:
+      en: more than a minute
+      de: mehr als eine Minute
+    here:
+      en: Here
+      de: Hier
+    there:
+      en: There
+      de: Dort
+    yourself:
+      en: If you made the protection stronger yourself, accept it. If you know nothing about it, leave it.
+      de: Hast du den Schutz selbst verstärkt, übernimm es. Weißt du nichts davon, lass es.
+    rests:
+      en: Sync waits until then.
+      de: Der Abgleich ruht so lange.
+    leave:
+      en: Do not accept
+      de: Nicht übernehmen
+    accept:
+      en: Accept
+      de: Übernehmen
+  tech:
+    # Vaults from before Argon2.
+    aes:
+      en: AES, the older settings
+      de: AES, die älteren Einstellungen
+  often:
+    name:
+      en: Get changes from other devices
+      de: Änderungen anderer Geräte holen
+    # For VoiceOver, on the button with the time.
+    label:
+      en: How often
+      de: Wie oft
+    minutes:
+      one:
+        en: every minute
+        de: jede Minute
+      other:
+        en: every %{count} minutes
+        de: alle %{count} Minuten
+    never:
+      en: never
+      de: nie
+    at_once:
+      en: What you save here is in %{place} right away.
+      de: Was du hier sicherst, liegt gleich in %{place}.
+    only_by_hand:
+      en: They then come only when you save or sync yourself.
+      de: Dann kommen sie erst, wenn du sicherst oder selbst abgleichst.
+    sign_in_ends:
+      en: You have to sign in to Microsoft more often.
+      de: Bei Microsoft musst du dich öfter neu anmelden.
+    every_vault:
+      en: Applies to all vaults.
+      de: Gilt für alle Tresore.
+  file:
+    show:
+      en: Show in Finder
+      de: Im Finder zeigen
+    folder:
+      en: In the folder %{folder}
+      de: Im Ordner %{folder}
+  icons:
+    name:
+      en: Missing website icons
+      de: Fehlende Website-Symbole
+    get:
+      en: Get
+      de: Laden
+    about:
+      en: They come from DuckDuckGo, which then sees which websites you have entries for.
+      de: Kommen von DuckDuckGo. Dort sieht man dann, für welche Websites du Einträge hast.
+    running:
+      en: "%{done} of %{total} looked up"
+      de: "%{done} von %{total} nachgesehen"
+    none_missing:
+      en: None is missing.
+      de: Es fehlt keins.
+    none_found:
+      en: DuckDuckGo has none for the missing ones.
+      de: Für die fehlenden hat DuckDuckGo keins.
+    found:
+      one:
+        en: "%{count} icon came in."
+        de: "%{count} Symbol ist dazugekommen."
+      other:
+        en: "%{count} icons came in."
+        de: "%{count} Symbole sind dazugekommen."
   remove:
+    name:
+      en: Stop showing this vault
+      de: Diesen Tresor nicht mehr zeigen
+    ask:
+      en: Remove …
+      de: Entfernen …
+    do_it:
+      en: Remove
+      de: Entfernen
+    stays:
+      en: The file stays where it is.
+      de: Die Datei bleibt, wo sie ist.
+    # What goes with it, and only what there is.
+    touch_id:
+      en: Touch ID for this vault is deleted.
+      de: Touch ID wird für diesen Tresor gelöscht.
+    sync:
+      en: Sync for this vault is deleted.
+      de: Der Abgleich für diesen Tresor wird gelöscht.
+    both:
+      en: Touch ID and sync for this vault are deleted.
+      de: Touch ID und Abgleich für diesen Tresor werden gelöscht.
+    unsaved:
+      en: Something in it is not saved yet. Save it first.
+      de: Darin ist noch etwas nicht gesichert. Sichere es zuerst.
+    touch_id_stays:
+      en: Its master password could not be deleted from your login keychain, so the vault is still here. Try again.
+      de: Sein Master-Passwort ließ sich nicht aus deinem Anmelde-Schlüsselbund löschen, darum steht der Tresor noch hier. Versuch es noch einmal.
     # A notice. The vault was closed, and its Touch ID is off.
     sync_stays:
       en: “%{vault}” is still in the list. Its sync settings could not be deleted. Try again.
       de: „%{vault}“ steht noch in der Liste. Die Angaben zum Abgleich ließen sich nicht löschen. Versuch es noch einmal.
+  disconnect:
+    do_it:
+      en: Disconnect
+      de: Trennen
+    stays:
+      en: The file stays, here and in %{place}.
+      de: Die Datei bleibt, hier und in %{place}.
+    # The settings of the sync cannot be read, so nobody knows where.
+    stays_here:
+      en: The file on this Mac stays.
+      de: Die Datei auf diesem Mac bleibt.
+    no_more:
+      en: It is no longer synced.
+      de: Abgeglichen wird sie nicht mehr.
+    sign_in_deleted:
+      en: The sign-in to Microsoft is deleted on this Mac.
+      de: Die Anmeldung bei Microsoft wird auf diesem Mac gelöscht.
+    # `vaults` are the names of `count` of them.
+    sign_in_needed:
+      one:
+        en: The sign-in stays too, because %{vaults} still needs it.
+        de: Die Anmeldung bleibt auch, weil %{vaults} sie noch braucht.
+      other:
+        en: The sign-in stays too, because %{vaults} still need it.
+        de: Die Anmeldung bleibt auch, weil %{vaults} sie noch brauchen.
+    and:
+      en: "%{others} and %{last}"
+      de: "%{others} und %{last}"
+  # A day and the time, inside a sentence.
+  when:
+    today:
+      en: today, %{time}
+      de: heute, %{time}
+    yesterday:
+      en: yesterday, %{time}
+      de: gestern, %{time}
+    on_day:
+      en: "%{date}, %{time}"
+      de: "%{date}, %{time}"
+  touch_id:
+    # For VoiceOver, on the switch.
+    switch:
+      en: Touch ID for %{vault}
+      de: Touch ID für %{vault}
+    off:
+      en: You then unlock with your finger. For this FerrisPass puts the master password into your login keychain.
+      de: Du entsperrst dann mit dem Finger. FerrisPass legt dafür das Master-Passwort in deinen Anmelde-Schlüsselbund.
+    turned_on:
+      en: Your login keychain holds the master password for this. When you turn this off, it is deleted there.
+      de: In deinem Anmelde-Schlüsselbund liegt dafür das Master-Passwort. Schaltest du aus, wird es dort gelöscht.
+    limit:
+      en: Whoever knows your Mac password can also add a finger.
+      de: Wer dein Mac-Passwort kennt, kann auch einen Finger hinzufügen.
+    ask:
+      en: Once, the master password of “%{vault}”. FerrisPass puts it into your login keychain.
+      de: Einmal das Master-Passwort von „%{vault}“. FerrisPass legt es in deinen Anmelde-Schlüsselbund.
+    turn_on:
+      en: Turn on
+      de: Einschalten
+    unlock_first:
+      en: Unlock it first to turn this on.
+      de: Entsperre ihn erst, dann kannst du es einschalten.
+    # The vault is open, so a damaged file cannot be the reason.
+    wrong:
+      en: This password doesn’t match.
+      de: Dieses Passwort passt nicht.
+    changing:
+      en: The master password is being changed right now. Try again in a moment.
+      de: Das Master-Passwort wird gerade geändert. Versuch es gleich noch einmal.
+    not_stored:
+      en: Could not be turned on. Try again.
+      de: Ließ sich nicht einschalten. Versuch es noch einmal.
+    not_deleted:
+      en: Could not be deleted. Try again.
+      de: Konnte nicht gelöscht werden. Versuch es noch einmal.
+    mac_password:
+      name:
+        en: With the Mac password as well
+        de: Auch mit dem Mac-Passwort
+      about:
+        en: Instead of your finger you can then use the password you log in to the Mac with.
+        de: Statt des Fingers geht dann auch das Passwort, mit dem du dich am Mac anmeldest.

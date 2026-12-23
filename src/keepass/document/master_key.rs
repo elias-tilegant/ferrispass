@@ -97,16 +97,21 @@ impl VaultDocument {
     /// it is now, the former keys have done their work. They must not stay:
     /// whoever knows an old password could otherwise still bring changes in.
     pub(crate) fn the_cloud_has(&mut self, revision: &str) {
-        // A save that is running holds the lock for as long as it takes. The
-        // push after it asks again.
-        let is_the_file = self.storage.try_lock().is_ok_and(|storage| {
+        // While a save runs, the push after it asks again.
+        if self.is_the_file(revision) {
+            self.forget_former_keys();
+        }
+    }
+
+    /// Whether `revision` is the vault's file as it is now. Not while a save
+    /// runs, which holds the lock for as long as it takes and makes the file
+    /// another one.
+    pub(crate) fn is_the_file(&self, revision: &str) -> bool {
+        self.storage.try_lock().is_ok_and(|storage| {
             storage
                 .as_ref()
                 .is_some_and(|state| state.revision.name() == revision)
-        });
-        if is_the_file {
-            self.forget_former_keys();
-        }
+        })
     }
 
     pub(crate) fn forget_former_keys(&mut self) {

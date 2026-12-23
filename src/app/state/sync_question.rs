@@ -107,7 +107,7 @@ impl AppState {
         }
     }
 
-    fn sync_status_for(&self, target: &Path) -> Option<&SyncStatus> {
+    pub(super) fn sync_status_for(&self, target: &Path) -> Option<&SyncStatus> {
         if self.is_active_vault(target) {
             return Some(&self.sync_status);
         }

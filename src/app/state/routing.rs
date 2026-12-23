@@ -380,6 +380,7 @@ impl AppState {
         // one of the sites that set a status.
         if !matches!(status, SyncStatus::Failed(_)) {
             self.deferred_conflicts.remove(target);
+            self.sync_failures.remove(target);
         }
         if self.is_active_vault(target) {
             self.sync_status = status;
@@ -532,7 +533,7 @@ impl AppState {
         self.parked.get(target).is_some_and(|p| p.sync.is_some())
     }
 
-    pub(super) fn is_unlocked_path(&self, target: &Path) -> bool {
+    pub fn is_unlocked_path(&self, target: &Path) -> bool {
         self.is_active_vault(target) || self.parked.contains_key(target)
     }
 
