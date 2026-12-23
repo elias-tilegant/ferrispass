@@ -15,7 +15,9 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::NaiveDateTime;
-use keepass::db::{Database, Entry, EntryId, EntryMut, EntryRef, History, Times};
+use keepass::db::{
+    AttachmentId, CustomIconId, Database, Entry, EntryId, EntryMut, EntryRef, History, Times,
+};
 use sha2::{Digest as _, Sha256};
 
 use super::document::history_cap;
@@ -98,7 +100,7 @@ fn order_of_a_reversed_list(versions: &[Entry], now: Option<NaiveDateTime>) -> O
 /// the fork's `track_changes`, which puts the version in front of the others.
 pub(crate) fn archive(entry: &mut EntryMut<'_>) {
     append(entry);
-    keep_the_newest(entry);
+    keep_the_newest(entry, &mut Contents::default());
 }
 
 /// Put what an entry holds now behind its earlier versions.
@@ -113,7 +115,8 @@ pub(crate) fn append(entry: &mut EntryMut<'_>) {
 /// merge does not, so repeated merges would grow the vault without bound -
 /// until the 250 MB save limit refuses to write it at all.
 pub(crate) fn enforce_limits(db: &mut Database) {
-    db.foreach_entry_mut(|mut entry| keep_the_newest(&mut entry));
+    let mut contents = Contents::default();
+    db.foreach_entry_mut(|mut entry| keep_the_newest(&mut entry, &mut contents));
 }
 
 /// Drop as many as are over the vault's `HistoryMaxItems`: first second copies
@@ -121,14 +124,14 @@ pub(crate) fn enforce_limits(db: &mut Database) {
 /// front.
 // ponytail: HistoryMaxSize (byte cap) is not enforced, only the item count;
 // add it if vaults with huge notes/attachment history show up in practice.
-fn keep_the_newest(entry: &mut EntryMut<'_>) {
+fn keep_the_newest(entry: &mut EntryMut<'_>, contents: &mut Contents) {
     let now = entry.as_ref();
     let held = now.history.as_ref().map_or(0, |h| h.get_entries().len());
     let Some(cap) = history_cap(now.database()).filter(|cap| held > *cap) else {
         return;
     };
     let mut seen = HashSet::new();
-    let mut only_copy: Vec<bool> = keys(&now, &mut Contents::default())
+    let mut only_copy: Vec<bool> = keys(&now, contents)
         .into_iter()
         .rev()
         .map(|key| seen.insert(key))
@@ -162,9 +165,14 @@ fn key(version: &EntryRef<'_>, contents: &mut Contents) -> Key {
     (time, hasher.finalize().into())
 }
 
-/// Whether two versions hold the same, whenever they were made.
-pub(crate) fn hold_the_same(one: &EntryRef<'_>, other: &EntryRef<'_>) -> bool {
-    key(one, &mut Contents::default()).1 == key(other, &mut Contents::default()).1
+/// Whether two versions hold the same, whenever they were made. With what is
+/// known of the contents of the database each is from.
+pub(crate) fn hold_the_same(
+    one: &EntryRef<'_>,
+    other: &EntryRef<'_>,
+    [here, there]: &mut [Contents; 2],
+) -> bool {
+    key(one, here).1 == key(other, there).1
 }
 
 fn keys(entry: &EntryRef<'_>, contents: &mut Contents) -> Vec<Key> {
@@ -179,10 +187,13 @@ fn earlier<'a>(entry: &'a EntryRef<'_>) -> impl Iterator<Item = EntryRef<'a>> {
 
 /// What the history of an entry is to be after a merge.
 pub(crate) enum Settled {
-    /// The other copy adds nothing, and the merge replaces nothing because
-    /// both are of one time, so the list stays as it is.
+    /// The other copy adds nothing, no limit takes anything away, and the
+    /// merge replaces nothing because both are of one time, so the list stays
+    /// as it is.
     AsItWas(Option<History>),
-    InThisOrder(Vec<Key>),
+    /// What each copy holds, ours first. The order follows after the merge,
+    /// when the vault has the limit it is going to have.
+    Together([Vec<Key>; 2]),
 }
 
 /// Settle the histories of the entries both copies hold, before the fork
@@ -190,22 +201,35 @@ pub(crate) enum Settled {
 /// and comes out in another order for each side.
 pub(crate) fn settle(ours: &Database, theirs: &Database) -> Vec<(EntryId, Settled)> {
     // The number of an attachment or a picture means something in its own
-    // database only, so in two lists that are equal what it stands for is
-    // compared as well.
-    let same_contents = |our: &EntryRef<'_>| {
-        earlier(our).all(|version| {
-            let picture = version.custom_icon();
-            picture.is_none_or(|ours| {
-                let picture = theirs.custom_icon(ours.id());
-                picture.is_some_and(|theirs| ours.data == theirs.data)
-            }) && version.attachments().all(|ours| {
-                let attachment = theirs.attachment(ours.id());
-                attachment.is_some_and(|theirs| ours.data == theirs.data)
-            })
+    // database only, so in two lists that are equal what it stands for has to
+    // be the same as well. Compared once for each number.
+    let attachments: HashSet<AttachmentId> = ours
+        .iter_all_attachments()
+        .filter(|ours| {
+            let theirs = theirs.attachment(ours.id());
+            theirs.is_some_and(|theirs| ours.data == theirs.data)
         })
+        .map(|same| same.id())
+        .collect();
+    let pictures: HashSet<CustomIconId> = ours
+        .iter_all_custom_icons()
+        .filter(|ours| {
+            let theirs = theirs.custom_icon(ours.id());
+            theirs.is_some_and(|theirs| ours.data == theirs.data)
+        })
+        .map(|same| same.id())
+        .collect();
+    let same_contents = |version: EntryRef<'_>| {
+        let picture = version.custom_icon();
+        picture.is_none_or(|picture| pictures.contains(&picture.id()))
+            && version
+                .attachments()
+                .all(|attachment| attachments.contains(&attachment.id()))
     };
     let (mut our_contents, mut their_contents) = (Contents::default(), Contents::default());
-    let cap = history_cap(ours).unwrap_or(usize::MAX);
+    // The merged vault has one of the two limits.
+    let limits = [ours, theirs].map(|db| history_cap(db).unwrap_or(usize::MAX));
+    let limit = limits[0].min(limits[1]);
     let mut settle_one = |our: &EntryRef<'_>, their: &EntryRef<'_>| {
         let one_time = our.times.last_modification == their.times.last_modification;
         // The merge gives a version without a time the epoch. Both copies get
@@ -215,23 +239,11 @@ pub(crate) fn settle(ours: &Database, theirs: &Database) -> Vec<(EntryId, Settle
             versions.all(|version| version.times.last_modification.is_some())
         });
         let untouched = one_time && dated;
-        if our.history != their.history || !same_contents(our) || !untouched {
+        if our.history != their.history || !untouched || !earlier(our).all(same_contents) {
             let ours = keys(our, &mut our_contents);
-            let mut united = unite(&ours, &keys(their, &mut their_contents));
-            // When the limit leaves nothing but what is here already, our
-            // order stays, behind what is to go. The place of a version is no
-            // reason to write the file, and with two copies that disagree on
-            // it there would be one at every sync.
-            let left = &united[united.len().saturating_sub(cap)..];
-            if left.len() < united.len()
-                && left.len() == ours.len()
-                && ours.iter().all(|key| left.contains(key))
-            {
-                united.retain(|key| !ours.contains(key));
-                united.extend(&ours);
-            }
-            if united != ours || !untouched {
-                return Settled::InThisOrder(united);
+            let theirs = keys(their, &mut their_contents);
+            if unite(&ours, &theirs) != ours || !untouched || ours.len() > limit {
+                return Settled::Together([ours, theirs]);
             }
         }
         Settled::AsItWas(our.history.clone())
@@ -251,6 +263,7 @@ pub(crate) fn settle(ours: &Database, theirs: &Database) -> Vec<(EntryId, Settle
 /// settled version is not to be found, the entry keeps all the merge has made.
 pub(crate) fn apply(merged: &mut Database, histories: Vec<(EntryId, Settled)>) {
     let mut contents = Contents::default();
+    let limit = history_cap(merged).unwrap_or(usize::MAX);
     for (id, settled) in histories {
         let Some(mut entry) = merged.entry_mut(id) else {
             continue;
@@ -260,7 +273,7 @@ pub(crate) fn apply(merged: &mut Database, histories: Vec<(EntryId, Settled)>) {
                 entry.history = history;
                 continue;
             }
-            Settled::InThisOrder(order) => order,
+            Settled::Together([ours, theirs]) => unite_within(limit, &ours, &theirs),
         };
         let now = entry.as_ref();
         let found = keys(&now, &mut contents);
@@ -285,6 +298,25 @@ pub(crate) fn apply(merged: &mut Database, histories: Vec<(EntryId, Settled)>) {
         let versions = versions.map(|version| Entry::clone(&version)).collect();
         entry.history = Some(history_of(versions));
     }
+}
+
+/// As [`unite`], with the versions the limit is going to drop in front.
+///
+/// Those have no say in the order of the ones that stay. A file can hold some
+/// that this device has dropped before, and when they counted, the same few
+/// versions could change places at every sync and be saved every time.
+fn unite_within(limit: usize, ours: &[Key], theirs: &[Key]) -> Vec<Key> {
+    let mut united = unite(ours, theirs);
+    let stay: HashSet<Key> = united
+        .split_off(united.len().saturating_sub(limit))
+        .into_iter()
+        .collect();
+    let [ours, theirs] = [ours, theirs].map(|list| -> Vec<Key> {
+        let list = list.iter().filter(|key| stay.contains(key));
+        list.copied().collect()
+    });
+    united.extend(unite(&ours, &theirs));
+    united
 }
 
 /// One order for the versions two copies hold, the same whichever comes
@@ -418,7 +450,7 @@ mod tests {
     fn a_version_that_is_not_there_costs_no_other() {
         let (mut db, id, mut order) = merged_by_the_fork(&[(1, "a"), (2, "b"), (3, "c")]);
         order[0].0 = made_in(8).expect("a time");
-        apply(&mut db, vec![(id, Settled::InThisOrder(order))]);
+        apply(&mut db, vec![(id, Settled::Together([order, Vec::new()]))]);
         assert_eq!(notes(&db, id), ["a", "b", "c"]);
         db.meta.history_max_items = Some(2);
         enforce_limits(&mut db);
@@ -478,7 +510,7 @@ mod tests {
         ] {
             let (mut db, id, mut order) = merged_by_the_fork(&[(1, "a"), beyond, (3, "c")]);
             order.remove(1);
-            apply(&mut db, vec![(id, Settled::InThisOrder(order))]);
+            apply(&mut db, vec![(id, Settled::Together([order, Vec::new()]))]);
             assert_eq!(notes(&db, id), kept, "{beyond:?}");
         }
     }

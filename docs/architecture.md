@@ -247,16 +247,17 @@ and the next save writes the order.
 The fork's merge unites two histories by time alone. It puts versions of one
 second in once more at every merge, so a device never stopped saving, and it
 comes out in another order depending on which copy it started from. `apply_picks`
-therefore settles the order before the merge and applies it after. A version both
-copies hold keeps the place both have it in, and one only one copy holds stays
-between its neighbors there. Where the copies disagree, the one with more
-versions decides, and of two as long a rule that is the same from both sides.
-When the limit leaves just the versions a copy holds already, that copy keeps
-its order. A version the merge archives beyond the settled ones is kept at the
-place its time gives it. The result is put in order the way a file is when it is
-read, because that is how the next device sees it. The version that loses a
-conflict is archived in the copy it comes from, because its attachments and its
-picture are only known there.
+therefore notes what both copies hold before the merge and applies the order
+after it, when the vault has the limit it is going to have. A version both copies
+hold keeps the place both have it in, and one only one copy holds stays between
+its neighbors there. Where the copies disagree, the one with more versions
+decides, and of two as long a rule that is the same from both sides. Versions the
+limit drops have no say in the order of the ones that stay. A version the merge
+archives beyond the noted ones is kept at the place its time gives it. Both
+copies and the result are put in order the way a file is when it is read, because
+that is how the next device sees it. The version that loses a conflict is
+archived in the copy it comes from, because its attachments and its picture are
+only known there.
 
 ## Async runtime
 
