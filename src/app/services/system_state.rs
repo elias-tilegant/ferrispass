@@ -65,13 +65,19 @@ impl SystemState {
     }
 
     fn look(&mut self, cx: &mut Context<Self>) {
-        self.heard(login_item::status(), accessibility::is_trusted(), cx);
+        let (now, wanted) = (login_item::status(), self.login_refused);
+        self.heard(now, wanted, accessibility::is_trusted(), cx);
     }
 
-    fn heard(&mut self, now: LoginItem, may_type: bool, cx: &mut Context<Self>) {
-        let refused = self
-            .login_refused
-            .filter(|wanted| *wanted != is_registered(now));
+    /// `wanted` is what was asked for last, if macOS had not done it before.
+    fn heard(
+        &mut self,
+        now: LoginItem,
+        wanted: Option<bool>,
+        may_type: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let refused = wanted.filter(|wanted| *wanted != is_registered(now));
         if (self.login_item, self.login_refused, self.may_type) != (now, refused, may_type) {
             self.login_item = now;
             self.login_refused = refused;
@@ -124,9 +130,7 @@ pub fn set_login_item(on: bool, cx: &mut App) {
         if is_registered(now) != on {
             now = login_item::set(on);
         }
-        state.login_refused = Some(on);
-        let may_type = state.may_type;
-        state.heard(now, may_type, cx);
+        state.heard(now, Some(on), state.may_type, cx);
     });
 }
 
@@ -297,5 +301,26 @@ mod tests {
         fake::change(LoginItem::On);
         cx.update(look_again);
         assert_eq!(told.get(), 1);
+    }
+
+    /// The switch does not move then, so the sentence below it is all there is
+    /// to see.
+    #[gpui::test]
+    fn a_refusal_draws_the_page_again(cx: &mut TestAppContext) {
+        for (is, wanted) in [(LoginItem::Off, true), (LoginItem::On, false)] {
+            fake::reset();
+            fake::change(is);
+            fake::answer(Answer::Refuses);
+            let state = cx.update(SystemState::handle);
+            cx.update(look_again);
+            let told = Rc::new(Cell::new(0));
+            let count = told.clone();
+            let watching =
+                cx.update(|cx| cx.observe(&state, move |_, _| count.set(count.get() + 1)));
+            cx.update(|cx| set_login_item(wanted, cx));
+            assert_eq!(says(cx), (is, Some(wanted)));
+            assert_eq!(told.get(), 1, "nobody heard that macOS refused {wanted}");
+            drop(watching);
+        }
     }
 }
