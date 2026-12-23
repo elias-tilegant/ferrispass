@@ -139,7 +139,7 @@ fn runs(text: &str, from_right: bool) -> Vec<(String, bool)> {
 /// the right is set word by word, each a text of its own: the words follow
 /// each other from the side the text begins at, and words of the other
 /// direction that belong together stay together.
-pub(super) fn wrapped(text: impl Into<SharedString>) -> Div {
+pub(in crate::ui::ds::components) fn wrapped(text: impl Into<SharedString>) -> Div {
     let text = text.into();
     if !text.chars().any(is_from_the_right) {
         return div().child(text);
