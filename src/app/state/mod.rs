@@ -13,8 +13,8 @@ use crate::domain::{VaultEntry, VaultSnapshot};
 use crate::keepass::limits::KdfCost;
 use crate::keepass::merge::{ConflictKind, ConflictReport, Side};
 use crate::keepass::{
-    DecodedDatabase, Deleted, EditOutcome, EntryDraft, MutationError, OpenedEntry, OtpDisplay,
-    SavePayload, StrengthReport, VaultDocument,
+    DecodedDatabase, Deleted, EditOutcome, EntryDraft, KeyNumber, MutationError, OpenedEntry,
+    OtpDisplay, SavePayload, StrengthReport, VaultDocument,
 };
 use crate::sync::auth::{AccessToken, DeviceCodeChallenge};
 use crate::sync::config::SyncConfig;
@@ -633,7 +633,15 @@ struct QueuedSync {
 struct QueuedSyncRequest {
     session: SyncSession,
     interactive: bool,
-    bytes: Option<Arc<Vec<u8>>>,
+    bytes: Option<PublishedBytes>,
+}
+
+/// What a save has written, on its way to the cloud.
+#[derive(Clone)]
+struct PublishedBytes {
+    bytes: Arc<Vec<u8>>,
+    /// The key that opens them.
+    key: KeyNumber,
 }
 
 /// Redacted by hand: `bytes` is the published KDBX ciphertext, and a derived
@@ -644,7 +652,10 @@ impl std::fmt::Debug for QueuedSyncRequest {
             .debug_struct("QueuedSyncRequest")
             .field("session", &self.session)
             .field("interactive", &self.interactive)
-            .field("bytes", &self.bytes.as_ref().map(|bytes| bytes.len()))
+            .field(
+                "bytes",
+                &self.bytes.as_ref().map(|published| published.bytes.len()),
+            )
             .finish()
     }
 }

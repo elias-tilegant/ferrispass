@@ -298,6 +298,8 @@ impl AppState {
     /// cloud lacks"; without it the next tick reads the difference as an
     /// unsent edit and uploads after every single pull.
     ///
+    /// `key` is that of the merged file, and the cloud copy has it as well.
+    ///
     /// The disk write is the caller's, so a test can drive the decision
     /// without writing into the user's configuration directory.
     pub(super) fn adopt_fast_forward_baseline(
@@ -306,15 +308,16 @@ impl AppState {
         session: SyncSession,
         remote_etag: String,
         merged_bytes: &[u8],
+        key: KeyNumber,
     ) -> Option<SyncConfig> {
         let revision = crate::sync::config::local_revision(merged_bytes);
         let mut updated = None;
         self.with_sync_binding_mut_for_session(target, session, |binding| {
             binding.config.last_etag = remote_etag;
-            binding.config.uploaded_local_revision = Some(revision.clone());
+            binding.config.uploaded_local_revision = Some(revision);
             updated = Some(binding.config.clone());
         });
-        self.the_cloud_has(target, session.vault, &revision);
+        self.the_cloud_has(target, session.vault, key);
         updated
     }
 
@@ -325,6 +328,8 @@ impl AppState {
     /// written before the field existed reads as ahead, which costs one
     /// upload rather than stranding an edit.
     ///
+    /// `key` is the one that opens what was sent, or one from before it.
+    ///
     /// The disk write is the caller's, so a test can drive the decision
     /// without writing into the user's configuration directory. Both call
     /// sites sit inside spawn closures no test can reach.
@@ -334,14 +339,15 @@ impl AppState {
         session: SyncSession,
         new_etag: String,
         uploaded_revision: String,
+        key: KeyNumber,
     ) -> Option<SyncConfig> {
         let mut updated = None;
         self.with_sync_binding_mut_for_session(target, session, |binding| {
             binding.config.last_etag = new_etag;
-            binding.config.uploaded_local_revision = Some(uploaded_revision.clone());
+            binding.config.uploaded_local_revision = Some(uploaded_revision);
             updated = Some(binding.config.clone());
         });
-        self.the_cloud_has(target, session.vault, &uploaded_revision);
+        self.the_cloud_has(target, session.vault, key);
         updated
     }
 

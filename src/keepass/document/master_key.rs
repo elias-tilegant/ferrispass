@@ -24,6 +24,11 @@ pub(crate) struct NewKey {
     changed: NaiveDateTime,
 }
 
+/// Which key it is since the vault was unlocked, counted from the one it was
+/// unlocked with. Says nothing about the key itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct KeyNumber(u32);
+
 impl fmt::Debug for NewKey {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("NewKey").finish_non_exhaustive()
@@ -69,14 +74,15 @@ impl VaultDocument {
     }
 
     /// The file has `new` now. The key from before stays until
-    /// [`Self::the_cloud_has`] the file with the new one, if there is a cloud
+    /// [`Self::the_cloud_has`] a file with the new one, if there is a cloud
     /// copy: somebody may have changed that copy meanwhile, and it still opens
     /// with the old key alone.
     pub(crate) fn take_key(&mut self, new: NewKey, has_cloud_copy: bool) {
         let before = std::mem::replace(&mut self.database_key, new.key);
         if has_cloud_copy {
-            self.former_keys.push(before);
+            self.former_keys.push((self.key_number, before));
         }
+        self.key_number = KeyNumber(self.key_number.0 + 1);
         self.has_password = true;
         self.database.meta.master_key_changed = Some(new.changed);
         // A merge that was worked out before has the old date in it, and does
@@ -86,21 +92,25 @@ impl VaultDocument {
 
     /// The keys the cloud copy may have, the likeliest first.
     pub(crate) fn keys_of_the_cloud_copy(&self) -> Vec<DatabaseKey> {
-        let former = self.former_keys.iter().rev();
+        let former = self.former_keys.iter().rev().map(|(_, key)| key);
         std::iter::once(&self.database_key)
             .chain(former)
             .cloned()
             .collect()
     }
 
-    /// The cloud copy is the file with this revision. If that is the file as
-    /// it is now, the former keys have done their work. They must not stay:
-    /// whoever knows an old password could otherwise still bring changes in.
-    pub(crate) fn the_cloud_has(&mut self, revision: &str) {
-        // While a save runs, the push after it asks again.
-        if self.is_the_file(revision) {
-            self.forget_former_keys();
-        }
+    /// Which of the vault's keys it has now. What is sent to the cloud takes
+    /// this along, taken no later than its bytes.
+    pub(crate) fn key_number(&self) -> KeyNumber {
+        self.key_number
+    }
+
+    /// The cloud has a file with this key, or one that came after it. The keys
+    /// before it have done their work then, also if the vault was saved again
+    /// meanwhile. They must not stay: whoever knows an old password could
+    /// otherwise still bring changes in.
+    pub(crate) fn the_cloud_has(&mut self, sent: KeyNumber) {
+        self.former_keys.retain(|(number, _)| *number >= sent);
     }
 
     /// Whether `revision` is the vault's file as it is now. Not while a save

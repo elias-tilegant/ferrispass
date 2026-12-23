@@ -234,6 +234,13 @@ use crate::sync::auth::AccessToken;
 use crate::sync::config::{SyncConfig, SyncProvider};
 use std::time::{Duration, SystemTime};
 
+fn published(bytes: Arc<Vec<u8>>) -> Option<PublishedBytes> {
+    Some(PublishedBytes {
+        bytes,
+        key: KeyNumber::default(),
+    })
+}
+
 fn fake_binding(email: &str) -> SyncBinding {
     SyncBinding {
         config: SyncConfig {
@@ -487,7 +494,7 @@ fn queued_sync_replaces_all_old_state_for_a_reopened_session() {
     queued.queue(QueuedSyncRequest {
         session: sync_session_of(old_session),
         interactive: false,
-        bytes: Some(old_bytes.clone()),
+        bytes: published(old_bytes.clone()),
     });
     queued.queue(QueuedSyncRequest {
         session: sync_session_of(old_session),
@@ -501,7 +508,7 @@ fn queued_sync_replaces_all_old_state_for_a_reopened_session() {
     queued.queue(QueuedSyncRequest {
         session: sync_session_of(new_session),
         interactive: false,
-        bytes: Some(new_bytes.clone()),
+        bytes: published(new_bytes.clone()),
     });
     let reopened = queued.pending.as_ref().expect("replacement request");
     assert_eq!(queued.owner, sync_session_of(old_session));
@@ -511,7 +518,7 @@ fn queued_sync_replaces_all_old_state_for_a_reopened_session() {
         reopened
             .bytes
             .as_ref()
-            .is_some_and(|b| Arc::ptr_eq(b, &new_bytes))
+            .is_some_and(|published| Arc::ptr_eq(&published.bytes, &new_bytes))
     );
 }
 
@@ -727,6 +734,7 @@ fn a_fast_forward_records_the_merged_file_as_the_new_baseline() {
             sync_session_of(session_id),
             "etag-after".into(),
             merged_bytes,
+            KeyNumber::default(),
         )
         .expect("the vault is still open, so there is a binding to update");
 
@@ -949,7 +957,13 @@ fn an_answer_from_the_provider_the_user_left_is_refused() {
     );
     assert!(
         state
-            .record_upload_baseline(&vault, in_flight, "etag-a".into(), "rev-a".into())
+            .record_upload_baseline(
+                &vault,
+                in_flight,
+                "etag-a".into(),
+                "rev-a".into(),
+                KeyNumber::default()
+            )
             .is_none(),
         "nor report its upload as this one's"
     );
@@ -1009,6 +1023,7 @@ fn a_successful_upload_records_what_it_sent() {
             sync_session_of(session_id),
             "etag-from-server".into(),
             crate::sync::config::local_revision(sent),
+            KeyNumber::default(),
         )
         .expect("the vault is open, so there is a binding to update");
 
@@ -1031,6 +1046,7 @@ fn a_successful_upload_records_what_it_sent() {
             sync_session_of(session_id),
             "etag-late".into(),
             crate::sync::config::local_revision(sent),
+            KeyNumber::default(),
         )
         .expect("the parked vault still has its binding");
     assert_eq!(parked.last_etag, "etag-late");
@@ -1137,7 +1153,7 @@ fn a_queued_push_survives_another_vault_queueing_and_restoring() {
         QueuedSyncRequest {
             session: sync_session_of(session_a),
             interactive: false,
-            bytes: Some(Arc::new(b"vault-a-bytes".to_vec())),
+            bytes: published(Arc::new(b"vault-a-bytes".to_vec())),
         },
     );
     state.park_active();
@@ -1149,7 +1165,7 @@ fn a_queued_push_survives_another_vault_queueing_and_restoring() {
         QueuedSyncRequest {
             session: sync_session_of(session_b),
             interactive: false,
-            bytes: Some(Arc::new(b"vault-b-bytes".to_vec())),
+            bytes: published(Arc::new(b"vault-b-bytes".to_vec())),
         },
     );
 
@@ -1158,7 +1174,7 @@ fn a_queued_push_survives_another_vault_queueing_and_restoring() {
         .expect("vault A's push is still queued");
     assert_eq!(replayed_a.session, sync_session_of(session_a));
     assert_eq!(
-        replayed_a.bytes.as_deref().map(Vec::as_slice),
+        replayed_a.bytes.as_ref().map(|sent| sent.bytes.as_slice()),
         Some(b"vault-a-bytes".as_slice()),
         "vault A replays its own bytes"
     );
@@ -1180,7 +1196,7 @@ fn a_queued_push_debug_omits_the_vault_bytes() {
     let request = QueuedSyncRequest {
         session: sync_session_of(VaultSessionId::next()),
         interactive: true,
-        bytes: Some(Arc::new(b"KDBX-ciphertext-marker".to_vec())),
+        bytes: published(Arc::new(b"KDBX-ciphertext-marker".to_vec())),
     };
 
     let rendered = format!("{request:?}");
@@ -1208,7 +1224,7 @@ fn a_queued_push_from_a_dead_session_is_dropped() {
         QueuedSyncRequest {
             session: sync_session_of(first_session),
             interactive: false,
-            bytes: Some(Arc::new(b"stale".to_vec())),
+            bytes: published(Arc::new(b"stale".to_vec())),
         },
     );
 

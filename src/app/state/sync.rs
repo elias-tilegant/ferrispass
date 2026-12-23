@@ -39,7 +39,7 @@ impl AppState {
         target: &Path,
         session: SyncSession,
         interactive: bool,
-        published_bytes: Option<Arc<Vec<u8>>>,
+        published: Option<PublishedBytes>,
         cx: &mut Context<Self>,
     ) {
         if !self.sync_session_is_current(target, session) {
@@ -53,7 +53,7 @@ impl AppState {
             queued.queue(QueuedSyncRequest {
                 session,
                 interactive,
-                bytes: published_bytes,
+                bytes: published,
             });
             return;
         }
@@ -70,18 +70,26 @@ impl AppState {
                 QueuedSyncRequest {
                     session,
                     interactive,
-                    bytes: published_bytes,
+                    bytes: published,
                 },
             );
             self.try_restore_sync_binding(target.to_path_buf(), cx);
             return;
         };
-        let bytes_source = match published_bytes {
-            Some(bytes) => BytesSource::Published(bytes),
-            None => match self.current_bytes_reader_for_session(target, session.vault) {
-                Some(reader) => BytesSource::Read(Box::new(reader)),
-                None => return,
-            },
+        let (bytes_source, key) = match published {
+            Some(PublishedBytes { bytes, key }) => (BytesSource::Published(bytes), key),
+            None => {
+                let Some(reader) = self.current_bytes_reader_for_session(target, session.vault)
+                else {
+                    return;
+                };
+                // The key from before the file is read. What is read opens
+                // with that one or with one that came after it.
+                let Some(document) = self.document_for_session(target, session.vault) else {
+                    return;
+                };
+                (BytesSource::Read(Box::new(reader)), document.key_number())
+            }
         };
         let local_path = target.to_path_buf();
         self.syncs_in_flight
@@ -148,6 +156,7 @@ impl AppState {
                                     session,
                                     new_etag,
                                     uploaded_revision,
+                                    key,
                                 ) {
                                     let _ = crate::sync::config::save(&config);
                                 }
@@ -879,6 +888,8 @@ impl AppState {
         };
         let payload = document.save_payload_for_database(merged);
         let known_icons = document.known_icons();
+        // The merge is given up if the vault gets another key meanwhile.
+        let key = document.key_number();
 
         // Hold the per-path save slot for the whole of phase 1 so ordinary
         // saves queue behind the merge write instead of racing it on disk.
@@ -1113,6 +1124,7 @@ impl AppState {
                         session,
                         if_match.clone(),
                         &published_bytes,
+                        key,
                     ) {
                         // Best effort: a failed write means the next start
                         // re-detects the difference and uploads once.
@@ -1182,6 +1194,7 @@ impl AppState {
                                 session,
                                 new_etag,
                                 uploaded_revision,
+                                key,
                             ) {
                                 let _ = crate::sync::config::save(&config);
                             }

@@ -22,7 +22,7 @@ pub use entry_edit::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryField, FieldQuestion, FieldValue, FieldWrite,
     OpenedEntry, merge_edit,
 };
-pub(crate) use master_key::{NewKey, is_wrong_key, open_with_one_of};
+pub(crate) use master_key::{KeyNumber, NewKey, is_wrong_key, open_with_one_of};
 
 /// Tag we use to mark favourites. Compared case-insensitively on read so
 /// vaults that already use "favorite" / "FAVORITE" / etc. just work.
@@ -76,7 +76,9 @@ pub struct VaultDocument {
     database_key: DatabaseKey,
     /// Keys this vault had before, the newest last, for as long as its cloud
     /// copy may still have one of them.
-    former_keys: Vec<DatabaseKey>,
+    former_keys: Vec<(KeyNumber, DatabaseKey)>,
+    /// Which key this one is since the unlock.
+    key_number: KeyNumber,
     /// Whether there is a password in the key, or a key file alone.
     has_password: bool,
     /// Monotonic mutation counter. Every mutator funnels through
@@ -186,6 +188,7 @@ impl VaultDocument {
             keyfile_path,
             database_key,
             former_keys: Vec::new(),
+            key_number: KeyNumber::default(),
             has_password: true,
             generation: 0,
             storage: Arc::new(Mutex::new(None)),
@@ -214,6 +217,7 @@ impl VaultDocument {
             keyfile_path,
             database_key,
             former_keys: Vec::new(),
+            key_number: KeyNumber::default(),
             has_password: true,
             generation: 0,
             storage: Arc::new(Mutex::new(Some(StorageState {

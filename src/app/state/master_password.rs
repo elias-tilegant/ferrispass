@@ -265,10 +265,10 @@ impl AppState {
         }
     }
 
-    /// The cloud copy is the file with this revision.
-    pub(super) fn the_cloud_has(&mut self, target: &Path, session: VaultSessionId, revision: &str) {
+    /// The cloud copy opens with this key, or with one that came after it.
+    pub(super) fn the_cloud_has(&mut self, target: &Path, session: VaultSessionId, key: KeyNumber) {
         if let Some(document) = self.document_mut_for_session(target, session) {
-            document.the_cloud_has(revision);
+            document.the_cloud_has(key);
         }
     }
 

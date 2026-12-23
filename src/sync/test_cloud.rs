@@ -1,0 +1,84 @@
+//! A cloud in memory, for tests that let a sync go all the way.
+//!
+//! It stands where the calls to iCloud Drive are, and belongs to one test
+//! thread. Without it a sync in a test ends at a bookmark that is none.
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+
+use super::icloud::{ICloudError, ICloudRead, revision};
+
+struct Held {
+    copy: Vec<u8>,
+    online: bool,
+}
+
+thread_local! {
+    static CLOUD: RefCell<Option<Held>> = const { RefCell::new(None) };
+}
+
+/// The cloud of this test. It goes when this goes.
+pub(crate) struct TestCloud(());
+
+impl TestCloud {
+    /// One that has `copy`, and is online.
+    pub(crate) fn with(copy: Vec<u8>) -> Self {
+        let before = CLOUD.replace(Some(Held { copy, online: true }));
+        assert!(before.is_none(), "one cloud for each test");
+        Self(())
+    }
+
+    pub(crate) fn copy(&self) -> Vec<u8> {
+        self.held(|held| held.copy.clone())
+    }
+
+    /// Another device has written `copy`.
+    pub(crate) fn put(&self, copy: Vec<u8>) {
+        self.held(|held| held.copy = copy);
+    }
+
+    pub(crate) fn go_online(&self, online: bool) {
+        self.held(|held| held.online = online);
+    }
+
+    fn held<T>(&self, with: impl FnOnce(&mut Held) -> T) -> T {
+        CLOUD.with_borrow_mut(|held| with(held.as_mut().expect("it is there")))
+    }
+}
+
+impl Drop for TestCloud {
+    fn drop(&mut self) {
+        CLOUD.set(None);
+    }
+}
+
+fn answer(held: &Held) -> Result<ICloudRead, ICloudError> {
+    if !held.online {
+        return Err(ICloudError::Coordination("offline".into()));
+    }
+    Ok(ICloudRead {
+        path: PathBuf::from("/nowhere/personal.kdbx"),
+        revision: revision(&held.copy),
+        bytes: held.copy.clone(),
+        refreshed_bookmark: "not a bookmark".into(),
+    })
+}
+
+/// What [`super::icloud::read`] answers in a test with a cloud.
+pub(super) fn read() -> Option<Result<ICloudRead, ICloudError>> {
+    CLOUD.with_borrow(|held| held.as_ref().map(answer))
+}
+
+/// What [`super::icloud::publish`] does in a test with a cloud.
+pub(super) fn publish(expected: &str, bytes: &[u8]) -> Option<Result<ICloudRead, ICloudError>> {
+    CLOUD.with_borrow_mut(|held| {
+        let held = held.as_mut()?;
+        if held.online {
+            if revision(&held.copy) != expected {
+                return Some(Err(ICloudError::Conflict));
+            }
+            held.copy = bytes.to_vec();
+        }
+        Some(answer(held))
+    })
+}

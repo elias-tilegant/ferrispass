@@ -180,6 +180,15 @@ impl File {
         Some(entry.fields().username.clone())
     }
 
+    /// When the entry was changed last, as the file has it.
+    fn changed_at(&self, password: &str) -> chrono::NaiveDateTime {
+        let document = self.opened_with(password).expect("the password fits");
+        let mut entries = document.database().iter_all_entries();
+        let entry = entries.find(|entry| entry.id().to_string() == self.entry);
+        let times = &entry.expect("it is there").times;
+        times.last_modification.expect("it has a time")
+    }
+
     fn away(&self) -> PathBuf {
         self.path.with_extension("away")
     }
@@ -518,6 +527,36 @@ fn discarding_what_is_unsaved_discards_the_new_password(cx: &mut TestAppContext)
     assert!(app.is_settled(cx));
 }
 
+/// The file has the new password already, and the app has not heard of it yet.
+/// "Discard" comes too late then, and nobody is told that the old one still
+/// opens it.
+#[gpui::test]
+fn a_new_password_that_is_in_the_file_is_not_discarded(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("personal.kdbx", cx);
+    app.use_touch_id(&file, OLD, cx);
+    app.start(&file, OLD, NEW, cx).expect("it begins");
+    assert!(!app.lock(cx));
+    while file.opened_with(NEW).is_none() {
+        assert!(cx.executor().tick(), "it was not written");
+    }
+    app.state.update(cx, |state, _| {
+        state.deferred_lock_since =
+            std::time::Instant::now().checked_sub(DEFERRED_LOCK_STUCK_AFTER);
+        assert!(state.deferred_discard_is_offered());
+        assert!(!state.discard_deferred_saves_and_lock_now());
+    });
+    assert_eq!(app.result(&file, cx), Some(PasswordChange::Running));
+    cx.run_until_parked();
+    let touch_id = TouchIdAfterwards::TurnedOff;
+    assert_eq!(
+        app.result(&file, cx),
+        Some(PasswordChange::Done { touch_id })
+    );
+    assert_eq!(app.keychain.entry_count(), 0, "the old one is out");
+    assert!(app.is_settled(cx));
+}
+
 /// The file has the new password, and only macOS's word is missing. The save
 /// that asks again must not write it once more, and not with the old one.
 #[gpui::test]
@@ -566,3 +605,4 @@ fn a_change_on_its_way_prints_no_password(cx: &mut TestAppContext) {
 
 mod cloud;
 mod random;
+mod random_cloud;

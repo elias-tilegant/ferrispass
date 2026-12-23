@@ -280,9 +280,19 @@ impl AppState {
                     // The sync that follows belongs to whatever relationship
                     // this vault has *now*: the save carried none of its own.
                     && let Some(session) = state.sync_session_for(&target)
+                    && let Some(document) = state.document_for_session(&target, session_id)
                 {
-                    let bytes = receipt.expect("durable save has a receipt").bytes();
-                    state.sync_now_for_path_inner(&target, session, sync_after, Some(bytes), cx);
+                    let published = PublishedBytes {
+                        bytes: receipt.expect("durable save has a receipt").bytes(),
+                        key: document.key_number(),
+                    };
+                    state.sync_now_for_path_inner(
+                        &target,
+                        session,
+                        sync_after,
+                        Some(published),
+                        cx,
+                    );
                 }
             });
         })

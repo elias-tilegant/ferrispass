@@ -14,7 +14,7 @@ What the page of a vault and the Touch ID rows in the new settings need from the
 - The file notes the time of the change (`MasterKeyChanged`).
 - The key file stays what it was. The unlock screen suggests the key file next to the vault, so a vault that lost its own would be refused there with the right password. That has to change first.
 
-**Synced vaults.** The copy in the cloud has the old password until the next upload. If another device writes to it before that, the merge opens it with the former key, which stays in memory until the cloud has the new file, the sync ends or a lock comes. Another device then finds a copy it cannot open. Its sync asks (`SyncQuestion::OtherPassword`) instead of failing, and goes on once the password was changed there to the same one, or the vault was unlocked with the new one.
+**Synced vaults.** The copy in the cloud has the old password until the next upload. If another device writes to it before that, the merge opens it with the former key, which stays in memory until the cloud has a file with the new one, the sync ends or a lock comes. Each key has a number, and what is sent takes the number of its key along, so an edit during the upload does not keep the old key any longer. Another device then finds a copy it cannot open. Its sync asks (`SyncQuestion::OtherPassword`) instead of failing, and goes on once the password was changed there to the same one, or the vault was unlocked with the new one.
 
 `judge` is a parameter with the signature of `judge_master_password` in the first start: the password, and the names somebody would try first. The state adds the name of the vault to them.
 

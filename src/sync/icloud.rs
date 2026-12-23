@@ -140,6 +140,10 @@ pub fn is_icloud_item(path: &Path) -> bool {
 }
 
 pub fn read(bookmark: &str) -> Result<ICloudRead, ICloudError> {
+    #[cfg(test)]
+    if let Some(answer) = super::test_cloud::read() {
+        return answer;
+    }
     let (path, stale) = resolve_bookmark(bookmark)?;
     validate_existing_remote(&path)?;
     platform::request_download(&path)?;
@@ -164,6 +168,10 @@ pub fn publish(
     expected_revision: &str,
     bytes: &[u8],
 ) -> Result<ICloudRead, ICloudError> {
+    #[cfg(test)]
+    if let Some(answer) = super::test_cloud::publish(expected_revision, bytes) {
+        return answer;
+    }
     let before = read(bookmark)?;
     if before.revision != expected_revision {
         return Err(ICloudError::Conflict);

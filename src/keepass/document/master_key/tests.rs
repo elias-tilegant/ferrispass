@@ -167,15 +167,13 @@ fn a_cloud_copy_opens_with_a_former_key_until_it_has_the_new_one() {
     let bench = bench(OLD, false);
     let mut document = bench.open(OLD).expect("it opens");
     let old_copy = fs::read(&bench.path).expect("the file");
-    let revision =
-        |path: &Path| crate::sync::config::local_revision(&fs::read(path).expect("the file"));
-    let old_revision = revision(&bench.path);
-
+    let mut numbers = vec![document.key_number()];
     for password in ["second", "third"] {
         let new = document.new_key(password);
         let payload = document.save_payload().with_key(&new);
         payload.save_to(&bench.path).expect("it is saved");
         document.take_key(new, true);
+        numbers.push(document.key_number());
     }
     let (_, key) = open_with_one_of(&old_copy, document.keys_of_the_cloud_copy())
         .expect("the first key still fits");
@@ -184,11 +182,15 @@ fn a_cloud_copy_opens_with_a_former_key_until_it_has_the_new_one() {
     let (_, key) = open_with_one_of(&current, document.keys_of_the_cloud_copy()).expect("opens");
     assert_eq!(key, 0);
 
-    // A push from before the change says nothing about the new key.
-    document.the_cloud_has(&old_revision);
-    assert_eq!(document.former_key_count(), 2);
-    document.the_cloud_has(&revision(&bench.path));
-    assert_eq!(document.former_key_count(), 0);
+    // A push from before the changes says nothing about the new keys, and one
+    // from between them ends the first.
+    let left = [2, 1, 0].into_iter();
+    for (number, left) in numbers.into_iter().zip(left) {
+        document.the_cloud_has(number);
+        assert_eq!(document.former_key_count(), left);
+        let current = open_with_one_of(&current, document.keys_of_the_cloud_copy());
+        assert_eq!(current.expect("it still opens").1, 0);
+    }
     let error = open_with_one_of(&old_copy, document.keys_of_the_cloud_copy())
         .expect_err("whoever knows the old password is out");
     assert!(is_wrong_key(&error));

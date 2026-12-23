@@ -2,10 +2,12 @@
 //!
 //! The binding is one of iCloud Drive whose bookmark is not one, so a push
 //! ends before it asks macOS for anything. That it fails is how a test sees
-//! that something was to be sent.
+//! that something was to be sent. Where the answer matters, a cloud in memory
+//! gives it.
 
 use super::*;
 use crate::sync::config::{SyncProvider, local_revision};
+use crate::sync::test_cloud::TestCloud;
 
 fn bind(app: &Bench, file: &File, cx: &mut TestAppContext) {
     let mut config = SyncConfig::new_icloud(
@@ -25,6 +27,19 @@ fn bind(app: &Bench, file: &File, cx: &mut TestAppContext) {
     });
 }
 
+/// The same with a cloud that answers. It has the file as it is now.
+pub(super) fn bind_to(app: &Bench, file: &File, cx: &mut TestAppContext) -> TestCloud {
+    bind(app, file, cx);
+    let copy = fs::read(&file.path).expect("the file");
+    app.state.update(cx, |state, _| {
+        let binding = state.sync.as_mut().expect("just bound");
+        binding.config.last_etag = local_revision(&copy);
+        // So that the next unlock finds it too.
+        crate::sync::config::save(&binding.config).expect("it is written");
+    });
+    TestCloud::with(copy)
+}
+
 /// Hands the cloud copy to the merge, as a sync does that finds it changed.
 fn merge(app: &Bench, file: &File, copy: Vec<u8>, cx: &mut TestAppContext) {
     app.state.update(cx, |state, cx| {
@@ -34,15 +49,52 @@ fn merge(app: &Bench, file: &File, copy: Vec<u8>, cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
-/// The copy after another device added an entry to it, still with `password`.
-fn with_theirs(copy: &[u8], password: &str) -> Vec<u8> {
+/// The copy after another device has changed it, still with `password`.
+fn changed(copy: &[u8], password: &str, change: impl FnOnce(&mut Database)) -> Vec<u8> {
     let key = || DatabaseKey::new().with_password(password);
     let mut database = Database::parse(copy, key()).expect("the copy opens");
-    let mut root = database.root_mut();
-    root.add_entry().set_unprotected(fields::TITLE, "Theirs");
+    change(&mut database);
     let mut bytes = Vec::new();
     database.save(&mut bytes, key()).expect("its bytes");
     bytes
+}
+
+pub(super) fn with_entry(copy: &[u8], password: &str, title: &str) -> Vec<u8> {
+    changed(copy, password, |database| {
+        let mut root = database.root_mut();
+        root.add_entry().set_unprotected(fields::TITLE, title);
+    })
+}
+
+/// With another username for an entry, changed at `at`.
+pub(super) fn with_username(
+    copy: &[u8],
+    password: &str,
+    entry: &str,
+    username: &str,
+    at: chrono::NaiveDateTime,
+) -> Vec<u8> {
+    changed(copy, password, |database| {
+        let id = database.iter_all_entries().map(|entry| entry.id());
+        let id = id.into_iter().find(|id| id.to_string() == entry);
+        let mut entry = database
+            .entry_mut(id.expect("it is there"))
+            .expect("it is there");
+        entry.set_unprotected(fields::USERNAME, username);
+        entry.times.last_modification = Some(at);
+    })
+}
+
+fn with_theirs(copy: &[u8], password: &str) -> Vec<u8> {
+    with_entry(copy, password, "Theirs")
+}
+
+fn former_keys(app: &Bench, file: &File, cx: &TestAppContext) -> usize {
+    app.state.read_with(cx, |state, _| {
+        let session = state.vault_session_id_for(&file.path).expect("unlocked");
+        let document = state.document_for_session(&file.path, session);
+        document.expect("unlocked").former_key_count()
+    })
 }
 
 fn entries(file: &File, password: &str) -> usize {
@@ -182,20 +234,15 @@ fn the_old_password_ends_when_the_cloud_has_the_new_one(cx: &mut TestAppContext)
     bind(&app, &file, cx);
     let copy = fs::read(&file.path).expect("the file");
     app.change(&file, cx);
-    let former = |cx: &TestAppContext| {
-        app.state.read_with(cx, |state, _| {
-            let session = state.vault_session_id_for(&file.path).expect("unlocked");
-            let document = state.document_for_session(&file.path, session);
-            document.expect("unlocked").former_key_count()
-        })
-    };
-    assert_eq!(former(cx), 1);
-    app.state.update(cx, |state, _| {
-        let session = state.sync_session_for(&file.path).expect("unlocked");
-        let revision = local_revision(&fs::read(&file.path).expect("the file"));
-        state.record_upload_baseline(&file.path, session, "etag-1".into(), revision);
+    assert_eq!(former_keys(&app, &file, cx), 1);
+    let cloud = TestCloud::with(copy.clone());
+    app.state.update(cx, |state, cx| {
+        state.sync.as_mut().expect("bound").config.last_etag = local_revision(&copy);
+        state.sync_now(cx);
     });
-    assert_eq!(former(cx), 0);
+    cx.run_until_parked();
+    assert_eq!(cloud.copy(), fs::read(&file.path).expect("the file"));
+    assert_eq!(former_keys(&app, &file, cx), 0);
 
     let before = fs::read(&file.path).expect("the file");
     merge(&app, &file, with_theirs(&copy, OLD), cx);
@@ -204,6 +251,100 @@ fn the_old_password_ends_when_the_cloud_has_the_new_one(cx: &mut TestAppContext)
         .state
         .read_with(cx, |state, _| state.sync_question(&file.path));
     assert_eq!(question, Some(SyncQuestion::OtherPassword));
+}
+
+/// The same with an edit while the upload runs. The file on this Mac is ahead
+/// of the cloud again, but the cloud has the new password, and that counts.
+#[gpui::test]
+fn an_edit_during_the_upload_does_not_keep_the_old_password(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("personal.kdbx", cx);
+    let cloud = bind_to(&app, &file, cx);
+    let copy = cloud.copy();
+    app.start(&file, OLD, NEW, cx).expect("it begins");
+    while cloud.copy() == copy {
+        assert!(cx.executor().tick(), "nothing was sent");
+    }
+    assert_eq!(
+        former_keys(&app, &file, cx),
+        1,
+        "nobody has heard of it yet"
+    );
+    app.start_edit(&file, "after", cx);
+    cloud.go_online(false);
+    cx.run_until_parked();
+    assert_ne!(cloud.copy(), fs::read(&file.path).expect("the file"));
+    assert_eq!(former_keys(&app, &file, cx), 0);
+
+    cloud.go_online(true);
+    cloud.put(with_theirs(&copy, OLD));
+    app.state.update(cx, |state, cx| state.sync_now(cx));
+    cx.run_until_parked();
+    let question = app
+        .state
+        .read_with(cx, |state, _| state.sync_question(&file.path));
+    assert_eq!(question, Some(SyncQuestion::OtherPassword));
+    assert_eq!(entries(&file, NEW), 1);
+}
+
+/// An upload from before the change ends after it. The cloud still has the old
+/// password then, and somebody may change the copy with it.
+#[gpui::test]
+fn an_upload_from_before_the_change_keeps_the_old_password(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("personal.kdbx", cx);
+    let cloud = bind_to(&app, &file, cx);
+    let revision = local_revision(&cloud.copy());
+    let before = app.state.read_with(cx, |state, _| {
+        let session = state.vault_session_id_for(&file.path).expect("unlocked");
+        let document = state.document_for_session(&file.path, session);
+        document.expect("unlocked").key_number()
+    });
+    cloud.go_online(false);
+    app.change(&file, cx);
+    app.state.update(cx, |state, _| {
+        let session = state.sync_session_for(&file.path).expect("unlocked");
+        state.record_upload_baseline(&file.path, session, revision.clone(), revision, before);
+    });
+    assert_eq!(former_keys(&app, &file, cx), 1);
+    cloud.go_online(true);
+    cloud.put(with_theirs(&cloud.copy(), OLD));
+    app.state.update(cx, |state, cx| state.sync_now(cx));
+    cx.run_until_parked();
+    assert_eq!(entries(&file, NEW), 2, "their entry is in");
+    assert_eq!(cloud.copy(), fs::read(&file.path).expect("the file"));
+    assert_eq!(former_keys(&app, &file, cx), 0);
+}
+
+/// Both have changed the same entry in the same second, and theirs is taken
+/// for everything. Nothing of this Mac is in the result, but the copy still
+/// has the old password, so it gets the file all the same.
+#[gpui::test]
+fn a_conflict_that_they_win_still_gives_the_copy_the_new_password(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("personal.kdbx", cx);
+    let cloud = bind_to(&app, &file, cx);
+    cloud.go_online(false);
+    app.start_edit(&file, "ours", cx);
+    cx.run_until_parked();
+    app.change(&file, cx);
+    let at = file.changed_at(NEW);
+    cloud.put(with_username(&cloud.copy(), OLD, &file.entry, "theirs", at));
+    cloud.go_online(true);
+    app.state.update(cx, |state, cx| state.sync_now(cx));
+    cx.run_until_parked();
+    app.state.update(cx, |state, cx| {
+        assert!(matches!(state.sync_status(), SyncStatus::Conflict(_)));
+        state.set_all_conflict_picks(Side::Remote, cx);
+        state.apply_conflict_resolution(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(file.username(NEW).as_deref(), Some("theirs"));
+    assert_eq!(cloud.copy(), fs::read(&file.path).expect("the file"));
+    assert_eq!(former_keys(&app, &file, cx), 0);
+    app.state.read_with(cx, |state, _| {
+        assert!(matches!(state.sync_status(), SyncStatus::Synced { .. }));
+    });
 }
 
 /// The save before the change left its push to the change. When that fails,
@@ -264,6 +405,8 @@ fn the_same_change_on_the_other_device_lets_it_sync_again(cx: &mut TestAppContex
     assert_eq!(entries(&file, OLD), 1);
 
     app.change(&file, cx);
+    // The question goes with a sync, and does not only go.
+    assert_eq!(question(cx), None);
     assert!(wanted_to_send(&app, cx), "the copy may open now");
     merge(&app, &file, copy, cx);
     assert!(!wanted_to_send(&app, cx), "both have everything");
@@ -278,16 +421,9 @@ fn the_old_password_ends_with_the_sync(cx: &mut TestAppContext) {
     let file = app.open("personal.kdbx", cx);
     bind(&app, &file, cx);
     app.change(&file, cx);
-    let kept = |cx: &TestAppContext| {
-        app.state.read_with(cx, |state, _| {
-            let session = state.vault_session_id_for(&file.path).expect("unlocked");
-            let document = state.document_for_session(&file.path, session);
-            document.expect("unlocked").former_key_count()
-        })
-    };
-    assert_eq!(kept(cx), 1);
+    assert_eq!(former_keys(&app, &file, cx), 1);
     app.state
         .update(cx, |state, cx| state.disconnect_sync_for(&file.path, cx));
     cx.run_until_parked();
-    assert_eq!(kept(cx), 0);
+    assert_eq!(former_keys(&app, &file, cx), 0);
 }

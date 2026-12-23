@@ -4,10 +4,14 @@
 use super::*;
 
 /// Numbers that look random and are the same in every run.
-struct Dice(u64);
+pub(super) struct Dice(u64);
 
 impl Dice {
-    fn roll(&mut self, sides: u64) -> u64 {
+    pub(super) fn new(seed: u64) -> Self {
+        Self(seed)
+    }
+
+    pub(super) fn roll(&mut self, sides: u64) -> u64 {
         // SplitMix64.
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut mixed = self.0;
@@ -185,7 +189,7 @@ fn the_file_the_vault_and_the_keychain_always_agree(cx: &mut TestAppContext) {
             broken: false,
             keeps_an_old_one: false,
         };
-        let mut dice = Dice(seed);
+        let mut dice = Dice::new(seed);
         for _ in 0..40 {
             run.step(&mut dice, cx);
         }

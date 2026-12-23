@@ -25,4 +25,6 @@ pub mod icloud;
 pub mod lock;
 pub mod provider;
 pub mod service;
+#[cfg(test)]
+pub(crate) mod test_cloud;
 pub mod tokens;
