@@ -4365,7 +4365,7 @@ mod tests {
             new.times.location_changed = ago(60);
             new.id()
         };
-        // KeePassXC leaves the modification time alone when it moves an entry.
+        // Some programs leave the modification time alone when they move an entry.
         let [moved, moved_here] = [ago(9000), ago(60)].map(|changed| {
             let mut db = base.clone();
             let mut entry = db.entry_mut(known).expect("entry");
@@ -4456,6 +4456,114 @@ mod tests {
             assert_eq!(inner.parent().expect("a parent").id(), elsewhere);
             assert!(merged.group(folder).is_none());
         }
+    }
+
+    /// A vault with a recycle bin: an entry and a folder in it, which holds
+    /// an entry with an earlier version and a file, and below that one more.
+    /// The second copy is of a device that has emptied the bin ten minutes ago.
+    fn with_a_bin_emptied_elsewhere() -> ([Database; 2], GroupId, [EntryId; 3]) {
+        let ago = |seconds| Some(Times::now() - chrono::TimeDelta::seconds(seconds));
+        let mut base = Database::new();
+        let bin = base.root_mut().add_group().id();
+        base.meta.recyclebin_enabled = Some(true);
+        base.meta.recyclebin_uuid = Some(bin.uuid());
+        let folder = base.group_mut(bin).expect("bin").add_group().id();
+        let inner = base.group_mut(folder).expect("folder").add_group().id();
+        let entries = [bin, folder, inner].map(|parent| {
+            let mut parent = base.group_mut(parent).expect("folder");
+            let mut entry = parent.add_entry();
+            entry.set_protected(fields::PASSWORD, "the first one");
+            entry.times.last_modification = ago(9500);
+            entry.edit_tracking(|entry| entry.set_protected(fields::PASSWORD, "secret"));
+            entry.add_attachment("codes.txt", Value::Unprotected(b"1 2 3".to_vec()));
+            entry.times.last_modification = ago(9000);
+            entry.times.location_changed = ago(9000);
+            entry.id()
+        });
+        for id in [bin, folder, inner] {
+            let times = &mut base.group_mut(id).expect("folder").times;
+            times.last_modification = ago(9000);
+            times.location_changed = ago(9000);
+        }
+        let mut emptied = base.clone();
+        let mut group = emptied.group_mut(folder).expect("folder");
+        group.track_changes().remove().expect("not the root");
+        let mut entry = emptied.entry_mut(entries[0]).expect("entry");
+        entry.track_changes().remove();
+        for deleted in emptied.deleted_objects.values_mut() {
+            *deleted = ago(600);
+        }
+        ([base, emptied], folder, entries)
+    }
+
+    /// Both devices merge, with nothing to decide. Each of `kept` is where it
+    /// is in `ours`, with all it holds, the other entries are gone, and then
+    /// the two are at rest.
+    #[track_caller]
+    fn assert_kept(ours: &Database, emptied: &Database, kept: &[EntryId]) {
+        let [here, there] = [(ours, emptied), (emptied, ours)].map(|(local, remote)| {
+            assert!(!diff(local, remote).needs_a_decision());
+            merged_with(local, remote, Side::Local)
+        });
+        for merged in [&here, &there] {
+            assert_eq!(merged.num_entries(), kept.len());
+            for id in kept {
+                let entry = merged.entry(*id).expect("the entry");
+                let before = ours.entry(*id).expect("entry");
+                assert_eq!(entry.parent().id(), before.parent().id());
+                assert_eq!(entry.get(fields::PASSWORD), before.get(fields::PASSWORD));
+                let file = entry.attachments().next().expect("the file");
+                assert_eq!(*file.data.get(), b"1 2 3".to_vec());
+                assert_eq!(earlier_passwords(merged, *id), earlier_passwords(ours, *id));
+            }
+        }
+        assert!(diff(&here, &there).is_clean());
+        assert!(diff(&there, &here).is_clean());
+        assert!(merged_with(&here, &there, Side::Local) == here);
+    }
+
+    fn earlier_passwords(db: &Database, id: EntryId) -> Vec<String> {
+        let entry = db.entry(id).expect("entry");
+        let history = entry.history.as_ref().expect("a history");
+        let earlier = history.get_entries().iter();
+        earlier
+            .map(|entry| entry.get(fields::PASSWORD).expect("password").to_owned())
+            .collect()
+    }
+
+    /// One device restores a folder, and another one that has not seen it had
+    /// emptied the recycle bin before. Only the folder says that it was moved,
+    /// and what is in it comes along.
+    #[test]
+    fn a_folder_restored_from_a_bin_emptied_elsewhere_keeps_its_entries() {
+        let ([base, emptied], folder, [_, in_folder, below]) = with_a_bin_emptied_elsewhere();
+        let snapshot = crate::keepass::repository::snapshot_from_database(&base);
+        let mut doc = crate::keepass::VaultDocument::new(base.clone(), snapshot, "pw".into(), None);
+        doc.restore_group(&folder.to_string()).expect("restores");
+        let ours = doc.database();
+        let restored = ours.group(folder).expect("folder");
+        assert_eq!(restored.parent().expect("a parent").id(), ours.root().id());
+        assert_kept(ours, &emptied, &[in_folder, below]);
+        // Nobody has taken it out.
+        assert_kept(&base, &emptied, &[]);
+    }
+
+    /// The same for an entry on its own, also for one moved by a program that
+    /// notes nothing but the time of the move.
+    #[test]
+    fn an_entry_restored_from_a_bin_emptied_elsewhere_survives() {
+        let ([base, emptied], _, [entry, ..]) = with_a_bin_emptied_elsewhere();
+        let snapshot = crate::keepass::repository::snapshot_from_database(&base);
+        let mut doc = crate::keepass::VaultDocument::new(base.clone(), snapshot, "pw".into(), None);
+        doc.restore_entry(&entry.to_string()).expect("restores");
+        assert_kept(doc.database(), &emptied, &[entry]);
+
+        let mut moved = base.clone();
+        let root = moved.root().id();
+        let mut restored = moved.entry_mut(entry).expect("entry");
+        restored.move_to(root).expect("moves");
+        restored.times.location_changed = Some(Times::now());
+        assert_kept(&moved, &emptied, &[entry]);
     }
 
     #[test]
@@ -8788,7 +8896,7 @@ mod tests {
         }
     }
 
-    /// KeePassXC moves an entry without a new modification time. The entry
+    /// Some programs move an entry without a new modification time. The entry
     /// ends where it was moved last, on both devices and however often they
     /// meet, also when it has no time or one that says as little.
     #[test]
@@ -9145,7 +9253,7 @@ mod tests {
                 } else {
                     root
                 };
-                // KeePassXC moves an entry without a new modification time.
+                // Some programs move an entry without a new modification time.
                 if random(8) == 0 {
                     entry.move_to(elsewhere).expect("moves");
                     entry.times.location_changed = Some(at);
