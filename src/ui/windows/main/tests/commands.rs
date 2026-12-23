@@ -462,3 +462,56 @@ fn the_commands_go_with_the_view(cx: &mut TestAppContext) {
         "no password under the dialog"
     );
 }
+
+/// Folders in a folder, so that there is something to fold.
+fn with_folders() -> VaultDocument {
+    vault(|root| {
+        new("Mailbox").login("nora", "pw").add(root);
+        new("Router").login("nora", "pw2").add(root);
+        folder(root, "Private", |group| {
+            new("Bank").login("nora", "pw4").add(group);
+            folder(group, "Family", |group| {
+                new("Portal").login("nora", "pw3").add(group);
+            });
+        });
+    })
+}
+
+/// A click on the triangle of a folder. The keys mean the list after it, as
+/// after any other click in the sidebar.
+#[gpui::test]
+fn the_list_has_the_keys_after_a_folder_was_folded(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    app.pick(cx, "Router");
+    app.click_on(cx, "fp-place-fold");
+    assert!(app.with(cx, |view, window, _| view.list_focus.is_focused(window)));
+    app.keys(cx, "home");
+    let first = app.view.read_with(cx, |view, _| {
+        let list = view.vm.list().expect("a list");
+        list.rows().next().map(|row| row.key.clone())
+    });
+    assert_eq!(app.shown(cx), first, "Home goes to the first row");
+}
+
+/// The keys are on a row of the sidebar that a sync takes away. They go on
+/// from the last one that is left.
+#[gpui::test]
+fn the_keys_in_the_sidebar_stay_on_a_row(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    let middle = crate::ui::vm::main::Zone::Middle as usize;
+    app.with(cx, |view, window, cx| {
+        window.focus(&view.zone_focus[middle].clone(), cx);
+        view.cursors[middle] = Some(40);
+        view.draw_all(cx);
+    });
+    app.keys(cx, "up");
+    let at = app.view.read_with(cx, |view, _| view.cursors[middle]);
+    let rows = app.view.read_with(cx, |view, _| {
+        let sidebar = view.vm.sidebar().expect("the places");
+        let rows = sidebar.rows.iter();
+        rows.filter(|row| row.zone == crate::ui::vm::main::Zone::Middle)
+            .filter(|row| row.item != crate::ui::vm::main::SidebarItem::Head)
+            .count()
+    });
+    assert_eq!(at, Some(rows - 2), "of {rows} rows");
+}

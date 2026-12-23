@@ -453,3 +453,55 @@ fn no_second_draws_the_whole_window(cx: &mut TestAppContext) {
     assert_eq!(said.get(), (0, 0), "the shell and the state");
     drop(subscriptions);
 }
+
+/// An entry gets another name in the editor, and its row goes to the other
+/// end of the list. It is still in view there. A row that stays in its place
+/// moves nothing, and one that was scrolled away is left alone.
+#[gpui::test]
+fn the_row_of_a_renamed_entry_stays_in_view(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            for at in 0..80 {
+                new(&format!("Entry {at:02}")).login("nora", "pw").add(root);
+            }
+        }),
+    );
+    let key = app.pick(cx, "Entry 03");
+    let rename = |cx: &mut TestAppContext, title: &str| {
+        let draft = EntryDraft {
+            title: title.into(),
+            username: "nora".into(),
+            password: "pw".to_string().into(),
+            ..EntryDraft::default()
+        };
+        app.state.update(cx, |state, cx| {
+            state.update_entry(key.as_str(), draft, cx).expect("saved");
+        });
+        cx.run_until_parked();
+    };
+    let at = |cx: &mut TestAppContext| {
+        let view = app.view.clone();
+        view.read_with(cx, |view, cx| view.rows_pane.read(cx).place_of(Some(&key)))
+            .0
+    };
+    let list = app.at(cx, "fp-entry-list").expect("the list");
+    let first = at(cx);
+    rename(cx, "Entry 03b");
+    assert_eq!(at(cx), first, "it has the same place");
+    rename(cx, "Zebra");
+    assert_eq!(app.shown(cx).as_ref(), Some(&key));
+    let last = at(cx);
+    assert!(last >= list.top() && last < list.bottom(), "at {last:?}");
+
+    app.view.update(cx, |view, cx| {
+        view.rows_pane.update(cx, |rows, cx| {
+            rows.begin_again();
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    assert!(at(cx) > list.bottom(), "somebody scrolled away from it");
+    rename(cx, "Yak");
+    assert!(at(cx) > list.bottom(), "and is not taken back");
+}

@@ -75,9 +75,22 @@ impl MainView {
         self.back_to_the_list(click, window, cx);
     }
 
-    fn fold(&mut self, folder: &str, cx: &mut Context<Self>) {
+    /// Folds a folder of the middle zone, or unfolds it. Rows come and go
+    /// with that: after a click nobody is at one of them with the keys, and
+    /// they mean the list again.
+    fn fold(
+        &mut self,
+        folder: &str,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(click, ClickEvent::Mouse(_)) {
+            self.cursors[Zone::Middle as usize] = None;
+        }
         self.state
             .update(cx, |state, cx| state.toggle_group_expanded(folder, cx));
+        self.back_to_the_list(click, window, cx);
     }
 
     fn move_cursor(&mut self, zone: Zone, to: usize, cx: &mut Context<Self>) {
@@ -131,7 +144,7 @@ fn place_row(this: &WeakEntity<MainView>, (at, row): Numbered<'_>, cx: &App) -> 
             sign == EndSign::Unfolded,
             on(this, {
                 let folder = folder.clone();
-                move |main, _, _, cx| main.fold(&folder, cx)
+                move |main, click, window, cx| main.fold(&folder, click, window, cx)
             }),
         ),
         _ => drawn,
@@ -173,11 +186,12 @@ fn place_zone(
             groups.push((None, vec![(at, row)]));
         }
     }
-    let current = groups
-        .iter()
-        .flat_map(|(_, rows)| rows)
-        .position(|(_, row)| row.current);
+    let rows = || groups.iter().flat_map(|(_, rows)| rows);
+    let current = rows().position(|(_, row)| row.current);
+    let last = rows().count().saturating_sub(1);
+    // A sync can take rows away below the one the keys are on.
     let cursor = main.cursors[zone as usize].or(current).unwrap_or(0);
+    let cursor = cursor.min(last);
     let mut drawn = PlaceZone::new(id, name, main.zone_focus[zone as usize].clone())
         .cursor(cursor)
         .on_move({
