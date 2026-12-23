@@ -56,6 +56,11 @@ pub const MAX_SIDE: u32 = 512;
 /// of 128 pixels a side and 8 KB fit 1,800 times.
 const MAX_COST: usize = 16 * 1024 * 1024;
 
+/// The most bytes of icons that are hashed each time a snapshot is built,
+/// which is after every change: about 0.13 seconds. Only a vault with
+/// hundreds of icons that are the same or past [`MAX_COST`] gets there.
+const MAX_HASHED: usize = 64 * 1024 * 1024;
+
 /// The longest side of the image that is kept, in pixels. Enough for 28
 /// points on a Retina display, the size of a row in the main window.
 const KEPT_SIDE: u32 = 64;
@@ -217,6 +222,8 @@ pub(crate) struct CustomIcons {
     /// a change as when the vault was opened.
     left: usize,
     budget: usize,
+    /// How many more bytes the snapshot that is built may hash.
+    to_hash: usize,
 }
 
 impl Default for CustomIcons {
@@ -233,6 +240,7 @@ impl CustomIcons {
             found: HashMap::new(),
             left: budget,
             budget,
+            to_hash: MAX_HASHED,
         }
     }
 
@@ -241,6 +249,7 @@ impl CustomIcons {
     pub(crate) fn rebuild<R>(&mut self, build: impl FnOnce(&mut Self) -> R) -> R {
         self.before = std::mem::take(&mut self.decoded);
         self.left = self.budget;
+        self.to_hash = MAX_HASHED;
         let built = build(self);
         self.before = Decoded::new();
         self.found = HashMap::new();
@@ -260,6 +269,7 @@ impl CustomIcons {
     fn look_up(&mut self, bytes: &[u8]) -> Option<FaviconImage> {
         // What is over a limit costs nothing, not even a hash.
         let size = size_within_limits(bytes)?;
+        self.to_hash = self.to_hash.checked_sub(bytes.len())?;
         let key: [u8; 32] = Sha256::digest(bytes).into();
         if let Some(image) = self.decoded.get(&key) {
             return image.clone();
@@ -292,11 +302,13 @@ pub(crate) mod tests {
         pixels.encode_png().expect("a PNG")
     }
 
-    /// `png` with another width and height in its header. The checksum of
-    /// the header is left wrong, which only a decoder would notice.
+    /// `png` with another width and height in its header, and the checksum
+    /// that goes with them.
     fn claiming(mut png: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
         png[16..20].copy_from_slice(&width.to_be_bytes());
         png[20..24].copy_from_slice(&height.to_be_bytes());
+        let checksum = crc32(&png[12..29]).to_be_bytes();
+        png[29..33].copy_from_slice(&checksum);
         png
     }
 
@@ -439,6 +451,7 @@ pub(crate) mod tests {
         }
         for (width, height) in [(0, 32), (32, 0), (60_000, 60_000), (u32::MAX, u32::MAX)] {
             let bytes = claiming(png(8, 8), width, height);
+            assert_eq!(size_within_limits(&bytes), None, "{width}x{height}");
             assert!(decode(&bytes).is_none(), "claims {width}x{height}");
         }
         assert!(decode(&padded(MAX_BYTES)).is_some(), "as large as allowed");
@@ -629,6 +642,26 @@ pub(crate) mod tests {
         let largest = cost(MAX_BYTES, (MAX_SIDE, MAX_SIDE));
         assert!(MAX_COST / largest >= 50, "room for many of the largest");
         assert!(MAX_COST / cost(8 * 1024, (128, 128)) >= 1_800);
+    }
+
+    /// The same large icon under many ids costs the budget once, but a hash
+    /// for each of them, on the main thread and after every change. That has
+    /// an end too.
+    #[test]
+    fn only_so_many_bytes_are_hashed_for_a_snapshot() {
+        let icon = padded(MAX_BYTES);
+        let within = MAX_HASHED / MAX_BYTES;
+        let mut icons = CustomIcons::default();
+        for snapshot in ["opened", "changed"] {
+            icons.rebuild(|icons| {
+                let shown = (0..within + 2)
+                    .filter(|at| icons.image(Uuid::from_u128(*at as u128), &icon).is_some())
+                    .count();
+                assert_eq!(shown, within, "{snapshot}");
+            });
+        }
+        // The bytes alone never get there before the budget is spent.
+        const { assert!(MAX_HASHED >= 4 * MAX_COST) }
     }
 
     /// Nothing else in the app turns bytes into an image: the vault's icons

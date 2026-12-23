@@ -172,11 +172,13 @@ const LEFT_OUT: &str = "\u{2026}";
 /// so the last `@` ends the password. When a browser would open the address
 /// and it still has an `@` further on, nobody can say whether the password
 /// goes on up to there. Then the host the browser goes to is shown, since
-/// another one would be a lie, and the rest is left out.
+/// another one would be a lie, and the rest is left out. So is a port: in
+/// `https://nora:2026/heim@host.example` it is how the password starts.
 fn without_password(address: &str) -> String {
     let start = scheme_length(address);
     let rest = &address[start..];
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    // Browsers take a backslash for a slash.
+    let end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
     let (host, path) = rest.split_at(end);
     let unchanged = || address.to_string();
     let Some(last) = rest.rfind('@') else {
@@ -189,17 +191,20 @@ fn without_password(address: &str) -> String {
     if url::Url::parse(&format!("https://{host}")).is_err() {
         return format!("{user}{}", &rest[last..]);
     }
-    let path = |unsure: bool| match path {
-        path if unsure && path.contains('@') => LEFT_OUT,
-        path => path,
-    };
     match host.rfind('@') {
-        Some(at) if colon < at => format!("{user}{}{}", &host[at..], path(true)),
-        // `nora:` is a host without the port it announces, or a name before a
-        // password that starts with a slash.
-        _ if host.ends_with(':') => format!("{user}{}", path(true)),
-        // The colon is the one before the port.
-        _ => unchanged(),
+        Some(at) if colon < at => {
+            let path = if path.contains('@') { LEFT_OUT } else { path };
+            format!("{user}{}{path}", &host[at..])
+        }
+        // The last `@` is behind the host, and the colon in front of it is
+        // the one before the port, or those of an IPv6 address.
+        _ => match host
+            .rfind(':')
+            .filter(|colon| !host[*colon..].contains(']'))
+        {
+            Some(port) => format!("{}{LEFT_OUT}", &address[..start + port]),
+            None => unchanged(),
+        },
     }
 }
 
@@ -501,7 +506,7 @@ mod tests {
             ),
             (
                 "https://portal.example:8443/@team:a",
-                "https://portal.example:8443/@team:a",
+                "https://portal.example\u{2026}",
             ),
             ("", ""),
             // A password typed by hand, with a character in it that ends the
@@ -535,12 +540,36 @@ mod tests {
                 "https://nora:ge@portal.example/?mail=n@x.example",
                 "https://nora@portal.example\u{2026}",
             ),
-            // A port is no password.
-            ("https://[::1]:8443/@team", "https://[::1]:8443/@team"),
+            // A port may be how a password starts, and a browser takes a
+            // backslash for a slash.
             (
-                "https://nora@portal.example:8443/@team",
-                "https://nora@portal.example:8443/@team",
+                "https://nora:2026/heim@host.example",
+                "https://nora\u{2026}",
             ),
+            (
+                "https://nora:2026?heim@host.example",
+                "https://nora\u{2026}",
+            ),
+            (
+                "https://nora:2026\\ge/heim@host.example",
+                "https://nora\u{2026}",
+            ),
+            (
+                "https://nora:ge\\heim@host.example",
+                "https://nora@host.example",
+            ),
+            (
+                "https://n@x.example:8080/heim@host.example",
+                "https://n@x.example\u{2026}",
+            ),
+            ("https://[::1]:8443/@team", "https://[::1]\u{2026}"),
+            // Without an `@` behind it a port is a port, and without a port
+            // there is nothing to doubt.
+            (
+                "https://portal.example:8443/team",
+                "https://portal.example:8443/team",
+            ),
+            ("https://[::1]/@team", "https://[::1]/@team"),
             (
                 "https://portal.example/a:b@team",
                 "https://portal.example/a:b@team",

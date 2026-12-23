@@ -5,7 +5,8 @@
 //! [`Actions::on`] asks the table which commands a surface offers for the
 //! entry that is selected; the word and the keys of a row come from there and
 //! nowhere else. What Return does is the first row, under the name of the
-//! entry's main action. A command that would do the same as another row is
+//! entry's main action and with Return as its key, also when that action has
+//! other keys as well. A command that would do the same as another row is
 //! listed once.
 //!
 //! There are two sections with a line between them, the actions of the entry
@@ -90,7 +91,8 @@ impl Actions {
     /// selected.
     pub fn on(surface: Surface, ctx: &CommandCtx) -> Self {
         let main = ctx.selection.as_ref().map(registry::primary_command);
-        let mut rows: Vec<Action> = Vec::new();
+        // Each with whether it is the row of Return.
+        let mut rows: Vec<(bool, Action)> = Vec::new();
         for (spec, enablement) in registry::for_surface(surface, ctx) {
             // Opening the website is what "Open address" does.
             let twin =
@@ -98,18 +100,29 @@ impl Actions {
             if twin {
                 continue;
             }
-            let word = if spec.id == CommandId::ENTRY_PRIMARY {
-                // The main action under its own name, unless it has a row of
-                // its own further down.
+            let is_return = spec.id == CommandId::ENTRY_PRIMARY;
+            let word = if is_return {
+                // The main action under its own name.
                 match main.and_then(registry::command) {
-                    Some(main) if !main.surfaces.contains(&surface) => main,
-                    _ => continue,
+                    Some(main) => main,
+                    None => continue,
                 }
             } else {
                 spec
             };
-            rows.push(row_of(spec, word, enablement));
+            rows.push((is_return, row_of(spec, word, enablement)));
         }
+        // The main action may have a row under its own keys as well. The row
+        // of Return stays, unless Return has to wait and the other has not.
+        let place = |of_return: bool| {
+            rows.iter()
+                .position(|(is_return, row)| *is_return == of_return && Some(row.command) == main)
+        };
+        if let (Some(of_return), Some(own)) = (place(true), place(false)) {
+            let waits = rows[of_return].1.reason.is_some() && rows[own].1.reason.is_none();
+            rows.remove(if waits { of_return } else { own });
+        }
+        let mut rows: Vec<Action> = rows.into_iter().map(|(_, row)| row).collect();
         rows.sort_by_key(|row| row.section == ActionSection::App);
         let selection = ListSelection::first(rows.len());
         Self { rows, selection }
@@ -429,8 +442,8 @@ mod tests {
         assert_eq!(labels(&site)[0], "Open website");
         assert!(!labels(&site).contains(&"Open address"), "the same again");
 
-        // The main action of these two, "Copy password" and "Show in
-        // FerrisPass", has a row of its own.
+        // The main action of these two has keys of its own too. Its row is
+        // the first, so that Return in the list does what Return does.
         let remote = |has_password| {
             Some(Selection {
                 kind: SelectedKind::Remote,
@@ -439,6 +452,24 @@ mod tests {
                 ..website()
             })
         };
+        for (has_password, first) in [(true, "Copy password"), (false, "Show in FerrisPass")] {
+            let actions = on_panel(remote(has_password));
+            assert_eq!(labels(&actions)[0], first);
+            assert_eq!(actions.rows()[0].keys, "enter");
+        }
+        // Signing in waits for a production system to be picked, and so does
+        // Return when it would only show the entry. Showing it does not.
+        let bare = on_panel(Some(Selection {
+            has_password: false,
+            ..sap(true)
+        }));
+        let show = bare
+            .rows()
+            .iter()
+            .find(|row| row.command == CommandId::ENTRY_SHOW_IN_APP)
+            .expect("the entry can be shown");
+        assert_eq!(show.reason, None);
+
         let selections = [
             Some(sap(false)),
             Some(sap(true)),
@@ -453,10 +484,10 @@ mod tests {
             for row in actions.rows() {
                 let own = registry::command(row.command).expect("a row of the table");
                 assert_eq!(row.label, (own.label)());
-                let spec = if own.surfaces.contains(&Surface::Panel) {
-                    own
-                } else {
+                let spec = if row.keys == "enter" {
                     registry::command(CommandId::ENTRY_PRIMARY).expect("Return")
+                } else {
+                    own
                 };
                 assert_eq!(row.keys, spec.keys.first().copied().unwrap_or_default());
                 assert_eq!(
