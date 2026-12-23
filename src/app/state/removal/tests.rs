@@ -310,7 +310,8 @@ fn removing_a_vault_without_a_sync_holds_up_no_connection(cx: &mut TestAppContex
     ) {
         return;
     }
-    let app = bench(&["one", "two", "three"], cx);
+    let app = bench(&["one", "two", "three", "four"], cx);
+    app.open("four", cx);
     app.open("two", cx);
     app.open("one", cx);
     let gate = app
@@ -332,7 +333,8 @@ fn removing_a_vault_without_a_sync_holds_up_no_connection(cx: &mut TestAppContex
         assert!(matches!(state.connect_flow, Some(ConnectFlow::Downloading)));
     });
 
-    // The one in front may be the one that is being connected.
+    // The one in front may be the one that is being connected. Another one is
+    // unlocked behind it, so no lock ends the connection.
     assert_eq!(app.remove("one", cx), Ok(()));
     assert_eq!(waiting(), 0);
     assert!(!gate.is_current(connection));
@@ -340,7 +342,7 @@ fn removing_a_vault_without_a_sync_holds_up_no_connection(cx: &mut TestAppContex
         assert!(state.connect_flow.is_none());
         assert!(matches!(state.overlay, Overlay::None));
     });
-    assert!(app.listed(cx).is_empty());
+    assert_eq!(app.listed(cx), ["four"]);
 }
 
 /// A connection that wrote its settings just before the vault went leaves
