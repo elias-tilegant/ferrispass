@@ -95,7 +95,8 @@ fn a_yes_in_the_window_counts_in_quick_access(cx: &mut TestAppContext) {
 
     // The large button of the window, while the panel still stands there.
     app.with(cx, |view, window, cx| {
-        view.press(crate::ui::vm::main::PressedBy::Click, window, cx);
+        let now = cx.background_executor().now();
+        view.press(crate::ui::vm::main::PressedBy::Click, now, window, cx);
     });
     assert_eq!(launches().len(), 1, "yes");
     assert!(!app.quick_access_asks(cx), "it was answered");

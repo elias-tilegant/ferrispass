@@ -120,8 +120,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let closed_it = self.pressed_away.take() == Some(kind);
-        if closed_it && matches!(click, ClickEvent::Mouse(_)) {
+        if self.began(click, cx).over == Some(kind) {
             return;
         }
         if self.menu_is_open(kind) {
@@ -184,7 +183,12 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let runs = self.menu_rows(kind).get(at).map(|row| row.runs);
+        // A menu that is about another entry by now, or has other rows, is
+        // not the one that was chosen from.
+        let row = |main: &Self| main.menu_rows(kind).get(at).map(|row| row.runs);
+        let meant = row(self);
+        self.settle(window, cx);
+        let runs = row(self).filter(|runs| self.menu_is_open(kind) && meant == Some(*runs));
         self.close_menu(window, cx);
         match runs {
             Some(Runs::Show(kind)) => self.show_kind(kind, window, cx),
@@ -285,7 +289,6 @@ fn list(
         .shadow(shadows)
         .on_mouse_down_out(on(&this, move |main, _, window, cx| {
             main.close_menu(window, cx);
-            main.pressed_away = Some(kind);
         }))
         .children(rows.into_iter().enumerate().map(|(at, row)| {
             let label = match row.count {

@@ -1,7 +1,7 @@
 //! What the large button does, the quiet one next to it, and the commands
 //! that change an entry.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{Action, ClickEvent, Context, Window};
 
@@ -15,21 +15,37 @@ use crate::tr;
 use crate::ui::errors;
 use crate::ui::vm::main::{Does, EntryKey, FieldId, Page, Press, PressedBy};
 use crate::ui::vm::panel::{PanelError, web_url};
+use crate::ui::vm::question::Question;
+
+/// The two buttons at the top of a page, as they were drawn: with what they
+/// do, or as the answers to the question whether to delete the entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Button {
+    Main,
+    Second,
+    DeleteForever,
+    KeepIt,
+}
 
 impl MainView {
-    /// The large button was pressed.
-    pub(super) fn press(&mut self, by: PressedBy, window: &mut Window, cx: &mut Context<Self>) {
-        if self.deleting.is_some() {
-            // Return does not delete anything for good.
-            if by == PressedBy::Click {
-                self.delete_forever(window, cx);
-            }
+    /// The main action, by a press that began at `at`: Return in the list, or
+    /// the large button.
+    pub(super) fn press(
+        &mut self,
+        by: PressedBy,
+        at: Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The press meant what was shown when it came. A change of the vault
+        // counts although it is not drawn yet, so when it shows another entry
+        // or took a question back, the press meant nothing that is here now.
+        let meant = (self.shown().cloned(), self.vm.asks());
+        self.settle(window, cx);
+        if meant != (self.shown().cloned(), self.vm.asks()) {
             return;
         }
-        // A change of the vault counts, although it is not drawn yet.
-        self.settle(window, cx);
-        let now = cx.background_executor().now();
-        match self.vm.press(by, now) {
+        match self.vm.press(by, at) {
             Press::Run(key, does) => {
                 self.acted(window, cx);
                 self.run(&key, does, window, cx);
@@ -37,27 +53,57 @@ impl MainView {
             Press::Asked => {
                 self.told = None;
                 self.acted(window, cx);
+                self.show_question(cx);
             }
+            // The answer came before anybody could have read the question, or
+            // the page is scrolled past it.
+            Press::Nothing if self.vm.asks() => self.show_question(cx),
             Press::Nothing => {}
         }
         self.page_pane.update(cx, |_, cx| cx.notify());
         self.draw_rows(cx);
     }
 
-    /// The quiet button next to it, and Shift+Return.
-    pub(super) fn press_second(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settle(window, cx);
-        if self.deleting.take().is_some() {
-            self.page_pane.update(cx, |_, cx| cx.notify());
-            return;
-        }
-        let second = self.vm.page().and_then(Page::entry).and_then(|page| {
-            let second = page.second.as_ref()?;
-            Some((page.key.clone(), second.does))
+    /// Brings the question on the page into view. It stands at the top, under
+    /// the large button.
+    fn show_question(&self, cx: &mut Context<Self>) {
+        self.page_pane.update(cx, |page, cx| {
+            page.begin_again();
+            cx.notify();
         });
-        if let Some((key, does)) = second {
-            self.acted(window, cx);
-            self.run(&key, does, window, cx);
+    }
+
+    /// A frame has the question in it, and `seen` says whether it is on the
+    /// screen. An answer counts from there on, and a moment later.
+    pub(super) fn question_is_seen(&mut self, seen: bool, now: Instant) {
+        if seen {
+            self.vm.question_drawn(now);
+        } else {
+            self.vm.question_out_of_sight();
+        }
+        if let Some(question) = &mut self.deleting {
+            if seen {
+                question.question_drawn(now);
+            } else {
+                question.out_of_sight();
+            }
+        }
+    }
+
+    /// Whether the page of `key` asks if the entry is to be deleted for good.
+    pub(super) fn asks_to_delete(&self, key: &EntryKey) -> bool {
+        self.deleting
+            .as_ref()
+            .is_some_and(|question| question.about() == key)
+    }
+
+    /// What was pressed on the page is gone: a question has its answer, or the
+    /// entry went to the trash. The keyboard goes back to the list and does
+    /// not stay on what stands in that place now. A search keeps it.
+    pub(super) fn leave_the_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.page_pane.update(cx, |_, cx| cx.notify());
+        if !self.search_has_focus(window, cx) {
+            self.take_focus(window, cx);
         }
     }
 
@@ -77,12 +123,14 @@ impl MainView {
             Does::Restore => self.restore(key, window, cx),
             Does::DeleteForever => {
                 // Only what is on the screen can be asked about.
-                self.deleting = Some(key.clone()).filter(|key| self.shown() == Some(key));
-                self.page_pane.update(cx, |_, cx| cx.notify());
+                self.deleting = Some(Question::new(key.clone()))
+                    .filter(|question| self.shown() == Some(question.about()));
+                self.show_question(cx);
             }
             Does::Cancel => {
                 self.vm.answer_no();
                 self.acted(window, cx);
+                self.leave_the_page(window, cx);
             }
             // The app cannot type into another one from here yet, and the
             // model offers neither while that is so (`Surroundings::typing`).
@@ -233,6 +281,7 @@ impl MainView {
                 let now = cx.background_executor().now();
                 self.vm.was_deleted(&key, now);
                 self.settle(window, cx);
+                self.leave_the_page(window, cx);
                 self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
                 self.list_pane.update(cx, |_, cx| cx.notify());
             }
@@ -260,16 +309,25 @@ impl MainView {
         self.settle(window, cx);
     }
 
-    /// The answer to the question whether to delete an entry for good. It
-    /// counts for the entry the question was about, and only while that one
-    /// is shown.
-    fn delete_forever(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settle(window, cx);
-        let asked = self.deleting.take();
-        self.page_pane.update(cx, |_, cx| cx.notify());
-        let Some(key) = asked.filter(|key| self.shown() == Some(key)) else {
+    /// The answer to the question whether to delete the entry `key` for good,
+    /// which is shown. Like the answer about a production system it counts
+    /// once the question has been on the screen for a moment.
+    fn delete_forever(
+        &mut self,
+        key: &EntryKey,
+        at: Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let answered = self
+            .deleting
+            .as_ref()
+            .is_some_and(|question| question.is_answered_by(key, at));
+        if !answered {
+            self.show_question(cx);
             return;
-        };
+        }
+        self.deleting = None;
         let done = self.state.update(cx, |state, cx| {
             state.delete_entry_permanent(key.as_str(), cx)
         });
@@ -277,6 +335,7 @@ impl MainView {
             self.failed(&error, cx);
         }
         self.settle(window, cx);
+        self.leave_the_page(window, cx);
     }
 
     /// Makes a copy of the entry that is shown, and shows the copy.
@@ -300,25 +359,75 @@ impl MainView {
         }
     }
 
-    /// A click on the large button of the page of `key`, or on the one beside
-    /// it. When another entry is shown by now, the click meant neither.
+    /// `button` of the page of `key` was pressed. When another entry is shown
+    /// by now, or the question whether to delete it came or went, the press
+    /// meant neither of the two buttons that are there.
+    ///
+    /// Return on a button is a Return like any other: it waits when nobody
+    /// has picked the entry, and it counts from when it went down.
     pub(super) fn pressed_with(
         &mut self,
         click: &ClickEvent,
         key: &EntryKey,
-        second: bool,
+        button: Button,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let began = self.began(click, cx);
         self.back_to_the_list(click, window, cx);
         self.settle(window, cx);
-        if self.shown() != Some(key) {
+        let asked = matches!(button, Button::DeleteForever | Button::KeepIt);
+        if self.shown() != Some(key) || self.deleting.is_some() != asked {
             return;
         }
-        if second {
-            self.press_second(window, cx);
-        } else {
-            self.press(PressedBy::Click, window, cx);
+        match button {
+            Button::Main if began.by_key => self.press(PressedBy::Return, began.at, window, cx),
+            Button::Main => self.press(PressedBy::Click, began.at, window, cx),
+            Button::DeleteForever => self.delete_forever(key, began.at, window, cx),
+            Button::KeepIt => {
+                self.deleting = None;
+                self.leave_the_page(window, cx);
+            }
+            Button::Second => {
+                let page = self.vm.page().and_then(Page::entry);
+                let does = page.and_then(|page| Some(page.second.as_ref()?.does));
+                if let Some(does) = does
+                    && !self.waits_to_be_picked(click, cx)
+                {
+                    self.acted(window, cx);
+                    self.run(key, does, window, cx);
+                }
+            }
+        }
+    }
+
+    /// Whether `click` is a key on a button of the page while the entry there
+    /// has not been picked: it is next to the one that is gone, and the hand
+    /// that was about to press meant that one. It says so.
+    pub(super) fn waits_to_be_picked(
+        &mut self,
+        click: &ClickEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let hold = self.vm.hold().filter(|_| self.began(click, cx).by_key);
+        if let Some(hold) = hold {
+            self.say(hold.reason(), cx);
+        }
+        hold.is_some()
+    }
+
+    /// Runs a command for a button of the page of `key`, when that one is
+    /// still shown.
+    pub(super) fn hand_on_for(
+        &mut self,
+        key: &EntryKey,
+        command: &dyn Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settle(window, cx);
+        if self.shown() == Some(key) {
+            self.hand_on(command, window, cx);
         }
     }
 }

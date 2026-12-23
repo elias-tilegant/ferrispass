@@ -15,6 +15,7 @@ use gpui::{
 use super::copy::Face;
 use super::list::tile;
 use super::menu::{MenuKind, with_menu};
+use super::sign_in::Button;
 use super::{MainView, Told, on};
 use crate::app::actions::EditEntry;
 use crate::app::services::one_time_code;
@@ -134,9 +135,7 @@ impl On<'_> {
             }));
         vec![
             QuietVerb::new("main-edit", tr!("main.tools.edit"))
-                .on_click(on(self.this, |main, _: &ClickEvent, window, cx| {
-                    main.hand_on(&EditEntry, window, cx);
-                }))
+                .on_click(self.edits())
                 .into_any_element(),
             Tool::new("main-star", star, tr!("main.tools.favorite"))
                 .toggled(self.page.starred)
@@ -154,6 +153,14 @@ impl On<'_> {
                 cx,
             ),
         ]
+    }
+
+    /// A press on a button of this page that opens the editor for its entry.
+    fn edits(&self) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let key = self.page.key.clone();
+        on(self.this, move |main, _: &ClickEvent, window, cx| {
+            main.hand_on_for(&key, &EditEntry, window, cx);
+        })
     }
 
     fn title(&self) -> EntryTitle {
@@ -186,12 +193,9 @@ impl On<'_> {
         };
         let line = NoticeLine::new("main-notice", self.shape, tone, icon, notice.text());
         match notice.verb() {
-            Some(verb) => line.verb(
-                QuietVerb::new("main-notice-verb", verb)
-                    .on_click(on(self.this, |main, _: &ClickEvent, window, cx| {
-                        main.hand_on(&EditEntry, window, cx)
-                    })),
-            ),
+            Some(verb) => {
+                line.verb(QuietVerb::new("main-notice-verb", verb).on_click(self.edits()))
+            }
             None => line,
         }
     }
@@ -214,6 +218,9 @@ impl On<'_> {
                     tr!("main.first.copy_password", entry = first.name),
                 )
                 .on_click(on(self.this, move |main, click, window, cx| {
+                    if main.waits_to_be_picked(click, cx) {
+                        return;
+                    }
                     main.copy(&to_copy, FieldId::Password, window, cx);
                     main.back_to_the_list(click, window, cx);
                 })),
@@ -228,41 +235,54 @@ impl On<'_> {
     fn action(&self) -> Option<MainAction> {
         let page = self.page;
         let action = page.action.as_ref()?;
-        let asks = self.main.deleting.as_ref() == Some(&page.key);
+        let asks = self.main.asks_to_delete(&page.key);
         let label = if asks {
             tr!("main.action.delete_forever_confirmed")
         } else {
             action.label.clone()
         };
-        let pressed = |second: bool| {
+        let pressed = |button: Button| {
             on(self.this, {
                 let key = page.key.clone();
                 move |main, click: &ClickEvent, window, cx| {
-                    main.pressed_with(click, &key, second, window, cx);
+                    main.pressed_with(click, &key, button, window, cx);
                 }
             })
         };
-        // Return never deletes for good, so that answer is calm.
+        let (main_button, second_button) = if asks {
+            (Button::DeleteForever, Button::KeepIt)
+        } else {
+            (Button::Main, Button::Second)
+        };
+        // Return in the list never deletes for good, so that answer is calm.
         let mut drawn = MainAction::new("main-action", self.shape, label)
             .calm(asks || !action.takes_return())
-            .on_click(pressed(false));
+            .on_click(pressed(main_button));
         let second = if asks {
             Some(tr!("common.cancel"))
         } else {
             page.second.as_ref().map(|second| second.label.clone())
         };
         if let Some(label) = second {
-            drawn = drawn.second(QuietVerb::new("main-second", label).on_click(pressed(true)));
+            drawn =
+                drawn.second(QuietVerb::new("main-second", label).on_click(pressed(second_button)));
         }
         let told = match &self.main.told {
             Some((key, told)) if *key == page.key => Some(told),
             _ => None,
         };
+        let asks_for = |question: SharedString| {
+            let main = self.this.clone();
+            StateLine::asks("main-asks", question).on_seen(move |seen, _, cx| {
+                let now = cx.background_executor().now();
+                let _ = main.update(cx, |main, _| main.question_is_seen(seen, now));
+            })
+        };
         let state = if asks {
             let question = tr!("msg.delete_permanently", entry = page.title);
-            Some(StateLine::asks("main-asks", question))
+            Some(asks_for(question))
         } else if let Some(question) = &page.question {
-            Some(StateLine::asks("main-asks", question.clone()))
+            Some(asks_for(question.clone()))
         } else {
             match told {
                 Some(Told::HandedOver(words)) => Some(StateLine::told("main-told", words.clone())),
@@ -293,6 +313,9 @@ impl On<'_> {
             on(self.this, {
                 let (key, id) = (key.clone(), field.id.clone());
                 move |main, click, window, cx| {
+                    if main.waits_to_be_picked(click, cx) {
+                        return;
+                    }
                     main.copy(&key, id.clone(), window, cx);
                     main.back_to_the_list(click, window, cx);
                 }
@@ -363,6 +386,9 @@ impl On<'_> {
                     on(self.this, {
                         let (key, id) = (self.page.key.clone(), field.id.clone());
                         move |main, click, window, cx| {
+                            if main.waits_to_be_picked(click, cx) {
+                                return;
+                            }
                             main.toggle_secret(&key, id.clone(), window, cx);
                             main.back_to_the_list(click, window, cx);
                         }
@@ -600,14 +626,7 @@ impl Render for PagePane {
             return div().size_full();
         };
         let page = match self.entry(&main, window, cx) {
-            Some(entry) => {
-                // An answer counts from here on, and a moment later.
-                if main.read(cx).vm.asks() {
-                    let now = cx.background_executor().now();
-                    main.update(cx, |main, _| main.vm.question_drawn(now));
-                }
-                Some(entry)
-            }
+            entry @ Some(_) => entry,
             None => {
                 self.stop_ticking();
                 super::empty::page(&main, &self.scroll, window, cx)

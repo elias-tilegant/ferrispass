@@ -236,7 +236,10 @@ pub enum Press {
 /// What pressed the main button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PressedBy {
+    /// Return, in the list or on the button itself. It waits when the entry
+    /// has not been picked.
     Return,
+    /// The mouse, or VoiceOver.
     Click,
 }
 
@@ -519,10 +522,11 @@ impl MainWindowVm {
         (choice.how == How::Neighbor).then_some(Hold::Neighbor)
     }
 
-    /// The main button was pressed, at `now`. The view refreshes first, so
-    /// that a change of the vault counts, runs what comes back and refreshes
-    /// again. A click that does something also picks the entry, as a click on
-    /// its row does.
+    /// The main button was pressed, at `now`: when the key or the button of
+    /// the mouse went down, which is what the question goes by. The view
+    /// refreshes first, so that a change of the vault counts, runs what comes
+    /// back and refreshes again. A click that does something also picks the
+    /// entry, as a click on its row does.
     ///
     /// Before the first sign-in to a production system since the vault was
     /// unlocked the page asks, and the answer is a second press. It counts
@@ -600,6 +604,14 @@ impl MainWindowVm {
             && on_the_page.as_ref() == Some(&question.about().key)
         {
             question.question_drawn(now);
+        }
+    }
+
+    /// The page is scrolled past the question. No press answers it until it
+    /// is on the screen again.
+    pub fn question_out_of_sight(&mut self) {
+        if let Some(question) = &mut self.question {
+            question.out_of_sight();
         }
     }
 

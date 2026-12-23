@@ -1,5 +1,6 @@
 //! What a question is about is the entry that is shown, or the question goes.
 
+use super::sign_in::Button;
 use super::*;
 use crate::app::actions::MainPrimary;
 use crate::app::services::one_time_code::test_clock;
@@ -64,7 +65,13 @@ fn a_late_answer_deletes_nothing(cx: &mut TestAppContext) {
     app.with(cx, |view, window, cx| {
         // The model has moved on and no frame was drawn since.
         view.vm.pick(&second);
-        view.pressed_with(&ClickEvent::default(), &first, false, window, cx);
+        view.pressed_with(
+            &ClickEvent::default(),
+            &first,
+            Button::DeleteForever,
+            window,
+            cx,
+        );
     });
     assert_eq!(app.in_trash(cx, &first), Some(true));
     assert_eq!(app.in_trash(cx, &second), Some(true));
@@ -148,7 +155,7 @@ fn a_late_click_signs_in_nowhere(cx: &mut TestAppContext) {
         view.vm.pick(&second);
         view.settle(window, cx);
         assert_eq!(view.shown(), Some(&second));
-        view.pressed_with(&ClickEvent::default(), &first, false, window, cx);
+        view.pressed_with(&ClickEvent::default(), &first, Button::Main, window, cx);
     });
     assert_eq!(launches().len(), 0);
 }
@@ -164,7 +171,8 @@ fn taking_an_entry_back_ends_the_question_about_another(cx: &mut TestAppContext)
     assert_eq!(app.shown(cx).as_ref(), Some(&second), "it is back");
     assert!(!app.asks_to_delete(cx));
     app.with(cx, |view, window, cx| {
-        view.press(crate::ui::vm::main::PressedBy::Click, window, cx);
+        let now = cx.background_executor().now();
+        view.press(crate::ui::vm::main::PressedBy::Click, now, window, cx);
     });
     assert_eq!(app.in_trash(cx, &first), Some(true), "the first is there");
 }
@@ -179,8 +187,15 @@ fn only_a_click_deletes_for_good(cx: &mut TestAppContext) {
     app.dispatch(cx, &MainPrimary);
     assert_eq!(app.in_trash(cx, &key), Some(true), "Return deletes nothing");
     assert!(app.asks_to_delete(cx));
+    app.wait(cx, Duration::from_millis(400));
     app.with(cx, |view, window, cx| {
-        view.pressed_with(&ClickEvent::default(), &key, false, window, cx);
+        view.pressed_with(
+            &ClickEvent::default(),
+            &key,
+            Button::DeleteForever,
+            window,
+            cx,
+        );
     });
     assert_eq!(app.in_trash(cx, &key), None, "it is gone");
 }

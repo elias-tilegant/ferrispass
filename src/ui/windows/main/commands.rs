@@ -250,20 +250,25 @@ impl MainView {
 
     /// Return. A button that has the focus takes it as a press: "Cancel" next
     /// to the question about a production system must not sign in. A Return
-    /// that is held down acts once: its repeats are no second press.
+    /// that is held down acts once, wherever the keyboard went meanwhile: its
+    /// repeats are no second press, and no press of the button that has the
+    /// keyboard now.
     fn primary(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Then {
-        let repeats = key_repeat::is_a_repeat();
+        if key_repeat::is_a_repeat() {
+            return Then::Done;
+        }
         if let Some(OpenMenu { kind, at }) = self.menu {
-            if !repeats {
-                self.run_menu_row(kind, at, window, cx);
-            }
+            self.run_menu_row(kind, at, window, cx);
             return Then::Done;
         }
         if !self.keys_mean_the_list(window, cx) {
             return Then::GoesOn;
         }
-        if !repeats {
-            self.press(PressedBy::Return, window, cx);
+        // Nothing is deleted for good by Return in the list. That answer has a
+        // button of its own.
+        if self.deleting.is_none() {
+            let now = cx.background_executor().now();
+            self.press(PressedBy::Return, now, window, cx);
         }
         Then::Done
     }
@@ -286,7 +291,7 @@ impl MainView {
                 self.deleting = None;
                 self.vm.answer_no();
                 self.acted(window, cx);
-                self.page_pane.update(cx, |_, cx| cx.notify());
+                self.leave_the_page(window, cx);
             }
             EscStep::ClearSearch => {
                 self.clear_search(window, cx);

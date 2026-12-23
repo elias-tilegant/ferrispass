@@ -77,7 +77,9 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{ListHead, ListZone, WindowGround, list_width};
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{EntryKey, MainWindowVm, Page, Place, Refreshed, SapGui, Surroundings};
+use crate::ui::vm::question::Question;
 
+use super::press::{Began, Presses};
 use copy::{Copied, Face, WaitingCode};
 use list::{ListPane, RowsPane};
 use menu::OpenMenu;
@@ -134,10 +136,9 @@ pub struct MainView {
     /// Where the three buttons of macOS were put last.
     buttons: Option<Point<Pixels>>,
     menu: Option<OpenMenu>,
-    /// The menu the current press of the mouse closed. When it is a press on
-    /// the button of that menu, the click that follows must not open it
-    /// again.
-    pressed_away: Option<menu::MenuKind>,
+    /// How the last press of a key and the last one of the mouse began, and
+    /// which menu was open then.
+    presses: Presses<menu::MenuKind>,
 
     clock: Entity<CopyClock>,
     copied: Option<Copied>,
@@ -151,7 +152,7 @@ pub struct MainView {
     /// What became of the main action, under its button.
     told: Option<(EntryKey, Told)>,
     /// The entry somebody is asked about before it is deleted for good.
-    deleting: Option<EntryKey>,
+    deleting: Option<Question<EntryKey>>,
     /// What could not be done, in the head of the list.
     news: Option<SharedString>,
 
@@ -218,6 +219,7 @@ impl MainView {
         let list_focus = cx.focus_handle();
         let menu_focus = cx.focus_handle();
         let searching = search.read(cx).focus_handle(cx);
+        let (pressed, this_window) = (cx.weak_entity(), window.window_handle());
         let subscriptions = vec![
             cx.observe_in(&state, window, |view, _, window, cx| {
                 view.state_changed(window, cx);
@@ -231,6 +233,13 @@ impl MainView {
             }),
             cx.observe_window_activation(window, |view, window, cx| {
                 view.window_came_or_went(window, cx);
+            }),
+            // Every key as it goes down, before its command runs.
+            cx.intercept_keystrokes(move |_, window, cx| {
+                if window.window_handle() == this_window {
+                    let now = cx.background_executor().now();
+                    let _ = pressed.update(cx, |view, _| view.presses.key_down(now));
+                }
             }),
             // The selected row says whether the list has the keyboard.
             cx.on_focus_in(&searching, window, |view, _, cx| view.draw_rows(cx)),
@@ -257,7 +266,7 @@ impl MainView {
             sidebar_shown: true,
             buttons: None,
             menu: None,
-            pressed_away: None,
+            presses: Presses::default(),
             clock,
             copied: None,
             face: Face::Nothing,
@@ -336,7 +345,7 @@ impl MainView {
     fn forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vm.refresh(self.state.read(cx), &Self::surroundings());
         self.close_menu(window, cx);
-        self.pressed_away = None;
+        self.presses = Presses::default();
         self.copied = None;
         self.waiting = None;
         self.told = None;
@@ -623,6 +632,11 @@ impl MainView {
         window.focus(focus, cx);
     }
 
+    /// How `click` began: when its key or button went down, and over what.
+    fn began(&self, click: &ClickEvent, cx: &App) -> Began<menu::MenuKind> {
+        self.presses.began(click, cx.background_executor().now())
+    }
+
     /// The window has nothing that takes the keyboard: the vault was just
     /// unlocked, or a dialog closed. The list takes it.
     pub fn take_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -729,8 +743,12 @@ impl Render for MainView {
             .debug_selector(|| "fp-main-window".into())
             .relative()
             .size_full()
-            // Before the menu hears of the same press.
-            .capture_any_mouse_down(cx.listener(|main, _, _, _| main.pressed_away = None))
+            // Before the menu hears of the same press and closes.
+            .capture_any_mouse_down(cx.listener(|main, press, _, cx| {
+                let open = main.menu.map(|menu| menu.kind);
+                main.presses
+                    .mouse_down(press, cx.background_executor().now(), open);
+            }))
             .child(
                 title::moves_the_window("main-strip", window, cx)
                     .absolute()

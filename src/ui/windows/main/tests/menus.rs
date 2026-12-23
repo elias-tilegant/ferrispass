@@ -21,7 +21,7 @@ impl App {
 
     /// Whether the last frame has a menu in it, also when the pane it hangs
     /// in was taken from the frame before.
-    fn menu_is_painted(&self, cx: &mut TestAppContext) -> bool {
+    pub(super) fn menu_is_painted(&self, cx: &mut TestAppContext) -> bool {
         self.see(cx).update(|window, cx| {
             let surface = cx.ds().colors.bg_elevated.hsla;
             let wide = menu::WIDTH * window.scale_factor();

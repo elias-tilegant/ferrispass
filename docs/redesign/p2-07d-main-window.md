@@ -48,7 +48,13 @@ The old window keeps its selection in `AppState`, and its editor and Auto-Type a
 
 "Delete for good?", the question before a production system, an open menu and a copy that waits for the next one-time code are all about one entry. `settle` compares the entry that is shown with the one it saw the last time and drops all four when it is another, whatever brought it there. An answer names its entry too: a click that was made on one page and arrives on the next does nothing.
 
-A press brings the model up to date before it asks it anything, so a change of the vault counts although it is not drawn yet. The question before a production system takes an answer only once it has been on the screen: the page says so to the model whenever it draws one (`question_drawn`).
+A press brings the model up to date before it asks it anything, so a change of the vault counts although it is not drawn yet. When that puts another entry there, or takes the question away, the press does nothing: it meant what was on the screen.
+
+Both questions take an answer only once they have been in view for 300 ms. The line that asks says with every frame whether all of it is inside the part of the page that shows (`StateLine::on_seen`). Asking scrolls the page back to it, and so does a Return while it is out of view, which answers nothing then.
+
+### One press does one thing
+
+A click arrives when the key or the mouse button comes up, and what counts is what was there when it went down. `ui::windows::press` notes that for quick access and for this window: when the press began, whether it was a key, and which menu was open. A key on a button of the page is a Return like the one in the list, so it waits as long after a question, and it waits when the entry that is shown has not been picked. VoiceOver's press is a click. The repeats of a held key do nothing anywhere in the window.
 
 ### What is drawn when
 
@@ -60,7 +66,7 @@ The line that says what was copied elsewhere makes the head of the list higher. 
 
 ### Keys
 
-The view adds a key context, `MainWindow`, beside the one of the app while a vault shows and nothing lies over it. Return and Escape are bound to the unlock screen for the whole app. Inside the new context they mean the entry and the way back. A button that has the focus keeps Return for itself: Return on "Cancel" does not sign in. A Return that is held down is one press: its repeats answer no question and sign in no second time.
+The view adds a key context, `MainWindow`, beside the one of the app while a vault shows and nothing lies over it. Return and Escape are bound to the unlock screen for the whole app. Inside the new context they mean the entry and the way back. A button that has the focus keeps Return for itself: Return on "Cancel" does not sign in.
 
 Tab stays in a dialog that lies over the window, whatever has the focus when it opens. `tab_stays_in_the_dialog` tries every dialog in both directions.
 
