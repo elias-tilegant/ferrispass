@@ -51,6 +51,7 @@ use gpui_component::Icon;
 use gpui_component::input::InputState;
 use zeroize::Zeroizing;
 
+use crate::main_window::editor::Moment as Editing;
 use crate::main_window::{self, Scene};
 
 /// The gallery's test secret. It looks like a password and is none.
@@ -104,14 +105,36 @@ pub enum Page {
     MainWindowNoFolders,
     MainWindowEditor,
     MainWindowHardCases,
+    /// The editor of an entry in one of its states, in both sizes of the
+    /// window.
+    Editor(Editing),
     Glyphs,
     StatusShapes,
     KitGlyphs,
 }
 
 impl Page {
-    /// The pages in the order of the list.
-    pub const ALL: &'static [Page] = &[
+    /// The pages in the order of the list, the states of the editor after its
+    /// parts.
+    pub const ALL: &'static [Page] = &{
+        let mut all = [Page::Button; Self::FIRST.len() + Editing::ALL.len() + Self::LAST.len()];
+        let mut at = 0;
+        while at < all.len() {
+            let editor = Self::FIRST.len();
+            let last = editor + Editing::ALL.len();
+            all[at] = if at < editor {
+                Self::FIRST[at]
+            } else if at < last {
+                Page::Editor(Editing::ALL[at - editor])
+            } else {
+                Self::LAST[at - last]
+            };
+            at += 1;
+        }
+        all
+    };
+
+    const FIRST: [Page; 24] = [
         Page::Button,
         Page::IconButton,
         Page::Shortcut,
@@ -136,6 +159,9 @@ impl Page {
         Page::MainWindowPrivate,
         Page::MainWindowNoFolders,
         Page::MainWindowEditor,
+    ];
+
+    const LAST: [Page; 4] = [
         Page::MainWindowHardCases,
         Page::Glyphs,
         Page::StatusShapes,
@@ -168,7 +194,8 @@ impl Page {
             Page::MainWindowManyFolders => "Main window, many folders",
             Page::MainWindowPrivate => "Main window, a private vault",
             Page::MainWindowNoFolders => "Main window, no folders",
-            Page::MainWindowEditor => "Main window, the editor",
+            Page::MainWindowEditor => "Editor parts",
+            Page::Editor(moment) => moment.named().0,
             Page::MainWindowHardCases => "Main window, long names",
             Page::Glyphs => "glyphs",
             Page::StatusShapes => "status shapes",
@@ -203,6 +230,7 @@ impl Page {
             | Page::MainWindowPrivate
             | Page::MainWindowNoFolders
             | Page::MainWindowEditor
+            | Page::Editor(_)
             | Page::MainWindowHardCases => &["main_window"],
             Page::Glyphs | Page::StatusShapes | Page::KitGlyphs => &[],
         }
@@ -251,6 +279,7 @@ impl Page {
             Page::MainWindowPrivate => "gallery-main-window-private",
             Page::MainWindowNoFolders => "gallery-main-window-no-folders",
             Page::MainWindowEditor => "gallery-main-window-editor",
+            Page::Editor(moment) => moment.named().1,
             Page::MainWindowHardCases => "gallery-main-window-hard-cases",
             Page::Glyphs => "gallery-glyphs",
             Page::StatusShapes => "gallery-status-shapes",
@@ -285,8 +314,10 @@ pub struct Samples {
     actions_focus: FocusHandle,
     last_run: Rc<RefCell<String>>,
     kit_glyphs: Vec<KitGlyph>,
-    /// What the pages of the main window keep.
+    /// What the pages of the main window keep, and what a second, smaller
+    /// window beside the first one does.
     pub window: main_window::Samples,
+    pub small_window: main_window::Samples,
     /// What the lock screen on the page "Ferris" shows, and how many vaults
     /// were made there.
     night: Night,
@@ -321,7 +352,8 @@ impl Samples {
             actions_focus: cx.focus_handle(),
             last_run: Rc::new(RefCell::new("nothing yet".into())),
             kit_glyphs: kit_glyphs(),
-            window: main_window::Samples::new(window, cx),
+            window: main_window::Samples::new(false, window, cx),
+            small_window: main_window::Samples::new(true, window, cx),
             night: Night::default(),
             new_vaults: Rc::default(),
         };
@@ -342,6 +374,7 @@ impl Samples {
         }
         *self.actions.borrow_mut() = actions_for(Some(system()));
         self.window.follow_language(window, cx);
+        self.small_window.follow_language(window, cx);
     }
 
     /// The inputs of the text field with text and of the masked one that
@@ -354,6 +387,24 @@ impl Samples {
 
 fn whole_window(samples: &Samples, scene: Scene, width: f32, height: f32, cx: &App) -> Div {
     main_window::window(&samples.window, scene, width, height, cx)
+}
+
+/// The editor in one of its states, in a window of the standard size and in
+/// the smallest one.
+fn editor_windows(samples: &Samples, moment: Editing, cx: &App) -> Div {
+    let windows = [
+        ("editor", &samples.window, (1180., 760.)),
+        ("editor-small", &samples.small_window, (900., 600.)),
+    ];
+    div()
+        .flex()
+        .flex_col()
+        .gap(u(dimension::SPACE_24))
+        .children(windows.map(|(id, samples, size)| {
+            div()
+                .id(id)
+                .child(main_window::editor::window(samples, moment, size, cx))
+        }))
 }
 
 /// `page` with its heading.
@@ -382,13 +433,10 @@ pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
         Page::MainWindowManyFolders => whole_window(samples, Scene::ManyFolders, 900., 600., cx),
         Page::MainWindowPrivate => whole_window(samples, Scene::Private, 1180., 760., cx),
         Page::MainWindowNoFolders => whole_window(samples, Scene::NoFolders, 900., 600., cx),
-        Page::MainWindowEditor => main_window::editing(
-            &samples.window,
-            (1180., 760.),
-            true,
-            |shape| main_window::count_bar("bar", shape, None),
-            cx,
-        ),
+        Page::MainWindowEditor => {
+            main_window::editor_parts::page(&samples.window, &samples.small_window, cx)
+        }
+        Page::Editor(moment) => editor_windows(samples, moment, cx),
         Page::MainWindowHardCases => main_window::hard_cases::page(&samples.window, cx),
         Page::Glyphs => glyphs(cx),
         Page::StatusShapes => status_shapes(cx),
