@@ -51,6 +51,7 @@ fn bench(cx: &mut TestAppContext) -> Bench {
         notes: "line one\nline two\r\nline three".into(),
         tags: vec!["team".into(), "Favorite".into()],
         otp: Zeroizing::new("JBSWY3DPEHPK3PXP".into()),
+        expires: Some(chrono::DateTime::UNIX_EPOCH.naive_utc()),
         custom_fields: vec![
             field("KEY_FILE", "-----BEGIN-----\nabc\n-----END-----\n", true),
             field("SAP_CLIENT", "100", false),
@@ -203,6 +204,7 @@ fn saving_writes_what_was_typed_and_keeps_the_rest(cx: &mut TestAppContext) {
     assert_eq!(now.tags, ["team", "Favorite", "new tag"]);
     // One line on screen, three in the vault: untouched, so they stay.
     assert_eq!(now.notes, before.notes);
+    assert_eq!(now.expires, before.expires, "the editor does not show it");
     assert!(now.custom_fields.contains(&before.custom_fields[0]));
     assert!(
         now.custom_fields

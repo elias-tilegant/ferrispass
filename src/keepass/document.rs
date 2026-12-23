@@ -439,6 +439,9 @@ impl VaultDocument {
         let mut entry = group.add_entry();
         apply_draft_to_entry(&mut entry, draft);
         entry.tags = draft.tags.clone();
+        if draft.expires.is_some() {
+            entry_edit::set_expiry(&mut entry.times, draft.expires);
+        }
         let id = entry.id().to_string();
         self.refresh_snapshot();
         Ok(id)
@@ -1113,6 +1116,8 @@ pub struct EntryDraft {
     /// that generates every future code, and wiped on drop for the same
     /// reason as the password beside it.
     pub otp: Zeroizing<String>,
+    /// When the entry expires, in UTC. `None` if it never does.
+    pub expires: Option<chrono::NaiveDateTime>,
     /// Non-standard string fields (KeePassXC's "Additional attributes").
     /// Drives our launcher detection (`SAP_CONN`, etc.) and round-trips
     /// through other clients. Entries with empty `key` are skipped on
@@ -1159,6 +1164,7 @@ impl fmt::Debug for EntryDraft {
             .field("notes_chars", &self.notes.chars().count())
             .field("tag_count", &self.tags.len())
             .field("has_otp", &!self.otp.is_empty())
+            .field("expires", &self.expires.is_some())
             .field("custom_field_count", &self.custom_fields.len())
             .field(
                 "protected_custom_field_count",
@@ -1172,7 +1178,7 @@ impl fmt::Debug for EntryDraft {
     }
 }
 
-/// Fill a new entry from `draft`, all but its tags.
+/// Fill a new entry from `draft`, all but its tags and its expiry.
 fn apply_draft_to_entry<E>(entry: &mut E, draft: &EntryDraft)
 where
     E: std::ops::DerefMut<Target = keepass::db::Entry>,
@@ -2250,6 +2256,7 @@ mod tests {
             notes: sentinels[4].into(),
             tags: vec![sentinels[5].into()],
             otp: Zeroizing::new(sentinels[6].to_string()),
+            expires: None,
             custom_fields: vec![CustomField {
                 key: sentinels[7].into(),
                 value: sentinels[8].into(),
@@ -2693,6 +2700,7 @@ mod tests {
             notes: "Personal account".to_string(),
             tags: vec!["Work".to_string(), "2FA".to_string()],
             otp: Zeroizing::new(String::new()),
+            expires: None,
             custom_fields: Vec::new(),
         };
         let new_id = doc
@@ -3609,6 +3617,7 @@ mod tests {
                     notes: "Development system".into(),
                     tags: vec!["SAP".into()],
                     otp: Zeroizing::new(String::new()),
+                    expires: None,
                     custom_fields: vec![
                         CustomField {
                             key: "SAP_CLIENT".into(),

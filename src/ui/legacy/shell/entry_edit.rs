@@ -151,7 +151,7 @@ impl AppShell {
             EntryField::Url => &self.new_entry_url_input,
             EntryField::Notes => &self.new_entry_notes_input,
             EntryField::OneTimeCode => &self.new_entry_otp_input,
-            EntryField::Extra(_) | EntryField::Folder => return None,
+            EntryField::Extra(_) | EntryField::Expires | EntryField::Folder => return None,
         })
     }
 
@@ -225,8 +225,9 @@ impl AppShell {
             password: text(EntryField::Password),
             url: text(EntryField::Url).to_string(),
             notes: text(EntryField::Notes).to_string(),
-            // The editor does not show the tags.
+            // The editor shows neither tags nor expiry.
             tags: opened.fields().tags.clone(),
+            expires: opened.fields().expires,
             otp: text(EntryField::OneTimeCode),
             custom_fields: self
                 .typed_rows(cx)

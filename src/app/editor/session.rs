@@ -5,6 +5,7 @@
 //! comparison. So the number the editor shows and what is saved can't differ,
 //! and setting a value back by hand takes its change away.
 
+use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use zeroize::Zeroizing;
 
 use crate::app::state::VaultSessionId;
@@ -133,6 +134,25 @@ impl EditSession {
             self.rolled = None;
         }
         self.form.fields.put(field, (!is_gone).then_some(value));
+    }
+
+    /// The last day the entry is valid, where this Mac is.
+    pub fn valid_until(&self) -> Option<NaiveDate> {
+        let expires = self.form.fields.expires?;
+        Some(Local.from_utc_datetime(&expires).date_naive())
+    }
+
+    /// Lets the entry expire at the end of this day, or never. The day the
+    /// file has is no change, whatever time of the day it has there.
+    pub fn set_valid_until(&mut self, day: Option<NaiveDate>) {
+        let in_file = self.fields_in_file().expires;
+        let same_day = |time: &NaiveDateTime| {
+            let there = Local.from_utc_datetime(time).date_naive();
+            Some(there) == day
+        };
+        self.form.fields.expires = in_file
+            .filter(same_day)
+            .or_else(|| day.map(|day| end_of_day(day, &Local)));
     }
 
     pub fn set_folder(&mut self, folder: &str) {
@@ -299,11 +319,14 @@ impl EditSession {
     /// more, for the person it is one change.
     fn renamed(&self, writes: &[FieldWrite]) -> Vec<(EntryField, EntryField)> {
         let in_file = self.fields_in_file();
-        let mut added: Vec<&FieldWrite> = writes
+        let writes = writes
             .iter()
+            .filter(|write| matches!(write.field, EntryField::Extra(_)));
+        let mut added: Vec<&FieldWrite> = writes
+            .clone()
             .filter(|write| in_file.value(&write.field).is_none())
             .collect();
-        let removed = writes.iter().filter(|write| write.value.is_none());
+        let removed = writes.filter(|write| write.value.is_none());
         removed
             .filter_map(|write| {
                 let was = in_file.value(&write.field);
@@ -312,4 +335,13 @@ impl EditSession {
             })
             .collect()
     }
+}
+
+/// The last second of `day` in `zone`, in UTC. A day that has it twice, because
+/// the clocks go back, ends with the second one.
+fn end_of_day<Zone: TimeZone>(day: NaiveDate, zone: &Zone) -> NaiveDateTime {
+    let last = NaiveTime::from_hms_opt(23, 59, 59).unwrap_or_default();
+    let last = day.and_time(last);
+    let there = zone.from_local_datetime(&last).latest();
+    there.map_or(last, |time| time.naive_utc())
 }

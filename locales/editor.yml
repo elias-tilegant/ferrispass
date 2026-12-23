@@ -23,6 +23,9 @@ editor:
     one_time_code:
       en: The one-time code was changed elsewhere too.
       de: Der Einmalcode wurde inzwischen auch woanders geändert.
+    expires:
+      en: The expiry date was changed elsewhere too.
+      de: Das Ablaufdatum wurde inzwischen auch woanders geändert.
     folder:
       en: The folder was changed elsewhere too.
       de: Der Ordner wurde inzwischen auch woanders geändert.

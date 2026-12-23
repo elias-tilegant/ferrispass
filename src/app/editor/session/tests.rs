@@ -23,6 +23,7 @@ fn in_file() -> EntryDraft {
         notes: "one".into(),
         tags: vec!["work".into(), "mail".into()],
         otp: Zeroizing::new("JBSWY3DPEHPK3PXP".into()),
+        expires: Some(NaiveDate::default().and_time(NaiveTime::MIN) + chrono::Days::new(20_000)),
         custom_fields: vec![extra("Portal", "north"), extra("Empty", "")],
     }
 }
@@ -112,6 +113,33 @@ fn every_place_counts_once_until_it_is_back() {
     assert_eq!(editor.changes(), []);
     assert_eq!(editor.fields(), editor.fields_in_file());
     assert_eq!(editor.folder(), bench.root);
+}
+
+/// The end of a day depends on where one is.
+#[test]
+fn an_entry_is_valid_until_the_day_is_over() {
+    let day = NaiveDate::from_ymd_opt(2027, 1, 31).expect("a day");
+    let east = chrono::FixedOffset::east_opt(3600).expect("a zone");
+    let end = end_of_day(day, &east);
+    assert_eq!(end.to_string(), "2027-01-31 22:59:59");
+}
+
+#[test]
+fn the_expiry_is_one_change_by_its_day() {
+    let bench = bench();
+    let expires = FormField::from(EntryField::Expires);
+    let mut editor = bench.editor();
+    let was = editor.valid_until().expect("it expires");
+    editor.set_valid_until(was.succ_opt());
+    assert_eq!(editor.valid_until(), was.succ_opt());
+    assert_eq!(editor.changes(), std::slice::from_ref(&expires));
+    editor.set_valid_until(Some(was));
+    assert_eq!(editor.changes(), [], "the time of the day is another one");
+    editor.set_valid_until(None);
+    assert_eq!(editor.valid_until(), None);
+    assert_eq!(editor.changes(), std::slice::from_ref(&expires));
+    editor.take_back(&expires);
+    assert_eq!(editor.fields(), editor.fields_in_file());
 }
 
 #[test]

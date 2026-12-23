@@ -18,7 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::NaiveDateTime;
-use keepass::db::{EntryId, GroupId, fields};
+use keepass::db::{EntryId, GroupId, Times, fields};
 use zeroize::Zeroizing;
 
 use super::{
@@ -43,12 +43,14 @@ pub enum EntryField {
     /// An extra field, by its key. The fields of a SAP system are extra
     /// fields as well.
     Extra(String),
+    /// When the entry expires.
+    Expires,
     /// The folder the entry is in.
     Folder,
 }
 
 impl EntryField {
-    /// The key KeePass knows the field by. The folder has none.
+    /// The key KeePass knows the field by. Folder and expiry have none.
     fn key(&self) -> Option<&str> {
         Some(match self {
             Self::Title => fields::TITLE,
@@ -58,7 +60,7 @@ impl EntryField {
             Self::Notes => fields::NOTES,
             Self::OneTimeCode => fields::OTP,
             Self::Extra(key) => key,
-            Self::Folder => return None,
+            Self::Expires | Self::Folder => return None,
         })
     }
 }
@@ -75,6 +77,7 @@ impl std::fmt::Debug for EntryField {
             Self::Notes => formatter.write_str("Notes"),
             Self::OneTimeCode => formatter.write_str("OneTimeCode"),
             Self::Extra(key) => write!(formatter, "Extra({} chars)", key.chars().count()),
+            Self::Expires => formatter.write_str("Expires"),
             Self::Folder => formatter.write_str("Folder"),
         }
     }
@@ -94,7 +97,18 @@ impl FieldValue {
             protected,
         }
     }
+
+    fn of_time(time: NaiveDateTime) -> Self {
+        Self::new(&time.format(TIME).to_string(), false)
+    }
+
+    /// The time in UTC that an [`EntryField::Expires`] stands for.
+    pub fn time(&self) -> Option<NaiveDateTime> {
+        NaiveDateTime::parse_from_str(&self.text, TIME).ok()
+    }
 }
+
+const TIME: &str = "%Y-%m-%dT%H:%M:%S%.f";
 
 /// The value must stay in a zeroizing container. Checked at compile time, as
 /// for `EntryDraft`: reading the freed memory to prove it is undefined
@@ -121,7 +135,9 @@ impl std::fmt::Debug for FieldValue {
 pub struct FieldQuestion {
     pub field: EntryField,
     /// What the entry holds now. `None` for an extra field that was removed
-    /// there. For [`EntryField::Folder`] the text is the folder's id.
+    /// there, and for an entry that does not expire there. For
+    /// [`EntryField::Folder`] the text is the folder's id, and for
+    /// [`EntryField::Expires`] what [`FieldValue::time`] reads.
     pub theirs: Option<FieldValue>,
     /// The editor removed the extra field instead of changing it.
     pub removed_here: bool,
@@ -205,8 +221,8 @@ impl OpenedEntry {
 }
 
 impl EntryDraft {
-    /// `None` for an extra field that is not there, and for the folder, which
-    /// is no part of the draft.
+    /// `None` for an extra field that is not there, for an entry that never
+    /// expires, and for the folder, which is no part of the draft.
     pub fn value(&self, field: &EntryField) -> Option<FieldValue> {
         let (text, protected) = match field {
             EntryField::Title => (self.title.as_str(), false),
@@ -219,6 +235,7 @@ impl EntryDraft {
                 let extra = self.custom_fields.iter().find(|field| field.key == *key)?;
                 (extra.value.as_str(), extra.protected)
             }
+            EntryField::Expires => return self.expires.map(FieldValue::of_time),
             EntryField::Folder => return None,
         };
         Some(FieldValue::new(text, protected))
@@ -227,6 +244,10 @@ impl EntryDraft {
     /// `None` takes an extra field away and empties any other. An extra field
     /// that is there keeps its place.
     pub fn put(&mut self, field: &EntryField, value: Option<FieldValue>) {
+        if *field == EntryField::Expires {
+            self.expires = value.and_then(|value| value.time());
+            return;
+        }
         let EntryField::Extra(key) = field else {
             let text = value.map(|value| value.text).unwrap_or_default();
             match field {
@@ -236,7 +257,7 @@ impl EntryDraft {
                 EntryField::Url => self.url = text.to_string(),
                 EntryField::Notes => self.notes = text.to_string(),
                 EntryField::OneTimeCode => self.otp = text,
-                EntryField::Extra(_) | EntryField::Folder => {}
+                EntryField::Extra(_) | EntryField::Expires | EntryField::Folder => {}
             }
             return;
         };
@@ -308,7 +329,8 @@ impl EditDone {
     }
 }
 
-/// One field to write. `None` removes an extra field.
+/// One field to write. `None` removes an extra field, and lets an entry never
+/// expire.
 #[derive(Debug, PartialEq, Eq)]
 pub struct FieldWrite {
     pub field: EntryField,
@@ -376,6 +398,7 @@ pub fn merge_edit(opened: &EntryDraft, mine: &EntryDraft, current: &EntryDraft) 
         notes,
         tags,
         otp,
+        expires,
         custom_fields,
     } = opened;
 
@@ -429,6 +452,19 @@ pub fn merge_edit(opened: &EntryDraft, mine: &EntryDraft, current: &EntryDraft) 
         }
     }
     merge.tags = merge_tags(tags, &mine.tags, &current.tags);
+    match decide(expires, &mine.expires, &current.expires) {
+        Side::Current => {}
+        Side::Mine => merge.writes.push(FieldWrite {
+            field: EntryField::Expires,
+            value: mine.value(&EntryField::Expires),
+        }),
+        Side::Ask => merge.questions.push(FieldQuestion {
+            field: EntryField::Expires,
+            theirs: current.value(&EntryField::Expires),
+            removed_here: mine.expires.is_none(),
+            secret: false,
+        }),
+    }
     merge_extras(
         custom_fields,
         &mine.custom_fields,
@@ -608,6 +644,15 @@ fn merge_tags(opened: &[String], mine: &[String], current: &[String]) -> Option<
         }
     }
     (merged != current).then_some(merged)
+}
+
+/// KeePass programs write some date into every entry and say in a second field
+/// whether it counts. An entry that stops expiring keeps the date there.
+pub(super) fn set_expiry(times: &mut Times, expires: Option<NaiveDateTime>) {
+    times.expires = Some(expires.is_some());
+    if expires.is_some() {
+        times.expiry = expires;
+    }
 }
 
 impl VaultDocument {
@@ -797,6 +842,10 @@ impl VaultDocument {
             entry.times.location_changed = Some(changed_at);
         }
         for write in &merge.writes {
+            if write.field == EntryField::Expires {
+                let time = write.value.as_ref().and_then(FieldValue::time);
+                set_expiry(&mut entry.times, time);
+            }
             // The folder is not a field of the entry; it is `target`.
             let Some(key) = write.field.key() else {
                 continue;
@@ -843,6 +892,12 @@ impl VaultDocument {
             notes: text(fields::NOTES),
             tags: entry.tags.clone(),
             otp: Zeroizing::new(text(fields::OTP)),
+            expires: entry
+                .times
+                .expires
+                .unwrap_or(false)
+                .then_some(entry.times.expiry)
+                .flatten(),
             custom_fields: collect_custom_fields(&entry),
         })
     }

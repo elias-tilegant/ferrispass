@@ -107,6 +107,8 @@ fn a_save_that_failed_is_replaced_by_the_next_one(cx: &mut TestAppContext) {
 
     bench.repair(cx);
     bench.editor.set_text(&EntryField::Password, "second try");
+    let day = chrono::NaiveDate::from_ymd_opt(2030, 1, 31);
+    bench.editor.set_valid_until(day);
     assert!(matches!(bench.save(cx), EditorSave::Done(_)));
     cx.run_until_parked();
     assert_eq!(bench.now(cx), EditorState::InFile);
@@ -115,6 +117,10 @@ fn a_save_that_failed_is_replaced_by_the_next_one(cx: &mut TestAppContext) {
     let file = KeePassRepository::open_with_password(bench.there(), "pw").expect("it opens");
     let entry = file.database().iter_all_entries().next().expect("an entry");
     assert_eq!(entry.get_password(), Some("second try"));
+    let id = entry.id().to_string();
+    let read_again = file.open_entry(&id).expect("the entry");
+    assert_eq!(read_again.fields(), bench.editor.fields());
+    assert_eq!(bench.editor.valid_until(), day);
     let earlier = entry.history.as_ref().expect("an earlier version");
     let earlier: Vec<_> = earlier.get_entries().iter().collect();
     assert_eq!(earlier.len(), 1);
