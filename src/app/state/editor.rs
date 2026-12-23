@@ -1,7 +1,11 @@
 //! Opening, saving and giving up an edit, for the entry editor.
 
+use std::time::Duration;
+
 use super::*;
 use crate::app::editor::{EditKind, EditSession, Unready};
+use crate::app::services::clipboard::ClipboardService;
+use crate::app::services::settings::SettingsStore;
 use crate::keepass::{FieldQuestion, SaveTrouble};
 
 #[cfg(test)]
@@ -26,6 +30,18 @@ pub enum EditorSave {
     StillSaving,
     /// Nothing was done: another vault is on screen, or none.
     OtherVault,
+}
+
+/// What came of [`AppState::copy_previous_password`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviousCopy {
+    /// It is on the clipboard for this long, or until something else is.
+    Copied {
+        clear_after: Option<Duration>,
+    },
+    NothingToCopy,
+    /// Nothing was written, and an earlier copy of ours is gone too.
+    Failed,
 }
 
 /// Where the last save of an editor is.
@@ -57,6 +73,35 @@ impl AppState {
         };
         let session = self.active_vault_session_id?;
         Some(EditSession::open_new(session, kind, folder))
+    }
+
+    /// Whether [`Self::copy_previous_password`] has something to copy.
+    pub fn has_previous_password(&self, entry_id: &str) -> bool {
+        let VaultStatus::Open { document, .. } = &self.vault else {
+            return false;
+        };
+        document.has_previous_password(entry_id)
+    }
+
+    /// Copies the password an entry had before the one it has now, and clears
+    /// the clipboard after the time in the settings, as for every password.
+    pub fn copy_previous_password(&self, entry_id: &str, cx: &mut Context<Self>) -> PreviousCopy {
+        let VaultStatus::Open { document, .. } = &self.vault else {
+            return PreviousCopy::NothingToCopy;
+        };
+        let Some(password) = document.previous_password(entry_id) else {
+            return PreviousCopy::NothingToCopy;
+        };
+        let settings = SettingsStore::handle(cx).read(cx).get();
+        let clear_after = settings.clipboard_clear_secs.map(Duration::from_secs);
+        let clipboard = ClipboardService::handle(cx);
+        let written = clipboard.update(cx, |clipboard, cx| {
+            clipboard.write_secret(password, clear_after, cx)
+        });
+        match written {
+            Ok(()) => PreviousCopy::Copied { clear_after },
+            Err(_) => PreviousCopy::Failed,
+        }
     }
 
     /// Where the last save of this editor is by now. What the editor counts

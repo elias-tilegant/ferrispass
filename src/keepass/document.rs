@@ -17,6 +17,7 @@ use zeroize::Zeroizing;
 
 mod editing;
 mod entry_edit;
+mod previous;
 
 pub use editing::Editing;
 pub use entry_edit::{

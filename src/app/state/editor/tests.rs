@@ -3,6 +3,9 @@ use gpui::{Entity, TestAppContext};
 use super::*;
 use crate::app::actions::quit_waits_for_a_save;
 use crate::app::editor::{FormField, Wrong};
+use crate::app::services::settings::change_in_memory;
+use crate::clipboard::AccessBehavior;
+use crate::clipboard::fake::FakePasteboard;
 use crate::domain::VaultGroup;
 use crate::keepass::{EntryField, KeePassRepository};
 
@@ -338,4 +341,39 @@ fn a_new_entry_is_shown_and_goes_when_it_is_given_up(cx: &mut TestAppContext) {
     assert!(matches!(discarded, Ok(true)));
     assert_eq!(titles(cx), ["Mail"]);
     assert_eq!(bench.editor.entry_id(), None);
+}
+
+/// The website asks for the old password, and it goes the way of every other
+/// one: as a secret, and gone again after the time in the settings.
+#[gpui::test]
+fn the_previous_password_is_copied_like_any_other(cx: &mut TestAppContext) {
+    let pasteboard = FakePasteboard::new(AccessBehavior::Default);
+    cx.update(|cx| {
+        ClipboardService::install_for_test(cx, Box::new(pasteboard.clone()));
+        change_in_memory(cx, |settings| settings.clipboard_clear_secs = Some(30));
+    });
+    let mut bench = bench(cx);
+    let entry = bench.entry.clone();
+    let copy = |state: &Entity<AppState>, cx: &mut TestAppContext| {
+        state.update(cx, |state, cx| {
+            let copied = state.copy_previous_password(&entry, cx);
+            let has_one = state.has_previous_password(&entry);
+            assert_eq!(has_one, copied != PreviousCopy::NothingToCopy);
+            copied
+        })
+    };
+    assert_eq!(copy(&bench.state, cx), PreviousCopy::NothingToCopy);
+    assert_eq!(pasteboard.ledger().writes, 0);
+
+    bench.save(cx);
+    let clear_after = Some(Duration::from_secs(30));
+    assert_eq!(copy(&bench.state, cx), PreviousCopy::Copied { clear_after });
+    assert_eq!(pasteboard.ledger().text.as_deref(), Some("in the file"));
+    assert!(pasteboard.ledger().marked);
+    cx.executor().advance_clock(Duration::from_secs(31));
+    cx.run_until_parked();
+    assert_eq!(pasteboard.ledger().text, None);
+
+    pasteboard.fail_writes(true);
+    assert_eq!(copy(&bench.state, cx), PreviousCopy::Failed);
 }
