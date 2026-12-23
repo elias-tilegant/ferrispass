@@ -10,7 +10,8 @@ pub const PANEL_CONTEXT: &str = "Panel";
 /// The panel's search field. The GPUI Kit input binds Cmd+C in its own
 /// context and does not pass it on, so the panel binds it one level further
 /// in; a binding on the panel's root never sees it while the field has
-/// focus, and the field always has it while a vault is open. ↑ and ↓, which
+/// focus, and the field always has it while a vault is open. The locked
+/// panel has no such field, so Cmd+C is bound to nothing there. ↑ and ↓, which
 /// a single-line Kit input has no handler for, are bound here too and would
 /// reach the panel either way. Cmd+W goes here too, see `bind_panel_keys`.
 const PANEL_FIELD_CONTEXT: &str = "Panel > Input";
@@ -45,9 +46,19 @@ actions!(
         /// icon does.
         ShowWindow,
         FocusSearch,
+        /// Copy the user name of the selected entry: Cmd+C while no text
+        /// field has focus.
         CopyUsername,
+        /// The same copy on Cmd+Shift+U, its key before Cmd+C had this
+        /// meaning. An action of its own, so that menus, which ask for the
+        /// key of [`CopyUsername`], show Cmd+C and nothing else.
+        CopyUsernameFormerKey,
         CopyUrl,
+        /// Copy the password of the selected entry.
         CopyPassword,
+        /// Copy the one-time code of the selected entry, or the next one
+        /// when this one is about to end.
+        CopyCode,
         OpenConnect,
         /// Re-authenticate an *existing* synced vault whose refresh token
         /// expired. Unlike `OpenConnect` (which runs the full provider →
@@ -108,7 +119,8 @@ actions!(
         PanelCopyPassword,
         /// Copy the user name of the entry selected in the panel.
         PanelCopyUsername,
-        /// Copy the one-time code of the entry selected in the panel.
+        /// Copy the one-time code of the entry selected in the panel, or the
+        /// next one when this one is about to end.
         PanelCopyCode,
         /// Copy the address of the entry selected in the panel.
         PanelCopyAddress,
@@ -448,13 +460,16 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", CancelUnlock, Some(APP_CONTEXT)),
         KeyBinding::new("cmd-l", LockVault, Some(APP_CONTEXT)),
         KeyBinding::new("cmd-f", FocusSearch, Some(APP_CONTEXT)),
-        // The standard copy gesture copies the password of the currently
-        // selected vault entry. Text inputs keep their own, more-specific
-        // native copy handling when they have focus. `cmd-shift-p` used to be
-        // a second binding for the same action, which left the menu free to
-        // display either one.
-        KeyBinding::new("cmd-c", CopyPassword, Some(APP_CONTEXT)),
-        KeyBinding::new("cmd-shift-u", CopyUsername, Some(APP_CONTEXT)),
+        // The copy keys, the same as in the quick access panel. The standard
+        // copy gesture takes the harmless value of the selected entry, its
+        // user name; the password needs Shift and the one-time code Option.
+        // Text inputs keep their own, more specific native copy handling for
+        // Cmd+C when they have focus. One binding for each action: with two,
+        // the menu bar shows the first and a context menu the last.
+        KeyBinding::new("cmd-c", CopyUsername, Some(APP_CONTEXT)),
+        KeyBinding::new("cmd-shift-c", CopyPassword, Some(APP_CONTEXT)),
+        KeyBinding::new("alt-cmd-c", CopyCode, Some(APP_CONTEXT)),
+        KeyBinding::new("cmd-shift-u", CopyUsernameFormerKey, Some(APP_CONTEXT)),
         KeyBinding::new("cmd-shift-l", CopyUrl, Some(APP_CONTEXT)),
         KeyBinding::new("cmd-,", OpenSettings, Some(APP_CONTEXT)),
         // Power-shortcut: jump straight to the Sync tab. Same overlay,
@@ -512,7 +527,7 @@ fn bind_panel_keys(cx: &mut App) {
             Some(PANEL_FIELD_CONTEXT),
         ),
         KeyBinding::new("enter", PanelPrimary, Some(PANEL_CONTEXT)),
-        KeyBinding::new("cmd-shift-c", PanelCopyUsername, Some(PANEL_CONTEXT)),
+        KeyBinding::new("cmd-shift-c", PanelCopyPassword, Some(PANEL_CONTEXT)),
         KeyBinding::new("alt-cmd-c", PanelCopyCode, Some(PANEL_CONTEXT)),
         KeyBinding::new("cmd-shift-l", PanelCopyAddress, Some(PANEL_CONTEXT)),
         KeyBinding::new("alt-enter", PanelOpenAddress, Some(PANEL_CONTEXT)),
@@ -521,9 +536,9 @@ fn bind_panel_keys(cx: &mut App) {
         KeyBinding::new("cmd-,", PanelSettings, Some(PANEL_CONTEXT)),
         KeyBinding::new("up", PanelMoveUp, Some(PANEL_FIELD_CONTEXT)),
         KeyBinding::new("down", PanelMoveDown, Some(PANEL_FIELD_CONTEXT)),
-        // Cmd+C copies the password even with text marked in the field:
-        // nothing typed into the search is worth more than the password.
-        KeyBinding::new("cmd-c", PanelCopyPassword, Some(PANEL_FIELD_CONTEXT)),
+        // Cmd+C copies the user name, unless text is selected in the field:
+        // then the panel hands the key back and the field copies that text.
+        KeyBinding::new("cmd-c", PanelCopyUsername, Some(PANEL_FIELD_CONTEXT)),
     ]);
     cx.bind_keys((1..=9u8).map(|number| {
         KeyBinding::new(
@@ -585,6 +600,7 @@ fn install_app_menus(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action("Copy Username", CopyUsername),
             MenuItem::action("Copy Password", CopyPassword),
+            MenuItem::action("Copy One-Time Code", CopyCode),
             MenuItem::action("Copy URL", CopyUrl),
             MenuItem::separator(),
             MenuItem::action("Auto-Type Selected Entry", PerformAutoTypeForSelected),

@@ -2,11 +2,12 @@
 //!
 //! Every password, username, URL, TOTP code or custom field FerrisPass copies
 //! with its own copy actions (the copy buttons and rows in the detail panel,
-//! the copy shortcuts, Copy Username/Password/URL in the Edit menu) goes
-//! through [`ClipboardService::write_secret`]. Copy and Cut on text selected
-//! in an editor field, by key, Edit menu or context menu, are the field's own
-//! plain copy and never come through here; a protected field blocks them. The
-//! service is a GPUI global, so a caller without a window gets the same path.
+//! the copy shortcuts, Copy Username/Password/One-Time Code/URL in the Edit
+//! menu) goes through [`ClipboardService::write_secret`]. Copy and Cut on
+//! text selected in an editor or search field, by key, Edit menu or context
+//! menu, are the field's own plain copy and never come through here; a
+//! protected field blocks them. The service is a GPUI global, so a caller
+//! without a window gets the same path.
 //!
 //! The rules, each held by a test at the end of this file:
 //!
@@ -17,7 +18,9 @@
 //!    (`write_failure_fails_closed`).
 //! 2. The caller passes the clear delay, from the user's setting. `None`
 //!    ("Never") starts no timer, but the service still remembers the copy, so
-//!    a lock can clear it (`never_setting_keeps_ownership_for_lock`).
+//!    a lock can clear it (`never_setting_keeps_ownership_for_lock`). For a
+//!    one-time code the delay ends with the code at the latest, also under
+//!    "Never" (`clear_after` in `one_time_code.rs`).
 //! 3. A new copy replaces the previous copy's timer. A timer that fires for a
 //!    copy that is no longer the current one does nothing
 //!    (`timer_clears_only_its_own_write`).
@@ -47,6 +50,12 @@
 //!    changes. Closing the window and the idle and screen locks get there
 //!    through the observer (`lock_clears_clipboard_ownership` in
 //!    `src/ui/legacy/shell/clipboard_tests.rs`).
+//!
+//! A copy that waits, as a one-time code does for the next one, takes a
+//! [`ClipboardMark`] when it starts to wait and asks
+//! [`ClipboardService::copied_since`] before it writes. Whatever anyone
+//! copied meanwhile, in FerrisPass or in another app, is the later wish and
+//! stays (`a_mark_notices_every_copy_but_not_our_own_clear`).
 //!
 //! The service remembers the generation its write created, never the secret.
 //!
@@ -84,9 +93,45 @@ pub enum ClipboardEvent {
     /// A secret was copied. `deadline` is when it will be cleared, `None`
     /// when the user chose "Never".
     Written { deadline: Option<Instant> },
-    /// The service no longer holds a copy: it cleared it, or something newer
-    /// had replaced it and the clipboard was left alone.
+    /// The service cleared its copy and no longer holds one.
     Cleared,
+    /// Something newer had replaced the copy. The clipboard was left alone,
+    /// and the service no longer holds a copy.
+    Replaced,
+}
+
+/// The time a copy has until it is cleared, on GPUI's clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Countdown {
+    pub started: Instant,
+    pub deadline: Instant,
+}
+
+impl Countdown {
+    /// The time left at `now`, zero once it is over.
+    pub fn left(&self, now: Instant) -> Duration {
+        self.deadline.saturating_duration_since(now)
+    }
+
+    /// The share of the time that is left at `now`, from 1 down to 0.
+    pub fn share_left(&self, now: Instant) -> f32 {
+        let whole = self.deadline.saturating_duration_since(self.started);
+        if whole.is_zero() {
+            return 0.;
+        }
+        (self.left(now).as_secs_f32() / whole.as_secs_f32()).clamp(0., 1.)
+    }
+}
+
+/// The state of the clipboard at one moment, to tell later whether anyone
+/// has copied something since ([`ClipboardService::copied_since`]). It is a
+/// number macOS counts up and says nothing about what is on the clipboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClipboardMark {
+    generation: ClipboardChangeCount,
+    /// Where the platform has no generation, only our own copies count.
+    #[cfg(not(target_os = "macos"))]
+    portable_copies: u64,
 }
 
 /// Identity of the copy the service wrote. It holds neither the copied value
@@ -104,8 +149,12 @@ pub struct ClipboardService {
     pasteboard: Box<dyn Pasteboard>,
     /// The copy this service wrote and has not cleared yet.
     owned: Option<OwnedCopy>,
-    /// When `clear_task` fires. `None` while no timer runs.
-    deadline: Option<Instant>,
+    /// The time until `clear_task` fires. `None` while no timer runs.
+    countdown: Option<Countdown>,
+    /// The clipboard before and after the service last cleared its own copy.
+    /// Clearing counts the generation up as a copy does, but nobody copied
+    /// anything.
+    own_clear: Option<(ClipboardMark, ClipboardMark)>,
     /// Holding the task keeps the timer alive; replacing it cancels it.
     clear_task: Option<Task<()>>,
     /// Notifies observers once a second while a clear is pending.
@@ -141,7 +190,8 @@ impl ClipboardService {
         Self {
             pasteboard,
             owned: None,
-            deadline: None,
+            countdown: None,
+            own_clear: None,
             clear_task: None,
             countdown_tick: None,
             quit_hook: None,
@@ -201,7 +251,7 @@ impl ClipboardService {
         self.owned = Some(copy);
         self.start_timer(copy, clear_after, cx);
         cx.emit(ClipboardEvent::Written {
-            deadline: self.deadline,
+            deadline: self.deadline(),
         });
         cx.notify();
         Ok(())
@@ -212,13 +262,18 @@ impl ClipboardService {
     pub fn clear_owned(&mut self, cx: &mut Context<Self>) {
         self.clear_task = None;
         self.countdown_tick = None;
-        self.deadline = None;
+        self.countdown = None;
         let Some(copy) = self.owned.take() else {
             return;
         };
-        match copy {
+        let cleared = match copy {
             OwnedCopy::Native(generation) => {
-                self.pasteboard.clear_if_unchanged(generation);
+                let before = self.mark();
+                let cleared = self.pasteboard.clear_if_unchanged(generation);
+                if cleared {
+                    self.own_clear = Some((before, self.mark()));
+                }
+                cleared
             }
             #[cfg(not(target_os = "macos"))]
             OwnedCopy::Portable(_) => {
@@ -226,16 +281,59 @@ impl ClipboardService {
                 // unconditional here, but only while our copy is still the
                 // one the service owns; no secret is kept for comparison.
                 cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+                true
             }
-        }
-        cx.emit(ClipboardEvent::Cleared);
+        };
+        cx.emit(if cleared {
+            ClipboardEvent::Cleared
+        } else {
+            ClipboardEvent::Replaced
+        });
         cx.notify();
+    }
+
+    /// The state of the clipboard now, for [`Self::copied_since`].
+    pub fn mark(&self) -> ClipboardMark {
+        ClipboardMark {
+            generation: self.pasteboard.change_count(),
+            #[cfg(not(target_os = "macos"))]
+            portable_copies: self.next_portable_copy,
+        }
+    }
+
+    /// Whether anyone, FerrisPass or another app, has copied something since
+    /// `mark` was taken. The service clearing its own copy does not count.
+    /// Between two copies there is at most one such clear, so the last one is
+    /// all it has to remember.
+    pub fn copied_since(&self, mark: ClipboardMark) -> bool {
+        let now = self.mark();
+        now != mark && self.own_clear != Some((mark, now))
     }
 
     /// When the pending clear fires. `None` when nothing is pending or the
     /// user chose "Never".
     pub fn deadline(&self) -> Option<Instant> {
-        self.deadline
+        self.countdown.map(|countdown| countdown.deadline)
+    }
+
+    /// How long the pending clear has been running and how long it has left,
+    /// for the thread that shows it. `None` like [`Self::deadline`].
+    pub fn countdown(&self) -> Option<Countdown> {
+        self.countdown
+    }
+
+    /// Whether the copy the service wrote is still what is on the
+    /// clipboard, going by the generation alone. It changes nothing: what
+    /// the service does with a copy that was replaced is decided when it
+    /// clears.
+    pub fn copy_is_current(&self) -> bool {
+        match self.owned {
+            None => false,
+            Some(OwnedCopy::Native(generation)) => self.pasteboard.change_count() == generation,
+            // GPUI's plain clipboard cannot tell.
+            #[cfg(not(target_os = "macos"))]
+            Some(OwnedCopy::Portable(_)) => true,
+        }
     }
 
     /// Whether the service holds a copy it will clear on lock or quit.
@@ -260,21 +358,23 @@ impl ClipboardService {
         // cancels them.
         self.clear_task = None;
         self.countdown_tick = None;
-        self.deadline = None;
+        self.countdown = None;
         // "Never", or a delay too long to represent: no timer. The copy stays
         // owned, so a lock still clears it.
+        // GPUI's clock is the system clock in the app and one the tests move.
+        let started = cx.background_executor().now();
         let Some((clear_after, deadline)) =
-            clear_after.and_then(|after| Instant::now().checked_add(after).map(|at| (after, at)))
+            clear_after.and_then(|after| started.checked_add(after).map(|at| (after, at)))
         else {
             return;
         };
-        self.deadline = Some(deadline);
+        self.countdown = Some(Countdown { started, deadline });
         self.countdown_tick = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(COUNTDOWN_TICK).await;
                 let ticking = this
                     .update(cx, |service, cx| {
-                        if service.deadline.is_none() {
+                        if service.countdown.is_none() {
                             return false;
                         }
                         cx.notify();
@@ -664,6 +764,94 @@ mod tests {
             None,
             "the quit hook left our copy behind"
         );
+    }
+
+    /// The countdown runs from the copy to the deadline on GPUI's clock, and
+    /// a copy something newer has replaced is told apart from one that was
+    /// cleared, before the clear and at it.
+    #[gpui::test]
+    fn a_replaced_copy_is_told_apart_from_a_cleared_one(cx: &mut TestAppContext) {
+        let pasteboard = FakePasteboard::new(AccessBehavior::Default);
+        let service = install(cx, &pasteboard);
+        let events = Rc::new(RefCell::new(Vec::new()));
+        cx.update(|cx| {
+            let events = events.clone();
+            cx.subscribe(&service, move |_, event: &ClipboardEvent, _| {
+                events.borrow_mut().push(*event);
+            })
+            .detach();
+        });
+        assert!(!service.read_with(cx, |service, _| service.copy_is_current()));
+
+        for replaced in [false, true] {
+            events.borrow_mut().clear();
+            copy(cx, &service, "secret", Some(TEN_SECONDS)).expect("copy");
+            let countdown = service
+                .read_with(cx, |service, _| service.countdown())
+                .expect("a countdown");
+            assert_eq!(countdown.left(countdown.started), TEN_SECONDS);
+            assert_eq!(countdown.share_left(countdown.started), 1.);
+            cx.executor().advance_clock(TEN_SECONDS / 4);
+            let share = countdown.share_left(cx.executor().now());
+            assert!((share - 0.75).abs() < 0.01, "{share}");
+
+            if replaced {
+                pasteboard.foreign_write("a note");
+            }
+            let (current, pending) = service.read_with(cx, |service, _| {
+                (service.copy_is_current(), service.has_pending())
+            });
+            assert_eq!(current, !replaced);
+            assert!(pending, "asking changes nothing");
+
+            cx.executor().advance_clock(TEN_SECONDS);
+            cx.run_until_parked();
+            let last = events.borrow().last().copied();
+            let expected = if replaced {
+                ClipboardEvent::Replaced
+            } else {
+                ClipboardEvent::Cleared
+            };
+            assert_eq!(last, Some(expected));
+            assert_eq!(
+                service.read_with(cx, |service, _| service.countdown()),
+                None
+            );
+        }
+        assert_eq!(pasteboard.ledger().content_reads, 0);
+    }
+
+    /// A copy that waits asks this before it writes: every copy since the
+    /// mark counts, our own and one of another app, and also one after our
+    /// clear. The clear itself does not, and nothing is read for it.
+    #[gpui::test]
+    fn a_mark_notices_every_copy_but_not_our_own_clear(cx: &mut TestAppContext) {
+        let pasteboard = FakePasteboard::new(AccessBehavior::Default);
+        let service = install(cx, &pasteboard);
+        let mark = |cx: &mut TestAppContext| service.read_with(cx, |service, _| service.mark());
+        let copied = |cx: &mut TestAppContext, mark: ClipboardMark| {
+            service.read_with(cx, |service, _| service.copied_since(mark))
+        };
+
+        let empty = mark(cx);
+        assert!(!copied(cx, empty), "nothing happened");
+        copy(cx, &service, "secret", Some(TEN_SECONDS)).expect("copy");
+        assert!(copied(cx, empty), "our own copy");
+
+        let ours = mark(cx);
+        cx.executor().advance_clock(TEN_SECONDS);
+        cx.run_until_parked();
+        assert_eq!(text(&pasteboard), None, "the test needs a clear");
+        assert!(!copied(cx, ours), "the clear counted as a copy");
+        assert!(copied(cx, empty), "the clear hid the copy before it");
+        pasteboard.foreign_write("a note");
+        assert!(copied(cx, ours), "the clear hid a copy after it");
+
+        let theirs = mark(cx);
+        assert!(!copied(cx, theirs));
+        pasteboard.foreign_write("another note");
+        assert!(copied(cx, theirs), "a copy of another app");
+        assert_eq!(pasteboard.ledger().content_reads, 0);
     }
 
     #[gpui::test]

@@ -11,6 +11,10 @@
 //!   [`REDUCED_FADE`], and nothing changes place: no springs, no sliding.
 //!   [`springs_allowed`] says whether a spring or any move may run.
 //!
+//! A copy is confirmed by a color that switches and switches back,
+//! [`HOLD_COPY_FLASH`] later. It is no motion, so it shows after a key press
+//! and with Reduce Motion as well.
+//!
 //! Rings and threads that count time keep running either way: they are
 //! information, and their timers are not durations.
 //!
@@ -90,10 +94,18 @@ pub const REDUCED_FADE: Duration = Duration::from_millis(120);
 
 /// How long the HUD shows a success.
 pub const HOLD_HUD_SUCCESS: Duration = Duration::from_millis(1500);
+/// How long the row or the field card a value was copied from keeps the
+/// color of the flash. The color switches there and back and nothing moves,
+/// so this is a hold time and no transition: it does not go through
+/// [`duration`] and is the same after a key press and with Reduce Motion.
+pub const HOLD_COPY_FLASH: Duration = Duration::from_millis(120);
 /// How long a copy button shows its check mark.
 pub const HOLD_COPY_CHECK: Duration = Duration::from_millis(1200);
 /// How long work runs before a spinner or a progress bar appears.
 pub const DELAY_PROGRESS: Duration = Duration::from_millis(400);
+/// How long the copper thread stays in its end color once the copy is
+/// cleared.
+pub const HOLD_THREAD_END: Duration = Duration::from_millis(1500);
 /// Frames per second of the copper thread that counts down a copied secret.
 pub const TIMER_THREAD_HZ: u32 = 12;
 /// Updates per second of the one-time code ring.

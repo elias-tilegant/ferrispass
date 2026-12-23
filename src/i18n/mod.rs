@@ -182,6 +182,14 @@ pub fn text(key: &str, args: &[(&str, String)]) -> SharedString {
     text_in(current_language(), key, args).into()
 }
 
+/// The reason the command table gives for a command that is not available
+/// now. The table holds the reason as a key, so it cannot go through `tr!`;
+/// `every_disabled_reason_exists` in `src/app/registry/tests.rs` checks each
+/// of them instead.
+pub fn command_reason(key: &'static str) -> SharedString {
+    text(key, &[])
+}
+
 /// The singular or plural text for `count`. Use [`tp!`](crate::tp).
 #[doc(hidden)]
 pub fn plural(key: &str, count: usize, args: &[(&str, String)]) -> SharedString {

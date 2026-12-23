@@ -103,9 +103,6 @@ impl AppState {
         cx.notify();
     }
 
-    /// Compute the live TOTP code for the currently-selected entry, if any.
-    /// Recomputed on every render (cheap, ~µs); the per-second AppShell tick
-    /// triggers `cx.notify` which causes the detail panel to re-call this.
     /// The entry the detail panel is actually showing.
     ///
     /// `selected_entry_id` can point at an entry that is no longer in the
@@ -129,12 +126,14 @@ impl AppState {
         }
     }
 
-    pub fn totp_for_selected_entry(&self) -> Option<OtpDisplay> {
+    /// The one-time code of the entry the detail panel shows, at `now`
+    /// (`services::one_time_code::now`).
+    pub fn totp_for_selected_entry(&self, now: std::time::Duration) -> Option<OtpDisplay> {
         let id = self.shown_entry_id()?;
         let VaultStatus::Open { document, .. } = &self.vault else {
             return None;
         };
-        document.totp_for_entry(id)
+        document.totp_for_entry_at(id, now)
     }
 
     /// Flip the expanded/collapsed state of a sidebar group. Reads the
@@ -192,7 +191,8 @@ impl AppState {
         // Snapshot the (id, url) pairs up front so the spawned task
         // doesn't have to re-borrow the snapshot every iteration. We
         // skip entries that already have a custom icon - re-running
-        // shouldn't blow away user-curated icons. Deleted entries are
+        // shouldn't blow away user-curated icons, and one FerrisPass does
+        // not draw (a JPEG, say) is still the user's. Deleted entries are
         // skipped too; fetching an icon for something in the Trash would
         // dirty the vault for nothing.
         let targets: Vec<(String, String)> = document
@@ -200,7 +200,7 @@ impl AppState {
             .live_entries()
             .into_iter()
             .filter(|entry| !entry.url.trim().is_empty())
-            .filter(|entry| entry.favicon.image.is_none())
+            .filter(|entry| !entry.favicon.has_custom_icon)
             .map(|entry| (entry.id.clone(), entry.url.clone()))
             .collect();
 

@@ -34,7 +34,7 @@ use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
 
 /// What a masked code shows, whatever its digits.
-const MASKED_CODE: &str = "••• •••";
+pub(super) const MASKED_CODE: &str = "••• •••";
 
 /// A code is shown in groups of this many digits.
 const CODE_GROUP: usize = 3;
@@ -154,6 +154,20 @@ pub fn announced_seconds(remaining: Duration) -> u64 {
     shown_seconds(remaining).div_ceil(ANNOUNCE_STEP) * ANNOUNCE_STEP
 }
 
+/// The seconds left with their unit, "18 s".
+pub(super) fn seconds_text(remaining: Duration) -> SharedString {
+    format!("{} {SECONDS}", shown_seconds(remaining)).into()
+}
+
+/// The color of the seconds: `otp_ring_warn` in the last five.
+pub(super) fn seconds_color(remaining: Duration, colors: &ColorSet) -> Hsla {
+    if in_last_seconds(remaining) {
+        colors.otp_ring_warn.hsla
+    } else {
+        colors.text_secondary.hsla
+    }
+}
+
 /// Whether the code is in its last five seconds.
 fn in_last_seconds(remaining: Duration) -> bool {
     remaining < LAST_SECONDS
@@ -237,6 +251,26 @@ fn ring_paths(
     paths
 }
 
+/// The ring alone, without the code and without the seconds. It writes no
+/// node.
+pub(super) fn ring_canvas(
+    remaining: Duration,
+    period: Duration,
+    diameter: f32,
+    colors: &'static ColorSet,
+) -> Canvas<()> {
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            for (path, color) in ring_paths(bounds, remaining, period, colors) {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .flex_none()
+    .size(u(diameter))
+}
+
 /// Every element the ring builds, before `assemble` puts them in place. The
 /// code, the next code and the seconds each sit in a box that sets their
 /// text style; the box holds the text.
@@ -284,24 +318,10 @@ impl OtpRing {
                 .min_w(u(SECONDS_WIDTH))
                 .text_style(TextStyle::Callout)
                 .font_features(tabular_figures())
-                .text_color(if in_last_seconds(self.remaining) {
-                    colors.otp_ring_warn.hsla
-                } else {
-                    colors.text_secondary.hsla
-                }),
-            format!("{} {SECONDS}", shown_seconds(self.remaining)).into(),
+                .text_color(seconds_color(self.remaining, colors)),
+            seconds_text(self.remaining),
         );
-        let (remaining, period) = (self.remaining, self.period);
-        let ring = canvas(
-            |_, _, _| {},
-            move |bounds, (), window, _| {
-                for (path, color) in ring_paths(bounds, remaining, period, colors) {
-                    window.paint_path(path, color);
-                }
-            },
-        )
-        .flex_none()
-        .size(u(self.size.diameter()));
+        let ring = ring_canvas(self.remaining, self.period, self.size.diameter(), colors);
         let timer = counted(div(), "otp-timer")
             .id(self.id)
             .role(Role::Timer)

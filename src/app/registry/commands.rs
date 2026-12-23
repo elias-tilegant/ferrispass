@@ -64,25 +64,27 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         enabled: web_login,
         touches_secret: false,
     },
-    CommandSpec {
-        id: CommandId::ENTRY_COPY_PASSWORD,
-        label_key: "action.copy_password.label",
-        label: || tr!("action.copy_password.label"),
-        keys: &["cmd-c"],
-        surfaces: &[Surface::Panel],
-        target: TargetKind::Entry,
-        enabled: with_password,
-        touches_secret: true,
-    },
+    // The copies in the order of their keys: Cmd+C is the harmless one, and
+    // it takes Shift to copy a password and Option to copy a code.
     CommandSpec {
         id: CommandId::ENTRY_COPY_USERNAME,
         label_key: "action.copy_username.label",
         label: || tr!("action.copy_username.label"),
-        keys: &["cmd-shift-c"],
+        keys: &["cmd-c"],
         surfaces: &[Surface::Panel],
         target: TargetKind::Entry,
         enabled: with_username,
         touches_secret: false,
+    },
+    CommandSpec {
+        id: CommandId::ENTRY_COPY_PASSWORD,
+        label_key: "action.copy_password.label",
+        label: || tr!("action.copy_password.label"),
+        keys: &["cmd-shift-c"],
+        surfaces: &[Surface::Panel],
+        target: TargetKind::Entry,
+        enabled: with_password,
+        touches_secret: true,
     },
     CommandSpec {
         id: CommandId::ENTRY_COPY_CODE,
@@ -189,24 +191,36 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
     },
 ];
 
-/// The reason Return does nothing on a production system from an empty
-/// search. Quick Access shows it in its footer.
+/// The reason a command waits on a production system from an empty search.
+/// Quick Access shows it in its footer.
 const SELECT_PRODUCTION_FIRST: &str = "quick.footer.prd_select_first";
 
-/// From an empty search, Return never acts on a production system the user
-/// has not picked. Typing in the search lifts the rule, and so does picking
-/// the row with the arrow keys or Cmd+1 to Cmd+9. A production system that
-/// is selected because it came first, or because it is the only match,
-/// stays behind it.
-fn primary(ctx: &CommandCtx) -> Enablement {
-    let Some(selection) = entry(ctx) else {
-        return Enablement::Hidden;
-    };
-    if ctx.query_empty && selection.kind.is_production() && !selection.explicit {
-        Enablement::Disabled(SELECT_PRODUCTION_FIRST)
-    } else {
-        Enablement::Enabled
+/// From an empty search, nothing that touches a secret, and no copy of the
+/// user name, acts on a production system the user has not picked. Typing in
+/// the search lifts the rule, and so does picking the row with the arrow
+/// keys or Cmd+1 to Cmd+9. A production system that is selected because it
+/// came first, or because it is the only match, stays behind it.
+///
+/// The one place the rule is written down: every command it covers asks here
+/// for its availability, `applies` being whether the entry has what the
+/// command needs.
+fn once_picked(ctx: &CommandCtx, applies: impl FnOnce(&Selection) -> bool) -> Enablement {
+    match entry(ctx) {
+        Some(selection) if applies(selection) => {
+            if ctx.query_empty && selection.kind.is_production() && !selection.explicit {
+                Enablement::Disabled(SELECT_PRODUCTION_FIRST)
+            } else {
+                Enablement::Enabled
+            }
+        }
+        _ => Enablement::Hidden,
     }
+}
+
+/// Return. The rule covers every main action, whether it touches a secret or
+/// not: what Return does on a row nobody picked is never a surprise.
+fn primary(ctx: &CommandCtx) -> Enablement {
+    once_picked(ctx, |_| true)
 }
 
 /// The selected entry, while the app is unlocked. Every command on an entry
@@ -227,18 +241,20 @@ fn shown_if(applies: bool) -> Enablement {
     }
 }
 
+// Signing in and opening the website are there only as an entry's main
+// action, so `primary_command` says when they can work.
+
 fn sap_system(ctx: &CommandCtx) -> Enablement {
-    main_action_is(CommandId::ENTRY_SAP_LOGIN, ctx)
+    once_picked(ctx, |selection| {
+        primary_command(selection) == CommandId::ENTRY_SAP_LOGIN
+    })
 }
 
 fn web_login(ctx: &CommandCtx) -> Enablement {
-    main_action_is(CommandId::ENTRY_OPEN_WEBSITE, ctx)
-}
-
-/// Signing in and opening the website are there only as an entry's main
-/// action, so one rule says when they can work.
-fn main_action_is(command: CommandId, ctx: &CommandCtx) -> Enablement {
-    shown_if(entry(ctx).is_some_and(|selection| primary_command(selection) == command))
+    shown_if(
+        entry(ctx)
+            .is_some_and(|selection| primary_command(selection) == CommandId::ENTRY_OPEN_WEBSITE),
+    )
 }
 
 fn any_entry(ctx: &CommandCtx) -> Enablement {
@@ -246,15 +262,15 @@ fn any_entry(ctx: &CommandCtx) -> Enablement {
 }
 
 fn with_password(ctx: &CommandCtx) -> Enablement {
-    shown_if(entry(ctx).is_some_and(|selection| selection.has_password))
+    once_picked(ctx, |selection| selection.has_password)
 }
 
 fn with_username(ctx: &CommandCtx) -> Enablement {
-    shown_if(entry(ctx).is_some_and(|selection| selection.has_username))
+    once_picked(ctx, |selection| selection.has_username)
 }
 
 fn with_one_time_code(ctx: &CommandCtx) -> Enablement {
-    shown_if(entry(ctx).is_some_and(|selection| selection.has_otp))
+    once_picked(ctx, |selection| selection.has_otp)
 }
 
 fn with_address(ctx: &CommandCtx) -> Enablement {

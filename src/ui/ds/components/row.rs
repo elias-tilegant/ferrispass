@@ -19,6 +19,17 @@
 //! The row draws the selection it is given and never changes it. The
 //! pointer over a row changes its color and shows its verb, nothing else.
 //!
+//! The selection is a surface and has no outline: soft copper while the list
+//! has the keyboard, neutral while it does not. The focus ring belongs to the
+//! element that has the focus, which is the search field above the list, so
+//! one view never shows two rings. Only with increased contrast does the
+//! selected row get an edge, since a surface alone is too faint there.
+//!
+//! Right after a copy the row takes a stronger copper for a moment
+//! ([`Row::copied`]). The color switches there and back; nothing fades and
+//! nothing moves, so it is shown after a key press and with Reduce Motion
+//! too. The caller keeps the time, `motion::HOLD_COPY_FLASH`.
+//!
 //! The selected row tells GPUI that it is the active descendant, the
 //! element VoiceOver treats as focused while keyboard focus stays where it
 //! is. GPUI honours that only while an ancestor of the row holds focus,
@@ -31,7 +42,6 @@ use gpui::{
     div, prelude::FluentBuilder as _, px, relative,
 };
 
-use super::focus_ring::{Outline, keyboard_focus_ring};
 use super::keycap::{keys_text, parse_keys};
 use super::{AccessibilityId, Button, Chip, Tile, VaultBadge};
 use crate::ui::ds::ActiveTokens as _;
@@ -165,34 +175,28 @@ pub enum RowDensity {
     /// 44 points, two lines, in the main window's list.
     #[default]
     Comfortable44,
-    /// 28 points, one line, in the main window's list.
+    /// 28 points, one line and the glyph without its tile, in the main
+    /// window's list.
     Compact28,
-    /// 44 points, two lines, in the quick panel.
-    Panel44,
-    /// 32 points, one line, in the quick panel.
-    Panel32,
+    /// 48 points, two lines, in the quick panel. The panel has no other row.
+    Panel48,
 }
 
 impl RowDensity {
-    pub const ALL: [RowDensity; 4] = [
-        Self::Comfortable44,
-        Self::Compact28,
-        Self::Panel44,
-        Self::Panel32,
-    ];
+    /// Every density, the panel's row first.
+    pub const ALL: [RowDensity; 3] = [Self::Panel48, Self::Comfortable44, Self::Compact28];
 
     /// The height in points at text size 13.
     pub fn height(self) -> f32 {
         match self {
             Self::Comfortable44 => dimension::HEIGHT_ROW,
             Self::Compact28 => dimension::HEIGHT_ROW_COMPACT,
-            Self::Panel44 => dimension::HEIGHT_ROW_PANEL,
-            Self::Panel32 => dimension::HEIGHT_ROW_PANEL_COMPACT,
+            Self::Panel48 => dimension::HEIGHT_ROW_PANEL,
         }
     }
 
     fn two_lines(self) -> bool {
-        matches!(self, Self::Comfortable44 | Self::Panel44)
+        matches!(self, Self::Comfortable44 | Self::Panel48)
     }
 }
 
@@ -208,6 +212,7 @@ pub struct Row {
     badge: Option<VaultBadge>,
     selected: bool,
     focused: bool,
+    copied: bool,
     shortcut_index: Option<u8>,
     description: Option<SharedString>,
     density: RowDensity,
@@ -240,6 +245,7 @@ impl Row {
             badge: badge.into(),
             selected: false,
             focused: true,
+            copied: false,
             shortcut_index: None,
             description: None,
             density: RowDensity::default(),
@@ -264,9 +270,16 @@ impl Row {
 
     /// Whether the list has focus, such as while the panel's search field
     /// holds it, which is the default. A selected row without it takes
-    /// `row_selected_unfocused_bg`, and shows no focus ring.
+    /// `row_selected_unfocused_bg`.
     pub fn focused(mut self, focused: bool) -> Self {
         self.focused = focused;
+        self
+    }
+
+    /// Whether a value of this entry was copied just now, for as long as
+    /// `motion::HOLD_COPY_FLASH`. Only the color of the row changes.
+    pub fn copied(mut self, copied: bool) -> Self {
+        self.copied = copied;
         self
     }
 
@@ -364,9 +377,13 @@ fn second_line(text: SharedString, selected: bool, colors: &ColorSet) -> Div {
         .child(text)
 }
 
-/// The surface of a row: none, `row_selected_bg` when selected while the
-/// list has focus, `row_selected_unfocused_bg` when selected without it.
-fn surface(selected: bool, focused: bool, colors: &ColorSet) -> Option<Hsla> {
+/// The surface of a row: none, `flash_copy_bg` right after a copy,
+/// `row_selected_bg` when selected while the list has focus,
+/// `row_selected_unfocused_bg` when selected without it.
+fn surface(selected: bool, focused: bool, copied: bool, colors: &ColorSet) -> Option<Hsla> {
+    if copied {
+        return Some(colors.flash_copy_bg.hsla);
+    }
     if !selected {
         return None;
     }
@@ -427,7 +444,7 @@ impl Row {
             .flatten()
             .map(|text| second_line(text, selected, colors));
         Inside {
-            tile: self.tile.selected(selected),
+            tile: self.tile.selected(selected).bare(!self.density.two_lines()),
             title: title(self.parts.title, selected, colors),
             chip: self.chip,
             second_line: second,
@@ -447,6 +464,9 @@ fn lay_out(row: Stateful<Div>, inside: Inside, density: RowDensity) -> Stateful<
         .items_center()
         .gap(u(dimension::SPACE_6))
         .min_w(px(0.))
+        // As high as a chip, so the second line stands at the same height in
+        // a row without one.
+        .min_h(u(dimension::HEIGHT_CHIP))
         .child(inside.title);
     let text = if density.two_lines() {
         div()
@@ -455,6 +475,10 @@ fn lay_out(row: Stateful<Div>, inside: Inside, density: RowDensity) -> Stateful<
             .justify_center()
             .flex_1()
             .min_w(px(0.))
+            // The panel's row has the room to set its two lines apart.
+            .when(density == RowDensity::Panel48, |text| {
+                text.gap(u(dimension::SPACE_2))
+            })
             .child(title_line.children(inside.chip))
             .children(inside.second_line)
     } else {
@@ -496,7 +520,6 @@ impl RenderOnce for Row {
         let hovered = window.use_keyed_state((self.id.clone(), "hovered"), cx, |_, _| false);
         let pointer_over = *hovered.read(cx);
         let selected = self.selected;
-        let ring = keyboard_focus_ring(selected && self.focused, Outline::Inset, window, cx);
 
         let row = div()
             .id(self.id.clone())
@@ -530,32 +553,32 @@ impl RenderOnce for Row {
             .h(u(self.density.height()))
             .px(u(dimension::SPACE_8))
             .rounded(px(dimension::RADIUS_MD))
-            .map(|this| match surface(selected, self.focused, colors) {
-                Some(surface) => this.bg(surface),
-                None => {
-                    let hover = colors.bg_hover.hsla;
-                    this.hover(move |style| style.bg(hover))
-                }
-            });
+            .map(
+                |this| match surface(selected, self.focused, self.copied, colors) {
+                    Some(surface) => this.bg(surface),
+                    None => {
+                        let hover = colors.bg_hover.hsla;
+                        this.hover(move |style| style.bg(hover))
+                    }
+                },
+            );
         let row = match &self.accessibility_id {
             Some(id) => id.apply(row),
             None => row,
         };
         let density = self.density;
-        // With increased contrast the selected row has an edge; in the other
-        // looks its color is transparent. The ring stands in its place.
-        let edge = (selected && ring.is_none()).then(|| {
+        // The color of the edge is transparent but for increased contrast.
+        let edge = colors.row_selected_border.hsla;
+        let edge = (selected && !edge.is_transparent()).then(|| {
             div()
                 .debug_selector(|| "fp-row-edge".into())
                 .absolute()
                 .inset_0()
                 .border_1()
-                .border_color(colors.row_selected_border.hsla)
+                .border_color(edge)
                 .rounded(px(dimension::RADIUS_MD))
         });
-        lay_out(row, self.inside(pointer_over, colors), density)
-            .children(edge)
-            .children(ring)
+        lay_out(row, self.inside(pointer_over, colors), density).children(edge)
     }
 }
 
@@ -855,7 +878,13 @@ mod tests {
     #[test]
     fn the_tile_the_chip_and_the_badge_give_no_node_to_what_they_draw() {
         let mut wrong = Vec::new();
-        for file in ["tile.rs", "chip.rs", "vault_badge.rs"] {
+        // The icon in a tile has no form on its own.
+        for (file, alone) in [
+            ("tile.rs", 1),
+            ("chip.rs", 1),
+            ("vault_badge.rs", 1),
+            ("custom_icon.rs", 0),
+        ] {
             for (call, allowed) in [
                 ("id(", 0),
                 ("role(", 0),
@@ -863,8 +892,8 @@ mod tests {
                 ("text!(", 0),
                 ("with_id(", 0),
                 ("InteractiveText", 0),
-                ("Standalone::new(", 1),
-                ("standalone(", 1),
+                ("Standalone::new(", alone),
+                ("standalone(", alone),
             ] {
                 let found = probe::calls_in(file, call);
                 if found.len() != allowed {
@@ -1124,6 +1153,39 @@ mod tests {
         assert_eq!(surface_of(cx, "fp-tile"), Some(colors.tile_bg.hsla));
     }
 
+    /// Right after a copy the row has the color of the flash, selected or
+    /// not, and it differs from the selection. Nothing about it is animated:
+    /// neither the row nor the field card starts an animation.
+    #[gpui::test]
+    fn a_copy_changes_the_color_of_the_row_and_moves_nothing(cx: &mut TestAppContext) {
+        let colors = &crate::ui::ds::tokens::LIGHT;
+        assert_ne!(colors.flash_copy_bg.hsla, colors.row_selected_bg.hsla);
+        for selected in [false, true] {
+            let mut bounds = Vec::new();
+            for (copied, expected) in [
+                (false, selected.then_some(colors.row_selected_bg.hsla)),
+                (true, Some(colors.flash_copy_bg.hsla)),
+            ] {
+                let cx = probe::window(cx, move |_, _| {
+                    row(0, 2)
+                        .selected(selected)
+                        .copied(copied)
+                        .into_any_element()
+                });
+                pointer_away(cx);
+                assert_eq!(surface_of(cx, "fp-row"), expected, "copied: {copied}");
+                bounds.push((cx.debug_bounds("fp-row"), cx.debug_bounds("fp-row-title")));
+            }
+            assert_eq!(bounds[0], bounds[1], "nothing moves");
+        }
+        for file in ["row.rs", "field_card.rs"] {
+            for call in ["with_animation(", "with_spring("] {
+                let found = probe::calls_in(file, call);
+                assert!(found.is_empty(), "{found:#?}");
+            }
+        }
+    }
+
     /// A discreet row shows no second line, in every density: the customer
     /// and the user stay off the screen. A row with nothing for its second
     /// line has none either.
@@ -1158,42 +1220,44 @@ mod tests {
         });
         assert_eq!(cx.debug_bounds("fp-row-second-line"), None);
         assert_eq!(
-            RowParts::new(text("Note"), text("Door codes")).second_line(RowDensity::Panel44),
+            RowParts::new(text("Note"), text("Door codes")).second_line(RowDensity::Panel48),
             None
         );
         assert_eq!(
-            nhp().second_line(RowDensity::Panel44).as_deref(),
+            nhp().second_line(RowDensity::Panel48).as_deref(),
             Some("Nordhafen AG · Client 100 · N.WEISS")
         );
         assert_eq!(
-            nhp().second_line(RowDensity::Panel32).as_deref(),
+            nhp().second_line(RowDensity::Compact28).as_deref(),
             Some("Nordhafen AG · N.WEISS"),
             "one line has room for the customer and the user"
         );
     }
 
     /// Rows are 44 points high in the main window's list and 28 in its
-    /// compact form, 44 or 32 in the panel, at text size 13.
+    /// compact form, 48 in the panel, at text size 13. The compact row has
+    /// room for the glyph only, not for the tile.
     #[gpui::test]
-    fn rows_are_44_28_44_or_32_high(cx: &mut TestAppContext) {
-        for (density, points) in [
-            (RowDensity::Comfortable44, 44.),
-            (RowDensity::Compact28, 28.),
-            (RowDensity::Panel44, 44.),
-            (RowDensity::Panel32, 32.),
+    fn rows_are_44_28_or_48_high(cx: &mut TestAppContext) {
+        for (density, points, tile) in [
+            (RowDensity::Comfortable44, 44., 32.),
+            (RowDensity::Compact28, 28., 16.),
+            (RowDensity::Panel48, 48., 32.),
         ] {
             assert_eq!(density.height(), points, "{density:?}");
             let cx = probe::window(cx, move |_, _| {
                 row(0, 1).density(density).into_any_element()
             });
-            let bounds = cx.debug_bounds("fp-row").expect("the row");
-            // Layout snaps to device pixels.
-            let height = cx.update(|window, _| u(points).to_pixels(window.rem_size()));
-            assert!(
-                (bounds.size.height - height).abs() <= px(1.),
-                "{density:?}: {:?}, not {height:?}",
-                bounds.size.height
-            );
+            for (part, points) in [("fp-row", points), ("fp-tile", tile)] {
+                let bounds = cx.debug_bounds(part).expect(part);
+                // Layout snaps to device pixels.
+                let height = cx.update(|window, _| u(points).to_pixels(window.rem_size()));
+                assert!(
+                    (bounds.size.height - height).abs() <= px(1.),
+                    "{density:?}, {part}: {:?}, not {height:?}",
+                    bounds.size.height
+                );
+            }
         }
     }
 
@@ -1209,37 +1273,26 @@ mod tests {
         assert_eq!(node.author_id(), None);
     }
 
-    /// While the keyboard is in use, the selected row of a list with focus
-    /// shows the focus ring inside its edge, where a list that scrolls
-    /// cannot cut it off. A row that is not selected, or whose list has no
-    /// focus, shows none, and neither does the selected row once the
-    /// pointer is used.
+    /// A selected row has no outline, whether the keyboard is in use or not:
+    /// the ring is the search field's. What changes with the focus of the
+    /// list is the surface, soft copper with it and neutral without. With
+    /// increased contrast the row gets an edge of its own.
     #[gpui::test]
-    fn a_selected_row_shows_the_ring_inside_while_the_keyboard_is_in_use(cx: &mut TestAppContext) {
-        for (selected, focused) in [(true, true), (false, true), (true, false)] {
+    fn the_selection_is_a_surface_without_an_outline(cx: &mut TestAppContext) {
+        for focused in [true, false] {
             let cx = probe::window(cx, move |_, _| {
-                row(0, 1)
-                    .selected(selected)
-                    .focused(focused)
-                    .into_any_element()
+                row(0, 1).selected(true).focused(focused).into_any_element()
             });
-            assert_eq!(cx.debug_bounds("fp-focus-ring"), None, "no input yet");
             cx.simulate_keystrokes("down");
             redraw(cx);
-            let ring = cx.debug_bounds("fp-focus-ring");
-            if selected && focused {
-                let row = cx.debug_bounds("fp-row").expect("the row");
-                assert_eq!(ring, Some(row), "the ring lies inside the row's edge");
-                cx.simulate_click(below_the_rows(), Modifiers::default());
-                redraw(cx);
-                assert_eq!(
-                    cx.debug_bounds("fp-focus-ring"),
-                    None,
-                    "no ring after a click"
-                );
-            } else {
-                assert_eq!(ring, None, "selected: {selected}, focused: {focused}");
-            }
+            assert_eq!(cx.debug_bounds("fp-focus-ring"), None, "focused: {focused}");
+            assert_eq!(cx.debug_bounds("fp-row-edge"), None, "focused: {focused}");
+        }
+        for colors in [
+            &crate::ui::ds::tokens::LIGHT_HC,
+            &crate::ui::ds::tokens::DARK_HC,
+        ] {
+            assert!(!colors.row_selected_border.hsla.is_transparent());
         }
     }
 }

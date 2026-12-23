@@ -25,10 +25,25 @@ quick:
     copy_password:
       en: Copy password
       de: Passwort kopieren
-    # With an empty search, ⏎ never acts on a production system.
+    # With an empty search, neither ⏎ nor a copy acts on a production system.
     prd_select_first:
-      en: "Production system: select it first (↓ or ⌘1), then ⏎"
-      de: "Produktivsystem: erst wählen (↓ oder ⌘1), dann ⏎"
+      en: "Production system: select it first (↓ or ⌘1)"
+      de: "Produktivsystem: erst wählen (↓ oder ⌘1)"
+    # In the place of the confirmation, when the clipboard is as it was.
+    nothing_copied:
+      # A copy key or a click came too early. The next one works.
+      again:
+        en: Nothing copied. Press again.
+        de: Nichts kopiert. Erneut drücken.
+      # On a production system nobody picked. prd_select_first stands at the
+      # start of the same line and says what to do.
+      pick_first:
+        en: Nothing copied
+        de: Nichts kopiert
+    # In the last five seconds of a one-time code. The preview counts down.
+    waiting_for_code:
+      en: The new code will be copied. Esc cancels.
+      de: Der neue Code wird kopiert. Esc bricht ab.
     # Copies keep the panel open; the footer confirms them.
     copied:
       password:
@@ -43,6 +58,24 @@ quick:
       address:
         en: Address copied
         de: Adresse kopiert
+      # ⌘C with text selected in the search field, not the user name.
+      text:
+        en: Selected text copied
+        de: Markierter Text kopiert
+    # Follows what was copied, as in "Password copied · cleared in 10 s".
+    clears_in:
+      en: cleared in %{seconds} s
+      de: wird in %{seconds} s geleert
+    cleared:
+      en: Clipboard cleared
+      de: Zwischenablage geleert
+    # The two buttons at the end of the footer.
+    clear_now:
+      en: Clear now
+      de: Jetzt löschen
+    actions:
+      en: Actions
+      de: Aktionen
     # What was typed while locked had expired or looked like a password.
     typed_dropped:
       en: What you typed was discarded.
@@ -51,6 +84,12 @@ quick:
     other_vaults:
       en: You switch to other vaults in the main window.
       de: Zu anderen Tresoren wechselst du im Hauptfenster.
+  # The action list opens over the panel. While it is open the arrow keys and
+  # ⏎ are its own, so a reason in it names no keys.
+  action_list:
+    prd_select_first:
+      en: "Production system: first select it in the results"
+      de: "Produktivsystem: erst in der Trefferliste wählen"
   results:
     same_matches:
       one:
@@ -59,18 +98,29 @@ quick:
       other:
         en: "%{count} identical matches"
         de: "%{count} gleiche Treffer"
-  # The preview of the selected entry. One word each: the labels stand in a
-  # narrow column. VoiceOver gets the full names from the values.
+  # The preview of the selected entry. Each label stands over its value,
+  # followed by the key that copies it: "Password · ⇧⌘C".
   preview:
     code:
-      en: Code
-      de: Code
+      en: One-time code
+      de: Einmalcode
+    # A copy waits for the next code.
+    code_next_in:
+      en: New code in %{seconds} s
+      de: Neuer Code in %{seconds} s
     user:
       en: User name
       de: Benutzer
     password:
       en: Password
       de: Passwort
+    # The labels of the field cards, which have room for the whole word.
+    user_name:
+      en: User name
+      de: Benutzername
+    address:
+      en: Address
+      de: Adresse
   empty:
     text:
       en: Nothing is saved in %{vault} yet.

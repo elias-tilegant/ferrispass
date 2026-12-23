@@ -26,8 +26,8 @@ use super::tokens::TEXT_SIZE_STANDARD;
 /// Helvetica.
 pub const UI_FAMILY: &str = ".SystemUIFont";
 
-/// The font for secrets, generated passwords, one-time codes and large type
-/// for typing a secret by hand. The app bundles its Regular and Medium.
+/// The font for secrets, generated passwords, one-time codes, large type for
+/// typing a secret by hand, and the system id on a type tile. The app bundles its Regular and Medium.
 pub const MONO_FAMILY: &str = "Atkinson Hyperlegible Mono";
 
 /// What [`MONO_FAMILY`] text is set in when the bundled font did not load.
@@ -96,6 +96,8 @@ pub enum TextStyle {
     Secret,
     /// A generated password.
     Generator,
+    /// The system id on a type tile, such as "NHP".
+    Monogram,
     /// A one-time code.
     Code,
     /// Large type for typing a secret by hand.
@@ -104,7 +106,7 @@ pub enum TextStyle {
 
 impl TextStyle {
     /// Every style, from the largest UI style down, then the mono ones.
-    pub const ALL: [TextStyle; 14] = [
+    pub const ALL: [TextStyle; 15] = [
         Self::Display,
         Self::Title1,
         Self::Search,
@@ -117,6 +119,7 @@ impl TextStyle {
         Self::Caption,
         Self::Secret,
         Self::Generator,
+        Self::Monogram,
         Self::Code,
         Self::Typing,
     ];
@@ -137,6 +140,7 @@ impl TextStyle {
             Self::Caption => (11.0, 14.0, MEDIUM, Ui),
             Self::Secret => (15.0, 20.0, REGULAR, Mono),
             Self::Generator => (20.0, 26.0, REGULAR, Mono),
+            Self::Monogram => (11.0, 14.0, MONO_MEDIUM, Mono),
             Self::Code => (22.0, 28.0, MONO_MEDIUM, Mono),
             Self::Typing => (48.0, 56.0, REGULAR, Mono),
         }
@@ -265,6 +269,7 @@ mod tests {
             TextStyle::Caption => "caption",
             TextStyle::Secret => "secret",
             TextStyle::Generator => "generator",
+            TextStyle::Monogram => "monogram",
             TextStyle::Code => "code",
             TextStyle::Typing => "typing",
         }
@@ -457,6 +462,7 @@ mod tests {
         for style in [
             TextStyle::Secret,
             TextStyle::Generator,
+            TextStyle::Monogram,
             TextStyle::Code,
             TextStyle::Typing,
         ] {

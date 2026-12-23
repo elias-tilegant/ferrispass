@@ -1,5 +1,5 @@
 //! The shortcut pair: keycaps next to the word for what they do, as in the
-//! panel footer ("⌘C Password").
+//! panel footer ("⇧⌘C Password").
 //!
 //! A pair cannot be built without its word, so a keycap never stands alone
 //! on a screen. A pair for a command takes both from the command table in
@@ -15,7 +15,7 @@
 
 use gpui::{
     App, InteractiveElement as _, IntoElement, Keystroke, ParentElement as _, Refineable as _,
-    RenderOnce, SharedString, StyleRefinement, Styled, Window, div,
+    RenderOnce, SharedString, StyleRefinement, Styled, Window, div, px,
 };
 
 use super::keycap::{Keycap, keys_text, parse_keys};
@@ -32,6 +32,19 @@ pub struct Shortcut {
     keys: Vec<Keystroke>,
     label: SharedString,
     style: StyleRefinement,
+    layout: Layout,
+}
+
+/// How the pair uses its room.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Layout {
+    /// As wide as it is.
+    #[default]
+    Pair,
+    /// The same, and where the room ends the word is cut off.
+    CutOff,
+    /// The word first, the keycaps at the far end.
+    Menu,
 }
 
 impl Shortcut {
@@ -46,6 +59,7 @@ impl Shortcut {
             keys: parse_keys(keys),
             label,
             style: StyleRefinement::default(),
+            layout: Layout::Pair,
         }
     }
 
@@ -61,6 +75,20 @@ impl Shortcut {
             .unwrap_or_else(|| panic!("{} has no row in the command table", id.as_str()));
         let keys = spec.keys.first().copied().unwrap_or_default();
         Self::from_keystroke(keys, (spec.label)())
+    }
+
+    /// The pair as a row of a menu: the word first, the keycaps at the far
+    /// end of the room it has.
+    pub(super) fn in_menu(mut self) -> Self {
+        self.layout = Layout::Menu;
+        self
+    }
+
+    /// The pair in a line with little room: the word ends in an ellipsis
+    /// where the room does, and the keycaps stay whole.
+    pub(super) fn cut_off(mut self) -> Self {
+        self.layout = Layout::CutOff;
+        self
     }
 
     /// The word next to the keycaps.
@@ -83,19 +111,28 @@ impl Styled for Shortcut {
 
 impl RenderOnce for Shortcut {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let mut pair = div()
+        let keycaps = self.keys.iter().map(Keycap::new);
+        let label = div()
+            .debug_selector(|| "fp-shortcut-label".into())
+            .child(self.label);
+        let pair = div()
             .debug_selector(|| "fp-shortcut".into())
             .flex()
             .items_center()
             .gap(u(dimension::SPACE_4))
             .text_style(TextStyle::Callout)
-            .text_color(cx.ds().colors.text_secondary.hsla)
-            .children(self.keys.iter().map(Keycap::new))
-            .child(
-                div()
-                    .debug_selector(|| "fp-shortcut-label".into())
-                    .child(self.label),
-            );
+            .text_color(cx.ds().colors.text_secondary.hsla);
+        let mut pair = match self.layout {
+            Layout::Pair => pair.children(keycaps).child(label),
+            Layout::CutOff => pair
+                .min_w(px(0.))
+                .children(keycaps)
+                .child(label.min_w(px(0.)).truncate()),
+            Layout::Menu => pair
+                .w_full()
+                .child(label.flex_1().min_w(px(0.)).truncate())
+                .children(keycaps),
+        };
         pair.style().refine(&self.style);
         pair
     }
@@ -103,7 +140,7 @@ impl RenderOnce for Shortcut {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Bounds, Pixels, Role, TestAppContext, px};
+    use gpui::{Bounds, Pixels, Role, TestAppContext};
 
     use super::super::{Button, probe};
     use super::*;
@@ -149,10 +186,10 @@ mod tests {
     #[gpui::test]
     fn shortcut_has_a_named_parent(cx: &mut TestAppContext) {
         // In a pair, the keycap sits right before its word, inside the pair.
-        let pair = Shortcut::from_keystroke("cmd-c", word("Password"));
-        assert_eq!(pair.label().as_ref(), "Password");
+        let pair = Shortcut::from_keystroke("cmd-c", word("User name"));
+        assert_eq!(pair.label().as_ref(), "User name");
         let cx_pair = probe::window(cx, |_, _| {
-            Shortcut::from_keystroke("cmd-c", word("Password")).into_any_element()
+            Shortcut::from_keystroke("cmd-c", word("User name")).into_any_element()
         });
         let outer = cx_pair.debug_bounds("fp-shortcut").expect("the pair");
         let keycap = cx_pair.debug_bounds("fp-keycap").expect("its keycap");
@@ -200,13 +237,13 @@ mod tests {
         );
     }
 
-    /// The pair for copying the password shows ⌘C, the first key the
+    /// The pair for copying the password shows ⇧⌘C, the first key the
     /// command table gives the command, and the table's word for it. Closing
     /// the panel has two keys, ⌘W and Esc, and its pair shows the first.
     #[gpui::test]
     fn a_shortcut_for_a_command_shows_its_first_key_and_its_word(cx: &mut TestAppContext) {
         let pair = Shortcut::for_command(CommandId::ENTRY_COPY_PASSWORD);
-        assert_eq!(pair.keys_text(), "⌘C");
+        assert_eq!(pair.keys_text(), "⇧⌘C");
         // The English of `action.copy_password.label`, written out.
         assert_eq!(pair.label().as_ref(), "Copy password");
         let close = Shortcut::for_command(CommandId::PANEL_CLOSE);

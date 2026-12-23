@@ -12,11 +12,19 @@
 //! - At most [`MAX_HITS`] rows, one for each of ⌘1 to ⌘9.
 //! - A new query selects the first row. Results that change under the same
 //!   query, as after a sync, keep the selected entry where it still is.
-//! - From an empty search, Return never acts on a production system the user
-//!   has not picked with ↓ or ⌘1 to ⌘9. The footer says so instead of naming
-//!   an action, and [`FooterModel::primary`] is `None`. The rule itself is
-//!   the registry's, the availability of `entry.primary`; this model asks it.
-//!   The first ↓ picks the highlighted production system and stays on it.
+//! - From an empty search, neither Return nor anything else that touches a
+//!   secret, nor a copy of the user name, acts on a production system the
+//!   user has not picked with ↓ or ⌘1 to ⌘9. The footer says so instead of
+//!   naming an action, offers no copy, and [`FooterModel::primary`] is
+//!   `None`. The rule itself is the registry's, the availability of those
+//!   commands; this model asks it. The first ↓ picks the highlighted
+//!   production system and stays on it. A pick counts until the panel
+//!   closes; the search and its selection are kept, the pick is not.
+//! - The same commands act only on a row that has been fully in view for
+//!   300 ms ([`PanelVm::permit`]). The time starts anew when the selection
+//!   moves, when the results or the selected row change, when the row is
+//!   scrolled away and when the panel opens again. A key that comes earlier
+//!   is dropped, never kept.
 //! - When the selected row stands for the same system as other rows, the
 //!   same SID and client at two customers, say, the footer counts them
 //!   ("2 identical matches"), and its sentence names the row's title where
@@ -41,7 +49,11 @@
 //!   unlock is under way ([`PanelVm::return_gate`]). One exact match, its
 //!   whole title or the SID and client of the system it names, in a vault
 //!   that was open before the search takes Return at once, unless it is a
-//!   production system.
+//!   production system or its main action touches a secret.
+//! - Copying a one-time code that is about to end waits for the next one
+//!   ([`PanelVm::wait_for_code`]). The wait belongs to one entry and ends
+//!   with Escape, another selection, a new search, another copy, also one
+//!   made outside the panel, a lock and when the panel closes.
 //! - Once something is typed, or a row is picked, the selected entry shows
 //!   in a preview next to the list ([`PanelVm::preview`]). The model holds
 //!   which entry and what of it may show; the password and the one-time code
@@ -62,15 +74,18 @@ use crate::app::kinds::{self, EntryKind, SapRole, SapSystem, Sid};
 use crate::app::registry::{
     self, CommandCtx, CommandId, Enablement, SelectedKind, Selection, Surface, UrlKind,
 };
-use crate::app::unlock::locked_panel::{ReturnGate, exact_hit_takes_return_at_once};
+use crate::app::unlock::locked_panel::{
+    ReturnGate, exact_hit_takes_return_at_once, return_accepted, row_was_seen,
+};
 use crate::app::{AppState, VaultStatus};
-use crate::domain::VaultEntry;
+use crate::domain::{Favicon, FaviconImage, VaultEntry};
 use crate::launch::{
     self,
     sap::{KEY_CLIENT, KEY_USER, normalize_client},
 };
 use crate::ui::ds::components::{
-    ChipTone, FooterTone, ListSelection, ResultsDrawn, RowParts, move_selection, select_by_number,
+    ChipTone, FooterTone, ListSelection, ResultsDrawn, RowInView, RowParts, move_selection,
+    select_by_number,
 };
 use crate::{tp, tr};
 
@@ -89,10 +104,12 @@ pub struct Hit {
     pub entry_id: String,
     /// The entry's title, for the preview's heading.
     pub title: SharedString,
-    /// The entry's user name field, which Cmd+Shift+C copies.
+    /// The entry's user name field, which Cmd+C copies.
     pub user: SharedString,
     pub parts: RowParts,
     pub kind: EntryKind,
+    /// The icon a web login has in the vault, for its tile.
+    pub icon: Option<FaviconImage>,
     /// The chip after the title: the letters of an SAP system's role.
     pub chip: Option<(ChipTone, SharedString)>,
     /// The entry is a production system: the fields the row shows say so,
@@ -166,6 +183,10 @@ impl Hit {
             title: shown.title.clone().into(),
             user: shown.username.clone().into(),
             parts: row_parts(&shown, &kind, vault),
+            icon: match &kind {
+                EntryKind::Web(_) => shown.favicon.image.clone(),
+                EntryKind::Sap(_) | EntryKind::Remote(_) => None,
+            },
             production,
             chip,
             url: UrlKind::of(&shown.url),
@@ -365,7 +386,7 @@ pub fn shown_fields(entry: &VaultEntry) -> VaultEntry {
         updated,
         tags,
         starred,
-        favicon: _,
+        favicon,
         strength,
         group_path,
         in_recycle_bin,
@@ -385,7 +406,11 @@ pub fn shown_fields(entry: &VaultEntry) -> VaultEntry {
         updated: updated.clone(),
         tags: tags.clone(),
         starred: *starred,
-        favicon: Default::default(),
+        // The icon only. The letter comes from the title and is not shown.
+        favicon: Favicon {
+            image: favicon.image.clone(),
+            ..Favicon::default()
+        },
         strength: *strength,
         group_path: group_path.clone(),
         in_recycle_bin: *in_recycle_bin,
@@ -407,14 +432,44 @@ pub enum FooterNote {
     CopiedUser,
     CopiedCode,
     CopiedAddress,
+    /// Text selected in the search, which the field copies itself.
+    CopiedText,
+    /// A copy key or a click came before the row had been in view for a
+    /// moment. The clipboard is as it was, and someone about to paste should
+    /// know; the next press works.
+    CopyAgain,
+    /// The same on a production system nobody picked. What to do first
+    /// stands at the start of the line.
+    PickBeforeCopying,
+    /// The one-time code is about to end: the next one is copied when it
+    /// starts. The preview counts down to it.
+    WaitingForCode,
     /// What was typed while locked did not become the search.
     TypedDropped,
 }
 
+/// Where in the footer a note stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NotePlace {
+    /// At the end of the first line, with a tick: something was copied.
+    Confirmed,
+    /// In the same place, without the tick: it was not.
+    Refused,
+    /// At the end of the second line, after the shortcuts.
+    SecondLine,
+}
+
 impl FooterNote {
-    /// Whether this says that something worked, which stands with a tick.
-    fn confirms(self) -> bool {
-        !matches!(self, Self::TypedDropped)
+    fn place(self) -> NotePlace {
+        match self {
+            Self::CopiedPassword
+            | Self::CopiedUser
+            | Self::CopiedCode
+            | Self::CopiedAddress
+            | Self::CopiedText => NotePlace::Confirmed,
+            Self::CopyAgain | Self::PickBeforeCopying => NotePlace::Refused,
+            Self::WaitingForCode | Self::TypedDropped => NotePlace::SecondLine,
+        }
     }
 
     fn text(self) -> SharedString {
@@ -423,6 +478,10 @@ impl FooterNote {
             Self::CopiedUser => tr!("quick.footer.copied.user"),
             Self::CopiedCode => tr!("quick.footer.copied.one_time_code"),
             Self::CopiedAddress => tr!("quick.footer.copied.address"),
+            Self::CopiedText => tr!("quick.footer.copied.text"),
+            Self::CopyAgain => tr!("quick.footer.nothing_copied.again"),
+            Self::PickBeforeCopying => tr!("quick.footer.nothing_copied.pick_first"),
+            Self::WaitingForCode => tr!("quick.footer.waiting_for_code"),
             Self::TypedDropped => tr!("quick.footer.typed_dropped"),
         }
     }
@@ -435,6 +494,31 @@ pub enum Value {
     User,
     Code,
     Address,
+}
+
+impl Value {
+    /// The command that copies this value, whose rules every way of copying
+    /// it goes by: its key, the menu and a click in the preview.
+    pub fn command(self) -> CommandId {
+        match self {
+            Self::Password => CommandId::ENTRY_COPY_PASSWORD,
+            Self::User => CommandId::ENTRY_COPY_USERNAME,
+            Self::Code => CommandId::ENTRY_COPY_CODE,
+            Self::Address => CommandId::ENTRY_COPY_URL,
+        }
+    }
+}
+
+/// Whether a command may act on the selected row right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permit {
+    Granted,
+    /// A production system waits to be picked first.
+    PickFirst,
+    /// The row has not been fully in view for long enough.
+    NotSeenYet,
+    /// The command does not apply: no row, or the entry lacks what it needs.
+    NotOffered,
 }
 
 /// What failed, as the line above the search says it. A failed copy says
@@ -489,6 +573,9 @@ pub struct PreviewModel {
     pub user: Option<SharedString>,
     pub has_password: bool,
     pub has_code: bool,
+    /// The next one-time code is copied when it starts, so the preview
+    /// counts down to it.
+    pub waits_for_code: bool,
 }
 
 /// The most characters of a title the footer's sentence shows, so that the
@@ -530,6 +617,8 @@ pub struct FooterModel {
     pub note: Option<SharedString>,
     /// What was just copied, at the end of the first line with a tick.
     pub confirmed: Option<SharedString>,
+    /// That a copy did not happen, in the same place without the tick.
+    pub refused: Option<SharedString>,
 }
 
 /// Guidance for this opening only. The view supplies the localized text.
@@ -551,6 +640,10 @@ pub struct PanelVm {
     /// is selected because it came first is not picked.
     explicit: bool,
     drawn: ResultsDrawn,
+    /// Since when the selected row has been fully in view.
+    in_view: RowInView,
+    /// The entry whose next one-time code is copied as soon as it starts.
+    waiting_code: Option<String>,
     /// When the panel last closed, on GPUI's clock.
     remembered_at: Option<Instant>,
     /// The name of the open vault, or `None` while no vault is open.
@@ -559,6 +652,8 @@ pub struct PanelVm {
     /// one only.
     parked_vaults: usize,
     footer_note: Option<FooterNote>,
+    /// The entry a value was just copied from, by id, while its row flashes.
+    flashing: Option<String>,
     /// What failed, for the line above the search.
     error: Option<PanelError>,
     /// The footer's menu is open.
@@ -576,6 +671,7 @@ impl std::fmt::Debug for PanelVm {
             .field("results", &self.results)
             .field("selection", &self.selection)
             .field("explicit", &self.explicit)
+            .field("waiting_code", &self.waiting_code.is_some())
             .field("remembered_at", &self.remembered_at)
             .field("vault_open", &self.vault_name.is_some())
             .field("parked_vaults", &self.parked_vaults)
@@ -596,10 +692,13 @@ impl Default for PanelVm {
             selection: ListSelection::first(0),
             explicit: false,
             drawn: ResultsDrawn::new(),
+            in_view: RowInView::new(),
+            waiting_code: None,
             remembered_at: None,
             vault_name: None,
             parked_vaults: 0,
             footer_note: None,
+            flashing: None,
             error: None,
             menu_open: false,
             unlocked_for_query: false,
@@ -635,6 +734,11 @@ impl PanelVm {
     /// When the list first drew the current results.
     pub fn drawn(&self) -> &ResultsDrawn {
         &self.drawn
+    }
+
+    /// Since when the selected row has been fully in view.
+    pub fn in_view(&self) -> &RowInView {
+        &self.in_view
     }
 
     /// The open vault's name, or `None` while no vault is open, when the
@@ -684,6 +788,8 @@ impl PanelVm {
         self.results.clear();
         self.selection = ListSelection::first(0);
         self.explicit = false;
+        self.in_view.clear();
+        self.waiting_code = None;
         self.footer_note = None;
         self.menu_open = false;
         self.unlocked_for_query = false;
@@ -696,9 +802,10 @@ impl PanelVm {
         self.unlocked_for_query = true;
     }
 
-    /// What Return has to pass for the results on screen. `unlock_under_way`
-    /// says whether a vault is still being unlocked. Only the selected row
-    /// can be the one exact match that takes Return at once.
+    /// What Return has to pass for the results on screen, when what it runs
+    /// touches no secret. `unlock_under_way` says whether a vault is still
+    /// being unlocked. Only the selected row can be the one exact match that
+    /// takes Return at once.
     pub fn return_gate(&self, unlock_under_way: bool) -> ReturnGate {
         let exact = self.results.iter().filter(|hit| hit.exact).count();
         ReturnGate {
@@ -712,8 +819,86 @@ impl PanelVm {
         }
     }
 
+    /// Whether `command` may act on the selected row at `now`. The one
+    /// question in front of everything that touches a secret, and of the
+    /// copy of the user name: Return, the copy keys, the rows of the menu
+    /// and a click in the preview all ask it. `unlock_under_way` says
+    /// whether a vault is still being unlocked.
+    ///
+    /// First the command table's answer, with the rule for production
+    /// systems; then whether the row has been fully in view for 300 ms. A
+    /// command that touches nothing secret only needs the first.
+    pub fn permit(&self, command: CommandId, unlock_under_way: bool, now: Instant) -> Permit {
+        match self.enablement(command) {
+            Enablement::Hidden => return Permit::NotOffered,
+            Enablement::Disabled(_) => return Permit::PickFirst,
+            Enablement::Enabled => {}
+        }
+        let since = self
+            .selection
+            .index()
+            .and_then(|index| self.in_view.since(index));
+        if !command.waits_for_the_row() || row_was_seen(since, !unlock_under_way, now) {
+            Permit::Granted
+        } else {
+            Permit::NotSeenYet
+        }
+    }
+
+    /// The command Return runs at `now`, or `None` when Return is dropped. A
+    /// main action that touches a secret goes by [`Self::permit`]; opening a
+    /// website and showing the entry go by [`Self::return_gate`], which lets
+    /// one exact match through at once.
+    pub fn return_runs(&self, unlock_under_way: bool, now: Instant) -> Option<CommandId> {
+        let command = self.footer().primary?;
+        let runs = if command.waits_for_the_row() {
+            self.permit(command, unlock_under_way, now) == Permit::Granted
+        } else {
+            return_accepted(&self.return_gate(unlock_under_way), now)
+        };
+        runs.then_some(command)
+    }
+
+    /// The selected entry's one-time code is about to end: the next one is
+    /// copied when it starts, unless something ends the wait before. Asking
+    /// for the code picks the row, so that its preview, where the countdown
+    /// stands, is there from an empty search too.
+    pub fn wait_for_code(&mut self) {
+        let Some(hit) = self.selected() else {
+            return;
+        };
+        self.waiting_code = Some(hit.entry_id.clone());
+        self.explicit = true;
+        self.footer_note = Some(FooterNote::WaitingForCode);
+        self.error = None;
+    }
+
+    /// The entry whose next one-time code is waited for.
+    pub fn waiting_code(&self) -> Option<&str> {
+        self.waiting_code.as_deref()
+    }
+
+    /// Ends the wait for the next one-time code, and what the footer says
+    /// about it.
+    pub fn cancel_waiting_code(&mut self) {
+        self.waiting_code = None;
+        if self.footer_note == Some(FooterNote::WaitingForCode) {
+            self.footer_note = None;
+        }
+    }
+
+    /// The selection moved or the results changed: a wait for another
+    /// entry's code is over.
+    fn keep_wait_for_selected_only(&mut self) {
+        let selected = self.selected().map(|hit| hit.entry_id.as_str());
+        if self.waiting_code.as_deref() != selected {
+            self.cancel_waiting_code();
+        }
+    }
+
     fn set_results(&mut self, hits: Vec<Hit>) {
-        let kept = self.selected().map(|hit| hit.entry_id.clone());
+        let shown = self.selected().cloned();
+        let kept = shown.as_ref().map(|hit| hit.entry_id.clone());
         let same_rows = hits.len() == self.results.len()
             && hits
                 .iter()
@@ -731,6 +916,12 @@ impl PanelVm {
                 self.explicit = false;
             }
         }
+        // The same entry in the same words, wherever it is listed now: a row
+        // that moved has a time of its own.
+        if self.selected() != shown.as_ref() {
+            self.in_view.clear();
+        }
+        self.keep_wait_for_selected_only();
     }
 
     /// ↑ (`-1`) or ↓ (`1`). The selection stops at the first and the last
@@ -745,22 +936,30 @@ impl PanelVm {
         if !picks_in_place {
             self.selection = move_selection(self.selection, delta);
         }
-        self.explicit = true;
-        self.footer_note = None;
-        self.menu_open = false;
+        self.picked();
     }
 
-    /// ⌘ and `number`, 1 to 9: picks that row. A number past the end of the
-    /// list changes nothing.
+    /// The user picked the row that is selected now. The list scrolls to it,
+    /// also when it was selected before and had been scrolled away.
+    fn picked(&mut self) {
+        self.explicit = true;
+        self.menu_open = false;
+        self.in_view.reveal();
+        self.keep_wait_for_selected_only();
+        if self.waiting_code.is_none() {
+            self.footer_note = None;
+        }
+    }
+
+    /// ⌘ and `number`, 1 to 9: picks that row and scrolls it into view. A
+    /// number past the end of the list changes nothing.
     pub fn select_number(&mut self, number: u8) {
         let next = select_by_number(self.selection, number);
         if next.index() != Some(usize::from(number).wrapping_sub(1)) {
             return;
         }
         self.selection = next;
-        self.explicit = true;
-        self.footer_note = None;
-        self.menu_open = false;
+        self.picked();
     }
 
     /// Counts `parked` vaults as unlocked besides the open one, for tests
@@ -771,10 +970,24 @@ impl PanelVm {
     }
 
     /// Shows `note` in the footer until the selection or the query changes.
-    /// An earlier failure is over then.
+    /// An earlier failure is over then, and so is a wait for a one-time
+    /// code: the last copy is the one that counts.
     pub fn note(&mut self, note: FooterNote) {
         self.footer_note = Some(note);
         self.error = None;
+        self.waiting_code = None;
+    }
+
+    /// The row of the entry with this id shows the color of the copy flash,
+    /// until this is called with `None`.
+    pub fn flash(&mut self, entry_id: Option<String>) {
+        self.flashing = entry_id;
+    }
+
+    /// The row that flashes now.
+    pub fn flashing_row(&self) -> Option<usize> {
+        let id = self.flashing.as_ref()?;
+        self.results.iter().position(|hit| hit.entry_id == *id)
     }
 
     /// Shows `error` in the line above the search until the next key. What
@@ -782,6 +995,7 @@ impl PanelVm {
     pub fn fail(&mut self, error: PanelError) {
         self.error = Some(error);
         self.footer_note = None;
+        self.waiting_code = None;
     }
 
     /// What the line above the search says, if anything failed.
@@ -829,16 +1043,18 @@ impl PanelVm {
             user: (!hit.user.trim().is_empty()).then(|| hit.user.trim().to_string().into()),
             has_password: hit.has_password,
             has_code: hit.has_otp,
+            waits_for_code: self.waiting_code.as_deref() == Some(hit.entry_id.as_str()),
         })
     }
 
     /// The commands the footer's menu lists: those of the command table that
     /// the panel offers and that are available for the selected row, in the
     /// table's order. Return's row names the entry's main action, as the
-    /// footer does; while Return waits for a production system to be picked,
-    /// that row is left out. A main action with a row of its own, copying
-    /// the password or showing the entry, is listed once, and so is opening
-    /// the website, which Open address would do again.
+    /// footer does; while a production system waits to be picked, that row
+    /// and the copies that wait with it are left out. A main action with a
+    /// row of its own, copying the password or showing the entry, is listed
+    /// once, and so is opening the website, which Open address would do
+    /// again.
     pub fn menu(&self) -> Vec<CommandId> {
         let ctx = self.command_ctx();
         let mut rows = Vec::new();
@@ -868,7 +1084,12 @@ impl PanelVm {
     /// command table says: `Disabled` while a production system waits to be
     /// picked.
     fn returns(&self) -> Enablement {
-        registry::command(CommandId::ENTRY_PRIMARY).map_or(Enablement::Hidden, |spec| {
+        self.enablement(CommandId::ENTRY_PRIMARY)
+    }
+
+    /// What the command table says about `command` for the selected row.
+    fn enablement(&self, command: CommandId) -> Enablement {
+        registry::command(command).map_or(Enablement::Hidden, |spec| {
             (spec.enabled)(&self.command_ctx())
         })
     }
@@ -886,8 +1107,15 @@ impl PanelVm {
         }
     }
 
-    /// The panel closed at `now`.
+    /// The panel closed at `now`. What was on screen is gone with it: the
+    /// next window has to show the results, and the selected row, anew. The
+    /// row stays selected but is not picked any more, so that nothing acts
+    /// on a production system nobody picked in the opening it happens in.
     pub fn remember(&mut self, now: Instant) {
+        self.drawn.clear();
+        self.in_view.clear();
+        self.explicit = false;
+        self.waiting_code = None;
         self.hint = None;
         self.remembered_at = Some(now);
         self.footer_note = None;
@@ -927,15 +1155,18 @@ impl PanelVm {
 
     /// What the footer shows for the selected row.
     pub fn footer(&self) -> FooterModel {
-        let confirmed = self
-            .footer_note
-            .filter(|note| note.confirms())
-            .map(FooterNote::text);
-        let note = self
-            .footer_note
-            .filter(|note| !note.confirms())
-            .map(FooterNote::text)
-            .or_else(|| (self.parked_vaults > 0).then(|| tr!("quick.footer.other_vaults")));
+        let noted = |place: NotePlace| {
+            self.footer_note
+                .filter(|note| note.place() == place)
+                .map(FooterNote::text)
+        };
+        let confirmed = noted(NotePlace::Confirmed);
+        let refused = noted(NotePlace::Refused);
+        let news = noted(NotePlace::SecondLine);
+        // News about what was just typed comes before the count of twins.
+        let has_news = news.is_some();
+        let note =
+            news.or_else(|| (self.parked_vaults > 0).then(|| tr!("quick.footer.other_vaults")));
         if self.vault_name.is_none() {
             return FooterModel {
                 primary: None,
@@ -944,6 +1175,7 @@ impl PanelVm {
                 more: Vec::new(),
                 note: None,
                 confirmed: None,
+                refused: None,
             };
         }
         let Some(hit) = self.selected() else {
@@ -954,6 +1186,7 @@ impl PanelVm {
                 more: Vec::new(),
                 note,
                 confirmed,
+                refused,
             };
         };
         let main_action = hit.main_action();
@@ -979,24 +1212,29 @@ impl PanelVm {
         // counts no row whose title goes on after the client; next to
         // another row that shows the same system it counts here.
         let twins = hit.twins.max(same_system.len() + 1);
-        // News about what was just typed comes before the count.
-        let news = self.footer_note.is_some_and(|note| !note.confirms());
-        let tone = if tone == FooterTone::Normal && twins > 1 && !news {
+        let tone = if tone == FooterTone::Normal && twins > 1 && !has_news {
             FooterTone::Tie(tp!("quick.results.same_matches", twins))
         } else {
             tone
         };
+        // Only what works now: a copy that waits for a production system to
+        // be picked is not offered next to the sentence that says so.
+        let works = |id| self.enablement(id) == Enablement::Enabled;
         let mut more = Vec::new();
-        if hit.has_password && primary != Some(CommandId::ENTRY_COPY_PASSWORD) {
+        if primary != Some(CommandId::ENTRY_COPY_PASSWORD) && works(CommandId::ENTRY_COPY_PASSWORD)
+        {
             more.push(CommandId::ENTRY_COPY_PASSWORD);
-        } else if hit.has_username {
+        } else if works(CommandId::ENTRY_COPY_USERNAME) {
             more.push(CommandId::ENTRY_COPY_USERNAME);
         }
         // The footer has room for three, or for two and a sentence.
-        if hit.has_otp && note.is_none() && !matches!(tone, FooterTone::Tie(_)) {
+        let has_room = note.is_none() && !matches!(tone, FooterTone::Tie(_));
+        if has_room && works(CommandId::ENTRY_COPY_CODE) {
             more.push(CommandId::ENTRY_COPY_CODE);
         }
-        if primary != Some(CommandId::ENTRY_SHOW_IN_APP) {
+        // How to end the wait for a code is the longest of the sentences.
+        let waits = self.footer_note == Some(FooterNote::WaitingForCode);
+        if primary != Some(CommandId::ENTRY_SHOW_IN_APP) && !waits {
             more.push(CommandId::ENTRY_SHOW_IN_APP);
         }
         FooterModel {
@@ -1006,6 +1244,7 @@ impl PanelVm {
             more,
             note,
             confirmed,
+            refused,
         }
     }
 }
@@ -1220,13 +1459,12 @@ mod tests {
             ..PanelVm::default()
         };
         vm.remember(start);
+        assert!(!vm.is_explicit(), "a pick ends with the panel");
         // Two minutes, written out: the rule, not whatever the constant says.
         vm.forget_if_stale(start + Duration::from_secs(119));
         assert_eq!(vm.query(), "nh");
-        assert!(vm.is_explicit());
         vm.forget_if_stale(start + Duration::from_secs(120));
         assert_eq!(vm.query(), "");
-        assert!(!vm.is_explicit());
         // Never remembered, never forgotten for being old.
         let mut fresh = PanelVm {
             query: "x".to_string(),

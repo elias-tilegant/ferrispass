@@ -31,6 +31,14 @@
 //! the button that opens its menu. The panel hands what it says to
 //! VoiceOver as the description of the element that has focus.
 //!
+//! The quick panel's preview is made of field cards. A card is one button
+//! that copies, and the password and the one-time code never get into it: it
+//! draws dots for both. The action bar is the panel's foot, with one action
+//! and the button that opens the action list, a view of the command table.
+//! The copy thread shows how long a copy is still on the clipboard. None of
+//! them binds a key: the keys they show are handed to them, or come from the
+//! command table.
+//!
 //! The result list holds the rows in GPUI's `uniform_list` inside a list box
 //! of its own, since `uniform_list` writes no node. The search group puts
 //! the search field and the list under one node that tracks the field's
@@ -42,15 +50,21 @@
 //! decoration and writes no node at all.
 
 mod accessibility_id;
+pub mod action_bar;
+pub mod action_list;
 pub mod button;
 pub mod chip;
+pub mod copy_thread;
+mod custom_icon;
 pub mod ferris;
+pub mod field_card;
 mod focus_ring;
 pub(in crate::ui::ds) mod keycap;
 pub mod otp;
 pub mod panel_footer;
 pub mod result_list;
 pub mod row;
+mod row_in_view;
 pub mod search_group;
 pub mod secret_field;
 pub mod shortcut;
@@ -65,13 +79,19 @@ use gpui::{
 };
 
 pub use accessibility_id::AccessibilityId;
+pub use action_bar::{ActionBar, BarNotice, BarStatus};
+pub use action_list::{Action, ActionKey, ActionList, ActionSection, Actions};
 pub use button::{Button, ButtonKind, ButtonSize, IconButton};
 pub use chip::{Chip, ChipTone};
+pub use copy_thread::{CopyThread, ThreadState};
+pub use custom_icon::CustomIcon;
 pub use ferris::{BreathPhase, Ferris, LOCK_SCREEN_WIDTH, WakeUp};
+pub use field_card::FieldCard;
 pub use otp::{OtpRing, OtpSize};
 pub use panel_footer::{FooterTone, PanelFooter};
 pub use result_list::{ListSelection, ResultList, ResultsDrawn, move_selection, select_by_number};
 pub use row::{Row, RowDensity, RowParts};
+pub use row_in_view::RowInView;
 pub use search_group::SearchGroup;
 pub use secret_field::{CopyState, SecretField};
 pub use shortcut::Shortcut;
@@ -874,11 +894,17 @@ mod tests {
         ("FooterTone::UpdateReady(", 0),
         ("VaultBadge::team(", 0),
         ("VaultBadge::other(", 0),
+        // What the action bar says besides the action.
+        ("BarNotice::Waits(", 0),
+        ("BarNotice::Failed(", 0),
+        ("BarStatus::Done(", 0),
+        ("BarStatus::Note(", 0),
+        ("BarStatus::Mind(", 0),
+        ("BarStatus::copied(", 0),
         // The name of a component on its own. `standalone(` covers the
-        // vault badge's `badge.standalone(id, name)`; in the tile's and the
-        // chip's the argument there is the glyph or the tone.
+        // `standalone(id, name)` of the tile and the vault badge; in the
+        // chip's the argument there is the tone.
         ("Standalone::new(", 2),
-        ("Tile::standalone(", 2),
         ("Chip::standalone(", 2),
         ("Chip::standalone(", 3),
         ("standalone(", 1),
@@ -982,7 +1008,7 @@ mod tests {
             Button::danger("forget", "Forget");
             super::Button::large("unlock", "Unlock");
             IconButton::new("copy", IconName::Copy, "Copy password");
-            Shortcut::from_keystroke("cmd-c", "Password");
+            Shortcut::from_keystroke("cmd-shift-c", "Password");
             TextField::new("server", &state, "Server");
             Switch::new("autolock", "Lock when idle");
             Button::primary("save", label).description("Production system");
@@ -1003,11 +1029,11 @@ mod tests {
             Chip::new(ChipTone::Production, "PRD");
             Chip::new(ChipTone::Production, prd);
             Chip::standalone("role", ChipTone::Production, "PRD", "Production system");
-            Tile::standalone("kind", IconName::Globe, "Web login");
+            Tile::new(IconName::Globe).standalone("kind", "Web login");
             VaultBadge::team("B", color).standalone("vault", "Team Beratung");
             VaultBadge::other("K");
             Standalone::new(id, Role::Image, "Image", body);
-            Tile::standalone("kind", IconName::Globe, name);
+            Tile::new(IconName::Globe).standalone("kind", name);
             fn standalone(self, id: impl Into<ElementId>, name: impl Into<SharedString>) {}
             RowParts::new("SAP system", "NHP 100")
                 .role_word("Production system")
@@ -1027,6 +1053,13 @@ mod tests {
             ResultList::new("results", "Results", 3, row);
             SearchGroup::new("search", "Search", field, list).description("No matches.");
             SearchGroup::new("search", name, field, ResultList::new("results", name, 3, row));
+            bar.notice(BarNotice::Waits("Select it first"));
+            bar.notice(BarNotice::Failed("SAP GUI didn't start."));
+            bar.status(BarStatus::Done("Password copied"));
+            bar.status(BarStatus::Note("2 identical matches"));
+            bar.status(BarStatus::Mind("As of 13:40"));
+            bar.status(BarStatus::copied("Password copied", Some(10)));
+            bar.notice(BarNotice::Failed(text)).status(BarStatus::copied(text, None));
         "##;
         assert_eq!(
             literal_texts(source),
@@ -1074,6 +1107,12 @@ mod tests {
                 (66, "\"Results\"".to_string()),
                 (67, "\"No matches.\"".to_string()),
                 (67, "\"Search\"".to_string()),
+                (69, "\"Select it first\"".to_string()),
+                (70, "\"SAP GUI didn't start.\"".to_string()),
+                (71, "\"Password copied\"".to_string()),
+                (72, "\"2 identical matches\"".to_string()),
+                (73, "\"As of 13:40\"".to_string()),
+                (74, "\"Password copied\"".to_string()),
             ]
         );
     }
@@ -1386,6 +1425,16 @@ mod tests {
                     field,
                     results(),
                 )
+                .thread(
+                    CopyThread::new(
+                        "thread",
+                        ThreadState::Running {
+                            share: 0.5,
+                            seconds: 7,
+                        },
+                    )
+                    .on_clear(|_, _, _| {}),
+                )
                 .description(SharedString::new_static("No matches."))
             };
             SearchGroup::parts(make, window, cx)
@@ -1402,7 +1451,9 @@ mod tests {
             let names: Vec<_> = parts.iter().map(|part| part.name).collect();
             assert_eq!(
                 names,
-                ["group", "frame", "row", "row", "list"],
+                [
+                    "group", "above", "gap", "frame", "thread", "row", "row", "list"
+                ],
                 "every node is read"
             );
             found.extend(leaks(
@@ -1421,7 +1472,8 @@ mod tests {
     }
 
     /// The revealed secret and the code are drawn as text without an id:
-    /// neither `secret_field.rs` nor `otp.rs` calls `text!`, `Text::new`,
+    /// none of `secret_field.rs`, `otp.rs` and `field_card.rs`, which draws
+    /// the same dots, calls `text!`, `Text::new`,
     /// `with_id`, `InteractiveText` or the GPUI Kit's `Label::new`, which
     /// each give a text an id or a node of its own, so GPUI writes the text
     /// as a label with the secret as its value. `Text::new_inaccessible` is
@@ -1431,7 +1483,7 @@ mod tests {
     #[test]
     fn secret_text_has_no_role() {
         let mut found = Vec::new();
-        for file in ["secret_field.rs", "otp.rs"] {
+        for file in ["secret_field.rs", "otp.rs", "field_card.rs"] {
             for call in [
                 "text!(",
                 "Text::new(",
@@ -1449,7 +1501,7 @@ mod tests {
         );
     }
 
-    /// Neither the secret field nor the ring shows a tooltip. GPUI's tooltip
+    /// None of the secret field, the ring and the field card shows a tooltip. GPUI's tooltip
     /// is a view of its own that opens under the pointer, not a property of
     /// the node `no_secret_in_ax_tree` reads, so a tooltip could show the
     /// secret past the dots and past that test. The files are read through
@@ -1459,7 +1511,7 @@ mod tests {
     #[test]
     fn the_secret_components_show_no_tooltip() {
         let mut found = Vec::new();
-        for file in ["secret_field.rs", "otp.rs"] {
+        for file in ["secret_field.rs", "otp.rs", "field_card.rs"] {
             for call in ["tooltip(", "hoverable_tooltip(", "Tooltip"] {
                 found.extend(probe::calls_in(file, call));
             }
@@ -1489,7 +1541,7 @@ mod tests {
     /// or closed.
     fn footer(tone: FooterTone, primary: bool, more: usize, via: bool, open: bool) -> PanelFooter {
         let pairs = [
-            ("cmd-c", "Password"),
+            ("cmd-shift-c", "Password"),
             ("shift-enter", "Type into SAP GUI"),
             ("right", "More"),
         ];

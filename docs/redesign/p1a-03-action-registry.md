@@ -41,8 +41,8 @@ The commands so far:
 | `entry.primary` | Main action | Hauptaktion | `enter` | Panel |
 | `entry.sap_login` | Sign in | Anmelden | | through `entry.primary` |
 | `entry.open_website` | Open website | Website öffnen | | through `entry.primary` |
-| `entry.copy_password` | Copy password | Passwort kopieren | `cmd-c` | Panel |
-| `entry.copy_username` | Copy user name | Benutzer kopieren | `cmd-shift-c` | Panel |
+| `entry.copy_username` | Copy user name | Benutzer kopieren | `cmd-c` | Panel |
+| `entry.copy_password` | Copy password | Passwort kopieren | `cmd-shift-c` | Panel |
 | `entry.copy_code` | Copy code | Code kopieren | `alt-cmd-c` | Panel |
 | `entry.copy_url` | Copy address | Adresse kopieren | `cmd-shift-l` | Panel |
 | `entry.open_url` | Open address | Adresse öffnen | `alt-enter` | Panel |
@@ -82,9 +82,9 @@ Each row reads its word with `tr!("action.<verb>.label")` in a small function, s
 
 Return runs the main action of the selected entry, which depends on what the entry has: `primary_command` gives `entry.sap_login` for an SAP system with a host, an instance and a password, and `entry.open_website` for a web login with an http or https address. Any other entry gets `entry.copy_password`, or `entry.show_in_app` when it has no password. `the_main_action_follows_from_what_the_entry_has` checks every combination. Copy password is offered only for an entry with a password. Sign in and Open website have no keys and no surface of their own, so Return reaches them only through `entry.primary`. `only_entry_primary_takes_return` makes sure no other command sits on Return.
 
-Mixing up a test system and a production system is the most expensive mistake a user can make here. So from an empty search, Return never acts on a production system the user has not picked: `entry.primary` is disabled, with the reason `quick.footer.prd_select_first` ("Production system: select it first (↓ or ⌘1), then ⏎"). Typing in the search lifts the rule, and so does picking the row with the arrow keys or Cmd+1 to Cmd+9. A production system that is selected because it came first, or because it is the only match, has not been picked.
+Mixing up a test system and a production system is the most expensive mistake a user can make here. So from an empty search, neither Return nor any other command that touches a secret, nor Copy user name, acts on a production system the user has not picked: the command is disabled, with the reason `quick.footer.prd_select_first` ("Production system: select it first (↓ or ⌘1)"). Typing in the search lifts the rule, and so does picking the row with the arrow keys or Cmd+1 to Cmd+9. A production system that is selected because it came first, or because it is the only match, has not been picked.
 
-The rule is the availability of `entry.primary` and is written down nowhere else. `prd_rule_holds_for_every_input` checks it for every combination of locked, empty search, production and picked, and that nothing else in the context changes the answer. Which row the user picked is up to the search; the context takes it as a plain flag.
+The rule is the availability of those commands, `once_picked` in `commands.rs`, and is written down nowhere else. `prd_rule_holds_for_every_input` checks it for Return in every combination of locked, empty search, production and picked, and that nothing else in the context changes the answer; `no_secret_command_acts_on_a_production_system_nobody_picked` checks it for every command that `waits_for_the_row` names. Which row the user picked is up to the search; the context takes it as a plain flag.
 
 ## What the types leave out
 
@@ -107,7 +107,7 @@ Quick Access and the menu bar item will build on these types. Three things the t
 - Lock everything is hidden rather than disabled while everything is locked. A disabled command shows a reason, and there is nothing to explain.
 - URL rules read a host and port without a scheme, such as `localhost:8080`, as the scheme `localhost`. Such an address can be copied but not opened.
 - The English words are in sentence case ("Copy password"). Menus on macOS use title case; the menus decide that when they are built.
-- Sign in on its own, `entry.sap_login`, is enabled for every SAP system that can sign in, including a production system nobody picked from an empty search. The rule against signing in to production by accident holds only because Return reaches Sign in through `entry.primary`, which carries the rule, and Sign in has no keys and no surface of its own. A later surface that lists Sign in directly has to apply the same rule.
+- Open website on its own touches no secret and does not carry the rule for production systems; Return reaches it through `entry.primary`, which does. Sign in carries the rule itself.
 
 ## Checks
 

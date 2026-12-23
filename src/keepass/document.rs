@@ -1,7 +1,8 @@
+use crate::custom_icon::CustomIcons;
 use crate::domain::{CustomField, VaultSnapshot};
 use crate::keepass::merge::GENERATED_CUSTOM_DATA;
 use crate::keepass::repository::{
-    STANDARD_FIELDS, find_entry_id, find_group_id, snapshot_from_database,
+    STANDARD_FIELDS, find_entry_id, find_group_id, snapshot_with_icons,
 };
 use keepass::{Database, DatabaseKey, db::fields};
 use sha2::{Digest as _, Sha256};
@@ -11,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     sync::{Arc, Mutex},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use thiserror::Error;
 use zeroize::Zeroizing;
@@ -23,6 +25,9 @@ pub const FAVORITE_TAG: &str = "Favorite";
 pub struct VaultDocument {
     database: Database,
     snapshot: Arc<VaultSnapshot>,
+    /// The custom icons the snapshot shows, decoded. They stay from one
+    /// snapshot to the next and go away with the document.
+    icons: CustomIcons,
     /// Display/source path of the key file selected at unlock time.
     keyfile_path: Option<PathBuf>,
     /// Exact key material that successfully opened the database. The type
@@ -112,11 +117,19 @@ impl VaultDocument {
         Self {
             database,
             snapshot: Arc::new(snapshot),
+            icons: CustomIcons::default(),
             keyfile_path,
             database_key,
             generation: 0,
             storage: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Keeps the icons the document's first snapshot was built with, so the
+    /// first change does not decode them again.
+    pub(crate) fn with_icons(mut self, icons: CustomIcons) -> Self {
+        self.icons = icons;
+        self
     }
 
     pub(crate) fn new_with_storage(
@@ -130,6 +143,7 @@ impl VaultDocument {
         Self {
             database,
             snapshot: Arc::new(snapshot),
+            icons: CustomIcons::default(),
             keyfile_path,
             database_key,
             generation: 0,
@@ -245,20 +259,36 @@ impl VaultDocument {
     /// or the system clock is unreadable. Cheap (~microseconds), so we call it
     /// from the per-second UI tick rather than caching.
     pub fn totp_for_entry(&self, entry_id: &str) -> Option<OtpDisplay> {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+        self.totp_for_entry_at(entry_id, now)
+    }
+
+    /// The TOTP code of an entry at `now`, the time since 1970, and how long
+    /// it holds from then, to the fraction of a second. The windows pass the
+    /// time in (`services::one_time_code::now`), so that what they show, what
+    /// they copy and when they clear it follow one clock.
+    pub fn totp_for_entry_at(&self, entry_id: &str, now: Duration) -> Option<OtpDisplay> {
         let entry = self
             .database
             .iter_all_entries()
             .find(|e| e.id().to_string() == entry_id)?;
         let raw = entry.get_raw_otp_value()?;
         let totp = parse_otp_value(raw)?;
-        let code = totp.value_now().ok()?;
+        if totp.period == 0 {
+            // A code that holds for no time is no code, and the crate would
+            // divide by it.
+            return None;
+        }
+        let period = Duration::from_secs(totp.period);
+        let code = totp.value_at(now.as_secs());
+        let into_the_second = Duration::from_nanos(now.subsec_nanos().into());
         // The spec uses 6 digits in 99% of issuers; insert a thin space mid-code
         // for readability (`123 456`) when we get an even count.
         let display_code = format_code(&code.code);
         Some(OtpDisplay {
             code: display_code,
-            remaining_secs: code.valid_for.as_secs() as u32,
-            period_secs: code.period.as_secs() as u32,
+            remaining: code.valid_for.saturating_sub(into_the_second),
+            period,
         })
     }
 
@@ -564,12 +594,11 @@ impl VaultDocument {
         Ok(())
     }
 
-    /// Replace the entry's icon with a custom-icon blob. `bytes` is the raw
-    /// PNG/JPEG/ICO/etc - keepass-rs stores it verbatim and our
-    /// repository-side magic-byte sniffer figures out the format on the
-    /// next read. Used by the favicon downloader; safe to call repeatedly
-    /// (each call replaces any previous icon, including a previously-
-    /// downloaded one).
+    /// Replace the entry's icon with a custom-icon blob. keepass-rs stores
+    /// `bytes` verbatim, and `crate::custom_icon` decides on the next read
+    /// whether they are drawn, so a caller with foreign bytes asks it first.
+    /// Used by the favicon downloader; safe to call repeatedly (each call
+    /// replaces any previous icon, including a previously-downloaded one).
     pub fn set_entry_custom_icon(
         &mut self,
         entry_id_str: &str,
@@ -1061,7 +1090,7 @@ impl VaultDocument {
         // unreferenced, and every mutation path ends here.
         self.database.prune_unused_custom_icons();
         self.generation = self.generation.wrapping_add(1);
-        self.snapshot = Arc::new(snapshot_from_database(&self.database));
+        self.snapshot = Arc::new(snapshot_with_icons(&self.database, &mut self.icons));
     }
 }
 
@@ -1364,8 +1393,10 @@ pub struct StrengthReport {
 #[derive(Clone, PartialEq, Eq)]
 pub struct OtpDisplay {
     pub code: String,
-    pub remaining_secs: u32,
-    pub period_secs: u32,
+    /// How long the code still holds: more than nothing, `period` at most.
+    pub remaining: Duration,
+    /// How long a code holds in all, usually 30 seconds.
+    pub period: Duration,
 }
 
 impl fmt::Debug for OtpDisplay {
@@ -1373,8 +1404,8 @@ impl fmt::Debug for OtpDisplay {
         formatter
             .debug_struct("OtpDisplay")
             .field("code_chars", &self.code.chars().count())
-            .field("remaining_secs", &self.remaining_secs)
-            .field("period_secs", &self.period_secs)
+            .field("remaining", &self.remaining)
+            .field("period", &self.period)
             .finish()
     }
 }
@@ -2135,6 +2166,7 @@ impl fmt::Debug for VaultDocument {
 mod tests {
     use super::*;
     use crate::domain::VaultGroup;
+    use crate::keepass::repository::snapshot_from_database;
     use keepass::{Database, db::fields};
     use tempfile::TempDir;
 
@@ -2299,8 +2331,8 @@ mod tests {
         };
         let otp = OtpDisplay {
             code: sentinels[9].into(),
-            remaining_secs: 17,
-            period_secs: 30,
+            remaining: Duration::from_secs(17),
+            period: Duration::from_secs(30),
         };
         let document = VaultDocument::new(
             Database::new(),
@@ -4287,7 +4319,7 @@ mod tests {
         assert!(otp.code.contains(' '), "code is formatted: {}", otp.code);
         let raw: String = otp.code.chars().filter(|c| c.is_ascii_digit()).collect();
         assert_eq!(raw.len(), 6, "expected 6 digits, got: {}", otp.code);
-        assert!(otp.remaining_secs <= otp.period_secs);
+        assert!(otp.remaining <= otp.period);
     }
 
     /// A user pasting just the base32 secret (e.g. "JBSWY3DPEHPK3PXP"),
@@ -4316,7 +4348,7 @@ mod tests {
         let otp = doc.totp_for_entry(&id).expect("bare secret resolves");
         let raw: String = otp.code.chars().filter(|c| c.is_ascii_digit()).collect();
         assert!(!raw.is_empty(), "code is digits, got: {}", otp.code);
-        assert!(otp.remaining_secs <= otp.period_secs);
+        assert!(otp.remaining <= otp.period);
     }
 
     /// Bare-secret entries must produce 6-digit codes (the universal

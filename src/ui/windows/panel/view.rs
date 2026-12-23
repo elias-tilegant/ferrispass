@@ -4,14 +4,23 @@
 //!
 //! Once something is typed, or a row is picked, the selected entry shows on
 //! the right: its title and vault, the user name, the password as a secret
-//! field and the one-time code as a ring, each with a button that copies it
-//! through the clipboard service and leaves the panel open. The panel never
+//! field and the one-time code as a ring, each under a label with the key
+//! that copies it and with a button that does the same, through the
+//! clipboard service. A copy leaves the panel open. The panel never
 //! reveals the password and never unmasks the code; whether VoiceOver runs
 //! comes from `a11y_prefs` alone, read when the panel opens and whenever it
 //! becomes key, and the two components put a secret into the accessibility
 //! tree only while it is revealed and VoiceOver runs, so in the panel never.
 //! The password and the code are read by the selected entry's id while the
 //! panel draws, never through the main window's selection, and kept nowhere.
+//!
+//! Everything that touches a secret, and the copy of the user name, passes
+//! `PanelVm::permit` or `PanelVm::return_runs` first, whichever way it came:
+//! Return, a key, the menu or a click. A key that comes too early is dropped;
+//! for a copy the footer then says that nothing was copied, where it would
+//! have confirmed it. In its last five seconds a one-time code is not copied:
+//! the panel says when the next one starts and copies that (`copy_code`),
+//! unless something else is copied before, in the panel or anywhere else.
 //!
 //! A search without a match names the vault and offers the main window, to
 //! unlock other vaults or to add an entry. What failed stands in one carmine
@@ -24,11 +33,20 @@
 //! binding would take, are bound in the context `Panel > Input`; so are ↑
 //! and ↓, which reach the panel either way, because the Kit's single-line
 //! input has no handler for them. The others go through `Panel`
-//! (`app::actions::bind_panel_keys` says why). The field's own Copy and Cut,
-//! which the menus send, are caught at the root before the field sees them,
-//! so the field never writes to the pasteboard. Every key and click in the
-//! window counts as activity for the auto-lock, in `PanelView::new` and
-//! `input_activity`, and nowhere else.
+//! (`app::actions::bind_panel_keys` says why).
+//!
+//! Cmd+C means two things. With text selected in the search field it copies
+//! that text, and the field does so itself, as in any other app: an ordinary
+//! copy that no rule here is about, since the text is what the user typed.
+//! The preview shows Cmd+C next to the user name all the time, so the footer
+//! says that it was the text. With nothing selected it copies the user name.
+//! The field's own Copy and
+//! Cut, which the menus send, are caught at the root before the field sees
+//! them: Copy goes by the same two meanings, Cut does nothing. In the locked
+//! panel all of them do nothing, so what is typed there never gets out.
+//!
+//! Every key and click in the window counts as activity for the auto-lock,
+//! in `PanelView::new` and `input_activity`, and nowhere else.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -52,35 +70,31 @@ use crate::app::kinds::EntryKind;
 use crate::app::registry::{self, CommandId};
 use crate::app::services::activity::{self, ActivitySource};
 use crate::app::services::clipboard::ClipboardService;
+use crate::app::services::copy_clock::CopyClock;
 use crate::app::services::menubar;
-use crate::app::unlock::{locked_panel, touch_id};
+use crate::app::services::one_time_code::{self, Copying, Waiting};
+use crate::app::unlock::touch_id;
 use crate::app::{AppState, LibrarySelection};
 use crate::keepass::OtpDisplay;
 use crate::launch::{self, LaunchError};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::{
-    AccessibilityId, Button, Chip, CopyState, IconButton, OtpRing, OtpSize, PanelFooter,
-    ResultList, Row, RowDensity, SearchGroup, SecretField, Shortcut, TextField, Tile,
+    AccessibilityId, Button, Chip, CopyState, CopyThread, IconButton, OtpRing, OtpSize,
+    PanelFooter, ResultList, Row, RowDensity, SearchGroup, SecretField, Shortcut, TextField, Tile,
 };
 use crate::ui::ds::icons::FpIcon;
-use crate::ui::ds::motion::{self, Input};
+use crate::ui::ds::motion;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 use crate::ui::vm::panel::{
-    FooterModel, FooterNote, Hint, Hit, PanelError, PanelVm, PreviewModel, Value, web_url,
+    FooterModel, FooterNote, Hint, Hit, PanelError, PanelVm, Permit, PreviewModel, Value, web_url,
 };
 
 use super::locked::Locked;
 
-/// From this many rows on, the list uses the one-line rows.
-const COMPACT_FROM: usize = 7;
-
 /// The width of the preview next to the list, in points.
 const PREVIEW_WIDTH: f32 = 280.0;
-
-/// The width of the labels in the preview, in points.
-const PREVIEW_LABEL_WIDTH: f32 = 64.0;
 
 /// How often the one-time code ring is drawn again while it shows.
 const OTP_TICK: Duration = Duration::from_millis(1000 / motion::TIMER_OTP_HZ as u64);
@@ -112,8 +126,13 @@ pub struct PanelView {
     /// The entry and the value the last copy took, and what the copy button
     /// shows for it now.
     copied: Option<(String, Value, CopyState)>,
+    /// The time the copy has left, for the thread under the search field.
+    clock: Entity<CopyClock>,
     /// Moves `copied` from the flash to the tick and back to idle.
     _copy_flash: Option<Task<()>>,
+    /// Copies the next one-time code when it starts, unless the model says
+    /// by then that nobody waits for it any more.
+    _code_wait: Option<Task<()>>,
     /// Draws the one-time code ring again, while one shows.
     _otp_tick: Option<Task<()>>,
     /// Waits for the panel to become key.
@@ -153,7 +172,9 @@ impl PanelView {
         let focus = cx.focus_handle();
         let this_window = window.window_handle();
         let keyed_vm = vm.clone();
+        let clock = cx.new(CopyClock::new);
         let subscriptions = vec![
+            cx.observe(&clock, |_, _, cx| cx.notify()),
             cx.subscribe_in(&search, window, Self::on_search_event),
             cx.observe_in(&vm, window, |view, _, window, cx| {
                 view.keep_focus(window, cx);
@@ -198,7 +219,9 @@ impl PanelView {
             assistive: voiceover_running(),
             hint_painted: Rc::default(),
             copied: None,
+            clock,
             _copy_flash: None,
+            _code_wait: None,
             _otp_tick: None,
             _tick: None,
             _key_check: None,
@@ -308,15 +331,23 @@ impl PanelView {
     fn fail(&mut self, error: PanelError, cx: &mut Context<Self>) {
         self.copied = None;
         self._copy_flash = None;
-        self.update_vm(cx, |vm| vm.fail(error));
+        self.update_vm(cx, |vm| {
+            vm.flash(None);
+            vm.fail(error);
+        });
     }
 
-    /// Escape closes the footer's menu first, then clears a search that
-    /// holds text; Cmd+W and Escape on an empty search close the panel, and
-    /// nothing else.
+    /// Escape closes the footer's menu first, then ends a wait for the next
+    /// one-time code, then clears a search that holds text; Cmd+W and Escape
+    /// on an empty search close the panel, and nothing else.
     fn on_close(&mut self, action: &ClosePanel, window: &mut Window, cx: &mut Context<Self>) {
         if action.clear_search_first && self.vm.read(cx).menu_open() {
             self.update_vm(cx, |vm| vm.set_menu_open(false));
+            return;
+        }
+        if action.clear_search_first && self.vm.read(cx).waiting_code().is_some() {
+            self._code_wait = None;
+            self.update_vm(cx, PanelVm::cancel_waiting_code);
             return;
         }
         if self.is_locked(cx) {
@@ -363,15 +394,32 @@ impl PanelView {
     }
 
     fn on_copy_password(&mut self, _: &PanelCopyPassword, _: &mut Window, cx: &mut Context<Self>) {
-        self.copy(Value::Password, Input::Keyboard, cx);
+        self.copy(Value::Password, cx);
     }
 
-    fn on_copy_username(&mut self, _: &PanelCopyUsername, _: &mut Window, cx: &mut Context<Self>) {
-        self.copy(Value::User, Input::Keyboard, cx);
+    /// Cmd+C: the user name, unless text is selected in the search field.
+    /// Then the key goes back to the field, which copies that text itself.
+    fn on_copy_username(
+        &mut self,
+        _: &PanelCopyUsername,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search_text_is_selected(cx) {
+            window.dispatch_action(Box::new(FieldCopy), cx);
+            return;
+        }
+        self.copy(Value::User, cx);
+    }
+
+    /// Whether the open panel's search field has text selected in it. The
+    /// locked panel has no such field.
+    fn search_text_is_selected(&self, cx: &App) -> bool {
+        !self.is_locked(cx) && self.search.read(cx).is_copyable()
     }
 
     fn on_copy_code(&mut self, _: &PanelCopyCode, _: &mut Window, cx: &mut Context<Self>) {
-        self.copy(Value::Code, Input::Keyboard, cx);
+        self.copy(Value::Code, cx);
     }
 
     fn on_show_in_app(&mut self, _: &PanelShowInApp, window: &mut Window, cx: &mut Context<Self>) {
@@ -379,7 +427,7 @@ impl PanelView {
     }
 
     fn on_copy_address(&mut self, _: &PanelCopyAddress, _: &mut Window, cx: &mut Context<Self>) {
-        self.copy(Value::Address, Input::Keyboard, cx);
+        self.copy(Value::Address, cx);
     }
 
     fn on_open_address(
@@ -408,16 +456,26 @@ impl PanelView {
         self.show_in_app(Some(Box::new(NewEntry)), window, cx);
     }
 
-    /// The search field's own Copy, from the Edit menu or the field's edit
-    /// menu, copies the password as Cmd+C does. Caught on the way down, so
-    /// the field never writes the search to the pasteboard itself.
+    /// The search field's own Copy, from the Edit menu, the field's edit
+    /// menu or `on_copy_username`. Selected text goes on to the field, which
+    /// copies it the ordinary way, and the footer says so. That is a copy
+    /// like any other, so it ends a wait for the next one-time code. Without
+    /// any, where the field would do nothing, Copy means what Cmd+C means.
+    /// Caught on the way down, because the field keeps the action to itself.
     fn on_field_copy(&mut self, _: &FieldCopy, _: &mut Window, cx: &mut Context<Self>) {
+        if self.search_text_is_selected(cx) {
+            self.copied = None;
+            self._copy_flash = None;
+            self.update_vm(cx, |vm| vm.note(FooterNote::CopiedText));
+            return;
+        }
         cx.stop_propagation();
-        self.copy(Value::Password, Input::Keyboard, cx);
+        self.copy(Value::User, cx);
     }
 
-    /// The search field's own Cut does nothing in the panel: it would write
-    /// the search to the pasteboard past the clipboard service.
+    /// The search field's own Cut does nothing in the panel: the only text
+    /// that goes from here to the pasteboard past the clipboard service is
+    /// the one Cmd+C was pressed for.
     fn on_field_cut(&mut self, _: &FieldCut, _: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
     }
@@ -433,20 +491,18 @@ impl PanelView {
         }
         // Return acts on what was on screen: not before the results are
         // drawn, not within 300 ms of that, and not while a vault is still
-        // being unlocked, unless the one exact match may take it at once.
+        // being unlocked. What touches a secret needs the row itself in view
+        // for that long; for the rest, one exact match may take it at once.
         let now = cx.background_executor().now();
         let under_way = touch_id::unlock_under_way(self.state.read(cx));
-        let gate = self.vm.read(cx).return_gate(under_way);
-        if !locked_panel::return_accepted(&gate, now) {
-            return;
-        }
         let vm = self.vm.read(cx);
-        let (Some(command), Some(hit)) = (vm.footer().primary, vm.selected()) else {
+        let (Some(command), Some(hit)) = (vm.return_runs(under_way, now), vm.selected()) else {
+            self.show_selected_row(cx);
             return;
         };
         let entry_id = hit.entry_id.clone();
         if command == CommandId::ENTRY_COPY_PASSWORD {
-            self.copy(Value::Password, Input::Keyboard, cx);
+            self.copy(Value::Password, cx);
         } else if command == CommandId::ENTRY_SAP_LOGIN {
             self.sign_in(&entry_id, window, cx);
         } else if command == CommandId::ENTRY_OPEN_WEBSITE {
@@ -456,49 +512,173 @@ impl PanelView {
         }
     }
 
+    /// Scrolls the list back to the selected row, for a key that was dropped
+    /// because the row was not in view. The next one finds it there.
+    fn show_selected_row(&self, cx: &mut Context<Self>) {
+        self.update_vm(cx, |vm| vm.in_view().reveal());
+    }
+
     /// Copies a value of the selected entry: the keys, and the menu.
-    fn copy(&mut self, what: Value, input: Input, cx: &mut Context<Self>) {
+    fn copy(&mut self, what: Value, cx: &mut Context<Self>) {
         let Some(entry_id) = self.vm.read(cx).selected().map(|hit| hit.entry_id.clone()) else {
             return;
         };
-        self.copy_entry(&entry_id, what, input, cx);
+        self.copy_entry(&entry_id, what, cx);
     }
 
-    /// Copies a value of the entry with `entry_id` through the clipboard
-    /// service, which clears it after the time the settings give, and says
-    /// so in the footer. The line above the search says when the entry has
-    /// no such value or the copy failed, and names which value it was. The
-    /// panel stays open. A password or a user name copied counts as using
-    /// the entry. The preview's buttons copy through here with the id of the
-    /// entry they show.
-    fn copy_entry(&mut self, entry_id: &str, what: Value, input: Input, cx: &mut Context<Self>) {
-        let value = {
-            let state = self.state.read(cx);
-            match what {
-                Value::Password => state.password_for_entry(entry_id),
-                Value::User => entry_of(state, entry_id)
-                    .map(|entry| entry.username)
-                    .filter(|user| !user.trim().is_empty())
-                    .map(Zeroizing::new),
-                Value::Code => state.totp_for_entry(entry_id).map(|otp| digits_of(&otp)),
-                Value::Address => entry_of(state, entry_id)
-                    .map(|entry| entry.url)
-                    .filter(|url| !url.trim().is_empty())
-                    .map(Zeroizing::new),
-            }
+    /// Copies a value of the entry with `entry_id`: the keys and the menu
+    /// for the selected entry, the preview's buttons for the one they show.
+    /// The two are the same unless the selection has just moved, and then
+    /// the click is dropped.
+    ///
+    /// The one way a copy starts, so the rules are asked here: a password, a
+    /// user name or a one-time code leaves the panel only when the model
+    /// permits it for the selected row. Otherwise the clipboard stays as it
+    /// was, and the footer says that nothing was copied.
+    fn copy_entry(&mut self, entry_id: &str, what: Value, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let under_way = touch_id::unlock_under_way(self.state.read(cx));
+        let vm = self.vm.read(cx);
+        let permit = if vm.selected().is_some_and(|hit| hit.entry_id == entry_id) {
+            vm.permit(what.command(), under_way, now)
+        } else {
+            Permit::NotSeenYet
         };
-        let Some(value) = value else {
-            let error = match entry_of(self.state.read(cx), entry_id) {
-                Some(entry) if !has_value(&entry, what) => PanelError::NothingToCopy(what),
-                _ => PanelError::CopyFailed(what),
-            };
-            self.fail(error, cx);
+        match permit {
+            Permit::Granted => {}
+            Permit::NotOffered => {
+                self.fail_to_copy(entry_id, what, cx);
+                return;
+            }
+            Permit::PickFirst => {
+                self.refuse_copy(FooterNote::PickBeforeCopying, cx);
+                return;
+            }
+            Permit::NotSeenYet => {
+                self.refuse_copy(FooterNote::CopyAgain, cx);
+                return;
+            }
+        }
+        let state = self.state.read(cx);
+        let value = match what {
+            Value::Code => {
+                self.copy_code(entry_id, cx);
+                return;
+            }
+            Value::Password => state.password_for_entry(entry_id),
+            Value::User => entry_of(state, entry_id)
+                .map(|entry| entry.username)
+                .filter(|user| !user.trim().is_empty())
+                .map(Zeroizing::new),
+            Value::Address => entry_of(state, entry_id)
+                .map(|entry| entry.url)
+                .filter(|url| !url.trim().is_empty())
+                .map(Zeroizing::new),
+        };
+        match value {
+            Some(value) => {
+                let clear_after = Self::clear_after(cx);
+                self.write(entry_id, what, value, clear_after, cx);
+            }
+            None => self.fail_to_copy(entry_id, what, cx),
+        }
+    }
+
+    /// The clipboard stays as it was, and the footer says so where it would
+    /// have confirmed the copy. The tick of an earlier one goes, or it would
+    /// stand for this one, and the row comes back into view.
+    fn refuse_copy(&mut self, note: FooterNote, cx: &mut Context<Self>) {
+        self.copied = None;
+        self._copy_flash = None;
+        self.update_vm(cx, |vm| vm.note(note));
+        self.show_selected_row(cx);
+    }
+
+    /// Copies the one-time code of `entry_id`, for a copy that was permitted.
+    /// A code in its last five seconds is let go: the preview counts down to
+    /// the next one, and that one is copied when it starts, unless Escape,
+    /// another selection, a new search, another copy, here or in another
+    /// app, a lock or closing the panel ends the wait before.
+    fn copy_code(&mut self, entry_id: &str, cx: &mut Context<Self>) {
+        let Some(starts_in) = self.copy_code_now(entry_id, cx) else {
             return;
         };
-        let clear_after =
-            crate::app::with_shared_shell(cx, |shell, _| shell.settings().clipboard_clear_secs)
-                .unwrap_or_else(|| crate::app::AppSettings::default().clipboard_clear_secs)
-                .map(std::time::Duration::from_secs);
+        self.copied = None;
+        self.update_vm(cx, |vm| vm.wait_for_code());
+        let waiting = Waiting::new(entry_id, cx);
+        self._code_wait = Some(cx.spawn(async move |view, cx| {
+            let mut wait = starts_in;
+            loop {
+                cx.background_executor()
+                    .timer(Waiting::next_look(wait))
+                    .await;
+                let again = view.update(cx, |view, cx| {
+                    if view.vm.read(cx).waiting_code() != Some(waiting.entry_id.as_str()) {
+                        return None;
+                    }
+                    if waiting.overtaken(cx) {
+                        view.update_vm(cx, PanelVm::cancel_waiting_code);
+                        return None;
+                    }
+                    // While the old code is still there, this says how long
+                    // it has left.
+                    view.copy_code_now(&waiting.entry_id, cx)
+                });
+                match again {
+                    Ok(Some(rest)) => wait = rest,
+                    _ => break,
+                }
+            }
+        }));
+    }
+
+    /// Copies the current code of `entry_id`, or says how long it is until
+    /// the next one starts when this one is about to end. The copy is
+    /// cleared when the code ends, if the settings do not clear it earlier.
+    fn copy_code_now(&mut self, entry_id: &str, cx: &mut Context<Self>) -> Option<Duration> {
+        let now = one_time_code::now(cx);
+        let Some(otp) = self.state.read(cx).totp_for_entry(entry_id, now) else {
+            self.fail_to_copy(entry_id, Value::Code, cx);
+            return None;
+        };
+        match one_time_code::copying(&otp) {
+            Copying::WhenNextStarts { starts_in } => Some(starts_in),
+            Copying::Now { code, ends_in } => {
+                let clear_after = one_time_code::clear_after(Self::clear_after(cx), ends_in);
+                self.write(entry_id, Value::Code, code, Some(clear_after), cx);
+                None
+            }
+        }
+    }
+
+    /// After how long the settings clear a copy; `None` is never.
+    fn clear_after(cx: &mut Context<Self>) -> Option<Duration> {
+        crate::app::with_shared_shell(cx, |shell, _| shell.settings().clipboard_clear_secs)
+            .unwrap_or_else(|| crate::app::AppSettings::default().clipboard_clear_secs)
+            .map(Duration::from_secs)
+    }
+
+    /// The line above the search says that the entry has no such value, or
+    /// that the copy failed, and names which value it was.
+    fn fail_to_copy(&mut self, entry_id: &str, what: Value, cx: &mut Context<Self>) {
+        let error = match entry_of(self.state.read(cx), entry_id) {
+            Some(entry) if !has_value(&entry, what) => PanelError::NothingToCopy(what),
+            _ => PanelError::CopyFailed(what),
+        };
+        self.fail(error, cx);
+    }
+
+    /// Hands `value` to the clipboard service, which clears it after
+    /// `clear_after`, and says so in the footer. The panel stays open. A
+    /// password or a user name copied counts as using the entry.
+    fn write(
+        &mut self,
+        entry_id: &str,
+        what: Value,
+        value: Zeroizing<String>,
+        clear_after: Option<Duration>,
+        cx: &mut Context<Self>,
+    ) {
         let written = ClipboardService::handle(cx).update(cx, |service, cx| {
             service.write_secret(value, clear_after, cx)
         });
@@ -517,7 +697,7 @@ impl PanelView {
                 .update(cx, |state, _| state.mark_entry_used(entry_id));
         }
         self.update_vm(cx, |vm| vm.note(note));
-        self.flash_copy(entry_id, what, input, cx);
+        self.flash_copy(entry_id, what, cx);
     }
 
     /// Says in the footer that what was typed while locked is gone.
@@ -525,26 +705,23 @@ impl PanelView {
         self.update_vm(cx, |vm| vm.note(FooterNote::TypedDropped));
     }
 
-    /// The copy shows on its button: the value flashes, then the button
-    /// shows a tick for a moment. After a key there is no flash.
-    fn flash_copy(&mut self, entry_id: &str, what: Value, input: Input, cx: &mut Context<Self>) {
-        let flash = motion::duration(motion::Token::Micro, input, cx);
-        let first = if flash.is_zero() {
-            CopyState::Check
-        } else {
-            CopyState::Flash
-        };
-        self.copied = Some((entry_id.to_string(), what, first));
+    /// The copy shows on the entry's row, on the value and on its button: row
+    /// and value change their color for [`motion::HOLD_COPY_FLASH`], then the
+    /// button shows a tick for a moment. Nothing moves, so it is the same
+    /// after a key, after a click and with Reduce Motion.
+    fn flash_copy(&mut self, entry_id: &str, what: Value, cx: &mut Context<Self>) {
+        self.copied = Some((entry_id.to_string(), what, CopyState::Flash));
+        self.update_vm(cx, |vm| vm.flash(Some(entry_id.to_string())));
         self._copy_flash = Some(cx.spawn(async move |view, cx| {
-            if !flash.is_zero() {
-                cx.background_executor().timer(flash).await;
-                let _ = view.update(cx, |view, cx| {
-                    if let Some((_, _, state)) = &mut view.copied {
-                        *state = CopyState::Check;
-                    }
-                    cx.notify();
-                });
-            }
+            cx.background_executor()
+                .timer(motion::HOLD_COPY_FLASH)
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                if let Some((_, _, state)) = &mut view.copied {
+                    *state = CopyState::Check;
+                }
+                view.update_vm(cx, |vm| vm.flash(None));
+            });
             cx.background_executor()
                 .timer(motion::HOLD_COPY_CHECK)
                 .await;
@@ -554,6 +731,13 @@ impl PanelView {
             });
         }));
         cx.notify();
+    }
+
+    /// The thread under the search field. A click on it clears the copy.
+    fn thread(&self, cx: &App) -> CopyThread {
+        let clock = self.clock.clone();
+        CopyThread::new("panel-copy-thread", self.clock.read(cx).thread(cx))
+            .on_clear(move |_, _, cx| clock.update(cx, |clock, cx| clock.clear_now(cx)))
     }
 
     /// What the copy button of `what` shows for the entry `entry_id`.
@@ -675,10 +859,10 @@ impl PanelView {
             CommandId::ENTRY_SAP_LOGIN | CommandId::ENTRY_OPEN_WEBSITE => {
                 self.on_primary(&PanelPrimary, window, cx);
             }
-            CommandId::ENTRY_COPY_PASSWORD => self.copy(Value::Password, Input::Pointer, cx),
-            CommandId::ENTRY_COPY_USERNAME => self.copy(Value::User, Input::Pointer, cx),
-            CommandId::ENTRY_COPY_CODE => self.copy(Value::Code, Input::Pointer, cx),
-            CommandId::ENTRY_COPY_URL => self.copy(Value::Address, Input::Pointer, cx),
+            CommandId::ENTRY_COPY_PASSWORD => self.copy(Value::Password, cx),
+            CommandId::ENTRY_COPY_USERNAME => self.copy(Value::User, cx),
+            CommandId::ENTRY_COPY_CODE => self.copy(Value::Code, cx),
+            CommandId::ENTRY_COPY_URL => self.copy(Value::Address, cx),
             CommandId::ENTRY_OPEN_URL => self.open_address(window, cx),
             CommandId::ENTRY_SHOW_IN_APP => self.show_in_app(None, window, cx),
             CommandId::APP_SETTINGS => self.show_in_app(Some(Box::new(OpenSettings)), window, cx),
@@ -689,7 +873,8 @@ impl PanelView {
     }
 }
 
-/// The digits of a one-time code, without the space the display puts in.
+/// The digits of a one-time code, without the space the display puts in. The
+/// ring gets them to know that there is a code; masked, it shows none.
 fn digits_of(otp: &OtpDisplay) -> Zeroizing<String> {
     Zeroizing::new(otp.code.chars().filter(|c| !c.is_whitespace()).collect())
 }
@@ -736,13 +921,19 @@ fn input_activity() -> impl IntoElement {
     .size_full()
 }
 
-/// The glyph on an entry's tile.
-fn tile_icon(kind: &EntryKind) -> FpIcon {
-    match kind {
-        EntryKind::Sap(_) => FpIcon::TypeSap,
-        EntryKind::Remote(_) => FpIcon::TypeRemote,
-        EntryKind::Web(_) => FpIcon::TypeWeb,
-    }
+/// The tile of a row: the id of an SAP system, or its glyph while no id is
+/// known, the glyph of remote access, and the icon a web login has in the
+/// vault, or its glyph.
+fn tile(hit: &Hit) -> Tile {
+    let tile = match &hit.kind {
+        EntryKind::Sap(sap) => match &sap.sid {
+            Some(sid) => Tile::monogram(sid),
+            None => Tile::new(FpIcon::TypeSap),
+        },
+        EntryKind::Remote(_) => Tile::new(FpIcon::TypeRemote),
+        EntryKind::Web(_) => Tile::website(hit.icon.clone()),
+    };
+    tile.production(hit.production)
 }
 
 /// The footer for `model`. Its menu button opens the footer's menu.
@@ -761,6 +952,9 @@ pub(super) fn footer(model: &FooterModel) -> PanelFooter {
     if let Some(confirmed) = &model.confirmed {
         footer = footer.confirmed(confirmed.clone());
     }
+    if let Some(refused) = &model.refused {
+        footer = footer.refused(refused.clone());
+    }
     footer
 }
 
@@ -774,21 +968,16 @@ pub(super) fn row(
     selected: bool,
     description: &SharedString,
 ) -> Row {
-    let density = if count >= COMPACT_FROM {
-        RowDensity::Panel32
-    } else {
-        RowDensity::Panel44
-    };
     let mut row = Row::new(
         ("panel-row", index),
         index,
         count,
         hit.parts.clone(),
-        Tile::new(tile_icon(&hit.kind)),
+        tile(hit),
         // Vaults carry no kind yet: the same mark on every row says nothing.
         None,
     )
-    .density(density)
+    .density(RowDensity::Panel48)
     .selected(selected)
     .accessibility_id(AccessibilityId::new("panel", "row", index));
     if let Some((tone, letters)) = &hit.chip {
@@ -816,6 +1005,7 @@ pub(super) fn search_group(
     let hits: Vec<Hit> = vm.results().to_vec();
     let count = hits.len();
     let selected = vm.selection().index();
+    let flashing = vm.flashing_row();
     let row_description = description.clone();
     let list = ResultList::new(
         "panel-results",
@@ -829,10 +1019,12 @@ pub(super) fn search_group(
                 selected == Some(index),
                 &row_description,
             )
+            .copied(flashing == Some(index))
         },
     )
     .selected(selected)
-    .report_drawn(vm.drawn());
+    .report_drawn(vm.drawn())
+    .report_in_view(vm.in_view());
     let field = TextField::new(
         "panel-search",
         search,
@@ -858,14 +1050,22 @@ pub(super) struct PreviewValues {
 }
 
 /// Every element of the preview, before they are put in place: the title,
-/// the user name with its copy button, the password
-/// as a secret field with its own copy button, and the one-time code as a
-/// ring with a copy button.
+/// the user name with its copy button, the password as a secret field with
+/// its own copy button, and the one-time code as a ring, or the countdown to
+/// the next one, with a copy button.
 pub(super) struct PreviewParts {
     pub(super) title: SharedString,
     pub(super) user: Option<(SharedString, IconButton)>,
     pub(super) password: Option<SecretField>,
-    pub(super) code: Option<(OtpRing, IconButton)>,
+    pub(super) code: Option<(CodeShown, IconButton)>,
+}
+
+/// What stands in the preview's place for the one-time code.
+pub(super) enum CodeShown {
+    /// The masked code and the time it has left.
+    Ring(OtpRing),
+    /// "New code in 3 s", while a copy waits for the next code.
+    NextIn(SharedString),
 }
 
 /// The glyph of a copy button: a tick right after a copy.
@@ -920,22 +1120,25 @@ pub(super) fn preview(
         }
     });
     let code = values.otp.filter(|_| model.has_code).map(|otp| {
-        let ring = OtpRing::new(
-            "panel-preview-code",
-            Duration::from_secs(u64::from(otp.remaining_secs)),
-            Duration::from_secs(u64::from(otp.period_secs)),
-        )
-        .code(digits_of(&otp))
-        .masked(masked)
-        .assistive(assistive)
-        .size(OtpSize::Detail18);
+        let shown = if model.waits_for_code && one_time_code::about_to_end(&otp) {
+            let seconds = one_time_code::countdown_seconds(otp.remaining);
+            CodeShown::NextIn(tr!("quick.preview.code_next_in", seconds = seconds))
+        } else {
+            CodeShown::Ring(
+                OtpRing::new("panel-preview-code", otp.remaining, otp.period)
+                    .code(digits_of(&otp))
+                    .masked(masked)
+                    .assistive(assistive)
+                    .size(OtpSize::Detail18),
+            )
+        };
         let button = IconButton::new(
             "panel-preview-copy-code",
             copy_glyph(copied(Value::Code)),
             tr!("action.copy_code.label"),
         )
         .on_click(copy(Value::Code));
-        (ring, button)
+        (shown, button)
     });
     PreviewParts {
         title: model.title.clone(),
@@ -953,15 +1156,17 @@ fn assemble_preview(parts: PreviewParts, primary: Hsla, secondary: Hsla, rule: H
         password,
         code,
     } = parts;
-    let label = |text: SharedString| {
+    // The label with the key that copies the value: "Password · ⇧⌘C". The
+    // key comes from the command table, so it is always the one that works.
+    let label = |text: SharedString, what: Value| {
+        let keys = Shortcut::for_command(what.command()).keys_text();
         div()
-            .w(u(PREVIEW_LABEL_WIDTH))
-            .flex_none()
             .whitespace_nowrap()
             .text_style(TextStyle::Callout)
             .text_color(secondary)
-            .child(text)
+            .child(SharedString::from(format!("{text} \u{b7} {keys}")))
     };
+    let field = |label: Div, value: Div| div().flex().flex_col().child(label).child(value);
     let line = || {
         div()
             .flex()
@@ -982,56 +1187,71 @@ fn assemble_preview(parts: PreviewParts, primary: Hsla, secondary: Hsla, rule: H
         .flex_none()
         .flex()
         .flex_col()
-        .gap(u(dimension::SPACE_8))
+        .gap(u(dimension::SPACE_12))
         .pl(u(dimension::SPACE_12))
         .border_l_1()
         .border_color(rule)
         .child(heading)
         .children(user.map(|(user, button)| {
-            line()
-                .child(label(tr!("quick.preview.user")))
-                .child(
-                    div()
-                        .debug_selector(|| "fp-preview-user".into())
-                        .flex_1()
-                        .min_w(px(0.))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis_middle()
-                        .text_style(TextStyle::Body)
-                        .text_color(primary)
-                        .child(user),
-                )
-                .child(
-                    div()
-                        .debug_selector(|| "fp-preview-copy-user".into())
-                        .child(button),
-                )
+            field(
+                label(tr!("quick.preview.user"), Value::User),
+                line()
+                    .child(
+                        div()
+                            .debug_selector(|| "fp-preview-user".into())
+                            .flex_1()
+                            .min_w(px(0.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis_middle()
+                            .text_style(TextStyle::Body)
+                            .text_color(primary)
+                            .child(user),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "fp-preview-copy-user".into())
+                            .child(button),
+                    ),
+            )
         }))
-        .children(password.map(|field| {
-            line()
-                .child(label(tr!("quick.preview.password")))
+        .children(password.map(|secret| {
+            field(
+                label(tr!("quick.preview.password"), Value::Password),
                 // The value is a button with room around its dots; without
                 // that room they line up with the user name above.
-                .child(
+                line().child(
                     div()
                         .debug_selector(|| "fp-preview-password".into())
                         .flex()
                         .flex_1()
                         .min_w(px(0.))
                         .ml(-u(dimension::SPACE_6))
-                        .child(field),
-                )
+                        .child(secret),
+                ),
+            )
         }))
-        .children(code.map(|(ring, button)| {
-            line()
-                .child(label(tr!("quick.preview.code")))
-                .child(div().flex().flex_1().min_w(px(0.)).child(ring))
-                .child(
-                    div()
-                        .debug_selector(|| "fp-preview-copy-code".into())
-                        .child(button),
-                )
+        .children(code.map(|(shown, button)| {
+            let shown = match shown {
+                CodeShown::Ring(ring) => ring.into_any_element(),
+                CodeShown::NextIn(text) => div()
+                    .debug_selector(|| "fp-preview-code-next".into())
+                    .whitespace_nowrap()
+                    .text_style(TextStyle::Body)
+                    .text_color(primary)
+                    .child(text)
+                    .into_any_element(),
+            };
+            field(
+                label(tr!("quick.preview.code"), Value::Code),
+                line()
+                    .child(div().flex().flex_1().min_w(px(0.)).child(shown))
+                    .child(
+                        div()
+                            .debug_selector(|| "fp-preview-copy-code".into())
+                            .child(button),
+                    ),
+            )
         }))
 }
 
@@ -1203,13 +1423,15 @@ impl PanelView {
             .min_w(px(0.))
             .flex()
             .flex_col()
-            .gap(u(dimension::SPACE_8))
+            // As far from the field as the first row, past the thread.
+            .gap(u(dimension::SPACE_12))
             .child(group)
             .children(missing);
         let Some(model) = shown else {
             return list.into_any_element();
         };
         let values = {
+            let now = one_time_code::now(cx);
             let state = self.state.read(cx);
             PreviewValues {
                 password: model
@@ -1218,7 +1440,7 @@ impl PanelView {
                     .flatten(),
                 otp: model
                     .has_code
-                    .then(|| state.totp_for_entry(&model.entry_id))
+                    .then(|| state.totp_for_entry(&model.entry_id, now))
                     .flatten(),
             }
         };
@@ -1226,7 +1448,7 @@ impl PanelView {
         let entry_id = model.entry_id.clone();
         let on_copy: CopyHandler = Rc::new(move |what, _, cx| {
             let _ = view.update(cx, |view, cx| {
-                view.copy_entry(&entry_id, what, Input::Pointer, cx);
+                view.copy_entry(&entry_id, what, cx);
             });
         });
         let parts = preview(
@@ -1314,6 +1536,7 @@ impl Render for PanelView {
                     let vm = self.vm.read(cx);
                     (search_group(vm, &self.search, &vault), footer(&vm.footer()))
                 };
+                let group = group.thread(self.thread(cx));
                 (self.render_open(group, &vault, cx), footer)
             }
             None => self.render_locked(cx),

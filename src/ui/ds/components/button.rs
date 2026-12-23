@@ -217,6 +217,8 @@ pub struct Button {
     /// A glyph before the label. The label names the button.
     icon: Option<Box<Icon>>,
     keys: Vec<Keystroke>,
+    /// Instead of the text style of the button's size.
+    label_style: Option<TextStyle>,
     default: DefaultRole,
     disabled: bool,
     loading: bool,
@@ -267,6 +269,7 @@ impl Button {
             content,
             icon: None,
             keys: Vec::new(),
+            label_style: None,
             default: DefaultRole::default(),
             disabled: false,
             loading: false,
@@ -332,6 +335,19 @@ impl Button {
     /// What VoiceOver reads after the name, such as "Production system".
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
+        self
+    }
+
+    /// The label in the regular weight, for a button on the line of the one
+    /// action a view is for, which alone is semibold there.
+    pub(super) fn regular(mut self) -> Self {
+        self.label_style = Some(TextStyle::Body);
+        self
+    }
+
+    /// Whether the list or the menu the button opens is open.
+    pub(super) fn expanded(mut self, open: bool) -> Self {
+        self.expanded = Some(open);
         self
     }
 
@@ -464,7 +480,7 @@ impl Button {
                     this.rounded(px(dimension::RADIUS_MD))
                 }
             })
-            .text_style(self.size.text_style())
+            .text_style(self.label_style.unwrap_or(self.size.text_style()))
             .text_color(text)
             .when_some(surface, |this, surface| this.bg(surface))
             .when_some(hover, |this, hover| {
@@ -1080,7 +1096,7 @@ mod tests {
                 .into_any_element(),
                 PanelFooter::new("footer", |_, _, _| {})
                     .primary(Shortcut::from_keystroke("enter", label("Open website")))
-                    .more(Shortcut::from_keystroke("cmd-c", label("Password")))
+                    .more(Shortcut::from_keystroke("cmd-shift-c", label("Password")))
                     .into_any_element(),
                 SecretField::new("password", label("Password"))
                     .value(zeroize::Zeroizing::new("sp-test".to_string()))
