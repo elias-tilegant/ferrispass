@@ -5,10 +5,11 @@ A reading guide for someone opening the repo for the first time. Aim: 15 minutes
 ## Crate layout
 
 Single crate, no build script, everything compiles via `cargo build`. The
-`unsafe_code` lint is `deny` rather than `forbid`, because six modules reach
+`unsafe_code` lint is `deny` rather than `forbid`, because seven modules reach
 macOS APIs the safe wrappers do not cover: the Touch ID prompt, the
 session-lock notifications, iCloud file coordination, the staged-file
-permissions, the update installer and two POSIX calls in the save path. Each
+permissions, the update installer, two POSIX calls in the save path and the
+title of the window in front, which Auto-Type matches. Each
 carries the allow at its own top or on the one function that needs it, so
 `grep -rn 'allow(unsafe_code)' src/` is the complete list; nothing else in the
 tree may use it.
@@ -28,6 +29,12 @@ src/
 │               Graph adapter, and Apple iCloud Drive file adapter.
 │               client, per-vault SyncConfig, upload-on-save orchestration,
 │               412-conflict handling.
+├── autotype/   Global hotkey, matching an entry to the window in front, and
+│               typing it. Reads the app from NSWorkspace and the window title
+│               through the Accessibility API, on the main thread and for half
+│               a second at most.
+├── platform/   One file per macOS API without a safe wrapper. New `unsafe`
+│               code goes here (`tests/architecture.rs` keeps the list).
 ├── ui/         GPUI views, screens, widgets. AppShell is the top-level
 │               component that observes AppState and renders the active screen.
 ├── update/     Auto-update system. Wraps cargo-packager-updater. Handles

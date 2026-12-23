@@ -1,25 +1,43 @@
 //! Read the OS's foreground window.
 //!
-//! Wraps `active_win_pos_rs::get_active_window` to a smaller shape
-//! that the rest of the auto-type pipeline cares about (title +
-//! app name + process path). Returns `None` rather than `Result`
-//! because there's nothing the caller can do about the error case -
-//! "we couldn't tell what window is focused" is operationally the
-//! same as "no foreground", and the only sensible response is to
-//! abort the auto-type with a notification.
+//! The app in front comes from `NSWorkspace`, which needs no permission. The
+//! title of its window comes through the Accessibility API
+//! (`crate::platform::front_window`), with the permission typing needs anyway.
+//!
+//! The two are separate because they are needed at different times. The title
+//! is read once per attempt, to pick an entry, and the other app has to answer
+//! for it. Whether the app is a browser is asked once too. The focus guard runs before every keystroke operation and compares
+//! apps only, so it asks for the app alone and waits for nobody.
 
 use std::path::PathBuf;
 
-/// Distilled foreground-window descriptor. `app_name` is the
-/// human-readable application name on macOS (e.g. `Safari`,
-/// `Firefox`, `Chromium`) - derived by `active-win-pos-rs` from the
-/// `LocalizedName` of the frontmost app. `window_title` is the
-/// frontmost window's title for that app.
+use crate::autotype::browser;
+use crate::platform::front_window::{self, FrontWindow};
+
+/// The app that has the keyboard focus.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrontApp {
+    pub pid: i32,
+    /// The name macOS shows for it, e.g. `Safari`.
+    pub name: String,
+    /// Its bundle identifier, e.g. `com.apple.Safari`. Empty if it has none.
+    pub id: String,
+    /// Its bundle, e.g. `/Applications/Safari.app`. Empty for a program that
+    /// is not in one.
+    pub path: PathBuf,
+}
+
+/// Distilled foreground-window descriptor. `app_name` and `process_path` are
+/// the name and path of a [`FrontApp`]. `window_title` is the title of that
+/// app's focused window, empty if there is none to go by. `browser` says that
+/// the app shows web pages, so the title may come from one
+/// (`crate::autotype::browser`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ForegroundInfo {
     pub app_name: String,
     pub window_title: String,
     pub process_path: PathBuf,
+    pub browser: bool,
 }
 
 impl ForegroundInfo {
@@ -36,84 +54,89 @@ impl ForegroundInfo {
         self.app_name.eq_ignore_ascii_case("ferrispass")
     }
 
-    /// Whether the foreground process is a known web browser. A page title is
-    /// attacker-controlled, so the automatic matcher must not use it as a
-    /// credential-selection signal. This list is intentionally conservative:
-    /// a false positive only disables automatic selection, while a false
-    /// negative still cannot match by title or hostname substring.
-    pub fn is_browser(&self) -> bool {
-        if is_known_browser_name(&self.app_name) {
-            return true;
-        }
-
-        self.process_path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(is_known_browser_name)
-    }
-
-    /// `true` when `other` plausibly refers to the same application as
+    /// `true` when `now` plausibly refers to the same application as
     /// `self`. The typer's focus guard uses this to confirm focus hasn't
     /// moved to a *different app* between the hotkey press and keystroke
     /// dispatch (or across a `{DELAY}` pause). Window titles legitimately
     /// change mid-sequence - multi-step logins navigate from a username
     /// page to a password page - so the title is deliberately excluded;
     /// the process path is the strongest stable signal we have. Falls
-    /// back to the app name when either side lacks a path (some AX
-    /// queries yield an empty one).
-    pub fn same_app(&self, other: &ForegroundInfo) -> bool {
-        if !self.process_path.as_os_str().is_empty() && !other.process_path.as_os_str().is_empty() {
-            return self.process_path == other.process_path;
+    /// back to the app name when either side lacks a path (a program that
+    /// is not in a bundle has none).
+    pub fn same_app(&self, now: &FrontApp) -> bool {
+        if !self.process_path.as_os_str().is_empty() && !now.path.as_os_str().is_empty() {
+            return self.process_path == now.path;
         }
-        self.app_name.eq_ignore_ascii_case(&other.app_name)
+        self.app_name.eq_ignore_ascii_case(&now.name)
     }
 }
 
-fn is_known_browser_name(raw: &str) -> bool {
-    let name = raw.trim().to_ascii_lowercase();
-    matches!(
-        name.as_str(),
-        "safari"
-            | "safari technology preview"
-            | "google chrome"
-            | "google chrome canary"
-            | "google chrome beta"
-            | "google chrome dev"
-            | "chromium"
-            | "firefox"
-            | "firefox developer edition"
-            | "firefox nightly"
-            | "arc"
-            | "arc browser"
-            | "brave browser"
-            | "microsoft edge"
-            | "microsoft edge beta"
-            | "microsoft edge dev"
-            | "microsoft edge canary"
-            | "opera"
-            | "opera gx"
-            | "vivaldi"
-            | "orion"
-            | "duckduckgo"
-            | "duckduckgo browser"
-            | "zen"
-            | "zen browser"
-            | "dia"
+/// The app in front, or `None` if macOS names none. Cheap: no other app is
+/// asked, so the focus guard can call this before every keystroke operation.
+#[cfg(target_os = "macos")]
+pub fn front_app() -> Option<FrontApp> {
+    let app = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()?;
+    Some(FrontApp {
+        pid: app.processIdentifier(),
+        name: app
+            .localizedName()
+            .map(|name| name.to_string())
+            .unwrap_or_default(),
+        id: app
+            .bundleIdentifier()
+            .map(|id| id.to_string())
+            .unwrap_or_default(),
+        path: app
+            .bundleURL()
+            .and_then(|url| url.path())
+            .map(|path| PathBuf::from(path.to_string()))
+            .unwrap_or_default(),
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn front_app() -> Option<FrontApp> {
+    None
+}
+
+/// Read the current foreground window, or `None` if no window is in front.
+/// Waits for the other app to name its window, half a second at most.
+pub fn foreground() -> Option<ForegroundInfo> {
+    describe(
+        front_app()?,
+        std::process::id(),
+        front_window::of_app,
+        browser::is_browser,
     )
 }
 
-/// Read the current foreground window, or `None` if the OS query
-/// failed. The crate panics under unusual conditions on some
-/// platforms - we don't reach for `catch_unwind` here because
-/// `active-win-pos-rs`'s macOS path uses CFRetained references that
-/// won't unwind safely. Instead we rely on the crate's `Result` for
-/// the documented failure modes.
-pub fn foreground() -> Option<ForegroundInfo> {
-    let win = active_win_pos_rs::get_active_window().ok()?;
+/// Joins the app and the title of its window. The title is asked of the
+/// process the app was read from, so the two always belong together. If the
+/// user moves on to another app meanwhile, the focus guard stops the typing.
+fn describe(
+    app: FrontApp,
+    own_pid: u32,
+    window_of: impl FnOnce(i32) -> FrontWindow,
+    is_browser: impl FnOnce(&FrontApp) -> bool,
+) -> Option<ForegroundInfo> {
+    // Never ask FerrisPass itself. The answer would have to come from the
+    // thread that waits for it, and Auto-Type refuses its own window anyway.
+    let window_title = if u32::try_from(app.pid) == Ok(own_pid) {
+        String::new()
+    } else {
+        match window_of(app.pid) {
+            FrontWindow::Titled(title) => title,
+            // Not a reason to stop: a missing permission is reported on its
+            // own, and typing a chosen entry needs no title.
+            FrontWindow::Untitled => String::new(),
+            FrontWindow::Missing => return None,
+        }
+    };
     Some(ForegroundInfo {
-        app_name: win.app_name,
-        window_title: win.title,
-        process_path: win.process_path,
+        browser: is_browser(&app),
+        app_name: app.name,
+        window_title,
+        process_path: app.path,
     })
 }
 
@@ -131,12 +154,14 @@ mod tests {
             app_name: "ferrispass".into(),
             window_title: String::new(),
             process_path: PathBuf::new(),
+            browser: false,
         };
         assert!(info.is_self());
         let info = ForegroundInfo {
             app_name: "FerrisPass".into(),
             window_title: String::new(),
             process_path: PathBuf::new(),
+            browser: false,
         };
         assert!(info.is_self());
     }
@@ -147,6 +172,7 @@ mod tests {
             app_name: "Safari".into(),
             window_title: "Sign in".into(),
             process_path: PathBuf::new(),
+            browser: true,
         };
         assert!(!info.is_self());
     }
@@ -156,30 +182,17 @@ mod tests {
             app_name: app.into(),
             window_title: title.into(),
             process_path: PathBuf::from(path),
+            browser: false,
         }
     }
 
-    #[test]
-    fn identifies_common_browsers_by_app_or_executable_name() {
-        for info in [
-            fg("Safari", "", ""),
-            fg("Google Chrome", "", ""),
-            fg("Firefox Developer Edition", "", ""),
-            fg("Arc", "", ""),
-            fg(
-                "Unknown localized name",
-                "",
-                "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-            ),
-        ] {
-            assert!(info.is_browser(), "expected browser: {info:?}");
+    fn app(name: &str, path: &str) -> FrontApp {
+        FrontApp {
+            pid: 42,
+            name: name.into(),
+            id: String::new(),
+            path: PathBuf::from(path),
         }
-    }
-
-    #[test]
-    fn domain_named_native_app_is_not_assumed_to_be_a_browser() {
-        let info = fg("github.com", "Sign in to GitHub", "/Applications/GitHub");
-        assert!(!info.is_browser());
     }
 
     #[test]
@@ -189,19 +202,12 @@ mod tests {
             "Sign in",
             "/Applications/Safari.app/Contents/MacOS/Safari",
         );
-        let b = fg(
-            "Safari",
-            "Password",
-            "/Applications/Safari.app/Contents/MacOS/Safari",
-        );
-        // Title changed (multi-step login) but same process → still same app.
+        // The title may have changed since (multi-step login). It is not part
+        // of the comparison.
+        let b = app("Safari", "/Applications/Safari.app/Contents/MacOS/Safari");
         assert!(a.same_app(&b));
 
-        let c = fg(
-            "Safari",
-            "Sign in",
-            "/Applications/Slack.app/Contents/MacOS/Slack",
-        );
+        let c = app("Safari", "/Applications/Slack.app/Contents/MacOS/Slack");
         // Spoofed/equal app name but different process → different app.
         assert!(!a.same_app(&c));
     }
@@ -209,13 +215,135 @@ mod tests {
     #[test]
     fn same_app_falls_back_to_app_name_when_path_missing() {
         let a = fg("Safari", "Sign in", "");
-        let b = fg(
-            "safari",
-            "Password",
-            "/Applications/Safari.app/Contents/MacOS/Safari",
-        );
+        let b = app("safari", "/Applications/Safari.app/Contents/MacOS/Safari");
         assert!(a.same_app(&b));
-        let c = fg("Slack", "general", "");
+        let c = app("Slack", "");
         assert!(!a.same_app(&c));
+    }
+
+    const OWN_PID: u32 = 7;
+
+    #[test]
+    fn the_title_is_asked_of_the_process_in_front() {
+        let front = app("TextEdit", "/System/Applications/TextEdit.app");
+        let info = describe(
+            front,
+            OWN_PID,
+            |pid| {
+                assert_eq!(pid, 42);
+                FrontWindow::Titled("ferrispass-autotype.txt".into())
+            },
+            |_| false,
+        );
+        assert_eq!(
+            info,
+            Some(fg(
+                "TextEdit",
+                "ferrispass-autotype.txt",
+                "/System/Applications/TextEdit.app"
+            ))
+        );
+    }
+
+    #[test]
+    fn an_app_without_a_readable_title_is_still_a_target() {
+        let info = describe(
+            app("Citrix Viewer", ""),
+            OWN_PID,
+            |_| FrontWindow::Untitled,
+            |_| false,
+        );
+        assert_eq!(info, Some(fg("Citrix Viewer", "", "")));
+    }
+
+    #[test]
+    fn an_app_without_a_window_is_no_target() {
+        let info = describe(
+            app("Finder", ""),
+            OWN_PID,
+            |_| FrontWindow::Missing,
+            |_| false,
+        );
+        assert_eq!(info, None);
+    }
+
+    #[test]
+    fn ferrispass_is_never_asked_for_its_own_window() {
+        let info = describe(
+            app("FerrisPass", ""),
+            42,
+            |_| panic!("FerrisPass would wait for its own answer"),
+            |_| false,
+        );
+        assert!(info.is_some_and(|info| info.is_self()));
+    }
+
+    /// The entry the hotkey would pick: one with a web address, and with a
+    /// window association if there is one.
+    fn picks(front: FrontApp, window: FrontWindow, association: Option<&str>) -> bool {
+        use crate::autotype::matcher::{rank, select_automatic};
+        use crate::domain::{VaultEntry, VaultGroup, VaultSnapshot};
+
+        let mut entry = VaultEntry::new("id", "GitHub", "alice", "https://github.com", true);
+        entry.auto_type_windows = association.map(String::from).into_iter().collect();
+        let root = VaultGroup::new("root", "Root", Vec::new(), vec![entry]);
+        let info =
+            describe(front, OWN_PID, |_| window, browser::is_browser).expect("a window in front");
+        select_automatic(&rank(&VaultSnapshot::new(root), &info)).is_some()
+    }
+
+    #[test]
+    fn the_title_that_was_read_picks_the_entry_with_the_association() {
+        let title = || FrontWindow::Titled("ferrispass-autotype.txt".into());
+        let association = Some("ferrispass-autotype*");
+        assert!(picks(app("TextEdit", ""), title(), association));
+        assert!(!picks(
+            app("TextEdit", ""),
+            FrontWindow::Untitled,
+            association
+        ));
+    }
+
+    #[test]
+    fn a_title_alone_picks_nothing_in_any_app() {
+        for name in ["Safari", "Google Chrome", "TextEdit", "Some New Browser"] {
+            for title in ["GitHub", "github.com", "https://github.com", "alice"] {
+                let window = FrontWindow::Titled(title.into());
+                assert!(
+                    !picks(app(name, ""), window, None),
+                    "{title:?} in {name} picked an entry"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_association_picks_nothing_in_a_browser() {
+        let window = || FrontWindow::Titled("Sign in to GitHub".into());
+        for association in ["*GitHub*", "Sign in to GitHub", "*"] {
+            assert!(picks(app("TextEdit", ""), window(), Some(association)));
+            assert!(!picks(app("Safari", ""), window(), Some(association)));
+            // Known by its bundle alone.
+            let renamed = app("Surf", "/Applications/LibreWolf.app");
+            assert!(!picks(renamed, window(), Some(association)));
+        }
+    }
+
+    /// Prints what Auto-Type sees in front. Run it from a terminal that has
+    /// the Accessibility permission; the five seconds are for switching to
+    /// another app. It types nothing and brings nothing to the front.
+    ///
+    /// `cargo test --lib prints_the_window_in_front -- --ignored --nocapture`
+    #[test]
+    #[ignore = "reads the screen of a real Mac and needs the Accessibility permission"]
+    fn prints_the_window_in_front() {
+        assert!(
+            crate::autotype::permissions::is_trusted(),
+            "this terminal has no Accessibility permission"
+        );
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        let started = std::time::Instant::now();
+        let info = foreground();
+        println!("{info:?} in {:?}", started.elapsed());
     }
 }

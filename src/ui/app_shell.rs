@@ -345,6 +345,13 @@ const AUTO_TYPE_POLL_INTERVAL: Duration = Duration::from_millis(33);
 /// right in practice.
 const AUTO_TYPE_COUNTDOWN_SECS: u64 = 3;
 
+/// Shown when the app in front has no window to type into.
+const AUTO_TYPE_NO_WINDOW: &str =
+    "No window is in front. Switch to the window you want to fill and try again.";
+
+/// The longest window title a notification shows.
+const AUTO_TYPE_TITLE_CHARS: usize = 80;
+
 impl AppShell {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let password_input = cx.new(|cx| {
@@ -1995,9 +2002,9 @@ impl AppShell {
         self.copy_selected_value(CopyValueKind::Password, window, cx);
     }
 
-    /// Global-hotkey route. Reads the foreground window the user just
-    /// left, finds the best-matching entry by URL hostname, and types
-    /// the configured sequence into it. All preconditions surface as
+    /// Global-hotkey route. Reads the window in front, finds the one entry
+    /// that matches it (`autotype::matcher`), and types the configured
+    /// sequence into it. All preconditions surface as
     /// a toast notification - silent failure here would have the
     /// feature looking broken (the user pressed the hotkey, nothing
     /// happened, no clue why).
@@ -2090,10 +2097,7 @@ impl AppShell {
             return;
         }
         let Some(foreground) = autotype::window::foreground() else {
-            window.push_notification(
-                "Could not read the foreground window. Check Accessibility permission.",
-                cx,
-            );
+            window.push_notification(AUTO_TYPE_NO_WINDOW, cx);
             return;
         };
 
@@ -2178,10 +2182,7 @@ impl AppShell {
                 );
             }
             Outcome::NoForeground => {
-                window.push_notification(
-                    "Could not read the foreground window. Check Accessibility permission.",
-                    cx,
-                );
+                window.push_notification(AUTO_TYPE_NO_WINDOW, cx);
             }
             Outcome::SelfForeground => {
                 window.push_notification(
@@ -2192,30 +2193,11 @@ impl AppShell {
             Outcome::VaultLocked => {
                 window.push_notification("Unlock the vault first.", cx);
             }
-            Outcome::NoMatch { window_title } => {
-                // Prefer the window title; fall back to the app name so
-                // the user at least sees what FerrisPass detected.
-                // Browsers/apps that don't expose a title via the
-                // Accessibility API would otherwise produce "No matching
-                // entry for """, which looks like a bug.
-                let title = if window_title.is_empty() {
-                    foreground.window_title.clone()
-                } else {
-                    window_title
-                };
-                // Name the remedy, not just the failure: matching is
-                // deliberately strict (exact app/hostname identity), and
-                // the KeePass-standard way to widen it is a per-entry
-                // Auto-Type window association.
-                let hint = "Add an Auto-Type window association to the entry to match this window.";
-                let message = if !title.is_empty() {
-                    format!("No matching entry for \"{title}\". {hint}")
-                } else if !foreground.app_name.is_empty() {
-                    format!("No matching entry for {}. {hint}", foreground.app_name)
-                } else {
-                    format!("No matching entry for the foreground window. {hint}")
-                };
-                window.push_notification(message, cx);
+            Outcome::NoMatch => {
+                window.push_notification(no_match_message(foreground, false), cx);
+            }
+            Outcome::HeldBackInBrowser => {
+                window.push_notification(no_match_message(foreground, true), cx);
             }
             Outcome::NoPassword => {
                 window.push_notification("The matched entry has no password set.", cx);
@@ -2235,11 +2217,11 @@ impl AppShell {
             Outcome::TypingFailed(message) => {
                 window.push_notification(format!("Auto-Type failed: {message}"), cx);
             }
-            Outcome::FocusChanged { window_title } => {
-                let message = if window_title.is_empty() {
+            Outcome::FocusChanged { app_name } => {
+                let message = if app_name.is_empty() {
                     "Auto-Type cancelled - the target window lost focus.".to_string()
                 } else {
-                    format!("Auto-Type cancelled - focus moved to \"{window_title}\".")
+                    format!("Auto-Type cancelled - focus moved to {app_name}.")
                 };
                 window.push_notification(message, cx);
             }
@@ -4264,5 +4246,116 @@ fn copy_value_label(kind: CopyValueKind) -> &'static str {
         CopyValueKind::Username => "Username",
         CopyValueKind::Url => "URL",
         CopyValueKind::Password => "Password",
+    }
+}
+
+/// Says what the hotkey saw and what to do about it.
+///
+/// Matching is strict on purpose, and the KeePass way to widen it is a window
+/// association. FerrisPass has no editor for those, so the text names the app
+/// that does. In a browser no association is used; `held_back` says that one
+/// would have matched, and then the text gives that as the reason. Without a
+/// title none can match, and the text does not send anyone to add one.
+fn no_match_message(foreground: &autotype::ForegroundInfo, held_back: bool) -> String {
+    let app = match foreground.app_name.trim() {
+        "" => "the app in front",
+        name => name,
+    };
+    // The title is another app's text: one line, and not a page of it.
+    let mut title = foreground
+        .window_title
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if let Some((end, _)) = title.char_indices().nth(AUTO_TYPE_TITLE_CHARS) {
+        title.truncate(end);
+        title.push('…');
+    }
+    let window = if title.is_empty() {
+        app.to_string()
+    } else {
+        format!("\"{title}\" in {app}")
+    };
+
+    if foreground.browser {
+        let what = if held_back {
+            format!("A window association matches {window}, but is not used there.")
+        } else {
+            format!("No entry is picked for {window}.")
+        };
+        format!(
+            "{what} {app} opens web pages, and a page chooses its own title. Check the address, \
+             select the entry in FerrisPass and press ⌘⇧T."
+        )
+    } else if title.is_empty() {
+        format!(
+            "No matching entry for {app}: its window has no title FerrisPass can read. Select \
+             the entry in FerrisPass and press ⌘⇧T."
+        )
+    } else {
+        format!(
+            "No matching entry for {window}. To match this window, add an Auto-Type window \
+             association to the entry in KeePassXC."
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn in_front(app_name: &str, window_title: &str) -> autotype::ForegroundInfo {
+        autotype::ForegroundInfo {
+            app_name: app_name.into(),
+            window_title: window_title.into(),
+            process_path: PathBuf::new(),
+            browser: app_name == "Safari",
+        }
+    }
+
+    #[test]
+    fn no_match_names_the_window_title_it_saw() {
+        let message = no_match_message(&in_front("TextEdit", "ferrispass-autotype.txt"), false);
+        assert!(message.contains("\"ferrispass-autotype.txt\" in TextEdit"));
+        assert!(message.contains("add an Auto-Type window association"));
+    }
+
+    #[test]
+    fn no_match_without_a_title_does_not_advise_an_association() {
+        let message = no_match_message(&in_front("Citrix Viewer", ""), false);
+        assert!(message.contains("Citrix Viewer"));
+        assert!(!message.contains("association"));
+        assert!(message.contains("⌘⇧T"));
+    }
+
+    #[test]
+    fn in_a_browser_the_message_says_what_to_do_instead() {
+        let message = no_match_message(&in_front("Safari", "Sign in to GitHub"), false);
+        assert!(message.contains("\"Sign in to GitHub\" in Safari"));
+        assert!(message.contains("Check the address"));
+        assert!(message.contains("⌘⇧T"));
+        // Nothing to add, and no association that was passed over.
+        assert!(!message.contains("association"));
+    }
+
+    #[test]
+    fn an_association_that_was_held_back_is_named_as_the_reason() {
+        let message = no_match_message(&in_front("Safari", "Sign in to GitHub"), true);
+        assert!(message.starts_with(
+            "A window association matches \"Sign in to GitHub\" in Safari, but is not used there."
+        ));
+        assert!(message.contains("a page chooses its own title"));
+        assert!(message.contains("⌘⇧T"));
+    }
+
+    #[test]
+    fn no_match_keeps_a_long_title_to_one_short_line() {
+        let title = format!("Save\n\u{0} as {}", "ä".repeat(500));
+        let message = no_match_message(&in_front("TextEdit", &title), false);
+        assert!(message.contains("\"Save as ä"));
+        assert!(!message.contains('\n') && !message.contains('\u{0}'));
+        assert!(message.contains("…\""));
+        assert!(!message.contains(&"ä".repeat(AUTO_TYPE_TITLE_CHARS)));
     }
 }
