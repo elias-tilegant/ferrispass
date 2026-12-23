@@ -7,6 +7,7 @@
 //! enum variants and survive the round-trip through GPUI subscriptions.
 
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use thiserror::Error;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -55,9 +56,56 @@ pub enum UpdateError {
     #[error("could not install update: {0}")]
     Install(String),
 
+    /// FerrisPass runs from a place where nothing can be replaced: its disk
+    /// image, or the copy macOS makes of an app in quarantine.
+    #[error("could not install update: {0}")]
+    WrongPlace(String),
+
+    /// The app was swapped and could not be swapped back for certain. `kept`
+    /// is where the other copy of the app still is.
+    #[error("could not install update: {detail}")]
+    Unresolved { kept: PathBuf, detail: String },
+
     /// Embedded public key is the zeroed placeholder. Means the maintainer
     /// hasn't run `scripts/setup-minisign.sh` yet - signed updates aren't
     /// possible until they do.
     #[error("update signing isn't configured for this build (placeholder public key)")]
     PlaceholderKey,
+}
+
+/// What an [`UpdateError`] means to the person who reads about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// The network or GitHub. Trying again later helps.
+    NotReached,
+    /// An answer came, and it is not one FerrisPass trusts or understands.
+    NotVerified,
+    /// The app has to be moved first.
+    WrongPlace,
+    /// The app on the disk may be either version. The other copy is here.
+    Unresolved { kept: PathBuf },
+    /// The disk. Nothing was replaced.
+    NotReplaced,
+}
+
+impl UpdateError {
+    pub fn trouble(&self) -> Trouble {
+        match self {
+            Self::Network(_) => Trouble::NotReached,
+            Self::Parse(_)
+            | Self::SignatureInvalid
+            | Self::VersionMismatch { .. }
+            | Self::ManifestMismatch
+            | Self::PlaceholderKey => Trouble::NotVerified,
+            Self::Install(_) => Trouble::NotReplaced,
+            Self::WrongPlace(_) => Trouble::WrongPlace,
+            Self::Unresolved { kept, .. } => Trouble::Unresolved { kept: kept.clone() },
+        }
+    }
+
+    /// Whether the release changed since somebody said yes to it. It has to be
+    /// shown again before it is installed.
+    pub fn release_changed(&self) -> bool {
+        matches!(self, Self::VersionMismatch { .. } | Self::ManifestMismatch)
+    }
 }

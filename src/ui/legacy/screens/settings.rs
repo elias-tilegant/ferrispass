@@ -1004,7 +1004,9 @@ fn updates_section(
         }
         UpdateStatus::Downloading { .. } => "Downloading update…".into(),
         UpdateStatus::ReadyToRestart(_) => "Update installed. Restart FerrisPass to apply.".into(),
-        UpdateStatus::Failed(msg) => SharedString::from(format!("Update check failed: {msg}")),
+        UpdateStatus::LookFailed { reason, .. } | UpdateStatus::InstallFailed { reason, .. } => {
+            SharedString::from(format!("Update check failed: {reason}"))
+        }
     };
 
     // Real toggle switch - same affordance as Auto-Type On/Off.

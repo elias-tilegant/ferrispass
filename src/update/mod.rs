@@ -31,13 +31,14 @@
 
 mod client;
 mod info;
+mod last_look;
 #[cfg(target_os = "macos")]
 mod macos_installer;
 mod notes;
 mod status;
 
-pub use client::{check, install};
-pub use info::{UpdateError, UpdateInfo};
+pub use info::{Trouble, UpdateError, UpdateInfo};
+pub use last_look::{LastLook, load as load_last_look};
 pub use notes::{PendingWhatsNew, load_for_version as load_whats_new_for_version};
 pub use notes::{
     mark_auto_shown as mark_whats_new_auto_shown, save_pending as save_pending_whats_new,
@@ -61,3 +62,94 @@ pub(crate) const UPDATE_SIGNATURE_ENDPOINT: &str =
 /// The placeholder shipped in fresh checkouts is a zeroed key - it can verify
 /// nothing. Run `scripts/setup-minisign.sh` once to generate a real keypair.
 pub(crate) const MINISIGN_PUBLIC_KEY: &str = include_str!("../../bundle/minisign-pub.txt");
+
+/// Asks for a newer release and writes down that FerrisPass did. Blocking:
+/// call from `cx.background_spawn`.
+pub fn look() -> Result<(Option<UpdateInfo>, LastLook), UpdateError> {
+    #[cfg(not(test))]
+    let found = client::check()?;
+    #[cfg(test)]
+    let found = fake::check()?;
+    let look = LastLook::now(found.as_ref(), crate::app::APP_VERSION);
+    // Without the file the next start knows less, and nothing else is wrong.
+    let _ = last_look::save(&look);
+    Ok((found, look))
+}
+
+/// Installs the release the user said yes to and no other. Blocking: call from
+/// `cx.background_spawn`. `on_progress` gets the bytes so far and in all.
+pub fn install<F>(expected: &UpdateInfo, on_progress: F) -> Result<UpdateInfo, UpdateError>
+where
+    F: Fn(usize, Option<u64>) + Send + 'static,
+{
+    #[cfg(not(test))]
+    return client::install(expected, on_progress);
+    #[cfg(test)]
+    fake::install(expected, on_progress)
+}
+
+/// GitHub and the disk in a test: no test asks the one or changes the other.
+/// Each thread has its own answers, and GPUI's test executor runs background
+/// work on the thread of the test.
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+
+    use super::{UpdateError, UpdateInfo};
+
+    type Look = Result<Option<UpdateInfo>, UpdateError>;
+
+    thread_local! {
+        static LOOKS: RefCell<VecDeque<Look>> = const { RefCell::new(VecDeque::new()) };
+        static INSTALLS: RefCell<VecDeque<Result<(), UpdateError>>> =
+            const { RefCell::new(VecDeque::new()) };
+        static INSTALLED: RefCell<Vec<UpdateInfo>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(crate) fn reset() {
+        LOOKS.take();
+        INSTALLS.take();
+        INSTALLED.take();
+    }
+
+    pub(crate) fn info(version: &str) -> UpdateInfo {
+        UpdateInfo {
+            version: version.into(),
+            notes: String::new(),
+            pub_date: None,
+            candidate_id: Some(format!("candidate {version}")),
+        }
+    }
+
+    pub(crate) fn next_look(answer: Look) {
+        LOOKS.with_borrow_mut(|looks| looks.push_back(answer));
+    }
+
+    pub(crate) fn next_install(answer: Result<(), UpdateError>) {
+        INSTALLS.with_borrow_mut(|installs| installs.push_back(answer));
+    }
+
+    /// Everything somebody tried to install.
+    pub(crate) fn installed() -> Vec<UpdateInfo> {
+        INSTALLED.with_borrow(Clone::clone)
+    }
+
+    pub(super) fn check() -> Look {
+        LOOKS
+            .with_borrow_mut(VecDeque::pop_front)
+            .unwrap_or_else(|| Err(UpdateError::Network("a test has none".into())))
+    }
+
+    pub(super) fn install(
+        expected: &UpdateInfo,
+        on_progress: impl Fn(usize, Option<u64>),
+    ) -> Result<UpdateInfo, UpdateError> {
+        INSTALLED.with_borrow_mut(|installed| installed.push(expected.clone()));
+        on_progress(1, Some(2));
+        INSTALLS
+            .with_borrow_mut(VecDeque::pop_front)
+            .unwrap_or_else(|| Err(UpdateError::Network("a test has none".into())))
+            .map(|()| expected.clone())
+    }
+}

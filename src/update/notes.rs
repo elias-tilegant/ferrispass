@@ -73,7 +73,7 @@ fn mark_auto_shown_in(dir: &Path, version: &str) -> Result<(), WhatsNewError> {
     save_in(dir, &pending)
 }
 
-fn app_support_dir() -> Result<PathBuf, WhatsNewError> {
+pub(super) fn app_support_dir() -> Result<PathBuf, WhatsNewError> {
     crate::sync::config::app_support_dir().map_err(|e| WhatsNewError::NoSupportDir(e.to_string()))
 }
 
@@ -87,15 +87,24 @@ fn load_in(dir: &Path) -> Result<Option<PendingWhatsNew>, WhatsNewError> {
 }
 
 fn save_in(dir: &Path, pending: &PendingWhatsNew) -> Result<(), WhatsNewError> {
+    write_json(dir, FILE_NAME, pending)
+}
+
+/// Puts `value` into the file `name` in one step, so nobody reads half of it.
+pub(super) fn write_json(
+    dir: &Path,
+    name: &str,
+    value: &impl Serialize,
+) -> Result<(), WhatsNewError> {
     fs::create_dir_all(dir).map_err(|e| WhatsNewError::Io(dir.to_path_buf(), e))?;
-    let target = dir.join(FILE_NAME);
+    let target = dir.join(name);
     let tmp = {
         let mut buf = target.as_os_str().to_owned();
         buf.push(".tmp");
         PathBuf::from(buf)
     };
 
-    let text = serde_json::to_string_pretty(pending).map_err(WhatsNewError::Serialize)?;
+    let text = serde_json::to_string_pretty(value).map_err(WhatsNewError::Serialize)?;
 
     {
         let mut file = fs::File::create(&tmp).map_err(|e| WhatsNewError::Io(tmp.clone(), e))?;

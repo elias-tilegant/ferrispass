@@ -6,11 +6,12 @@
 //! row + future menu-bar indicator - and they all need to stay in sync
 //! across `cx.notify()`.
 
-use super::info::UpdateInfo;
+use super::info::{Trouble, UpdateInfo};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum UpdateStatus {
-    /// No check has run yet, or the last check returned "up to date".
+    /// Nothing is going on: no check has run since the start, or the last one
+    /// found nothing newer. `LastLook` knows which.
     #[default]
     Idle,
     /// A background check is in flight. UI shows a subtle spinner in the
@@ -26,9 +27,18 @@ pub enum UpdateStatus {
     /// New version is in place on disk; the running process needs to
     /// restart for it to take effect. UI prompts "Restart now".
     ReadyToRestart(UpdateInfo),
-    /// Last attempt failed. The string is a human-readable reason; the
-    /// flow drops back to `Idle` on the next user-initiated check.
-    Failed(String),
+    /// The last look got no answer it could use. `reason` is the English
+    /// text of the error.
+    LookFailed { trouble: Trouble, reason: String },
+    /// `info` could not be installed. This version goes on running.
+    InstallFailed {
+        info: UpdateInfo,
+        trouble: Trouble,
+        reason: String,
+        /// The release changed after somebody said yes to it, so trying again
+        /// starts with a look.
+        release_changed: bool,
+    },
 }
 
 impl UpdateStatus {

@@ -9,6 +9,12 @@ impl AppState {
         &self.update_status
     }
 
+    /// The last look for updates that got an answer, also one of an earlier
+    /// run. `None` if there never was one.
+    pub fn last_update_look(&self) -> Option<&LastLook> {
+        self.last_update_look.as_ref()
+    }
+
     pub fn whats_new_info(&self) -> Option<&UpdateInfo> {
         self.whats_new_info.as_ref()
     }
@@ -27,7 +33,7 @@ impl AppState {
     /// Kick off a background update check. No-op when one is already in
     /// flight or a download is running. Transitions:
     ///
-    /// - `Idle` (or `Failed`) → `Checking` → `Available(_) | Idle | Failed`
+    /// - `Idle` (or a failure) → `Checking` → `Available(_) | Idle | LookFailed`
     ///
     /// Mirrors the `try_restore_sync_binding` pattern: blocking I/O on a
     /// background thread, UI mutations bounced back to the main loop via
@@ -44,14 +50,19 @@ impl AppState {
         self.update_status = UpdateStatus::Checking;
         cx.notify();
 
-        let task = cx.background_spawn(async move { crate::update::check() });
+        let task = cx.background_spawn(async move { crate::update::look() });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |state, cx| {
                 state.update_status = match result {
-                    Ok(Some(info)) => UpdateStatus::Available(info),
-                    Ok(None) => UpdateStatus::Idle,
-                    Err(e) => UpdateStatus::Failed(e.to_string()),
+                    Ok((found, look)) => {
+                        state.last_update_look = Some(look);
+                        found.map_or(UpdateStatus::Idle, UpdateStatus::Available)
+                    }
+                    Err(error) => UpdateStatus::LookFailed {
+                        trouble: error.trouble(),
+                        reason: error.to_string(),
+                    },
                 };
                 cx.notify();
             });
@@ -59,10 +70,25 @@ impl AppState {
         .detach();
     }
 
-    /// Download + install whatever update is currently advertised. Caller is
-    /// expected to have verified `update_status() == Available(_)` before
-    /// calling - we don't pre-check, the underlying library re-fetches the
-    /// manifest as part of `download_and_install`.
+    /// "Try again" after a failure: the look or the install that failed. A
+    /// release that changed in between is looked up and shown again, and not
+    /// installed: nobody has said yes to it.
+    pub fn try_update_again(&mut self, cx: &mut Context<Self>) {
+        match self.update_status {
+            UpdateStatus::InstallFailed {
+                release_changed: false,
+                ..
+            } => self.install_update(cx),
+            UpdateStatus::InstallFailed { .. } | UpdateStatus::LookFailed { .. } => {
+                self.start_update_check(cx);
+            }
+            _ => {}
+        }
+    }
+
+    /// Download + install the update that is on offer, or the one that could
+    /// not be installed. Does nothing in every other state. The manifest is
+    /// fetched again, and only the release the user said yes to is installed.
     ///
     /// Progress is reported via shared atomics: the blocking download
     /// callback writes byte counters from the background thread, and a
@@ -74,13 +100,17 @@ impl AppState {
         use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
         use std::time::Duration;
 
-        if matches!(self.update_status, UpdateStatus::Downloading { .. }) {
-            return;
-        }
-        let UpdateStatus::Available(info) = self.update_status.clone() else {
-            return;
+        let info = match &self.update_status {
+            UpdateStatus::Available(info)
+            | UpdateStatus::InstallFailed {
+                info,
+                release_changed: false,
+                ..
+            } => info.clone(),
+            _ => return,
         };
         let expected = info.clone();
+        let confirmed = info.clone();
         self.update_status = UpdateStatus::Downloading {
             info,
             progress: 0.0,
@@ -142,11 +172,144 @@ impl AppState {
                         state.whats_new_info = Some(info.clone());
                         UpdateStatus::ReadyToRestart(info)
                     }
-                    Err(e) => UpdateStatus::Failed(e.to_string()),
+                    Err(error) => UpdateStatus::InstallFailed {
+                        info: confirmed,
+                        trouble: error.trouble(),
+                        reason: error.to_string(),
+                        release_changed: error.release_changed(),
+                    },
                 };
                 cx.notify();
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Entity, TestAppContext};
+
+    use super::*;
+    use crate::update::{Trouble, UpdateError, fake};
+
+    fn status(state: &Entity<AppState>, cx: &TestAppContext) -> UpdateStatus {
+        state.read_with(cx, |state, _| state.update_status().clone())
+    }
+
+    fn newer(state: &Entity<AppState>, cx: &TestAppContext) -> Option<Option<String>> {
+        state.read_with(cx, |state, _| {
+            let look = state.last_update_look()?;
+            Some(look.newer_than(crate::app::APP_VERSION).map(str::to_owned))
+        })
+    }
+
+    fn look(state: &Entity<AppState>, cx: &mut TestAppContext) {
+        state.update(cx, |state, cx| state.start_update_check(cx));
+        assert_eq!(status(state, cx), UpdateStatus::Checking);
+        cx.run_until_parked();
+    }
+
+    fn again(state: &Entity<AppState>, cx: &mut TestAppContext) {
+        state.update(cx, |state, cx| state.try_update_again(cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_look_that_fails_keeps_the_one_before(cx: &mut TestAppContext) {
+        fake::reset();
+        let state = cx.new(|_| AppState::default());
+        assert_eq!(status(&state, cx), UpdateStatus::Idle);
+        assert_eq!(newer(&state, cx), None, "never looked");
+
+        fake::next_look(Err(UpdateError::SignatureInvalid));
+        look(&state, cx);
+        assert!(matches!(
+            status(&state, cx),
+            UpdateStatus::LookFailed {
+                trouble: Trouble::NotVerified,
+                ..
+            }
+        ));
+        assert_eq!(newer(&state, cx), None, "a failed look is none");
+
+        fake::next_look(Ok(None));
+        again(&state, cx);
+        assert_eq!(status(&state, cx), UpdateStatus::Idle);
+        assert_eq!(newer(&state, cx), Some(None));
+
+        fake::next_look(Err(UpdateError::Network("offline".into())));
+        look(&state, cx);
+        assert!(matches!(
+            status(&state, cx),
+            UpdateStatus::LookFailed {
+                trouble: Trouble::NotReached,
+                ..
+            }
+        ));
+        assert_eq!(newer(&state, cx), Some(None));
+        assert!(fake::installed().is_empty());
+    }
+
+    #[gpui::test]
+    fn an_install_that_fails_is_tried_again_with_the_same_release(cx: &mut TestAppContext) {
+        fake::reset();
+        let state = cx.new(|_| AppState::default());
+        let release = fake::info("99.1.0");
+        fake::next_look(Ok(Some(release.clone())));
+        look(&state, cx);
+        assert_eq!(status(&state, cx), UpdateStatus::Available(release.clone()));
+        assert_eq!(newer(&state, cx), Some(Some("99.1.0".into())));
+
+        fake::next_install(Err(UpdateError::Install("disk full".into())));
+        state.update(cx, |state, cx| state.install_update(cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(
+            status(&state, cx),
+            UpdateStatus::InstallFailed {
+                info: release.clone(),
+                trouble: Trouble::NotReplaced,
+                reason: "could not install update: disk full".into(),
+                release_changed: false,
+            }
+        );
+
+        fake::next_install(Ok(()));
+        again(&state, cx);
+        assert_eq!(
+            status(&state, cx),
+            UpdateStatus::ReadyToRestart(release.clone())
+        );
+        assert_eq!(fake::installed(), [release.clone(), release]);
+    }
+
+    /// Nobody said yes to the new one, so "Try again" shows it first.
+    #[gpui::test]
+    fn a_release_that_changed_is_not_installed_by_trying_again(cx: &mut TestAppContext) {
+        fake::reset();
+        let state = cx.new(|_| AppState::default());
+        let (first, second) = (fake::info("99.1.0"), fake::info("99.2.0"));
+        fake::next_look(Ok(Some(first.clone())));
+        look(&state, cx);
+        fake::next_install(Err(UpdateError::VersionMismatch {
+            expected: "99.1.0".into(),
+            actual: "99.2.0".into(),
+        }));
+        state.update(cx, |state, cx| state.install_update(cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        // The install command itself does not get around it either.
+        state.update(cx, |state, cx| state.install_update(cx));
+        cx.run_until_parked();
+
+        fake::next_look(Ok(Some(second.clone())));
+        again(&state, cx);
+        assert_eq!(status(&state, cx), UpdateStatus::Available(second));
+        assert_eq!(fake::installed(), [first]);
     }
 }
