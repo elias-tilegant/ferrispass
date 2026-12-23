@@ -10,7 +10,7 @@
 use ferrispass::ui::ds::components::main_window::*;
 use gpui::Stateful;
 
-use super::editor::Ed;
+use super::editor::{Ed, Kind, Uses};
 use super::editor_parts::head;
 use super::*;
 
@@ -468,7 +468,12 @@ pub fn entry(samples: &Samples, width: f32, cx: &App) -> Stateful<Div> {
 }
 
 fn hard_editor(samples: &Samples, shape: EntryShape, cx: &App) -> Vec<Div> {
-    let ed = Ed { samples, shape, cx };
+    let ed = Ed {
+        samples,
+        shape,
+        room: HangRoom::default(),
+        cx,
+    };
     let label = "Rechnungsempfängerkennzeichen";
     vec![
         part("the bar", ed.bar(1_234)),
@@ -476,11 +481,14 @@ fn hard_editor(samples: &Samples, shape: EntryShape, cx: &App) -> Vec<Div> {
         part("the question on leaving", ed.bar_asks()),
         part(
             "the head of the editor",
-            head(EditTitle::new(
-                shape,
-                EntryTile::new(FpIcon::Key),
-                ed.name("long-name").on_undo(|_, _, _| {}),
-            )),
+            head(
+                EditTitle::new(
+                    shape,
+                    EntryTile::new(FpIcon::Key),
+                    ed.name("long-name").on_undo(|_, _, _| {}),
+                )
+                .kind(ed.kinds(Uses::Work, Kind::Sap)),
+            ),
         ),
         part(
             "the fields of the editor",

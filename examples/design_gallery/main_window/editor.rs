@@ -4,7 +4,8 @@
 //! an entry, is made up and stands here in German and in English, [`Fields`].
 
 use ferrispass::ui::ds::components::main_window::{
-    EditBar, EditField, EditLine, EditNote, HiddenField, RemovedField, SaveButton,
+    EditBar, EditField, EditLine, EditNote, HiddenField, KindChoice, KindWords, RemovedField,
+    SaveButton,
 };
 use ferrispass::{tp, tr};
 use gpui_component::input::TextareaState;
@@ -141,7 +142,55 @@ impl Fields {
 pub struct Ed<'a> {
     pub samples: &'a Samples,
     pub shape: EntryShape,
+    /// The room the lists take under the entry.
+    pub room: HangRoom,
     pub cx: &'a App,
+}
+
+/// What an entry can be, as the editor offers it.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    Web,
+    Note,
+    Wifi,
+    Card,
+    Server,
+    Remote,
+    Sap,
+}
+
+impl Kind {
+    fn choice(self) -> KindChoice {
+        match self {
+            Self::Web => KindChoice::new(FpIcon::TypeWeb, tr!("main.edit.kinds.web")),
+            Self::Note => KindChoice::new(FpIcon::TypeNote, tr!("main.edit.kinds.note")),
+            Self::Wifi => KindChoice::new(FpIcon::TypeWifi, tr!("main.edit.kinds.wifi")),
+            Self::Card => KindChoice::new(FpIcon::TypeCard, tr!("main.edit.kinds.card")),
+            Self::Server => KindChoice::new(FpIcon::TypeServer, tr!("main.edit.kinds.server")),
+            Self::Remote => {
+                KindChoice::new(FpIcon::TypeRemote, tr!("main.edit.kinds.remote_access"))
+            }
+            Self::Sap => KindChoice::new(FpIcon::TypeSap, tr!("main.edit.kinds.sap")),
+        }
+    }
+}
+
+/// The kinds in the order in which somebody has use for them, and how many of
+/// them come first.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Uses {
+    Private,
+    Work,
+}
+
+impl Uses {
+    fn kinds(self) -> (&'static [Kind], usize) {
+        use Kind::*;
+        match self {
+            Self::Private => (&[Web, Note, Wifi, Card, Server, Remote, Sap], 4),
+            Self::Work => (&[Web, Sap, Remote, Server, Note, Wifi, Card], 4),
+        }
+    }
 }
 
 /// How many changes the bar counts.
@@ -221,6 +270,19 @@ impl Ed<'_> {
 
     pub fn name(&self, key: &str) -> EditField {
         EditField::new("name", tr!("main.edit.name"), self.samples.fields.line(key))
+    }
+
+    /// The kinds under the name of a new entry.
+    pub fn kinds(&self, uses: Uses, chosen: Kind) -> KindWords {
+        let (kinds, first) = uses.kinds();
+        let at = kinds.iter().position(|kind| *kind == chosen).unwrap_or(0);
+        let choices = kinds.iter().map(|kind| kind.choice());
+        KindWords::new("kinds", self.shape, choices, first, at)
+            .from_message()
+            .hangs_in(&self.room)
+            .on_pick(|_, _, _| {})
+            .on_open(|_, _, _| {})
+            .on_move(|_, _, _| {})
     }
 
     /// A field of one line.

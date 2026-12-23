@@ -80,6 +80,8 @@ impl EntryStep {
 pub struct EntryShape {
     step: EntryStep,
     left: Pixels,
+    /// How wide the entry is, in points, where somebody measured it.
+    width: Option<f32>,
 }
 
 impl EntryShape {
@@ -99,12 +101,16 @@ impl EntryShape {
         Self {
             step,
             left: px(spare.clamp(0., COLUMN_LEFT_MAX)),
+            width: Some(points),
         }
     }
 
     /// The shape on `step`, with the column at the left edge.
     pub fn of(step: EntryStep) -> Self {
-        Self { step, left: px(0.) }
+        Self {
+            step,
+            ..Self::default()
+        }
     }
 
     pub fn step(self) -> EntryStep {
@@ -154,6 +160,21 @@ impl EntryShape {
     /// Between a label and its value, in points.
     pub(super) fn gap(self) -> f32 {
         if self.narrow() { 12. } else { 20. }
+    }
+
+    /// The room a value has at least, in points, for a line that is set in
+    /// another way where it does not fit.
+    pub(super) fn value_room(self) -> f32 {
+        // Without a width it is the narrowest entry of the step.
+        let width = self.width.unwrap_or_else(|| {
+            let mut borders = EntryStep::BORDERS.into_iter();
+            borders
+                .find(|(step, _)| *step > self.step)
+                .map_or(0., |(_, widest)| widest)
+        });
+        // The margins are pixels, so with large text there is a little more.
+        let column = (width - 2. * self.margin()).clamp(0., COLUMN);
+        (column - self.label() - self.gap()).max(0.)
     }
 
     /// The side of the large tile, in points, and its radius in pixels.
@@ -292,6 +313,20 @@ mod tests {
             assert!(pair[1].field_line() <= pair[0].field_line());
             assert!(pair[1].tile().0 <= pair[0].tile().0);
         }
+    }
+
+    /// The room of a value ends at the margin, and with the column.
+    #[test]
+    fn a_value_has_the_room_up_to_the_margin() {
+        let room = |width: f32, text| EntryShape::for_width(px(width), px(text)).value_room();
+        assert_eq!(room(628., 13.), 444.);
+        assert_eq!(room(900., 13.), COLUMN - 120.);
+        assert_eq!(room(521., 13.), 337.);
+        assert_eq!(room(360., 13.), 220.);
+        // Large text: a wide window is an entry of 544 points.
+        assert!((room(628., 15.) - 360.).abs() < 1.);
+        assert_eq!(EntryShape::of(EntryStep::Full).value_room(), 416.);
+        assert_eq!(EntryShape::of(EntryStep::NoCopiedDots).value_room(), 336.);
     }
 
     /// The windows of the design, from the smallest the app allows.

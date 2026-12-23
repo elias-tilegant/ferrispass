@@ -87,6 +87,13 @@ main.edit.keep_editing               the main window: the editor
 main.edit.keep_editing_short         the main window: the editor
 main.edit.key_found                  the main window: the editor
 main.edit.key_is_a_code              the main window: the editor
+main.edit.kinds.card                 the main window: the editor
+main.edit.kinds.note                 the main window: the editor
+main.edit.kinds.remote_access        the main window: the editor
+main.edit.kinds.sap                  the main window: the editor
+main.edit.kinds.server               the main window: the editor
+main.edit.kinds.web                  the main window: the editor
+main.edit.kinds.wifi                 the main window: the editor
 main.edit.name                       the main window: the editor
 main.edit.network                    the main window: the editor
 main.edit.one_time_code              the main window: the editor

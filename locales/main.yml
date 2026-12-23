@@ -632,6 +632,41 @@ main:
     name:
       en: Name
       de: Name
+    # What an entry is.
+    kind:
+      en: Kind
+      de: Art
+    kinds:
+      web:
+        en: Web login
+        de: Web-Zugang
+      note:
+        en: Note
+        de: Notiz
+      wifi:
+        en: Wi-Fi
+        de: WLAN
+      card:
+        en: Card
+        de: Karte
+      server:
+        en: Server
+        de: Server
+      remote_access:
+        en: Remote access
+        de: Fernzugang
+      sap:
+        en: SAP system
+        de: SAP-System
+    more_kinds:
+      en: More
+      de: Mehr
+    more_kinds_name:
+      en: More kinds
+      de: Weitere Arten
+    from_message:
+      en: Fill in from a message
+      de: Aus Nachricht übernehmen
     one_time_code:
       en: One-time code
       de: Einmalcode

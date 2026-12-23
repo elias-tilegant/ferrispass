@@ -19,8 +19,14 @@
 mod axis;
 mod blank;
 mod control;
+// Not every list that hangs in the editor is here yet, and the others need
+// more of this one.
+#[allow(dead_code)]
+mod drop_list;
 mod edit_bar;
 mod edit_head;
+mod edit_kinds;
+mod edit_words;
 mod editor;
 mod entry_head;
 mod entry_list;
@@ -43,8 +49,10 @@ mod tile;
 pub use axis::EntryColumn;
 pub use blank::{AxisLine, BlankTitle, Shelf, Welcome};
 pub use control::{QuietVerb, Tool, Underlay, VerbSize, VerbTone};
+pub use drop_list::HangRoom;
 pub use edit_bar::{EditBar, SaveButton};
 pub use edit_head::EditTitle;
+pub use edit_kinds::{KindChoice, KindPick, KindWords, KindsOpen};
 pub use editor::{
     EditField, EditLine, EditNote, EditPart, HiddenField, RemovedField, Replaced, SelectField,
 };

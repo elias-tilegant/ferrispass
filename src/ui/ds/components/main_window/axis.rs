@@ -12,10 +12,11 @@
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 
 use super::EntryShape;
+use super::drop_list::HangRoom;
 use super::fold::{fold, more_below};
 use super::list_head::ZONE;
 use super::name::wrapped;
@@ -149,6 +150,7 @@ pub struct EntryColumn {
     bar: Option<AnyElement>,
     verbs: Vec<AnyElement>,
     scroll: Option<ScrollHandle>,
+    lists: Option<HangRoom>,
     children: Vec<AnyElement>,
 }
 
@@ -165,6 +167,7 @@ impl EntryColumn {
             bar: None,
             verbs: Vec::new(),
             scroll: None,
+            lists: None,
             children: Vec::new(),
         }
     }
@@ -188,6 +191,13 @@ impl EntryColumn {
     /// place itself. Either way its lower edge fades while more follows.
     pub fn scroll(mut self, scroll: &ScrollHandle) -> Self {
         self.scroll = Some(scroll.clone());
+        self
+    }
+
+    /// The lists that hang in the entry have this room. One that would end
+    /// below the entry brings it up under itself.
+    pub fn lists(mut self, room: &HangRoom) -> Self {
+        self.lists = Some(room.clone());
         self
     }
 
@@ -230,6 +240,12 @@ impl RenderOnce for EntryColumn {
                     .mr(u(-dimension::SPACE_6))
                     .children(self.verbs),
             });
+        let more = self.lists.as_ref().map(|room| room.begin(&scroll));
+        let last = self.lists.map(|room| {
+            canvas(move |_, window, _| room.end(window), |_, _, _, _| {})
+                .w_full()
+                .h(more.unwrap_or_default())
+        });
         let body = div()
             .id("body")
             .size_full()
@@ -244,7 +260,8 @@ impl RenderOnce for EntryColumn {
                         dimension::SPACE_8
                     }))
                     .pb(u(dimension::SPACE_24))
-                    .children(self.children),
+                    .children(self.children)
+                    .children(last),
             );
         spoken(
             div()

@@ -6,10 +6,10 @@
 
 use ferrispass::tr;
 use ferrispass::ui::ds::components::main_window::{
-    EditField, EditLine, EditNote, EditTitle, SelectField,
+    EditField, EditLine, EditNote, EditTitle, KindWords, KindsOpen, SelectField,
 };
 
-use super::editor::{Ed, file_stays};
+use super::editor::{Ed, Kind, Uses, file_stays};
 use super::*;
 
 /// The page: what is around the fields, the fields, and the password, in a
@@ -21,7 +21,11 @@ pub fn page(wide: &Samples, narrow: &Samples, cx: &App) -> Div {
         (narrow, EntryShape::of(EntryStep::Narrow), 360., 20.),
     ];
     type Parts = fn(&Ed) -> Vec<Div>;
-    let rows: [(&str, Parts); 2] = [("around", around_the_fields), ("fields", fields)];
+    let rows: [(&str, Parts); 3] = [
+        ("around", around_the_fields),
+        ("lists", lists),
+        ("fields", fields),
+    ];
     div()
         .flex()
         .flex_col()
@@ -33,12 +37,22 @@ pub fn page(wide: &Samples, narrow: &Samples, cx: &App) -> Div {
                 .items_start()
                 .gap(u(dimension::SPACE_24))
                 .children(columns.map(|(samples, shape, width, padding)| {
-                    let ed = Ed { samples, shape, cx };
+                    let ed = Ed {
+                        samples,
+                        shape,
+                        room: HangRoom::default(),
+                        cx,
+                    };
                     on(entry, width, padding)
                         .id((name, width as usize))
                         .children(parts(&ed))
                 }))
         }))
+}
+
+/// A part with a list under it that needs `points` of room.
+fn with_room(name: &'static str, element: impl IntoElement, points: f32) -> Div {
+    part(name, div().h(u(points)).child(element))
 }
 
 /// The head of an entry: the field of the name reaches up, to the caption.
@@ -48,14 +62,15 @@ pub fn head(title: EditTitle) -> Div {
 
 /// The head of an entry with these words in it: their lists hang from the axis
 /// and may reach back over the tile.
-fn head_with(ed: &Ed) -> Div {
+fn head_with(ed: &Ed, kinds: KindWords) -> Div {
     let tile = EntryTile::new(FpIcon::TypeWeb);
-    head(EditTitle::new(ed.shape, tile, ed.name("city-name")))
+    head(EditTitle::new(ed.shape, tile, ed.name("city-name")).kind(kinds))
 }
 
 fn around_the_fields(ed: &Ed) -> Vec<Div> {
     let shape = ed.shape;
     let login = || EntryTile::new(FpIcon::TypeWeb);
+    let kinds = || ed.kinds(Uses::Private, Kind::Web).of_entry();
     vec![
         part("the bar", ed.bar(1)),
         part("nothing changed", ed.bar_at_rest()),
@@ -64,17 +79,50 @@ fn around_the_fields(ed: &Ed) -> Vec<Div> {
         part("saving failed", ed.bar_failed(2)),
         part(
             "a new entry",
-            head(EditTitle::new(shape, login(), ed.name("new-name"))),
+            head(
+                EditTitle::new(shape, login(), ed.name("new-name"))
+                    .kind(ed.kinds(Uses::Private, Kind::Web)),
+            ),
         ),
-        part("an entry that exists", head_with(ed)),
+        part("an entry that exists", head_with(ed, kinds())),
         part(
-            "its name changed",
-            head(EditTitle::new(
-                shape,
-                login(),
-                ed.name("city-name").on_undo(|_, _, _| {}).ringed(true),
-            )),
+            "name and kind changed",
+            head(
+                EditTitle::new(
+                    shape,
+                    login(),
+                    ed.name("city-name").on_undo(|_, _, _| {}).ringed(true),
+                )
+                .kind(
+                    ed.kinds(Uses::Private, Kind::Web)
+                        .of_entry()
+                        .on_undo(|_, _, _| {}),
+                ),
+            ),
         ),
+        part(
+            "keyboard focus on the kinds",
+            head_with(ed, ed.kinds(Uses::Private, Kind::Note).ringed(true)),
+        ),
+    ]
+}
+
+fn lists(ed: &Ed) -> Vec<Div> {
+    let more = |uses| {
+        let open = KindsOpen { at: 0, all: false };
+        let kinds = ed.kinds(uses, Kind::Web).open(Some(open));
+        head_with(ed, kinds)
+    };
+    let kinds = |uses, all| {
+        let kinds = ed.kinds(uses, Kind::Web).of_entry();
+        let kinds = kinds.open(Some(KindsOpen { at: 0, all }));
+        head_with(ed, kinds)
+    };
+    vec![
+        with_room("more kinds", more(Uses::Private), 350.),
+        with_room("more kinds at work", more(Uses::Work), 350.),
+        with_room("the kinds of an entry", kinds(Uses::Private, false), 280.),
+        with_room("all of them", kinds(Uses::Private, true), 340.),
     ]
 }
 

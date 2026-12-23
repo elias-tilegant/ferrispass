@@ -18,10 +18,10 @@ use ferrispass::domain::FaviconImage;
 use ferrispass::ui::ds::ActiveTokens as _;
 use ferrispass::ui::ds::components::main_window::{
     EntryColumn, EntryList, EntryRow, EntryShape, EntryStep, EntryTile, EntryTitle, EntryTop, Fact,
-    Facts, FieldLine, FirstStep, GroupHead, KindWord, ListHead, ListZone, MainAction, NoteText,
-    Notice, NoticeTone, PlaceRow, PlaceZone, QuietVerb, RowName, RowWord, SearchCapsule, Sidebar,
-    StateLine, SyncLine, SyncState, SystemLine, SystemRole, SystemStop, Tool, Underlay, VaultMark,
-    Voice, WindowGround, WindowThread, entry_width, list_width,
+    Facts, FieldLine, FirstStep, GroupHead, HangRoom, KindWord, ListHead, ListZone, MainAction,
+    NoteText, Notice, NoticeTone, PlaceRow, PlaceZone, QuietVerb, RowName, RowWord, SearchCapsule,
+    Sidebar, StateLine, SyncLine, SyncState, SystemLine, SystemRole, SystemStop, Tool, Underlay,
+    VaultMark, Voice, WindowGround, WindowThread, entry_width, list_width,
 };
 use ferrispass::ui::ds::components::{Chest, RowParts, ThreadState};
 use ferrispass::ui::ds::icons::{FpIcon, IconSize, glyph};
