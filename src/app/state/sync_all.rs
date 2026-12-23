@@ -501,17 +501,17 @@ mod tests {
     fn only_a_question_that_waited_may_open_its_screen(cx: &mut TestAppContext) {
         let state = cx.new(|_| AppState::default());
         state.update(cx, |state, cx| {
-            open(state, "one");
+            open(state, "may-ask");
             // Without a binding the sync waits for one, where it can be seen.
             state.sync_status = SyncStatus::Failed("no network".into());
             let mut may_ask = |state: &mut AppState| {
                 state.sync_every_vault_now(cx);
-                let push = state.pushes_awaiting_restore.get(&path("one"));
+                let push = state.pushes_awaiting_restore.get(&path("may-ask"));
                 push.map(|push| push.interactive)
             };
             crate::sync::config::save(&SyncConfig::new_icloud(
-                path("one"),
-                path("one"),
+                path("may-ask"),
+                path("may-ask"),
                 String::new(),
                 String::new(),
             ))
@@ -521,11 +521,11 @@ mod tests {
             state.sync_status = SyncStatus::Failed("Remote conflict".into());
             state
                 .deferred_conflicts
-                .insert(path("one"), "remote-revision".into());
+                .insert(path("may-ask"), "remote-revision".into());
             assert_eq!(may_ask(state), Some(true));
         });
         cx.run_until_parked();
-        crate::sync::config::delete(&path("one")).unwrap();
+        crate::sync::config::delete(&path("may-ask")).unwrap();
     }
 
     #[gpui::test]
