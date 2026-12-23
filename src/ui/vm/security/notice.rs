@@ -5,10 +5,10 @@
 use gpui::SharedString;
 
 use super::Around;
-use super::list::{name, title, why};
+use super::list::{Progress, name, title, why};
 use crate::app::health::{Due, Finding, Reason, Shared};
 use crate::app::kinds::{EntryKind, SapSystem, classify};
-use crate::app::{EntryInVault, FileState, VaultHealth};
+use crate::app::{EntryInVault, VaultHealth};
 use crate::ui::vm::panel::{vault_name, web_url};
 use crate::ui::vm::save::not_saved;
 use crate::{tp, tr};
@@ -30,6 +30,8 @@ pub enum Tone {
     /// It is about a date: a clock.
     Date,
     Attention,
+    /// It is being saved or checked. No symbol says that it is done.
+    Underway,
     /// A check mark.
     Done,
 }
@@ -100,9 +102,10 @@ pub(super) fn of(
         .map(|other| in_a_few_words(health, finding, *other))
         .collect();
 
-    // Only the date is left: the entry has no password, or a new one and
-    // still the old date.
-    if dated && (!entry.has_password || was_saved) {
+    // Only the date is left: the entry has no password, or a new one that
+    // needs nothing else, and still the old date.
+    let only_the_date = finding.reasons.len() == 1;
+    if dated && (!entry.has_password || (was_saved && only_the_date)) {
         let (headline, why) = if entry.has_password {
             (name(reason), why(reason))
         } else {
@@ -143,27 +146,28 @@ pub(super) fn of(
     }
 }
 
-/// The notice of an entry with a new password that needs nothing more. `file`
-/// says whether the password is in the file of the vault by now, and `next` is
-/// the entry to go on with.
-pub(super) fn saved(
+/// The notice of an entry with a new password. `next` is the entry to go on
+/// with. After a save that failed there is no button for that: it would lead
+/// away from what is wrong.
+pub(super) fn after_a_new_password(
     health: &VaultHealth<'_>,
     at: usize,
-    file: Option<FileState>,
+    progress: Progress,
     next: Option<(EntryInVault, SharedString)>,
 ) -> Notice {
     let go_on = next.map(|(key, title)| MainVerb {
         word: tr!("security.saved.next", entry = title),
         action: MainAction::GoOn(key),
     });
-    let (tone, headline, why) = match file {
-        Some(FileState::Failed(trouble)) => {
+    let (tone, headline, why) = match progress {
+        Progress::NotSaved(trouble) => {
             let not_saved = not_saved(trouble, false);
             let rest = sentences([not_saved.still_here, Some(not_saved.next)]);
             (Tone::Attention, not_saved.said, Some(rest))
         }
-        Some(FileState::Writing) | None => (Tone::Done, tr!("security.saved.saving"), None),
-        Some(FileState::Written) => {
+        Progress::Saving => (Tone::Underway, tr!("security.saved.saving"), None),
+        Progress::Checking => (Tone::Underway, tr!("security.saved.checking"), None),
+        Progress::Done => {
             let keeps = health.vault_of(at).keeps_versions();
             let old_one = keeps.then(|| tr!("security.saved.old_one"));
             (Tone::Done, tr!("security.saved.title"), old_one)
@@ -175,11 +179,11 @@ pub(super) fn saved(
         why,
         also: Vec::new(),
         steps: Vec::new(),
-        main: go_on,
+        main: go_on.filter(|_| tone != Tone::Attention),
     }
 }
 
-fn sentences<const N: usize>(sentences: [Option<SharedString>; N]) -> SharedString {
+pub(super) fn sentences<const N: usize>(sentences: [Option<SharedString>; N]) -> SharedString {
     let sentences: Vec<SharedString> = sentences.into_iter().flatten().collect();
     sentences.join(" ").into()
 }

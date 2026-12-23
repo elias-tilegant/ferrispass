@@ -8,15 +8,17 @@
 //!
 //! What the page says has to be true:
 //! - "Nothing to do right now" stands only when every open vault was checked
-//!   to the last password, nothing is hidden and no vault is locked. With one
-//!   of the last two it says "Nothing else to do".
+//!   to the last password and is in its file, nothing is hidden and no vault
+//!   is locked. With one of the last two, or after a save that failed, it says
+//!   "Nothing else to do".
 //! - A line like "No password used twice" stands only when that is so for the
 //!   hidden entries as well.
-//! - "New password saved" stands only when it is in the file.
+//! - An entry with a new password gets its check mark and "New password saved"
+//!   only when the password is in the file and its estimate is there.
 //!
 //! While the page is open, the list does not jump. An entry with a new
-//! password stays where it was with a check mark, and the others keep their
-//! order. Leaving the page ends both.
+//! password stays where it was, and the others keep their order. Leaving the
+//! page ends both.
 
 mod list;
 mod notice;
@@ -26,13 +28,13 @@ mod random_tests;
 #[cfg(test)]
 mod tests;
 
-pub use list::{Check, Count, First, LockedVault, Overview};
+pub use list::{Check, Count, First, LockedVault, Overview, UnsavedVault};
 pub use notice::{MainAction, MainVerb, Notice, Step, StepAction, StepVerb, Tone};
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, FixedOffset, Local, Offset as _, Utc};
 use gpui::SharedString;
 
 use crate::app::health::Reason;
@@ -53,11 +55,18 @@ pub struct Around {
 #[derive(Default)]
 pub struct SecurityPage {
     vm: Option<Rc<SecurityVm>>,
+    /// What the checks found when the page was built last.
+    looked: list::Looked,
     stamp: HealthStamp,
+    /// What it was built with besides the vaults: the offset of the time zone,
+    /// which says where a day begins, and what [`Around`] has.
+    built_with: Option<(FixedOffset, bool, bool)>,
     /// When the page shows something else without any change.
     good_until: Option<DateTime<Utc>>,
     /// Something changed here since the page was built.
     stale: bool,
+    /// Something else was selected since then, and nothing more.
+    turned: bool,
     visit: Visit,
     /// The vaults whose passwords had all been estimated at some moment. While
     /// one of them has a password to estimate again, the page need not start
@@ -73,15 +82,26 @@ struct Visit {
     shows_hidden: bool,
     saved: Vec<Saved>,
     /// The entries of the list as they stood last, with their group.
-    order: Vec<(Reason, EntryInVault)>,
+    order: Vec<(Place, EntryInVault)>,
+}
+
+/// A group of the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    Under(Reason),
+    /// The hidden notices, at the end.
+    Hidden,
 }
 
 /// An entry that got a new password on this visit.
 struct Saved {
     key: EntryInVault,
     /// The group it stood in.
-    reason: Reason,
+    place: Place,
     at: DateTime<Local>,
+    /// The file has had it. A later save of something else does not change
+    /// that, also when it fails.
+    in_file: bool,
 }
 
 /// The page in words.
@@ -93,7 +113,7 @@ pub struct SecurityVm {
     pub count: Option<usize>,
     /// The second line of the head.
     pub line: SharedString,
-    pub items: Vec<Item>,
+    pub items: Rc<[Item]>,
     /// What ends the list, in this order.
     pub ends: Vec<EndRow>,
     pub beside: Beside,
@@ -114,14 +134,23 @@ pub struct Row {
     pub title: SharedString,
     /// The reason, or the user for a password that is easy to guess.
     pub second_line: Option<SharedString>,
-    /// It has a new password now, and stands there with a check mark. It does
-    /// not count any more.
-    pub saved: bool,
+    pub state: RowState,
     pub role: Option<SapRole>,
     /// The name of its vault, for one that is not on screen.
     pub vault: Option<SharedString>,
     /// Its notice is hidden.
     pub hidden: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowState {
+    /// It counts for the number in the head, unless its notice is hidden.
+    NeedsCare,
+    /// It has a new password. That is not in the file yet, or not estimated,
+    /// or saving it has failed; the second line says which. No check mark.
+    NotDone,
+    /// With a check mark: the new password is in the file and a good one.
+    Saved,
 }
 
 /// A quiet row behind the entries.
@@ -171,12 +200,19 @@ impl SecurityPage {
     /// [`AppState::check_passwords`].
     pub fn refresh(&mut self, state: &AppState, around: &Around) -> bool {
         let stamp = state.health_stamp();
+        let with = (around.now.offset().fix(), around.sap_gui, around.typing);
         let in_time = |until: DateTime<Utc>| around.now.with_timezone(&Utc) < until;
-        if !self.stale && self.stamp == stamp && self.good_until.is_none_or(in_time) {
-            return false;
+        if !self.stale
+            && self.stamp == stamp
+            && self.built_with == Some(with)
+            && self.good_until.is_none_or(in_time)
+        {
+            return std::mem::take(&mut self.turned) && self.turn(state, around);
         }
         self.stamp = stamp;
+        self.built_with = Some(with);
         self.stale = false;
+        self.turned = false;
         let before = self.vm.take();
         let Some(health) = state.vault_health() else {
             // Locked. Nothing of the vaults stays in the window.
@@ -184,11 +220,30 @@ impl SecurityPage {
             return before.is_some();
         };
         self.good_until = Some(health.next_change(&around.now));
-        let vm = list::build(state, &health, around, &mut self.visit, &mut self.complete);
+        let (vm, looked) = list::build(state, &health, around, &mut self.visit, &mut self.complete);
         let vm = Rc::new(vm);
         let changed = before.as_ref() != Some(&vm);
         self.vm = Some(vm);
+        self.looked = looked;
         changed
+    }
+
+    /// Shows what was selected beside the list as it is. No vault has changed
+    /// since the checks, so what they found still holds.
+    fn turn(&mut self, state: &AppState, around: &Around) -> bool {
+        let (Some(vm), Some(health)) = (&self.vm, state.vault_health()) else {
+            return false;
+        };
+        let (items, visit) = (&vm.items, &mut self.visit);
+        let beside = list::beside(state, &health, around, &self.looked, items, visit);
+        if vm.beside == beside {
+            return false;
+        }
+        self.vm = Some(Rc::new(SecurityVm {
+            beside,
+            ..(**vm).clone()
+        }));
+        true
     }
 
     /// When the page has to be built again although nothing changes: an entry
@@ -200,7 +255,7 @@ impl SecurityPage {
     /// Shows an entry of the list, or the overview.
     pub fn select(&mut self, key: Option<EntryInVault>) {
         self.visit.selected = key;
-        self.stale = true;
+        self.turned = true;
     }
 
     /// The entry got a new password and the vault took it
@@ -208,15 +263,16 @@ impl SecurityPage {
     /// [`Self::refresh`]: the page still has to know where the entry stood.
     pub fn password_saved(&mut self, key: &EntryInVault, at: DateTime<Local>) {
         let stood = self.visit.order.iter().find(|(_, stood)| stood == key);
-        let Some((reason, _)) = stood else {
+        let Some((place, _)) = stood else {
             return;
         };
-        let reason = *reason;
+        let place = *place;
         self.visit.saved.retain(|saved| saved.key != *key);
         self.visit.saved.push(Saved {
             key: key.clone(),
-            reason,
+            place,
             at,
+            in_file: false,
         });
         self.stale = true;
     }

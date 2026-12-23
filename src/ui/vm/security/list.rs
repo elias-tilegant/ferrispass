@@ -2,15 +2,21 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use gpui::SharedString;
 
-use super::{Around, Beside, EndRow, HideNotice, Item, Row, SecurityVm, Visit, notice};
+use super::{
+    Around, Beside, EndRow, HideNotice, Item, Place, Row, RowState, Saved, SecurityVm, Visit,
+    notice,
+};
 use crate::app::health::{Due, Finding, Findings, Reason, SOON_DAYS, Shared};
 use crate::app::kinds::{EntryKind, classify};
-use crate::app::{AppState, EntryInVault, OpenVaultId, VaultHealth};
+use crate::app::{AppState, EntryInVault, FileState, OpenVaultId, VaultHealth};
 use crate::i18n::fmt;
+use crate::keepass::SaveTrouble;
 use crate::ui::vm::panel::{display_untrusted, vault_name};
+use crate::ui::vm::save::not_saved;
 use crate::{tp, tr};
 
 /// What there is to do, large the first of it.
@@ -20,6 +26,8 @@ pub struct Overview {
     /// How much was checked.
     pub line: Option<SharedString>,
     pub first: Option<First>,
+    /// Vaults whose last changes are not in the file, a new password perhaps.
+    pub unsaved: Vec<UnsavedVault>,
     pub locked: Vec<LockedVault>,
     /// The reasons that have entries, with their number.
     pub counts: Vec<Count>,
@@ -36,6 +44,13 @@ pub struct First {
     pub title: SharedString,
     pub reason: SharedString,
     pub verb: SharedString,
+}
+
+/// What went wrong and what becomes of it, as everywhere in the window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnsavedVault {
+    pub title: SharedString,
+    pub why: SharedString,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,77 +92,147 @@ pub struct Unchecked {
     pub why: SharedString,
 }
 
+/// What the checks found, for everything that is said about it.
+#[derive(Default)]
+pub(super) struct Looked {
+    found: Findings,
+    checking: bool,
+}
+
+impl Looked {
+    /// Every check is done and in the files, and what is left is hidden.
+    fn nothing_left(&self, files: &Files) -> bool {
+        !self.checking && self.found.shown.is_empty() && files.all_written()
+    }
+}
+
+/// How far an entry with a new password is that has no notice any more.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Progress {
+    NotSaved(SaveTrouble),
+    Saving,
+    /// It is in the file, and nobody knows yet how easy it is to guess.
+    Checking,
+    Done,
+}
+
 pub(super) fn build(
     state: &AppState,
     health: &VaultHealth<'_>,
     around: &Around,
     visit: &mut Visit,
     complete: &mut BTreeSet<OpenVaultId>,
-) -> SecurityVm {
+) -> (SecurityVm, Looked) {
     let mut found = health.findings(&around.now);
     if found.pending == 0 {
         *complete = health.vaults.iter().map(|vault| vault.id).collect();
     }
-    let known = health
+    let all_known = health
         .vaults
         .iter()
         .all(|vault| complete.contains(&vault.id));
     // An entry somebody has just changed is estimated again in a moment. The
     // page goes on meanwhile, but it does not say that nothing is left.
-    let checking = found.pending > 0 && (!known || found.shown.is_empty());
-    if checking {
-        // A group appears when it is complete.
-        found
-            .shown
-            .retain(|finding| finding.reason() != Reason::Guessable);
-    }
+    let checking = found.pending > 0 && (!all_known || found.shown.is_empty());
+    // The passwords of a vault that are easy to guess come all at once.
+    found.shown.retain(|finding| {
+        finding.reason() != Reason::Guessable || complete.contains(&health.vault_of(finding.at).id)
+    });
+    let looked = Looked { found, checking };
+    let found = &looked.found;
 
-    forget_what_is_gone(health, &found, visit);
-    let groups = groups(health, &found, visit);
+    // Without the marks of entries that went to the Trash or whose vault was
+    // closed.
+    visit
+        .saved
+        .retain(|saved| health.find(&saved.key).is_some());
+    for saved in &mut visit.saved {
+        saved.in_file |= state.file_state(saved.key.vault) == Some(FileState::Written);
+    }
+    let groups = groups(state, health, found, visit);
     visit.order = groups
         .iter()
-        .flat_map(|(reason, rows)| rows.iter().map(|row| (*reason, row.key.clone())))
+        .flat_map(|(place, rows)| rows.iter().map(|row| (*place, row.key.clone())))
         .collect();
 
-    let beside = beside(state, health, around, &found, checking, &groups, visit);
     let mut items = Vec::new();
-    for (reason, rows) in groups {
-        items.push(Item::Group(name(reason)));
+    for (place, rows) in groups {
+        items.push(Item::Group(match place {
+            Place::Under(reason) => name(reason),
+            Place::Hidden => tp!("security.hidden.count", rows.len()),
+        }));
         items.extend(rows.into_iter().map(|row| Item::Entry(Box::new(row))));
     }
+    let files = Files::of(state, health);
     let mut ends = Vec::new();
-    if !found.hidden.is_empty() {
-        let text = tp!("security.hidden.count", found.hidden.len());
-        if visit.shows_hidden {
-            items.push(Item::Group(text));
-            let rows = found.hidden.iter().map(|finding| row(health, finding));
-            items.extend(rows.map(|row| Item::Entry(Box::new(row))));
-        } else if !items.is_empty() {
-            // With an empty list the page beside it says it.
-            ends.push(EndRow::Hidden {
-                text,
-                verb: tr!("security.hidden.show"),
-            });
-        }
+    // Beside an empty list the overview says it, once it names every check.
+    let said_beside = items.is_empty() && looked.nothing_left(&files);
+    if !found.hidden.is_empty() && !visit.shows_hidden && !said_beside {
+        ends.push(EndRow::Hidden {
+            text: tp!("security.hidden.count", found.hidden.len()),
+            verb: tr!("security.hidden.show"),
+        });
     }
     if health.vaults.iter().any(|vault| vault.shared) {
         ends.push(EndRow::SomeoneLeaves(tr!("after_leave.row")));
     }
-    SecurityVm {
+    let items: Rc<[Item]> = items.into();
+    let vm = SecurityVm {
         title: tr!("security.title"),
         count: Some(found.shown.len()).filter(|count| *count > 0),
-        line: head_line(&found, checking),
+        line: head_line(&looked, &files),
+        beside: beside(state, health, around, &looked, &items, visit),
         items,
         ends,
-        beside,
+    };
+    (vm, looked)
+}
+
+/// Whether what the checks looked at is in the files.
+struct Files {
+    saving: bool,
+    unsaved: Vec<UnsavedVault>,
+}
+
+impl Files {
+    fn of(state: &AppState, health: &VaultHealth<'_>) -> Self {
+        let states = || {
+            let vaults = health.vaults.iter();
+            vaults.map(|vault| state.file_state(vault.id))
+        };
+        let unsaved = states().filter_map(|file| match file {
+            Some(FileState::Failed(trouble)) => Some(trouble),
+            _ => None,
+        });
+        Self {
+            saving: states().any(|file| file == Some(FileState::Writing)),
+            unsaved: unsaved
+                .map(|trouble| {
+                    let not_saved = not_saved(trouble, false);
+                    let why = [not_saved.still_here, Some(not_saved.next)];
+                    UnsavedVault {
+                        title: not_saved.said,
+                        why: notice::sentences(why),
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    fn all_written(&self) -> bool {
+        !self.saving && self.unsaved.is_empty()
     }
 }
 
-fn head_line(found: &Findings, checking: bool) -> SharedString {
-    if checking {
+fn head_line(Looked { found, checking }: &Looked, files: &Files) -> SharedString {
+    if *checking {
         tr!("security.head.checking")
     } else if !found.shown.is_empty() {
         tr!("security.head.urgent_first")
+    } else if files.saving {
+        tr!("security.head.saving")
+    } else if !files.unsaved.is_empty() {
+        tr!("security.head.not_saved")
     } else if !found.hidden.is_empty() {
         tp!("security.hidden.count", found.hidden.len())
     } else {
@@ -155,82 +240,83 @@ fn head_line(found: &Findings, checking: bool) -> SharedString {
     }
 }
 
-/// Drops the marks of entries that went to the Trash or whose vault was
-/// closed, and a selection that is not in the list any more.
-fn forget_what_is_gone(health: &VaultHealth<'_>, found: &Findings, visit: &mut Visit) {
-    visit
-        .saved
-        .retain(|saved| health.find(&saved.key).is_some());
-    let listed = |key: &EntryInVault| {
-        let mut listed: Vec<&Finding> = found.shown.iter().collect();
-        if visit.shows_hidden {
-            listed.extend(&found.hidden);
-        }
-        listed.iter().any(|finding| health.key(finding.at) == *key)
-            || (visit.saved.iter()).any(|saved| saved.key == *key)
-    };
-    if visit.selected.as_ref().is_some_and(|key| !listed(key)) {
-        visit.selected = None;
+type Group = (Place, Vec<Row>);
+
+/// The rows by their reason, the hidden ones last. An entry with a new
+/// password that has no notice any more stays in the group it was in.
+fn groups(
+    state: &AppState,
+    health: &VaultHealth<'_>,
+    found: &Findings,
+    visit: &Visit,
+) -> Vec<Group> {
+    let mut places: Vec<Place> = Reason::ALL.into_iter().map(Place::Under).collect();
+    if visit.shows_hidden {
+        places.push(Place::Hidden);
     }
-}
-
-type Group = (Reason, Vec<Row>);
-
-/// The rows by their reason. An entry with a new password that needs nothing
-/// more stays in the group it was in.
-fn groups(health: &VaultHealth<'_>, found: &Findings, visit: &Visit) -> Vec<Group> {
     let mut groups = Vec::new();
-    for reason in Reason::ALL {
-        let mut rows: Vec<Row> = found
-            .shown
-            .iter()
-            .filter(|finding| finding.reason() == reason)
-            .map(|finding| row(health, finding))
-            .collect();
-        let needs_nothing = |at: usize| {
-            let mut all = found.shown.iter().chain(&found.hidden);
-            !all.any(|finding| finding.at == at)
+    for place in places {
+        let findings = match place {
+            Place::Under(_) => &found.shown,
+            Place::Hidden => &found.hidden,
         };
-        for saved in visit.saved.iter().filter(|saved| saved.reason == reason) {
+        let stands_here = |finding: &&Finding| match place {
+            Place::Under(reason) => finding.reason() == reason,
+            Place::Hidden => true,
+        };
+        let here = findings.iter().filter(stands_here);
+        let mut rows: Vec<Row> = here.map(|finding| row(health, finding)).collect();
+        for saved in visit.saved.iter().filter(|saved| saved.place == place) {
             if let Some(at) = health.find(&saved.key)
-                && needs_nothing(at)
+                && notice_of(found, at).is_none()
             {
-                let time = fmt::time(&saved.at);
-                rows.push(Row {
-                    second_line: Some(tr!("security.row.saved", time = time)),
-                    saved: true,
-                    ..plain_row(health, at)
-                });
+                rows.push(changed_row(state, health, at, saved));
             }
         }
-        let rows = in_the_old_order(rows, reason, &visit.order);
+        let rows = in_the_old_order(rows, place, &visit.order);
         if !rows.is_empty() {
-            groups.push((reason, rows));
+            groups.push((place, rows));
         }
     }
     groups
 }
 
+fn notice_of(found: &Findings, at: usize) -> Option<&Finding> {
+    let mut all = found.shown.iter().chain(&found.hidden);
+    all.find(|finding| finding.at == at)
+}
+
+/// A new password is done when it is in the file and is not one that is easy
+/// to guess. While either is not known, nothing says that it is.
+fn progress(state: &AppState, health: &VaultHealth<'_>, at: usize, saved: &Saved) -> Progress {
+    match state.file_state(saved.key.vault) {
+        Some(FileState::Failed(trouble)) if !saved.in_file => Progress::NotSaved(trouble),
+        _ if !saved.in_file => Progress::Saving,
+        _ if health.is_easy_or_waiting(at) => Progress::Checking,
+        _ => Progress::Done,
+    }
+}
+
 /// Puts `rows` in the order they had, so that nothing moves under the pointer.
 /// A row that is new in the group comes behind the one it follows in `rows`.
-fn in_the_old_order(rows: Vec<Row>, reason: Reason, order: &[(Reason, EntryInVault)]) -> Vec<Row> {
+fn in_the_old_order(rows: Vec<Row>, place: Place, order: &[(Place, EntryInVault)]) -> Vec<Row> {
     let stood: HashMap<&EntryInVault, usize> = order
         .iter()
         .enumerate()
-        .filter(|(_, (stood_in, _))| *stood_in == reason)
+        .filter(|(_, (stood_in, _))| *stood_in == place)
         .map(|(at, (_, key))| (key, at + 1))
         .collect();
-    let mut place = 0;
+    let mut behind = 0;
     let mut placed: Vec<(usize, Row)> = rows
         .into_iter()
         .map(|row| {
-            place = stood.get(&row.key).copied().unwrap_or(place);
-            (place, row)
+            behind = stood.get(&row.key).copied().unwrap_or(behind);
+            (behind, row)
         })
         .collect();
-    // Rows with one place keep their order, and the one that stood there is
-    // the first of them.
-    placed.sort_by_key(|(place, _)| *place);
+    // Rows behind the same one keep their order, and that one is the first of
+    // them.
+    placed.sort_by_key(|(behind, _)| *behind);
     placed.into_iter().map(|(_, row)| row).collect()
 }
 
@@ -253,6 +339,25 @@ fn row(health: &VaultHealth<'_>, finding: &Finding) -> Row {
     }
 }
 
+fn changed_row(state: &AppState, health: &VaultHealth<'_>, at: usize, saved: &Saved) -> Row {
+    let progress = progress(state, health, at, saved);
+    let says = match progress {
+        Progress::NotSaved(_) => tr!("security.row.not_saved"),
+        Progress::Saving => tr!("security.row.saving"),
+        Progress::Checking => tr!("security.row.checking"),
+        Progress::Done => tr!("security.row.saved", time = fmt::time(&saved.at)),
+    };
+    Row {
+        second_line: Some(says),
+        state: if progress == Progress::Done {
+            RowState::Saved
+        } else {
+            RowState::NotDone
+        },
+        ..plain_row(health, at)
+    }
+}
+
 fn plain_row(health: &VaultHealth<'_>, at: usize) -> Row {
     let entry = health.entry(at);
     let vault = health.vault_of(at);
@@ -264,7 +369,7 @@ fn plain_row(health: &VaultHealth<'_>, at: usize) -> Row {
         key: health.key(at),
         title: title(health, at),
         second_line: None,
-        saved: false,
+        state: RowState::NeedsCare,
         role,
         vault: (!vault.shown).then(|| vault_name(vault.path)),
         hidden: false,
@@ -320,26 +425,36 @@ pub(super) fn why(reason: Reason) -> SharedString {
     }
 }
 
-fn beside(
+/// What stands beside `items`. Drops a selection that is not one of them.
+pub(super) fn beside(
     state: &AppState,
     health: &VaultHealth<'_>,
     around: &Around,
-    found: &Findings,
-    checking: bool,
-    groups: &[Group],
-    visit: &Visit,
+    looked: &Looked,
+    items: &[Item],
+    visit: &mut Visit,
 ) -> Beside {
+    let listed = |key: &EntryInVault| rows(items).any(|row| row.key == *key);
+    if visit.selected.as_ref().is_some_and(|key| !listed(key)) {
+        visit.selected = None;
+    }
     let selected = visit.selected.as_ref();
     let selected = selected.and_then(|key| Some((key, health.find(key)?)));
+    let overview = || Beside::Overview(overview(health, looked, Files::of(state, health)));
     let Some((key, at)) = selected else {
-        return Beside::Overview(overview(health, found, checking));
+        return overview();
     };
-    let mut findings = found.shown.iter().chain(&found.hidden);
-    let finding = findings.find(|finding| finding.at == at);
-    let was_saved = visit.saved.iter().any(|saved| saved.key == *key);
-    let notice = match finding {
-        Some(finding) => notice::of(health, finding, around, was_saved),
-        None => notice::saved(health, at, state.file_state(key.vault), next(groups, key)),
+    let finding = notice_of(&looked.found, at);
+    let saved = visit.saved.iter().find(|saved| saved.key == *key);
+    let progress = saved.map(|saved| progress(state, health, at, saved));
+    let notice = match (finding, progress) {
+        // That it is not in the file comes before what else is wrong with it.
+        (_, Some(progress @ Progress::NotSaved(_))) | (None, Some(progress)) => {
+            notice::after_a_new_password(health, at, progress, next(items, key))
+        }
+        (Some(finding), _) => notice::of(health, finding, around, saved.is_some()),
+        // Every row has one of the two.
+        (None, None) => return overview(),
     };
     Beside::Entry {
         key: key.clone(),
@@ -351,24 +466,36 @@ fn beside(
     }
 }
 
+fn rows(items: &[Item]) -> impl Iterator<Item = &Row> {
+    items.iter().filter_map(|item| match item {
+        Item::Entry(row) => Some(&**row),
+        Item::Group(_) => None,
+    })
+}
+
 /// The entry to go on with after `key`: the next in the list that still needs
 /// care, from the top again after the last one.
-fn next(groups: &[Group], key: &EntryInVault) -> Option<(EntryInVault, SharedString)> {
-    let rows = || groups.iter().flat_map(|(_, rows)| rows);
-    let behind = rows().skip_while(|row| row.key != *key);
-    let next = behind.chain(rows()).find(|row| !row.saved);
+fn next(items: &[Item], key: &EntryInVault) -> Option<(EntryInVault, SharedString)> {
+    let behind = rows(items).skip_while(|row| row.key != *key);
+    let mut from_here = behind.chain(rows(items));
+    let next = from_here.find(|row| row.state == RowState::NeedsCare && !row.hidden);
     next.map(|row| (row.key.clone(), row.title.clone()))
 }
 
-fn overview(health: &VaultHealth<'_>, found: &Findings, checking: bool) -> Overview {
+fn overview(health: &VaultHealth<'_>, looked: &Looked, files: Files) -> Overview {
+    let Looked { found, checking } = looked;
     let locked: Vec<LockedVault> = health.locked.iter().map(|path| locked(path)).collect();
-    let nothing_left = !checking && found.shown.is_empty();
-    let all_of_it = locked.is_empty() && found.hidden.is_empty();
-    let title = match (found.shown.is_empty(), checking) {
-        (false, _) => tr!("security.overview.title"),
-        (true, true) => tr!("security.head.checking"),
-        (true, false) if all_of_it => tr!("security.calm.nothing"),
-        (true, false) => tr!("security.calm.nothing_else"),
+    let nothing_left = looked.nothing_left(&files);
+    let title = if !found.shown.is_empty() {
+        tr!("security.overview.title")
+    } else if *checking {
+        tr!("security.head.checking")
+    } else if files.saving {
+        tr!("security.head.saving")
+    } else if locked.is_empty() && found.hidden.is_empty() && files.unsaved.is_empty() {
+        tr!("security.calm.nothing")
+    } else {
+        tr!("security.calm.nothing_else")
     };
     // Also for the one entry that was just changed: it is not checked yet.
     let line = match (found.shown.len(), found.pending > 0) {
@@ -398,6 +525,7 @@ fn overview(health: &VaultHealth<'_>, found: &Findings, checking: bool) -> Overv
         title,
         line,
         first,
+        unsaved: files.unsaved,
         locked,
         counts: counts.collect(),
         checks: if nothing_left {

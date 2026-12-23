@@ -62,7 +62,11 @@ enum Doing {
     EstimateAll,
     /// Which entry of the vault in front, by its number, and the password.
     Change(usize, usize),
+    /// Something else than the password.
+    ChangeNotes(usize),
     Hide(usize, bool),
+    /// The last save of the vault in front failed, or a later one did not.
+    Save(bool),
     Select(usize),
     Overview,
     ShowHidden,
@@ -100,7 +104,9 @@ fn doing() -> impl Strategy<Value = Doing> {
         2 => (1usize..6).prop_map(Doing::Estimate),
         3 => Just(Doing::EstimateAll),
         5 => (0usize..7, 0..PASSWORDS.len() - 1).prop_map(|(at, to)| Doing::Change(at, to)),
+        1 => (0usize..7).prop_map(Doing::ChangeNotes),
         2 => (0usize..7, any::<bool>()).prop_map(|(at, hidden)| Doing::Hide(at, hidden)),
+        2 => any::<bool>().prop_map(Doing::Save),
         4 => (0usize..20).prop_map(Doing::Select),
         1 => Just(Doing::Overview),
         1 => Just(Doing::ShowHidden),
@@ -127,6 +133,10 @@ struct Visitor {
     now: DateTime<Local>,
     first_day: DateTime<Local>,
     changed: BTreeSet<EntryInVault>,
+    /// Those of `changed` whose file has had the last password.
+    in_file: BTreeSet<EntryInVault>,
+    /// The vaults that are not in their file.
+    unsaved: BTreeSet<OpenVaultId>,
     shows_hidden: bool,
     /// The rows after the last step, while the visit goes on.
     before: Option<Vec<(String, EntryInVault)>>,
@@ -181,6 +191,8 @@ impl Visitor {
             now,
             first_day: now,
             changed: BTreeSet::new(),
+            in_file: BTreeSet::new(),
+            unsaved: BTreeSet::new(),
             shows_hidden: false,
             before: None,
         }
@@ -214,6 +226,7 @@ impl Visitor {
                 let document = self.state.document_for_test();
                 document.change_entry(&known.key.id, edit).expect("changed");
                 self.changed.insert(known.key.clone());
+                self.in_file.remove(&known.key);
                 self.page.password_saved(&known.key, self.now);
             }
             Doing::Hide(at, hidden) => {
@@ -223,6 +236,28 @@ impl Visitor {
                 let known = &mut self.known[at];
                 known.invented.hidden = *hidden;
                 self.state.hide_here_for_test(&known.key, *hidden);
+            }
+            Doing::ChangeNotes(at) => {
+                let Some(at) = self.in_front(*at) else {
+                    return;
+                };
+                let edit = |draft: &mut EntryDraft| draft.notes = format!("{}.", draft.notes);
+                let document = self.state.document_for_test();
+                let id = &self.known[at].key.id;
+                document.change_entry(id, edit).expect("changed");
+            }
+            Doing::Save(works) => {
+                let Some(known) = self.known.last() else {
+                    return;
+                };
+                let vault = known.key.vault;
+                if *works {
+                    self.state.save_for_test(vault);
+                    self.unsaved.remove(&vault);
+                } else {
+                    self.state.fail_save_for_test(vault);
+                    self.unsaved.insert(vault);
+                }
             }
             Doing::Select(at) => {
                 let rows = self.rows();
@@ -244,6 +279,9 @@ impl Visitor {
             }
             Doing::DaysPass(days) => self.now += TimeDelta::days(*days),
             Doing::Lock => {
+                for vault in std::mem::take(&mut self.unsaved) {
+                    self.state.save_for_test(vault);
+                }
                 self.state.lock_for_test();
                 self.known.clear();
                 self.front = 0;
@@ -256,9 +294,10 @@ impl Visitor {
     }
 
     fn rows(&self) -> Vec<Row> {
-        let items = self.page.vm().map(|vm| vm.items.clone());
-        let rows = items.into_iter().flatten().filter_map(|item| match item {
-            Item::Entry(row) => Some(*row),
+        let items = self.page.vm().map(|vm| Rc::clone(&vm.items));
+        let rows = items.iter().flat_map(|items| items.iter());
+        let rows = rows.filter_map(|item| match item {
+            Item::Entry(row) => Some((**row).clone()),
             Item::Group(_) => None,
         });
         rows.collect()
@@ -293,6 +332,9 @@ impl Visitor {
             sap_gui: true,
             typing: true,
         };
+        let changed = self.changed.iter();
+        let written = changed.filter(|key| !self.unsaved.contains(&key.vault));
+        self.in_file.extend(written.cloned());
         self.page.refresh(&self.state, &around);
         let Some(vm) = self.page.vm().cloned() else {
             assert!(self.paths.is_empty(), "a page while a vault is open");
@@ -305,8 +347,13 @@ impl Visitor {
 
         let health = self.state.vault_health().expect("open");
         let pending = health.findings(&self.now).pending;
-        drop(health);
         let rows = self.rows();
+        for row in rows.iter().filter(|row| row.state == RowState::Saved) {
+            let at = health.find(&row.key).expect("the entry");
+            assert!(!health.is_easy_or_waiting(at), "a mark before its estimate");
+            assert!(self.in_file.contains(&row.key), "a mark too early");
+        }
+        drop(health);
         let keys: BTreeSet<&EntryInVault> = rows.iter().map(|row| &row.key).collect();
         assert_eq!(keys.len(), rows.len(), "an entry stands there twice");
 
@@ -314,7 +361,9 @@ impl Visitor {
             self.known.iter().map(|known| (&known.key, known)).collect();
         for row in &rows {
             assert!(!known[&row.key].invented.in_trash, "one from the Trash");
-            assert!(!row.saved || self.changed.contains(&row.key));
+            let marked = row.state != RowState::NeedsCare;
+            assert!(!marked || self.changed.contains(&row.key));
+            assert!(row.state != RowState::Saved || self.reasons(known[&row.key]).is_empty());
         }
 
         // The entries that need care are the ones in the list.
@@ -333,7 +382,7 @@ impl Visitor {
         }
         let shown: BTreeSet<&EntryInVault> = rows
             .iter()
-            .filter(|row| !row.saved && !row.hidden)
+            .filter(|row| row.state == RowState::NeedsCare && !row.hidden)
             .map(|row| &row.key)
             .collect();
         assert_eq!(vm.count.unwrap_or(0), shown.len(), "the number in the head");
@@ -370,10 +419,10 @@ impl Visitor {
         if hidden.is_empty() {
             assert!(there.is_empty());
         } else {
-            assert!(texts.contains(&said), "{said}: {texts:?}");
             if self.shows_hidden {
                 assert_eq!(&there, hidden);
             } else {
+                assert!(texts.contains(&said), "{said}: {texts:?}");
                 assert!(there.is_empty());
             }
         }
@@ -390,17 +439,20 @@ impl Visitor {
         let nothing = said.contains("Nothing to do right now");
         let nothing_else = said.contains("Nothing else to do");
         let done = pending == 0 && open.is_empty();
+        let all = hidden.is_empty() && self.locked == 0 && self.unsaved.is_empty();
         if nothing {
-            assert!(done && hidden.is_empty() && self.locked == 0, "{said}");
+            assert!(done && all, "{said}");
         }
         if nothing_else {
-            assert!(done && !(hidden.is_empty() && self.locked == 0), "{said}");
+            assert!(done && !all, "{said}");
         }
         if said.contains("checked, on this Mac") || said.contains("checked on this Mac") {
             assert_eq!(pending, 0);
         }
         if let Beside::Overview(overview) = &vm.beside {
             assert_eq!(overview.locked.len(), self.locked);
+            assert_eq!(overview.unsaved.len(), self.unsaved.len());
+            assert!(overview.checks.is_empty() || self.unsaved.is_empty());
             assert_eq!(nothing || nothing_else, done);
             let named: usize = overview.counts.iter().map(|count| count.number).sum();
             assert_eq!(named, vm.count.unwrap_or(0));
@@ -439,7 +491,7 @@ impl Visitor {
     fn by_group(&self, vm: &SecurityVm) -> Vec<(String, EntryInVault)> {
         let mut group = String::new();
         let mut rows = Vec::new();
-        for item in &vm.items {
+        for item in vm.items.iter() {
             match item {
                 Item::Group(name) => group = name.to_string(),
                 Item::Entry(row) if !row.hidden => rows.push((group.clone(), row.key.clone())),
