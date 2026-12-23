@@ -18,8 +18,7 @@ pub(super) struct MergeSave {
     /// Whether the save is to be followed by a push, as for any other.
     pub(super) sync_after: bool,
     /// Whether the vault takes the merge also if the save fails. It has to
-    /// where the person may have chosen something, and where nothing would
-    /// bring the other side back.
+    /// where nothing brings the other side back with the next try.
     pub(super) keep_if_unsaved: bool,
 }
 

@@ -18,16 +18,25 @@ use keepass::error::DatabaseKeyError;
 use keepass::{Database, DatabaseKey};
 
 use super::{
-    DiskRevision, SaveError, SavePayload, StorageState, VaultDocument, acquire_save_lock,
-    acquire_target_lock, read_bounded_file,
+    DecodedDatabase, DiskRevision, SaveAbortHandle, SaveError, SavePayload, StorageState,
+    VaultDocument, acquire_save_lock, acquire_target_lock, read_bounded_file,
 };
+use crate::custom_icon::CustomIcons;
 use crate::keepass::limits::{self, LimitExceeded};
 use crate::keepass::{SaveTrouble, repository};
 
-/// What another program wrote, opened with the key of the document.
+/// What another program wrote, opened with the key of the document. Its icons
+/// are decoded, so that a merge with it can be put in place on the main
+/// thread.
 pub(crate) struct ChangedFile {
-    pub(crate) database: Database,
+    decoded: DecodedDatabase,
     revision: DiskRevision,
+}
+
+impl ChangedFile {
+    pub(crate) fn database(&self) -> &Database {
+        &self.decoded.database
+    }
 }
 
 /// Why the file can't be merged with. The message goes where macOS's own
@@ -82,7 +91,8 @@ impl StorageState {
 
 impl VaultDocument {
     /// Reads and decrypts the file as it is now, in the background: it waits
-    /// for the locks of the file and runs the key derivation.
+    /// for the locks of the file, runs the key derivation, and decodes the
+    /// icons the document doesn't have. `abort` stops it before the next one.
     ///
     /// From then on the document knows no revision of its file any more. A
     /// save that isn't a merge with what is there finds the file changed, even
@@ -90,10 +100,13 @@ impl VaultDocument {
     pub(crate) fn changed_file_reader(
         &self,
         target_path: &Path,
+        abort: &SaveAbortHandle,
     ) -> impl FnOnce() -> Result<ChangedFile, Unmergeable> + Send + 'static {
         let storage = Arc::clone(&self.storage);
         let key = self.database_key.clone();
+        let known = self.known_icons();
         let target_path = target_path.to_path_buf();
+        let abort = abort.clone();
         move || {
             let bytes = {
                 let mut storage = storage.lock().map_err(|_| SaveError::StorageState)?;
@@ -109,11 +122,16 @@ impl VaultDocument {
                 }
                 state.read_whatever_is_there()?
             };
-            Self::open_changed_file(&bytes, key)
+            Self::open_changed_file(&bytes, key, known, &abort)
         }
     }
 
-    fn open_changed_file(bytes: &[u8], key: DatabaseKey) -> Result<ChangedFile, Unmergeable> {
+    fn open_changed_file(
+        bytes: &[u8],
+        key: DatabaseKey,
+        known: CustomIcons,
+        abort: &SaveAbortHandle,
+    ) -> Result<ChangedFile, Unmergeable> {
         // Before the key derivation, and before a wrong key can hide it: a
         // merge into a format FerrisPass can't write would be lost work.
         if matches!(
@@ -122,10 +140,18 @@ impl VaultDocument {
         ) {
             return Err(SaveError::UnwritableFormat.into());
         }
+        let database = repository::parse_database_bytes(bytes, key)?;
         Ok(ChangedFile {
-            database: repository::parse_database_bytes(bytes, key)?,
+            decoded: DecodedDatabase::with_abort(database, known, abort)
+                .ok_or(SaveError::Aborted)?,
             revision: DiskRevision::from_bytes(bytes),
         })
+    }
+
+    /// The decoded icons of both sides, which is where a merge has its own
+    /// from.
+    pub(crate) fn known_icons_with(&self, file: &ChangedFile) -> CustomIcons {
+        self.known_icons().and(&file.decoded.icons)
     }
 
     /// A save of `merged` that replaces `over` and nothing else.

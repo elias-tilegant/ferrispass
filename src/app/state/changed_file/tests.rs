@@ -24,6 +24,7 @@ use crate::keepass::KeePassRepository;
 use crate::ui::windows::panel::tests::run_in_own_home;
 
 mod answer;
+mod icons;
 
 const PASSWORD: &str = "pw";
 
@@ -1193,7 +1194,7 @@ fn the_question_about_the_file_comes_before_the_cloud(cx: &mut TestAppContext) {
     assert!(matches!(
         app.state
             .read_with(cx, |state, _| state.sync_status.clone()),
-        SyncStatus::Failed(_)
+        SyncStatus::Waiting
     ));
 
     app.state

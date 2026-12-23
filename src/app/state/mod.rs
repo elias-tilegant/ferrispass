@@ -841,7 +841,8 @@ pub enum SaveStatus {
 pub enum SyncActivity {
     /// An operation is running, or a conflict is waiting for the user.
     Busy,
-    /// The last operation failed and the tick owns the retry.
+    /// The last operation failed or stopped before its end, and the tick owns
+    /// the next try.
     Failed,
     /// Connected and settled.
     Resting,
@@ -856,7 +857,7 @@ impl SyncActivity {
             | SyncStatus::Connecting
             | SyncStatus::Restoring
             | SyncStatus::Conflict(_) => SyncActivity::Busy,
-            SyncStatus::Failed(_) => SyncActivity::Failed,
+            SyncStatus::Failed(_) | SyncStatus::Waiting => SyncActivity::Failed,
             SyncStatus::Synced { .. } | SyncStatus::Idle => SyncActivity::Resting,
             SyncStatus::Disconnected | SyncStatus::Reconnect { .. } => SyncActivity::Inactive,
         }
@@ -909,6 +910,10 @@ pub enum SyncStatus {
     Conflict(Box<ConflictState>),
     /// Last operation failed. Caller (UI) decides whether to retry.
     Failed(String),
+    /// Nothing failed: a sync found something new in the cloud while the vault
+    /// can't be saved, because the person is asked about its file. The save
+    /// after the answer syncs, and so does the next check in the background.
+    Waiting,
     /// Refresh token is gone or revoked - user must re-run Connect. The
     /// optional `detail` carries the Azure `AADSTS…` reason (from
     /// `AuthError::InvalidGrant`) so the reconnect screen can tell the
@@ -1140,6 +1145,9 @@ pub enum Overlay {
     /// The same between the open vault and its file, which another program
     /// has changed.
     FileConflict,
+    /// What to do about the vault in front, whose last save failed. It goes
+    /// once the vault is saved.
+    NotSaved,
     /// Quick vault picker - recents list + filter + "Browse other…" row.
     /// Universal like `Settings`: reachable from any vault state, including
     /// Welcome and Unlock screens.
@@ -1186,6 +1194,8 @@ pub enum SyncTone {
     /// Needs the user's attention: sign-in expired, last sync failed, or a
     /// conflict is awaiting resolution (orange).
     Attention,
+    /// The sync goes on by itself once the vault is saved (muted).
+    Waiting,
     /// No cloud sync for this vault, or no vault open - local-only (muted).
     #[default]
     Neutral,
@@ -1350,6 +1360,7 @@ fn sync_status_label(status: &SyncStatus) -> Option<String> {
         )),
         SyncStatus::Conflict(_) => Some("Conflict".into()),
         SyncStatus::Failed(_) => Some("Sync failed".into()),
+        SyncStatus::Waiting => Some(crate::tr!("save.sync_waiting").to_string()),
         SyncStatus::Reconnect { .. } => Some("Sign-in expired".into()),
     }
 }
@@ -1381,6 +1392,7 @@ fn sync_status_tone(status: &SyncStatus) -> SyncTone {
         SyncStatus::Reconnect { .. } | SyncStatus::Failed(_) | SyncStatus::Conflict(_) => {
             SyncTone::Attention
         }
+        SyncStatus::Waiting => SyncTone::Waiting,
         SyncStatus::Disconnected => SyncTone::Neutral,
     }
 }

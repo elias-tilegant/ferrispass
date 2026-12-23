@@ -958,6 +958,12 @@ fn cli_text_key_uses(file: &str, source: &str) -> Vec<String> {
             "{file}:{line}: the command line tool reaches into i18n"
         ));
     }
+    // The rows of a question have a name for each of the two.
+    for line in code_lines(source, ".shown()") {
+        problems.push(format!(
+            "{file}:{line}: the command line tool takes a name made for the screen"
+        ));
+    }
     problems.extend(lookups_past_the_scan(file, source));
     problems
 }
@@ -969,6 +975,10 @@ fn the_cli_scan_catches_a_text_key() {
     assert_eq!(
         cli_text_key_uses("cli.rs", "let s = crate::tr!(\"common.cancel\");"),
         ["cli.rs:1: tr! in the command line tool"]
+    );
+    assert_eq!(
+        cli_text_key_uses("cli.rs", "fields.map(|field| field.label.shown())"),
+        ["cli.rs:1: the command line tool takes a name made for the screen"]
     );
     assert_eq!(
         cli_text_key_uses("cli.rs", "\nuse ferrispass::i18n::text;"),
@@ -1840,6 +1850,7 @@ fn the_panel_names_what_it_searches_and_where_vaults_are_switched() {
 const RENDER_CODE: &[&str] = &[
     "src/ui/ds",
     "src/ui/windows",
+    "src/ui/legacy/screens/not_saved.rs",
     "src/ui/legacy/screens/unlock.rs",
 ];
 

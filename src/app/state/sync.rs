@@ -557,28 +557,20 @@ impl AppState {
         match parsed {
             Ok(remote_db) => {
                 self.remote_kdf_confirmations.remove(target);
+                if self.asks_about(session.vault) {
+                    // The picks belong to the vault as it is, so the cloud
+                    // waits. The save after the answer pushes, and meets what
+                    // was read here once more.
+                    self.apply_sync_status_for_session(target, session, SyncStatus::Waiting, cx);
+                    return;
+                }
                 let report = crate::keepass::merge::diff(&local_db, &remote_db);
 
                 let editing = matches!(
                     self.overlay,
-                    Overlay::AddEntry
-                        | Overlay::EditEntry { .. }
-                        | Overlay::AddGroup { .. }
-                        | Overlay::FileConflict
+                    Overlay::AddEntry | Overlay::EditEntry { .. } | Overlay::AddGroup { .. }
                 );
                 let plan = RemoteMergePlan::of(&report, target_is_active, interactive, editing);
-                if plan == RemoteMergePlan::AutoMerge && self.asks_about(session.vault) {
-                    // The picks belong to the vault as it is, so the cloud
-                    // waits. The save after the answer pushes, and meets what
-                    // was read here once more.
-                    self.apply_sync_status_for_session(
-                        target,
-                        session,
-                        SyncStatus::Failed(crate::tr!("save.sync_waits").to_string()),
-                        cx,
-                    );
-                    return;
-                }
                 if plan == RemoteMergePlan::AutoMerge {
                     let auto_merged_count = report.remote_only.len() + report.auto_resolved.len();
                     // Whether the merge actually changes the *remote*. A pure
@@ -759,6 +751,10 @@ impl AppState {
     /// Finalise the conflict: build the merged DB from picks, save it
     /// locally, force-upload to SharePoint, dismiss the overlay.
     ///
+    /// The vault has the answer before it is written, as with
+    /// [`Self::apply_file_conflict`]: an edit in the meantime comes on top of
+    /// it, and the sync after that edit finds nothing left to ask.
+    ///
     /// Concurrency note: we send `If-Match: conflict.remote_etag` so a
     /// third device that wrote during the user's resolution surfaces as a
     /// fresh 412 → re-decrypt → re-diff → re-prompt. That's safer than
@@ -769,7 +765,7 @@ impl AppState {
             VaultStatus::Open { path, .. } => path.clone(),
             _ => return,
         };
-        let (merge_result, remote_etag, base_generation, history_entries, session) =
+        let (merge_result, remote_etag, mut base_generation, mut history_entries, session) =
             match &self.sync_status {
                 SyncStatus::Conflict(state) => (
                     crate::keepass::merge::apply_picks(
@@ -789,7 +785,7 @@ impl AppState {
                 ),
                 _ => return,
             };
-        if !self.sync_session_is_current(&target, session) {
+        if !self.sync_session_is_current(&target, session) || !self.has_sync_binding_for(&target) {
             return;
         }
         let merged = match merge_result {
@@ -805,6 +801,22 @@ impl AppState {
                 return;
             }
         };
+
+        // An answer counts only for the vault it was given for. If that has
+        // changed since, `commit_merged_for` saves it and asks again.
+        if let Some(document) = self.document_for_session(&target, session.vault)
+            && document.generation() == base_generation
+        {
+            // New icons show as none for as long as the save takes, which
+            // decodes them in the background and puts them in place.
+            let answered = DecodedDatabase::of_known(merged.clone(), document.known_icons());
+            self.replace_database_for_session(&target, session.vault, answered, cx);
+            if let Some(answered) = self.document_generation_for_session(&target, session.vault) {
+                base_generation = answered;
+            }
+            let entries = std::mem::take(&mut history_entries);
+            self.append_sync_history_for(&target, entries);
+        }
 
         // User-driven resolution - the "Synced · N merged" badge is reserved
         // for git-style silent merges where the user got no overlay at all.
@@ -840,7 +852,8 @@ impl AppState {
     /// merge. They're appended to the target vault's history only after
     /// the local save + reload succeeds (phase 1) - so a save failure
     /// can't leave phantom rows referencing changes that never
-    /// actually committed.
+    /// actually committed. A merge the user settled has none left here: the
+    /// vault took it, and its rows, when they did.
     ///
     /// `base_generation` is the document's mutation generation at the time
     /// `merged` was computed. The UI stays fully interactive while the
@@ -893,8 +906,9 @@ impl AppState {
             vault: session.vault,
             base_generation,
             sync_after: true,
-            // The person may have settled a conflict in it by hand. The sync
-            // after the next save merges with a change made since then again.
+            // Nothing else brings the other side back before the next sync.
+            // One that was settled by hand is in the vault already, and gets
+            // its icons here.
             keep_if_unsaved: true,
         };
         let merged_for_document = merged.clone();

@@ -321,7 +321,7 @@ impl ActionList {
 }
 
 /// The layers of an elevation as GPUI draws them.
-fn box_shadows(layers: &[Shadow]) -> Vec<BoxShadow> {
+pub fn box_shadows(layers: &[Shadow]) -> Vec<BoxShadow> {
     layers
         .iter()
         .map(|layer| BoxShadow {

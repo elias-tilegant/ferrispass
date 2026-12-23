@@ -43,6 +43,7 @@ A vault that does not open leaves an `UnlockFailure` (`src/app/unlock/failure.rs
 - A key file that can't be read is said at its own field, whose edge turns carmine, and the password field shows nothing of it. A folder counts as one that can't be read.
 - A sentence about the vault's file stays until the file has changed. When no password opens that file, the password field is emptied before it goes.
 - A Touch ID prompt that the user cancels or macOS withdraws leaves no error.
+- That the changes behind the lock were saved while the password was checked is good news, so it stands there as a hint and the field keeps its edge.
 - When "Forget Touch ID" cannot delete the password, the screen says that it is still in the keychain.
 - Caps Lock is named below the field while the field has the focus.
 

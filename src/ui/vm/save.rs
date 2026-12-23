@@ -8,6 +8,8 @@
 //! - Behind the lock nobody can look at an entry, delete one or choose between
 //!   two, so where that is needed the screen says to unlock the vault first.
 //! - That the changes are only in FerrisPass is said wherever they are.
+//! - The status bar has room for a few words and a button, and nothing in it
+//!   may be cut off. Everything else stands in the sheet the button opens.
 
 use gpui::SharedString;
 
@@ -17,6 +19,10 @@ use crate::tr;
 /// The sentences about a failed save, for a window to place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NotSaved {
+    /// What happened, in a few words.
+    pub in_short: SharedString,
+    /// What happened, without a word about the save.
+    pub why: SharedString,
     /// What happened.
     pub said: SharedString,
     /// Where the changes are, unless they are in the file as well.
@@ -39,6 +45,8 @@ pub fn not_saved(trouble: SaveTrouble, locked: bool) -> NotSaved {
     let (why, next) = match trouble {
         SaveTrouble::Unconfirmed => {
             return NotSaved {
+                in_short: in_short(trouble),
+                why: tr!("save.unconfirmed"),
                 said: tr!("save.unconfirmed"),
                 still_here: None,
                 next: tr!("save.next.keeps_trying"),
@@ -84,18 +92,105 @@ pub fn not_saved(trouble: SaveTrouble, locked: bool) -> NotSaved {
         _ => tr!("save.next.unlock_to_see"),
     };
     NotSaved {
-        said: tr!("save.not_saved", why = why),
+        in_short: in_short(trouble),
+        said: tr!("save.not_saved", why = &why),
+        why,
         still_here: Some(tr!("save.still_here")),
         next,
     }
 }
 
+fn in_short(trouble: SaveTrouble) -> SharedString {
+    let why = match trouble {
+        SaveTrouble::Unconfirmed => return tr!("save.short.unconfirmed"),
+        SaveTrouble::NoRoom => tr!("save.short.no_room"),
+        SaveTrouble::InUse => tr!("save.short.in_use"),
+        SaveTrouble::Other => tr!("save.short.not_written"),
+        SaveTrouble::NotAllowed => tr!("save.short.not_allowed"),
+        SaveTrouble::Missing => tr!("save.short.missing"),
+        SaveTrouble::ChangedElsewhere => tr!("save.short.changed_elsewhere"),
+        SaveTrouble::JustChanged => tr!("save.short.just_changed"),
+        SaveTrouble::BothChanged => tr!("save.short.both_changed"),
+        SaveTrouble::OtherKey => tr!("save.short.other_key"),
+        SaveTrouble::NoVault => tr!("save.short.no_vault"),
+        SaveTrouble::CostQuestion => tr!("save.short.cost_question"),
+        SaveTrouble::TooLarge => tr!("save.short.too_large"),
+        SaveTrouble::FileTooLarge => tr!("save.short.file_too_large"),
+        SaveTrouble::FileTooCostly => tr!("save.short.file_too_costly"),
+        SaveTrouble::SecondName => tr!("save.short.second_name"),
+        SaveTrouble::OldFormat => tr!("save.short.old_format"),
+    };
+    tr!("save.in_short", why = why)
+}
+
+/// The button next to the reason in the status bar. Behind the lock there is
+/// none: the screen above the bar says all of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InTheBar {
+    /// Opens the sheet with the rest.
+    WhatToDo,
+    /// Leads to the question about two versions, which is the sheet for that.
+    Choose,
+}
+
+impl InTheBar {
+    pub fn of(trouble: SaveTrouble) -> Self {
+        match trouble {
+            SaveTrouble::BothChanged => Self::Choose,
+            _ => Self::WhatToDo,
+        }
+    }
+
+    pub fn label(self) -> SharedString {
+        match self {
+            Self::WhatToDo => tr!("save.what_to_do"),
+            Self::Choose => tr!("save.choose"),
+        }
+    }
+}
+
+/// The button of the sheet that does something about it, if FerrisPass can.
+/// Either way it is a save: with two versions of the same thing, that finds
+/// the question again and brings it up.
+pub fn action(trouble: SaveTrouble) -> Option<SharedString> {
+    match trouble {
+        SaveTrouble::BothChanged => Some(tr!("save.choose")),
+        _ if trouble.remedy().saving_again_helps() => Some(tr!("save.again")),
+        _ => None,
+    }
+}
+
+/// Everything there is to say about a failed save over the open vault, in the
+/// order in which it is read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sheet {
+    pub title: SharedString,
+    pub sentences: Vec<SharedString>,
+    /// The error in its own words, where FerrisPass has no better name for it.
+    pub exactly: Option<SharedString>,
+    pub action: Option<SharedString>,
+}
+
+/// `message` is the error in its own words.
+pub fn sheet(trouble: SaveTrouble, message: &str) -> Sheet {
+    let text = not_saved(trouble, false);
+    Sheet {
+        title: text.in_short,
+        sentences: [Some(text.why), text.still_here, Some(text.next)]
+            .into_iter()
+            .flatten()
+            .collect(),
+        exactly: (trouble == SaveTrouble::Other).then(|| tr!("save.exactly", error = message)),
+        action: action(trouble),
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::keepass::Remedy;
 
-    const ALL: [SaveTrouble; 17] = [
+    pub(crate) const ALL: [SaveTrouble; 17] = [
         SaveTrouble::NoRoom,
         SaveTrouble::InUse,
         SaveTrouble::Unconfirmed,

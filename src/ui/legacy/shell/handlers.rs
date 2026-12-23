@@ -66,6 +66,15 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The sheet's default button, unless the focus is on one of them.
+        if matches!(self.state.read(cx).overlay(), Overlay::NotSaved) {
+            if self.save_advice_focus.is_focused(window) {
+                self.take_save_advice(window, cx);
+            } else {
+                cx.propagate();
+            }
+            return;
+        }
         // The Enter keybinding is global, but pressing Enter inside an
         // overlay (vault switcher, conflict picker, …) shouldn't also
         // submit the underlying unlock prompt. The overlay's own Input
@@ -74,8 +83,8 @@ impl AppShell {
             return;
         }
         // The binding comes before the button with the focus, which takes
-        // Return as a click.
-        if self.return_belongs_to_a_button(window, cx) {
+        // Return as a click. Over an open vault there is nothing to send.
+        if self.lock_screen(window, cx).is_none() || self.return_belongs_to_a_button(window, cx) {
             cx.propagate();
             return;
         }
@@ -544,7 +553,46 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Whatever comes of it shows in the status bar, and a question about
+        // the file needs the window.
+        self.close_save_advice(cx);
         self.state.update(cx, |state, cx| state.save_on_request(cx));
+    }
+
+    pub(crate) fn save_advice_focus(&self) -> &FocusHandle {
+        &self.save_advice_focus
+    }
+
+    /// Opens the sheet that says what to do about a vault that is not saved.
+    pub(crate) fn show_save_advice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let opened = self.state.update(cx, |state, cx| {
+            let failed = state.save_advice().is_some();
+            if failed {
+                state.open_overlay(Overlay::NotSaved, cx);
+            }
+            failed
+        });
+        if opened {
+            window.focus(&self.save_advice_focus, cx);
+        }
+    }
+
+    pub(crate) fn close_save_advice(&mut self, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            if matches!(state.overlay(), Overlay::NotSaved) {
+                state.close_overlay(cx);
+            }
+        });
+    }
+
+    /// Does what the default button of the sheet does.
+    fn take_save_advice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let advice = self.state.read(cx).save_advice();
+        let action = advice.and_then(|(trouble, _)| crate::ui::vm::save::action(trouble));
+        match action {
+            Some(_) => self.on_action_save_vault(&SaveVault, window, cx),
+            None => self.close_save_advice(cx),
+        }
     }
 
     pub(super) fn on_action_edit_entry(

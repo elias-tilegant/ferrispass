@@ -33,7 +33,8 @@ pub const FAVORITE_TAG: &str = "Favorite";
 /// A database with its custom icons decoded: the only form in which
 /// [`VaultDocument::replace_database`] takes one. A merge can bring in icons
 /// that take seconds to decode, so whoever has a new database makes this of
-/// it in the background, and the main thread only puts it in place.
+/// it in the background, and the main thread only puts it in place. What the
+/// person has chosen goes into the vault at once, through [`Self::of_known`].
 pub(crate) struct DecodedDatabase {
     database: Database,
     icons: CustomIcons,
@@ -43,7 +44,7 @@ impl DecodedDatabase {
     /// Decodes the icons that `known`, those of the document the database is
     /// for, does not have yet.
     pub(crate) fn new(database: Database, known: CustomIcons) -> Self {
-        let mut icons = known;
+        let mut icons = known.catching_up();
         // Built to be thrown away. It asks for the same icons in the same
         // order as the snapshot of the document will, so the same ones fit
         // into the budget and none is left to decode then.
@@ -60,6 +61,16 @@ impl DecodedDatabase {
     ) -> Option<Self> {
         let decoded = Self::new(database, known.asking(abort));
         (!abort.is_aborted()).then_some(decoded)
+    }
+
+    /// For the main thread: decodes nothing. An icon `known` doesn't have
+    /// shows as none until a merge in the background or the next unlock has
+    /// decoded it.
+    pub(crate) fn of_known(database: Database, known: CustomIcons) -> Self {
+        Self {
+            database,
+            icons: known.only_known(),
+        }
     }
 }
 

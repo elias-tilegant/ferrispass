@@ -123,6 +123,11 @@ lock:
   choose_vault:
     en: Choose another vault
     de: Anderen Tresor wählen
+  # No error: the changes that waited went into the file while the password was
+  # being checked. Once more, and the vault opens from its file.
+  saved_meanwhile:
+    en: Your changes are saved now. Unlock the vault once more.
+    de: Deine Änderungen sind jetzt gesichert. Entsperre den Tresor noch einmal.
   # One sentence each, next to the field or the button it is about.
   error:
     nothing_entered:
@@ -140,11 +145,6 @@ lock:
     only_the_file:
       en: This opens only the file. Your unsaved changes open with the earlier password or key file.
       de: Damit öffnest du nur die Datei. Deine nicht gesicherten Änderungen öffnest du mit dem bisherigen Passwort oder der bisherigen Schlüsseldatei.
-    # The changes that waited went into the file while the password was being
-    # checked. Once more, and the vault opens from its file.
-    saved_meanwhile:
-      en: Your changes are saved now. Unlock the vault once more.
-      de: Deine Änderungen sind jetzt gesichert. Entsperre den Tresor noch einmal.
     key_file:
       en: The key file can't be read. Check its path.
       de: Die Schlüsseldatei lässt sich nicht lesen. Prüf ihren Pfad.

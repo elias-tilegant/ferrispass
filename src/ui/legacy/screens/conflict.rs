@@ -22,8 +22,9 @@ use gpui_component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex, v_f
 
 use crate::app::SyncStatus;
 use crate::keepass::merge::{
-    ConflictKind, ConflictReport, EntryConflict, EntryView, FieldDiff, MetadataConflict,
+    ConflictKind, ConflictReport, EntryConflict, EntryView, FieldDiff, FieldName, MetadataConflict,
     Resolutions, Side,
+    words::{hidden, place},
 };
 use crate::ui::app_shell::AppShell;
 use crate::ui::icons::AppIcon;
@@ -224,12 +225,11 @@ impl Words {
     fn below_the_title(&self, device: &str, modified: Option<chrono::NaiveDateTime>) -> String {
         let shown = "%Y-%m-%d %H:%M";
         let modified = match modified {
-            // A vault has its times in UTC.
-            Some(at) if self.about_the_file => {
+            // A vault has its times in UTC, and a row below may have one too.
+            Some(at) => {
                 let at = at.and_utc().with_timezone(&chrono::Local);
                 at.format(shown).to_string()
             }
-            Some(at) => at.format(shown).to_string(),
             None if self.about_the_file => String::new(),
             None => "-".into(),
         };
@@ -452,7 +452,8 @@ fn metadata_conflict_block(
             .fields
             .iter()
             .map(|field| ConflictRow {
-                label: field.label.clone(),
+                label: field.label.shown(),
+                notes: field.label == FieldName::Notes,
                 value: match side {
                     Side::Local => field.local.clone(),
                     Side::Remote => field.remote.clone(),
@@ -506,17 +507,13 @@ fn group_conflict_block(
     words: &Words,
     cx: &mut Context<AppShell>,
 ) -> AnyElement {
-    let subtitle = if conflict.path.is_empty() {
-        conflict.name.clone()
-    } else {
-        format!("{} > {}", conflict.path.join(" > "), conflict.name)
-    };
     let rows = |side: Side| -> Vec<ConflictRow> {
         conflict
             .fields
             .iter()
             .map(|field| ConflictRow {
-                label: field.label.clone(),
+                label: field.label.shown(),
+                notes: field.label == FieldName::Notes,
                 value: match side {
                     Side::Local => field.local.clone(),
                     Side::Remote => field.remote.clone(),
@@ -532,7 +529,7 @@ fn group_conflict_block(
                 .text_xs()
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(palette::text_muted())
-                .child(format!("{} · {subtitle}", words.group)),
+                .child(which_folder(&conflict, words)),
         )
         .child(
             h_flex()
@@ -561,10 +558,18 @@ fn group_conflict_block(
         .into_any_element()
 }
 
+fn which_folder(conflict: &crate::keepass::merge::GroupConflict, words: &Words) -> String {
+    let mut folders = conflict.path.clone();
+    folders.push(conflict.name.clone());
+    format!("{} · {}", words.group, place(&folders))
+}
+
 /// One labelled row of a conflict column, already reduced to the string the
 /// screen shows. Entry rows redact the password before it gets here.
 struct ConflictRow {
-    label: Cow<'static, str>,
+    label: String,
+    /// Written text, and not a value to compare letter by letter.
+    notes: bool,
     value: String,
     differs: bool,
 }
@@ -581,7 +586,8 @@ fn conflict_block(
         .fields
         .iter()
         .map(|field| ConflictRow {
-            label: field.label.clone(),
+            label: field.label.shown(),
+            notes: field.label == FieldName::Notes,
             value: conflict_field_value(&conflict.local, field, Side::Local).into_owned(),
             differs: field.differs,
         })
@@ -590,7 +596,8 @@ fn conflict_block(
         .fields
         .iter()
         .map(|field| ConflictRow {
-            label: field.label.clone(),
+            label: field.label.shown(),
+            notes: field.label == FieldName::Notes,
             value: conflict_field_value(&conflict.remote, field, Side::Remote).into_owned(),
             differs: field.differs,
         })
@@ -723,13 +730,15 @@ fn column(
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .child(title.clone()),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(palette::text_muted())
-                                .font_family("JetBrains Mono")
-                                .child(below),
-                        ),
+                        .when(!below.is_empty(), |this| {
+                            this.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(palette::text_muted())
+                                    .font_family("JetBrains Mono")
+                                    .child(below),
+                            )
+                        }),
                 )
                 .child(pick_chip),
         );
@@ -783,11 +792,7 @@ fn column(
                     div()
                         .text_xs()
                         .text_color(palette::text())
-                        .font_family(if f.label == "Notes" {
-                            ""
-                        } else {
-                            "JetBrains Mono"
-                        })
+                        .font_family(if f.notes { "" } else { "JetBrains Mono" })
                         .child(value.to_owned()),
                 ),
         );
@@ -805,13 +810,11 @@ fn column(
 /// secrets of one length redact to one string, and a screen that shows it
 /// twice is asking the user to choose between two cells it never told apart.
 fn conflict_field_value<'a>(view: &'a EntryView, field: &'a FieldDiff, side: Side) -> Cow<'a, str> {
-    match field.label.as_ref() {
-        "Password" if field.sides_read_alike => Cow::Owned(format!(
-            "{} ({})",
-            redact_password(&view.password),
-            side.own_words()
-        )),
-        "Password" => Cow::Owned(redact_password(&view.password)),
+    match &field.label {
+        FieldName::Password if field.sides_read_alike => {
+            Cow::Owned(side.told_apart(&redact_password(&view.password)))
+        }
+        FieldName::Password => Cow::Owned(redact_password(&view.password)),
         _ => match side {
             Side::Local => Cow::Borrowed(&field.local),
             Side::Remote => Cow::Borrowed(&field.remote),
@@ -823,7 +826,7 @@ fn redact_password(password: &str) -> String {
     if password.is_empty() {
         String::new()
     } else {
-        format!("••• ({} chars)", password.chars().count())
+        hidden(password.chars().count())
     }
 }
 
@@ -969,7 +972,8 @@ impl ConflictSnapshot {
 #[cfg(test)]
 mod tests {
     use super::{
-        ConflictSnapshot, EntryView, FieldDiff, Side, Words, conflict_field_value, redact_password,
+        ConflictSnapshot, EntryView, FieldDiff, FieldName, Side, Words, conflict_field_value,
+        redact_password,
     };
 
     fn entry_view(password: &str) -> EntryView {
@@ -991,10 +995,10 @@ mod tests {
         }
     }
 
-    /// The sync's screen shows what it always has. A file's times are the
-    /// vault's, in UTC, and a person reads them as those of this Mac.
+    /// The times of a vault are in UTC, and a person reads them as those of
+    /// this Mac. The head of a column says the same time as its rows.
     #[test]
-    fn a_question_about_the_file_shows_the_time_here() {
+    fn a_question_shows_the_time_here() {
         use chrono::TimeZone as _;
         let snapshot = ConflictSnapshot::of(&Default::default(), &Default::default());
         let here = chrono::Local
@@ -1006,9 +1010,37 @@ mod tests {
         assert_eq!(file.below_the_title("", Some(utc)), "2026-12-23 18:35");
         assert_eq!(file.below_the_title("", None), "");
         let sync = Words::of_a_sync(&snapshot);
-        let shown = format!("Local · {}", utc.format("%Y-%m-%d %H:%M"));
-        assert_eq!(sync.below_the_title("Local · ", Some(utc)), shown);
+        let shown = sync.below_the_title("Local · ", Some(utc));
+        assert_eq!(shown, "Local · 2026-12-23 18:35");
         assert_eq!(sync.below_the_title("Local · ", None), "Local · -");
+    }
+
+    /// The outermost folder is the vault, and most programs give it no name.
+    #[test]
+    fn a_folder_is_shown_without_an_empty_step() {
+        let words = Words::of_a_file(&ConflictSnapshot::of(
+            &Default::default(),
+            &Default::default(),
+        ));
+        for (path, name, shown) in [
+            (vec![""], "Work", "Folder · Work"),
+            (vec!["", "Work"], "Mail", "Folder · Work > Mail"),
+            (vec!["Private"], "Work", "Folder · Private > Work"),
+            (
+                vec!["", ""],
+                "Mail",
+                "Folder · Folder without a name > Mail",
+            ),
+            (vec![], "", "Folder · Top level"),
+        ] {
+            let conflict = crate::keepass::merge::GroupConflict {
+                id: String::new(),
+                name: name.into(),
+                path: path.into_iter().map(String::from).collect(),
+                fields: Vec::new(),
+            };
+            assert_eq!(super::which_folder(&conflict, &words), shown);
+        }
     }
 
     #[test]
@@ -1016,13 +1048,13 @@ mod tests {
         let password = "correct horse battery staple";
         let rendered = redact_password(password);
 
-        assert_eq!(rendered, "••• (28 chars)");
+        assert_eq!(rendered, "••• (28 characters)");
         assert!(!rendered.contains(password));
     }
 
     #[test]
     fn password_redaction_counts_characters_and_preserves_empty_state() {
-        assert_eq!(redact_password("pässwörd"), "••• (8 chars)");
+        assert_eq!(redact_password("pässwörd"), "••• (8 characters)");
         assert_eq!(redact_password(""), "");
     }
 
@@ -1031,21 +1063,21 @@ mod tests {
         let view = entry_view("screen-secret");
         let unsafe_diff = FieldDiff {
             sides_read_alike: false,
-            label: "Password".into(),
+            label: FieldName::Password,
             local: "must-not-render".into(),
             remote: "must-not-render".into(),
             differs: true,
         };
 
         let rendered = conflict_field_value(&view, &unsafe_diff, Side::Local);
-        assert_eq!(rendered, "••• (13 chars)");
+        assert_eq!(rendered, "••• (13 characters)");
         assert!(!rendered.contains("screen-secret"));
         assert!(!rendered.contains("must-not-render"));
     }
 
     /// Two secrets of one length redact to one string, and the screen builds
     /// the password cell itself rather than taking the row's, so the row's
-    /// own disambiguation never reached it: both columns read `••• (8 chars)`
+    /// own disambiguation never reached it: both columns read `••• (8 characters)`
     /// while the user was being asked to choose between them.
     #[test]
     fn two_passwords_of_one_length_do_not_render_the_same_cell() {
@@ -1055,9 +1087,9 @@ mod tests {
         remote.password = "bbbbbbbb".to_string().into();
         let field = FieldDiff {
             sides_read_alike: true,
-            label: "Password".into(),
-            local: "••• (8 chars) (this copy)".into(),
-            remote: "••• (8 chars) (other copy)".into(),
+            label: FieldName::Password,
+            local: "••• (8 characters) · your version".into(),
+            remote: "••• (8 characters) · the other version".into(),
             differs: true,
         };
 
@@ -1074,17 +1106,17 @@ mod tests {
         view.title = "protected-title".into();
         let field = FieldDiff {
             sides_read_alike: false,
-            label: "Title".into(),
-            local: "••• (15 chars)".into(),
-            remote: "••• (12 chars)".into(),
+            label: FieldName::Title,
+            local: "••• (15 characters)".into(),
+            remote: "••• (12 characters)".into(),
             differs: true,
         };
 
         let local = conflict_field_value(&view, &field, Side::Local);
         let remote = conflict_field_value(&view, &field, Side::Remote);
 
-        assert_eq!(local, "••• (15 chars)");
-        assert_eq!(remote, "••• (12 chars)");
+        assert_eq!(local, "••• (15 characters)");
+        assert_eq!(remote, "••• (12 characters)");
         assert!(!local.contains("protected-title"));
     }
 
@@ -1092,17 +1124,17 @@ mod tests {
     fn non_password_rows_preserve_each_side_and_empty_values() {
         let view = entry_view("");
         for (label, local, remote) in [
-            ("OTP", "••• (32 chars)", ""),
-            ("Tags", "work, admin", "work"),
+            (FieldName::Otp, "••• (32 characters)", ""),
+            (FieldName::Tags, "work, admin", "work"),
             (
-                "Additional fields",
-                "API_KEY = ••• (12 chars)",
+                FieldName::AdditionalFields,
+                "API_KEY = ••• (12 characters)",
                 "SAP_HOST = example.invalid",
             ),
         ] {
             let field = FieldDiff {
                 sides_read_alike: false,
-                label: label.into(),
+                label,
                 local: local.into(),
                 remote: remote.into(),
                 differs: true,

@@ -206,12 +206,33 @@ fn the_question_can_wait_and_is_a_click_away(cx: &mut TestAppContext) {
     assert!(app.there("apply-resolution", cx));
     app.click("conflict-cancel", cx);
     assert!(!app.there("apply-resolution", cx));
-    app.click("status-save-retry", cx);
+    app.press(&crate::tr!("save.choose"), cx);
     app.click("conflict-all-remote", cx);
     app.click("apply-resolution", cx);
     app.is_saved(cx);
     assert_eq!(app.saved_username().as_deref(), Some("theirs"));
-    assert!(!app.there("status-save-retry", cx));
+    assert!(!app.there("status-save-help", cx));
+}
+
+/// "Save again" in the sheet about a save that failed can find two versions.
+/// Then the question takes the place of the sheet.
+#[gpui::test]
+fn saving_again_from_the_sheet_leads_to_the_question(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.change_both(true, cx);
+    let away = app.path.with_extension("away");
+    std::fs::rename(&app.path, &away).expect("the file moves");
+    app.save(cx);
+    std::fs::rename(&away, &app.path).expect("the file comes back");
+    app.press(&crate::tr!("save.what_to_do"), cx);
+    assert!(app.there("not-saved", cx));
+    app.press(&crate::tr!("save.again"), cx);
+    assert!(!app.there("not-saved", cx));
+    app.click("conflict-all-local", cx);
+    app.click("apply-resolution", cx);
+    app.is_saved(cx);
+    assert_eq!(app.saved_username().as_deref(), Some("ours"));
+    take_error_notice();
 }
 
 /// Behind the lock there is a way back into the vault next to the one that

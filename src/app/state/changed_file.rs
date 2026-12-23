@@ -119,10 +119,11 @@ impl AppState {
 
     fn look_at_the_file(&mut self, merge: FileMerge, cx: &mut Context<Self>) {
         let document = self.document_for_session(&merge.target, merge.vault);
-        let Some(read) = document.map(|document| document.changed_file_reader(&merge.target))
-        else {
+        let writer = self.saves_in_flight.get(&merge.target);
+        let (Some(document), Some(writer)) = (document, writer) else {
             return self.the_vault_is_gone(&merge, cx);
         };
+        let read = document.changed_file_reader(&merge.target, &writer.abort);
         let task = cx.background_spawn(async move { read() });
         cx.spawn(async move |this, cx| {
             let file = task.await;
@@ -158,7 +159,7 @@ impl AppState {
             return self.the_vault_is_gone(&merge, cx);
         };
         let base_generation = document.generation();
-        let report = diff(document.database(), &file.database);
+        let report = diff(document.database(), file.database());
         let in_front = self.is_active_vault(&merge.target)
             && self.active_vault_session_id == Some(merge.vault);
         let plan = RemoteMergePlan::of(
@@ -170,7 +171,7 @@ impl AppState {
         if plan == RemoteMergePlan::AutoMerge {
             let merged = apply_picks(
                 document.database(),
-                &file.database,
+                file.database(),
                 &Resolutions::default(),
                 &report,
             );
@@ -264,9 +265,9 @@ impl AppState {
         let brings_something = has_something_new(&merged, document.database());
         // FerrisPass never changes the cipher or the cost of a vault, so if
         // they differ, somebody has set them in the other program.
-        merged.config = file.database.config.clone();
+        merged.config = file.database().config.clone();
         let payload = document.save_payload_over(merged.clone(), file);
-        let known_icons = document.known_icons();
+        let known_icons = document.known_icons_with(file);
         let save = MergeSave {
             target: merge.target.clone(),
             vault: merge.vault,
@@ -389,7 +390,8 @@ impl AppState {
     ///
     /// The vault has the answer before it is written, so an edit in the
     /// meantime comes on top of it. That makes it an ordinary save from here
-    /// on, with the retries, the lock and the discard of any other.
+    /// on, with the retries, the lock and the discard of any other. The icons
+    /// of the file were decoded before it was asked about.
     pub fn apply_file_conflict(&mut self, cx: &mut Context<Self>) {
         if self.overlay != Overlay::FileConflict {
             return;
@@ -414,10 +416,10 @@ impl AppState {
             self.request_save_for_session(target, vault, true, cx);
             return;
         }
-        match apply_picks(document.database(), &file.database, &picks, &report) {
+        match apply_picks(document.database(), file.database(), &picks, &report) {
             Ok(mut merged) => {
-                merged.config = file.database.config.clone();
-                let merged = DecodedDatabase::new(merged, document.known_icons());
+                merged.config = file.database().config.clone();
+                let merged = DecodedDatabase::of_known(merged, document.known_icons_with(&file));
                 self.replace_database_for_session(&target, vault, merged, cx);
                 self.request_save_over(target, vault, &file, cx);
             }

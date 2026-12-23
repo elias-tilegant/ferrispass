@@ -66,6 +66,9 @@ impl AppShell {
         if matches!(overlay, Overlay::WhatsNew { .. }) {
             return Some(crate::ui::screens::whats_new::render(self, cx));
         }
+        if matches!(overlay, Overlay::NotSaved) {
+            return crate::ui::screens::not_saved::render(self, cx);
+        }
         if matches!(overlay, Overlay::About) {
             return Some(crate::ui::screens::about::render(self, cx));
         }
