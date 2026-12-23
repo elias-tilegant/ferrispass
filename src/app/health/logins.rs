@@ -15,7 +15,9 @@
 //!
 //! An entry that names no place is one login with an entry of the same title
 //! and user, or with its own copy in another vault. An entry without a user
-//! is one login with the first at its place.
+//! is one login with the first at its place, or with the first of its title
+//! when it names no place either. Two different users are never one login,
+//! also not through a third entry that names none.
 //!
 //! So a copy in another folder, the same login in two vaults, and
 //! `example.com` next to `accounts.example.com` are one login; two users of
@@ -188,7 +190,8 @@ fn is_a_domain(host: &str) -> bool {
 /// The logins found so far, by what an entry can be recognised by.
 #[derive(Default)]
 struct Known<'a> {
-    count: usize,
+    /// The user of each login, empty while none of its entries names one.
+    users: Vec<String>,
     by_place: HashMap<(Place, String), usize>,
     first_at_place: HashMap<Place, usize>,
     by_title: HashMap<(String, String), usize>,
@@ -202,12 +205,22 @@ impl<'a> Known<'a> {
             Some(place) => self.at_place(place, &traits.user),
             None => self.without_place(traits),
         };
+        let login = login.filter(|login| self.may_be(*login, &traits.user));
         let login = login.unwrap_or_else(|| {
-            self.count += 1;
-            self.count - 1
+            self.users.push(String::new());
+            self.users.len() - 1
         });
+        if self.users[login].is_empty() {
+            self.users[login].clone_from(&traits.user);
+        }
         self.remember(traits, login);
         login
+    }
+
+    /// Whether `user` can be the one of this login: nothing says otherwise.
+    fn may_be(&self, login: usize, user: &str) -> bool {
+        let known = &self.users[login];
+        user.is_empty() || known.is_empty() || known == user
     }
 
     fn at_place(&self, place: &Place, user: &str) -> Option<usize> {
@@ -229,11 +242,10 @@ impl<'a> Known<'a> {
         if traits.user.is_empty() {
             return self.first_with_title.get(&traits.title).copied();
         }
-        let same = |user: &str| {
-            let key = (traits.title.clone(), user.to_string());
-            self.by_title.get(&key).copied()
-        };
-        same(&traits.user).or_else(|| same(""))
+        // An entry of the same title that names no user does not say that it
+        // is this one, so these are two.
+        let key = (traits.title.clone(), traits.user.clone());
+        self.by_title.get(&key).copied()
     }
 
     fn remember(&mut self, traits: &Traits<'a>, login: usize) {

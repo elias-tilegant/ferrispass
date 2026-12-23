@@ -1,6 +1,8 @@
-//! The rules one by one. `random_tests` holds what is true for any vault.
+//! The rules one by one. The random test of the page holds what is true for
+//! any vault.
 
 use chrono::{FixedOffset, NaiveDate, TimeDelta};
+use proptest::prelude::*;
 
 use super::leaving::{Past, Standing, end_of, judge};
 use super::*;
@@ -122,6 +124,24 @@ fn a_copy_is_the_same_login() {
     let mut two = [entry(untitled, "", ""), entry(untitled, "", "")];
     two[1].id = "another".into();
     assert_eq!(places(&two), 2);
+}
+
+/// An entry without a user does not make one login of two people.
+#[test]
+fn two_users_are_never_one_login() {
+    let router = entry("Admin", "", "https://router.example");
+    let anna = entry("Admin", "anna", "");
+    let bert = entry("Admin", "bert", "");
+    assert_eq!(places(&[router.clone(), anna.clone(), bert.clone()]), 3);
+    assert_eq!(places(&[bert, router, anna.clone()]), 3);
+    // Copies of one entry in two vaults, and in one of them somebody else has
+    // taken it over.
+    let mut taken_over = entry("Admin", "carl", "");
+    taken_over.id = anna.id.clone();
+    assert_eq!(places(&[anna.clone(), taken_over.clone()]), 2);
+    let mut nobody = entry("Admin", "", "");
+    nobody.id = anna.id.clone();
+    assert_eq!(places(&[anna, nobody, taken_over]), 2);
 }
 
 /// An entry that names less joins one that names more, wherever it stands.
@@ -457,4 +477,33 @@ fn the_last_day_belongs_to_the_one_who_leaves() {
     let berlin = FixedOffset::east_opt(3600).expect("a zone");
     assert_eq!(end_of(day, &berlin), at("2026-11-30T23:00:00Z"));
     assert_eq!(end_of(day, &Utc), at(DAY));
+}
+
+proptest! {
+    /// Whatever the entries say: two that name different users or different
+    /// places are two logins, and an entry more never makes them one.
+    #[test]
+    fn what_differs_is_never_one_login(
+        entries in proptest::collection::vec((0usize..3, 0usize..4, 0usize..3, 0usize..5), 2..7),
+    ) {
+        let entries: Vec<VaultEntry> = entries
+            .iter()
+            .map(|(title, user, url, id)| {
+                let title = ["Admin", "Router", ""][*title];
+                let user = ["", "anna", "bert", "carl"][*user];
+                let url = ["", "https://a.example", "https://b.example"][*url];
+                let mut entry = entry(title, user, url);
+                entry.id = format!("id {id}");
+                entry
+            })
+            .collect();
+        let logins = logins::logins(entries.iter());
+        let differ = |one: &str, other: &str| !one.is_empty() && !other.is_empty() && one != other;
+        for (one, login) in entries.iter().zip(&logins) {
+            for (other, its_login) in entries.iter().zip(&logins) {
+                let two = differ(&one.username, &other.username) || differ(&one.url, &other.url);
+                prop_assert!(!two || login != its_login, "{one:?} and {other:?}");
+            }
+        }
+    }
 }
