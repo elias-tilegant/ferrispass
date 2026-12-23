@@ -70,6 +70,65 @@ editor:
     hide_other:
       en: Hide the other value
       de: Den anderen Wert verbergen
+  # In front of the fields, and in the line that offers what can be added.
+  label:
+    website:
+      en: Website
+      de: Website
+    address:
+      en: Address
+      de: Adresse
+    # The app that opens a server: SSH, RDP or VNC.
+    connect_with:
+      en: Connect with
+      de: Verbinden mit
+    port:
+      en: Port
+      de: Port
+    # The app for remote access.
+    app:
+      en: App
+      de: Programm
+    portal:
+      en: Portal
+      de: Portal
+    user:
+      en: User
+      de: Benutzer
+    password:
+      en: Password
+      de: Passwort
+    sid:
+      en: SID
+      de: SID
+    role:
+      en: Role
+      de: Rolle
+    system_line:
+      en: System line
+      de: Systemlinie
+    server:
+      en: Server
+      de: Server
+    notes:
+      en: Notes
+      de: Notizen
+    # An entry that is nothing but a note, and its only field.
+    note:
+      en: Note
+      de: Notiz
+    valid_until:
+      en: Valid until
+      de: Gültig bis
+    tags:
+      en: Tags
+      de: Schlagwörter
+    own_field:
+      en: Custom field
+      de: Eigenes Feld
+    file:
+      en: File
+      de: Datei
   # Under a field that was changed, and in the line above all fields.
   check:
     system_number:

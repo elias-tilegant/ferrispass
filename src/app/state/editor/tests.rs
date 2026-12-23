@@ -37,7 +37,7 @@ fn bench(cx: &mut TestAppContext) -> Bench {
         state.open_for_test(PathBuf::from(AWAY), document);
         state.open_editor(&entry).expect("the entry")
     });
-    editor.set_text(&EntryField::Password, "first try");
+    editor.set_text(EntryField::Password, "first try");
     Bench {
         state,
         folder: tempfile::tempdir().expect("a folder"),
@@ -106,7 +106,7 @@ fn a_save_that_failed_is_replaced_by_the_next_one(cx: &mut TestAppContext) {
     assert_eq!(in_file.as_str(), "in the file");
 
     bench.repair(cx);
-    bench.editor.set_text(&EntryField::Password, "second try");
+    bench.editor.set_text(EntryField::Password, "second try");
     let day = chrono::NaiveDate::from_ymd_opt(2030, 1, 31);
     bench.editor.set_valid_until(day);
     assert!(matches!(bench.save(cx), EditorSave::Done(_)));
@@ -131,7 +131,7 @@ fn a_save_that_failed_is_replaced_by_the_next_one(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_wrong_value_is_not_saved(cx: &mut TestAppContext) {
     let mut bench = bench(cx);
-    bench.editor.set_text(&EntryField::OneTimeCode, "123456");
+    bench.editor.set_text(EntryField::OneTimeCode, "123456");
     let wrong = Unready::Wrong(EntryField::OneTimeCode, Wrong::CodeNotKey);
     assert_eq!(bench.save(cx), EditorSave::Unready(wrong));
     assert_eq!(bench.password(cx), "in the file");
@@ -185,11 +185,11 @@ fn giving_up_saves_what_else_is_waiting(cx: &mut TestAppContext) {
 fn nothing_is_taken_back_while_a_save_is_on_its_way(cx: &mut TestAppContext) {
     let mut bench = bench(cx);
     bench.save(cx);
-    bench.editor.set_text(&EntryField::Password, "second try");
+    bench.editor.set_text(EntryField::Password, "second try");
     assert_eq!(bench.save(cx), EditorSave::StillSaving);
     assert!(!bench.discard(cx));
     assert_eq!(bench.password(cx), "first try");
-    let typed = bench.editor.text(&EntryField::Password);
+    let typed = bench.editor.text(EntryField::Password);
     assert_eq!(typed.as_str(), "second try", "it stays in the form");
 }
 
@@ -251,7 +251,7 @@ fn an_edit_is_never_saved_into_another_vault(cx: &mut TestAppContext) {
     assert_eq!(bench.save(cx), EditorSave::OtherVault);
     assert!(!bench.discard(cx));
     assert_eq!(bench.password(cx), "in the file");
-    let typed = bench.editor.text(&EntryField::Password);
+    let typed = bench.editor.text(EntryField::Password);
     assert_eq!(typed.as_str(), "first try", "it stays in the form");
 }
 
@@ -308,7 +308,7 @@ fn a_new_entry_is_shown_and_goes_when_it_is_given_up(cx: &mut TestAppContext) {
             .open_new_editor(EditKind::Login, &root)
             .expect("the vault is open")
     });
-    bench.editor.set_text(&EntryField::Title, "New");
+    bench.editor.set_text(EntryField::Title, "New");
     bench.save(cx);
     let titles = |cx: &mut TestAppContext| {
         bench.state.read_with(cx, |state, _| {

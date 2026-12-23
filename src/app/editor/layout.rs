@@ -1,0 +1,523 @@
+//! Which fields the editor shows, in which order and under which names.
+//!
+//! Each kind has a line in one table. A value the kind has no field for is
+//! shown as well, under the name it had: changing the kind moves nothing and
+//! loses nothing.
+
+use url::Url;
+
+use super::address::ServerAddress;
+use super::{EditKind, EditSession, FormField};
+use crate::app::kinds::{
+    EntryKind, KEY_LINE, KEY_REMOTE_CLIENT, KEY_ROLE, KEY_SID, RemoteProgram, SapRole, classify,
+};
+use crate::domain::CustomField;
+use crate::keepass::EntryField;
+use crate::launch::sap::{KEY_CLIENT, KEY_HOST, KEY_INSTANCE};
+use crate::tr;
+
+#[cfg(test)]
+mod tests;
+
+/// A field some kind has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Place {
+    Website,
+    Address,
+    ConnectWith,
+    Port,
+    App,
+    Portal,
+    User,
+    Password,
+    Sid,
+    Client,
+    SystemNumber,
+    Role,
+    SystemLine,
+    Server,
+    Notes,
+    /// The notes of an entry that has nothing else.
+    Note,
+}
+
+/// Something that is not there until somebody wants it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Addition {
+    OneTimeCode,
+    ValidUntil,
+    Tags,
+    /// A field the person gives a name.
+    OwnField,
+    File,
+}
+
+/// One kind: its name in the settings, its lines of fields, and what can be
+/// added to it. The last line always holds the notes.
+pub(super) struct KindRow {
+    pub kind: EditKind,
+    pub key: &'static str,
+    pub lines: &'static [&'static [Place]],
+    pub additions: &'static [Addition],
+}
+
+const EVERYTHING: &[Addition] = &[
+    Addition::OneTimeCode,
+    Addition::ValidUntil,
+    Addition::Tags,
+    Addition::OwnField,
+    Addition::File,
+];
+
+/// A new kind needs its line here, its name in [`EditKind::label`], and what
+/// tells it from the others in [`EditKind::of`].
+pub(super) const KINDS: [KindRow; 5] = [
+    KindRow {
+        kind: EditKind::Login,
+        key: "login",
+        lines: &[
+            &[Place::Website],
+            &[Place::User],
+            &[Place::Password],
+            &[Place::Notes],
+        ],
+        additions: EVERYTHING,
+    },
+    KindRow {
+        kind: EditKind::Note,
+        key: "note",
+        lines: &[&[Place::Note]],
+        additions: &[Addition::Tags, Addition::OwnField, Addition::File],
+    },
+    KindRow {
+        kind: EditKind::Server,
+        key: "server",
+        lines: &[
+            &[Place::Address],
+            &[Place::ConnectWith, Place::Port],
+            &[Place::User],
+            &[Place::Password],
+            &[Place::Notes],
+        ],
+        additions: EVERYTHING,
+    },
+    KindRow {
+        kind: EditKind::Remote,
+        key: "remote",
+        lines: &[
+            &[Place::App, Place::Portal],
+            &[Place::User],
+            &[Place::Password],
+            &[Place::Notes],
+        ],
+        additions: EVERYTHING,
+    },
+    KindRow {
+        kind: EditKind::Sap,
+        key: "sap",
+        lines: &[
+            &[Place::Sid, Place::Client, Place::SystemNumber],
+            &[Place::User],
+            &[Place::Password],
+            &[Place::Role, Place::SystemLine],
+            &[Place::Server],
+            &[Place::Notes],
+        ],
+        additions: EVERYTHING,
+    },
+];
+
+/// The apps for remote access to choose from. Another one can be typed.
+pub const REMOTE_APPS: [&str; 5] = [
+    "GlobalProtect",
+    "Cisco",
+    "FortiClient",
+    "Citrix",
+    "Workspot",
+];
+
+/// One field as the editor shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Slot {
+    pub field: FormField,
+    /// What stands in front of it. For an own field the name it has, which is
+    /// empty until somebody types one.
+    pub label: String,
+    /// The row in `fields().custom_fields`, for an own field. Its name can be
+    /// changed.
+    pub own: Option<usize>,
+    /// Whether it has a button that takes it away. A field of the kind has
+    /// none.
+    pub removable: bool,
+}
+
+impl Place {
+    /// What of the entry it holds.
+    fn stored(self) -> EntryField {
+        let extra = |key: &str| EntryField::Extra(key.to_string());
+        match self {
+            Self::Website | Self::Address | Self::ConnectWith | Self::Port | Self::Portal => {
+                EntryField::Url
+            }
+            Self::App => extra(KEY_REMOTE_CLIENT),
+            Self::User => EntryField::Username,
+            Self::Password => EntryField::Password,
+            Self::Sid => extra(KEY_SID),
+            Self::Client => extra(KEY_CLIENT),
+            Self::SystemNumber => extra(KEY_INSTANCE),
+            Self::Role => extra(KEY_ROLE),
+            Self::SystemLine => extra(KEY_LINE),
+            Self::Server => extra(KEY_HOST),
+            Self::Notes | Self::Note => EntryField::Notes,
+        }
+    }
+
+    fn field(self) -> FormField {
+        match self {
+            Self::Address => FormField::Address,
+            Self::ConnectWith => FormField::ConnectWith,
+            Self::Port => FormField::Port,
+            place => place.stored().into(),
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            Self::Website => tr!("editor.label.website"),
+            Self::Address => tr!("editor.label.address"),
+            Self::ConnectWith => tr!("editor.label.connect_with"),
+            Self::Port => tr!("editor.label.port"),
+            Self::App => tr!("editor.label.app"),
+            Self::Portal => tr!("editor.label.portal"),
+            Self::User => tr!("editor.label.user"),
+            Self::Password => tr!("editor.label.password"),
+            Self::Sid => tr!("editor.label.sid"),
+            Self::Client => tr!("glossary.sap_client"),
+            Self::SystemNumber => tr!("glossary.system_number"),
+            Self::Role => tr!("editor.label.role"),
+            Self::SystemLine => tr!("editor.label.system_line"),
+            Self::Server => tr!("editor.label.server"),
+            Self::Notes => tr!("editor.label.notes"),
+            Self::Note => tr!("editor.label.note"),
+        }
+        .to_string()
+    }
+}
+
+impl Addition {
+    /// The word in the line "Add", and the name of the field it brings.
+    pub fn label(self) -> String {
+        match self {
+            Self::OneTimeCode => tr!("glossary.one_time_code"),
+            Self::ValidUntil => tr!("editor.label.valid_until"),
+            Self::Tags => tr!("editor.label.tags"),
+            Self::OwnField => tr!("editor.label.own_field"),
+            Self::File => tr!("editor.label.file"),
+        }
+        .to_string()
+    }
+
+    /// `None` for what an entry can have more than one of.
+    fn field(self) -> Option<FormField> {
+        match self {
+            Self::OneTimeCode => Some(EntryField::OneTimeCode.into()),
+            Self::ValidUntil => Some(EntryField::Expires.into()),
+            Self::Tags => Some(FormField::Tags),
+            Self::OwnField | Self::File => None,
+        }
+    }
+}
+
+fn row_of(kind: EditKind) -> &'static KindRow {
+    let row = KINDS.iter().find(|row| row.kind == kind);
+    row.unwrap_or(&KINDS[0])
+}
+
+fn places(kind: EditKind) -> impl Iterator<Item = Place> {
+    row_of(kind).lines.iter().copied().flatten().copied()
+}
+
+impl EditKind {
+    /// The name it has in the settings file.
+    pub fn key(self) -> &'static str {
+        row_of(self).key
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        let row = KINDS.iter().find(|row| row.key == key)?;
+        Some(row.kind)
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Self::Login => tr!("glossary.type.web_login"),
+            Self::Note => tr!("editor.label.note"),
+            Self::Server => tr!("glossary.type.server"),
+            Self::Remote => tr!("glossary.type.remote_access"),
+            Self::Sap => tr!("glossary.type.sap_system"),
+        }
+        .to_string()
+    }
+}
+
+impl EditSession {
+    /// The fields to show, line by line: those of the kind, then the values it
+    /// has no field for, then what was added, and the notes last. In a note
+    /// the notes come first.
+    pub fn lines(&self) -> Vec<Vec<Slot>> {
+        let of_the_kind = row_of(self.kind()).lines.iter().map(|line| {
+            let slot = |place: &Place| Slot {
+                field: place.field(),
+                label: place.label(),
+                own: None,
+                removable: false,
+            };
+            line.iter().map(slot).collect()
+        });
+        let mut lines: Vec<Vec<Slot>> = of_the_kind.collect();
+        let mut more = self.left_over();
+        more.extend(self.added());
+        more.extend(self.own_fields());
+        let at = lines.len().saturating_sub(1).max(1);
+        lines.splice(at..at, more.into_iter().map(|slot| vec![slot]));
+        lines
+    }
+
+    /// What the line "Add" still offers.
+    pub fn additions(&self) -> Vec<Addition> {
+        let is_there = |addition: &Addition| {
+            let field = addition.field();
+            field.is_some_and(|field| self.is_shown(&field))
+        };
+        let offered = row_of(self.kind()).additions.iter().copied();
+        offered.filter(|addition| !is_there(addition)).collect()
+    }
+
+    /// Shows the field so that somebody can fill it. An own field is the last
+    /// row then. A file has to be chosen first, so for that nothing happens
+    /// here.
+    pub fn add(&mut self, addition: Addition) {
+        if addition == Addition::OwnField {
+            self.add_extra(CustomField {
+                key: String::new(),
+                value: String::new(),
+                protected: false,
+            });
+        } else if let Some(field) = addition.field() {
+            self.opened.push(field);
+        }
+    }
+
+    /// Takes a field away together with its value.
+    pub fn remove(&mut self, slot: &Slot) {
+        self.opened.retain(|opened| *opened != slot.field);
+        match (&slot.field, slot.own) {
+            (_, Some(row)) => self.remove_extra(row),
+            (FormField::Entry(EntryField::Expires), _) => self.set_valid_until(None),
+            (field, _) => self.set_text(field, ""),
+        }
+    }
+
+    /// Values of fields that only other kinds have. Each keeps the name it was
+    /// last shown under. One that was never shown here goes by what it is.
+    fn left_over(&self) -> Vec<Slot> {
+        let is_server = ServerAddress::of(&self.fields().url).program.is_some();
+        let by_itself = if is_server {
+            EditKind::Server
+        } else {
+            EditKind::Login
+        };
+        let last_first = self.kinds_before.iter().rev().copied();
+        let kinds = last_first.chain([by_itself]).chain(EditKind::ALL);
+        let mut seen: Vec<EntryField> = places(self.kind()).map(Place::stored).collect();
+        let mut slots = Vec::new();
+        for place in kinds.flat_map(places) {
+            let field = place.stored();
+            if seen.contains(&field) {
+                continue;
+            }
+            if !self.text(&field).is_empty() {
+                slots.push(Slot {
+                    field: field.clone().into(),
+                    label: place.label(),
+                    own: None,
+                    removable: true,
+                });
+            }
+            seen.push(field);
+        }
+        slots
+    }
+
+    fn added(&self) -> Vec<Slot> {
+        let slot = |addition: Addition| {
+            let field = addition.field().filter(|field| self.is_shown(field))?;
+            Some(Slot {
+                field,
+                label: addition.label(),
+                own: None,
+                removable: true,
+            })
+        };
+        EVERYTHING.iter().copied().filter_map(slot).collect()
+    }
+
+    /// The fields somebody gave a name. A second row called like a field of
+    /// some kind is one of them, or nobody could see why saving refuses it.
+    fn own_fields(&self) -> Vec<Slot> {
+        let mut known: Vec<EntryField> = EditKind::ALL
+            .into_iter()
+            .flat_map(places)
+            .map(Place::stored)
+            .collect();
+        let mut slots = Vec::new();
+        for (row, extra) in self.fields().custom_fields.iter().enumerate() {
+            let field = EntryField::Extra(extra.key.clone());
+            if known.contains(&field) {
+                known.retain(|known| *known != field);
+                continue;
+            }
+            slots.push(Slot {
+                field: EntryField::Extra(extra.key.trim().to_string()).into(),
+                label: extra.key.clone(),
+                own: Some(row),
+                removable: true,
+            });
+        }
+        slots
+    }
+
+    fn is_shown(&self, field: &FormField) -> bool {
+        let has_value = match field {
+            FormField::Tags => !self.fields().tags.is_empty(),
+            FormField::Entry(EntryField::Expires) => self.fields().expires.is_some(),
+            field => !self.text(field).is_empty(),
+        };
+        has_value || self.opened.contains(field)
+    }
+
+    /// What stands in gray in a field that is empty, because the rest of the
+    /// form already says it. Only a name is saved from here: a list needs one,
+    /// and everything else is worked out again wherever it is shown.
+    pub fn proposed(&self, field: &FormField) -> Option<String> {
+        if !self.text(field).trim().is_empty() {
+            return None;
+        }
+        match (self.kind(), field) {
+            (_, FormField::Entry(EntryField::Title)) => self.proposed_name(),
+            (EditKind::Server, FormField::Port) => {
+                Some(self.connect_with().usual_port().to_string())
+            }
+            (EditKind::Remote, FormField::Entry(EntryField::Extra(key)))
+                if key == KEY_REMOTE_CLIENT =>
+            {
+                let EntryKind::Remote(remote) = self.read_as("remote") else {
+                    return None;
+                };
+                let name = match remote.program? {
+                    RemoteProgram::GlobalProtect => "GlobalProtect",
+                    RemoteProgram::Cisco => "Cisco",
+                    RemoteProgram::Forti => "FortiClient",
+                    RemoteProgram::Citrix => "Citrix",
+                    RemoteProgram::Workspot => "Workspot",
+                    RemoteProgram::Other(_) => return None,
+                };
+                Some(name.to_string())
+            }
+            (EditKind::Sap, FormField::Entry(EntryField::Extra(key))) => {
+                let EntryKind::Sap(system) = self.read_as("sap") else {
+                    return None;
+                };
+                match key.as_str() {
+                    KEY_SID => system.sid.map(|sid| sid.as_str().to_string()),
+                    KEY_CLIENT => system.client,
+                    KEY_ROLE => system.role.map(|role| {
+                        let name = match role {
+                            SapRole::Dev => "DEV",
+                            SapRole::Qas => "QAS",
+                            SapRole::Prd => "PRD",
+                            SapRole::Sbx => "SBX",
+                        };
+                        name.to_string()
+                    }),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn read_as(&self, kind: &str) -> EntryKind {
+        classify(&super::kind::as_shown(self.fields()), Some(kind))
+    }
+
+    fn proposed_name(&self) -> Option<String> {
+        let url = &self.fields().url;
+        match self.kind() {
+            EditKind::Login | EditKind::Remote => site_name(url),
+            EditKind::Server => {
+                let host = host_as_typed(url)?;
+                let is_number = host.parse::<std::net::IpAddr>().is_ok();
+                let name = if is_number {
+                    host
+                } else {
+                    host.split('.').next()?
+                };
+                Some(name.to_string())
+            }
+            EditKind::Sap => {
+                let EntryKind::Sap(system) = self.read_as("sap") else {
+                    return None;
+                };
+                let sid = system.sid?;
+                let sid = sid.as_str();
+                Some(match system.client {
+                    Some(client) => format!("{sid} {client}"),
+                    None => sid.to_string(),
+                })
+            }
+            EditKind::Note => None,
+        }
+    }
+}
+
+/// The host in an address, spelled as somebody typed it: the parser would
+/// write `müller.example` as `xn--mller-kva.example`.
+fn host_as_typed(url: &str) -> Option<&str> {
+    let url = url.trim();
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let host = rest.split(['/', '\\', '?', '#']).next()?;
+    let host = host.rsplit('@').next()?;
+    Url::parse(&format!("https://{host}")).ok()?;
+    let host = match host.strip_prefix('[') {
+        Some(ipv6) => ipv6.split(']').next()?,
+        None => host.split(':').next()?,
+    };
+    let host = host.trim_end_matches('.');
+    (!host.is_empty()).then_some(host)
+}
+
+/// "Stadtwerke" for `https://kundenportal.stadtwerke.example/login`.
+fn site_name(url: &str) -> Option<String> {
+    /// What many countries put in front of their own ending, as in `co.uk`.
+    const BEFORE_THE_COUNTRY: [&str; 9] =
+        ["ac", "co", "com", "edu", "gov", "gv", "net", "or", "org"];
+    let host = host_as_typed(url)?;
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return Some(host.to_string());
+    }
+    let parts: Vec<&str> = host.split('.').collect();
+    let name = match parts.as_slice() {
+        [.., name, second, country]
+            if country.len() == 2 && BEFORE_THE_COUNTRY.contains(second) && *name != "www" =>
+        {
+            name
+        }
+        [.., name, _] => name,
+        [name] => name,
+        [] => return None,
+    };
+    let mut signs = name.chars();
+    let first = signs.next()?;
+    Some(first.to_uppercase().chain(signs).collect())
+}

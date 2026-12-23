@@ -1,65 +1,10 @@
-use std::path::PathBuf;
-
+use super::super::testing::{editor, field, new_editor, system};
 use super::*;
-use crate::app::AppState;
-use crate::domain::{CustomField, VaultGroup, VaultSnapshot};
 use crate::i18n::{Language, shown_in};
-use crate::keepass::VaultDocument;
 use crate::keepass::password_rule::{PasswordRule, RuleKind};
 use zeroize::Zeroizing;
 
 const KEY: &str = "JBSWY3DPEHPK3PXP";
-
-fn field(key: &str, value: &str) -> CustomField {
-    CustomField {
-        key: key.into(),
-        value: value.into(),
-        protected: false,
-    }
-}
-
-/// An SAP system that can be signed in to.
-fn system() -> EntryDraft {
-    EntryDraft {
-        title: "NHP 100".into(),
-        username: "nweiss".into(),
-        password: Zeroizing::new("in the file".into()),
-        custom_fields: vec![
-            field(KEY_HOST, "sap.example.com"),
-            field(KEY_INSTANCE, "00"),
-        ],
-        ..EntryDraft::default()
-    }
-}
-
-fn editor(fields: &EntryDraft) -> EditSession {
-    let mut document = VaultDocument::new(
-        keepass::Database::new(),
-        VaultSnapshot::new(VaultGroup::default()),
-        "pw".into(),
-        None,
-    );
-    let root = document.database().root().id().to_string();
-    let entry = document.create_entry(&root, fields).expect("an entry");
-    let mut state = AppState::default();
-    state.open_for_test(PathBuf::from("/nonexistent/check.kdbx"), document);
-    state.open_editor(&entry).expect("the entry")
-}
-
-fn new_editor(kind: EditKind) -> EditSession {
-    let mut state = AppState::default();
-    let document = VaultDocument::new(
-        keepass::Database::new(),
-        VaultSnapshot::new(VaultGroup::default()),
-        "pw".into(),
-        None,
-    );
-    let root = document.database().root().id().to_string();
-    state.open_for_test(PathBuf::from("/nonexistent/check.kdbx"), document);
-    state
-        .open_new_editor(kind, &root)
-        .expect("the vault is open")
-}
 
 fn german(line: &[LinePart]) -> String {
     line.iter().map(|part| part.text.as_str()).collect()
@@ -88,7 +33,7 @@ fn a_system_number_is_two_digits_or_a_port() {
     }
     // The same field of another entry is somebody's own, and anything goes.
     let mut login = new_editor(EditKind::Login);
-    login.set_text(&EntryField::Title, "Mail");
+    login.set_text(EntryField::Title, "Mail");
     login.set_text(&number, "first");
     assert_eq!(login.wrong(&number), None);
     assert_eq!(login.unready(), None);
@@ -158,7 +103,7 @@ fn only_what_was_changed_is_judged() {
     odd.custom_fields.push(field("SAP_SID", "NHP"));
     let mut editor = editor(&odd);
     assert_eq!(editor.kind(), EditKind::Sap);
-    editor.set_text(&EntryField::Notes, "new");
+    editor.set_text(EntryField::Notes, "new");
     let number = extra(KEY_INSTANCE);
     for field in [&EntryField::OneTimeCode, &EntryField::Password, &number] {
         assert_eq!(editor.wrong(field), None, "{field:?}");
@@ -166,7 +111,7 @@ fn only_what_was_changed_is_judged() {
     }
     assert_eq!(editor.unready(), None);
 
-    editor.set_text(&EntryField::OneTimeCode, "654321");
+    editor.set_text(EntryField::OneTimeCode, "654321");
     let wrong = Unready::Wrong(EntryField::OneTimeCode, Wrong::CodeNotKey);
     assert_eq!(editor.unready(), Some(wrong));
 }
@@ -175,9 +120,9 @@ fn only_what_was_changed_is_judged() {
 fn an_entry_needs_a_name_and_so_does_each_field() {
     let mut new = new_editor(EditKind::Login);
     assert_eq!(new.unready(), Some(Unready::NoName));
-    new.set_text(&EntryField::Title, "  ");
+    new.set_text(EntryField::Title, "  ");
     assert_eq!(new.unready(), Some(Unready::NoName));
-    new.set_text(&EntryField::Title, "Mail");
+    new.set_text(EntryField::Title, "Mail");
     assert_eq!(new.unready(), None);
     let row = new.add_extra(field(" ", ""));
     assert_eq!(new.unready(), None, "nobody has filled it");
@@ -212,10 +157,10 @@ fn a_sign_the_launch_file_cannot_carry_gets_a_remark() {
         system.set_text(field, "a&b");
         assert_eq!(system.unready(), None, "it can be saved");
     }
-    system.set_text(&EntryField::Notes, "a&b");
+    system.set_text(EntryField::Notes, "a&b");
     assert_eq!(system.remark(&EntryField::Notes), None);
     let mut login = new_editor(EditKind::Login);
-    login.set_text(&EntryField::Password, "a&b");
+    login.set_text(EntryField::Password, "a&b");
     assert_eq!(login.remark(&EntryField::Password), None);
 }
 
@@ -239,13 +184,13 @@ fn what_is_missing_to_sign_in_is_named_and_leads_there() {
     assert_eq!(parts[1].field, Some(extra(KEY_INSTANCE)));
     assert_eq!(parts[0].field, None);
 
-    new.set_text(&extra(KEY_INSTANCE), "00");
+    new.set_text(extra(KEY_INSTANCE), "00");
     assert_eq!(
         in_german(&new),
         "Zum Anmelden fehlen noch Server und Passwort."
     );
-    new.set_text(&extra(KEY_HOST), "  ");
-    new.set_text(&EntryField::Password, "x");
+    new.set_text(extra(KEY_HOST), "  ");
+    new.set_text(EntryField::Password, "x");
     assert_eq!(in_german(&new), "Nur der Server fehlt noch zum Anmelden.");
     let alone = |field: EntryField| {
         let mut fields = system();

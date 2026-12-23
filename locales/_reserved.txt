@@ -35,7 +35,6 @@ msg.window_closed_locked             closing the main window
 msg.delete_permanently               the trash
 msg.security_model                   security settings and help
 
-glossary.type.server                 entry kinds in lists, labels and accessible names
 glossary.type.secure_note            entry kinds in lists, labels and accessible names
 glossary.vault.personal              vault kinds in the sidebar and in labels
 glossary.vault.team                  vault kinds in the sidebar and in labels
@@ -44,7 +43,6 @@ glossary.password.team               unlocking a team vault
 glossary.password.saved_team         unlocking a team vault
 glossary.favorite                    entry lists and quick access
 glossary.pinned_for_everyone         entry lists and quick access
-glossary.system_number               SAP entry details
 glossary.earlier_versions            entry history
 glossary.trash                       the trash
 

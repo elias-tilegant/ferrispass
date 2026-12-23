@@ -158,12 +158,12 @@ fn tags_in_another_order_are_no_change() {
 fn an_emptied_extra_field_goes_away() {
     let bench = bench();
     let mut editor = bench.editor();
-    editor.set_text(&key("SAP_CLIENT"), "100");
-    editor.set_text(&key("SAP_CLIENT"), "");
-    editor.set_text(&key("Empty"), "x");
-    editor.set_text(&key("Empty"), "");
+    editor.set_text(key("SAP_CLIENT"), "100");
+    editor.set_text(key("SAP_CLIENT"), "");
+    editor.set_text(key("Empty"), "x");
+    editor.set_text(key("Empty"), "");
     assert_eq!(editor.changes(), []);
-    editor.set_text(&key("Portal"), "");
+    editor.set_text(key("Portal"), "");
     assert_eq!(editor.changes(), [key("Portal").into()]);
     assert!(editor.fields().value(&key("Portal")).is_none());
 }
@@ -177,7 +177,7 @@ fn an_extra_field_keeps_its_protection_while_it_is_typed() {
     hidden.protected = true;
     editor.set_extra(row, hidden);
     assert_eq!(editor.changes(), [key("Portal").into()], "covered now");
-    editor.set_text(&key("Portal"), "south");
+    editor.set_text(key("Portal"), "south");
     let value = editor.fields().value(&key("Portal")).expect("the field");
     assert!(value.protected);
 }
@@ -202,7 +202,7 @@ fn an_extra_field_with_another_name_is_one_change() {
             editor.take_back(change);
         }
         assert_eq!(editor.changes(), []);
-        assert_eq!(editor.text(&key("Portal")).as_str(), "north");
+        assert_eq!(editor.text(key("Portal")).as_str(), "north");
     }
 }
 
@@ -227,7 +227,7 @@ fn a_rolled_password_is_known_until_another_one_is_there() {
     let bench = bench();
     let rule = PasswordRule::new(RuleKind::Mixed);
     let password = FormField::from(EntryField::Password);
-    let typed = |editor: &mut EditSession| editor.set_text(&EntryField::Password, "typed");
+    let typed = |editor: &mut EditSession| editor.set_text(EntryField::Password, "typed");
     let taken_back = |editor: &mut EditSession| editor.take_back(&password);
     let ways: [&dyn Fn(&mut EditSession); 2] = [&typed, &taken_back];
     for way in ways {
@@ -235,8 +235,8 @@ fn a_rolled_password_is_known_until_another_one_is_there() {
         editor.roll_password(rule);
         assert_eq!(editor.rolled(), Some(rule));
         assert_eq!(editor.changes(), std::slice::from_ref(&password));
-        let same = editor.text(&EntryField::Password);
-        editor.set_text(&EntryField::Password, &same);
+        let same = editor.text(EntryField::Password);
+        editor.set_text(EntryField::Password, &same);
         assert_eq!(
             editor.rolled(),
             Some(rule),
@@ -256,7 +256,7 @@ fn a_new_entry_counts_from_nothing() {
     assert_eq!(editor.entry_id(), None);
     assert_eq!(editor.folder(), bench.other);
     assert_eq!(editor.changes(), []);
-    editor.set_text(&EntryField::Title, "New");
+    editor.set_text(EntryField::Title, "New");
     editor.set_folder(&bench.root);
     assert_eq!(editor.changes().len(), 2);
     editor.take_back(&EntryField::Folder.into());
@@ -283,7 +283,7 @@ fn an_answer_decides_what_is_in_the_form() {
             let mut editor = bench.editor();
             editor.roll_password(PasswordRule::new(RuleKind::Mixed));
             editor.set_folder("somewhere");
-            editor.set_text(&key("Portal"), "mine");
+            editor.set_text(key("Portal"), "mine");
             let question = FieldQuestion {
                 field: field.clone(),
                 theirs: theirs.clone(),
@@ -304,7 +304,7 @@ fn an_answer_decides_what_is_in_the_form() {
 fn a_session_prints_no_value() {
     let bench = bench();
     let mut editor = bench.editor();
-    editor.set_text(&key("Portal"), "south");
+    editor.set_text(key("Portal"), "south");
     let printed = format!("{editor:?} {:?}", editor.changes());
     for secret in ["in the file", "alice", "Portal", "south", "JBSW", "mail"] {
         assert!(!printed.contains(secret), "{secret}: {printed}");

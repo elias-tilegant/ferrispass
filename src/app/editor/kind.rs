@@ -1,5 +1,6 @@
 //! The kinds of entries the editor tells apart.
 
+use super::address::ServerAddress;
 use crate::app::kinds::{EntryKind, RemoteProgram, classify};
 use crate::app::registry::UrlKind;
 use crate::domain::VaultEntry;
@@ -33,15 +34,8 @@ impl EditKind {
     /// is told by the scheme of its address, and a note by having nothing
     /// else.
     pub fn of(fields: &EntryDraft) -> Self {
-        let is_server = matches!(scheme(&fields.url).as_str(), "ssh" | "rdp" | "vnc");
-        let entry = VaultEntry {
-            title: fields.title.clone(),
-            url: fields.url.clone(),
-            tags: fields.tags.clone(),
-            custom_fields: fields.custom_fields.clone(),
-            ..VaultEntry::default()
-        };
-        match classify(&entry, None) {
+        let is_server = ServerAddress::of(&fields.url).program.is_some();
+        match classify(&as_shown(fields), None) {
             EntryKind::Sap(_) => Self::Sap,
             EntryKind::Remote(remote) if !remote.source.is_recognised() => Self::Remote,
             _ if is_server => Self::Server,
@@ -66,27 +60,17 @@ impl EditKind {
             EntryKind::Web(_) => Self::Login,
         }
     }
-
-    /// The name it has in the settings file.
-    pub(crate) fn key(self) -> &'static str {
-        match self {
-            EditKind::Login => "login",
-            EditKind::Note => "note",
-            EditKind::Server => "server",
-            EditKind::Remote => "remote",
-            EditKind::Sap => "sap",
-        }
-    }
-
-    pub(crate) fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.key() == key)
-    }
 }
 
-/// `ssh` or `https`, in lower case. Empty without one.
-fn scheme(url: &str) -> String {
-    let scheme = url.trim().split_once("://").map(|(scheme, _)| scheme);
-    scheme.unwrap_or_default().to_ascii_lowercase()
+/// The entry as [`classify`] looks at it. No password goes along.
+pub(super) fn as_shown(fields: &EntryDraft) -> VaultEntry {
+    VaultEntry {
+        title: fields.title.clone(),
+        url: fields.url.clone(),
+        tags: fields.tags.clone(),
+        custom_fields: fields.custom_fields.clone(),
+        ..VaultEntry::default()
+    }
 }
 
 fn is_only_a_note(fields: &EntryDraft) -> bool {

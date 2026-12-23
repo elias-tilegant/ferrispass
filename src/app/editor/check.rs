@@ -87,7 +87,7 @@ impl EditSession {
     /// The first thing that has to be put right before this can be saved.
     pub fn unready(&self) -> Option<Unready> {
         let changes = self.changes();
-        let no_name = self.fields().title.trim().is_empty();
+        let no_name = self.to_save().title.trim().is_empty();
         if no_name && (self.is_new() || changes.contains(&EntryField::Title.into())) {
             return Some(Unready::NoName);
         }
@@ -118,7 +118,7 @@ impl EditSession {
             && wrong(
                 self.kind(),
                 &extra(KEY_INSTANCE),
-                &self.text(&extra(KEY_INSTANCE)),
+                &self.text(extra(KEY_INSTANCE)),
             )
             .is_none()
             && launch_values()

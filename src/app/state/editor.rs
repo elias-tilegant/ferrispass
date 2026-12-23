@@ -106,7 +106,7 @@ impl AppState {
             return Ok(EditorSave::OtherVault);
         };
         let was_in_file = document.is_in_file();
-        let (fields, folder) = (editor.fields().clone(), editor.folder().to_string());
+        let (fields, folder) = (editor.to_save(), editor.folder().to_string());
         let outcome = document.save_editing(&mut editor.editing, &fields, &folder, bring_back)?;
         let done = match outcome {
             EditOutcome::Done(done) => done,
