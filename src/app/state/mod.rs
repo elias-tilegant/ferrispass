@@ -44,6 +44,7 @@ mod master_password;
 mod mutate;
 mod open;
 mod present;
+mod removal;
 mod routing;
 mod save;
 mod select;
@@ -55,6 +56,7 @@ mod updates;
 
 pub(crate) use failed_saves::UnsavedVault;
 pub use master_password::{PasswordChange, PasswordRefused, TouchIdAfterwards};
+pub use removal::{RemovalRefused, SignInAfterwards, StoredForVault};
 pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
 pub use touch_id::TouchIdRefused;
 

@@ -9,49 +9,38 @@ impl AppState {
     /// entry + sync-config file. UI updates immediately; the reserved cleanup
     /// runs before any newer Connect publication.
     pub fn disconnect_sync(&mut self, cx: &mut Context<Self>) {
-        self.connect_operations.reserve_cleanup();
         let current_path = match &self.vault {
             VaultStatus::Open { path, .. } => Some(path.clone()),
             _ => None,
         };
-        let config = self
-            .sync
-            .take()
-            .map(|binding| binding.config)
-            .or_else(|| self.reconnect_target.take())
-            .or_else(|| {
-                current_path
-                    .as_deref()
-                    .and_then(|path| crate::sync::config::load(path).ok().flatten())
-            });
-        self.end_sync_relationship(current_path.as_deref());
-        // Activity log is tied to the connected sync - once the user
-        // disconnects, the events refer to a relationship that no
-        // longer exists. Clearing avoids stale "Updated from remote"
-        // lines hanging around after a fresh Connect.
-        self.sync_history.clear();
+        let deleted = match current_path {
+            Some(path) => self.end_sync_of(&path, cx),
+            None => {
+                let config = self.sync.take().map(|binding| binding.config);
+                let config = config.or_else(|| self.reconnect_target.take());
+                self.end_sync_relationship(None);
+                self.sync_history.clear();
+                self.delete_sync_data(None, config, cx)
+            }
+        };
+        self.say_what_stayed(deleted, cx);
+    }
+
+    /// The same for the vault at `target`, in front, behind another one or
+    /// locked.
+    pub fn disconnect_sync_for(&mut self, target: &Path, cx: &mut Context<Self>) {
+        let deleted = self.end_sync_of(target, cx);
+        self.say_what_stayed(deleted, cx);
+    }
+
+    fn say_what_stayed(&mut self, deleted: gpui::Task<Option<String>>, cx: &mut Context<Self>) {
         cx.notify();
-        let operation_gate = self.connect_operations.clone();
-        let cleanup = cx.background_spawn(async move {
-            let mut failure = None;
-            operation_gate.run_reserved_cleanup(|| {
-                if let Some(config) = config
-                    && let Err(error) = crate::sync::lock::retrying(
-                        || crate::sync::service::disconnect(&config),
-                        crate::sync::service::ServiceError::is_busy,
-                    )
-                {
-                    failure = Some(error.to_string());
-                }
-            });
-            failure
-        });
         cx.spawn(async move |this, cx| {
             // The local binding is gone either way. A refresh token or config
             // file that would not go is worth saying out loud: it was
             // swallowed, and the user had no way to know their token was
             // still in the keychain.
-            if let Some(failure) = cleanup.await {
+            if let Some(failure) = deleted.await {
                 let _ = this.update(cx, |state, cx| {
                     state.leave_pending_notice(format!(
                         "Disconnected, but some data could not be removed: {failure}"
@@ -61,6 +50,73 @@ impl AppState {
             }
         })
         .detach();
+    }
+
+    /// Ends the sync of the vault at `target` in memory at once and on disk in
+    /// the background. The answer is what could not be deleted, if anything.
+    pub(super) fn end_sync_of(
+        &mut self,
+        target: &Path,
+        cx: &mut Context<Self>,
+    ) -> gpui::Task<Option<String>> {
+        let bound = if self.is_active_vault(target) {
+            let bound = self.sync.take().map(|binding| binding.config);
+            let bound = bound.or_else(|| self.reconnect_target.take());
+            self.end_sync_relationship(Some(target));
+            // Activity log is tied to the connected sync - once the user
+            // disconnects, the events refer to a relationship that no
+            // longer exists. Clearing avoids stale "Updated from remote"
+            // lines hanging around after a fresh Connect.
+            self.sync_history.clear();
+            bound
+        } else {
+            self.forget_sync_relationship(target);
+            self.parked.get_mut(target).and_then(|parked| {
+                parked.sync_status = SyncStatus::Disconnected;
+                parked.sync_history.clear();
+                parked.sync.take().map(|binding| binding.config)
+            })
+        };
+        self.delete_sync_data(Some(target.to_path_buf()), bound, cx)
+    }
+
+    /// `bound` is the config of a live binding. Without one, it is read here.
+    fn delete_sync_data(
+        &mut self,
+        target: Option<PathBuf>,
+        bound: Option<SyncConfig>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Task<Option<String>> {
+        use crate::sync::{config, lock, service};
+        self.connect_operations.reserve_cleanup();
+        let operation_gate = self.connect_operations.clone();
+        let delete = move || -> Result<(), service::ServiceError> {
+            let config = match (bound, &target) {
+                (Some(config), _) => config,
+                (None, None) => return Ok(()),
+                (None, Some(target)) => {
+                    match lock::retrying(|| config::load(target), config::ConfigError::is_busy) {
+                        Ok(Some(config)) => config,
+                        Ok(None) => return Ok(()),
+                        Err(error) if error.is_busy() => return Err(error.into()),
+                        // Settings that cannot be read name no account. They
+                        // go all the same.
+                        Err(_) => return Ok(config::delete(target)?),
+                    }
+                }
+            };
+            lock::retrying(
+                || service::disconnect(&config),
+                service::ServiceError::is_busy,
+            )
+        };
+        cx.background_spawn(async move {
+            let mut failure = None;
+            operation_gate.run_reserved_cleanup(|| {
+                failure = delete().err().map(|error| error.to_string());
+            });
+            failure
+        })
     }
 
     /// User-driven *reconnect* for the active vault whose refresh token

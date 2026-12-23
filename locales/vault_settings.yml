@@ -1,0 +1,8 @@
+_version: 2
+# The page of one vault in the settings.
+vault_settings:
+  remove:
+    # A notice. The vault was closed, and its Touch ID is off.
+    sync_stays:
+      en: “%{vault}” is still in the list. Its sync settings could not be deleted. Try again.
+      de: „%{vault}“ steht noch in der Liste. Die Angaben zum Abgleich ließen sich nicht löschen. Versuch es noch einmal.

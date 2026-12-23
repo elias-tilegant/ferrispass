@@ -105,8 +105,12 @@ impl VaultDocument {
                 .is_some_and(|state| state.revision.name() == revision)
         });
         if is_the_file {
-            self.former_keys.clear();
+            self.forget_former_keys();
         }
+    }
+
+    pub(crate) fn forget_former_keys(&mut self) {
+        self.former_keys.clear();
     }
 
     #[cfg(test)]

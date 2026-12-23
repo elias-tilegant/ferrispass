@@ -1,0 +1,429 @@
+use gpui::{Entity, TestAppContext};
+
+use super::*;
+use crate::biometric::memory::InMemoryBiometricStore;
+use crate::ui::windows::panel::tests::run_in_own_home;
+
+const PASSWORD: &str = "SENTINEL-MASTER";
+
+/// Vaults in the list, each a file that nothing here may touch.
+struct Bench {
+    folder: tempfile::TempDir,
+    state: Entity<AppState>,
+    keychain: Arc<InMemoryBiometricStore>,
+}
+
+fn bench(vaults: &[&str], cx: &mut TestAppContext) -> Bench {
+    let folder = tempfile::tempdir().expect("a folder");
+    let keychain = Arc::new(InMemoryBiometricStore::available());
+    let store = keychain.clone();
+    let state = cx.new(|_| AppState::with_biometric(store, BiometricRegistry::new()));
+    let app = Bench {
+        folder,
+        state,
+        keychain,
+    };
+    for name in vaults {
+        std::fs::write(app.path(name), "the file").expect("a file");
+        app.state.update(cx, |state, _| {
+            state.recents.push(crate::app::recents::RecentEntry {
+                path: app.path(name),
+                last_opened_at: Local::now(),
+            });
+        });
+    }
+    app
+}
+
+impl Bench {
+    fn path(&self, name: &str) -> PathBuf {
+        self.folder.path().join(name).with_extension("kdbx")
+    }
+
+    /// Unlocks it, in front of those that are unlocked already.
+    fn open(&self, name: &str, cx: &mut TestAppContext) {
+        self.state.update(cx, |state, _| {
+            state.park_active();
+            let database = Database::new();
+            let snapshot = crate::keepass::repository::snapshot_from_database(&database);
+            let document = VaultDocument::new(database, snapshot, PASSWORD.into(), None);
+            state.open_for_test(self.path(name), document);
+        });
+    }
+
+    /// Turns on Touch ID, and sync with iCloud Drive.
+    fn store_everything(&self, name: &str, cx: &mut TestAppContext) {
+        let path = self.path(name);
+        self.state.update(cx, |state, cx| {
+            state
+                .complete_biometric_enrollment(path.clone(), None, PASSWORD, cx)
+                .expect("it is stored");
+        });
+        crate::sync::config::save(&icloud(&path)).expect("it is written");
+    }
+
+    fn stored(&self, name: &str, cx: &TestAppContext) -> StoredForVault {
+        self.state
+            .read_with(cx, |state, _| state.stored_for(&self.path(name)))
+    }
+
+    /// Asks for it, without waiting for the background.
+    fn start(&self, name: &str, cx: &mut TestAppContext) -> Result<(), RemovalRefused> {
+        self.state
+            .update(cx, |state, cx| state.remove_vault(&self.path(name), cx))
+    }
+
+    fn remove(&self, name: &str, cx: &mut TestAppContext) -> Result<(), RemovalRefused> {
+        let outcome = self.start(name, cx);
+        cx.run_until_parked();
+        outcome
+    }
+
+    fn listed(&self, cx: &TestAppContext) -> Vec<String> {
+        self.state.read_with(cx, |state, _| {
+            let names = state.recents().iter().map(|recent| {
+                let name = recent.path.file_stem().expect("a name");
+                name.to_string_lossy().into_owned()
+            });
+            names.collect()
+        })
+    }
+
+    fn in_front(&self, cx: &TestAppContext) -> Option<PathBuf> {
+        self.state.read_with(cx, |state, _| match &state.vault {
+            VaultStatus::Open { path, .. } => Some(path.clone()),
+            _ => None,
+        })
+    }
+
+    fn unlocked(&self, name: &str, cx: &TestAppContext) -> bool {
+        self.state.read_with(cx, |state, _| {
+            state.vault_session_id_for(&self.path(name)).is_some()
+        })
+    }
+
+    fn sign_in(&self, name: &str, cx: &TestAppContext) -> SignInAfterwards {
+        self.state.read_with(cx, |state, _| {
+            state.sign_in_after_disconnect(&self.path(name))
+        })
+    }
+}
+
+fn icloud(path: &Path) -> SyncConfig {
+    SyncConfig::new_icloud(
+        path.into(),
+        path.into(),
+        "not a bookmark".into(),
+        "e".into(),
+    )
+}
+
+/// Only ever read here: deleting the last one of an account would go to the
+/// keychain of this Mac.
+fn sharepoint(path: &Path, account: &str) -> SyncConfig {
+    let mut config = icloud(path);
+    config.provider = crate::sync::config::SyncProvider::SharePoint;
+    config.account_email = account.into();
+    config
+}
+
+const NOTHING: StoredForVault = StoredForVault {
+    touch_id: false,
+    sync: false,
+};
+const EVERYTHING: StoredForVault = StoredForVault {
+    touch_id: true,
+    sync: true,
+};
+
+#[gpui::test]
+fn everything_stored_for_the_vault_goes_and_its_file_stays(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "everything_stored_for_the_vault_goes_and_its_file_stays",
+    ) {
+        return;
+    }
+    let app = bench(&["one", "two"], cx);
+    assert_eq!(app.stored("one", cx), NOTHING);
+    app.store_everything("one", cx);
+    app.store_everything("two", cx);
+    assert_eq!(app.stored("one", cx), EVERYTHING);
+
+    // A locked one.
+    assert_eq!(app.remove("one", cx), Ok(()));
+    assert_eq!(app.listed(cx), ["two"]);
+    assert_eq!(app.stored("one", cx), NOTHING);
+    assert_eq!(app.stored("two", cx), EVERYTHING);
+    assert_eq!(app.keychain.entry_count(), 1);
+    let on_disk = crate::biometric::registry::load_or_default();
+    assert!(on_disk.get(&app.path("one")).is_none());
+    assert!(on_disk.get(&app.path("two")).is_some());
+    assert_eq!(std::fs::read(app.path("one")).unwrap(), b"the file");
+
+    // An unlocked one, with a sync that is running.
+    app.open("two", cx);
+    app.state.update(cx, |state, cx| {
+        state.sync_for_test(&app.path("two"), SyncStatus::Syncing, cx);
+    });
+    assert_eq!(app.remove("two", cx), Ok(()));
+    assert!(app.listed(cx).is_empty());
+    assert_eq!(app.stored("two", cx), NOTHING);
+    assert!(!app.unlocked("two", cx));
+    assert_eq!(std::fs::read(app.path("two")).unwrap(), b"the file");
+}
+
+/// While a password is in the keychain, the vault has to be where Touch ID
+/// can be turned off.
+#[gpui::test]
+fn a_password_that_stays_in_the_keychain_keeps_the_vault(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "a_password_that_stays_in_the_keychain_keeps_the_vault",
+    ) {
+        return;
+    }
+    let app = bench(&["one"], cx);
+    app.store_everything("one", cx);
+    app.open("one", cx);
+    app.state.update(cx, |state, cx| {
+        state.sync_for_test(&app.path("one"), SyncStatus::Idle, cx);
+    });
+    app.keychain.fail_next_forget(BiometricError::AuthFailed);
+    assert_eq!(app.remove("one", cx), Err(RemovalRefused::TouchIdStays));
+    assert_eq!(app.listed(cx), ["one"]);
+    assert_eq!(app.stored("one", cx), EVERYTHING);
+    assert!(crate::sync::config::is_on_record(&app.path("one")));
+    assert_eq!(app.in_front(cx), Some(app.path("one")));
+    app.state.read_with(cx, |state, _| {
+        assert!(state.sync_binding().is_some());
+        assert!(matches!(state.sync_status(), SyncStatus::Idle));
+    });
+
+    assert_eq!(app.remove("one", cx), Ok(()));
+    assert!(app.listed(cx).is_empty());
+}
+
+/// Settings that cannot be deleted would start the sync again with the next
+/// unlock, so the vault stays where somebody can try again.
+#[gpui::test]
+fn sync_settings_that_stay_keep_the_vault(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "sync_settings_that_stay_keep_the_vault") {
+        return;
+    }
+    let app = bench(&["one"], cx);
+    let settings = crate::sync::config::config_path_for(&app.path("one")).unwrap();
+    std::fs::create_dir_all(settings.join("in the way")).unwrap();
+    assert_eq!(app.start("one", cx), Ok(()));
+    assert_eq!(app.listed(cx), ["one"], "they go first");
+    cx.run_until_parked();
+    assert_eq!(app.listed(cx), ["one"]);
+    let notice = app
+        .state
+        .update(cx, |state, _| state.take_pending_notice())
+        .expect("it says so");
+    assert!(notice.contains("“one”"), "{notice}");
+
+    // Settings that cannot be read are deleted like any other.
+    std::fs::remove_dir_all(&settings).unwrap();
+    std::fs::write(&settings, "damaged").unwrap();
+    assert_eq!(app.remove("one", cx), Ok(()));
+    assert!(app.listed(cx).is_empty());
+    assert!(!settings.exists());
+}
+
+#[gpui::test]
+fn whoever_unlocks_it_again_meanwhile_keeps_it(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "whoever_unlocks_it_again_meanwhile_keeps_it",
+    ) {
+        return;
+    }
+    let app = bench(&["one"], cx);
+    app.store_everything("one", cx);
+    assert_eq!(app.start("one", cx), Ok(()));
+    app.open("one", cx);
+    cx.run_until_parked();
+    assert_eq!(app.listed(cx), ["one"]);
+    assert_eq!(app.stored("one", cx), NOTHING);
+}
+
+/// Only that one. The others stay as they are, and the last one leaves a
+/// lock behind.
+#[gpui::test]
+fn removing_an_unlocked_vault_locks_only_that_one(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "removing_an_unlocked_vault_locks_only_that_one",
+    ) {
+        return;
+    }
+    let app = bench(&["one", "two", "three"], cx);
+    for name in ["one", "two", "three"] {
+        app.open(name, cx);
+    }
+    // Behind another one.
+    assert_eq!(app.remove("one", cx), Ok(()));
+    assert_eq!(app.in_front(cx), Some(app.path("three")));
+    assert!(!app.unlocked("one", cx) && app.unlocked("two", cx));
+    // In front: the next one takes its place.
+    assert_eq!(app.remove("three", cx), Ok(()));
+    assert_eq!(app.in_front(cx), Some(app.path("two")));
+    assert!(!app.unlocked("three", cx));
+    assert_eq!(app.remove("two", cx), Ok(()));
+    app.state.read_with(cx, |state, _| {
+        assert!(matches!(state.vault, VaultStatus::Empty));
+        assert!(state.parked.is_empty() && state.parked_order.is_empty());
+        assert!(state.active_vault_session_id.is_none());
+    });
+    assert!(app.listed(cx).is_empty());
+}
+
+/// The lock screen that asks for the password of a removed vault goes too.
+#[gpui::test]
+fn nobody_asks_for_the_password_of_a_removed_vault(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "nobody_asks_for_the_password_of_a_removed_vault",
+    ) {
+        return;
+    }
+    let app = bench(&["one", "two"], cx);
+    app.state.update(cx, |state, cx| {
+        state.request_password(app.path("one"), cx);
+        assert!(matches!(state.vault, VaultStatus::AwaitingPassword { .. }));
+        state.remove_vault(&app.path("two"), cx).expect("it goes");
+        assert!(matches!(state.vault, VaultStatus::AwaitingPassword { .. }));
+        state.remove_vault(&app.path("one"), cx).expect("it goes");
+        assert!(matches!(state.vault, VaultStatus::Empty));
+    });
+}
+
+#[gpui::test]
+fn nothing_unsaved_is_removed(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "nothing_unsaved_is_removed") {
+        return;
+    }
+    let app = bench(&["one", "two"], cx);
+    app.store_everything("one", cx);
+    app.open("two", cx);
+    app.open("one", cx);
+    let refused = |app: &Bench, cx: &mut TestAppContext| {
+        assert_eq!(app.remove("one", cx), Err(RemovalRefused::Unsaved));
+        assert_eq!(app.stored("one", cx), EVERYTHING);
+        assert!(app.unlocked("one", cx));
+    };
+    let entry_id = || "id".to_owned();
+    for form in [
+        Overlay::AddEntry,
+        Overlay::EditEntry {
+            entry_id: entry_id(),
+        },
+        Overlay::AddGroup {
+            parent_group_id: entry_id(),
+        },
+        Overlay::RenameGroup {
+            group_id: entry_id(),
+        },
+    ] {
+        app.state.update(cx, |state, _| state.overlay = form);
+        refused(&app, cx);
+    }
+    // A form on another vault is not in the way.
+    assert_eq!(app.remove("two", cx), Ok(()));
+    app.state.update(cx, |state, _| {
+        state.overlay = Overlay::None;
+        let session = state.vault_session_id_for(&app.path("one")).unwrap();
+        state.mark_vault_session_unpersisted(session);
+    });
+    refused(&app, cx);
+
+    // Locked, with a save that did not get through: it still has the only copy.
+    app.state.update(cx, |state, cx| {
+        assert!(!state.lock_vault(cx));
+        assert_eq!(
+            state.remove_vault(&app.path("one"), cx),
+            Err(RemovalRefused::Unsaved)
+        );
+    });
+}
+
+/// What the question before "Disconnect" says about the Microsoft sign-in.
+#[gpui::test]
+fn the_sign_in_stays_for_the_vaults_that_need_it(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "the_sign_in_stays_for_the_vaults_that_need_it",
+    ) {
+        return;
+    }
+    let app = bench(&["one", "two", "three", "four"], cx);
+    let save = |config: SyncConfig| crate::sync::config::save(&config).expect("it is written");
+    assert_eq!(app.sign_in("one", cx), SignInAfterwards::NotUsed);
+    save(icloud(&app.path("one")));
+    save(sharepoint(&app.path("two"), "me@example.invalid"));
+    save(sharepoint(&app.path("three"), "somebody@example.invalid"));
+    assert_eq!(app.sign_in("one", cx), SignInAfterwards::NotUsed);
+    assert_eq!(app.sign_in("two", cx), SignInAfterwards::Deleted);
+
+    // The same account, and Microsoft does not care how it is written.
+    save(sharepoint(&app.path("four"), "Me@example.invalid"));
+    let needed_by = |name: &str| SignInAfterwards::NeededBy(vec![app.path(name)]);
+    assert_eq!(app.sign_in("two", cx), needed_by("four"));
+    assert_eq!(app.sign_in("four", cx), needed_by("two"));
+    assert_eq!(app.sign_in("three", cx), SignInAfterwards::Deleted);
+
+    let damaged = crate::sync::config::config_path_for(&app.path("two")).unwrap();
+    std::fs::write(damaged, "damaged").unwrap();
+    assert_eq!(app.sign_in("two", cx), SignInAfterwards::Unknown);
+}
+
+/// By path, so that the page of a vault can do it for one that is not in
+/// front.
+#[gpui::test]
+fn disconnecting_a_vault_leaves_the_others_alone(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "disconnecting_a_vault_leaves_the_others_alone",
+    ) {
+        return;
+    }
+    let app = bench(&["one", "two", "three"], cx);
+    for name in ["one", "two", "three"] {
+        app.store_everything(name, cx);
+    }
+    app.open("one", cx);
+    app.open("two", cx);
+    app.state.update(cx, |state, cx| {
+        for name in ["one", "two"] {
+            state.sync_for_test(&app.path(name), SyncStatus::Idle, cx);
+        }
+        state.put_off_conflict_for_test(&app.path("one"), cx);
+        // Behind another one, and locked.
+        state.disconnect_sync_for(&app.path("one"), cx);
+        state.disconnect_sync_for(&app.path("three"), cx);
+        let parked = &state.parked[&app.path("one")];
+        assert!(parked.sync.is_none());
+        assert!(matches!(parked.sync_status, SyncStatus::Disconnected));
+        assert!(state.deferred_conflicts.is_empty());
+        assert!(state.sync_binding().is_some());
+        assert!(matches!(state.sync_status(), SyncStatus::Idle));
+    });
+    cx.run_until_parked();
+    let only_touch_id = StoredForVault {
+        touch_id: true,
+        sync: false,
+    };
+    assert_eq!(app.stored("one", cx), only_touch_id);
+    assert_eq!(app.stored("three", cx), only_touch_id);
+    assert_eq!(app.stored("two", cx), EVERYTHING);
+
+    app.state.update(cx, |state, cx| {
+        state.disconnect_sync_for(&app.path("two"), cx);
+        assert!(matches!(state.sync_status(), SyncStatus::Disconnected));
+    });
+    cx.run_until_parked();
+    assert_eq!(app.stored("two", cx), only_touch_id);
+    assert_eq!(app.listed(cx).len(), 3);
+}

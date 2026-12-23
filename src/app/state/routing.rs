@@ -26,19 +26,28 @@ impl AppState {
         self.reconnect_target = None;
         self.sync = None;
         if let Some(target) = target {
-            self.deferred_conflicts.remove(target);
-            self.remote_kdf_confirmations.remove(target);
-            self.remote_merges_in_flight.remove(target);
-            self.last_synced.remove(target);
-        }
-        if let Some(target) = target {
-            let generation = self
-                .sync_binding_generations
-                .entry(target.to_path_buf())
-                .or_insert(0);
-            *generation = generation.wrapping_add(1);
+            self.forget_sync_relationship(target);
         }
         self.sync_status = SyncStatus::Disconnected;
+    }
+
+    /// The part of it that is kept by path, for a vault that is not in front.
+    pub(super) fn forget_sync_relationship(&mut self, target: &Path) {
+        self.deferred_conflicts.remove(target);
+        self.remote_kdf_confirmations.remove(target);
+        self.remote_merges_in_flight.remove(target);
+        self.last_synced.remove(target);
+        let generation = self
+            .sync_binding_generations
+            .entry(target.to_path_buf())
+            .or_insert(0);
+        *generation = generation.wrapping_add(1);
+        // There is no copy any more that an old key could be good for.
+        if let Some(session) = self.vault_session_id_for(target)
+            && let Some(document) = self.document_mut_for_session(target, session)
+        {
+            document.forget_former_keys();
+        }
     }
 
     pub(super) fn sync_binding_generation_for(&self, target: &Path) -> u64 {

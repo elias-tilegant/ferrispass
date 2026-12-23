@@ -266,6 +266,11 @@ pub fn has_account_binding(account_email: &str) -> Result<bool, ConfigError> {
     has_account_binding_in(&sync_dir()?, account_email)
 }
 
+/// The vaults that sync with this Microsoft account.
+pub fn vaults_of_account(account_email: &str) -> Result<Vec<PathBuf>, ConfigError> {
+    vaults_of_account_in(&sync_dir()?, account_email)
+}
+
 // --- *_in variants take the directory explicitly so tests can use a tempdir
 // without mutating $HOME (which would require unsafe under the 2024 edition,
 // blocked by the crate's `forbid(unsafe_code)` policy).
@@ -345,9 +350,36 @@ pub(crate) fn delete_in(dir: &Path, local_path: &Path) -> Result<(), ConfigError
 }
 
 pub(crate) fn has_account_binding_in(dir: &Path, account_email: &str) -> Result<bool, ConfigError> {
+    let mut found = false;
+    for_bindings_of_account(dir, account_email, |_| {
+        found = true;
+        false
+    })?;
+    Ok(found)
+}
+
+pub(crate) fn vaults_of_account_in(
+    dir: &Path,
+    account_email: &str,
+) -> Result<Vec<PathBuf>, ConfigError> {
+    let mut vaults = Vec::new();
+    for_bindings_of_account(dir, account_email, |config| {
+        vaults.push(config.local_path);
+        true
+    })?;
+    Ok(vaults)
+}
+
+/// Hands over every config that binds this account, for as long as
+/// `wants_more` says so.
+fn for_bindings_of_account(
+    dir: &Path,
+    account_email: &str,
+    mut wants_more: impl FnMut(SyncConfig) -> bool,
+) -> Result<(), ConfigError> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(ConfigError::Io(dir.to_path_buf(), error)),
     };
     for entry in entries {
@@ -366,11 +398,12 @@ pub(crate) fn has_account_binding_in(dir: &Path, account_email: &str) -> Result<
         };
         if config.provider == SyncProvider::SharePoint
             && config.account_email.eq_ignore_ascii_case(account_email)
+            && !wants_more(config)
         {
-            return Ok(true);
+            break;
         }
     }
-    Ok(false)
+    Ok(())
 }
 
 /// Hex-encoded SHA-256 of the path string. Canonicalisation isn't applied
