@@ -1,0 +1,65 @@
+//! The parts of the main window: everything it is put together from that no
+//! other component is.
+//!
+//! The window is one sheet of paper on a colored ground. [`WindowGround`]
+//! draws the ground and the two tones of the sheet, [`Sidebar`] stands on the
+//! ground, [`ListZone`], [`ListHead`] and [`EntryRow`] on the first tone, and
+//! [`EntryColumn`] with everything about one entry on the second. How wide
+//! the list is and what an entry gives up as it gets narrower are functions
+//! in `measure.rs`; the parts of an entry take the [`EntryShape`] that comes
+//! out of them.
+//!
+//! The parts take values, words and handlers. They know no vault, open
+//! nothing, copy nothing and keep no time. What a part shows is up to its
+//! caller. A secret is handed to a part only while it shows, in a string that
+//! is wiped once the part is drawn. What GPUI keeps of a text it drew is not,
+//! as in `SecretField`. `docs/redesign/p2-07a-window-parts.md` says what each
+//! part is for.
+
+mod axis;
+mod control;
+mod editor;
+mod entry_head;
+mod entry_list;
+mod entry_row;
+mod facts;
+mod field_line;
+mod fold;
+mod list_head;
+mod live;
+mod main_action;
+mod mark;
+mod measure;
+mod name;
+mod nodes;
+mod sheet;
+mod sidebar;
+mod system_line;
+mod tile;
+
+pub use axis::EntryColumn;
+pub use control::{QuietVerb, Tool, Underlay, VerbSize, VerbTone};
+pub use editor::{
+    EditBar, EditField, EditLine, EditNote, EditTitle, HiddenField, MoreFields, SaveButton,
+    SelectField,
+};
+pub use entry_head::{EntryTitle, EntryTop, FirstStep, Notice, NoticeTone};
+pub use entry_list::EntryList;
+pub use entry_row::{ENTRY_ROW, ENTRY_ROW_GAP, EntryRow, RowName, RowWord};
+pub use facts::{Fact, Facts, NoteText};
+pub use field_line::FieldLine;
+pub use fold::{FOLD, fold, more_below};
+pub use list_head::{
+    GROUP_HEAD, GroupHead, KindWord, ListHead, ListZone, SearchCapsule, Voice, VoiceLine,
+    WindowThread,
+};
+pub use live::LiveLine;
+pub use main_action::{MainAction, StateLine};
+pub use mark::VaultMark;
+pub use measure::{EntryShape, EntryStep, LIST_MAX, LIST_MIN, entry_width, list_width};
+pub use name::FadingName;
+pub use nodes::Announcement;
+pub use sheet::{GROUND_MARGIN, WindowGround, sheet_radius};
+pub use sidebar::{PlaceRow, PlaceZone, Sidebar, SyncLine, SyncState, moved};
+pub use system_line::{SystemLine, SystemRole, SystemStop};
+pub use tile::EntryTile;

@@ -1,0 +1,760 @@
+//! The head of an entry: its large tile, its title with two lines under it,
+//! one notice at most, and the first step before the main action.
+//!
+//! The title is the heading of the region. Up to 24 characters it is set in
+//! the largest style; a longer one takes a smaller style and at most two
+//! lines. Below it stand what the entry is with where it belongs, and who can
+//! see it; each is a text of its own for VoiceOver, without the dot between
+//! the two and without the mark of the vault. The color of the word for a
+//! production system never stands alone: the word says it.
+//!
+//! A notice is one sentence on the axis with its glyph where labels stand and
+//! one verb. What it says is about this entry; what is about the list stands
+//! in the head of the list.
+
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, accesskit::Live, div, prelude::FluentBuilder as _, px,
+};
+
+use super::EntryShape;
+use super::axis::{Hairline, line, thirds};
+use super::control::{Press, QuietVerb, Tool, VerbTone, outside_ring};
+use super::main_action::MainAction;
+use super::mark::VaultMark;
+use super::name::FadingName;
+use super::nodes::{announced, spoken};
+use super::tile::EntryTile;
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
+use crate::ui::ds::tokens::dimension;
+use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
+
+/// A space between two words of the line under the title, in points.
+const SPACE: f32 = 3.5;
+
+/// A title longer than this many characters is set smaller.
+const LONG_TITLE: usize = 24;
+
+/// Between what an entry is and where it belongs.
+const DOT: &str = "·";
+
+/// The large tile, the title and the two lines under it.
+#[derive(IntoElement)]
+pub struct EntryTitle {
+    id: ElementId,
+    shape: EntryShape,
+    tile: EntryTile,
+    title: SharedString,
+    /// What the entry is, and whether that is a production system.
+    what: Option<(SharedString, bool)>,
+    place: Option<SharedString>,
+    who: Option<(VaultMark, SharedString)>,
+}
+
+impl EntryTitle {
+    pub fn new(
+        id: impl Into<ElementId>,
+        shape: EntryShape,
+        tile: EntryTile,
+        title: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            shape,
+            tile,
+            title: title.into(),
+            what: None,
+            place: None,
+            who: None,
+        }
+    }
+
+    /// What the entry is: "Web login". Without it where the kind is not
+    /// certain.
+    pub fn what(mut self, words: impl Into<SharedString>) -> Self {
+        self.what = Some((words.into(), false));
+        self
+    }
+
+    /// The word for a production system, which says what the entry is and
+    /// stands in ochre.
+    pub fn production(mut self, word: impl Into<SharedString>) -> Self {
+        self.what = Some((word.into(), true));
+        self
+    }
+
+    /// Where the entry belongs, the name of its folder. It stands behind what
+    /// the entry is with a dot between them, and moves to the next line as a
+    /// whole when there is no room.
+    pub fn place(mut self, name: impl Into<SharedString>) -> Self {
+        self.place = Some(name.into());
+        self
+    }
+
+    /// The vault, with who can see the entry where that is known.
+    pub fn who(mut self, mark: VaultMark, words: impl Into<SharedString>) -> Self {
+        self.who = Some((mark, words.into()));
+        self
+    }
+}
+
+/// Whether `title` is set smaller and on up to two lines.
+fn is_long(title: &str) -> bool {
+    title.chars().count() > LONG_TITLE
+}
+
+impl RenderOnce for EntryTitle {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        let shape = self.shape;
+        let long = is_long(&self.title);
+        let title = spoken(
+            div()
+                .id(self.id.clone())
+                .debug_selector(|| "fp-entry-title".into())
+                .role(Role::Heading)
+                .aria_label(self.title.clone())
+                .aria_level(1),
+        )
+        .map(|this| {
+            if long {
+                // The first line stands level with the top of the tile.
+                this.mt(u(-4.)).text_style(TextStyle::Title2).line_clamp(2)
+            } else {
+                this.mt(u(if shape.narrow() { -6. } else { -7. }))
+                    .text_style(shape.title())
+                    .line_clamp(2)
+            }
+        })
+        .text_ellipsis()
+        .child(self.title);
+        let says: Vec<SharedString> = self
+            .what
+            .iter()
+            .map(|(what, _)| what.clone())
+            .chain(self.place.clone())
+            .collect();
+        let has_place = self.place.is_some();
+        let what = (!says.is_empty()).then(|| {
+            spoken(
+                div()
+                    .id((self.id.clone(), "what"))
+                    .debug_selector(|| "fp-entry-what".into())
+                    .role(Role::Label)
+                    .aria_value(says.join(", "))
+                    .flex()
+                    .flex_wrap(),
+            )
+            .when(long, |this| this.pt(u(dimension::SPACE_4)))
+            .text_style(TextStyle::Body)
+            .text_color(colors.text_secondary.hsla)
+            .children(self.what.map(|(word, production)| {
+                div()
+                    .flex()
+                    .min_w(px(0.))
+                    .gap(u(SPACE))
+                    .child(div().min_w(px(0.)).child(word).when(production, |this| {
+                        this.font_weight(TextStyle::Headline.weight())
+                            .text_color(colors.status_attention_text.hsla)
+                    }))
+                    // The dot stays with what is before it, so that no line
+                    // starts with one.
+                    .when(has_place, |this| {
+                        this.pr(u(SPACE)).child(
+                            div()
+                                .debug_selector(|| "fp-entry-dot".into())
+                                .flex_none()
+                                .child(DOT),
+                        )
+                    })
+            }))
+            .children(self.place.map(|place| {
+                div()
+                    .debug_selector(|| "fp-entry-place".into())
+                    .min_w(px(0.))
+                    .child(place)
+            }))
+        });
+        let who = self.who.map(|(mark, words)| {
+            spoken(
+                div()
+                    .id((self.id, "who"))
+                    .debug_selector(|| "fp-entry-who".into())
+                    .role(Role::Label)
+                    .aria_value(words.clone())
+                    .flex(),
+            )
+            .pt(u(5.))
+            .gap(u(7.))
+            .text_style(TextStyle::Callout)
+            .text_color(colors.text_secondary.hsla)
+            .child(div().flex_none().pt(u(dimension::SPACE_4)).child(mark))
+            .child(div().min_w(px(0.)).child(words))
+        });
+        let texts = div()
+            .flex_1()
+            .min_w(px(0.))
+            .child(title)
+            .children(what)
+            .children(who);
+        let tile = self.tile.large(shape);
+        if shape.stacked() {
+            return div().flex().w_full().gap(u(14.)).child(tile).child(texts);
+        }
+        line(
+            shape,
+            Some(div().child(tile)),
+            0.,
+            texts,
+            Hairline::None,
+            cx,
+        )
+    }
+}
+
+/// How serious a notice is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NoticeTone {
+    /// Something happened: a new password came in.
+    #[default]
+    News,
+    /// Something needs somebody soon: a password expires.
+    Attention,
+    /// Something failed: the entry is not saved. VoiceOver reads it out at
+    /// once.
+    Danger,
+}
+
+impl NoticeTone {
+    pub const ALL: [NoticeTone; 3] = [Self::News, Self::Attention, Self::Danger];
+}
+
+/// One sentence about the entry, with one verb.
+#[derive(IntoElement)]
+pub struct Notice {
+    id: ElementId,
+    shape: EntryShape,
+    tone: NoticeTone,
+    icon: FpIcon,
+    sentence: SharedString,
+    verb: Option<QuietVerb>,
+}
+
+impl Notice {
+    pub fn new(
+        id: impl Into<ElementId>,
+        shape: EntryShape,
+        tone: NoticeTone,
+        icon: FpIcon,
+        sentence: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            shape,
+            tone,
+            icon,
+            sentence: sentence.into(),
+            verb: None,
+        }
+    }
+
+    /// What to do about it, at the end of the line.
+    pub fn verb(mut self, verb: QuietVerb) -> Self {
+        self.verb = Some(verb.tone(VerbTone::Primary));
+        self
+    }
+}
+
+impl RenderOnce for Notice {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        let narrow = self.shape.narrow();
+        let ink = match self.tone {
+            NoticeTone::News => colors.text_secondary.hsla,
+            NoticeTone::Attention => colors.status_attention_text.hsla,
+            NoticeTone::Danger => colors.status_danger_text.hsla,
+        };
+        let mark = || glyph(self.icon, IconSize::Standard16).text_color(ink);
+        let sentence = div()
+            .id(self.id)
+            .py(u(5.))
+            .min_w(px(0.))
+            .map(|this| {
+                if narrow {
+                    this.max_w_full()
+                } else {
+                    this.flex_1()
+                }
+            })
+            .child(self.sentence.clone());
+        // What failed cannot wait. The rest is found in its place under the
+        // title, or somebody would hear it with every entry they open.
+        let sentence = if self.tone == NoticeTone::Danger {
+            announced(sentence, self.sentence, Live::Assertive).into_any_element()
+        } else {
+            spoken(sentence.role(Role::Status).aria_label(self.sentence)).into_any_element()
+        };
+        let stacked = self.shape.stacked();
+        let value = div()
+            .debug_selector(|| "fp-notice".into())
+            .flex()
+            .items_center()
+            .min_h(u(dimension::HEIGHT_CONTROL))
+            .gap_x(u(dimension::SPACE_12))
+            .when(narrow, |this| this.flex_wrap())
+            .when(stacked, |this| this.child(mark()))
+            .child(sentence)
+            .children(self.verb.map(|verb| {
+                let side = u(-dimension::SPACE_8);
+                div()
+                    .flex_none()
+                    .map(|this| if narrow { this.ml(side) } else { this.mr(side) })
+                    .child(verb)
+            }));
+        line(
+            self.shape,
+            (!stacked).then(|| div().child(mark())),
+            dimension::SPACE_6,
+            value,
+            Hairline::None,
+            cx,
+        )
+        .text_style(TextStyle::Body)
+    }
+}
+
+/// What has to happen before the main action: "Connect first", with the entry
+/// that does it.
+#[derive(IntoElement)]
+pub struct FirstStep {
+    press: Press,
+    shape: EntryShape,
+    label: SharedString,
+    name: SharedString,
+    verb: Option<QuietVerb>,
+    tool: Option<Tool>,
+    said: Option<SharedString>,
+}
+
+impl FirstStep {
+    /// `label` says what to do, `name` is the entry it is done with, and
+    /// `spoken_name` is what VoiceOver reads for the link to it, such as
+    /// "Open Nordhafen GP".
+    pub fn new(
+        id: impl Into<ElementId>,
+        shape: EntryShape,
+        label: impl Into<SharedString>,
+        name: impl Into<SharedString>,
+        spoken_name: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            press: Press::new(id, spoken_name),
+            shape,
+            label: label.into(),
+            name: name.into(),
+            verb: None,
+            tool: None,
+            said: None,
+        }
+    }
+
+    /// Does the step from here: types into the other app.
+    pub fn verb(mut self, verb: QuietVerb) -> Self {
+        self.verb = Some(verb);
+        self
+    }
+
+    /// Copies the password of the other entry. A narrower entry leaves it
+    /// out; the other entry has it.
+    pub fn copy(mut self, tool: Tool) -> Self {
+        self.tool = Some(tool);
+        self
+    }
+
+    /// What became of the step, in place of its verbs: "Typed in, 10:43".
+    /// VoiceOver reads it out when it comes up.
+    pub fn said(mut self, words: impl Into<SharedString>) -> Self {
+        self.said = Some(words.into());
+        self
+    }
+
+    pub fn on_open(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.press.handler = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for FirstStep {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        let shape = self.shape;
+        let surface = colors.bg_entry.hsla;
+        let way = div()
+            .debug_selector(|| "fp-first-step".into())
+            .relative()
+            .flex()
+            .min_w(px(0.))
+            .items_center()
+            .h(u(dimension::HEIGHT_CONTROL))
+            .gap(u(dimension::SPACE_4))
+            .rounded(px(dimension::RADIUS_SM))
+            .text_style(TextStyle::RowTitle)
+            .child(FadingName::new(self.name, surface))
+            .child(
+                glyph(FpIcon::ChevronRight, IconSize::Chip12).text_color(colors.text_tertiary.hsla),
+            );
+        let said_id = (self.press.id.clone(), "said");
+        let (way, ringed) = self.press.make(way, window, cx);
+        let way = spoken(way).children(
+            ringed.then(|| outside_ring(colors.focus_ring.hsla, Some(dimension::RADIUS_SM))),
+        );
+        let then: AnyElement = match self.said {
+            None => div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_between()
+                .children(self.verb)
+                .children(
+                    self.tool
+                        .filter(|_| shape.first_copy())
+                        .map(|tool| div().flex_none().mr(u(-dimension::SPACE_6)).child(tool)),
+                )
+                .into_any_element(),
+            Some(words) => {
+                let line = div()
+                    .id(said_id)
+                    .min_w(px(0.))
+                    // Where the word of a verb would start or end.
+                    .map(|this| {
+                        if shape.narrow() {
+                            this.pr(u(dimension::SPACE_8))
+                        } else {
+                            this.pl(u(dimension::SPACE_8))
+                        }
+                    })
+                    .text_style(TextStyle::Callout)
+                    .font_features(tabular_figures())
+                    .text_color(colors.text_secondary.hsla)
+                    .child(words.clone());
+                announced(line, words, Live::Polite).into_any_element()
+            }
+        };
+        let value = if shape.narrow() {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(way)
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .mr(u(-dimension::SPACE_8))
+                        .child(then),
+                )
+        } else {
+            thirds(way, Some(then))
+        };
+        line(
+            shape,
+            Some(div().child(self.label)),
+            dimension::SPACE_6,
+            value,
+            Hairline::None,
+            cx,
+        )
+    }
+}
+
+/// The head of an entry from the title to the main action, with the room
+/// between its parts, which depends on what is there.
+#[derive(IntoElement)]
+pub struct EntryTop {
+    shape: EntryShape,
+    title: EntryTitle,
+    notice: Option<Notice>,
+    first: Option<FirstStep>,
+    action: Option<MainAction>,
+}
+
+impl EntryTop {
+    pub fn new(title: EntryTitle) -> Self {
+        Self {
+            shape: title.shape,
+            title,
+            notice: None,
+            first: None,
+            action: None,
+        }
+    }
+
+    pub fn notice(mut self, notice: Notice) -> Self {
+        self.notice = Some(notice);
+        self
+    }
+
+    pub fn first(mut self, step: FirstStep) -> Self {
+        self.first = Some(step);
+        self
+    }
+
+    pub fn action(mut self, action: MainAction) -> Self {
+        self.action = Some(action);
+        self
+    }
+
+    /// The room over the notice, the first step and the main action, in
+    /// points.
+    fn rooms(&self) -> (f32, f32, f32) {
+        let narrow = self.shape.narrow();
+        let by = |wide: f32, tight: f32| if narrow { tight } else { wide };
+        let first = if self.notice.is_some() {
+            dimension::SPACE_8
+        } else {
+            by(dimension::SPACE_20, 14.)
+        };
+        let action = if self.first.is_some() {
+            by(dimension::SPACE_6, dimension::SPACE_4)
+        } else if self.notice.is_some() {
+            14.
+        } else {
+            by(26., 18.)
+        };
+        (by(18., 14.), first, action)
+    }
+}
+
+impl RenderOnce for EntryTop {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let (notice, first, action) = self.rooms();
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(self.title)
+            .children(self.notice.map(|part| div().pt(u(notice)).child(part)))
+            .children(self.first.map(|part| div().pt(u(first)).child(part)))
+            .children(self.action.map(|part| div().pt(u(action)).child(part)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Modifiers, TestAppContext};
+
+    use super::super::super::probe;
+    use super::super::EntryStep;
+    use super::super::nodes::heard;
+    use super::*;
+
+    #[test]
+    fn a_title_is_long_from_25_characters_on() {
+        assert!(!is_long("NHP 100"));
+        assert!(!is_long(&"x".repeat(24)));
+        assert!(is_long(&"x".repeat(25)));
+        assert!(!is_long(&"ü".repeat(24)), "characters, not bytes");
+    }
+
+    /// The title is the heading, in full, and what the entry is and who can
+    /// see it are a text each. Tile, vault mark and dot say nothing. A notice
+    /// is a status with its verb after it; one about a failure is read out at
+    /// once.
+    #[gpui::test]
+    fn the_head_says_title_notice_and_step(cx: &mut TestAppContext) {
+        let shape = EntryShape::default();
+        let long = "Musterhandel Verwaltungsgesellschaft Fernzugriff";
+        let said = heard::of(cx, move |_, _| {
+            EntryTop::new(
+                EntryTitle::new("title", shape, EntryTile::new(FpIcon::TypeSap), long)
+                    .production("Production system")
+                    .place("Nordhafen AG")
+                    .who(VaultMark::own(), "Personal"),
+            )
+            .notice(
+                Notice::new(
+                    "notice",
+                    shape,
+                    NoticeTone::Attention,
+                    FpIcon::StatusAttention,
+                    "The password expires in 5 days.",
+                )
+                .verb(QuietVerb::new("renew", "Renew")),
+            )
+            .first(
+                FirstStep::new("first", shape, "First", "Nordhafen GP", "Open Nordhafen GP")
+                    .verb(QuietVerb::new("type", "Type in"))
+                    .copy(Tool::new(
+                        "copy",
+                        FpIcon::Copy,
+                        "Copy password of Nordhafen GP",
+                    ))
+                    .on_open(|_, _, _| {}),
+            )
+            .into_any_element()
+        });
+        assert_eq!(heard::read_out(&said), [], "nothing just happened");
+        let said: Vec<_> = said
+            .iter()
+            .map(|node| match node.role {
+                Role::Label => (node.role, node.value.as_str()),
+                role => (role, node.name.as_str()),
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [
+                (Role::Heading, long),
+                (Role::Label, "Production system, Nordhafen AG"),
+                (Role::Label, "Personal"),
+                (Role::Status, "The password expires in 5 days."),
+                (Role::Button, "Renew"),
+                (Role::Button, "Open Nordhafen GP"),
+                (Role::Button, "Type in"),
+                (Role::Button, "Copy password of Nordhafen GP"),
+            ]
+        );
+        let said = heard::of(cx, move |_, _| {
+            let icon = FpIcon::StatusDanger;
+            Notice::new("notice", shape, NoticeTone::Danger, icon, "Not saved.").into_any_element()
+        });
+        assert_eq!(heard::read_out(&said), [("Not saved.", Live::Assertive)]);
+        assert_eq!(said.len(), 1);
+    }
+
+    /// Either half of the line under the title may be missing, and the other
+    /// then stands without a dot.
+    #[gpui::test]
+    fn the_line_under_the_title_says_what_there_is(cx: &mut TestAppContext) {
+        type Look = fn(EntryTitle) -> EntryTitle;
+        let looks: [(Look, Option<&str>, bool); 4] = [
+            (|title| title, None, false),
+            (|title| title.what("Web login"), Some("Web login"), false),
+            (|title| title.place("Family"), Some("Family"), false),
+            (
+                |title| title.what("Web login").place("Family"),
+                Some("Web login, Family"),
+                true,
+            ),
+        ];
+        for (look, says, dot) in looks {
+            let title = move || {
+                let tile = EntryTile::new(FpIcon::TypeWeb);
+                let title = EntryTitle::new("title", EntryShape::default(), tile, "Shop");
+                div().w(px(600.)).child(look(title)).into_any_element()
+            };
+            let said = heard::of(cx, move |_, _| title());
+            let texts = said.iter().filter(|node| node.role == Role::Label);
+            let texts: Vec<_> = texts.map(|node| node.value.as_str()).collect();
+            assert_eq!(texts, Vec::from_iter(says));
+            let cx = probe::window(cx, move |_, _| title());
+            assert_eq!(cx.debug_bounds("fp-entry-dot").is_some(), dot, "{says:?}");
+        }
+    }
+
+    /// Where the place has no room beside what the entry is, it stands on a
+    /// line of its own, and the dot stays behind on the first.
+    #[gpui::test]
+    fn no_line_starts_with_the_dot(cx: &mut TestAppContext) {
+        for word in ["Production system", "Entwicklungssystem", "Web login"] {
+            let mut wrapped = 0;
+            for width in (90..420).step_by(15) {
+                let shape = EntryShape::of(EntryStep::Stacked);
+                let cx = probe::window(cx, move |_, _| {
+                    let tile = EntryTile::new(FpIcon::TypeSap);
+                    let title = EntryTitle::new("title", shape, tile, "NHP 100")
+                        .production(word)
+                        .place("Nordhafen AG");
+                    // The tile and the gap stand before the texts.
+                    div()
+                        .w(px(width as f32 + 70.))
+                        .child(title)
+                        .into_any_element()
+                });
+                let line = cx.debug_bounds("fp-entry-what").expect("the line");
+                let dot = cx.debug_bounds("fp-entry-dot").expect("the dot");
+                let place = cx.debug_bounds("fp-entry-place").expect("the place");
+                assert!(dot.left() > line.left() + px(20.), "{word}, {width}");
+                if place.top() > dot.top() + px(4.) {
+                    wrapped += 1;
+                    assert_eq!(place.left(), line.left(), "{word}, {width}");
+                } else {
+                    assert!(place.left() >= dot.right(), "{word}, {width}");
+                }
+            }
+            assert!(wrapped > 2, "{word} wrapped at {wrapped} widths");
+        }
+    }
+
+    /// What became of the first step is read out once it is there.
+    #[gpui::test]
+    fn a_step_that_was_done_is_read_out(cx: &mut TestAppContext) {
+        let shape = EntryShape::default();
+        for (words, read) in [
+            (None, None),
+            (
+                Some("Typed in, 10:43"),
+                Some(("Typed in, 10:43", Live::Polite)),
+            ),
+        ] {
+            let said = heard::of(cx, move |_, _| {
+                let step = FirstStep::new("first", shape, "First", "Nordhafen GP", "Open")
+                    .verb(QuietVerb::new("type", "Type in"));
+                match words {
+                    Some(words) => step.said(words),
+                    None => step,
+                }
+                .into_any_element()
+            });
+            assert_eq!(heard::read_out(&said), Vec::from_iter(read));
+        }
+    }
+
+    /// A narrow entry leaves out the button that copies the other entry's
+    /// password: that entry has it.
+    #[gpui::test]
+    fn a_narrow_first_step_has_no_copy(cx: &mut TestAppContext) {
+        for (step, tools) in [(EntryStep::Full, 1), (EntryStep::Narrow, 0)] {
+            let shape = EntryShape::of(step);
+            let said = heard::of(cx, move |_, _| {
+                FirstStep::new("first", shape, "First", "Nordhafen GP", "Open Nordhafen GP")
+                    .copy(Tool::new("copy", FpIcon::Copy, "Copy"))
+                    .into_any_element()
+            });
+            let copies = said.iter().filter(|node| node.name == "Copy").count();
+            assert_eq!(copies, tools, "{step:?}");
+        }
+    }
+
+    /// The name of the other entry opens it, with a ring for the keyboard.
+    #[gpui::test]
+    fn the_first_step_leads_to_its_entry(cx: &mut TestAppContext) {
+        let opened = Rc::new(std::cell::Cell::new(0));
+        let count = opened.clone();
+        let cx = probe::window(cx, move |_, _| {
+            let count = count.clone();
+            let shape = EntryShape::default();
+            div()
+                .p(px(20.))
+                .w(px(620.))
+                .child(
+                    FirstStep::new("first", shape, "First", "Nordhafen GP", "Open")
+                        .verb(QuietVerb::new("type", "Type in"))
+                        .on_open(move |_, _, _| count.set(count.get() + 1)),
+                )
+                .into_any_element()
+        });
+        let way = probe::assert_keyboard_focus_ring(cx, "fp-first-step");
+        let before = opened.get();
+        cx.simulate_click(way.center(), Modifiers::default());
+        assert_eq!(opened.get(), before + 1);
+    }
+}

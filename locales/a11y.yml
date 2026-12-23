@@ -50,3 +50,16 @@ a11y:
   results:
     en: Results
     de: Treffer
+  # The main window. The time a one-time code or a copy has left, after its
+  # name. The seconds of a code are rounded up to a multiple of five.
+  seconds_left:
+    one:
+      en: "%{count} second left"
+      de: noch %{count} Sekunde
+    other:
+      en: "%{count} seconds left"
+      de: noch %{count} Sekunden
+  # The system of a system line whose entry shows, after its name and role.
+  opened:
+    en: open
+    de: geöffnet

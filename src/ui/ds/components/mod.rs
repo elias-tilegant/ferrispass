@@ -60,6 +60,7 @@ pub mod ferris;
 pub mod field_card;
 mod focus_ring;
 pub(in crate::ui::ds) mod keycap;
+pub mod main_window;
 pub mod otp;
 pub mod panel_footer;
 pub mod result_list;

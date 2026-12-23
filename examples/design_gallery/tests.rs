@@ -10,22 +10,30 @@
 //! reading the gallery's source, that it builds no component of its own and
 //! reads nothing.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 use ferrispass::app::settings::TextSize;
 use ferrispass::i18n::Language;
 use ferrispass::tr;
+use ferrispass::ui::ds::components::main_window::{
+    EditBar, EntryColumn, EntryShape, FieldLine, LiveLine, WindowGround,
+};
 use ferrispass::ui::ds::{self, ActiveTokens as _, Mode};
 use gpui::{
-    AppContext as _, Entity, Focusable as _, KeyContext, Keystroke, TestAppContext,
-    VisualTestContext,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, Focusable as _, IntoElement,
+    KeyContext, Keystroke, ParentElement as _, Render, StyleRefinement, Styled as _,
+    TestAppContext, VisualTestContext, Window, div, px,
 };
 use gpui_component::Root;
 use gpui_component::input::InputState;
 
 use crate::gallery::{self, Gallery, Look};
+use crate::main_window::{self, Scene};
 use crate::pages::{self, Page, SECRET};
 
 /// This file, which the scans of the gallery's source leave out: it names
@@ -107,6 +115,272 @@ fn every_page_renders_in_every_mode_size_and_language(cx: &mut TestAppContext) {
     // itself shows English only for now.
     assert_eq!(&*cancel["en"], "Cancel");
     assert_eq!(&*cancel["de"], "Abbrechen");
+}
+
+/// What a window put together from the parts shows.
+#[derive(Clone, Copy, Debug)]
+enum Shown {
+    /// An entry of the vault of a page.
+    Open(Scene),
+    /// The entry in the editor.
+    Edited,
+    /// The question while somebody leaves the editor.
+    Leaving,
+}
+
+const SHOWN: [Shown; 6] = [
+    Shown::Open(Scene::Work),
+    Shown::Open(Scene::ManyFolders),
+    Shown::Open(Scene::Private),
+    Shown::Open(Scene::NoFolders),
+    Shown::Edited,
+    Shown::Leaving,
+];
+
+/// Both sizes of the design, with everything a window shows.
+fn composed() -> impl Iterator<Item = ((f32, f32), Shown)> {
+    let sizes = [(1180., 760.), (900., 600.)];
+    sizes
+        .into_iter()
+        .flat_map(|size| SHOWN.map(move |shown| (size, shown)))
+}
+
+/// A window put together from the parts, as one of its pages shows it, and
+/// how often it was drawn.
+struct Composed {
+    samples: main_window::Samples,
+    size: (f32, f32),
+    shown: Shown,
+    draws: Rc<Cell<usize>>,
+}
+
+impl Render for Composed {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.draws.set(self.draws.get() + 1);
+        let (width, height) = self.size;
+        let edit = |bar: fn(EntryShape) -> EditBar| {
+            main_window::editing(&self.samples, self.size, false, bar, cx)
+        };
+        match self.shown {
+            Shown::Open(scene) => main_window::window(&self.samples, scene, width, height, cx),
+            Shown::Edited => edit(|shape| main_window::count_bar("bar", shape, None)),
+            Shown::Leaving => edit(|shape| main_window::leave_bar("bar", shape)),
+        }
+    }
+}
+
+fn compose(
+    cx: &mut TestAppContext,
+    (size, shown): ((f32, f32), Shown),
+) -> (Rc<Cell<usize>>, &mut VisualTestContext) {
+    let draws = Rc::new(Cell::new(0));
+    let count = draws.clone();
+    let cx = shown_in_a_window(cx, |window, cx| {
+        cx.new(|cx| Composed {
+            samples: main_window::Samples::new(window, cx),
+            size,
+            shown,
+            draws: count,
+        })
+    });
+    (draws, cx)
+}
+
+/// A window with `view`, in the look the gallery starts with.
+fn shown_in_a_window<V: Render>(
+    cx: &mut TestAppContext,
+    view: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+) -> &mut VisualTestContext {
+    cx.update(|cx| {
+        if !cx.has_global::<gpui_component::Theme>() {
+            gallery::init(cx);
+        }
+    });
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let view = view(window, cx);
+        Root::new(view, window, cx)
+    });
+    cx.run_until_parked();
+    cx
+}
+
+/// A window has one copper surface: the main action, or in the editor the
+/// button that saves, also while the bar asks. Selection, focus and the
+/// thread of a copy do not count themselves.
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn a_composed_window_has_one_copper_surface(cx: &mut TestAppContext) {
+    let _lock = lock();
+    for composed in composed() {
+        let (_, cx) = compose(cx, composed);
+        let surfaces = cx.update(|window, cx| ds::components::copper::surfaces(window, cx));
+        assert_eq!(surfaces, 1, "{composed:?}");
+    }
+}
+
+/// Nothing in a window draws again while nothing changes.
+#[gpui::test]
+fn a_composed_window_rests(cx: &mut TestAppContext) {
+    let _lock = lock();
+    for composed in composed() {
+        let (draws, cx) = compose(cx, composed);
+        let before = draws.get();
+        assert!(before > 0, "it was drawn");
+        for _ in 0..60 {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+        }
+        assert_eq!(draws.get(), before, "{composed:?} drew again");
+    }
+}
+
+/// One part of a window in a view of its own, and how often it was drawn.
+struct Counted {
+    draws: Rc<Cell<usize>>,
+    build: Box<dyn Fn(&App) -> AnyElement>,
+}
+
+impl Render for Counted {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.draws.set(self.draws.get() + 1);
+        (self.build)(cx)
+    }
+}
+
+/// While a copy counts down in an entry, the sidebar and the list are not
+/// drawn, given that the window keeps each in a view and caches it. The entry
+/// around the line is, once a second: GPUI draws the views a changed one
+/// stands in.
+#[gpui::test]
+fn a_countdown_leaves_the_sidebar_and_the_list_alone(cx: &mut TestAppContext) {
+    struct Whole([Entity<Counted>; 3]);
+    impl Render for Whole {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let [sidebar, list, entry] = self
+                .0
+                .clone()
+                .map(|part| AnyView::from(part).cached(StyleRefinement::default().size_full()));
+            div().w(px(1180.)).h(px(760.)).child(
+                WindowGround::new(entry)
+                    .list(px(320.), list)
+                    .sidebar(sidebar),
+            )
+        }
+    }
+
+    let _lock = lock();
+    let draws: [Rc<Cell<usize>>; 3] = Default::default();
+    let counts = draws.clone();
+    let cx = shown_in_a_window(cx, |window, cx| {
+        let samples = Rc::new(main_window::Samples::new(window, cx));
+        let until = cx.background_executor().now() + Duration::from_secs(10);
+        let line = LiveLine::seconds(
+            until,
+            |left, _, _| {
+                let left = format!("{} s", left.as_secs());
+                FieldLine::secret("password", EntryShape::default(), "Password")
+                    .copied(left.clone(), left, "Password copied")
+                    .into_any_element()
+            },
+            cx,
+        );
+        let (places, rows) = (samples.clone(), samples);
+        type Build = Box<dyn Fn(&App) -> AnyElement>;
+        let builds: [Build; 3] = [
+            Box::new(move |cx| main_window::sidebar(&places, Scene::Work, cx).into_any_element()),
+            Box::new(move |cx| {
+                main_window::entries(&rows, Scene::Work, true, cx).into_any_element()
+            }),
+            Box::new(move |_| {
+                EntryColumn::new("entry", "Entry", EntryShape::default())
+                    .child(line.clone())
+                    .into_any_element()
+            }),
+        ];
+        let mut parts = builds
+            .into_iter()
+            .zip(counts)
+            .map(|(build, draws)| cx.new(|_| Counted { draws, build }));
+        let parts = std::array::from_fn(|_| parts.next().expect("three parts"));
+        cx.new(|_| Whole(parts))
+    });
+    let before = draws.each_ref().map(|draws| draws.get());
+    for _ in 0..20 {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    let after = draws.each_ref().map(|draws| draws.get());
+    let [sidebar, list, entry] = std::array::from_fn(|at| after[at] - before[at]);
+    assert_eq!((sidebar, list), (0, 0), "sidebar and list");
+    assert_eq!(entry, 10, "once for each of the ten seconds, then never");
+}
+
+/// Tab goes through every control of a window and back to the first, and
+/// each shows one ring: inside its edge in the rows, the search and the
+/// values, outside it everywhere else.
+#[gpui::test]
+fn every_control_of_a_composed_window_shows_its_ring(cx: &mut TestAppContext) {
+    let _lock = lock();
+    for composed in composed() {
+        // Three zones, the search and the list, and then the values.
+        let inside = 5 + match composed.1 {
+            Shown::Open(Scene::Work | Scene::ManyFolders | Scene::NoFolders) => 2,
+            Shown::Open(Scene::Private) => 4,
+            Shown::Edited | Shown::Leaving => 0,
+        };
+        let (_, cx) = compose(cx, composed);
+        cx.simulate_keystrokes("tab");
+        let mut stops = Vec::new();
+        let (mut inner, mut outer) = (0, 0);
+        loop {
+            cx.update(|window, cx| {
+                window.focus_next(cx);
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            let focus = cx.update(|window, cx| window.focused(cx)).expect("a stop");
+            if stops.contains(&focus) {
+                break;
+            }
+            stops.push(focus);
+            let rings = ["fp-focus-ring-inside", "fp-focus-ring"]
+                .map(|ring| cx.debug_bounds(ring).is_some());
+            match rings {
+                [true, false] => inner += 1,
+                [false, true] => outer += 1,
+                _ => panic!("{composed:?}: stop {} has {rings:?}", stops.len()),
+            }
+        }
+        assert_eq!(inner, inside, "{composed:?}, and {outer} outside");
+        assert!(outer > 5, "{composed:?}: {outer} outside");
+    }
+}
+
+/// The samples of a private person say nothing about work: no SAP, customer,
+/// company or team, and no VPN. The consultant's entry shows that the words
+/// are found.
+#[test]
+fn a_private_vault_says_nothing_about_work() {
+    let sources = gallery_sources();
+    let (_, source) = sources
+        .iter()
+        .find(|(file, _)| file.ends_with("main_window.rs"))
+        .expect("the samples");
+    let words = |name: &str| {
+        let start = source.find(&format!("fn {name}(")).expect("the function");
+        let end = source[start..].find("\n}\n").expect("its end");
+        let work = regex::Regex::new(
+            r"(?i)\bsap|mandant|\bclient|kunde|customer|team|firma|company|vpn|nordhafen|sharepoint",
+        )
+        .expect("a pattern");
+        work.find_iter(&source[start..start + end])
+            .map(|word| word.as_str().to_string())
+            .collect::<Vec<_>>()
+    };
+    for private in ["private_groups", "films_entry", "wifi_entry", "mine"] {
+        assert!(words(private).is_empty(), "{private}: {:?}", words(private));
+    }
+    assert!(words("sap_entry").len() > 2);
 }
 
 /// ↑ and ↓ move through the pages and stop at the first, 1 to 4 pick the
