@@ -257,6 +257,7 @@ fn modal_card(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
                 cx,
             ))
         })
+        .children(super::entry_question::banner(shell, cx))
         .child(
             // Form body claims the remaining vertical space and scrolls
             // internally - header (above) and footer (below) stay pinned so

@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::services::lock::{self, LockReason};
 use super::services::settings::SettingsStore;
+use crate::tr;
 
 pub const APP_CONTEXT: &str = "FerrisPass";
 
@@ -218,12 +219,17 @@ pub struct DeleteGroup {
 const SAVE_IN_PROGRESS_MESSAGE: &str =
     "FerrisPass is still saving vault changes. Wait for the save to finish.";
 
-/// Set by the first refused quit against a stalled save. A save that has
-/// settled into `Failed` never completes on its own, so vetoing forever left
-/// the user with no way to quit short of killing the process. The second
-/// attempt goes through and loses those changes, which is the user's call to
-/// make once they have been told.
+/// Set by the first refused quit against a failed save. FerrisPass tries such
+/// a save again, but it may never work, so vetoing forever left the user with
+/// no way to quit short of killing the process. The second attempt goes
+/// through and loses those changes, which is the user's call to make once they
+/// have been told.
 static QUIT_ARMED_OVER_STALLED_SAVE: AtomicBool = AtomicBool::new(false);
+
+/// Everything is saved again. The next failure has to be told anew.
+pub(crate) fn forget_the_quit_over_a_failed_save() {
+    QUIT_ARMED_OVER_STALLED_SAVE.store(false, Ordering::Release);
+}
 
 fn block_lifecycle_action_while_saving(window: Option<&mut Window>, cx: &mut App) -> bool {
     if !super::state::has_unpersisted_vault_saves() {
@@ -238,16 +244,18 @@ fn block_lifecycle_action_while_saving(window: Option<&mut Window>, cx: &mut App
                 QUIT_ARMED_OVER_STALLED_SAVE.store(false, Ordering::Release);
                 return false;
             }
-            format!(
-                "Saving \"{vault}\" failed and is not retrying. Try Save again, or repeat this \
-                 to quit and lose those changes."
-            )
+            tr!("save.quit_loses", vault = vault).to_string()
         }
         None => SAVE_IN_PROGRESS_MESSAGE.to_string(),
     };
 
     notify_main_window(window, message, cx);
     true
+}
+
+#[cfg(test)]
+pub(crate) fn quit_waits_for_a_save(cx: &mut App) -> bool {
+    block_lifecycle_action_while_saving(None, cx)
 }
 
 /// The save veto only covers changes that already reached the vault. A

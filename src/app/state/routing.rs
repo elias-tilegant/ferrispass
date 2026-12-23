@@ -120,14 +120,15 @@ impl AppState {
             // AcqRel, matching the decrement below: this counter gates
             // whether quitting can discard a save, so both edges need the
             // same ordering.
-            UNPERSISTED_VAULT_SESSION_COUNT.fetch_add(1, Ordering::AcqRel);
+            save_signals().unpersisted.fetch_add(1, Ordering::AcqRel);
         }
     }
 
     pub(super) fn mark_vault_session_persisted(&mut self, session_id: VaultSessionId) {
         if self.unpersisted_vault_sessions.remove(&session_id) {
-            UNPERSISTED_VAULT_SESSION_COUNT.fetch_sub(1, Ordering::AcqRel);
+            save_signals().unpersisted.fetch_sub(1, Ordering::AcqRel);
         }
+        self.failed_saves.remove(&session_id);
         self.deferred_lock_sessions.remove(&session_id);
         self.refresh_locked_pending_save_status();
     }
@@ -281,14 +282,18 @@ impl AppState {
     }
 
     /// Republish whether a save is stuck rather than running, so the app-global
-    /// quit handler can tell the two apart without borrowing this state.
+    /// quit handler can tell the two apart without borrowing this state. A
+    /// running repeat of a failed save counts as stuck.
     pub(super) fn publish_stalled_save(&self) {
-        let stalled = self
-            .failed_save_paths()
-            .next()
-            .map(file_name)
-            .filter(|_| self.saves_in_flight.is_empty());
-        if let Ok(mut slot) = STALLED_SAVE_VAULT.lock() {
+        let stalled = if self.saves_in_flight.is_empty() {
+            self.failed_save_paths().next()
+        } else if self.only_repeats_run() {
+            self.repeated_save_path()
+        } else {
+            None
+        }
+        .map(file_name);
+        if let Ok(mut slot) = save_signals().stalled.lock() {
             *slot = stalled;
         }
     }

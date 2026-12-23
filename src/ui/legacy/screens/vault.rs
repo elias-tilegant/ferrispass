@@ -18,11 +18,13 @@ use crate::app::{
     },
 };
 use crate::domain::{FaviconImage, VaultEntry, VaultGroup, VaultSnapshot};
-use crate::keepass::OtpDisplay;
+use crate::keepass::{OtpDisplay, SaveTrouble};
+use crate::tr;
 use crate::ui::app_shell::AppShell;
 use crate::ui::ds::components::CustomIcon;
 use crate::ui::icons::AppIcon;
 use crate::ui::palette;
+use crate::ui::vm;
 use crate::ui::widgets::atoms::{ChipTone, chip, dot, label, plural, section_heading};
 use crate::ui::widgets::brand::brand;
 use crate::ui::widgets::entry_chrome::favicon;
@@ -861,9 +863,10 @@ fn workspace(
         .into_any_element();
 
     let content: AnyElement = if is_lock_pending {
-        let (can_discard, discard_armed, is_publishing) = {
+        let (trouble, can_discard, discard_armed, is_publishing) = {
             let state = shell.state().read(cx);
             (
+                state.save_trouble(),
                 state.can_discard_deferred_saves(),
                 state.discard_deferred_armed(),
                 state.deferred_save_is_publishing(),
@@ -871,7 +874,7 @@ fn workspace(
         };
         locked_pending_panel(
             summary,
-            &save_status,
+            trouble,
             can_discard,
             discard_armed,
             is_publishing,
@@ -886,7 +889,8 @@ fn workspace(
         empty_panel(summary, cx).into_any_element()
     };
 
-    let status = status_bar(summary, &save_status, cx).into_any_element();
+    let trouble = shell.state().read(cx).save_trouble();
+    let status = status_bar(summary, &save_status, trouble, is_lock_pending, cx).into_any_element();
 
     v_flex()
         .flex_1()
@@ -981,7 +985,7 @@ fn workspace_toolbar(
 
 fn toolbar_button(
     id: &'static str,
-    text: &'static str,
+    text: impl Into<SharedString>,
     icon: Option<AppIcon>,
     primary: bool,
     enabled: bool,
@@ -1027,7 +1031,7 @@ fn toolbar_button(
                     .text_color(fg),
             )
         })
-        .child(text)
+        .child(text.into())
 }
 
 #[derive(Clone, Copy)]
@@ -2715,12 +2719,16 @@ fn empty_panel(summary: &VaultSummary, cx: &mut Context<AppShell>) -> impl gpui:
 
 fn locked_pending_panel(
     summary: &VaultSummary,
-    save_status: &SaveStatus,
+    trouble: Option<SaveTrouble>,
     can_discard: bool,
     discard_armed: bool,
     is_publishing: bool,
     cx: &mut Context<AppShell>,
 ) -> impl gpui::IntoElement {
+    let explanation = match trouble {
+        Some(trouble) => vm::save::not_saved(trouble, true).in_full(),
+        None => summary.subtitle.clone().into(),
+    };
     v_flex()
         .flex_1()
         .items_center()
@@ -2738,8 +2746,9 @@ fn locked_pending_panel(
             div()
                 .max_w(px(560.))
                 .text_sm()
+                .text_center()
                 .text_color(palette::text_muted())
-                .child(summary.subtitle.clone()),
+                .child(explanation),
         )
         .when(is_publishing, |this| {
             this.child(
@@ -2752,10 +2761,10 @@ fn locked_pending_panel(
                     ),
             )
         })
-        .when(matches!(save_status, SaveStatus::Failed(_)), |this| {
+        .when(trouble.is_some(), |this| {
             this.child(toolbar_button(
                 "locked-retry-save",
-                "Retry save",
+                tr!("save.again"),
                 Some(AppIcon::Sync),
                 true,
                 true,
@@ -2847,6 +2856,8 @@ fn opening_panel(summary: &VaultSummary) -> impl gpui::IntoElement {
 fn status_bar(
     summary: &VaultSummary,
     save_status: &SaveStatus,
+    trouble: Option<SaveTrouble>,
+    locked: bool,
     cx: &mut Context<AppShell>,
 ) -> impl gpui::IntoElement {
     h_flex()
@@ -2888,7 +2899,7 @@ fn status_bar(
             plural(summary.groups, "group", "groups")
         )))
         .child(div().flex_1())
-        .child(save_status_pill(save_status, cx))
+        .child(save_status_pill(save_status, trouble, locked, cx))
 }
 
 /// Right-aligned save indicator. Three visual modes:
@@ -2898,9 +2909,15 @@ fn status_bar(
 ///   matches the in-memory state. Distinguishing them would just be noise.
 /// * **Saving** → muted dot + "Saving…". Auto-save runs in the background, so
 ///   this state is usually visible only for the ~500 ms Argon2 KDF window.
-/// * **Failed** → red dot + truncated error + clickable "Retry" chip. Retry
+/// * **Failed** → red dot + what went wrong + what happens next, cut off where
+///   the window ends and in full on hover, and a "Save again" chip, which
 ///   re-fires the same `SaveVault` action that `cmd-s` triggers.
-fn save_status_pill(status: &SaveStatus, cx: &mut Context<AppShell>) -> impl gpui::IntoElement {
+fn save_status_pill(
+    status: &SaveStatus,
+    trouble: Option<SaveTrouble>,
+    locked: bool,
+    cx: &mut Context<AppShell>,
+) -> impl gpui::IntoElement {
     match status {
         SaveStatus::Idle | SaveStatus::Saved => h_flex()
             .gap_1()
@@ -2915,32 +2932,37 @@ fn save_status_pill(status: &SaveStatus, cx: &mut Context<AppShell>) -> impl gpu
             .child("Saving…")
             .into_any_element(),
         SaveStatus::Failed(msg) => {
-            // Truncate long error messages so they don't push the Retry pill
-            // off-screen. The full text could go in a tooltip later.
-            let short = if msg.chars().count() > 48 {
-                let mut s: String = msg.chars().take(45).collect();
-                s.push('…');
-                s
-            } else {
-                msg.to_string()
+            let trouble = trouble.unwrap_or_default();
+            let text = vm::save::not_saved(trouble, locked);
+            let in_full = match trouble {
+                // Without a better name, macOS's own words help more.
+                SaveTrouble::Other => format!("{} ({msg})", text.in_full()).into(),
+                _ => text.in_full(),
             };
             h_flex()
+                .min_w_0()
                 .gap_2()
                 .items_center()
                 .child(
                     h_flex()
+                        .id("status-save-failed")
+                        .min_w_0()
                         .gap_1()
                         .items_center()
-                        .child(dot(palette::red(), 6.0))
+                        .labelled(in_full)
+                        .child(div().flex_shrink_0().child(dot(palette::red(), 6.0)))
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .text_color(palette::red())
-                                .child(format!("Save failed: {short}")),
-                        ),
+                                .child(text.said),
+                        )
+                        .child(div().min_w_0().truncate().child(text.next)),
                 )
                 .child(
                     div()
                         .id("status-save-retry")
+                        .flex_shrink_0()
                         .h(px(18.))
                         .px(px(8.))
                         .rounded(px(4.))
@@ -2952,7 +2974,7 @@ fn save_status_pill(status: &SaveStatus, cx: &mut Context<AppShell>) -> impl gpu
                         .items_center()
                         .justify_center()
                         .hover_press(palette::border())
-                        .child("Retry")
+                        .child(tr!("save.again"))
                         .on_click(cx.listener(|_: &mut AppShell, _: &ClickEvent, window, cx| {
                             window.dispatch_action(Box::new(crate::app::actions::SaveVault), cx);
                         })),

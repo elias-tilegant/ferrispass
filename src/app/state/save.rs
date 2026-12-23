@@ -1,6 +1,7 @@
 //! Background saves: the payload per vault session and one writer per file.
 
 use super::*;
+use crate::keepass::SaveTrouble;
 
 impl AppState {
     /// Spawn an atomic save of the open vault on a background thread.
@@ -110,6 +111,9 @@ impl AppState {
         if !self.save_session_is_retained(&target, session_id) {
             return;
         }
+        // A push that a failed save left undone. Nobody waits for it, so
+        // it must not bring up a question as a push after an edit may.
+        let owed_push = self.owes_a_push(session_id);
         self.mark_vault_session_unpersisted(session_id);
 
         if let Some(queued) = self.saves_in_flight.get_mut(&target) {
@@ -123,10 +127,12 @@ impl AppState {
         // running: quit stayed vetoed, the status never left `Saving`, and the
         // discard escape waits for `Failed`, which would never arrive.
         let Some(payload) = self.save_payload_for_session(&target, session_id) else {
-            self.apply_save_status_for_session(
+            self.save_failed(
                 &target,
                 session_id,
-                SaveStatus::Failed("This vault is no longer open for saving.".into()),
+                SaveTrouble::Other,
+                sync_after,
+                "This vault is no longer open for saving.".into(),
                 cx,
             );
             return;
@@ -135,6 +141,7 @@ impl AppState {
         let queued_save = QueuedSave::new(session_id);
         let abort = queued_save.abort.clone();
         self.saves_in_flight.insert(target.clone(), queued_save);
+        self.publish_stalled_save();
 
         let save_target = target.clone();
         let task =
@@ -156,10 +163,12 @@ impl AppState {
                 let receipt = match result {
                     Ok(receipt) => Some(receipt),
                     Err(error) => {
-                        state.apply_save_status_for_session(
+                        state.save_failed(
                             &target,
                             session_id,
-                            SaveStatus::Failed(error.to_string()),
+                            error.trouble(),
+                            sync_after,
+                            error.to_string(),
                             cx,
                         );
                         None
@@ -170,12 +179,12 @@ impl AppState {
                     .as_ref()
                     .and_then(|receipt| receipt.durability_error())
                 {
-                    state.apply_save_status_for_session(
+                    state.save_failed(
                         &target,
                         session_id,
-                        SaveStatus::Failed(format!(
-                            "Vault was written, but directory sync failed: {error}"
-                        )),
+                        SaveTrouble::Unconfirmed,
+                        sync_after,
+                        format!("Vault was written, but directory sync failed: {error}"),
                         cx,
                     );
                 } else if durable {
@@ -185,6 +194,10 @@ impl AppState {
                 // A successful payload makes its owner durable unless that
                 // same session requested a newer trailing snapshot.
                 if durable && queued.pending_session != Some(session_id) {
+                    if state.save_has_failed_before(session_id) {
+                        // Also for a vault nobody looks at.
+                        cx.notify();
+                    }
                     state.mark_vault_session_persisted(session_id);
                 }
 
@@ -216,7 +229,7 @@ impl AppState {
                 // `target`, so a parked vault's edit still makes it to
                 // SharePoint.
                 if durable
-                    && sync_after
+                    && (sync_after || owed_push)
                     && state.vault_session_is_current(&target, session_id)
                     && state.save_should_reach_the_cloud(&target)
                     // The sync that follows belongs to whatever relationship
@@ -224,7 +237,7 @@ impl AppState {
                     && let Some(session) = state.sync_session_for(&target)
                 {
                     let bytes = receipt.expect("durable save has a receipt").bytes();
-                    state.sync_now_for_path_inner(&target, session, true, Some(bytes), cx);
+                    state.sync_now_for_path_inner(&target, session, sync_after, Some(bytes), cx);
                 }
             });
         })

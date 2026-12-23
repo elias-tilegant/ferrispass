@@ -4,6 +4,7 @@ pub mod add_group;
 pub mod add_vault;
 pub mod conflict;
 pub mod connect;
+pub mod entry_question;
 pub mod settings;
 pub mod sync_settings;
 pub mod unlock;

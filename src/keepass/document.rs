@@ -1,9 +1,7 @@
 use crate::custom_icon::CustomIcons;
 use crate::domain::{CustomField, VaultSnapshot};
 use crate::keepass::merge::GENERATED_CUSTOM_DATA;
-use crate::keepass::repository::{
-    STANDARD_FIELDS, find_entry_id, find_group_id, snapshot_with_icons,
-};
+use crate::keepass::repository::{find_entry_id, find_group_id, snapshot_with_icons};
 use keepass::{Database, DatabaseKey, db::fields};
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -16,6 +14,13 @@ use std::{
 };
 use thiserror::Error;
 use zeroize::Zeroizing;
+
+mod entry_edit;
+
+pub use entry_edit::{
+    Deleted, EditDone, EditMerge, EditOutcome, EntryField, FieldQuestion, FieldValue, FieldWrite,
+    OpenedEntry, merge_edit,
+};
 
 /// Tag we use to mark favourites. Compared case-insensitively on read so
 /// vaults that already use "favorite" / "FAVORITE" / etc. just work.
@@ -378,11 +383,6 @@ impl VaultDocument {
             .ok_or(MutationError::GroupNotFound)?;
         let mut entry = group.add_entry();
         apply_draft_to_entry(&mut entry, draft);
-        // Tags are an *initial* set on create - `apply_draft_to_entry`
-        // intentionally leaves them alone so updates don't wipe out
-        // tags the user entered in another KeePass client. Custom
-        // fields go through `apply_draft_to_entry` directly because
-        // the editor produces authoritative drafts on every save.
         entry.tags = draft.tags.clone();
         let id = entry.id().to_string();
         self.refresh_snapshot();
@@ -516,56 +516,6 @@ impl VaultDocument {
         Ok(!was_starred)
     }
 
-    pub fn update_entry(
-        &mut self,
-        entry_id_str: &str,
-        draft: &EntryDraft,
-    ) -> Result<(), MutationError> {
-        let entry_id =
-            find_entry_id(&self.database, entry_id_str).ok_or(MutationError::EntryNotFound)?;
-        let mut entry = self
-            .database
-            .entry_mut(entry_id)
-            .ok_or(MutationError::EntryNotFound)?;
-        let changed_at = next_change_time(entry.times.last_modification);
-        let mut entry = entry.track_changes();
-        entry.edit(|entry| apply_draft_to_entry(entry, draft));
-        entry.times.last_modification = Some(changed_at);
-        drop(entry);
-        self.refresh_snapshot();
-        Ok(())
-    }
-
-    /// Replace tags explicitly. The GUI's generic update path deliberately
-    /// preserves tags because its editor does not expose them; headless patch
-    /// clients need an opt-in authoritative operation instead.
-    pub fn set_entry_tags(
-        &mut self,
-        entry_id_str: &str,
-        tags: Vec<String>,
-    ) -> Result<(), MutationError> {
-        let entry_id =
-            find_entry_id(&self.database, entry_id_str).ok_or(MutationError::EntryNotFound)?;
-        let mut entry = self
-            .database
-            .entry_mut(entry_id)
-            .ok_or(MutationError::EntryNotFound)?;
-        if entry.tags == tags {
-            return Ok(());
-        }
-        let changed_at = next_change_time(entry.times.last_modification);
-        // Through `track_changes` like every other mutator: without it the
-        // previous tag set was unrecoverable and the merge's history union
-        // had nothing to work with. `toggle_starred` writes the same field
-        // and always recorded a version.
-        let mut entry = entry.track_changes();
-        entry.as_mut().tags = tags;
-        entry.times.last_modification = Some(changed_at);
-        drop(entry);
-        self.refresh_snapshot();
-        Ok(())
-    }
-
     /// Toggle the KeePass `IsExpanded` flag on a group. Persisting via
     /// the standard save flow keeps the user's sidebar collapse state
     /// across sessions and across other clients (KeePassXC and KeePass2
@@ -668,73 +618,6 @@ impl VaultDocument {
         entry
             .move_to(target_id)
             .map_err(|_| MutationError::GroupNotFound)?;
-        entry.times.last_modification = Some(changed_at);
-        entry.times.location_changed = Some(changed_at);
-        drop(entry);
-        self.refresh_snapshot();
-        Ok(())
-    }
-
-    /// File an entry into `target_group_id` from the entry editor, applying
-    /// `draft` in the same step when the user also changed fields.
-    ///
-    /// One `track_changes` covers both, so the entry gains one history
-    /// version and one clock step. `update_entry` followed by `move_entry`
-    /// archived the half-done state in between as a version of its own.
-    /// Without a draft the fields are left exactly as they are:
-    /// `apply_draft_to_entry` rewrites the protection of the standard fields
-    /// and adds the ones an entry lacks, which a pure move must not do to an
-    /// entry another client wrote.
-    ///
-    /// A target inside the Recycle Bin is refused. The picker leaves the bin
-    /// out, but a sync can move the chosen group there while the editor is
-    /// open, and the entry would then land in the Trash without anyone
-    /// having deleted it.
-    pub fn update_and_move_entry(
-        &mut self,
-        entry_id_str: &str,
-        draft: Option<&EntryDraft>,
-        target_group_id_str: &str,
-    ) -> Result<(), MutationError> {
-        let entry_id =
-            find_entry_id(&self.database, entry_id_str).ok_or(MutationError::EntryNotFound)?;
-        let target_id = find_group_id(&self.database, target_group_id_str)
-            .ok_or(MutationError::GroupNotFound)?;
-        if let Some(recycle_bin_id) = self.database.recycle_bin().map(|group| group.id())
-            && group_is_within(&self.database, target_id, recycle_bin_id)
-        {
-            return Err(MutationError::GroupInRecycleBin);
-        }
-        let current_parent = self
-            .database
-            .entry(entry_id)
-            .ok_or(MutationError::EntryNotFound)?
-            .parent()
-            .id();
-        if current_parent == target_id {
-            return match draft {
-                Some(draft) => self.update_entry(entry_id_str, draft),
-                None => Ok(()),
-            };
-        }
-        let mut entry = self
-            .database
-            .entry_mut(entry_id)
-            .ok_or(MutationError::EntryNotFound)?;
-        // Both clocks, as in `move_entry`.
-        let changed_at = next_change_time(
-            entry
-                .times
-                .last_modification
-                .max(entry.times.location_changed),
-        );
-        let mut entry = entry.track_changes();
-        entry
-            .move_to(target_id)
-            .map_err(|_| MutationError::GroupNotFound)?;
-        if let Some(draft) = draft {
-            entry.edit(|entry| apply_draft_to_entry(entry, draft));
-        }
         entry.times.last_modification = Some(changed_at);
         entry.times.location_changed = Some(changed_at);
         drop(entry);
@@ -1155,8 +1038,9 @@ pub(crate) fn enforce_history_limits(db: &mut Database) {
     });
 }
 
-/// Field bundle for `create_entry` / `update_entry`. Empty fields are skipped
-/// so the entry doesn't accumulate empty-string values for never-touched keys.
+/// The fields of an entry, for `create_entry` and for an edit. An existing
+/// entry is never written from a draft alone: see `entry_edit` for how an edit
+/// finds out what it may write.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct EntryDraft {
     pub title: String,
@@ -1230,6 +1114,7 @@ impl fmt::Debug for EntryDraft {
     }
 }
 
+/// Fill a new entry from `draft`, all but its tags.
 fn apply_draft_to_entry<E>(entry: &mut E, draft: &EntryDraft)
 where
     E: std::ops::DerefMut<Target = keepass::db::Entry>,
@@ -1250,42 +1135,17 @@ where
         // Store as protected - the value contains the TOTP seed.
         entry.set_protected(fields::OTP, draft.otp.trim().to_string());
     }
-    // Tags deliberately not assigned here. The edit form doesn't expose a
-    // tag input, so doing `entry.tags = draft.tags` would silently wipe
-    // tags the user maintains in KeePassXC every time they re-saved an
-    // entry. `create_entry` initialises tags explicitly; updates leave
-    // them untouched.
-    //
-    // Custom fields, by contrast, *are* under the editor's control -
-    // the AddEntry/EditEntry modal populates `draft.custom_fields`
-    // from its row state on every save (including blank rows, which
-    // `apply_custom_fields` filters out). Removing a row in the
-    // editor must therefore propagate to the database, which is why
-    // we run the rewrite here on both create and update paths.
     apply_custom_fields(entry, &draft.custom_fields);
     entry.times.last_modification = Some(keepass::db::Times::now());
 }
 
-/// Replace the non-standard fields on `entry` with `draft_fields`, in
-/// two passes: drop everything that's currently outside `STANDARD_FIELDS`
-/// (so removing a row in the editor actually removes it from the DB),
-/// then re-write the draft. Standard fields untouched.
-///
-/// Empty keys are skipped - the editor leaves blank rows around for the
-/// "+" button to fill, and we don't want those polluting the save.
+/// Write the extra fields of a new entry. Empty keys are skipped - the editor
+/// leaves blank rows around for the "+" button to fill, and we don't want
+/// those polluting the save.
 fn apply_custom_fields<E>(entry: &mut E, draft_fields: &[CustomField])
 where
     E: std::ops::DerefMut<Target = keepass::db::Entry>,
 {
-    let drop: Vec<String> = entry
-        .fields
-        .keys()
-        .filter(|k| !STANDARD_FIELDS.contains(&k.as_str()))
-        .cloned()
-        .collect();
-    for key in drop {
-        entry.fields.remove(&key);
-    }
     for cf in draft_fields {
         let key = cf.key.trim();
         if key.is_empty() {
@@ -2146,6 +2006,9 @@ pub enum SaveError {
 fn encode_error(error: keepass::error::DatabaseSaveError) -> SaveError {
     match error {
         keepass::error::DatabaseSaveError::UnsupportedVersion => SaveError::UnwritableFormat,
+        // The library writes straight into the temp file, so a full disk
+        // comes back through it.
+        keepass::error::DatabaseSaveError::Io(source) => SaveError::WriteTemp(source),
         other => SaveError::Encode(other.to_string()),
     }
 }
@@ -2182,9 +2045,9 @@ mod tests {
         assert!(told.contains("KeePassXC"), "and the way out: {told}");
 
         let broken = encode_error(keepass::error::DatabaseSaveError::Io(
-            std::io::Error::other("disk went away"),
+            std::io::Error::from_raw_os_error(libc::ENOSPC),
         ));
-        assert!(matches!(broken, SaveError::Encode(_)));
+        assert_eq!(broken.trouble(), crate::keepass::SaveTrouble::NoRoom);
     }
     #[test]
     fn history_is_trimmed_to_keepass_default_on_repeated_edits() {
@@ -2814,14 +2677,10 @@ mod tests {
             .expect("original timestamp");
         let base = doc.database.clone();
 
-        doc.update_entry(
-            &id,
-            &EntryDraft {
-                title: "After".into(),
-                password: Zeroizing::new("new-secret".to_string()),
-                ..Default::default()
-            },
-        )
+        doc.change_entry(&id, |draft| {
+            draft.title = "After".into();
+            draft.password = Zeroizing::new("new-secret".to_string());
+        })
         .expect("update");
         doc.toggle_starred(&id).expect("favorite");
 
@@ -3441,7 +3300,7 @@ mod tests {
     }
 
     #[test]
-    fn update_entry_changes_password() {
+    fn change_entry_changes_password() {
         let db = Database::new();
         let snapshot = VaultSnapshot::new(VaultGroup::default());
         let mut doc = VaultDocument::new(db, snapshot, "pw".into(), None);
@@ -3458,14 +3317,10 @@ mod tests {
             )
             .expect("create");
 
-        doc.update_entry(
-            &id,
-            &EntryDraft {
-                title: "Renamed".into(),
-                password: Zeroizing::new("new".to_string()),
-                ..Default::default()
-            },
-        )
+        doc.change_entry(&id, |draft| {
+            draft.title = "Renamed".into();
+            draft.password = Zeroizing::new("new".to_string());
+        })
         .expect("update");
 
         let entry = doc.snapshot().find_entry(&id).expect("entry exists");
@@ -3549,11 +3404,9 @@ mod tests {
     }
 
     #[test]
-    fn update_entry_preserves_existing_tags() {
-        // Regression: previously every update wiped `entry.tags` because
-        // `apply_draft_to_entry` did `entry.tags = draft.tags.clone()`
-        // and the edit form sends an empty tags vec. That silently
-        // destroyed tags maintained in another KeePass client.
+    fn change_entry_preserves_existing_tags() {
+        // Regression: previously every update wiped `entry.tags`. That
+        // silently destroyed tags maintained in another KeePass client.
         let db = Database::new();
         let snapshot = VaultSnapshot::new(VaultGroup::default());
         let mut doc = VaultDocument::new(db, snapshot, "pw".into(), None);
@@ -3570,16 +3423,8 @@ mod tests {
             )
             .expect("create");
 
-        // Update with an empty draft.tags - what the edit form sends today.
-        doc.update_entry(
-            &id,
-            &EntryDraft {
-                title: "Tagged (renamed)".into(),
-                tags: Vec::new(),
-                ..Default::default()
-            },
-        )
-        .expect("update");
+        doc.change_entry(&id, |draft| draft.title = "Tagged (renamed)".into())
+            .expect("update");
 
         let entry = doc.snapshot().find_entry(&id).expect("entry exists");
         assert_eq!(entry.title, "Tagged (renamed)");
@@ -3920,17 +3765,17 @@ mod tests {
     }
 
     #[test]
-    fn update_and_move_entry_is_one_change() {
+    fn an_edit_with_a_move_is_one_change() {
         let (mut doc, _, personal_id, entry_id) = doc_with_entry_in_work();
         let before = history_len(&doc, &entry_id);
-        let draft = EntryDraft {
-            title: "Moved and renamed".into(),
-            username: "alice".into(),
-            ..Default::default()
-        };
+        let opened = doc.open_entry(&entry_id).expect("the entry");
+        let mut draft = opened.fields().clone();
+        draft.title = "Moved and renamed".into();
 
-        doc.update_and_move_entry(&entry_id, Some(&draft), &personal_id)
+        let outcome = doc
+            .save_edit(&opened, &draft, Some(&personal_id), None)
             .expect("edit and move");
+        assert!(matches!(outcome, EditOutcome::Done(done) if done.fields_changed));
 
         let personal = doc.snapshot().find_group(&personal_id).unwrap();
         let moved = personal.entries.iter().find(|e| e.id == entry_id).unwrap();
@@ -3949,7 +3794,7 @@ mod tests {
     }
 
     #[test]
-    fn update_and_move_entry_without_a_draft_leaves_the_fields_alone() {
+    fn a_move_in_the_editor_leaves_the_fields_alone() {
         let (mut doc, _, personal_id, entry_id) = doc_with_entry_in_work();
         // Written the way another client might: a protected username and no
         // OTP field at all.
@@ -3962,7 +3807,8 @@ mod tests {
         doc.refresh_snapshot();
         let before = history_len(&doc, &entry_id);
 
-        doc.update_and_move_entry(&entry_id, None, &personal_id)
+        let opened = doc.open_entry(&entry_id).expect("the entry");
+        doc.save_edit(&opened, opened.fields(), Some(&personal_id), None)
             .expect("move");
 
         let entry = doc
@@ -3985,13 +3831,14 @@ mod tests {
     }
 
     #[test]
-    fn update_and_move_entry_refuses_a_group_in_the_recycle_bin() {
+    fn an_edit_refuses_a_folder_in_the_recycle_bin() {
         let (mut doc, work_id, personal_id, entry_id) = doc_with_entry_in_work();
+        let opened = doc.open_entry(&entry_id).expect("the entry");
         // A sync, say, has moved the chosen group into the Trash meanwhile.
         doc.delete_group(&personal_id).expect("trash the group");
 
         assert!(matches!(
-            doc.update_and_move_entry(&entry_id, None, &personal_id),
+            doc.save_edit(&opened, opened.fields(), Some(&personal_id), None),
             Err(MutationError::GroupInRecycleBin)
         ));
         let work = doc.snapshot().find_group(&work_id).unwrap();
@@ -4170,14 +4017,14 @@ mod tests {
         assert_eq!(api_after.value, "sk-ze9y-zhg0-x");
     }
 
-    /// `update_entry` must apply the draft's `custom_fields`
+    /// `change_entry` must apply the draft's `custom_fields`
     /// authoritatively - adding a row, editing an existing one, and
     /// dropping one all flow through the editor → draft → save pipe.
     /// Regression test for the T10 wire-up: pre-T10 we only wrote
     /// custom fields on `create_entry`, so any edit silently lost
     /// them. This test exercises all three transitions in one run.
     #[test]
-    fn update_entry_rewrites_custom_fields_authoritatively() {
+    fn change_entry_adds_changes_and_removes_custom_fields() {
         let db = Database::new();
         let snapshot = VaultSnapshot::new(VaultGroup::default());
         let mut doc = VaultDocument::new(db, snapshot, "pw".into(), None);
@@ -4207,25 +4054,20 @@ mod tests {
             .expect("create");
 
         // Edit: change one value, drop one row, add a new protected one.
-        doc.update_entry(
-            &id,
-            &EntryDraft {
-                title: "SAP DEV".into(),
-                custom_fields: vec![
-                    CustomField {
-                        key: "SAP_CONN".into(),
-                        value: "/H/new.host/S/3200".into(),
-                        protected: false,
-                    },
-                    CustomField {
-                        key: "API_TOKEN".into(),
-                        value: "sk-fresh".into(),
-                        protected: true,
-                    },
-                ],
-                ..Default::default()
-            },
-        )
+        doc.change_entry(&id, |draft| {
+            draft.custom_fields = vec![
+                CustomField {
+                    key: "SAP_CONN".into(),
+                    value: "/H/new.host/S/3200".into(),
+                    protected: false,
+                },
+                CustomField {
+                    key: "API_TOKEN".into(),
+                    value: "sk-fresh".into(),
+                    protected: true,
+                },
+            ];
+        })
         .expect("update");
 
         let fields = &doc.snapshot().find_entry(&id).expect("entry").custom_fields;
@@ -4428,7 +4270,7 @@ mod tests {
     }
 
     #[test]
-    fn update_entry_clears_otp_when_field_empty() {
+    fn change_entry_clears_otp_when_field_empty() {
         let db = Database::new();
         let snapshot = VaultSnapshot::new(VaultGroup::default());
         let mut doc = VaultDocument::new(db, snapshot, "pw".into(), None);
@@ -4446,15 +4288,8 @@ mod tests {
             .expect("create");
         assert!(doc.otp_url_for_entry(&id).is_some());
 
-        doc.update_entry(
-            &id,
-            &EntryDraft {
-                title: "Cleared".into(),
-                otp: Zeroizing::new(String::new()),
-                ..Default::default()
-            },
-        )
-        .expect("update");
+        doc.change_entry(&id, |draft| draft.otp = Zeroizing::new(String::new()))
+            .expect("update");
 
         assert!(doc.otp_url_for_entry(&id).is_none(), "otp removed");
         assert!(doc.totp_for_entry(&id).is_none(), "no live code");

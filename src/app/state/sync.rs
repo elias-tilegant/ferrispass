@@ -2,6 +2,7 @@
 //! merge.
 
 use super::*;
+use crate::keepass::SaveTrouble;
 
 impl AppState {
     /// Push the active vault's local file to SharePoint. Used as the
@@ -907,7 +908,7 @@ impl AppState {
             let mut history_slot = Some(history_entries);
             let (save_receipt, save_error) = match local_save_task.await {
                 Ok(receipt) => (Some(receipt), None),
-                Err(error) => (None, Some(error.to_string())),
+                Err(error) => (None, Some((error.trouble(), error.to_string()))),
             };
             let published_bytes = this
                 .update(cx, |state, cx| {
@@ -920,9 +921,10 @@ impl AppState {
                         return None;
                     }
                     let Some(receipt) = save_receipt.as_ref() else {
-                        let error = save_error
-                            .as_deref()
-                            .unwrap_or("merge save failed before publication");
+                        let (trouble, error) = save_error.unwrap_or_else(|| {
+                            let error = "merge save failed before publication";
+                            (SaveTrouble::Other, error.to_string())
+                        });
                         // Access may have been revoked while the merge save was
                         // running. Preserve the user's resolved merge inside the
                         // save-only quarantine so a retry cannot write the older
@@ -934,16 +936,20 @@ impl AppState {
                             queued.pending_session,
                             merged_for_document,
                         );
-                        state.apply_save_status_for_session(
+                        // The next try writes the vault without the merge if
+                        // it is still open, and its sync merges again.
+                        state.save_failed(
                             &callback_path,
                             session.vault,
-                            SaveStatus::Failed(error.into()),
+                            trouble,
+                            true,
+                            error.clone(),
                             cx,
                         );
                         state.apply_sync_status_for_session(
                             &callback_path,
                             session,
-                            SyncStatus::Failed(error.into()),
+                            SyncStatus::Failed(error),
                             cx,
                         );
                         if let Some(pending_session) = queued.pending_session {
@@ -1001,10 +1007,12 @@ impl AppState {
                     if let Some(error) = receipt.durability_error() {
                         let message =
                             format!("Merge was written, but directory sync failed: {error}");
-                        state.apply_save_status_for_session(
+                        state.save_failed(
                             &callback_path,
                             session.vault,
-                            SaveStatus::Failed(message.clone()),
+                            SaveTrouble::Unconfirmed,
+                            true,
+                            message.clone(),
                             cx,
                         );
                         state.apply_sync_status_for_session(

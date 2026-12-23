@@ -13,7 +13,8 @@ use crate::domain::{VaultEntry, VaultSnapshot};
 use crate::keepass::limits::KdfCost;
 use crate::keepass::merge::{ConflictKind, ConflictReport, Side};
 use crate::keepass::{
-    EntryDraft, MutationError, OtpDisplay, SavePayload, StrengthReport, VaultDocument,
+    Deleted, EditOutcome, EntryDraft, MutationError, OpenedEntry, OtpDisplay, SavePayload,
+    StrengthReport, VaultDocument,
 };
 use crate::sync::auth::{AccessToken, DeviceCodeChallenge};
 use crate::sync::config::SyncConfig;
@@ -35,6 +36,7 @@ use zeroize::Zeroizing;
 mod binding;
 mod browse;
 mod connect;
+mod failed_saves;
 mod lock;
 mod mutate;
 mod open;
@@ -47,6 +49,7 @@ mod sync;
 mod sync_all;
 mod updates;
 
+pub(crate) use failed_saves::UnsavedVault;
 pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
 
 /// Process-wide ids prevent an async callback from ever confusing a newly
@@ -55,15 +58,37 @@ pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
 static NEXT_VAULT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 
 /// App-global Quit/Restart actions cannot borrow the window-owned `AppState`.
-/// Keep only the minimum cross-cutting signal here: how many unlocked sessions
-/// still have local changes whose latest save has not succeeded.
-static UNPERSISTED_VAULT_SESSION_COUNT: AtomicUsize = AtomicUsize::new(0);
+/// Keep only the minimum cross-cutting signal here.
+#[derive(Default)]
+struct SaveSignals {
+    /// How many unlocked sessions still have local changes whose latest save
+    /// has not succeeded.
+    unpersisted: AtomicUsize,
+    /// File name of a vault whose last save failed, with no writer running but
+    /// one that repeats it. Such a save may never work, so the quit veto has
+    /// to offer a way past it instead of blocking forever with a message about
+    /// a save that only has to finish.
+    stalled: Mutex<Option<String>>,
+}
 
-/// File name of a vault whose save has settled into `SaveStatus::Failed` with
-/// no writer left running. A save in that state never completes on its own,
-/// so the quit veto has to offer a way past it instead of blocking forever
-/// with a message about a save that is not in progress.
-static STALLED_SAVE_VAULT: Mutex<Option<String>> = Mutex::new(None);
+#[cfg(not(test))]
+fn save_signals() -> &'static SaveSignals {
+    static SIGNALS: SaveSignals = SaveSignals {
+        unpersisted: AtomicUsize::new(0),
+        stalled: Mutex::new(None),
+    };
+    &SIGNALS
+}
+
+/// One for each test. They run side by side in one process, and an unsaved
+/// vault of one test must not hold back Quit in another.
+#[cfg(test)]
+fn save_signals() -> &'static SaveSignals {
+    thread_local! {
+        static SIGNALS: &'static SaveSignals = Box::leak(Box::default());
+    }
+    SIGNALS.with(|signals| *signals)
+}
 
 #[derive(Clone, Debug, Default)]
 struct ConnectOperationGate {
@@ -157,12 +182,13 @@ struct SyncSession {
 /// Used by app-global lifecycle actions, which deliberately refuse to
 /// terminate while doing so could discard a queued or failed vault save.
 pub(crate) fn has_unpersisted_vault_saves() -> bool {
-    UNPERSISTED_VAULT_SESSION_COUNT.load(Ordering::Acquire) != 0
+    save_signals().unpersisted.load(Ordering::Acquire) != 0
 }
 
-/// The vault named in [`STALLED_SAVE_VAULT`], if a save is stuck.
+/// The vault named in [`SaveSignals::stalled`], if a save is stuck.
 pub(crate) fn stalled_save_vault() -> Option<String> {
-    STALLED_SAVE_VAULT
+    save_signals()
+        .stalled
         .lock()
         .ok()
         .and_then(|stalled| stalled.clone())
@@ -272,6 +298,8 @@ pub struct AppState {
     /// Membership survives a failed save and is cleared only by a successful
     /// save for the exact same session id.
     unpersisted_vault_sessions: HashSet<VaultSessionId>,
+    /// What went wrong for those of them whose last save failed.
+    failed_saves: HashMap<VaultSessionId, failed_saves::FailedSave>,
     /// A lock requested while a save was unsafe to abandon. Completion of the
     /// final successful local save consumes this flag and performs the lock.
     lock_requested_after_save: bool,
@@ -654,6 +682,7 @@ impl Default for AppState {
             parked: HashMap::new(),
             parked_order: Vec::new(),
             unpersisted_vault_sessions: HashSet::new(),
+            failed_saves: HashMap::new(),
             lock_requested_after_save: false,
             deferred_lock_sessions: HashMap::new(),
             discard_deferred_armed: false,
@@ -693,7 +722,9 @@ impl Drop for AppState {
         // process-wide lifecycle guard.
         let remaining = self.unpersisted_vault_sessions.len();
         if remaining != 0 {
-            UNPERSISTED_VAULT_SESSION_COUNT.fetch_sub(remaining, Ordering::AcqRel);
+            save_signals()
+                .unpersisted
+                .fetch_sub(remaining, Ordering::AcqRel);
         }
     }
 }

@@ -49,13 +49,9 @@ impl AppState {
             return;
         }
         self.save_status = self
-            .deferred_lock_sessions
-            .values()
-            .find_map(|session| match &session.save_status {
-                SaveStatus::Failed(message) => Some(SaveStatus::Failed(message.clone())),
-                _ => None,
-            })
-            .unwrap_or(SaveStatus::Saving);
+            .failed_session_behind_the_lock()
+            .and_then(|session| self.deferred_lock_sessions.get(&session))
+            .map_or(SaveStatus::Saving, |session| session.save_status.clone());
     }
 
     /// Revoke all user access immediately while retaining only documents that
@@ -173,6 +169,7 @@ impl AppState {
         self.parked.clear();
         self.parked_order.clear();
         self.deferred_lock_sessions.clear();
+        self.failed_saves.clear();
         self.lock_requested_after_save = false;
         // Touch ID UI bits are session-scoped; drop them so the next
         // unlock screen starts clean rather than re-showing a stale
@@ -187,28 +184,6 @@ impl AppState {
         }
         self.lock_vault_now();
         true
-    }
-
-    /// Retry sessions left dirty by a previous failed write. In-flight and
-    /// already-queued sessions need no extra request: their normal completion
-    /// path will finish the deferred lock.
-    pub(super) fn retry_unpersisted_vault_saves(&mut self, cx: &mut Context<Self>) {
-        let retries: Vec<(PathBuf, VaultSessionId)> = self
-            .unpersisted_vault_sessions
-            .iter()
-            .copied()
-            .filter(|session_id| !self.save_queue_contains_session(*session_id))
-            .filter_map(|session_id| {
-                self.path_for_vault_session(session_id)
-                    .map(|path| (path, session_id))
-            })
-            .collect();
-
-        for (path, session_id) in retries {
-            // Lock only promises durable local bytes. A cloud push can resume
-            // after the next unlock and must not delay clearing secrets.
-            self.request_save_for_session(path, session_id, false, cx);
-        }
     }
 
     /// The file name of a vault whose last changes could not be saved, while
@@ -255,10 +230,13 @@ impl AppState {
         }
         let failed_and_settled =
             matches!(self.save_status, SaveStatus::Failed(_)) && self.saves_in_flight.is_empty();
+        // FerrisPass tries again by itself, and that must not take the way
+        // out away again.
+        let failed_before = self.only_repeats_run();
         let stuck = self
             .deferred_lock_since
             .is_some_and(|since| since.elapsed() >= DEFERRED_LOCK_STUCK_AFTER);
-        failed_and_settled || stuck
+        failed_and_settled || failed_before || stuck
     }
 
     /// A writer has crossed the last abortable point and may already have

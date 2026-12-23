@@ -3,9 +3,12 @@ pub mod limits;
 pub mod merge;
 pub mod password_gen;
 pub(crate) mod repository;
+mod save_trouble;
 
 pub use document::{
-    EntryDraft, FAVORITE_TAG, MutationError, OtpDisplay, SaveAbortHandle, SaveError, SavePayload,
-    StrengthReport, VaultDocument,
+    Deleted, EditDone, EditMerge, EditOutcome, EntryDraft, EntryField, FAVORITE_TAG, FieldQuestion,
+    FieldValue, FieldWrite, MutationError, OpenedEntry, OtpDisplay, SaveAbortHandle, SaveError,
+    SavePayload, StrengthReport, VaultDocument, merge_edit,
 };
 pub use repository::KeePassRepository;
+pub use save_trouble::SaveTrouble;

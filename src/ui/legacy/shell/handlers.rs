@@ -526,7 +526,7 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.state.update(cx, |state, cx| state.save_async(cx));
+        self.state.update(cx, |state, cx| state.save_on_request(cx));
     }
 
     pub(super) fn on_action_edit_entry(
@@ -631,18 +631,10 @@ impl AppShell {
         if self.entry_draft_blocks_close(cx) {
             return;
         }
-        let current_name = self
-            .state
-            .read(cx)
-            .vault_browser()
-            .and_then(|b| {
-                b.snapshot
-                    .find_group(&action.group_id)
-                    .map(|g| g.name.clone())
-            })
-            .unwrap_or_default();
+        let current_name = self.folder_name(&action.group_id, cx);
         self.new_group_name_input
             .update(cx, |s, cx| s.set_value(&current_name, window, cx));
+        self.renaming_from = current_name;
         let group_id = action.group_id.clone();
         self.state.clone().update(cx, |state, cx| {
             state.open_overlay(Overlay::RenameGroup { group_id }, cx)
@@ -726,6 +718,9 @@ impl AppShell {
                 }
             }
             Overlay::RenameGroup { group_id } => {
+                if !self.may_rename_folder(&group_id, &trimmed, window, cx) {
+                    return;
+                }
                 let result =
                     state.update(cx, |state, cx| state.rename_group(&group_id, &trimmed, cx));
                 match result {
@@ -895,80 +890,25 @@ impl AppShell {
     /// the overlay into Edit mode. Called from both the `cmd-e` action and
     /// the Edit button on the detail panel.
     pub fn begin_edit_selected_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Pull the snapshot view of the selected entry + its actual password
-        // out of state in one borrow, then drop the borrow before mutating
-        // the inputs / overlay.
-        let prefill = {
+        let opened = {
             let state = self.state.read(cx);
-            let browser = state.vault_browser();
-            let entry = browser.as_ref().and_then(|b| b.selected_entry.clone());
-            let (password, otp) = match (&entry, state.vault_status()) {
-                (Some(e), crate::app::VaultStatus::Open { document, .. }) => (
-                    document.password_for_entry(&e.id),
-                    document.otp_url_for_entry(&e.id),
-                ),
-                _ => (None, None),
-            };
-            entry.map(|e| EditPrefill {
-                id: e.id.clone(),
-                title: e.title.clone(),
-                username: e.username.clone(),
-                url: e.url.clone(),
-                notes: e.notes.clone(),
-                password: password.unwrap_or_default(),
-                otp: otp.unwrap_or_default(),
-                custom_fields: e.custom_fields.clone(),
-            })
+            let entry = state.vault_browser().and_then(|b| b.selected_entry);
+            match (entry, state.vault_status()) {
+                (Some(entry), crate::app::VaultStatus::Open { document, .. }) => {
+                    document.open_entry(&entry.id)
+                }
+                _ => None,
+            }
         };
-
-        let Some(p) = prefill else {
+        let Some(opened) = opened else {
             window.push_notification("Select an entry to edit first.", cx);
             return;
         };
 
-        // Wipe any Add/Edit state from the previous overlay before installing
-        // this entry's values. This also restores the secret inputs to masked.
-        self.clear_entry_form(window, cx);
-        self.new_entry_title_input
-            .update(cx, |s, cx| s.set_value(&p.title, window, cx));
-        self.new_entry_username_input
-            .update(cx, |s, cx| s.set_value(&p.username, window, cx));
-        self.new_entry_password_input.update(cx, |s, cx| {
-            s.set_masked(true, window, cx);
-            s.set_value(p.password.as_str(), window, cx);
-        });
-        self.new_entry_url_input
-            .update(cx, |s, cx| s.set_value(&p.url, window, cx));
-        self.new_entry_notes_input
-            .update(cx, |s, cx| s.set_value(&p.notes, window, cx));
-        self.new_entry_otp_input.update(cx, |s, cx| {
-            s.set_masked(true, window, cx);
-            s.set_value(p.otp.as_str(), window, cx);
-        });
-
-        // Rebuild the custom-fields editor rows from the entry. Each
-        // row gets a fresh Entity<InputState> with the current value
-        // pre-filled - necessary because `add_custom_field_row` only
-        // creates blank rows.
-        self.new_entry_custom_fields.clear();
-        for cf in p.custom_fields {
-            let key_input = cx.new(|cx| InputState::new(window, cx).placeholder("Key"));
-            let value_input = cx.new(|cx| {
-                InputState::new(window, cx)
-                    .masked(cf.protected)
-                    .placeholder("Value")
-            });
-            key_input.update(cx, |s, cx| s.set_value(&cf.key, window, cx));
-            value_input.update(cx, |s, cx| s.set_value(&cf.value, window, cx));
-            let row = self.custom_field_row(key_input, value_input, cf.protected, window, cx);
-            self.new_entry_custom_fields.push(row);
-        }
-
-        // After the prefill, not before: the values just written are the
-        // starting point, not the user's edits.
-        self.mark_entry_form_pristine(cx);
+        let entry_id = opened.entry_id().to_string();
+        self.begin_entry_edit(opened, window, cx);
         self.state.update(cx, |state, cx| {
-            state.open_overlay(Overlay::EditEntry { entry_id: p.id }, cx);
+            state.open_overlay(Overlay::EditEntry { entry_id }, cx);
         });
         self.new_entry_title_input
             .update(cx, |input, cx| input.focus(window, cx));
