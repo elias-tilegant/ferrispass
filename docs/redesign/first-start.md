@@ -77,7 +77,7 @@ Somebody pastes a link to a file in SharePoint or OneDrive, signs in to Microsof
 
 "Is this the right one?" shows the name, the place, the organization, when the file was saved, and the account. The organization is compared by whether Microsoft calls the account a guest there. Another organization is a sign and a sentence and no barrier.
 
-The token is in memory while the pages are open, and goes with a lock. All tests run against a server inside the test. Requests to any other address make a test fail.
+The token is in memory while the pages are open, and goes with a lock. All tests run against a server and a keychain inside the test. A test that asks any other address, or the keychain of macOS, fails.
 
 To check with a real account: a link from "Copy link" in SharePoint and in OneDrive, one from another organization as a guest, one to a private OneDrive, an organization that has not allowed the app, and whether the list finds anything for a private account.
 

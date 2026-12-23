@@ -1,5 +1,4 @@
-//! Joining against a server of the test. No test lets the download succeed
-//! here: that would write a sign-in into the keychain.
+//! Joining against a server and a keychain of the test.
 
 use std::cell::{Cell, RefCell};
 use std::fs;
@@ -14,14 +13,19 @@ use crate::app::share_state_for_test;
 use crate::app::start::home;
 use crate::app::start::join::Page;
 use crate::sync::http::fake;
+use crate::sync::{config, tokens};
 
 const LINK: &str = "https://nordhafen.sharepoint.com/:u:/s/Beratung/EaBcD?e=1";
+
+/// Nobody looks into the file before its master password is typed.
+const VAULT: &str = "what is in the vault";
 
 /// What Microsoft knows and says.
 struct Microsoft {
     /// How often the person was not done in the browser yet.
     still_typing: Cell<u32>,
-    /// The id of the file behind the link.
+    /// The id of the file behind the link, and its name. The tests share one
+    /// home folder, so each one has its own.
     item: &'static str,
     /// What the download answers.
     download: u16,
@@ -59,17 +63,14 @@ fn microsoft(item: &'static str, download: u16) -> Rc<Microsoft> {
             "me" => (200, r#"{"mail": "n.weiss@nordhafen.example"}"#.into()),
             "driveItem" => {
                 let file = format!(
-                    r#"{{"id": "{}", "name": "Team.kdbx", "file": {{}},
-                    "webUrl": "https://nordhafen.sharepoint.com/sites/Beratung/Team.kdbx",
+                    r#"{{"id": "{item}", "name": "{item}.kdbx", "file": {{}},
+                    "webUrl": "https://nordhafen.sharepoint.com/sites/Beratung/{item}.kdbx",
                     "parentReference": {{"driveId": "drive"}}}}"#,
-                    here.item
+                    item = here.item
                 );
                 (200, file)
             }
-            "content" => {
-                assert_ne!(here.download, 200, "this would reach the keychain");
-                (here.download, String::new())
-            }
+            "content" => (here.download, VAULT.into()),
             other => panic!("nobody asks for {other}"),
         }
     });
@@ -142,6 +143,11 @@ impl Bench {
     }
 }
 
+/// Where the file with this name goes.
+fn copy_of(name: &str) -> PathBuf {
+    home().join(format!("FerrisPass/{name}.kdbx"))
+}
+
 /// Remembers a vault as a copy of the file `item`.
 fn joined_before(item: &str) -> PathBuf {
     let copy = home().join(format!("{item}.kdbx"));
@@ -176,6 +182,54 @@ fn from_a_link_to_the_facts_and_to_a_vault_that_was_joined_before(cx: &mut TestA
 }
 
 #[gpui::test]
+fn the_vault_comes_to_this_mac_and_stays_connected(cx: &mut TestAppContext) {
+    let keychain = tokens::fake::empty();
+    microsoft("fetched", 200);
+    let app = bench(cx);
+    app.up_to_the_facts(cx);
+    let copy = copy_of("fetched");
+    assert!(!copy.exists(), "nothing before the facts were looked at");
+    app.act(cx, Join::take);
+    cx.run_until_parked();
+
+    assert_eq!(*app.joined.borrow(), std::slice::from_ref(&copy));
+    assert_eq!(fs::read_to_string(&copy).unwrap(), VAULT);
+    app.state.read_with(cx, |state, _| {
+        assert_eq!(state.pending_unlock_path(), Some(copy.clone()));
+    });
+    // The next sync finds the file, and the sign-in at the organization of
+    // the link.
+    let kept = config::load(&copy).unwrap().expect("a binding");
+    assert_eq!((&*kept.drive_id, &*kept.item_id), ("drive", "fetched"));
+    assert_eq!(kept.tenant.as_deref(), Some("nordhafen.onmicrosoft.com"));
+    let token = keychain.read(&kept.account_email).unwrap();
+    assert_eq!(token.as_deref(), Some("r"));
+
+    // Another time the same link leads to the same copy.
+    app.act(cx, Join::take);
+    cx.run_until_parked();
+    assert_eq!(*app.joined.borrow(), [copy.clone(), copy]);
+    assert!(!copy_of("fetched 2").exists());
+}
+
+#[gpui::test]
+fn a_keychain_that_says_no_leaves_nothing_behind(cx: &mut TestAppContext) {
+    tokens::fake::denied();
+    microsoft("denied", 200);
+    let app = bench(cx);
+    app.up_to_the_facts(cx);
+    app.act(cx, Join::take);
+    cx.run_until_parked();
+    assert!(app.joined.borrow().is_empty());
+    assert_eq!(app.page(cx), Page::Found);
+    let copy = copy_of("denied");
+    assert!(!copy.exists() && config::load(&copy).unwrap().is_none());
+    app.service.read_with(cx, |service, _| {
+        assert_eq!(service.join.trouble(), Some(Stop::Other));
+    });
+}
+
+#[gpui::test]
 fn a_download_that_fails_leaves_nothing_and_says_why(cx: &mut TestAppContext) {
     for (status, page) in [(403, Page::NoAccess), (500, Page::Found)] {
         microsoft("fails", status);
@@ -189,7 +243,7 @@ fn a_download_that_fails_leaves_nothing_and_says_why(cx: &mut TestAppContext) {
             assert!(state.pending_unlock_path().is_none());
             assert!(state.recents().is_empty());
         });
-        assert!(!home().join("FerrisPass/Team.kdbx").exists());
+        assert!(!copy_of("fails").exists());
     }
 }
 
