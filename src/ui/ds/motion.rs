@@ -217,8 +217,9 @@ pub fn springs_allowed(cx: &App) -> bool {
 /// One shake of a field that did not take what was sent from it, the way
 /// macOS turns down a password.
 ///
-/// It is the one motion that answers a key: Return sends the password, and
-/// the shake says "no" faster than the sentence below the field. With Reduce
+/// It answers a key, which otherwise only the very first star does, see
+/// `FirstStar`: Return sends the password, and the shake says "no" faster
+/// than the sentence below the field. With Reduce
 /// Motion there is none, and the sentence and the field's edge say it alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shake {
@@ -578,7 +579,7 @@ mod tests {
     #[gpui::test]
     fn a_shake_runs_once_and_ends_where_it_began(cx: &mut TestAppContext) {
         cx.update(|cx| cx.set_reduce_motion(false));
-        // Also after Return: the one motion that answers a key.
+        // Also after Return, where other motions stay away.
         let shake = cx.update(|cx| Shake::begin(cx)).expect("a shake");
         let mut reached: Vec<f32> = Vec::new();
         for _ in 0..32 {

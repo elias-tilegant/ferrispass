@@ -74,10 +74,10 @@ use crate::app::services::clipboard::{ClipboardEvent, ClipboardService};
 use crate::app::services::copy_clock::CopyClock;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
-use crate::ui::ds::components::after_the_caret;
 use crate::ui::ds::components::main_window::{
     ListHead, ListZone, WindowGround, list_width, sidebar_width,
 };
+use crate::ui::ds::components::{FirstStar, after_the_caret};
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{
     DetailVm, EntryKey, ListVm, MainWindowVm, Page, Place, Refreshed, SapGui, Surroundings,
@@ -156,6 +156,9 @@ pub struct MainView {
 
     /// What became of the main action, under its button.
     told: Option<(EntryKey, Told)>,
+    /// The very first favorite of all, while a starfish wobbles in the place
+    /// of its star.
+    first_star: Option<(EntryKey, FirstStar)>,
     /// The entry somebody is asked about before it is deleted for good.
     deleting: Option<Question<EntryKey>>,
     /// What could not be done, in the head of the list.
@@ -284,6 +287,7 @@ impl MainView {
             own_copies: 0,
             waiting: None,
             told: None,
+            first_star: None,
             deleting: None,
             news: None,
             typed_since_deleting: false,

@@ -3,6 +3,7 @@
 
 mod commands;
 mod drawing;
+mod first_star;
 mod menus;
 mod pages;
 mod presses;

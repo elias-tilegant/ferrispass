@@ -109,6 +109,7 @@ fn every_field_set(theme: ThemeChoice) -> AppSettings {
         auto_type_hotkey: "ctrl+shift+KeyA".to_string(),
         quick_access_hotkey_enabled: false,
         notch_hint_shown: true,
+        first_star_given: true,
         auto_type_sequence: "{PASSWORD}{ENTER}".to_string(),
         biometric_allow_passcode_fallback: false,
         auto_sync_secs: Some(300),

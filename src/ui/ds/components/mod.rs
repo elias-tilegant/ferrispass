@@ -93,7 +93,9 @@ pub use button::{Button, ButtonKind, ButtonSize, IconButton, is_voiceover_press}
 pub use chip::{Chip, ChipTone};
 pub use copy_thread::{CopyThread, ThreadState};
 pub use custom_icon::CustomIcon;
-pub use ferris::{BreathPhase, Ferris, FerrisMoment, Holds, LOCK_SCREEN_WIDTH, Ride, WakeUp};
+pub use ferris::{
+    BreathPhase, Ferris, FerrisMoment, FirstStar, Holds, LOCK_SCREEN_WIDTH, Ride, WakeUp,
+};
 pub use field_card::FieldCard;
 pub use fitted_text::{FittedText, GivesWay};
 pub use otp::{OtpRing, OtpSize};

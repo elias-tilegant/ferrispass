@@ -83,6 +83,10 @@ pub struct AppSettings {
     /// The shortcut hint has been painted on a display with a camera cutout.
     #[serde(default)]
     pub notch_hint_shown: bool,
+    /// The user has made an entry a favorite in the main window. The starfish
+    /// that wobbles for the very first one does not come again.
+    #[serde(default)]
+    pub first_star_given: bool,
     /// Auto-type sequence template (KeePass placeholder grammar). The
     /// default mirrors `{USERNAME}{TAB}{PASSWORD}{ENTER}` - the
     /// canonical login-form sequence used by ~every browser-form on
@@ -337,6 +341,7 @@ impl Default for AppSettings {
             auto_type_hotkey: default_auto_type_hotkey(),
             quick_access_hotkey_enabled: true,
             notch_hint_shown: false,
+            first_star_given: false,
             auto_type_sequence: default_auto_type_sequence(),
             biometric_allow_passcode_fallback: true,
             auto_sync_secs: default_auto_sync_secs(),
@@ -413,16 +418,52 @@ fn write_newest_in(
     written
 }
 
-/// Change just the reminder flag in the latest document. A passive hint
-/// must not replace unknown fields, a more recent edit or a broken file.
-pub(crate) fn remember_notch_hint() -> Result<(), SettingsError> {
-    let dir = crate::sync::config::app_support_dir()
-        .map_err(|e| SettingsError::NoSupportDir(e.to_string()))?;
-    remember_notch_hint_in(&dir)
+/// What happens once on a Mac and never again. The settings keep a flag for
+/// each, which the app sets by itself and no switch shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Once {
+    /// The hint about the shortcut on a display with a camera cutout.
+    NotchHint,
+    /// The starfish that wobbles for the first favorite.
+    FirstStar,
 }
 
-fn remember_notch_hint_in(dir: &Path) -> Result<(), SettingsError> {
-    remember_field(dir, "notch_hint_shown", &true)
+impl Once {
+    const ALL: [Self; 2] = [Self::NotchHint, Self::FirstStar];
+
+    fn field(self) -> &'static str {
+        match self {
+            Self::NotchHint => "notch_hint_shown",
+            Self::FirstStar => "first_star_given",
+        }
+    }
+
+    pub(crate) fn has_been(self, settings: &AppSettings) -> bool {
+        match self {
+            Self::NotchHint => settings.notch_hint_shown,
+            Self::FirstStar => settings.first_star_given,
+        }
+    }
+
+    pub(crate) fn note(self, settings: &mut AppSettings) {
+        match self {
+            Self::NotchHint => settings.notch_hint_shown = true,
+            Self::FirstStar => settings.first_star_given = true,
+        }
+    }
+}
+
+/// Change just the flag of `once` in the latest document. What the user did
+/// not set must not replace unknown fields, a more recent edit or a broken
+/// file.
+pub(crate) fn remember_once(once: Once) -> Result<(), SettingsError> {
+    let dir = crate::sync::config::app_support_dir()
+        .map_err(|e| SettingsError::NoSupportDir(e.to_string()))?;
+    remember_once_in(&dir, once)
+}
+
+fn remember_once_in(dir: &Path, once: Once) -> Result<(), SettingsError> {
+    remember_field(dir, once.field(), &true)
 }
 
 /// Change just the window's place, for an app that runs on the defaults
@@ -480,14 +521,15 @@ pub(crate) fn load_in(dir: &Path) -> Result<AppSettings, SettingsError> {
 /// write would replace.
 fn write_settings(dir: &Path, settings: &AppSettings) -> Result<(), SettingsError> {
     let on_disk = load_in(dir)?;
-    // The reminder flag goes to disk by itself, and this value can be from
-    // before that.
-    if !settings.notch_hint_shown && on_disk.notch_hint_shown {
-        let mut current = settings.clone();
-        current.notch_hint_shown = true;
-        return write_document(dir, &current);
+    // These flags go to disk by themselves, and this value can be from before
+    // that.
+    let mut current = settings.clone();
+    for once in Once::ALL {
+        if once.has_been(&on_disk) {
+            once.note(&mut current);
+        }
     }
-    write_document(dir, settings)
+    write_document(dir, &current)
 }
 
 fn write_document(dir: &Path, settings: &impl Serialize) -> Result<(), SettingsError> {
@@ -519,23 +561,28 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn the_hint_survives_an_earlier_snapshot_and_leaves_invalid_settings_intact() {
-        let dir = TempDir::new().unwrap();
-        let snapshot = AppSettings {
-            auto_lock_secs: Some(73),
-            ..Default::default()
-        };
-        remember_notch_hint_in(dir.path()).unwrap();
-        save_in(dir.path(), &snapshot).unwrap();
-        let saved = load_in(dir.path()).unwrap();
-        assert_eq!(saved.auto_lock_secs, Some(73));
-        assert!(saved.notch_hint_shown);
+    fn what_happened_once_survives_an_earlier_snapshot_and_leaves_invalid_settings_intact() {
+        for once in Once::ALL {
+            let dir = TempDir::new().unwrap();
+            let snapshot = AppSettings {
+                auto_lock_secs: Some(73),
+                ..Default::default()
+            };
+            assert!(!once.has_been(&snapshot));
+            remember_once_in(dir.path(), once).unwrap();
+            save_in(dir.path(), &snapshot).unwrap();
+            let saved = load_in(dir.path()).unwrap();
+            assert_eq!(saved.auto_lock_secs, Some(73));
+            for other in Once::ALL {
+                assert_eq!(other.has_been(&saved), other == once, "{other:?}");
+            }
 
-        let file = dir.path().join(FILE_NAME);
-        for damaged in ["{ damaged", "[]"] {
-            fs::write(&file, damaged).unwrap();
-            remember_notch_hint_in(dir.path()).unwrap();
-            assert_eq!(fs::read_to_string(&file).unwrap(), damaged);
+            let file = dir.path().join(FILE_NAME);
+            for damaged in ["{ damaged", "[]"] {
+                fs::write(&file, damaged).unwrap();
+                remember_once_in(dir.path(), once).unwrap();
+                assert_eq!(fs::read_to_string(&file).unwrap(), damaged);
+            }
         }
     }
 

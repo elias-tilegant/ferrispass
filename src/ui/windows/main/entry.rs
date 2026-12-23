@@ -117,16 +117,26 @@ impl MainView {
 }
 
 impl On<'_> {
-    fn verbs(&self, cx: &App) -> Vec<AnyElement> {
+    fn verbs(&self, window: &Window, cx: &App) -> Vec<AnyElement> {
         // The way out of the trash is the large button.
         if self.page.in_trash {
             return Vec::new();
         }
         let key = self.page.key.clone();
-        let star = if self.page.starred {
-            FpIcon::StarFill
-        } else {
-            FpIcon::Star
+        let first = self.main.first_star.as_ref();
+        let first = first
+            .filter(|(of, _)| self.page.starred && *of == key)
+            .and_then(|(_, star)| star.figure(window, cx));
+        let star = match first {
+            Some(starfish) => Tool::drawn("main-star", starfish, tr!("main.tools.favorite")),
+            None => {
+                let star = if self.page.starred {
+                    FpIcon::StarFill
+                } else {
+                    FpIcon::Star
+                };
+                Tool::new("main-star", star, tr!("main.tools.favorite"))
+            }
         };
         let more = Tool::new("main-more", FpIcon::More, tr!("main.tools.more"))
             .expanded(self.main.menu_is_open(MenuKind::Entry))
@@ -137,8 +147,7 @@ impl On<'_> {
             QuietVerb::new("main-edit", tr!("main.tools.edit"))
                 .on_click(self.edits())
                 .into_any_element(),
-            Tool::new("main-star", star, tr!("main.tools.favorite"))
-                .toggled(self.page.starred)
+            star.toggled(self.page.starred)
                 .keys("cmd-d")
                 .on_click(on(self.this, move |main, click, window, cx| {
                     if !main.means_what_shows(click, &key, window, cx) {
@@ -639,7 +648,7 @@ impl PagePane {
                 tr!("main.region.entry"),
                 on.shape,
             )
-            .verbs(on.verbs(cx))
+            .verbs(on.verbs(window, cx))
             .scroll(&self.scroll)
             .child(top)
             .child(body)

@@ -12,6 +12,7 @@ use crate::i18n::fmt;
 use crate::keepass::MutationError;
 use crate::launch::{self, LaunchError};
 use crate::tr;
+use crate::ui::ds::components::FirstStar;
 use crate::ui::errors;
 use crate::ui::vm::main::{Does, EntryKey, FieldId, Page, Press, PressedBy};
 use crate::ui::vm::panel::{PanelError, web_url};
@@ -241,6 +242,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.acted(window, cx);
+        let had_a_star = self.vm.has_favorites();
         let done = self
             .state
             .update(cx, |state, cx| state.toggle_starred(key.as_str(), cx));
@@ -248,6 +250,13 @@ impl MainView {
             self.failed(&error, cx);
         }
         self.settle(window, cx);
+        // A vault that comes with favorites is not somebody's first one.
+        if self.vm.has_favorites()
+            && SettingsStore::handle(cx).update(cx, SettingsStore::note_first_star)
+            && !had_a_star
+        {
+            self.first_star = FirstStar::begin(cx).map(|star| (key.clone(), star));
+        }
     }
 
     /// ⌘⌫. Pressed again it takes the next entry, as in a list of mail, and ⌘Z

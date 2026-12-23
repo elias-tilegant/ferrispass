@@ -441,6 +441,28 @@ pub(super) fn star_is_taken(at: f32) -> Vec<Part> {
     picture
 }
 
+/// The part of the canvas a starfish without him takes up.
+pub(super) const STAR: View = View {
+    left: 0.0,
+    width: 400.0,
+    height: 400.0,
+};
+
+/// The same starfish without him, for the first star somebody gives. It
+/// stands on its own feet.
+pub(super) fn first_star(at: f32) -> Vec<Part> {
+    let star = Together {
+        turn: 11.0 * swing(at, 2.0, WOBBLE.as_millis() as f32),
+        around: (200.0, 361.0),
+        ..Together::REST
+    };
+    star.moves(vec![
+        (Sprite::Star, Place::REST),
+        (Sprite::StarFace, Place::REST),
+    ])
+    .collect()
+}
+
 /// How far the lid is up as the ride begins.
 const LID_UP: f32 = 9.0;
 
@@ -556,6 +578,9 @@ mod tests {
         ("star", WOBBLE, star_is_taken),
     ];
 
+    /// The one without him.
+    const FIRST_STAR: Motion = ("first star", WOBBLE, first_star);
+
     fn whole(time: Duration) -> f32 {
         time.as_millis() as f32
     }
@@ -592,7 +617,7 @@ mod tests {
 
     #[test]
     fn every_motion_begins_and_ends_with_the_still_picture() {
-        for (name, time, picture) in MOTIONS {
+        for (name, time, picture) in MOTIONS.into_iter().chain([FIRST_STAR]) {
             let still = picture(0.0);
             assert_eq!(picture(whole(time)), still, "{name}");
             assert_eq!(picture(whole(time) + 500.0), still, "{name}");
@@ -608,6 +633,7 @@ mod tests {
         // as they are drawn back, behind the belly, where they are hidden.
         const FASTEST: f32 = 13.5;
         let mut motions = MOTIONS.to_vec();
+        motions.push(FIRST_STAR);
         motions.push(("the ride", RIDE - Duration::from_millis(1), riding));
         for (name, time, picture) in motions {
             for at in 0..time.as_millis() as u32 + 2 {

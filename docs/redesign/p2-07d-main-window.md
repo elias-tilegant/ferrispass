@@ -67,7 +67,13 @@ The pointer over the list draws the rows on the screen again, since a row shows 
 The line that says what was copied elsewhere makes the head of the list higher. A list that is scrolled keeps its rows where they are, and a selected row on the screen stays clear of the edge. At the top the rows move down.
 
 When the arrows scroll the list down it stops where a whole row, or the head of a group, stands at its upper edge. The rest of a row under the head that sticks looks like a mistake. After the head has grown over a scrolled list that rest can show until the next key, since the rows keep their place.
+
 A search that found nothing is said on the page, so the head of the list is empty then.
+
+### The first star
+
+The first time somebody makes a favorite, a starfish wobbles in the place of the star. `first_star_given` in the settings file says that it has been there. A vault that already has favorites sets it without the starfish, because its next star is not somebody's first. With Reduce Motion there is only the star.
+
 ### Keys
 
 The view adds a key context, `MainWindow`, beside the one of the app while a vault shows and nothing lies over it. Return and Escape are bound to the unlock screen for the whole app. Inside the new context they mean the entry and the way back. A button that has the focus keeps Return for itself: Return on "Cancel" does not sign in.

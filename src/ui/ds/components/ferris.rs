@@ -338,6 +338,37 @@ fn figure(picture: Vec<Part>, view: View, width: f32) -> Div {
         )
 }
 
+/// The starfish from the page without favorites, in the place of the star
+/// somebody just gave. It wobbles once, for the very first star, and then the
+/// star stands there. Whoever sees to it that it comes only once begins it.
+///
+/// It answers a key as well as a click: that page says to press ⌘D. Nothing
+/// waits for it, and with Reduce Motion there is none.
+#[derive(Clone, Copy, Debug)]
+pub struct FirstStar(Instant);
+
+impl FirstStar {
+    /// The width that fits into a tool, in points at text size 13.
+    const WIDTH: f32 = 22.0;
+
+    /// Begins now, or not at all with Reduce Motion.
+    pub fn begin(cx: &App) -> Option<Self> {
+        motion::springs_allowed(cx).then(|| Self(cx.background_executor().now()))
+    }
+
+    /// The starfish as it stands now, or `None` once it is done. It asks for
+    /// the next frame until then.
+    pub fn figure(self, window: &Window, cx: &App) -> Option<Div> {
+        let elapsed = cx.background_executor().now().duration_since(self.0);
+        if elapsed >= poses::WOBBLE || !motion::springs_allowed(cx) {
+            return None;
+        }
+        window.request_animation_frame();
+        let picture = poses::first_star(elapsed.as_secs_f32() * 1000.0);
+        Some(figure(picture, poses::STAR, Self::WIDTH))
+    }
+}
+
 /// How far through its breath a figure was when it was drawn last, from 0 to
 /// 1, for the [`WakeUp`] that follows it.
 #[derive(Clone, Debug, Default)]

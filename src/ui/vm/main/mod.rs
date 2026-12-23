@@ -720,6 +720,15 @@ impl MainWindowVm {
         Some(entry.title())
     }
 
+    /// Whether an entry that is not in the trash is a favorite.
+    pub fn has_favorites(&self) -> bool {
+        self.index.as_ref().is_some_and(|index| {
+            index.entries[..index.live]
+                .iter()
+                .any(|entry| entry.starred)
+        })
+    }
+
     /// Whether the vault says that nothing goes to the trash: an entry is
     /// deleted for good then, and somebody has to be asked before.
     pub fn trash_is_off(&self) -> bool {
