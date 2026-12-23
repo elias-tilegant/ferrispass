@@ -185,6 +185,10 @@ pub struct Favicon {
 /// an icon can be told apart, and the glyph of the entry's kind says more.
 const SMALLEST_ICON: f32 = 12.;
 
+/// The share of a place smaller than 16 points that is enough there, so that
+/// an icon that is not quite square shows in the old window's small places.
+const SMALLEST_SHARE: f32 = 0.75;
+
 /// A custom icon of a vault, decoded and ready to draw. Only
 /// `crate::custom_icon` makes one, from data it has checked.
 ///
@@ -228,7 +232,8 @@ impl FaviconImage {
         let longest = width.max(height);
         let drawn = f32::from(room).min(longest / scale);
         let (width, height) = (width / longest * drawn, height / longest * drawn);
-        (width.min(height) >= SMALLEST_ICON).then(|| gpui::size(gpui::px(width), gpui::px(height)))
+        let smallest = SMALLEST_ICON.min(f32::from(room) * SMALLEST_SHARE);
+        (width.min(height) >= smallest).then(|| gpui::size(gpui::px(width), gpui::px(height)))
     }
 }
 
