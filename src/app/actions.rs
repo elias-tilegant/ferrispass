@@ -122,8 +122,8 @@ actions!(
         /// Down in the quick access panel's list. Stops at the last row.
         PanelMoveDown,
         /// Return in the quick access panel: the main action of the
-        /// selected entry, unless it waits for a production system to be
-        /// picked.
+        /// selected entry. Before some of them the bar asks, and Return
+        /// again is the answer.
         PanelPrimary,
         /// Open the list of what can be done with the entry selected in the
         /// panel, or close it.

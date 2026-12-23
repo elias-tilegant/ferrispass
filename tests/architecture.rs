@@ -1624,7 +1624,7 @@ const LOCK_CALL_SITES: &[(&str, &str, &str)] = &[
     // and that one calls the menu bar item's.
     ("src/app/services/menubar/mod.rs", "run", "lock_all"),
     ("src/ui/windows/panel/view.rs", "on_lock_all", "lock_all"),
-    ("src/ui/windows/panel/view.rs", "run_row", "lock_all"),
+    ("src/ui/windows/panel/view.rs", "perform", "lock_all"),
     ("src/ui/windows/panel/view.rs", "lock_all", "lock_all"),
     // The one place for each part of it.
     ("src/app/services/lock.rs", "lock_all", "lock_vault"),

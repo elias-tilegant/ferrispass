@@ -68,6 +68,10 @@ impl GivesWay {
             cut: Cut::End,
         })
     }
+
+    fn is_inside(&self, other: &Self) -> bool {
+        other.range.start <= self.range.start && self.range.end <= other.range.end
+    }
 }
 
 /// One line of text, shortened where it is told to. No `Debug`: the text is
@@ -79,6 +83,7 @@ pub struct FittedText {
 
 impl FittedText {
     /// `text` on one line, `gives` in the order in which they give way. A
+    /// part may lie inside a later one, which then gives way as a whole. A
     /// part that is not in the text is left out.
     pub fn new(text: impl Into<SharedString>, gives: impl IntoIterator<Item = GivesWay>) -> Self {
         let text = text.into();
@@ -163,6 +168,7 @@ fn fitted(text: &str, gives: &[GivesWay], mut fits: impl FnMut(&str) -> bool) ->
         let chars = text[part.range.clone()].chars().count();
         // Without one of two characters there is nothing to gain.
         if chars > 2 {
+            spent.retain(|earlier| !earlier.is_inside(part));
             let made = |kept| with_shortened(text, &spent, Some((part, kept)));
             if let Some(found) = longest(chars - 2, made, &mut fits) {
                 return found;
@@ -199,11 +205,14 @@ fn with_shortened(text: &str, spent: &[&GivesWay], part: Option<(&GivesWay, usiz
 /// The text with every part down to its first character: what it cannot do
 /// without.
 fn smallest(text: &str, gives: &[GivesWay]) -> String {
-    let long: Vec<&GivesWay> = gives
-        .iter()
-        .filter(|part| text[part.range.clone()].chars().count() > 2)
-        .collect();
-    with_shortened(text, &long, None)
+    let mut spent: Vec<&GivesWay> = Vec::new();
+    for part in gives {
+        if text[part.range.clone()].chars().count() > 2 {
+            spent.retain(|earlier| !earlier.is_inside(part));
+            spent.push(part);
+        }
+    }
+    with_shortened(text, &spent, None)
 }
 
 /// `text` as a line in `style`.
@@ -406,6 +415,23 @@ pub(crate) mod tests {
             smallest(&text, &gives),
             "Sign in to N… as p…@nordhafen-logistik.example.com"
         );
+    }
+
+    /// A part inside a later one goes first. When that is not enough, the
+    /// later one gives way as a whole, and what is around it stays.
+    #[test]
+    fn a_part_inside_another_gives_way_first() {
+        let text = format!("NHP 100 as {ADDRESS}");
+        let user = text.len() - ADDRESS.len();
+        let mut gives: Vec<_> = GivesWay::user(ADDRESS, user).into_iter().collect();
+        gives.push(GivesWay::name(user..text.len()));
+        let whole = text.chars().count();
+        assert_eq!(
+            in_room(&text, &gives, whole - 5),
+            "NHP 100 as petra…@nordhafen-logistik.example.com"
+        );
+        assert_eq!(in_room(&text, &gives, 26), "NHP 100 as petra.e…ple.com");
+        assert_eq!(smallest(&text, &gives), "NHP 100 as p…");
     }
 
     /// The box may shrink down to what the parts leave and no further, and

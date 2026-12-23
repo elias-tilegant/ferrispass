@@ -21,9 +21,9 @@ In the main window Command-C copies the user name while no text field has the fo
 
 ## Production systems
 
-From an empty search a production system can be selected without anyone having picked it, because it is a favorite or was used last. Until it is picked with the arrow keys, Command-1 to Command-9 or a click on its row, or found by a search, Return, the three copy keys, the action list and the preview do nothing with it. The bar says why, "Production system: select it first (↓ or ⌘1)", offers no copy meanwhile, and adds "Nothing copied" at the end of the line after a copy key. The rule is `once_picked` in the command table.
+From an empty search a production system can be selected without anyone having picked it, because it is a favorite or was used last. A copy key then copies nothing at first: the bar asks "Production: to copy, press ⇧⌘C again", with the system and the user behind it, and the same key again copies. A click on a card asks in the same way, "Production: click again to confirm". Once the row is picked, with the arrow keys, Command-1 to Command-9, a click on it or such an answer, or found by a search, a copy goes at once. The rule is `asks_first` in the command table; how the question works is in [p1a-10-quick-access.md](p1a-10-quick-access.md#the-question-before-a-production-system).
 
-A pick counts until the panel closes. The search and its selection stay for two minutes, so the same production system may be selected when the panel opens again, but it has to be picked again.
+A pick counts until the panel closes. The search and its selection stay for two minutes, so the same production system may be selected when the panel opens again, but it has not been picked then.
 
 ## The row has to be in view
 
@@ -31,7 +31,7 @@ Whatever touches a secret, and a copy of the user name, works once the selected 
 
 `RowInView` (`src/ui/ds/components/row_in_view.rs`) keeps the time. The list notes with every frame whether the selected row lies inside it from its top to its bottom edge. The time starts again with another selection, another search, a row that was scrolled away and a panel opened again. Command-1 to Command-9 scroll the row into view, also when it is selected already.
 
-`PanelVm::permit` is the one place that asks for all of it, the availability from the table and the time in view, and every copy and every action with a secret goes through it. One exact match still takes Return at once when Return opens a website or shows the entry. When it signs in or copies the password it waits like the rest.
+`PanelVm::press` is the one place that asks for all of it, the availability from the table, the question before a production system and the time in view, and every copy and every action with a secret goes through it. One exact match still takes Return at once when Return opens a website or shows the entry. When it signs in or copies the password it waits like the rest.
 
 ## One-time codes
 
@@ -41,7 +41,7 @@ With less than five seconds left, a copy would arrive too late. It then waits an
 
 Anything copied meanwhile ends the wait too: in the same window, in the other one, as selected text or in another app. Otherwise the code would replace, seconds later, what someone copied last, and a password field would get a code. `Waiting` notes the generation of the clipboard when the wait starts, looks four times a second whether it has moved, and once more right before the code is written. An earlier copy that is cleared in that time moves the generation as well, but nobody copied anything, so the wait goes on.
 
-In quick access the key that started the wait was allowed seconds ago, so `PanelVm::permit` is asked again when the next code starts. With the row scrolled away by then, or changed or moved by a sync less than 300 ms before, nothing is copied, and the bar says "Nothing copied. Press again." Scrolling away and back in time does no harm, and neither does a vault that is read again with the same entry in the same place.
+In quick access the key that started the wait was allowed seconds ago, so `PanelVm::may_run` is asked when the next code starts. With the row scrolled away by then, or changed or moved by a sync less than 300 ms before, nothing is copied, and the bar says "Nothing copied. Press again." Scrolling away and back in time does no harm, and neither does a vault that is read again with the same entry in the same place.
 
 A code that holds for less than ten seconds waits only in the second half of its time.
 
@@ -53,23 +53,23 @@ Each rule was taken out once, and the tests named in the last column failed. The
 
 | Rule | Taken out | Tests that failed |
 |---|---|---|
-| Command-C copies the user name, in the panel | `cmd-c` bound to Copy password in the panel | `each_copy_key_copies_its_own_value`, `cmd_c_copies_text_selected_in_the_search_the_ordinary_way`, `nothing_secret_leaves_a_production_system_nobody_picked` and six others |
+| Command-C copies the user name, in the panel | `cmd-c` bound to Copy password in the panel | `each_copy_key_copies_its_own_value`, `cmd_c_copies_text_selected_in_the_search_the_ordinary_way`, `nothing_secret_leaves_an_unpicked_production_system_unasked` and six others |
 | Command-C copies the user name, in the main window | `cmd-c` bound to Copy password there | `each_copy_key_copies_its_own_value_in_the_main_window` |
 | Selected search text is copied the ordinary way | `search_text_is_selected` always false | `cmd_c_copies_text_selected_in_the_search_the_ordinary_way`, `a_wait_for_the_next_code_ends_with_escape_or_another_selection` |
 | The bar says that it was the text | the copy of selected text leaves no note | the same two |
 | Selected text counts only while the search has the keyboard | `search_text_is_selected` does not ask for the focus | `selected_text_counts_only_while_the_search_has_the_keyboard` |
 | Nothing typed into the locked panel reaches the clipboard | a copy key that writes there | `no_copy_key_gets_the_typed_ahead_text_out_of_the_locked_panel`, `the_panel_never_touches_the_pasteboard` |
 | No copy key reaches an entry behind a dialog | the main window does not look for one | `no_copy_key_reaches_an_entry_behind_a_dialog` |
-| A production system has to be picked | `once_picked` lets it through | `nothing_secret_leaves_a_production_system_nobody_picked`, `no_secret_command_acts_on_a_production_system_nobody_picked`, `prd_rule_holds_for_every_input` and 14 others |
+| A copy from a production system nobody picked is asked about | the rule in `asks_first` | `nothing_secret_leaves_an_unpicked_production_system_unasked`, `every_secret_command_asks_on_a_production_system_nobody_picked`, `the_same_copy_key_again_copies_and_picks_the_row` and others |
 | A pick ends with the panel | closing keeps it | `a_pick_does_not_outlive_the_panel`, `a_search_is_kept_for_two_minutes_after_the_panel_closes` |
 | The row has to be in view for 300 ms | `row_was_seen` without the time | `nothing_secret_happens_before_the_row_was_in_view_for_300_ms`, `a_secret_waits_until_the_row_was_in_view_for_300_ms`, `another_row_has_a_time_of_its_own` and seven others |
-| Nothing happens while a vault is being unlocked | `permit` ignores it; the copies or Return do not pass it on | `nothing_secret_happens_while_a_vault_is_being_unlocked`, each time |
-| A copy asks for permission | the copies run without `permit` | `nothing_secret_happens_before_the_row_was_in_view_for_300_ms`, `nothing_secret_leaves_a_production_system_nobody_picked` and seven others |
-| A refused copy says so | the refusals have no place in the bar | `nothing_secret_happens_before_the_row_was_in_view_for_300_ms`, `nothing_secret_leaves_a_production_system_nobody_picked` and three others |
+| Nothing happens while a vault is being unlocked | `press` ignores it; the copies or Return do not pass it on | `nothing_secret_happens_while_a_vault_is_being_unlocked`, each time |
+| A copy asks for permission | the copies run without `press` | `nothing_secret_happens_before_the_row_was_in_view_for_300_ms`, `nothing_secret_leaves_an_unpicked_production_system_unasked` and seven others |
+| A refused copy says so | the refusals have no place in the bar | `nothing_secret_happens_before_the_row_was_in_view_for_300_ms` and four others |
 | Return asks for it too | Return goes by the time of the results only | `nothing_secret_happens_before_the_row_was_in_view_for_300_ms`, `another_row_has_a_time_of_its_own` |
 | The action list signs in by the same rules | its row signs in without asking | `another_row_has_a_time_of_its_own`, `nothing_secret_happens_while_a_vault_is_being_unlocked` |
 | A refusal or a confirmation goes with its entry | the note stays when the entry is gone | `what_the_bar_said_about_an_entry_goes_with_it` |
-| The user name waits like a secret | Copy user name taken out of `waits_for_the_row` | `the_same_commands_wait_for_the_row_to_be_in_view`, `nothing_secret_leaves_a_production_system_nobody_picked` and five others |
+| The user name waits like a secret | Copy user name taken out of `waits_for_the_row` | `the_same_commands_wait_for_the_row_to_be_in_view`, `nothing_secret_leaves_an_unpicked_production_system_unasked` and five others |
 | A row that is cut off is not in view | `fully_in_view` ignores the edges | `cmd_numbers_bring_the_row_into_view_and_a_row_out_of_view_gives_nothing` and the three tests in `row_in_view.rs` |
 | Command-1 to Command-9 scroll the row into view | no `reveal` when a row is picked | `cmd_numbers_bring_the_row_into_view_and_a_row_out_of_view_gives_nothing` |
 | The time starts anew with another row | the time counts for any row | `another_row_has_a_time_of_its_own` and three others |
@@ -91,8 +91,8 @@ Each rule was taken out once, and the tests named in the last column failed. The
 ## Limits
 
 - The rules for production systems and for the time in view are rules of quick access. The main window has no bar to say why nothing happened; it acts on the entry whose details it shows.
-- Copying or opening the address and showing the entry in FerrisPass touch no secret and wait for neither rule.
-- A refused Return says nothing beyond the bar's own sentence. It gets no "Nothing copied", because it may not have been a copy.
+- Copying or opening the address and showing the entry in FerrisPass touch no secret and wait for neither rule. When they are what Return does, Return asks for them on a production system nobody picked.
+- A Return that came too early gets "Too early. Press ⏎ again." and not "Nothing copied", because it may not have been a copy.
 - The seconds in the main window are drawn once a second, so its countdown can be up to a second behind the ring in quick access.
 - The word next to the user name, "Username" in the main window and "User name" in quick access, stays as it is until the main window is rebuilt.
 - The tests set the time with a stand-in clock and send the keys through GPUI. That macOS hands Shift-Command-C and Option-Command-C to the panel over another app needs a run on a Mac.

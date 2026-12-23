@@ -13,12 +13,14 @@ use super::*;
 use crate::app::Overlay;
 use crate::app::settings::{TextSize, ThemeChoice};
 use crate::platform::activation::fake as shown;
-use crate::ui::ds::components::CopyState;
 use crate::ui::ds::components::fitted_text::tests::drawn_texts;
+use crate::ui::ds::components::{Button, CopyState};
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::typography::TextStyle;
 use crate::ui::vm::panel::{PanelError, Value};
-use crate::ui::windows::panel::parts::{CodeTime, CopyHandler, PreviewParts, missing, preview};
+use crate::ui::windows::panel::parts::{
+    CodeTime, CopyHandler, PreviewParts, missing, page, preview,
+};
 
 thread_local! {
     static OTP_TICKS: Cell<usize> = const { Cell::new(0) };
@@ -27,6 +29,11 @@ thread_local! {
 /// Called each time the one-time code ring is drawn again.
 pub(crate) fn note_otp_tick() {
     OTP_TICKS.set(OTP_TICKS.get() + 1);
+}
+
+/// How often the ring was drawn again since [`reset`].
+pub(super) fn otp_ticks() -> usize {
+    OTP_TICKS.get()
 }
 
 /// No ticks, as at the start of a test.
@@ -497,7 +504,7 @@ fn the_preview_shows_the_user_and_hides_the_secret_and_the_code(cx: &mut TestApp
                 otp.remaining = Duration::from_millis(2_400);
             }
             let code: String = otp.code.chars().filter(|c| c.is_ascii_digit()).collect();
-            let on_copy: CopyHandler = Rc::new(|_, _, _| {});
+            let on_copy: CopyHandler = Rc::new(|_, _, _, _| {});
             let PreviewParts {
                 title,
                 about,
@@ -510,9 +517,8 @@ fn the_preview_shows_the_user_and_hides_the_secret_and_the_code(cx: &mut TestApp
                 |_| CopyState::Idle,
                 &on_copy,
             );
-            let mut texts = [title, about, vault, nothing]
-                .map(|text| text.to_string())
-                .to_vec();
+            let mut texts = [title, about, vault].map(|text| text.to_string()).to_vec();
+            texts.push(format!("{:?}", probe::part("nothing", nothing).node));
             let mut names = Vec::new();
             for (value, card) in cards {
                 let node = card.node(window, cx);
@@ -591,6 +597,54 @@ fn a_value_the_entry_lacks_leaves_no_gap(cx: &mut TestAppContext) {
     type_into(cx, panel, "notiz");
     assert!(drawn(cx, panel, "fp-preview-nothing"));
     assert!(!drawn(cx, panel, "fp-preview-user"));
+
+    // VoiceOver finds the sentence that stands there.
+    let model = app.vm(cx).read_with(cx, |vm, _| vm.preview());
+    let said = probe::in_frame(cx, move |_, _| {
+        let model = model.clone().expect("a preview");
+        let on_copy: CopyHandler = Rc::new(|_, _, _, _| {});
+        let parts = preview(&model, None, |_| CopyState::Idle, &on_copy);
+        let nothing = probe::part("nothing", parts.nothing);
+        let mut texts = nothing.texts().into_iter();
+        texts.find_map(|(_, text)| text.map(|text| text.to_string()))
+    });
+    assert_eq!(said.as_deref(), Some(tr!("quick.preview.note").as_ref()));
+}
+
+/// The page keeps its title and its buttons in reach where it is higher or
+/// wider than its room: it starts at the top and scrolls, and its buttons go
+/// under each other.
+#[gpui::test]
+fn a_page_without_room_scrolls_and_loses_nothing(cx: &mut TestAppContext) {
+    for (width, height) in [(684., 380.), (684., 90.), (400., 380.)] {
+        let cx = probe::window(cx, move |_, cx| {
+            let buttons =
+                ["one", "two"].map(|id| Button::secondary(id, "Switch in the main window").edged());
+            let page = page(None, "No match", "A hint", buttons.into(), cx.ds().colors);
+            gpui::div()
+                .w(px(width))
+                .h(px(height))
+                .child(page)
+                .into_any_element()
+        });
+        let what = format!("{width} x {height}");
+        let page = cx.debug_bounds("fp-panel-page").expect("the page");
+        let title = cx.debug_bounds("fp-panel-page-title").expect("the title");
+        assert!(title.top() >= page.top(), "{what}: the title is cut");
+        let low = height < 100.;
+        if low {
+            cx.simulate_event(gpui::ScrollWheelEvent {
+                position: page.center(),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-2000.))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        }
+        let buttons = cx
+            .debug_bounds("fp-panel-page-buttons")
+            .expect("the buttons");
+        assert_eq!(buttons.intersect(&page), buttons, "{what}: out of reach");
+    }
 }
 
 /// The preview shows the entry the panel selected, never the main window's
@@ -1129,6 +1183,15 @@ fn rows_that_read_the_same_say_what_tells_them_apart(cx: &mut TestAppContext) {
             system("BRP 200", &["Falkenried", "Basis"]),
             entry("Portal").user("nora").url("https://a.portal.example"),
             entry("Portal").user("nora").url("https://b.portal.example"),
+            // Folders whose names differ in spaces alone read the same.
+            entry("Archive")
+                .user("nora")
+                .url("https://a.archive.example")
+                .in_folder(&["Nordhafen", "Basis"]),
+            entry("Archive")
+                .user("nora")
+                .url("https://b.archive.example")
+                .in_folder(&["Nordhafen", " Basis "]),
             system("NHQ 100", &["Nordhafen", "Basis"]),
         ],
     );
@@ -1153,6 +1216,7 @@ fn rows_that_read_the_same_say_what_tells_them_apart(cx: &mut TestAppContext) {
         ("nhp", ["Basis", "Rollout"]),
         ("brp", ["Brenner / Basis", "Falkenried / Basis"]),
         ("portal", ["a.portal.example", "b.portal.example"]),
+        ("archive", ["a.archive.example", "b.archive.example"]),
     ] {
         let (names, abouts) = told(search);
         assert_eq!(names.len(), 2, "{search}");
@@ -1228,9 +1292,6 @@ fn what_just_happened_is_never_cut(cx: &mut TestAppContext, large: &mut TestAppC
                 keys_at_once(cx, panel, "cmd-shift-c");
                 note(cx, "too early, after a copy", true);
                 keys_at_once(cx, panel, "escape");
-                look(cx, panel);
-                keys_at_once(cx, panel, "cmd-shift-c");
-                note(cx, "not picked, after a copy", true);
                 let vm = app.vm(cx);
                 for error in errors() {
                     vm.update(cx, |vm, cx| {
@@ -1385,7 +1446,7 @@ fn failed(cx: &mut TestAppContext) -> Option<SharedString> {
     }
 }
 
-/// Runs `command` as a click on its row of the action list does, a moment
+/// Runs `command` as Return on its row of the action list does, a moment
 /// after the entry came into view.
 pub(super) fn run_command(cx: &mut TestAppContext, panel: AnyWindowHandle, command: CommandId) {
     look(cx, panel);
@@ -1401,7 +1462,9 @@ pub(super) fn run_command_at_once(
     let view = cx.update(|cx| view_for_test(cx)).expect("the view");
     panel
         .update(cx, |_, window, cx| {
-            view.update(cx, |view, cx| view.run_row(command, window, cx));
+            view.update(cx, |view, cx| {
+                view.run_row(command, PressedBy::Return, window, cx);
+            });
         })
         .expect("the panel");
     cx.run_until_parked();
@@ -1797,7 +1860,7 @@ fn the_locked_panel_answers_only_the_keys_it_has(cx: &mut TestAppContext) {
     let writes = app.copied().0;
     let panel = app.open_panel(cx);
     activate(cx, panel);
-    for key in ["cmd-shift-l", "alt-enter", "cmd-l"] {
+    for key in ["cmd-shift-l", "alt-enter", "cmd-l", "cmd-n", "alt-cmd-g"] {
         keys(cx, panel, key);
         assert!(panel_is_open(cx), "{key} closed the locked panel");
         assert_eq!(app.copied().0, writes, "{key}");

@@ -12,24 +12,31 @@
 //! - At most [`MAX_HITS`] rows, one for each of ⌘1 to ⌘9.
 //! - A new query selects the first row. Results that change under the same
 //!   query, as after a sync, keep the selected entry where it still is.
-//! - From an empty search, neither Return nor anything else that touches a
-//!   secret, nor a copy of the user name, acts on a production system the
-//!   user has not picked with ↓, ⌘1 to ⌘9 or a click. The bar says so
-//!   instead of naming an action, and [`PanelVm::main_action`] is `None`.
-//!   The rule itself is the registry's, the availability of those commands;
-//!   this model asks it. The first ↓ picks the highlighted production system
-//!   and stays on it. A pick counts until the panel closes; the search and
-//!   its selection are kept, the pick is not.
-//! - The same commands act only on a row that has been fully in view for
-//!   300 ms ([`PanelVm::permit`]). The time starts anew when the selection
-//!   moves, when the results or the selected row change, when the row is
-//!   scrolled away and when the panel opens again. A key that comes earlier
-//!   is dropped, never kept.
+//! - Every command goes through [`PanelVm::press`], and no press is without
+//!   an answer: it runs, or the bar says what it waits for.
+//! - Before a sign-in to a production system the bar asks, and the same press
+//!   again is the answer. It asks once for each system until its vault locks,
+//!   with or without a search, whether or not the user picked the row. From
+//!   an empty search everything else that touches a secret, the copy of the
+//!   user name and Return ask in the same way on a production system the user
+//!   has not picked with an arrow key, ⌘1 to ⌘9 or a click; the answer picks
+//!   it. A pick counts until the panel closes; the search and its selection
+//!   are kept, the pick is not. Which commands ask is the registry's rule
+//!   (`registry::asks_first`).
+//! - The question takes an answer once it has been drawn for 300 ms
+//!   (`vm::question`), and only from the same press, Return, the same keys or
+//!   a click, on the same entry. Another selection, another command, the
+//!   action list opening or closing, Tab, Escape, a new search, any change of
+//!   the vault and closing the panel take it back.
+//! - What touches a secret, and the copy of the user name, act only on a row
+//!   that has been fully in view for 300 ms. The time starts anew when the
+//!   selection moves, when the results or the selected row change, when the
+//!   row is scrolled away and when the panel opens again. A key that comes
+//!   earlier is dropped, never kept, and the bar says to press it again.
 //! - When the selected row stands for the same system as other rows, the
 //!   same SID and client at two customers, say, the bar counts them
 //!   ("2 identical matches"), and its sentence names the row's title where
-//!   the titles differ. While Return waits for a production system to
-//!   be picked, the bar says that instead.
+//!   the titles differ. While the bar asks, it does not count.
 //! - A row is named after its entry: kind and title, the role in words, the
 //!   client, the user and the vault. The row shows the role as one word,
 //!   such as "Production", never as the letters SAP has for it.
@@ -59,14 +66,14 @@
 //!   ([`PanelVm::wait_for_code`]). The wait belongs to one entry and ends
 //!   with Escape, another selection, a new search, another copy, also one
 //!   made outside the panel, a lock and when the panel closes. When the next
-//!   code starts, [`PanelVm::permit`] is asked again before it is copied.
+//!   code starts, [`PanelVm::may_run`] is asked before it is copied.
 //! - The selected entry shows in a preview next to the list
 //!   ([`PanelVm::preview`]), from the first row on, so that nothing moves
 //!   when something is typed. The model holds which entry and what of it may
 //!   show. It knows that there is a password and a one-time code and holds
 //!   neither.
 //! - The bar is one line ([`PanelVm::bar`]): at its start what Return does,
-//!   or why it waits, or what failed; after it one short state. While that
+//!   or the question, or what failed; after it one short state. While that
 //!   state is news, such as a copy or a copy that did not happen, the action
 //!   stands there in its short word and leaves it the room. Otherwise a
 //!   sentence too long for the bar loses the end of a title and of the name
@@ -78,25 +85,32 @@
 //!   own, and the bar says what its selected row does. It closes with a new
 //!   query, a pick in the results and another selected entry; a change that
 //!   leaves the entry selected, as after a sync, makes the list anew with
-//!   the arrows on the same command.
+//!   the arrows on the same command. What failed closes it too, so that the
+//!   bar can say so.
+//! - When the panel closes, the entries it listed are dropped. Only the
+//!   search and the id of the selected entry are kept, for [`MEMORY`]. When
+//!   another vault takes the place of the open one, the panel closes and
+//!   forgets both (`state_changed` in `ui::windows::panel`).
 //! - Nothing here writes to a log, and no text here holds a password or a
 //!   one-time code.
 
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use gpui::{Keystroke, SharedString};
 
 use crate::app::kinds::{self, EntryKind, SapRole, SapSystem, Sid};
 use crate::app::registry::{
-    self, CommandCtx, CommandId, Enablement, SelectedKind, Selection, Surface, UrlKind,
+    self, AsksFirst, CommandCtx, CommandId, Enablement, SelectedKind, Selection, Surface, UrlKind,
 };
 use crate::app::services::copy_clock::CopyShown;
 use crate::app::unlock::locked_panel::{
     ReturnGate, exact_hit_takes_return_at_once, return_accepted, row_was_seen,
 };
 use crate::app::{AppState, VaultStatus};
-use crate::domain::{Favicon, FaviconImage, VaultEntry};
+use crate::domain::{Favicon, FaviconImage, VaultEntry, VaultSnapshot};
 use crate::launch::{
     self,
     sap::{KEY_CLIENT, KEY_HOST, KEY_USER, normalize_client},
@@ -105,6 +119,7 @@ use crate::ui::ds::components::{
     ActionKey, Actions, BarNotice, BarStatus, GivesWay, ListSelection, ResultsDrawn, RowInView,
     RowParts, Shortcut, ThreadState, move_selection, select_by_number,
 };
+use crate::ui::vm::question::Question;
 use crate::{tp, tr};
 
 /// The most rows the panel lists, one for each of ⌘1 to ⌘9.
@@ -130,7 +145,8 @@ pub struct Hit {
     pub about: SharedString,
     /// The entry's address. The card that shows it leaves out a password.
     pub address: SharedString,
-    /// The folders the entry is in, the outermost first.
+    /// The folders the entry is in, the outermost first, without the spaces
+    /// around a name: nobody sees those.
     folder: Vec<String>,
     /// Where the entry leads, for a row that would read like another one.
     host: SharedString,
@@ -171,16 +187,17 @@ impl Hit {
     ///   the row shows make it one, or when the whole entry does. A
     ///   production role in a protected `SAP_ROLE` makes it one: a row the
     ///   shown fields make an SAP system says "Production", a row they make
-    ///   a web login or remote access says nothing of the kind, and Return
-    ///   waits for either as for any production system. A
+    ///   a web login or remote access says nothing of the kind, and the panel
+    ///   asks before either as before any production system. A
     ///   protected field can add production but never take it away: a
     ///   protected `SAP_ROLE` of QAS leaves NHP 100, whose SID says
-    ///   production, a production system, so an empty search does not sign
+    ///   production, a production system, so the panel asks before it signs
     ///   in to it.
     /// - Whether the entry is a note, a text and nothing else ([`is_note`]).
     /// - Whether the entry has the host and the instance SAP GUI needs. The
     ///   launch reads protected fields too, so an entry the row shows as an
-    ///   SAP system still signs in when it protects these two.
+    ///   SAP system still signs in when it protects these two. A row that
+    ///   shows no SAP system does not say that there is one to sign in to.
     /// - Whether signing in puts exactly the client and the user the row
     ///   shows into SAP GUI's launch file, which reads protected fields too
     ///   ([`signs_in_as`]). The bar names them only then, so it never
@@ -209,7 +226,11 @@ impl Hit {
             user: shown.username.clone().into(),
             about: about(&kind, UrlKind::of(&shown.url), note),
             address: shown.url.trim().to_string().into(),
-            folder: shown.group_path.clone(),
+            folder: shown
+                .group_path
+                .iter()
+                .map(|name| name.trim().to_string())
+                .collect(),
             host: host(&shown, &kind),
             parts: row_parts(&shown, &kind, note, vault),
             icon: match &kind {
@@ -223,7 +244,8 @@ impl Hit {
             has_username: !shown.username.trim().is_empty(),
             has_password: shown.has_password,
             has_otp: shown.has_otp,
-            sap_connection: launch::primary_launcher_for(entry).is_some(),
+            sap_connection: matches!(kind, EntryKind::Sap(_))
+                && launch::primary_launcher_for(entry).is_some(),
             twins,
             exact,
             login_as_shown,
@@ -276,7 +298,7 @@ impl Hit {
     /// The kind the registry's rule for production systems is asked about.
     /// An entry the panel shows as a web login or remote access, because
     /// what makes it an SAP system is protected, is still a production
-    /// system when the whole entry is one, and Return waits for it too.
+    /// system when the whole entry is one, and the panel asks before it too.
     fn kind_for_the_production_rule(&self) -> SelectedKind {
         if self.production {
             SelectedKind::Sap { production: true }
@@ -442,7 +464,7 @@ fn tell_apart(hits: &mut [Hit]) {
         };
         for at in alike {
             let word = tell(&hits[at]);
-            if !word.trim().is_empty() {
+            if !word.is_empty() {
                 hits[at].say(word);
             }
         }
@@ -581,9 +603,8 @@ pub enum BarNote {
     /// moment. The clipboard is as it was, and someone about to paste should
     /// know; the next press works.
     CopyAgain,
-    /// The same on a production system nobody picked. What to do first
-    /// stands at the start of the line.
-    PickBeforeCopying,
+    /// Return came as early, for anything else than a copy.
+    PressAgain,
     /// The one-time code is about to end: the next one is copied when it
     /// starts. The preview counts down to it.
     WaitingForCode,
@@ -600,7 +621,7 @@ impl BarNote {
             Self::CopiedAddress => tr!("quick.footer.copied.address"),
             Self::CopiedText => tr!("quick.footer.copied.text"),
             Self::CopyAgain => tr!("quick.footer.nothing_copied.again"),
-            Self::PickBeforeCopying => tr!("quick.footer.nothing_copied.pick_first"),
+            Self::PressAgain => tr!("quick.footer.press_again"),
             Self::WaitingForCode => tr!("quick.footer.waiting_for_code"),
             Self::TypedDropped => tr!("quick.footer.typed_dropped"),
         }
@@ -616,10 +637,8 @@ impl BarNote {
                     .then(|| BarStatus::copied(self.text(), copy.seconds()))
             }
             Self::CopiedText => Some(BarStatus::Done(self.text())),
-            Self::CopyAgain => Some(BarStatus::Mind(self.text())),
-            Self::PickBeforeCopying | Self::WaitingForCode | Self::TypedDropped => {
-                Some(BarStatus::Note(self.text()))
-            }
+            Self::CopyAgain | Self::PressAgain => Some(BarStatus::Mind(self.text())),
+            Self::WaitingForCode | Self::TypedDropped => Some(BarStatus::Note(self.text())),
         }
     }
 }
@@ -653,16 +672,37 @@ impl Value {
     }
 }
 
-/// Whether a command may act on the selected row right now.
+/// How a command was given. A question names it, since only the same press
+/// again is the answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Permit {
-    Granted,
-    /// A production system waits to be picked first.
-    PickFirst,
+pub enum PressedBy {
+    /// Return, on the main action, a row of the action list or a card.
+    Return,
+    /// The command's own keys.
+    Keys,
+    Click,
+}
+
+/// What a press means right now ([`PanelVm::press`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Press {
+    /// This command runs.
+    Run(CommandId),
+    /// The bar asks first, or still does.
+    Asked,
     /// The row has not been fully in view for long enough.
     NotSeenYet,
     /// The command does not apply: no row, or the entry lacks what it needs.
     NotOffered,
+}
+
+/// What the bar asks about: this press, on this entry.
+#[derive(Clone, PartialEq)]
+struct Asked {
+    /// [`CommandId::ENTRY_PRIMARY`] for what Return does.
+    command: CommandId,
+    by: PressedBy,
+    entry_id: String,
 }
 
 /// What failed, as the bar says it. A failed copy says
@@ -754,9 +794,12 @@ pub struct BarModel {
     pub action: Option<(&'static str, SharedString)>,
     /// What of the action's words gives way first where the line gets tight.
     pub gives: Vec<GivesWay>,
-    /// Why Return waits, or what failed, in the action's place.
+    /// The question before a production system, or what failed, in the
+    /// action's place.
     pub notice: Option<BarNotice>,
     pub status: Option<BarStatus>,
+    /// Another number for each thing the bar has to say.
+    pub said: usize,
     /// The status says what just happened, so it is the action that gives
     /// way where the line gets tight.
     pub news: bool,
@@ -786,9 +829,15 @@ pub struct PanelVm {
     query: String,
     results: Vec<Hit>,
     selection: ListSelection,
-    /// The user picked the selected row with ↑, ↓, ⌘1 to ⌘9 or a click. A row that
-    /// is selected because it came first is not picked.
+    /// The user picked the selected row with ↑, ↓, ⌘1 to ⌘9 or a click, or
+    /// answered a question about it. A row that is selected because it came
+    /// first is not picked.
     explicit: bool,
+    /// What the bar asks before a press on a production system runs.
+    question: Option<Question<Asked>>,
+    /// The production systems a sign-in was confirmed for, each by its vault
+    /// and its entry, until that vault locks.
+    confirmed: HashSet<(PathBuf, String)>,
     drawn: ResultsDrawn,
     /// Since when the selected row has been fully in view.
     in_view: RowInView,
@@ -796,12 +845,22 @@ pub struct PanelVm {
     waiting_code: Option<String>,
     /// When the panel last closed, on GPUI's clock.
     remembered_at: Option<Instant>,
+    /// The entry that was selected when the panel closed, by id.
+    remembered_entry: Option<String>,
+    /// The open vault's file.
+    vault_path: Option<PathBuf>,
+    /// The state of the vault the results were read from. Every change of a
+    /// vault makes a new snapshot.
+    read_from: Weak<VaultSnapshot>,
     /// The name of the open vault, or `None` while no vault is open.
     vault_name: Option<SharedString>,
     /// Vaults unlocked besides the open one. The panel searches the open
     /// one only.
     parked_vaults: usize,
     bar_note: Option<BarNote>,
+    /// Counts what the bar had to say, so that VoiceOver reads the same words
+    /// again when the same thing happens again.
+    said: usize,
     /// The entry a value was just copied from, by id, while its row flashes.
     flashing: Option<String>,
     /// What failed, for the bar.
@@ -821,6 +880,7 @@ impl std::fmt::Debug for PanelVm {
             .field("results", &self.results)
             .field("selection", &self.selection)
             .field("explicit", &self.explicit)
+            .field("asks", &self.asks())
             .field("waiting_code", &self.waiting_code.is_some())
             .field("remembered_at", &self.remembered_at)
             .field("vault_open", &self.vault_name.is_some())
@@ -841,13 +901,19 @@ impl Default for PanelVm {
             results: Vec::new(),
             selection: ListSelection::first(0),
             explicit: false,
+            question: None,
+            confirmed: HashSet::new(),
             drawn: ResultsDrawn::new(),
             in_view: RowInView::new(),
             waiting_code: None,
             remembered_at: None,
+            remembered_entry: None,
+            vault_path: None,
+            read_from: Weak::new(),
             vault_name: None,
             parked_vaults: 0,
             bar_note: None,
+            said: 0,
             flashing: None,
             error: None,
             actions: None,
@@ -897,6 +963,11 @@ impl PanelVm {
         self.vault_name.as_ref()
     }
 
+    /// The file of the vault the panel shows, or showed when it closed.
+    pub fn vault_path(&self) -> Option<&Path> {
+        self.vault_path.as_deref()
+    }
+
     pub fn parked_vaults(&self) -> usize {
         self.parked_vaults
     }
@@ -904,13 +975,23 @@ impl PanelVm {
     /// Reads the open vault again for the current query. The selected entry
     /// stays selected where it is still listed; otherwise the first row is.
     pub fn refresh(&mut self, state: &AppState) {
-        let VaultStatus::Open { path, .. } = state.vault_status() else {
+        let VaultStatus::Open { path, document, .. } = state.vault_status() else {
             self.vault_name = None;
+            self.vault_path = None;
             self.parked_vaults = 0;
             self.actions = None;
+            self.question = None;
             self.set_results(Vec::new());
             return;
         };
+        // A question is about the entry as it was. Any change of the vault
+        // may be one of the entry.
+        let read_from = Arc::downgrade(&document.snapshot_rc());
+        if !read_from.ptr_eq(&self.read_from) {
+            self.question = None;
+        }
+        self.read_from = read_from;
+        self.vault_path = Some(path.clone());
         let name = vault_name(path);
         self.parked_vaults = state
             .unlocked_paths()
@@ -947,6 +1028,7 @@ impl PanelVm {
         self.waiting_code = None;
         self.bar_note = None;
         self.actions = None;
+        self.question = None;
         self.unlocked_for_query = false;
         self.refresh(state);
     }
@@ -974,44 +1056,154 @@ impl PanelVm {
         }
     }
 
-    /// Whether `command` may act on the selected row at `now`. The one
-    /// question in front of everything that touches a secret, and of the
-    /// copy of the user name: Return, the copy keys, the rows of the action
-    /// list and a click in the preview all ask it. `unlock_under_way` says
-    /// whether a vault is still being unlocked.
+    /// What a press of `command` on the selected row means at `now`: Return
+    /// as [`CommandId::ENTRY_PRIMARY`], a copy key, a row of the action list
+    /// or a click in the preview. The one question in front of everything the
+    /// panel does with an entry. `unlock_under_way` says whether a vault is
+    /// still being unlocked.
     ///
-    /// First the command table's answer, with the rule for production
-    /// systems; then whether the row has been fully in view for 300 ms. A
-    /// command that touches nothing secret only needs the first.
-    pub fn permit(&self, command: CommandId, unlock_under_way: bool, now: Instant) -> Permit {
-        match self.enablement(command) {
-            Enablement::Hidden => return Permit::NotOffered,
-            Enablement::Disabled(_) => return Permit::PickFirst,
-            Enablement::Enabled => {}
-        }
-        let since = self
-            .selection
-            .index()
-            .and_then(|index| self.in_view.since(index));
-        if !command.waits_for_the_row() || row_was_seen(since, !unlock_under_way, now) {
-            Permit::Granted
+    /// First whether the command applies, then whether it has to ask
+    /// ([`Self::asks_first`]), then whether the row has been in view for long
+    /// enough. The question may come before that: it runs nothing, and it is
+    /// an answer for someone who presses Return as soon as the panel is there.
+    pub fn press(
+        &mut self,
+        command: CommandId,
+        by: PressedBy,
+        unlock_under_way: bool,
+        now: Instant,
+    ) -> Press {
+        let runs = if command == CommandId::ENTRY_PRIMARY {
+            self.main_action()
         } else {
-            Permit::NotSeenYet
+            Some(command)
+        };
+        let Some(runs) = runs.filter(|_| self.enablement(command) == Enablement::Enabled) else {
+            self.question = None;
+            return Press::NotOffered;
+        };
+        let asked = self.selected().map(|hit| Asked {
+            command,
+            by,
+            entry_id: hit.entry_id.clone(),
+        });
+        let seen = self.was_seen(command, runs, unlock_under_way, now);
+        if let (Some(why), Some(asked)) = (self.asks_first(command), asked)
+            && !unlock_under_way
+        {
+            match &self.question {
+                Some(question) if *question.about() == asked => {
+                    if !seen || !question.is_answered_by(&asked, now) {
+                        return Press::Asked;
+                    }
+                }
+                _ => {
+                    self.question = Some(Question::new(asked));
+                    self.said += 1;
+                    return Press::Asked;
+                }
+            }
+            self.answered(why);
+        } else if !seen {
+            self.question = None;
+            return Press::NotSeenYet;
+        }
+        self.question = None;
+        Press::Run(runs)
+    }
+
+    /// Whether `command` may run at `now` without another press, for a copy
+    /// that waited for the next one-time code: it asks nothing, since the key
+    /// was pressed seconds ago.
+    pub fn may_run(&self, command: CommandId, unlock_under_way: bool, now: Instant) -> bool {
+        self.enablement(command) == Enablement::Enabled
+            && self.asks_first(command).is_none()
+            && self.was_seen(command, command, unlock_under_way, now)
+    }
+
+    /// Whether what `command` runs may act on what is on screen at `now`. What
+    /// touches a secret, and the copy of the user name, wait for the row
+    /// itself; the rest of what Return does goes by [`Self::return_gate`],
+    /// which lets one exact match through at once; any other command does not
+    /// wait.
+    fn was_seen(
+        &self,
+        command: CommandId,
+        runs: CommandId,
+        unlock_under_way: bool,
+        now: Instant,
+    ) -> bool {
+        if runs.waits_for_the_row() {
+            let since = self
+                .selection
+                .index()
+                .and_then(|index| self.in_view.since(index));
+            row_was_seen(since, !unlock_under_way, now)
+        } else if command == CommandId::ENTRY_PRIMARY {
+            return_accepted(&self.return_gate(unlock_under_way), now)
+        } else {
+            true
         }
     }
 
-    /// The command Return runs at `now`, or `None` when Return is dropped. A
-    /// main action that touches a secret goes by [`Self::permit`]; opening a
-    /// website and showing the entry go by [`Self::return_gate`], which lets
-    /// one exact match through at once.
-    pub fn return_runs(&self, unlock_under_way: bool, now: Instant) -> Option<CommandId> {
-        let command = self.main_action()?;
-        let runs = if command.waits_for_the_row() {
-            self.permit(command, unlock_under_way, now) == Permit::Granted
-        } else {
-            return_accepted(&self.return_gate(unlock_under_way), now)
+    /// Whether the bar has to ask before `command` acts on the selected row,
+    /// by the registry's rule. A sign-in that was confirmed asks no more.
+    fn asks_first(&self, command: CommandId) -> Option<AsksFirst> {
+        let hit = self.selected()?;
+        let ctx = CommandCtx {
+            selection: Some(Selection {
+                kind: hit.kind_for_the_production_rule(),
+                ..hit.selection(self.explicit)
+            }),
+            ..self.command_ctx()
         };
-        runs.then_some(command)
+        let why = registry::asks_first(command, &ctx)?;
+        let confirmed = why == AsksFirst::SignIn
+            && self
+                .system()
+                .is_some_and(|system| self.confirmed.contains(&system));
+        (!confirmed).then_some(why)
+    }
+
+    /// The question was answered: the row counts as picked, and a sign-in is
+    /// not asked about again until the vault locks.
+    fn answered(&mut self, why: AsksFirst) {
+        self.explicit = true;
+        if why == AsksFirst::SignIn
+            && let Some(system) = self.system()
+        {
+            self.confirmed.insert(system);
+        }
+    }
+
+    /// The selected entry and the vault it is in.
+    fn system(&self) -> Option<(PathBuf, String)> {
+        Some((self.vault_path.clone()?, self.selected()?.entry_id.clone()))
+    }
+
+    /// The question is on the screen at `now`. The view says so with every
+    /// frame that shows it; without that no press is an answer.
+    pub fn question_drawn(&mut self, now: Instant) {
+        if let Some(question) = &mut self.question {
+            question.question_drawn(now);
+        }
+    }
+
+    /// Whether the bar asks about a production system.
+    pub fn asks(&self) -> bool {
+        self.question.is_some()
+    }
+
+    /// Escape, or anything else that is no answer: takes the question back.
+    /// Says whether there was one.
+    pub fn answer_no(&mut self) -> bool {
+        self.question.take().is_some()
+    }
+
+    /// The vaults at `unlocked` are the ones still unlocked. What was confirmed
+    /// for an entry of another one has to be confirmed again.
+    pub fn keep_confirmed(&mut self, unlocked: &[PathBuf]) {
+        self.confirmed.retain(|(vault, _)| unlocked.contains(vault));
     }
 
     /// The selected entry's one-time code is about to end: the next one is
@@ -1024,6 +1216,7 @@ impl PanelVm {
         self.waiting_code = Some(hit.entry_id.clone());
         self.explicit = true;
         self.bar_note = Some(BarNote::WaitingForCode);
+        self.said += 1;
         self.error = None;
     }
 
@@ -1050,21 +1243,34 @@ impl PanelVm {
         }
     }
 
+    /// The same for a question about another entry.
+    fn keep_question_for_selected_only(&mut self) {
+        let selected = self.selected().map(|hit| hit.entry_id.clone());
+        self.question
+            .take_if(|question| Some(&question.about().entry_id) != selected.as_ref());
+    }
+
     fn set_results(&mut self, hits: Vec<Hit>) {
         let shown = self.selected().cloned();
+        let remembered = self.remembered_entry.take();
         let kept = shown.as_ref().map(|hit| hit.entry_id.clone());
+        let kept = kept.or(remembered);
         let same_rows = hits.len() == self.results.len()
             && hits
                 .iter()
                 .zip(&self.results)
                 .all(|(new, old)| new.entry_id == old.entry_id);
-        if !same_rows {
-            self.drawn.clear();
-        }
         self.results = hits;
         let index = kept.and_then(|id| self.results.iter().position(|hit| hit.entry_id == id));
         match index {
-            Some(index) => self.selection = ListSelection::new(Some(index), self.results.len()),
+            Some(index) => {
+                self.selection = ListSelection::new(Some(index), self.results.len());
+                // What was picked was no production system.
+                let was = shown.as_ref().is_some_and(|hit| hit.production);
+                if !was && self.selected().is_some_and(|hit| hit.production) {
+                    self.explicit = false;
+                }
+            }
             None => {
                 self.selection = ListSelection::first(self.results.len());
                 self.explicit = false;
@@ -1076,10 +1282,15 @@ impl PanelVm {
         }
         // The same entry in the same words, wherever it is listed now: a row
         // that moved has a time of its own.
-        if self.selected() != shown.as_ref() {
+        let same_entry = self.selected() == shown.as_ref();
+        if !same_entry {
             self.in_view.clear();
         }
+        if !same_rows || !same_entry {
+            self.drawn.clear();
+        }
         self.keep_wait_for_selected_only();
+        self.keep_question_for_selected_only();
         // An open action list is about the selected entry: it goes with it,
         // and follows what changed about it.
         if let Some(open) = self.actions.take() {
@@ -1096,23 +1307,19 @@ impl PanelVm {
         match &mut self.actions {
             Some(actions) => {
                 actions.press(&key(if delta < 0 { "up" } else { "down" }));
+                self.question = None;
             }
             None => self.move_selection(delta),
         }
     }
 
     /// ↑ (`-1`) or ↓ (`1`) in the results. The selection stops at the first
-    /// and the last row, and the row it lands on counts as picked. While
-    /// Return waits for the highlighted production system to be picked, ↓
-    /// picks that one and stays, as the bar says it does; the next ↓ moves on.
+    /// and the last row, and the row it lands on counts as picked.
     pub fn move_selection(&mut self, delta: isize) {
         if self.results.is_empty() {
             return;
         }
-        let picks_in_place = delta > 0 && matches!(self.returns(), Enablement::Disabled(_));
-        if !picks_in_place {
-            self.selection = move_selection(self.selection, delta);
-        }
+        self.selection = move_selection(self.selection, delta);
         self.picked();
     }
 
@@ -1121,6 +1328,7 @@ impl PanelVm {
     fn picked(&mut self) {
         self.explicit = true;
         self.actions = None;
+        self.question = None;
         self.in_view.reveal();
         self.keep_wait_for_selected_only();
         if self.waiting_code.is_none() {
@@ -1159,8 +1367,10 @@ impl PanelVm {
     /// code: the last copy is the one that counts.
     pub fn note(&mut self, note: BarNote) {
         self.bar_note = Some(note);
+        self.said += 1;
         self.error = None;
         self.waiting_code = None;
+        self.question = None;
     }
 
     /// The row of the entry with this id shows the color of the copy flash,
@@ -1176,11 +1386,15 @@ impl PanelVm {
     }
 
     /// Shows `error` in the bar until the next key. What the bar confirmed
-    /// before is no longer the latest news and goes.
+    /// before is no longer the latest news and goes, and so does the action
+    /// list, in whose place the bar says it.
     pub fn fail(&mut self, error: PanelError) {
         self.error = Some(error);
+        self.said += 1;
+        self.actions = None;
         self.bar_note = None;
         self.waiting_code = None;
+        self.question = None;
     }
 
     /// What failed, until the next key.
@@ -1201,41 +1415,45 @@ impl PanelVm {
 
     /// ⌘K and the button "Actions": opens the action list, with the arrows
     /// on its first row, or closes it. That row is the entry's main action,
-    /// or a new entry where none is selected: never one that locks. The locked panel has none.
+    /// or a new entry where none is selected: never one that locks. The
+    /// locked panel has no list.
     pub fn toggle_actions(&mut self) {
         if !self.close_actions() && self.vault_name.is_some() {
             self.error = None;
+            self.question = None;
             self.actions = Some(self.actions_now());
         }
     }
 
-    /// A click on the row at `index` of the action list that is not
-    /// available: the arrows stand there now, and the bar says why.
-    pub fn stand_on_action(&mut self, index: usize) {
+    /// The bar asks about the row of `command` in the open action list, which
+    /// was clicked: the arrows stand there now, as Return would mean it.
+    pub fn stand_on_action(&mut self, command: CommandId) {
         if let Some(actions) = &mut self.actions {
-            actions.stand_on(index);
+            actions.stand_on(command);
         }
     }
 
-    /// Closes the action list. Says whether it was open.
+    /// Closes the action list, and takes a question back that was asked over
+    /// it. Says whether the list was open.
     pub fn close_actions(&mut self) -> bool {
-        self.actions.take().is_some()
+        let was_open = self.actions.take().is_some();
+        if was_open {
+            self.question = None;
+        }
+        was_open
     }
 
     /// Return in the open action list: the command of the row the arrows
-    /// stand on, or [`ActionKey::Taken`] while that row is not available.
-    /// [`ActionKey::Other`] while the list is closed.
+    /// stand on. [`ActionKey::Other`] while the list is closed.
     pub fn return_in_actions(&mut self) -> ActionKey {
         self.actions
             .as_mut()
             .map_or(ActionKey::Other, |actions| actions.press(&key("enter")))
     }
 
-    /// What the command table offers for the selected row now. The row of
-    /// Return goes by the panel's own answer, as the bar and Return do.
+    /// What the command table offers for the selected row now.
     fn actions_now(&self) -> Actions {
-        let main = self.selected().map(Hit::main_action);
-        Actions::with_main(Surface::Panel, &self.command_ctx(), main)
+        Actions::on(Surface::Panel, &self.command_ctx())
     }
 
     /// The search names nothing in the open vault: the panel says so, with
@@ -1266,18 +1484,9 @@ impl PanelVm {
         })
     }
 
-    /// The command Return runs on the selected entry, or `None` when it does
-    /// nothing: no row, or a production system nobody picked.
+    /// The command Return runs on the selected entry, or `None` without one.
     pub fn main_action(&self) -> Option<CommandId> {
-        let hit = self.selected()?;
-        (self.returns() == Enablement::Enabled).then(|| hit.main_action())
-    }
-
-    /// Whether Return may run the selected row's main action now, as the
-    /// command table says: `Disabled` while a production system waits to be
-    /// picked.
-    fn returns(&self) -> Enablement {
-        self.enablement(CommandId::ENTRY_PRIMARY)
+        self.selected().map(Hit::main_action)
     }
 
     /// What the command table says about `command` for the selected row.
@@ -1293,18 +1502,20 @@ impl PanelVm {
         CommandCtx {
             locked: self.vault_name.is_none(),
             query_empty: self.query.trim().is_empty(),
-            selection: self.selected().map(|hit| Selection {
-                kind: hit.kind_for_the_production_rule(),
-                ..hit.selection(self.explicit)
-            }),
+            selection: self.selected().map(|hit| hit.selection(self.explicit)),
         }
     }
 
-    /// The panel closed at `now`. What was on screen is gone with it: the
-    /// next window has to show the results, and the selected row, anew. The
-    /// row stays selected but is not picked any more, so that nothing acts
-    /// on a production system nobody picked in the opening it happens in.
+    /// The panel closed at `now`. What was on screen is gone with it, the
+    /// entries too: the next window reads them again, and has to show the
+    /// results, and the selected row, anew. That row is found again by its id
+    /// but is not picked any more, so that nothing acts unasked on a
+    /// production system nobody picked in the opening it happens in.
     pub fn remember(&mut self, now: Instant) {
+        self.remembered_entry = self.selected().map(|hit| hit.entry_id.clone());
+        self.results = Vec::new();
+        self.selection = ListSelection::first(0);
+        self.question = None;
         self.drawn.clear();
         self.in_view.clear();
         self.explicit = false;
@@ -1325,11 +1536,19 @@ impl PanelVm {
             .remembered_at
             .is_some_and(|closed| now.saturating_duration_since(closed) >= MEMORY);
         if stale {
-            self.forget();
+            self.forget_search();
         }
     }
 
-    /// Forgets the search, the results and the selection, as locking does.
+    /// Forgets the search, the results and the selection. A confirmed sign-in
+    /// is no part of them: it counts until its vault locks.
+    pub fn forget_search(&mut self) {
+        let confirmed = std::mem::take(&mut self.confirmed);
+        self.forget();
+        self.confirmed = confirmed;
+    }
+
+    /// Forgets everything, as locking does.
     pub fn forget(&mut self) {
         *self = Self::default();
     }
@@ -1356,6 +1575,9 @@ impl PanelVm {
             return BarModel::default();
         }
         let news = match self.bar_note.and_then(|note| note.status(copy)) {
+            // The question stands alone too, and what happened before it is
+            // there again when it is taken back.
+            _ if self.asks() => None,
             // What failed stands alone: a copy the system refused has emptied
             // the clipboard too.
             None if copy.thread == ThreadState::Cleared && self.error.is_none() => {
@@ -1395,6 +1617,7 @@ impl PanelVm {
             action,
             gives,
             notice,
+            said: self.said,
             shows_hint,
             clear: copy.held,
             actions: Some(self.actions.is_some()),
@@ -1415,13 +1638,13 @@ impl PanelVm {
                 self.main_words(hit)
             }
         };
+        if let Some(question) = self.question_notice() {
+            return (None, Some(question));
+        }
         if let Some(actions) = &self.actions {
             let Some(row) = actions.selected_row() else {
                 return (None, None);
             };
-            if let Some(reason) = &row.reason {
-                return (None, Some(BarNotice::Waits(reason.clone())));
-            }
             let words = match self.selected() {
                 Some(hit) if self.main_action() == Some(row.command) => main_words(hit),
                 _ => row.label.clone().into(),
@@ -1431,24 +1654,65 @@ impl PanelVm {
         if let Some(error) = self.error {
             return (None, Some(BarNotice::Failed(error.text())));
         }
-        match (self.returns(), self.selected()) {
-            (Enablement::Enabled, Some(hit)) => (Some(main_words(hit)), None),
-            (Enablement::Disabled(reason), _) => {
-                let reason = crate::i18n::command_reason(reason);
-                (None, Some(BarNotice::Waits(reason)))
+        (self.selected().map(main_words), None)
+    }
+
+    /// The question in words: what the same press does when it comes again,
+    /// and to which system and user.
+    fn question_notice(&self) -> Option<BarNotice> {
+        let asked = self.question.as_ref()?.about();
+        let hit = self.selected()?;
+        let runs = match asked.command {
+            CommandId::ENTRY_PRIMARY => hit.main_action(),
+            command => command,
+        };
+        let keys = match asked.by {
+            PressedBy::Return => Some(RETURN),
+            PressedBy::Keys => {
+                registry::command(asked.command).and_then(|spec| spec.keys.first().copied())
             }
-            _ => (None, None),
-        }
+            PressedBy::Click => None,
+        };
+        let word = registry::primary_label(&hit.selection(true));
+        let keys = keys.map(|keys| Shortcut::from_keystroke(keys, word).keys_text());
+        let question = match keys {
+            None => tr!("quick.question.click"),
+            Some(keys) if runs == CommandId::ENTRY_SAP_LOGIN => {
+                tr!("quick.question.sign_in", keys = keys)
+            }
+            Some(keys) if Value::copied_by(runs).is_some() => {
+                tr!("quick.question.copy", keys = keys)
+            }
+            Some(keys) => tr!("quick.question.open", keys = keys),
+        };
+        let about = match login(hit, self.has_a_twin_with_another_title(hit)) {
+            Some(login) => login.briefly(),
+            None => {
+                let title = hit.title.trim().to_string();
+                Sentence {
+                    gives: vec![GivesWay::name(0..title.len())],
+                    words: title.into(),
+                }
+            }
+        };
+        Some(BarNotice::Asks {
+            question,
+            about: about.words,
+            gives: about.gives,
+        })
     }
 
     /// What Return does for `hit`, in words. Where another row shows the same
     /// system under another title, the sentence names the title.
     fn main_words(&self, hit: &Hit) -> Sentence {
-        let titled = self
-            .rows_of_the_same_system(hit)
+        main_words(hit, self.has_a_twin_with_another_title(hit))
+    }
+
+    /// Whether another row shows the system of `hit` under another title.
+    fn has_a_twin_with_another_title(&self, hit: &Hit) -> bool {
+        self.rows_of_the_same_system(hit)
             .iter()
-            .any(|other| other.title.trim() != hit.title.trim());
-        main_words(hit, titled)
+            .any(|other| other.title.trim() != hit.title.trim())
     }
 }
 
@@ -1492,73 +1756,127 @@ fn quick_access_keys() -> SharedString {
 /// What Return does for `hit`, in words: signing in names the system, the
 /// client and the user, when the entry has all three and signing in uses
 /// exactly that client and user. `titled` says that another row shows the
-/// same system under another title; the entry's title stands for the system
-/// and the client then.
+/// same system under another title.
 fn main_words(hit: &Hit, titled: bool) -> Sentence {
-    let words = match (hit.main_action(), &hit.kind) {
-        (CommandId::ENTRY_SAP_LOGIN, EntryKind::Sap(sap)) => {
-            let sid = sap.sid.as_ref().map(|sid| sid.as_str().to_string());
-            let login = shown_login(sap).filter(|_| hit.login_as_shown);
-            match (sid, login) {
-                (Some(sid), Some((client, user))) => {
-                    return if titled {
-                        sign_in_words(hit.title.trim(), after_the_system(hit.title.trim()), user)
-                    } else {
-                        let system = tr!("quick.footer.sap_system", sid = sid, client = client);
-                        sign_in_words(&system, None, user)
-                    };
-                }
-                _ => registry::primary_label(&hit.selection(true)),
+    match hit.main_action() {
+        CommandId::ENTRY_SAP_LOGIN => {
+            if let Some(login) = login(hit, titled) {
+                return login.in_words(|target, user| {
+                    tr!("quick.footer.sap_login", target = target, user = user)
+                });
             }
+            registry::primary_label(&hit.selection(true)).into()
         }
-        (CommandId::ENTRY_OPEN_WEBSITE, _) => tr!("quick.footer.open_website"),
-        (CommandId::ENTRY_COPY_PASSWORD, _) => tr!("quick.footer.copy_password"),
-        _ => registry::primary_label(&hit.selection(true)),
-    };
-    words.into()
+        CommandId::ENTRY_OPEN_WEBSITE => tr!("quick.footer.open_website").into(),
+        CommandId::ENTRY_COPY_PASSWORD => tr!("quick.footer.copy_password").into(),
+        _ => registry::primary_label(&hit.selection(true)).into(),
+    }
 }
 
-/// Where in `title` the words begin that are more than the system and its
-/// client: at the customer in "NHP 100 Nordhafen", and at the start when the
-/// title does not begin with a system. `None` when there are none.
-fn after_the_system(title: &str) -> Option<usize> {
-    let Some((_, client)) = kinds::title_pattern(title) else {
-        return Some(0);
+/// Where a sign-in goes, as a sentence names it.
+struct Login<'a> {
+    /// The system and its client in two words, "NHP 100".
+    system: String,
+    target: String,
+    /// Where in `target` the words begin that say more than the system and
+    /// its client.
+    name: Option<usize>,
+    user: &'a str,
+}
+
+/// The login of `hit`, when the row shows its system, client and user and
+/// signing in uses exactly these. The target is "NHP, client 100". `titled`
+/// asks for the title too, which tells the entry from another one for the
+/// same system: a title that begins with the system stands alone, "NHP 100
+/// Nordhafen", and any other one behind it, "NHP 100 Finance".
+fn login(hit: &Hit, titled: bool) -> Option<Login<'_>> {
+    let EntryKind::Sap(sap) = &hit.kind else {
+        return None;
     };
-    let end = title.find(client.as_str())? + client.len();
+    let sid = sap.sid.as_ref()?.as_str();
+    let (client, user) = shown_login(sap).filter(|_| hit.login_as_shown)?;
+    let system = format!("{sid} {client}");
+    let title = hit.title.trim();
+    if !titled {
+        return Some(Login {
+            system,
+            target: tr!("quick.footer.sap_system", sid = sid, client = client).to_string(),
+            name: None,
+            user,
+        });
+    }
+    let begins_with_it = kinds::title_pattern(title)
+        .is_some_and(|(named, in_client)| named.as_str() == sid && in_client == client);
+    let (target, name) = if begins_with_it {
+        (title.to_string(), after_the_client(title, client))
+    } else {
+        (format!("{system} {title}"), Some(system.len() + 1))
+    };
+    Some(Login {
+        system,
+        target,
+        name,
+        user,
+    })
+}
+
+/// Where in `title`, which begins with a system and `client`, the words begin
+/// that are more than that: at the customer in "NHP 100 Nordhafen". `None`
+/// when there are none.
+fn after_the_client(title: &str, client: &str) -> Option<usize> {
+    let end = title.find(client)? + client.len();
     let more = title[end..].trim_start();
     (!more.is_empty()).then(|| title.len() - more.len())
 }
 
-/// "Sign in to NHP 100 Nordhafen as N.WEISS". Where that is too long, first
-/// the words of `target` from `name` on give way, then the part of a user
-/// name before its `@`.
-fn sign_in_words(target: &str, name: Option<usize>, user: &str) -> Sentence {
-    // Stand-ins, since each language puts the two where it needs them.
-    const TARGET: char = '\u{E000}';
-    const USER: char = '\u{E001}';
-    let sentence = tr!("quick.footer.sap_login", target = TARGET, user = USER);
-    let mut words = String::new();
-    let (mut target_gives, mut user_gives) = (None, None);
-    for piece in sentence.split_inclusive([TARGET, USER]) {
-        let text = piece.trim_end_matches([TARGET, USER]);
-        words.push_str(text);
-        let start = words.len();
-        match piece[text.len()..].chars().next() {
-            Some(TARGET) => {
-                words.push_str(target);
-                target_gives = name.map(|name| GivesWay::name(start + name..words.len()));
-            }
-            Some(_) => {
-                words.push_str(user);
-                user_gives = GivesWay::user(user, start);
-            }
-            None => {}
+impl Login<'_> {
+    /// "NHP 100 as N.WEISS", for the bar while it asks: the question takes
+    /// most of the line. Where the rest is too short even for this, the user
+    /// name gives way as a whole before the system does.
+    fn briefly(mut self) -> Sentence {
+        if self.name.is_none() {
+            self.target.clone_from(&self.system);
         }
+        let mut about =
+            self.in_words(|target, user| tr!("quick.question.about", target = target, user = user));
+        if let Some(at) = about.words.rfind(self.user) {
+            about.gives.push(GivesWay::name(at..at + self.user.len()));
+        }
+        about
     }
-    Sentence {
-        words: words.into(),
-        gives: target_gives.into_iter().chain(user_gives).collect(),
+
+    /// `sentence` with the target and the user in it, such as "Sign in to NHP
+    /// 100 Nordhafen as N.WEISS". Where that is too long, first the words
+    /// that are more than the system give way, then the part of a user name
+    /// before its `@`.
+    fn in_words(&self, sentence: impl Fn(char, char) -> SharedString) -> Sentence {
+        // Stand-ins, since each language puts the two where it needs them.
+        const TARGET: char = '\u{E000}';
+        const USER: char = '\u{E001}';
+        let mut words = String::new();
+        let (mut target_gives, mut user_gives) = (None, None);
+        for piece in sentence(TARGET, USER).split_inclusive([TARGET, USER]) {
+            let text = piece.trim_end_matches([TARGET, USER]);
+            words.push_str(text);
+            let start = words.len();
+            match piece[text.len()..].chars().next() {
+                Some(TARGET) => {
+                    words.push_str(&self.target);
+                    target_gives = self
+                        .name
+                        .map(|name| GivesWay::name(start + name..words.len()));
+                }
+                Some(_) => {
+                    words.push_str(self.user);
+                    user_gives = GivesWay::user(self.user, start);
+                }
+                None => {}
+            }
+        }
+        Sentence {
+            words: words.into(),
+            gives: target_gives.into_iter().chain(user_gives).collect(),
+        }
     }
 }
 

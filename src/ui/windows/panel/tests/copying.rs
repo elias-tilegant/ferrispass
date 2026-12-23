@@ -19,20 +19,25 @@ use crate::app::unlock::locked_panel::RETURN_SETTLE;
 use crate::biometric::EnrollmentId;
 use crate::biometric::memory::InMemoryBiometricStore;
 use crate::biometric::registry::{BiometricEnrollment, BiometricRegistry};
-use crate::ui::vm::panel::Permit;
+use crate::ui::vm::panel::{Press, PressedBy};
 
 /// What someone would paste after an ordinary copy.
 fn pasted(cx: &mut TestAppContext) -> Option<String> {
     cx.read_from_clipboard().and_then(|item| item.text())
 }
 
-/// What the bar says about a copy that did not happen.
+/// What the bar says about a press that came too early.
 fn refused(cx: &mut TestAppContext) -> Option<SharedString> {
     let says = [
         tr!("quick.footer.nothing_copied.again"),
-        tr!("quick.footer.nothing_copied.pick_first"),
+        tr!("quick.footer.press_again"),
     ];
     status(cx).filter(|status| says.contains(status))
+}
+
+/// The question before `keys` copies something.
+fn copy_question(keys: &str) -> Option<SharedString> {
+    Some(tr!("quick.question.copy", keys = keys))
 }
 
 /// The digits of the entry's one-time code at this moment.
@@ -149,14 +154,12 @@ fn cmd_c_copies_text_selected_in_the_search_the_ordinary_way(cx: &mut TestAppCon
 // ------------------------------------------------- a production system --
 
 /// In an empty search nothing that touches a secret of a production system
-/// works before the user has picked it, and neither does copying its user
-/// name: not by a key, not from the action list and not through the field's
-/// own Copy, however long the row shows and however often it is asked for. The
-/// bar says why, the action list has all of them as not available with the
-/// reason, and after a copy the bar says that nothing was copied. Picking the
-/// row lifts all of it.
+/// happens unasked while nobody has picked it, and neither does copying its
+/// user name: not by a key, not from the action list and not through the
+/// field's own Copy, however long the row shows. The bar asks each time, and
+/// whatever is not the same press again takes the question back.
 #[gpui::test]
-fn nothing_secret_leaves_a_production_system_nobody_picked(cx: &mut TestAppContext) {
+fn nothing_secret_leaves_an_unpicked_production_system_unasked(cx: &mut TestAppContext) {
     let app = open_app(cx, &[production()]);
     let panel = app.open_panel(cx);
     look(cx, panel);
@@ -170,29 +173,28 @@ fn nothing_secret_leaves_a_production_system_nobody_picked(cx: &mut TestAppConte
         assert_eq!(error_of(&app, cx), None, "{step}: no failure");
         vm.read_with(cx, |vm, _| {
             assert_eq!(vm.waiting_code(), None, "{step}: waits for a code");
+            assert!(vm.asks(), "{step}: the bar asks");
         });
-        assert!(asks_for_a_pick(cx), "{step}: the bar says why");
     };
 
-    for key in ["cmd-c", "cmd-shift-c", "alt-cmd-c"] {
-        for _ in 0..3 {
+    // Each key asks its own question, so none answers another's.
+    for _ in 0..3 {
+        for (key, asks) in [
+            ("cmd-c", copy_question("⌘C")),
+            ("cmd-shift-c", copy_question("⇧⌘C")),
+            ("alt-cmd-c", copy_question("⌥⌘C")),
+            ("enter", sign_in_question()),
+        ] {
             keys(cx, panel, key);
             untouched(cx, key);
-            assert_eq!(
-                refused(cx),
-                Some(tr!("quick.footer.nothing_copied.pick_first")),
-                "{key}"
-            );
+            assert_eq!(question(cx), asks, "{key}");
         }
-    }
-    for _ in 0..3 {
-        keys(cx, panel, "enter");
-        untouched(cx, "Return");
     }
     advance(cx, 5_000);
     cx.dispatch_action(panel, gpui_component::input::Copy);
     cx.run_until_parked();
     untouched(cx, "Copy from the Edit menu");
+    keys(cx, panel, "escape");
 
     // Every command of the panel the rule covers, as the action list would
     // run it.
@@ -210,25 +212,43 @@ fn nothing_secret_leaves_a_production_system_nobody_picked(cx: &mut TestAppConte
     ] {
         assert!(covered.contains(&needed), "{needed:?} in {covered:?}");
     }
-    let list = vm.read_with(cx, |vm, _| offered(vm));
-    assert_eq!(list.first(), Some(&CommandId::ENTRY_SHOW_IN_APP));
     for command in covered {
-        assert!(!list.contains(&command), "the list offers {command:?}");
         run_command(cx, panel, command);
         untouched(cx, &format!("{command:?}"));
+        keys(cx, panel, "escape");
+        assert_eq!(question(cx), None, "{command:?}: Escape");
     }
-
-    keys(cx, panel, "down");
-    assert_eq!(app.selected_title(cx).as_deref(), Some("NHP 100"));
-    keys(cx, panel, "cmd-c");
-    assert_eq!(app.copied(), (1, Some("N.WEISS".to_string())), "picked");
-    keys(cx, panel, "cmd-shift-c");
-    assert_eq!(app.copied(), (2, Some("sp-prd".to_string())), "picked");
-    keys(cx, panel, "enter");
-    assert_eq!(launches().len(), 1, "picked");
+    assert!(panel_is_open(cx), "Escape took the question and no more");
 }
 
-/// A search that names it is a pick too, and so is its number.
+/// The same key again is the answer, and it picks the row: what comes after
+/// it is not asked about any more, but for the first sign-in.
+#[gpui::test]
+fn the_same_copy_key_again_copies_and_picks_the_row(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[production()]);
+    let panel = app.open_panel(cx);
+    look(cx, panel);
+    keys(cx, panel, "cmd-shift-c");
+    assert_eq!(question(cx), copy_question("⇧⌘C"));
+    keys(cx, panel, "cmd-shift-c");
+    assert_eq!(app.copied(), (1, Some("sp-prd".to_string())));
+    assert_eq!(question(cx), None);
+    assert_eq!(status(cx), Some(tr!("quick.footer.copied.password")));
+    assert!(app.vm(cx).read_with(cx, |vm, _| vm.is_explicit()));
+
+    keys(cx, panel, "cmd-c");
+    assert_eq!(app.copied(), (2, Some("N.WEISS".to_string())), "at once");
+    keys(cx, panel, "enter");
+    assert!(launches().is_empty());
+    assert_eq!(
+        question(cx),
+        sign_in_question(),
+        "a copy confirms no sign-in"
+    );
+}
+
+/// The copy keys ask nothing on a production system somebody picked, with an
+/// arrow key or by its number, and nothing after a search that names it.
 #[gpui::test]
 fn a_search_or_a_number_picks_the_production_system(cx: &mut TestAppContext) {
     let app = open_app(cx, &[production()]);
@@ -241,8 +261,8 @@ fn a_search_or_a_number_picks_the_production_system(cx: &mut TestAppContext) {
 }
 
 /// A pick counts for the opening it was made in. The panel opens again with
-/// the production system still selected, and it has to be picked again:
-/// someone else may be at the Mac by then, or the same person in a hurry.
+/// the production system still selected, and a copy asks again: someone else
+/// may be at the Mac by then, or the same person in a hurry.
 #[gpui::test]
 fn a_pick_does_not_outlive_the_panel(cx: &mut TestAppContext) {
     let app = open_app(cx, &[production()]);
@@ -256,10 +276,10 @@ fn a_pick_does_not_outlive_the_panel(cx: &mut TestAppContext) {
     let panel = app.open_panel(cx);
     look(cx, panel);
     assert_eq!(app.selected_title(cx).as_deref(), Some("NHP 100"));
-    assert!(asks_for_a_pick(cx));
     keys(cx, panel, "cmd-c cmd-shift-c alt-cmd-c enter");
     assert_eq!(app.copied().0, 1, "nobody picked it in this opening");
     assert!(launches().is_empty());
+    assert_eq!(question(cx), sign_in_question());
     keys(cx, panel, "down cmd-shift-c");
     assert_eq!(app.copied(), (2, Some("sp-prd".to_string())));
 }
@@ -290,8 +310,8 @@ fn what_the_bar_said_about_an_entry_goes_with_it(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
 
-    keys(cx, panel, "cmd-c");
-    let refusal = Some(tr!("quick.footer.nothing_copied.pick_first"));
+    keys_at_once(cx, panel, "cmd-1 cmd-c");
+    let refusal = Some(tr!("quick.footer.nothing_copied.again"));
     assert_eq!(status(cx), refusal);
     read_again(cx);
     assert_eq!(status(cx), refusal, "the entry is still there");
@@ -351,11 +371,11 @@ impl Way {
     }
 }
 
-/// A key, a click in the preview and a row of the action list that touch a secret,
-/// or copy the user name, do nothing until the row has been in view for
-/// 300 ms, here for an exact match. A copy that came too early says so. It is
-/// dropped, not kept: the time passes and nothing happens until it is asked
-/// for again.
+/// A key, a click in the preview and a row of the action list that touch a
+/// secret, or copy the user name, do nothing until the row has been in view
+/// for 300 ms, here for an exact match. The bar says that it came too early.
+/// It is dropped, not kept: the time passes and nothing happens until it is
+/// asked for again.
 #[gpui::test]
 fn nothing_secret_happens_before_the_row_was_in_view_for_300_ms(cx: &mut TestAppContext) {
     let vpn = || {
@@ -369,18 +389,18 @@ fn nothing_secret_happens_before_the_row_was_in_view_for_300_ms(cx: &mut TestApp
     activate(cx, panel);
     let vm = app.vm(cx);
     assert_eq!(RETURN_SETTLE, Duration::from_millis(300));
-    for (way, says_so) in [
+    for way in [
         // The main action of this entry is copying its password.
-        (Way::Key("enter"), false),
-        (Way::Key("cmd-c"), true),
-        (Way::Key("cmd-shift-c"), true),
-        (Way::Key("alt-cmd-c"), true),
-        (Way::Click("fp-preview-password"), true),
-        (Way::Click("fp-preview-user"), true),
-        (Way::Click("fp-preview-code"), true),
-        (Way::Row(CommandId::ENTRY_COPY_USERNAME), true),
-        (Way::Row(CommandId::ENTRY_COPY_PASSWORD), true),
-        (Way::Row(CommandId::ENTRY_COPY_CODE), true),
+        Way::Key("enter"),
+        Way::Key("cmd-c"),
+        Way::Key("cmd-shift-c"),
+        Way::Key("alt-cmd-c"),
+        Way::Click("fp-preview-password"),
+        Way::Click("fp-preview-user"),
+        Way::Click("fp-preview-code"),
+        Way::Row(CommandId::ENTRY_COPY_USERNAME),
+        Way::Row(CommandId::ENTRY_COPY_PASSWORD),
+        Way::Row(CommandId::ENTRY_COPY_CODE),
     ] {
         // Each way starts from another search, so the row comes into view
         // anew.
@@ -390,7 +410,6 @@ fn nothing_secret_happens_before_the_row_was_in_view_for_300_ms(cx: &mut TestApp
         type_into(cx, panel, "nordhafen vpn");
         assert!(vm.read_with(cx, |vm, _| vm.selected().is_some_and(|hit| hit.exact)));
         let before = app.copied().0;
-        let said = words(cx);
         way.go(cx, panel);
         assert_eq!(app.copied().0, before, "{way:?} at once");
         advance(cx, 299);
@@ -398,10 +417,9 @@ fn nothing_secret_happens_before_the_row_was_in_view_for_300_ms(cx: &mut TestApp
         assert_eq!(app.copied().0, before, "{way:?} after 299 ms");
         assert_eq!(
             refused(cx),
-            says_so.then(|| tr!("quick.footer.nothing_copied.again")),
+            Some(tr!("quick.footer.nothing_copied.again")),
             "{way:?}"
         );
-        assert_eq!(words(cx), said, "{way:?} changed what Return does");
         advance(cx, 1);
         assert_eq!(app.copied().0, before, "{way:?} was kept and came later");
         way.go(cx, panel);
@@ -459,21 +477,16 @@ fn nothing_secret_happens_while_a_vault_is_being_unlocked(cx: &mut TestAppContex
         type_into(cx, panel, search);
         advance(cx, 60_000);
         let now = cx.executor().now();
-        vm.read_with(cx, |vm, _| {
-            assert_eq!(vm.main_action(), Some(main_action));
-            assert_eq!(vm.return_runs(true, now), None, "Return on {search}");
-            assert_eq!(vm.return_runs(false, now), Some(main_action));
-            for command in &guarded {
-                if vm.permit(*command, false, now) == Permit::Granted {
-                    offered.push(*command);
-                    assert_eq!(
-                        vm.permit(*command, true, now),
-                        Permit::NotSeenYet,
-                        "{command:?} on {search}"
-                    );
-                }
+        // On a copy, so that no press here changes what the panel shows.
+        let mut vm = vm.read_with(cx, |vm, _| vm.clone());
+        assert_eq!(vm.main_action(), Some(main_action));
+        for command in &guarded {
+            let mut press = |under_way| vm.press(*command, PressedBy::Return, under_way, now);
+            if matches!(press(false), Press::Run(_)) {
+                offered.push(*command);
+                assert_eq!(press(true), Press::NotSeenYet, "{command:?} on {search}");
             }
-        });
+        }
         for way in [
             Way::Key("cmd-c"),
             Way::Key("cmd-shift-c"),
@@ -501,6 +514,75 @@ fn nothing_secret_happens_while_a_vault_is_being_unlocked(cx: &mut TestAppContex
     assert_eq!(app.copied(), (1, Some("sp-nhq".to_string())));
     keys(cx, panel, "enter");
     assert_eq!(launches().len(), 1);
+}
+
+/// A refused copy takes the flash of the copy before it along, and so does
+/// the text of the search that Cmd+C copies: no row stays in that color.
+#[gpui::test]
+fn no_row_stays_in_the_color_of_a_copy(cx: &mut TestAppContext) {
+    let app = open_app(cx, &sample());
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "nh");
+    let vm = app.vm(cx);
+    let flashes = |cx: &mut TestAppContext| vm.read_with(cx, |vm, _| vm.flashing_row());
+    for next in ["down cmd-shift-c", "cmd-a cmd-c"] {
+        keys(cx, panel, "cmd-1 cmd-shift-c");
+        assert_eq!(flashes(cx), Some(0), "the test needs the flash");
+        keys_at_once(cx, panel, next);
+        assert_eq!(flashes(cx), None, "{next}");
+    }
+}
+
+/// Changing the selected entry where it stands starts the time again for
+/// everything Return does with it, opening a website among it, which needs
+/// the row only on the screen: what the sync brought has to be seen first.
+#[gpui::test]
+fn a_changed_entry_starts_the_time_again_for_a_website_too(cx: &mut TestAppContext) {
+    let app = open_app(cx, &sample());
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "webm");
+    look(cx, panel);
+    app.change(cx, "Webmail", |entry| {
+        entry.set_unprotected(fields::URL, "https://other.example.com");
+    });
+    keys_at_once(cx, panel, "enter");
+    assert_eq!(cx.opened_url(), None, "nobody has seen that address");
+    assert_eq!(status(cx), Some(tr!("quick.footer.press_again")));
+    advance(cx, 300);
+    keys_at_once(cx, panel, "enter");
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://other.example.com")
+    );
+}
+
+/// The row that was selected when the panel closed is in view when it opens
+/// again, also below the first rows, so that the first key works.
+#[gpui::test]
+fn the_remembered_row_comes_into_view(cx: &mut TestAppContext) {
+    let titles: Vec<&'static str> = (1..=9)
+        .map(|number| &*Box::leak(format!("Service {number}").into_boxed_str()))
+        .collect();
+    let entries: Vec<Fixture> = titles
+        .iter()
+        .map(|title| entry(title).user(title).password(title))
+        .collect();
+    let app = open_app(cx, &entries);
+    cx.update(|cx| crate::ui::ds::init(ThemeChoice::Light, TextSize::Large, cx));
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "service");
+    keys(cx, panel, "cmd-9");
+    let ninth = app.selected_title(cx);
+    cx.update(close);
+    let panel = app.open_panel(cx);
+    assert_eq!(app.selected_title(cx), ninth);
+    look(cx, panel);
+    let seen = app
+        .vm(cx)
+        .read_with(cx, |vm, _| vm.in_view().since(8).is_some());
+    assert!(seen, "the row is out of view");
+    keys_at_once(cx, panel, "cmd-shift-c");
+    assert_eq!(app.copied(), (1, ninth), "the first key");
 }
 
 /// Signing in is held back the same way, and a new selection starts the time

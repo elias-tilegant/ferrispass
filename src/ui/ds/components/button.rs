@@ -320,6 +320,12 @@ impl Button {
         self.make_default()
     }
 
+    /// Whether Return presses it.
+    #[cfg(test)]
+    pub(crate) fn is_default(&self) -> bool {
+        self.default.is_set()
+    }
+
     /// A disabled button has no handler and no color, and its description
     /// says it is not available.
     pub fn disabled(mut self, disabled: bool) -> Self {

@@ -10,9 +10,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity,
-    Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, Div, ElementId, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Text,
+    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::InputState;
 
@@ -73,7 +73,8 @@ fn tile(hit: &Hit) -> Tile {
 pub(super) fn action_bar(model: &BarModel) -> ActionBar {
     let mut bar = ActionBar::new("panel-bar")
         .open(model.actions == Some(true))
-        .news(model.news);
+        .news(model.news)
+        .said(model.said);
     if let Some((keys, words)) = &model.action {
         let action = Shortcut::from_keystroke(keys, words.clone());
         bar = bar.primary(action.gives_way(model.gives.clone()));
@@ -133,8 +134,9 @@ fn description(vm: &PanelVm, bar: &BarModel) -> SharedString {
 }
 
 /// The search line over the results, under one node. A click on a row picks
-/// it. While the action list is open the results do not have the keys, so
-/// none of their rows says it is the one with the focus.
+/// it, also while the action list is open, which it closes. The results do not
+/// have the keys then, so none of their rows says it is the one with the
+/// focus.
 pub(super) fn search_group(
     vm: &PanelVm,
     search: &Entity<InputState>,
@@ -181,18 +183,21 @@ pub(super) fn search_group(
     .thread(thread)
     .accessibility_id(AccessibilityId::new("panel", "search", 0));
     let group = SearchGroup::new("panel-search-group", tr!("a11y.search"), line, list);
-    // No row can carry a description while there is none.
+    // No row can carry a description while there is none: the search says what
+    // the page says, and what the bar does.
     match missing(vm, vault) {
         Some(missing) if vm.actions().is_none() => {
-            group.description(format!("{}. {}", missing.title, missing.text))
+            let page = format!("{}. {}", missing.title, missing.text);
+            let bar = Some(description).filter(|bar| !bar.is_empty());
+            group.description(bar.map_or(page.clone(), |bar| format!("{page} {bar}")))
         }
         None if count == 0 && !description.is_empty() => group.description(description),
         _ => group,
     }
 }
 
-/// What a card does: copies the value it is for.
-pub(super) type CopyHandler = Rc<dyn Fn(Value, &mut Window, &mut App)>;
+/// What a click on a card does: copies the value it is for.
+pub(super) type CopyHandler = Rc<dyn Fn(Value, &ClickEvent, &mut Window, &mut App)>;
 
 /// The time of the selected entry's one-time code, without the code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,8 +224,9 @@ pub(super) struct PreviewParts {
     pub(super) about: SharedString,
     pub(super) vault: SharedString,
     pub(super) cards: Vec<(Value, FieldCard)>,
-    /// What stands in the place of the cards when there is none.
-    pub(super) nothing: SharedString,
+    /// What stands in the place of the cards when there is none: a text of
+    /// its own, or VoiceOver finds no cards and no word on why.
+    pub(super) nothing: Text,
 }
 
 /// Builds the preview of `model`, with `code` as the time of its one-time
@@ -245,13 +251,7 @@ pub(super) fn preview(
         let card = card
             .shortcut(keys)
             .copied(copied(what))
-            // The first click of a double click may have been meant for a row
-            // of the action list, which stood here until it ran.
-            .on_copy(move |event, window, cx| {
-                if event.click_count() < 2 {
-                    on_copy(what, window, cx);
-                }
-            });
+            .on_copy(move |event, window, cx| on_copy(what, event, window, cx));
         (what, card)
     };
     let user = model
@@ -284,11 +284,14 @@ pub(super) fn preview(
             .into_iter()
             .flatten()
             .collect(),
-        nothing: if model.note {
-            tr!("quick.preview.note")
-        } else {
-            tr!("quick.preview.nothing")
-        },
+        nothing: Text::new(
+            ElementId::Name("panel-preview-nothing".into()),
+            if model.note {
+                tr!("quick.preview.note")
+            } else {
+                tr!("quick.preview.nothing")
+            },
+        ),
     }
 }
 
@@ -483,28 +486,36 @@ pub(super) fn missing(vm: &PanelVm, vault: &SharedString) -> Option<Missing> {
 /// what to press, one under the other. The sentence keeps the room of two
 /// lines and the buttons keep theirs, so that nothing moves when the sentence
 /// changes or a button goes, while a vault opens or the action list is open.
+/// Where it is higher than its room, with large text on a small display, it
+/// starts at the top and scrolls, so that its buttons stay in reach.
 pub(super) fn page(
     picture: Option<AnyElement>,
     title: impl IntoElement,
     sentence: impl IntoElement,
     buttons: Vec<Button>,
     colors: &ColorSet,
-) -> Div {
+) -> Stateful<Div> {
     let pictured = picture.is_some();
+    // Half of the room that is left, above and under it. A centered column
+    // would lose its top where there is none.
+    let rest = || div().flex_1().min_h(px(0.));
     div()
+        .id("panel-page")
         .debug_selector(|| "fp-panel-page".into())
         .size_full()
         .flex()
         .flex_col()
         .items_center()
-        .justify_center()
+        .overflow_y_scroll()
         .px(u(dimension::SPACE_24))
+        .child(rest())
         .children(
             picture.map(|picture| div().flex_none().pb(u(dimension::SPACE_16)).child(picture)),
         )
         .child(
             div()
                 .debug_selector(|| "fp-panel-page-title".into())
+                .flex_none()
                 .max_w(u(PAGE_TITLE_WIDTH))
                 .text_center()
                 .text_style(TextStyle::Title2)
@@ -514,6 +525,7 @@ pub(super) fn page(
         .child(
             div()
                 .debug_selector(|| "fp-panel-page-text".into())
+                .flex_none()
                 .pt(u(dimension::SPACE_6))
                 .max_w(u(PAGE_TEXT_WIDTH))
                 .min_h(u(dimension::SPACE_6 + 2. * TextStyle::Body.line_height()))
@@ -527,10 +539,12 @@ pub(super) fn page(
                 .debug_selector(|| "fp-panel-page-buttons".into())
                 .flex()
                 .flex_none()
+                .flex_wrap()
                 .items_center()
+                .justify_center()
                 .gap(u(dimension::SPACE_8))
                 .pt(u(dimension::SPACE_16))
-                .h(u(dimension::SPACE_16
+                .min_h(u(dimension::SPACE_16
                     + if pictured {
                         dimension::HEIGHT_CAPSULE
                     } else {
@@ -538,6 +552,7 @@ pub(super) fn page(
                     }))
                 .children(buttons),
         )
+        .child(rest())
 }
 
 /// Whether `event` is the click that began with a press at `pressed`.

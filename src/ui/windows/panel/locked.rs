@@ -23,7 +23,9 @@
 //!    the panel and wipes the buffer, also while the vault still opens after
 //!    the answer.
 //! 4. The field is a plain element with the role of a text input and the
-//!    name "Search". It never has a value: the dots are a text without an
+//!    name "Search". Its description is the title and the sentence under it,
+//!    so that VoiceOver says with the focus that the vaults are locked. It
+//!    never has a value: the dots are a text without an
 //!    id, which assistive technology does not read, and `build` reads how
 //!    many characters were typed only for them, and the sentence only
 //!    whether there are any. Nothing typed reaches a node, a log line or a
@@ -126,6 +128,9 @@ pub(super) struct Locked {
     /// macOS refused secure event input for a buffer: this window takes no
     /// keys and sends you to the main window.
     refused: bool,
+    /// macOS did not give secure input back for text that was typed, so the
+    /// text is gone, and the opened panel says so.
+    dropped: bool,
     notice: Option<Notice>,
 }
 
@@ -134,7 +139,7 @@ impl Locked {
     fn read_kind(&mut self, state: &AppState, allow_device_passcode: bool) {
         let kind = locked_panel::kind(state, allow_device_passcode);
         self.kind = Some(match kind {
-            Kind::TouchId { .. } if self.refused => Kind::NeedsMainWindow,
+            Kind::TouchId { .. } | Kind::Unlocking if self.refused => Kind::NeedsMainWindow,
             kind => kind,
         });
     }
@@ -190,6 +195,8 @@ impl Locked {
         if let Some(buffer) = &mut self.buffer
             && buffer.rearm_secure_input(cx).is_err()
         {
+            // The buffer has wiped itself, the dots still say there was text.
+            self.dropped = self.dots > 0;
             self.wipe();
         }
     }
@@ -238,6 +245,9 @@ pub(super) struct Look {
     /// The dialog from macOS that asks for Touch ID or the Mac password is
     /// up and has the keyboard.
     pub(super) asks: bool,
+    /// The header of an enrolled vault is still being read. Touch ID may
+    /// follow, so Return waits.
+    pub(super) reads: bool,
     pub(super) notice: Option<Notice>,
     pub(super) hint: Option<Hint>,
 }
@@ -308,6 +318,13 @@ pub(super) fn sentence(look: &Look) -> SharedString {
     }
 }
 
+/// What VoiceOver says of the field besides its name: what the page says.
+fn described(look: &Look) -> SharedString {
+    [title(&look.kind).as_ref(), ". ", sentence(look).as_ref()]
+        .concat()
+        .into()
+}
+
 /// The name of the button for `kind`: unlocking for Touch ID, with the Mac
 /// password when no sensor is in reach, and setting up when there is
 /// nothing yet, and opening the app where only the main window helps. None
@@ -326,15 +343,23 @@ pub(super) fn button_name(kind: &Kind) -> Option<SharedString> {
     }
 }
 
-/// The button for `kind`, named by [`button_name`]. Return presses it.
-fn button(kind: &Kind) -> Option<Button> {
+/// The button for `kind`, named by [`button_name`]. Return presses it, and it
+/// shows the key, but not while Return still waits for the vault's header,
+/// which is what `reads` says.
+fn button(kind: &Kind, reads: bool) -> Option<Button> {
     let name = button_name(kind)?;
     let id = match kind {
         Kind::NotSetUp => "panel-set-up",
         Kind::NeedsMainWindow | Kind::FileMissing(_) => "panel-open-app",
         Kind::TouchId { .. } | Kind::Unlocking => "panel-unlock",
     };
-    Some(Button::large(id, name).default_button())
+    let button = Button::large(id, name);
+    let waits = reads && *kind == Kind::NeedsMainWindow;
+    Some(if waits {
+        button
+    } else {
+        button.default_button()
+    })
 }
 
 /// The bar. What Return does stands on the button above it, with the key, and
@@ -381,7 +406,8 @@ pub(super) fn build(look: &Look, focus: &FocusHandle, colors: &ColorSet) -> Buil
             tr!("a11y.search")
         } else {
             tr!("a11y.quick_access")
-        });
+        })
+        .aria_description(described(look));
     Built {
         field,
         placeholder: placeholder(look),
@@ -409,7 +435,7 @@ pub(super) fn build(look: &Look, focus: &FocusHandle, colors: &ColorSet) -> Buil
                 None => Sentence::Plain(Text::new(id, text)),
             }
         },
-        button: button(&look.kind),
+        button: button(&look.kind, look.reads),
         bar: bar(look),
     }
 }
@@ -500,6 +526,7 @@ impl PanelView {
             kind: self.locked.kind(),
             dots: self.locked.dots,
             asks: self.locked.prompt_up,
+            reads: self.waits_for_the_header(cx),
             notice: self.locked.notice,
             hint: self.vm.read(cx).hint,
         }
@@ -585,7 +612,8 @@ impl PanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.locked.expire(wall_clock()) {
+        let expired = self.locked.expire(wall_clock());
+        if expired {
             self.ensure_buffer(window, cx);
         }
         let keystroke = &event.keystroke;
@@ -607,9 +635,11 @@ impl PanelView {
                 }
             }
             self.locked.dots = buffer.len();
-            // A key that changes nothing leaves the sentence to be read.
-            if self.locked.dots != before {
+            // A key that changes nothing leaves the sentence to be read, and
+            // so does the one that found the text expired.
+            if self.locked.dots != before && !expired {
                 self.locked.notice = None;
+                self.locked.dropped = false;
             }
         }
         cx.stop_propagation();
@@ -633,15 +663,20 @@ impl PanelView {
                 .is_some_and(|path| state.biometric_registry().get(&path).is_some())
     }
 
+    /// The same where the panel can still offer Touch ID, which it does not
+    /// once macOS has refused secure input.
+    fn waits_for_the_header(&self, cx: &App) -> bool {
+        !self.locked.refused && self.header_is_being_read(cx)
+    }
+
     /// Return in the locked panel: one of the two ways to Touch ID, or the
     /// way to the main window where only that helps. While the header of an
     /// enrolled vault is being read, Touch ID may still follow, so Return
     /// waits.
     pub(super) fn on_return(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.offers_touch_id(cx) {
-            let reading = !self.locked.refused && self.header_is_being_read(cx);
             let opens_app = match self.locked.kind() {
-                Kind::NeedsMainWindow => !reading,
+                Kind::NeedsMainWindow => !self.waits_for_the_header(cx),
                 Kind::NotSetUp | Kind::FileMissing(_) => true,
                 Kind::TouchId { .. } | Kind::Unlocking => false,
             };
@@ -713,8 +748,8 @@ impl PanelView {
     /// the search, unless it expired or looks like a password. After a
     /// failed or withdrawn prompt, or a vault that did not open, the buffer
     /// stays with its clock and the panel offers what the state allows; the
-    /// next attempt needs Return or the button again. A stale answer
-    /// changes nothing.
+    /// next attempt needs Return or the button again. A stale answer says
+    /// nothing, and the panel goes back to what the state allows.
     fn on_done(&mut self, answer: Answer, window: &mut Window, cx: &mut Context<Self>) {
         self.locked.attempt = None;
         self.locked.prompt_up = false;
@@ -741,7 +776,10 @@ impl PanelView {
                 self.read_kind(cx);
                 self.ensure_buffer(window, cx);
             }
-            Answer::Stale => {}
+            Answer::Stale => {
+                self.read_kind(cx);
+                self.ensure_buffer(window, cx);
+            }
         }
         cx.notify();
     }
@@ -750,8 +788,10 @@ impl PanelView {
     /// input. Several words without a single match are dropped there and
     /// then; anything else becomes the panel's search.
     fn hand_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // The tick may have dropped the text while the dialog was up.
+        // The tick may have dropped the text while the dialog was up, and so
+        // may macOS, when it did not give secure input back.
         let expired = self.locked.notice.take() == Some(Notice::Expired);
+        let expired = std::mem::take(&mut self.locked.dropped) || expired;
         let Some(buffer) = self.locked.buffer.take() else {
             if expired {
                 self.note_typed_dropped(cx);
@@ -760,8 +800,10 @@ impl PanelView {
         };
         let typed = std::mem::take(&mut self.locked.dots) > 0;
         let query = buffer.take_query(wall_clock());
-        if (typed || expired) && query.is_empty() {
-            self.note_typed_dropped(cx);
+        if query.is_empty() {
+            if typed || expired {
+                self.note_typed_dropped(cx);
+            }
             return;
         }
         let hits = self

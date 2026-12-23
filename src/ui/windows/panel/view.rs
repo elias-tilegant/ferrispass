@@ -10,39 +10,45 @@
 //! one: the password is read by the entry's id when it is copied or handed to
 //! SAP GUI, and of the code only the time it has left reaches the card.
 //!
-//! Everything that touches a secret, and the copy of the user name, passes
-//! `PanelVm::permit` or `PanelVm::return_runs` first, whichever way it came:
-//! Return, a key, a row of the action list or a click. A key that comes too
-//! early is dropped; for a copy the bar then says that nothing was copied,
-//! where it would have confirmed it. In its last five seconds a one-time code
-//! is not copied: the panel says when the next one starts, asks
-//! `PanelVm::permit` once more and copies that (`copy_code`), unless
-//! something else is copied before, in the panel or anywhere else.
+//! Every command on an entry passes `PanelVm::press` first, whichever way it
+//! came: Return, a key, a row of the action list or a click. A press that
+//! comes too early is dropped, and the bar says to press again; for a copy it
+//! says that nothing was copied, where it would have confirmed it. Before a
+//! production system the bar asks, and the same press again is the answer.
+//! `question_painted` tells the model that the question is on the screen, in
+//! the paint pass; until then nothing answers it. In its last five seconds a
+//! one-time code is not copied: the panel says when the next one starts, asks
+//! the model once more (`PanelVm::may_run`) and copies that (`copy_code`),
+//! unless something else is copied before, in the panel or anywhere else.
 //!
 //! Cmd+K and the button "Actions" open the action list, the command table's
 //! commands for the selected row, each with its keys. While it is open the
 //! arrows and Return are its own, and the bar says what Return does then. A
-//! row that may not run yet leaves the list open, so that the next press
-//! means the same row. A row means the entry it was drawn for and runs for no
-//! other. A press outside the list closes it; the press that does so on the
-//! button "Actions" is not a click that opens it again. The list stands in
-//! the place of the preview's cards, so that press copies nothing.
+//! row that may not run yet, or that asks first, leaves the list open, so that
+//! the next press means the same row. A row means the entry it was drawn for
+//! and runs for no other. A press outside the list closes it and does nothing
+//! else: the results take no click then, and neither do the buttons of the
+//! bar. The list stands in the place of the preview's cards, so that press
+//! copies nothing.
 //!
-//! One press does one thing. A held key sends its press again and again, and
-//! Return in the list would go on to the entry's main action, which may sign
-//! in to a production system, while Escape would close layer after layer. So
-//! after Return or Escape the same key counts again only once it has been let
-//! go (`is_held_down`). A card counts only the first click of a double click,
-//! whose first half may have been meant for a row of the list above it.
+//! One press does one thing. A held key sends its press again and again:
+//! Return in the list would go on to the entry's main action, Escape would
+//! close layer after layer, and a question would answer itself. So after
+//! Return or Escape the same key counts again only once it has been let go
+//! (`is_held_down`), and a repeat of any key that copies does nothing, by the
+//! word of macOS (`platform::key_repeat`). A press of the mouse that began on
+//! the action list does nothing more once the list is gone, though its double
+//! click ends on the card in its place.
 //!
 //! A search without a match names the vault and offers the main window, to
 //! switch to other vaults or to add an entry. What failed stands in the bar
 //! until the next key, and VoiceOver reads it out.
 //!
-//! The keyboard stays in the search field and comes back to it after a click
-//! and when the button that had it is gone. Tab takes it to a card or to a
-//! button of the bar; Return presses that one then, and the bar promises no
-//! other action. Cmd+C, which the GPUI Kit input
+//! The keyboard stays in the search field and comes back to it after a click,
+//! with the keys that move the selection or open the action list, and when the
+//! button that had it is gone. Tab takes it to a card or to a button of the
+//! bar, where it stays: Return presses that one then, also the second time,
+//! and the bar promises no other action. Cmd+C, which the GPUI Kit input
 //! binds to its own Copy, and Cmd+1 to Cmd+9 and Cmd+W, which an app-wide
 //! binding would take, are bound in the context `Panel > Input`; so are ↑
 //! and ↓, which reach the panel either way, because the Kit's single-line
@@ -54,10 +60,10 @@
 //! copy that no rule here is about, since the text is what the user typed.
 //! The preview shows Cmd+C next to the user name all the time, so the bar
 //! says that it was the text. With nothing selected it copies the user name.
-//! The field's own Copy and
-//! Cut, which the menus send, are caught at the root before the field sees
-//! them: Copy goes by the same two meanings, Cut does nothing. In the locked
-//! panel all of them do nothing, so what is typed there never gets out.
+//! The field's own Copy and Cut, which the menus send, are caught at the root
+//! before the field sees them: Copy goes by the same two meanings, Cut does
+//! nothing. In the locked panel all of them do nothing, so what is typed there
+//! never gets out.
 //!
 //! Every key and click in the window counts as activity for the auto-lock,
 //! in `PanelView::new` and `input_activity`, and nowhere else.
@@ -66,10 +72,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Action, AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle,
+    Action, AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
     Focusable as _, InteractiveElement as _, IntoElement, KeyUpEvent, MouseDownEvent,
     ParentElement as _, Pixels, Point, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, WeakEntity, Window, div, px,
+    Styled as _, Subscription, Task, Text, WeakEntity, Window, div, px,
 };
 use gpui_component::input::{Copy as FieldCopy, Cut as FieldCut, InputEvent, InputState};
 use zeroize::Zeroizing;
@@ -90,11 +96,16 @@ use crate::app::services::settings::SettingsStore;
 use crate::app::unlock::touch_id;
 use crate::app::{AppState, LibrarySelection};
 use crate::launch::{self, LaunchError};
+use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
-use crate::ui::ds::components::{ActionKey, ActionList, Actions, BarStatus, CopyState, CopyThread};
+use crate::ui::ds::components::{
+    ActionKey, ActionList, Actions, BarNotice, BarStatus, CopyState, CopyThread,
+};
 use crate::ui::ds::motion;
-use crate::ui::vm::panel::{BarModel, BarNote, PanelError, PanelVm, Permit, Value, web_url};
+use crate::ui::vm::panel::{
+    BarModel, BarNote, PanelError, PanelVm, Press, PressedBy, Value, web_url,
+};
 
 use super::locked::Locked;
 use super::parts::{
@@ -157,9 +168,18 @@ pub struct PanelView {
     hint_painted: Rc<std::cell::Cell<bool>>,
     /// Return or Escape while it is held down, and when it last sent a press.
     held_down: Option<(HeldKey, Instant)>,
+    /// When the last key or mouse button went down, on GPUI's clock: a card
+    /// is pressed when it is let go, which may be long after.
+    press_began: Option<Instant>,
     /// Where the mouse went down when that closed the action list, until the
-    /// click that began there is over.
+    /// next press.
     closed_by_press: Option<Point<Pixels>>,
+    /// A click ran a row of the action list, and the list is gone. The rest
+    /// of a double click then lands on what is in its place.
+    row_was_clicked: bool,
+    /// Whether the keyboard is where the locked panel wants it, or the open
+    /// one.
+    locked_focus: bool,
     /// The entry and the value the last copy took, and what its card shows
     /// for it now.
     copied: Option<(String, Value, CopyState)>,
@@ -209,8 +229,10 @@ impl PanelView {
             // keyboard, and then the panel would hear no key at all.
             cx.on_focus_lost(window, |view, window, cx| view.keep_focus(window, cx)),
             cx.subscribe_in(&search, window, Self::on_search_event),
+            // The keyboard stays where it is, or a sync would take it from a
+            // card just before Return, which then means the main action.
             cx.observe_in(&vm, window, |view, _, window, cx| {
-                view.keep_focus(window, cx);
+                view.follow_the_lock(window, cx);
                 view.sync_otp_tick(cx);
                 cx.notify();
             }),
@@ -230,16 +252,25 @@ impl PanelView {
             // Every key press in this window, typed text and shortcuts alike,
             // before key bindings and the text field see it. It also takes
             // away what the bar says about what failed, and any other key
-            // ends the press of one that is held.
+            // ends the press of one that is held. A repeat of the key that
+            // failed does not: nobody has read it by then.
             cx.intercept_keystrokes(move |event, window, cx| {
                 if window.window_handle() == this_window {
                     activity::touch(ActivitySource::Panel);
+                    if key_repeat::is_a_repeat() {
+                        return;
+                    }
+                    let now = cx.background_executor().now();
                     let _ = this.update(cx, |view, _| {
+                        view.press_began = Some(now);
                         view.held_down
                             .take_if(|(held, _)| held.name() != event.keystroke.key);
                     });
+                    // Tab goes on to something else that Return would press.
+                    let leaves = event.keystroke.key == "tab";
                     keyed_vm.update(cx, |vm, cx| {
-                        if vm.clear_error() {
+                        let failed = vm.clear_error();
+                        if (leaves && vm.answer_no()) || failed {
                             cx.notify();
                         }
                     });
@@ -254,7 +285,10 @@ impl PanelView {
             locked: Locked::default(),
             hint_painted: Rc::default(),
             held_down: None,
+            press_began: None,
             closed_by_press: None,
+            row_was_clicked: false,
+            locked_focus: false,
             copied: None,
             clock,
             _copy_flash: None,
@@ -268,6 +302,7 @@ impl PanelView {
             view.read_kind(cx);
             view._tick = Some(Self::start_tick(window, cx));
         }
+        view.locked_focus = view.is_locked(cx);
         view.keep_focus(window, cx);
         view.sync_otp_tick(cx);
         view.close_unless_key(window, cx);
@@ -307,9 +342,12 @@ impl PanelView {
     }
 
     /// Draws the panel again ten times a second while the preview shows the
-    /// time of a one-time code, and not at all otherwise.
+    /// time of a one-time code, and not at all otherwise. The open action list
+    /// stands in the place of its card.
     fn sync_otp_tick(&mut self, cx: &mut Context<Self>) {
-        let coded = self.vm.read(cx).preview().filter(|shown| shown.has_code);
+        let vm = self.vm.read(cx);
+        let cards = vm.preview().filter(|_| vm.actions().is_none());
+        let coded = cards.filter(|shown| shown.has_code);
         let shows_code = coded.is_some_and(|shown| self.code_time(&shown.entry_id, cx).is_some());
         match (shows_code, self._otp_tick.is_some()) {
             (true, false) => {
@@ -332,6 +370,16 @@ impl PanelView {
         }
     }
 
+    /// The panel locked or a vault opened: the keyboard goes to the field
+    /// that is there now.
+    fn follow_the_lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let locked = self.vm.read(cx).vault_name().is_none();
+        if locked != self.locked_focus {
+            self.locked_focus = locked;
+            self.keep_focus(window, cx);
+        }
+    }
+
     /// The keyboard goes to the search field, or to the locked panel's field
     /// while no vault is open.
     fn keep_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -341,6 +389,14 @@ impl PanelView {
             }
         } else if !self.focus.is_focused(window) {
             window.focus(&self.focus, cx);
+        }
+    }
+
+    /// The same for the keys that move the selection and open the action list:
+    /// Return is for the row they go to. The locked panel has no rows.
+    fn back_to_the_search(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_locked(cx) {
+            self.keep_focus(window, cx);
         }
     }
 
@@ -356,15 +412,16 @@ impl PanelView {
     }
 
     /// Whether `key` is only being held down, so that this is no new press of
-    /// it. GPUI tells its key events which press is a repeat, but not the
-    /// actions that keys are bound to.
+    /// it. The panel hears when either key is let go, and macOS says of the
+    /// event itself whether it is a repeat: either is enough. The first one
+    /// also holds for a key that was held before the panel was there.
     fn is_held_down(&mut self, key: HeldKey, cx: &App) -> bool {
         let now = cx.background_executor().now();
         let held = self.held_down.is_some_and(|(held, last)| {
             held == key && now.saturating_duration_since(last) < REPEAT_GAP
         });
         self.held_down = Some((key, now));
-        held
+        held || key_repeat::is_a_repeat()
     }
 
     /// The next press of Return or Escape counts, whether or not the end of
@@ -404,8 +461,8 @@ impl PanelView {
         });
     }
 
-    /// Says in the bar what failed, until the next key.
-    /// The tick of an earlier copy goes with its confirmation.
+    /// Says in the bar what failed, until the next key. The tick of an
+    /// earlier copy goes with its confirmation.
     fn fail(&mut self, error: PanelError, cx: &mut Context<Self>) {
         self.copied = None;
         self._copy_flash = None;
@@ -415,12 +472,18 @@ impl PanelView {
         });
     }
 
-    /// One press of Escape takes away one layer, the one on top: a wait for
-    /// the next one-time code, the action list, the text of the search, the
-    /// panel. Holding it takes away no more than that. Cmd+W closes the panel
-    /// at once. Neither does anything else.
+    /// One press of Escape takes away one layer, the one on top: the question,
+    /// a wait for the next one-time code, the action list, the text of the
+    /// search, the panel. Holding it takes away no more than that. Cmd+W
+    /// closes the panel at once. Neither does anything else.
     fn on_close(&mut self, action: &ClosePanel, window: &mut Window, cx: &mut Context<Self>) {
         if action.clear_search_first && self.is_held_down(HeldKey::Escape, cx) {
+            return;
+        }
+        if action.clear_search_first && self.vm.read(cx).asks() {
+            self.update_vm(cx, |vm| {
+                vm.answer_no();
+            });
             return;
         }
         if action.clear_search_first && self.vm.read(cx).waiting_code().is_some() {
@@ -449,6 +512,7 @@ impl PanelView {
                 vm.set_query("", state.read(cx));
                 cx.notify();
             });
+            self.keep_focus(window, cx);
             return;
         }
         self.close(window, cx);
@@ -461,17 +525,20 @@ impl PanelView {
         super::close_from(window, cx);
     }
 
-    fn on_move_up(&mut self, _: &PanelMoveUp, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_move_up(&mut self, _: &PanelMoveUp, window: &mut Window, cx: &mut Context<Self>) {
         self.update_vm(cx, |vm| vm.arrow(-1));
+        self.back_to_the_search(window, cx);
     }
 
-    fn on_move_down(&mut self, _: &PanelMoveDown, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_move_down(&mut self, _: &PanelMoveDown, window: &mut Window, cx: &mut Context<Self>) {
         self.update_vm(cx, |vm| vm.arrow(1));
+        self.back_to_the_search(window, cx);
     }
 
-    fn on_select(&mut self, action: &PanelSelect, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_select(&mut self, action: &PanelSelect, window: &mut Window, cx: &mut Context<Self>) {
         let number = action.number;
         self.update_vm(cx, |vm| vm.select_number(number));
+        self.back_to_the_search(window, cx);
     }
 
     /// A click on the row at `index` of the results.
@@ -480,8 +547,9 @@ impl PanelView {
     }
 
     /// Cmd+K: opens the action list, or closes it.
-    fn on_actions(&mut self, _: &PanelActions, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_actions(&mut self, _: &PanelActions, window: &mut Window, cx: &mut Context<Self>) {
         self.update_vm(cx, PanelVm::toggle_actions);
+        self.back_to_the_search(window, cx);
     }
 
     /// The button "Actions" does what Cmd+K does. With the list open, the
@@ -493,11 +561,29 @@ impl PanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if began_at(event, self.closed_by_press.take()) {
-            self.keep_focus(window, cx);
-            return;
+        if !began_at(event, self.closed_by_press) {
+            self.update_vm(cx, PanelVm::toggle_actions);
         }
-        self.update_vm(cx, PanelVm::toggle_actions);
+        self.keep_focus(window, cx);
+    }
+
+    /// The button "Clear now" and the thread. The press that closes the open
+    /// action list does no more than that here either.
+    fn on_clear_click(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !began_at(event, self.closed_by_press) {
+            self.clock.update(cx, |clock, cx| clock.clear_now(cx));
+        }
+        self.keep_focus(window, cx);
+    }
+
+    /// The mouse went down anywhere in the panel, before anything there hears
+    /// of it.
+    fn on_press_begins(&mut self, event: &MouseDownEvent, cx: &App) {
+        self.press_began = Some(cx.background_executor().now());
+        self.closed_by_press = None;
+        if event.click_count < 2 {
+            self.row_was_clicked = false;
+        }
     }
 
     /// The mouse went down outside the open action list.
@@ -517,8 +603,13 @@ impl PanelView {
         })
     }
 
-    fn on_copy_password(&mut self, _: &PanelCopyPassword, _: &mut Window, cx: &mut Context<Self>) {
-        self.copy_by_key(Value::Password, cx);
+    fn on_copy_password(
+        &mut self,
+        _: &PanelCopyPassword,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.copy_by_key(Value::Password, window, cx);
     }
 
     /// Cmd+C: the user name, unless text is selected in the search field.
@@ -533,7 +624,7 @@ impl PanelView {
             window.dispatch_action(Box::new(FieldCopy), cx);
             return;
         }
-        self.copy_by_key(Value::User, cx);
+        self.copy_by_key(Value::User, window, cx);
     }
 
     /// Whether the open panel's search field has the keyboard and text
@@ -545,25 +636,32 @@ impl PanelView {
         !self.is_locked(cx) && search.is_copyable() && search.focus_handle(cx).is_focused(window)
     }
 
-    fn on_copy_code(&mut self, _: &PanelCopyCode, _: &mut Window, cx: &mut Context<Self>) {
-        self.copy_by_key(Value::Code, cx);
+    fn on_copy_code(&mut self, _: &PanelCopyCode, window: &mut Window, cx: &mut Context<Self>) {
+        self.copy_by_key(Value::Code, window, cx);
     }
 
     fn on_show_in_app(&mut self, _: &PanelShowInApp, window: &mut Window, cx: &mut Context<Self>) {
         self.show_in_app(InApp::Entry, window, cx);
     }
 
-    fn on_copy_address(&mut self, _: &PanelCopyAddress, _: &mut Window, cx: &mut Context<Self>) {
-        self.copy_by_key(Value::Address, cx);
+    fn on_copy_address(
+        &mut self,
+        _: &PanelCopyAddress,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.copy_by_key(Value::Address, window, cx);
     }
 
+    /// Option+Return opens the address of the selected entry. One the panel
+    /// does not open is not offered, and the bar says so.
     fn on_open_address(
         &mut self,
         _: &PanelOpenAddress,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_address(window, cx);
+        self.run(CommandId::ENTRY_OPEN_URL, PressedBy::Keys, window, cx);
     }
 
     /// Cmd+L while any vault is unlocked. That can be one behind the unlock
@@ -579,9 +677,11 @@ impl PanelView {
         self.show_in_app(InApp::Opening(Box::new(OpenSettings)), window, cx);
     }
 
-    /// Cmd+N and the New entry button: the main window, with a new entry.
+    /// Cmd+N while a vault is open: the main window, with a new entry.
     fn on_new_entry(&mut self, _: &PanelNewEntry, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_in_app(InApp::Opening(Box::new(NewEntry)), window, cx);
+        if !self.is_locked(cx) {
+            self.show_in_app(InApp::Opening(Box::new(NewEntry)), window, cx);
+        }
     }
 
     /// Option+Cmd+G while a vault is open: the main window, with the
@@ -607,11 +707,14 @@ impl PanelView {
         if self.search_text_is_selected(window, cx) {
             self.copied = None;
             self._copy_flash = None;
-            self.update_vm(cx, |vm| vm.note(BarNote::CopiedText));
+            self.update_vm(cx, |vm| {
+                vm.flash(None);
+                vm.note(BarNote::CopiedText);
+            });
             return;
         }
         cx.stop_propagation();
-        self.copy_by_key(Value::User, cx);
+        self.copy_by_key(Value::User, window, cx);
     }
 
     /// The search field's own Cut does nothing in the panel: the only text
@@ -639,37 +742,112 @@ impl PanelView {
             return;
         }
         match self.vm.update(cx, |vm, _| vm.return_in_actions()) {
-            ActionKey::Run(command) => self.run_row(command, window, cx),
-            ActionKey::Other => self.run_main_action(window, cx),
+            ActionKey::Run(command) => self.run_row(command, PressedBy::Return, window, cx),
+            ActionKey::Other => {
+                self.run(CommandId::ENTRY_PRIMARY, PressedBy::Return, window, cx);
+            }
             ActionKey::Taken | ActionKey::Close => {}
         }
     }
 
-    /// The main action of the selected entry, when Return may run one. A copy
-    /// keeps the panel open; signing in and opening a website hand over to
-    /// another app and close it, and showing the entry hands over to the main
-    /// window.
-    fn run_main_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Return acts on what was on screen: not before the results are
-        // drawn, not within 300 ms of that, and not while a vault is still
-        // being unlocked. What touches a secret needs the row itself in view
-        // for that long; for the rest, one exact match may take it at once.
+    /// One press of `command`, by a key or in the action list, which counts
+    /// from now on.
+    fn run(
+        &mut self,
+        command: CommandId,
+        by: PressedBy,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let now = cx.background_executor().now();
+        self.run_at(now, command, by, window, cx);
+    }
+
+    /// One press of `command` on the selected entry that began at `now`: runs
+    /// it, or has the bar say why not. A copy keeps the panel open; signing in
+    /// and opening a website hand over to another app and close it, and what
+    /// needs the main window hands over to that.
+    fn run_at(
+        &mut self,
+        now: Instant,
+        command: CommandId,
+        by: PressedBy,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let under_way = touch_id::unlock_under_way(self.state.read(cx));
-        let vm = self.vm.read(cx);
-        let (Some(command), Some(hit)) = (vm.return_runs(under_way, now), vm.selected()) else {
-            self.show_selected_row(cx);
-            return;
-        };
-        let entry_id = hit.entry_id.clone();
-        if command == CommandId::ENTRY_COPY_PASSWORD {
-            self.copy(Value::Password, cx);
-        } else if command == CommandId::ENTRY_SAP_LOGIN {
-            self.sign_in(&entry_id, window, cx);
-        } else if command == CommandId::ENTRY_OPEN_WEBSITE {
-            self.open_website(&entry_id, window, cx);
-        } else if command == CommandId::ENTRY_SHOW_IN_APP {
-            self.show_in_app(InApp::Entry, window, cx);
+        let press = self.vm.update(cx, |vm, cx| {
+            cx.notify();
+            vm.press(command, by, under_way, now)
+        });
+        let copies = |command| Value::copied_by(command);
+        match press {
+            Press::Run(runs) => {
+                self.close_actions(cx);
+                self.perform(runs, window, cx);
+            }
+            // The next press finds the row in view.
+            Press::Asked => self.show_selected_row(cx),
+            Press::NotSeenYet => {
+                let runs = match command {
+                    CommandId::ENTRY_PRIMARY => self.vm.read(cx).main_action(),
+                    command => Some(command),
+                };
+                let copy = runs.is_some_and(|runs| copies(runs).is_some());
+                self.refuse(
+                    if copy {
+                        BarNote::CopyAgain
+                    } else {
+                        BarNote::PressAgain
+                    },
+                    cx,
+                );
+            }
+            Press::NotOffered => match (copies(command), self.selected_entry(cx)) {
+                (Some(what), Some(entry_id)) => self.fail_to_copy(&entry_id, what, cx),
+                (None, Some(_)) if command == CommandId::ENTRY_OPEN_URL => {
+                    self.fail(PanelError::WebsiteFailed, cx);
+                }
+                _ => {}
+            },
+        }
+    }
+
+    /// Does what `command` says, with the selected entry. Only `run_at` calls
+    /// it, once the model has said that it may run.
+    fn perform(&mut self, command: CommandId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(entry_id) = self.selected_entry(cx) {
+            if let Some(what) = Value::copied_by(command) {
+                self.copy(&entry_id, what, cx);
+                return;
+            }
+            match command {
+                CommandId::ENTRY_SAP_LOGIN => {
+                    self.sign_in(&entry_id, window, cx);
+                    return;
+                }
+                CommandId::ENTRY_OPEN_WEBSITE | CommandId::ENTRY_OPEN_URL => {
+                    self.open_website(&entry_id, window, cx);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        match command {
+            CommandId::ENTRY_SHOW_IN_APP => self.show_in_app(InApp::Entry, window, cx),
+            CommandId::APP_NEW_ENTRY => {
+                self.show_in_app(InApp::Opening(Box::new(NewEntry)), window, cx);
+            }
+            CommandId::APP_GENERATE_PASSWORD => {
+                self.show_in_app(InApp::Opening(Box::new(GeneratePassword)), window, cx);
+            }
+            CommandId::APP_OPEN => self.show_in_app(InApp::AsItIs, window, cx),
+            CommandId::APP_SETTINGS => {
+                self.show_in_app(InApp::Opening(Box::new(OpenSettings)), window, cx);
+            }
+            CommandId::APP_LOCK_ALL => Self::lock_all(cx),
+            CommandId::PANEL_CLOSE => self.close(window, cx),
+            _ => {}
         }
     }
 
@@ -680,28 +858,51 @@ impl PanelView {
     }
 
     /// A copy key. It is meant for the entry, so an open action list, whose
-    /// row it may not be, goes.
-    fn copy_by_key(&mut self, what: Value, cx: &mut Context<Self>) {
-        self.close_actions(cx);
-        self.copy(what, cx);
-    }
-
-    /// Copies a value of the selected entry: the keys, and the action list.
-    fn copy(&mut self, what: Value, cx: &mut Context<Self>) {
-        let Some(entry_id) = self.selected_entry(cx) else {
-            return;
-        };
-        self.copy_entry(&entry_id, what, cx);
-    }
-
-    /// Copies a value of the entry with `entry_id`: the keys and the action
-    /// list for the selected entry, the preview's cards for the one they show.
-    /// The two are the same unless the selection has just moved, and then
-    /// the click is dropped.
-    fn copy_entry(&mut self, entry_id: &str, what: Value, cx: &mut Context<Self>) {
-        if !self.may_copy(entry_id, what, cx) {
+    /// row it may not be, goes. Held down it copies once, and it answers no
+    /// question that it asked itself.
+    fn copy_by_key(&mut self, what: Value, window: &mut Window, cx: &mut Context<Self>) {
+        if key_repeat::is_a_repeat() {
             return;
         }
+        self.close_actions(cx);
+        self.run(what.command(), PressedBy::Keys, window, cx);
+    }
+
+    /// A click on the card of `what`, which was drawn for the entry
+    /// `drawn_for`: with the mouse, or with Return, Space or VoiceOver on the
+    /// card that has the keyboard. It copies like the value's keys. When the
+    /// selection has just moved, the click was not meant for what stands
+    /// there now, and nothing is copied. The rest of a double click whose
+    /// first half ran a row of the action list was not meant for the card
+    /// either.
+    pub(super) fn click_card(
+        &mut self,
+        drawn_for: &str,
+        what: Value,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.row_was_clicked && !event.is_keyboard() {
+            return;
+        }
+        if self.selected_entry(cx).as_deref() != Some(drawn_for) {
+            self.refuse(BarNote::CopyAgain, cx);
+            return;
+        }
+        let now = self.press_began(cx);
+        self.run_at(now, what.command(), pressed_by(event), window, cx);
+    }
+
+    /// When the press that is a click now began: a mouse button or a key goes
+    /// down first, and what counts is what was on the screen by then.
+    fn press_began(&self, cx: &App) -> Instant {
+        self.press_began
+            .unwrap_or_else(|| cx.background_executor().now())
+    }
+
+    /// Copies a value of the entry with `entry_id`, for a press that may.
+    fn copy(&mut self, entry_id: &str, what: Value, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let value = match what {
             Value::Code => {
@@ -727,37 +928,32 @@ impl PanelView {
         }
     }
 
-    /// Whether a value of the entry with `entry_id` may be copied now. Every
-    /// copy asks here when it starts, and one that waited for the next
-    /// one-time code asks again before that is written: a password, a user
-    /// name or a one-time code leaves the panel only when the model permits
-    /// it for the selected row at that moment. Otherwise the clipboard stays
-    /// as it was, and the bar says that nothing was copied.
-    fn may_copy(&mut self, entry_id: &str, what: Value, cx: &mut Context<Self>) -> bool {
+    /// Whether the one-time code of `entry_id` may be copied now. A copy that
+    /// waited for it was allowed seconds ago: the row has to be the selected
+    /// one still, in view, and nothing the panel would ask about. Otherwise
+    /// the clipboard stays as it was, and the bar says so.
+    fn may_copy_code(&mut self, entry_id: &str, cx: &mut Context<Self>) -> bool {
         let now = cx.background_executor().now();
         let under_way = touch_id::unlock_under_way(self.state.read(cx));
         let vm = self.vm.read(cx);
-        let permit = if vm.selected().is_some_and(|hit| hit.entry_id == entry_id) {
-            vm.permit(what.command(), under_way, now)
-        } else {
-            Permit::NotSeenYet
-        };
-        match permit {
-            Permit::Granted => {}
-            Permit::NotOffered => self.fail_to_copy(entry_id, what, cx),
-            Permit::PickFirst => self.refuse_copy(BarNote::PickBeforeCopying, cx),
-            Permit::NotSeenYet => self.refuse_copy(BarNote::CopyAgain, cx),
+        let may = vm.selected().is_some_and(|hit| hit.entry_id == entry_id)
+            && vm.may_run(CommandId::ENTRY_COPY_CODE, under_way, now);
+        if !may {
+            self.refuse(BarNote::CopyAgain, cx);
         }
-        permit == Permit::Granted
+        may
     }
 
-    /// The clipboard stays as it was, and the bar says so where it would
-    /// have confirmed the copy. The tick of an earlier one goes, or it would
+    /// Nothing ran, and the bar says so in `note`: for a copy, that the
+    /// clipboard is as it was. The tick of an earlier copy goes, or it would
     /// stand for this one, and the row comes back into view.
-    fn refuse_copy(&mut self, note: BarNote, cx: &mut Context<Self>) {
+    fn refuse(&mut self, note: BarNote, cx: &mut Context<Self>) {
         self.copied = None;
         self._copy_flash = None;
-        self.update_vm(cx, |vm| vm.note(note));
+        self.update_vm(cx, |vm| {
+            vm.flash(None);
+            vm.note(note);
+        });
         self.show_selected_row(cx);
     }
 
@@ -813,7 +1009,7 @@ impl PanelView {
             Copying::WhenNextStarts { starts_in } => Some(starts_in),
             Copying::Now { code, ends_in } => {
                 // A wait gets here seconds after the key was allowed.
-                if self.may_copy(entry_id, Value::Code, cx) {
+                if self.may_copy_code(entry_id, cx) {
                     let clear_after = one_time_code::clear_after(Self::clear_after(cx), ends_in);
                     self.write(entry_id, Value::Code, code, Some(clear_after), cx);
                 }
@@ -906,12 +1102,11 @@ impl PanelView {
         cx.notify();
     }
 
-    /// The thread under the search field for `copy`. A click on it clears the
-    /// copy, as "Clear now" in the bar does.
-    fn thread(&self, copy: CopyShown) -> CopyThread {
-        let clock = self.clock.clone();
+    /// The thread under the search field for `copy`. A click on it does what
+    /// "Clear now" in the bar does.
+    fn thread(copy: CopyShown, cx: &mut Context<Self>) -> CopyThread {
         CopyThread::new("panel-copy-thread", copy.thread)
-            .on_clear(move |_, _, cx| clock.update(cx, |clock, cx| clock.clear_now(cx)))
+            .on_clear(cx.listener(Self::on_clear_click))
     }
 
     /// What the card of `what` shows for the entry `entry_id`.
@@ -954,30 +1149,6 @@ impl PanelView {
             }
             Err(_) => self.fail(PanelError::SignInFailed, cx),
         }
-    }
-
-    /// Opens the address of the selected entry: Option+Return, and the action
-    /// list. An address the panel does not open is not offered, and the bar
-    /// says so.
-    fn open_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(entry_id) = self.selected_entry(cx) else {
-            return;
-        };
-        match self.permit(CommandId::ENTRY_OPEN_URL, cx) {
-            Permit::Granted => self.open_website(&entry_id, window, cx),
-            Permit::NotOffered => {
-                self.close_actions(cx);
-                self.fail(PanelError::WebsiteFailed, cx);
-            }
-            Permit::PickFirst | Permit::NotSeenYet => self.show_selected_row(cx),
-        }
-    }
-
-    /// Whether `command` may act on the selected row now.
-    fn permit(&self, command: CommandId, cx: &App) -> Permit {
-        let under_way = touch_id::unlock_under_way(self.state.read(cx));
-        let now = cx.background_executor().now();
-        self.vm.read(cx).permit(command, under_way, now)
     }
 
     /// Locks as Lock all in the menu bar does, once this window's update is
@@ -1052,64 +1223,46 @@ impl PanelView {
         cx: &mut Context<Self>,
     ) {
         let same_entry = self.selected_entry(cx).as_deref() == drawn_for;
-        if same_entry && self.vm.read(cx).actions().is_some() {
-            self.run_row(command, window, cx);
+        if !same_entry || self.vm.read(cx).actions().is_none() {
+            return;
+        }
+        self.run_row(command, PressedBy::Click, window, cx);
+        self.row_was_clicked = self.vm.read(cx).actions().is_none();
+        // The question is about this row, which Return means from now on too.
+        if self.vm.read(cx).asks() {
+            self.update_vm(cx, |vm| vm.stand_on_action(command));
         }
     }
 
     /// A row of the action list, run with Return or a click: does what its
-    /// keys do, after the same question. While the answer is no, because the
-    /// result has not been in view for long enough, nothing runs and the list
-    /// stays open, so that the next press means the same row again.
+    /// keys do, after the same questions. The row of the main action is what
+    /// Return does without the list. While the row may not run, because the
+    /// result has not been in view for long enough or the bar asks first, the
+    /// list stays open, so that the next press means the same row again.
     pub(super) fn run_row(
         &mut self,
         command: CommandId,
+        by: PressedBy,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let copies = Value::copied_by(command);
-        if self.vm.read(cx).main_action() == Some(command) && copies.is_none() {
-            let under_way = touch_id::unlock_under_way(self.state.read(cx));
-            let now = cx.background_executor().now();
-            if self.vm.read(cx).return_runs(under_way, now).is_none() {
-                self.show_selected_row(cx);
-                return;
-            }
-        } else if self.permit(command, cx) != Permit::Granted {
-            // For a copy the bar says that there was none, and for an address
-            // that it does not open.
-            match copies {
-                Some(what) => self.copy(what, cx),
-                None if command == CommandId::ENTRY_OPEN_URL => self.open_address(window, cx),
-                None => self.show_selected_row(cx),
-            }
-            return;
-        }
-        self.close_actions(cx);
-        if let Some(what) = copies {
-            self.copy(what, cx);
-            return;
-        }
-        match command {
-            CommandId::ENTRY_SAP_LOGIN | CommandId::ENTRY_OPEN_WEBSITE => {
-                self.run_main_action(window, cx);
-            }
-            CommandId::ENTRY_OPEN_URL => self.open_address(window, cx),
-            CommandId::ENTRY_SHOW_IN_APP => self.show_in_app(InApp::Entry, window, cx),
-            CommandId::APP_NEW_ENTRY => {
-                self.show_in_app(InApp::Opening(Box::new(NewEntry)), window, cx);
-            }
-            CommandId::APP_GENERATE_PASSWORD => {
-                self.show_in_app(InApp::Opening(Box::new(GeneratePassword)), window, cx);
-            }
-            CommandId::APP_OPEN => self.show_in_app(InApp::AsItIs, window, cx),
-            CommandId::APP_SETTINGS => {
-                self.show_in_app(InApp::Opening(Box::new(OpenSettings)), window, cx);
-            }
-            CommandId::APP_LOCK_ALL => Self::lock_all(cx),
-            CommandId::PANEL_CLOSE => self.close(window, cx),
-            _ => {}
-        }
+        let main = self.vm.read(cx).main_action() == Some(command);
+        let command = if main {
+            CommandId::ENTRY_PRIMARY
+        } else {
+            command
+        };
+        self.run(command, by, window, cx);
+    }
+}
+
+/// How `event` came about. Return and Space on the element that has the
+/// keyboard make a click too, and so does VoiceOver.
+fn pressed_by(event: &ClickEvent) -> PressedBy {
+    if event.is_keyboard() {
+        PressedBy::Return
+    } else {
+        PressedBy::Click
     }
 }
 
@@ -1141,14 +1294,16 @@ fn input_activity(view: WeakEntity<PanelView>) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| {},
         move |_, _, window, _| {
+            let pressed = view.clone();
             window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, window, cx| {
                 if phase == gpui::DispatchPhase::Capture {
                     let _ = view.update(cx, |view, cx| view.keep_focus(window, cx));
                 }
             });
-            window.on_mouse_event(|_: &gpui::MouseDownEvent, phase, _, _| {
+            window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, _, cx| {
                 if phase == gpui::DispatchPhase::Capture {
                     activity::touch(ActivitySource::Panel);
+                    let _ = pressed.update(cx, |view, cx| view.on_press_begins(event, cx));
                 }
             });
             window.on_mouse_event(|_: &gpui::ScrollWheelEvent, phase, _, _| {
@@ -1176,7 +1331,7 @@ impl PanelView {
         let colors = cx.ds().colors;
         let copy = self.clock.read(cx).shown(cx);
         let bar = self.bar(copy, window, cx);
-        let thread = self.thread(copy);
+        let thread = Self::thread(copy, cx);
         let this = cx.entity().downgrade();
         let (group, shown, missing, actions) = {
             let vm = self.vm.read(cx);
@@ -1191,13 +1346,15 @@ impl PanelView {
         let mut list = actions.map(|actions| self.action_list(&actions, cx).into_any_element());
         let group = match shown {
             Some(model) => {
-                let code = model
-                    .has_code
+                // The list stands in the place of the card that shows it.
+                let code = (model.has_code && list.is_none())
                     .then(|| self.code_time(&model.entry_id, cx))
                     .flatten();
                 let (view, entry_id) = (this.clone(), model.entry_id.clone());
-                let on_copy: CopyHandler = Rc::new(move |what, _, cx| {
-                    let _ = view.update(cx, |view, cx| view.copy_entry(&entry_id, what, cx));
+                let on_copy: CopyHandler = Rc::new(move |what, event, window, cx| {
+                    let _ = view.update(cx, |view, cx| {
+                        view.click_card(&entry_id, what, event, window, cx);
+                    });
                 });
                 let parts = preview(
                     &model,
@@ -1225,7 +1382,15 @@ impl PanelView {
                 // lie over them.
                 let buttons = unlock.into_iter().chain(new_entry);
                 let buttons = buttons.filter(|_| list.is_none()).collect();
-                group.instead(page(None, missing.title, missing.text, buttons, colors))
+                let title = ElementId::Name("panel-missing-title".into());
+                let text = ElementId::Name("panel-missing-text".into());
+                group.instead(page(
+                    None,
+                    Text::new(title, missing.title),
+                    Text::new(text, missing.text),
+                    buttons,
+                    colors,
+                ))
             }
             None => group,
         };
@@ -1250,15 +1415,10 @@ impl PanelView {
     /// The open action list, with what a click in it and one outside do.
     fn action_list(&self, actions: &Actions, cx: &mut Context<Self>) -> ActionList {
         let drawn_for = self.selected_entry(cx);
-        let (run, stand) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let run = cx.entity().downgrade();
         ActionList::new("panel-actions", actions, move |command, window, cx| {
             let _ = run.update(cx, |view, cx| {
                 view.click_row(command, drawn_for.as_deref(), window, cx);
-            });
-        })
-        .on_stand(move |index, _, cx| {
-            let _ = stand.update(cx, |view, cx| {
-                view.update_vm(cx, |vm| vm.stand_on_action(index));
             });
         })
         .on_press_outside(cx.listener(Self::on_press_outside))
@@ -1268,10 +1428,7 @@ impl PanelView {
     fn render_bar(&self, model: &BarModel, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut bar = action_bar(model);
         if model.clear {
-            bar = bar.on_clear(cx.listener(|view, _, window, cx| {
-                view.clock.update(cx, |clock, cx| clock.clear_now(cx));
-                view.keep_focus(window, cx);
-            }));
+            bar = bar.on_clear(cx.listener(Self::on_clear_click));
         }
         if model.actions.is_some() {
             bar = bar.actions(PANEL_ACTIONS_KEYS, cx.listener(Self::on_actions_click));
@@ -1288,13 +1445,33 @@ impl PanelView {
             );
         }
         let hint = model.status.clone().filter(|_| model.shows_hint);
+        let asks = matches!(model.notice, Some(BarNotice::Asks { .. }));
         div()
             .relative()
             .flex_none()
             .w_full()
             .child(bar)
             .children(hint.map(|hint| note_painted(hint, self.hint_painted.clone())))
+            .children(asks.then(|| question_painted(self.vm.downgrade())))
     }
+}
+
+/// Tells the model that the question is on the screen, in the paint pass of
+/// the frame that shows it. Its 300 ms begin there: a press before that was
+/// not an answer to anything the user has seen.
+fn question_painted(vm: WeakEntity<PanelVm>) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |bounds, _, _, cx| {
+            if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
+                return;
+            }
+            let now = cx.background_executor().now();
+            let _ = vm.update(cx, |vm, _| vm.question_drawn(now));
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
 /// Notes the first paint of the bar while it shows the guidance for this

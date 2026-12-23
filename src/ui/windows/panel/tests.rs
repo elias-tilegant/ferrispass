@@ -5,12 +5,13 @@ mod action_list;
 pub(crate) mod apps;
 mod copying;
 mod presses;
+mod question;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use ::keepass::db::{Database, GroupMut, fields};
+use ::keepass::db::{Database, EntryId, EntryMut, GroupMut, fields};
 use gpui::accesskit::Live;
 use gpui::{
     AnyWindowHandle, Entity, RenderOnce, Role, SharedString, TestAppContext, WeakEntity,
@@ -32,13 +33,14 @@ use crate::app::{LibrarySelection, VaultStatus};
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::keepass::repository::snapshot_from_database;
 use crate::keepass::{FAVORITE_TAG, VaultDocument};
+use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::ds::components::announced::heard;
 use crate::ui::ds::components::fitted_text::tests::drawn_texts;
 use crate::ui::ds::components::{
     BarNotice, BarStatus, CopyThread, SearchGroup, ThreadState, probe,
 };
-use crate::ui::vm::panel::{BarModel, PanelVm};
+use crate::ui::vm::panel::{BarModel, BarNote, PanelVm, PressedBy};
 
 /// The vault the tests open. Its folder does not exist, so nothing is ever
 /// written there.
@@ -247,6 +249,50 @@ impl Harness {
         panel_window(cx).expect("the panel opened")
     }
 
+    /// Opens `entries` as the vault at `path` in the place of the open one.
+    fn put(&self, cx: &mut TestAppContext, path: &str, entries: &[Fixture]) {
+        self.put_document(cx, path, document(entries));
+    }
+
+    fn put_document(&self, cx: &mut TestAppContext, path: &str, document: VaultDocument) {
+        self.state.update(cx, |state, cx| {
+            state.open_for_test(PathBuf::from(path), document);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    /// Changes the entry titled `title` where it is, as a sync does: every
+    /// entry keeps its id.
+    fn change(&self, cx: &mut TestAppContext, title: &str, change: impl FnOnce(&mut EntryMut<'_>)) {
+        let id = uuid::Uuid::parse_str(&self.id(cx, title)).expect("an entry's id");
+        let mut database = self.database(cx);
+        change(
+            &mut database
+                .entry_mut(EntryId::from_uuid(id))
+                .expect("the entry"),
+        );
+        self.put_database(cx, VAULT, database);
+    }
+
+    /// What is in the open vault.
+    fn database(&self, cx: &mut TestAppContext) -> Database {
+        self.state.read_with(cx, |state, _| {
+            let VaultStatus::Open { document, .. } = state.vault_status() else {
+                panic!("an open vault");
+            };
+            document.database().clone()
+        })
+    }
+
+    /// Opens a vault that was open before: its entries have the ids they had,
+    /// while [`Self::put`] makes new ones.
+    fn put_database(&self, cx: &mut TestAppContext, path: &str, database: Database) {
+        let snapshot = snapshot_from_database(&database);
+        let document = VaultDocument::new(database, snapshot, "pw".to_string(), None);
+        self.put_document(cx, path, document);
+    }
+
     fn vm(&self, cx: &mut TestAppContext) -> Entity<PanelVm> {
         cx.update(|cx| for_test(cx).1).expect("the panel's model")
     }
@@ -379,6 +425,7 @@ pub(crate) fn let_go(cx: &mut TestAppContext, panel: AnyWindowHandle, keystroke:
 /// What macOS sends `times` over while the key `keystroke` stays down.
 fn hold(cx: &mut TestAppContext, panel: AnyWindowHandle, keystroke: &str, times: usize) {
     let keystroke = gpui::Keystroke::parse(keystroke).expect("a key");
+    key_repeat::fake::set_held(true);
     for _ in 0..times {
         cx.executor().advance_clock(Duration::from_millis(90));
         let repeat = gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
@@ -389,6 +436,7 @@ fn hold(cx: &mut TestAppContext, panel: AnyWindowHandle, keystroke: &str, times:
         let _ = panel.update(cx, |_, window, cx| window.dispatch_event(repeat, cx));
         cx.run_until_parked();
     }
+    key_repeat::fake::set_held(false);
 }
 
 /// Lets the moment pass that a row has to be in view, written out rather
@@ -406,7 +454,7 @@ fn open_address(cx: &mut TestAppContext, panel: AnyWindowHandle) {
     panel
         .update(cx, |_, window, cx| {
             view.update(cx, |view, cx| {
-                view.run_row(CommandId::ENTRY_OPEN_URL, window, cx);
+                view.run_row(CommandId::ENTRY_OPEN_URL, PressedBy::Return, window, cx);
             });
         })
         .expect("the panel");
@@ -469,12 +517,29 @@ fn status(cx: &mut TestAppContext) -> Option<SharedString> {
     })
 }
 
-/// Whether the bar says that Return waits for the production system to be
-/// picked, in the place of what Return does.
-fn asks_for_a_pick(cx: &mut TestAppContext) -> bool {
+/// What the bar asks before something is done to a production system, in the
+/// place of what Return does, and what it asks about.
+fn asked(cx: &mut TestAppContext) -> Option<(SharedString, SharedString)> {
     let bar = bar(cx);
-    let asks = BarNotice::Waits(tr!("quick.footer.prd_select_first"));
-    bar.action.is_none() && bar.notice == Some(asks)
+    match bar.notice {
+        Some(BarNotice::Asks {
+            question, about, ..
+        }) => {
+            assert_eq!(bar.action, None, "the bar promises something else too");
+            Some((question, about))
+        }
+        _ => None,
+    }
+}
+
+/// The question alone.
+fn question(cx: &mut TestAppContext) -> Option<SharedString> {
+    asked(cx).map(|(question, _)| question)
+}
+
+/// The question before Return signs in.
+fn sign_in_question() -> Option<SharedString> {
+    Some(tr!("quick.question.sign_in", keys = "\u{23ce}"))
 }
 
 /// The command Return runs now.
@@ -483,18 +548,14 @@ fn main_action(cx: &mut TestAppContext) -> Option<CommandId> {
     vm.read_with(cx, |vm, _| vm.main_action())
 }
 
-/// The commands the action list would offer for what is selected, without
-/// the rows that are not available.
+/// The commands the action list would offer for what is selected.
 fn offered(vm: &PanelVm) -> Vec<CommandId> {
     let mut vm = vm.clone();
     vm.close_actions();
     vm.toggle_actions();
     let rows = vm.actions().map(|actions| actions.rows().to_vec());
-    rows.unwrap_or_default()
-        .into_iter()
-        .filter(|row| row.reason.is_none())
-        .map(|row| row.command)
-        .collect()
+    let rows = rows.unwrap_or_default();
+    rows.into_iter().map(|row| row.command).collect()
 }
 
 /// The search over the results of `model`, as the panel builds it with
@@ -550,6 +611,12 @@ fn the_panel_opens_as_a_popup_that_takes_focus(cx: &mut TestAppContext) {
     let bounds = panel_bounds(small, panel);
     assert_eq!(bounds.size, size(px(600.), px(400.)), "never larger");
     assert_eq!(bounds.origin, gpui::point(px(100.), px(50.)));
+
+    // The display without the menu bar and the Dock: the panel cannot be
+    // moved out from behind them.
+    let code = source_of("src/ui/windows/panel/mod.rs");
+    let options = squeezed(function(&code, "fn window_options("));
+    assert!(options.contains("panel_bounds(display.visible_bounds(),"));
 
     // Large text makes the panel larger by as much, and no display makes it
     // start between two points: AppKit would move it.
@@ -925,112 +992,103 @@ fn the_selected_row_carries_the_bars_text_and_the_empty_group_says_what_is_missi
     type_into(cx, panel, "zzz");
     vm.update(cx, |vm, _| vm.assume_parked_vaults(1));
     assert!(app.titles(cx).is_empty());
-    let model = vm.read_with(cx, |vm, _| vm.clone());
-    let group = probe::in_frame(cx, move |window, cx| {
-        let make = RefCell::new(vec![
-            group_of(&model, window, cx),
-            group_of(&model, window, cx),
-        ]);
-        let parts = SearchGroup::parts(
-            || make.borrow_mut().pop().expect("a group for each read"),
-            window,
-            cx,
-        );
-        let group = parts
-            .into_iter()
-            .find(|part| part.name == "group")
-            .expect("the group");
-        group.node.description().map(str::to_string)
-    });
+    let described = |cx: &mut TestAppContext| {
+        let model = vm.read_with(cx, |vm, _| vm.clone());
+        probe::in_frame(cx, move |window, cx| {
+            let make = RefCell::new(vec![
+                group_of(&model, window, cx),
+                group_of(&model, window, cx),
+            ]);
+            let parts = SearchGroup::parts(
+                || make.borrow_mut().pop().expect("a group for each read"),
+                window,
+                cx,
+            );
+            let group = parts
+                .into_iter()
+                .find(|part| part.name == "group")
+                .expect("the group");
+            group.node.description().map(str::to_string)
+        })
+    };
     let expected = format!(
         "{}. {}",
         tr!("quick.no_match.text", vault = "team-beratung"),
         tr!("quick.no_match.open_vault_only")
     );
-    assert_eq!(group.as_deref(), Some(expected.as_ref()));
+    assert_eq!(described(cx).as_deref(), Some(expected.as_ref()));
+
+    // What the bar says besides is not lost with the rows.
+    vm.update(cx, |vm, _| vm.note(BarNote::CopiedText));
+    let copied = tr!("quick.footer.copied.text");
+    assert_eq!(described(cx), Some(format!("{expected} {copied}")));
 }
 
+/// Return always has an answer. On a production system it asks first, the
+/// bar says what it asks about, and Return again signs in: from an empty
+/// search and after a search, whether or not somebody picked the row.
 #[gpui::test]
-fn an_empty_search_never_lets_return_act_on_a_production_system(cx: &mut TestAppContext) {
+fn return_asks_before_it_signs_in_to_a_production_system(cx: &mut TestAppContext) {
     let mut entries = sample();
     // A starred production system is the first row of an empty search.
     entries[1].starred = true;
     entries[2].starred = false;
     let app = open_app(cx, &entries);
-    let panel = app.open_panel(cx);
-    assert_eq!(app.selected_title(cx).as_deref(), Some("NHP 100"));
-    assert!(asks_for_a_pick(cx));
-    assert_eq!(main_action(cx), None, "Return runs nothing");
-    keys(cx, panel, "enter");
-    assert!(
-        launches().is_empty(),
-        "Return signed in to a production system"
-    );
-    assert!(panel_is_open(cx));
-
-    // Picking it with Cmd+1 makes Return sign in.
-    keys(cx, panel, "cmd-1");
-    assert!(!asks_for_a_pick(cx));
-    assert_eq!(main_action(cx), Some(CommandId::ENTRY_SAP_LOGIN));
     let nhp = app.id(cx, "NHP 100");
-    keys(cx, panel, "enter");
-    assert_eq!(launches(), [(nhp, true)]);
+    let about = tr!("quick.question.about", target = "NHP 100", user = "N.WEISS");
+    for (at, way) in ["", "cmd-1", "down up", "nhp"].into_iter().enumerate() {
+        let panel = app.open_panel(cx);
+        look(cx, panel);
+        match way {
+            "" => {}
+            "nhp" => type_into(cx, panel, way),
+            way => keys(cx, panel, way),
+        }
+        assert_eq!(app.selected_title(cx).as_deref(), Some("NHP 100"), "{way}");
+        assert_eq!(asked(cx), None, "{way}: nobody pressed anything yet");
+        assert_eq!(main_action(cx), Some(CommandId::ENTRY_SAP_LOGIN), "{way}");
+        assert!(words(cx).is_some(), "{way}: the bar says what Return does");
+
+        keys(cx, panel, "enter");
+        assert_eq!(launches().len(), at, "{way}: Return signed in unasked");
+        assert!(panel_is_open(cx), "{way}");
+        assert_eq!(
+            asked(cx),
+            Some((sign_in_question().unwrap(), about.clone())),
+            "{way}"
+        );
+        assert_eq!(status(cx), None, "{way}: the question stands alone");
+
+        keys(cx, panel, "enter");
+        assert_eq!(launches().len(), at + 1, "{way}: the answer");
+        assert_eq!(launches()[at], (nhp.clone(), true), "{way}");
+        assert!(!panel_is_open(cx), "{way}");
+        // As after a lock, so that the next way is asked too.
+        app.vm(cx).update(cx, |vm, _| vm.forget());
+    }
 }
 
-/// The bar says "select it first (↓ or ⌘1)": from an empty search, the
-/// first ↓ picks the production system that is highlighted and stays on it,
-/// and Return then signs in to that one. The next ↓ moves on. With a query
-/// nothing waits, and ↓ moves at once.
+/// The first ↓ goes to the second row, whatever the first one is.
 #[gpui::test]
-fn the_first_down_picks_the_waiting_production_system(cx: &mut TestAppContext) {
-    let mut entries = sample();
-    entries[1].starred = true;
-    entries[2].starred = false;
-    let app = open_app(cx, &entries);
-    let panel = app.open_panel(cx);
-    let vm = app.vm(cx);
-    let second = app.titles(cx)[1].clone();
-    assert_eq!(app.selected_title(cx).as_deref(), Some("NHP 100"));
-    keys(cx, panel, "down");
-    assert_eq!(
-        app.selected_title(cx).as_deref(),
-        Some("NHP 100"),
-        "the first down left the row the bar talks about"
-    );
-    assert!(vm.read_with(cx, |vm, _| vm.is_explicit()), "it is picked");
-    assert_eq!(main_action(cx), Some(CommandId::ENTRY_SAP_LOGIN));
-    keys(cx, panel, "down");
-    assert_eq!(app.selected_title(cx), Some(second), "then it moves");
-
-    vm.update(cx, |vm, _| vm.forget());
-    cx.update(close);
-    let panel = app.open_panel(cx);
-    keys(cx, panel, "down enter");
-    assert_eq!(launches(), [(app.id(cx, "NHP 100"), true)]);
-
-    // With a query nothing waits, so down moves at once.
-    let panel = app.open_panel(cx);
-    type_into(cx, panel, "nh");
-    let titles = app.titles(cx);
-    keys(cx, panel, "down");
-    assert_eq!(app.selected_title(cx), Some(titles[1].clone()));
-}
-
-#[gpui::test]
-fn down_from_an_unpicked_ordinary_row_moves_at_once(cx: &mut TestAppContext) {
-    let app = open_app(cx, &sample());
-    let panel = app.open_panel(cx);
-    let titles = app.titles(cx);
-    assert_eq!(titles[0], "Salesforce");
-    keys(cx, panel, "down");
-    assert_eq!(app.selected_title(cx), Some(titles[1].clone()));
+fn the_first_down_moves_on(cx: &mut TestAppContext, production: &mut TestAppContext) {
+    for (cx, production_first) in [(cx, false), (production, true)] {
+        let mut entries = sample();
+        entries[1].starred = production_first;
+        entries[2].starred = !production_first;
+        let app = open_app(cx, &entries);
+        let panel = app.open_panel(cx);
+        let titles = app.titles(cx);
+        assert_eq!(titles[0] == "NHP 100", production_first);
+        keys(cx, panel, "down");
+        assert_eq!(app.selected_title(cx), Some(titles[1].clone()));
+    }
 }
 
 /// Return in the open panel counts only for results that were on screen:
 /// none before they are drawn, none within 300 ms of that, and none while a
 /// vault is still being unlocked. One exact match in a vault that was open
-/// before the search takes Return at once, unless it is a production
-/// system.
+/// before the search takes Return at once. A production system named exactly
+/// is asked about at once, and signs in after that.
 #[gpui::test]
 fn return_in_the_open_panel_goes_through_the_gate(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
@@ -1097,7 +1155,7 @@ fn return_in_the_open_panel_goes_through_the_gate(cx: &mut TestAppContext) {
         "one exact match waited"
     );
 
-    // A production system named exactly waits like any other row.
+    // A production system named exactly is asked about, at once.
     vm.update(cx, |vm, _| vm.forget());
     let panel = app.open_panel(cx);
     type_into(cx, panel, "nhp 100");
@@ -1105,17 +1163,24 @@ fn return_in_the_open_panel_goes_through_the_gate(cx: &mut TestAppContext) {
         vm.selected().is_some_and(|hit| hit.exact && hit.production)
     }));
     enter(cx, panel);
+    assert_eq!(question(cx), sign_in_question());
+    enter(cx, panel);
+    cx.executor().advance_clock(Duration::from_millis(299));
+    enter(cx, panel);
     assert!(
         launches().is_empty(),
         "Return signed in to a production system at once"
     );
-    cx.executor().advance_clock(Duration::from_millis(300));
+    assert_eq!(question(cx), sign_in_question(), "it still asks");
+    cx.executor().advance_clock(Duration::from_millis(1));
     enter(cx, panel);
     assert_eq!(launches().len(), 1, "Return 300 ms later signs in");
 }
 
+/// Before Return is pressed, the bar says what it does on a production
+/// system in the same words as on any other.
 #[gpui::test]
-fn typing_lifts_the_production_rule(cx: &mut TestAppContext) {
+fn the_bar_names_the_system_the_client_and_the_user(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
     let panel = app.open_panel(cx);
     type_into(cx, panel, "nhp");
@@ -1126,8 +1191,7 @@ fn typing_lifts_the_production_rule(cx: &mut TestAppContext) {
             "quick.footer.sap_login",
             target = tr!("quick.footer.sap_system", sid = "NHP", client = "100"),
             user = "N.WEISS"
-        )),
-        "the bar names the system, the client and the user"
+        ))
     );
 }
 
@@ -1135,9 +1199,8 @@ fn typing_lifts_the_production_rule(cx: &mut TestAppContext) {
 /// shows make it one, or when the whole entry, protected fields included,
 /// does. NHX 100 has a SID without a production letter, so the fields the
 /// row shows give it no role, and the role PRD in a protected field: in
-/// the panel it is a production system. From an empty search Return signs
-/// in to nothing, and typed in full, the one exact match waits like any
-/// production system.
+/// the panel it is a production system: Return asks first, from an empty
+/// search and for the one exact match.
 #[gpui::test]
 fn a_production_role_in_a_protected_field_counts_in_the_panel(cx: &mut TestAppContext) {
     let app = open_app(
@@ -1155,31 +1218,21 @@ fn a_production_role_in_a_protected_field_counts_in_the_panel(cx: &mut TestAppCo
     let vm = app.vm(cx);
     assert_eq!(app.selected_title(cx).as_deref(), Some("NHX 100"));
     keys(cx, panel, "enter");
-    assert!(
-        launches().is_empty(),
-        "Return signed in to a production system from an empty search"
-    );
-    assert!(asks_for_a_pick(cx));
-    assert_eq!(main_action(cx), None, "Return runs nothing");
+    assert_eq!(question(cx), sign_in_question());
 
     // Typed in full, the one exact match does not take Return at once.
     type_into(cx, panel, "nhx 100");
+    assert_eq!(question(cx), None, "a new search took the question back");
     assert!(vm.read_with(cx, |vm, _| vm.selected().is_some_and(|hit| hit.exact)));
-    keys_at_once(cx, panel, "enter");
-    cx.run_until_parked();
-    assert!(
-        launches().is_empty(),
-        "Return signed in to a production system at once"
-    );
-    cx.executor()
-        .advance_clock(crate::app::unlock::locked_panel::RETURN_SETTLE);
-    keys_at_once(cx, panel, "enter");
-    cx.run_until_parked();
+    keys(cx, panel, "enter");
+    assert!(launches().is_empty(), "Return signed in unasked");
+    assert_eq!(question(cx), sign_in_question());
+    let hit = vm.read_with(cx, |vm, _| vm.results()[0].clone());
+    keys(cx, panel, "enter");
     assert_eq!(launches(), [(app.id(cx, "NHX 100"), true)]);
 
     // The row says so as a production system's row does, and that is all
     // it takes from the protected field.
-    let hit = vm.read_with(cx, |vm, _| vm.results()[0].clone());
     assert!(hit.production);
     assert_eq!(hit.role, Some(tr!("glossary.role_in_a_list.production")));
     let name = hit.parts.accessible_name();
@@ -1195,9 +1248,8 @@ fn a_production_role_in_a_protected_field_counts_in_the_panel(cx: &mut TestAppCo
 /// `SAP_CLIENT`, so the fields the row shows make it a production system
 /// and the row says so. Its protected `SAP_ROLE` of QAS would make it a
 /// quality system, were the whole entry the only answer: then a row that
-/// says "Production" would sign in from an empty search. It stays a production
-/// system: from an empty search Return signs in to nothing, and the one
-/// exact match waits like any production system.
+/// says "Production" would sign in unasked. It stays a production system, and
+/// Return asks first.
 #[gpui::test]
 fn a_protected_role_never_takes_production_away_in_the_panel(cx: &mut TestAppContext) {
     let app = open_app(
@@ -1218,38 +1270,29 @@ fn a_protected_role_never_takes_production_away_in_the_panel(cx: &mut TestAppCon
     assert_eq!(hit.role, Some(tr!("glossary.role_in_a_list.production")));
 
     keys(cx, panel, "enter");
-    assert!(
-        launches().is_empty(),
-        "Return signed in to a production system from an empty search"
-    );
-    assert!(asks_for_a_pick(cx));
-    assert_eq!(main_action(cx), None, "Return runs nothing");
+    assert_eq!(question(cx), sign_in_question());
 
     // Typed in full, the one exact match does not take Return at once.
     type_into(cx, panel, "nhp 100");
+    assert_eq!(question(cx), None, "a new search took the question back");
     assert!(vm.read_with(cx, |vm, _| vm.selected().is_some_and(|hit| hit.exact)));
-    keys_at_once(cx, panel, "enter");
-    cx.run_until_parked();
-    assert!(
-        launches().is_empty(),
-        "Return signed in to a production system at once"
-    );
-    cx.executor()
-        .advance_clock(crate::app::unlock::locked_panel::RETURN_SETTLE);
-    keys_at_once(cx, panel, "enter");
-    cx.run_until_parked();
-    assert_eq!(launches(), [(app.id(cx, "NHP 100"), true)]);
+    keys(cx, panel, "enter");
+    assert!(launches().is_empty(), "Return signed in unasked");
+    assert_eq!(question(cx), sign_in_question());
     assert!(vm.read_with(cx, |vm, _| vm.results()[0].production));
+    keys(cx, panel, "enter");
+    assert_eq!(launches(), [(app.id(cx, "NHP 100"), true)]);
 }
 
 /// An entry whose SID is protected, under a title that names no system, is
 /// a web login as the panel shows it, and a production system read over
-/// the whole entry, its protected `SAP_SID` of NHP included. Return waits
-/// for it as for any production system: from an empty search it opens
-/// nothing, and typed in full, the one exact match does not take Return at
-/// once, only 300 ms after the results are drawn.
+/// the whole entry, its protected `SAP_SID` of NHP included. From an empty
+/// search Return asks before it opens the website, as for any production
+/// system nobody picked. A search picks it, and signs in to nothing: Return
+/// opens the website then, but not at once for the one exact match, only
+/// 300 ms after the results are drawn.
 #[gpui::test]
-fn a_production_system_the_panel_shows_as_a_web_login_waits_too(cx: &mut TestAppContext) {
+fn a_production_system_the_panel_shows_as_a_web_login_asks_too(cx: &mut TestAppContext) {
     let app = open_app(
         cx,
         &[entry("Nordhafen ERP")
@@ -1273,8 +1316,13 @@ fn a_production_system_the_panel_shows_as_a_web_login_waits_too(cx: &mut TestApp
         None,
         "Return acted on a production system from an empty search"
     );
-    assert!(asks_for_a_pick(cx));
-    assert_eq!(main_action(cx), None, "Return runs nothing");
+    assert_eq!(
+        asked(cx),
+        Some((
+            tr!("quick.question.open", keys = "\u{23ce}"),
+            "Nordhafen ERP".into()
+        ))
+    );
 
     type_into(cx, panel, "nordhafen erp");
     assert!(vm.read_with(cx, |vm, _| vm.selected().is_some_and(|hit| hit.exact)));
@@ -1569,6 +1617,120 @@ fn locking_closes_the_panel_and_empties_the_model(cx: &mut TestAppContext) {
     assert_eq!(main_action(cx), None);
     assert!(vm.read_with(cx, |vm, _| vm.bar(Default::default())
         == BarModel::default()));
+}
+
+/// What the panel listed goes when it closes. The search and the entry that
+/// was selected are found again within two minutes, and nothing else is
+/// kept; after that the search goes too, without the panel having to open.
+#[gpui::test]
+fn a_closed_panel_keeps_the_search_and_no_entry(cx: &mut TestAppContext) {
+    let app = open_app(cx, &sample());
+    for close_with in ["cmd-w", "shortcut", "sign in"] {
+        let panel = app.open_panel(cx);
+        let vm = app.vm(cx);
+        type_into(cx, panel, "nh");
+        keys(cx, panel, "down");
+        let picked = app.selected_title(cx);
+        assert_eq!(picked.as_deref(), Some("NHQ 100"));
+        match close_with {
+            "shortcut" => cx.update(toggle),
+            "sign in" => keys(cx, panel, "enter"),
+            key => keys(cx, panel, key),
+        }
+        cx.run_until_parked();
+        assert!(!panel_is_open(cx), "{close_with}");
+        vm.read_with(cx, |vm, _| {
+            assert!(vm.results().is_empty(), "{close_with}: entries are left");
+            assert!(vm.preview().is_none(), "{close_with}");
+            assert_eq!(vm.query(), "nh", "{close_with}");
+        });
+        cx.executor().advance_clock(Duration::from_secs(119));
+        let panel = app.open_panel(cx);
+        assert_eq!(app.selected_title(cx), picked, "{close_with}: found again");
+        assert!(!vm.read_with(cx, |vm, _| vm.is_explicit()), "{close_with}");
+        keys(cx, panel, "cmd-w");
+        cx.executor().advance_clock(Duration::from_secs(119));
+        cx.run_until_parked();
+        assert_eq!(app.query(cx), "nh", "{close_with}: 119 s");
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(app.query(cx), "", "{close_with}: 120 s");
+    }
+}
+
+/// The panel is about one vault. When that one locks while another one is
+/// unlocked, or the main window opens another one, the panel closes and
+/// nothing of the first is in the next one, not even the search. With the
+/// panel closed the search goes in the same way.
+#[gpui::test]
+fn another_vault_in_its_place_closes_the_panel(cx: &mut TestAppContext) {
+    let app = open_app(cx, &sample());
+    let other = "/nonexistent/ferrispass-panel-tests/kunde-nord.kdbx";
+    let mut places = [other, VAULT].into_iter().cycle();
+    for open in [true, false] {
+        let panel = app.open_panel(cx);
+        type_into(cx, panel, "nh");
+        if !open {
+            cx.update(close);
+            cx.run_until_parked();
+        }
+        // The same entries, with ids of their own.
+        app.put(cx, places.next().expect("a place"), &sample());
+        assert!(!panel_is_open(cx), "open: {open}");
+        let vm = app.vm(cx);
+        vm.read_with(cx, |vm, _| {
+            assert_eq!(vm.query(), "", "open: {open}");
+            assert!(vm.results().is_empty(), "open: {open}");
+            assert_eq!(vm.vault_name(), None, "open: {open}");
+        });
+    }
+}
+
+/// Nothing reaches a panel that has closed: its window is gone by the end of
+/// the update that closed it, whether that came from inside or outside, so
+/// there is nowhere left for a key or a click to go.
+#[gpui::test]
+fn a_closed_panel_hears_nothing(cx: &mut TestAppContext) {
+    let app = open_app(cx, &sample());
+    for from_inside in [true, false] {
+        let panel = app.open_panel(cx);
+        activate(cx, panel);
+        if from_inside {
+            type_into(cx, panel, "nh");
+        }
+        let selected = app.selected_title(cx);
+        if from_inside {
+            panel
+                .update(cx, |_, window, cx| close_from(window, cx))
+                .expect("the panel");
+        } else {
+            cx.update(close);
+        }
+        // Before anything else has run.
+        for key in ["down", "cmd-n", "cmd-k", "cmd-shift-c", "enter"] {
+            let keystroke = gpui::Keystroke::parse(key).expect("a key");
+            let heard = panel.update(cx, |_, window, cx| {
+                window.dispatch_keystroke(keystroke, cx);
+            });
+            assert!(heard.is_err(), "{key}, from inside: {from_inside}");
+        }
+        cx.run_until_parked();
+        assert!(!panel_is_open(cx), "from inside: {from_inside}");
+        assert_eq!(app.copied().0, 0);
+        assert!(launches().is_empty());
+        let overlay = app.state.read_with(cx, |state, _| state.overlay().clone());
+        assert_eq!(overlay, crate::app::Overlay::None);
+        let vm = app.vm(cx);
+        vm.read_with(cx, |vm, _| {
+            assert!(!vm.is_explicit(), "from inside: {from_inside}");
+            assert!(vm.actions().is_none(), "from inside: {from_inside}");
+            assert_eq!(vm.query(), "nh", "from inside: {from_inside}");
+        });
+        app.open_panel(cx);
+        assert_eq!(app.selected_title(cx), selected);
+        cx.update(close);
+        cx.run_until_parked();
+    }
 }
 
 // ---------------------------------------------------------------- closing --
@@ -2152,13 +2314,14 @@ fn return_promises_only_what_the_entry_has(cx: &mut TestAppContext) {
     );
 }
 
-/// From an empty search Return touches no secret of a production system
-/// nobody picked, whatever its main action is: not a sign-in, and not the
-/// password it copies when a sign-in or a website would fail either. More
-/// presses, a long wait and the open action list change nothing about that.
-/// Picking the row does.
+/// From an empty search Return asks before it does anything with a production
+/// system nobody picked, whatever its main action is: the sign-in, the
+/// website, the password it copies when neither would work, and the main
+/// window too, since the panel must not tell the two apart by its silence.
+/// Return again does it. The bar says which of these it is, and names the
+/// entry.
 #[gpui::test]
-fn no_fallback_gets_past_the_production_rule(cx: &mut TestAppContext) {
+fn every_main_action_on_an_unpicked_production_system_asks_first(cx: &mut TestAppContext) {
     let app = open_app(cx, &[]);
     for (title, fixture, picked) in [
         (
@@ -2219,32 +2382,36 @@ fn no_fallback_gets_past_the_production_rule(cx: &mut TestAppContext) {
         let vm = app.vm(cx);
         assert_eq!(app.selected_title(cx).as_deref(), Some(title));
         let writes = app.copied().0;
-        let untouched = |cx: &mut TestAppContext, step: &str| {
-            assert_eq!(main_action(cx), None, "{title}, {step}");
-            assert!(
-                matches!(bar(cx).notice, Some(BarNotice::Waits(_))),
-                "{title}, {step}: the bar says why"
-            );
-            assert_eq!(app.copied().0, writes, "{title}, {step}: Return copied");
-            assert!(launches().is_empty(), "{title}, {step}: Return signed in");
-            assert!(panel_is_open(cx), "{title}, {step}: Return handed over");
+        let sign_ins = launches().len();
+        assert_eq!(main_action(cx), Some(picked), "{title}");
+        assert!(
+            words(cx).is_some(),
+            "{title}: the bar says what Return does"
+        );
+        let words = match picked {
+            CommandId::ENTRY_SAP_LOGIN => tr!("quick.question.sign_in", keys = "\u{23ce}"),
+            CommandId::ENTRY_COPY_PASSWORD => tr!("quick.question.copy", keys = "\u{23ce}"),
+            _ => tr!("quick.question.open", keys = "\u{23ce}"),
         };
         keys(cx, panel, "enter");
-        untouched(cx, "Return");
-        keys(cx, panel, "enter enter enter");
-        cx.executor().advance_clock(Duration::from_secs(5));
+        assert_eq!(question(cx), Some(words.clone()), "{title}");
+        let (_, about) = asked(cx).expect("a question");
+        assert!(!about.is_empty(), "{title}: about what");
+        // Return on its row in the action list asks the same.
+        keys(cx, panel, "cmd-k");
+        assert_eq!(question(cx), None, "{title}: the list took it back");
         keys(cx, panel, "enter");
-        untouched(cx, "again and again");
-        keys(cx, panel, "cmd-k enter");
-        untouched(cx, "in the action list");
-        keys(cx, panel, "escape");
+        assert_eq!(question(cx), Some(words), "{title}: in the list");
+        assert_eq!(app.copied().0, writes, "{title}: Return copied");
+        assert_eq!(launches().len(), sign_ins, "{title}: Return signed in");
+        assert!(panel_is_open(cx), "{title}: Return handed over");
 
-        keys(cx, panel, "down");
-        assert_eq!(main_action(cx), Some(picked), "{title}, picked");
-        if picked == CommandId::ENTRY_COPY_PASSWORD {
-            keys(cx, panel, "enter");
-            assert_eq!(app.copied(), (writes + 1, Some("sp-prd".to_string())));
-        }
+        keys(cx, panel, "enter");
+        let copies = picked == CommandId::ENTRY_COPY_PASSWORD;
+        assert_eq!(panel_is_open(cx), copies, "{title}: the answer");
+        assert_eq!(app.copied().0, writes + usize::from(copies), "{title}");
+        let signs_in = picked == CommandId::ENTRY_SAP_LOGIN;
+        assert_eq!(launches().len(), sign_ins + usize::from(signs_in));
         cx.update(close);
         vm.update(cx, |vm, _| vm.forget());
         cx.run_until_parked();
@@ -2571,8 +2738,7 @@ fn the_panel_builds_no_notification_and_no_live_region() {
 
 /// Two rows can stand for the same system, the same SID and client at two
 /// customers. While such a row is selected, the bar says how many rows
-/// do; while Return waits for a production system to be picked, the bar
-/// says that instead. A row without a twin gets no such sentence.
+/// do; while it asks about a production system, it says that instead. A row without a twin gets no such sentence.
 #[gpui::test]
 fn rows_for_the_same_system_are_counted_in_the_bar(cx: &mut TestAppContext) {
     let app = open_app(
@@ -2600,13 +2766,14 @@ fn rows_for_the_same_system_are_counted_in_the_bar(cx: &mut TestAppContext) {
     let panel = app.open_panel(cx);
     let two = Some(crate::tp!("quick.results.same_matches", 2));
 
-    // The empty search starts on a production system: Return waits, and the
-    // bar says so rather than counting.
+    // While the bar asks about a production system it does not count.
     assert_eq!(app.selected_title(cx).as_deref(), Some("NHP 100"));
-    assert!(asks_for_a_pick(cx));
+    assert_eq!(status(cx), two, "the first row has a twin");
+    keys(cx, panel, "enter");
+    assert_eq!(question(cx), sign_in_question());
     assert_eq!(status(cx), None);
-    keys(cx, panel, "cmd-1");
-    assert_eq!(status(cx), two, "the picked row has a twin");
+    keys(cx, panel, "escape");
+    assert_eq!(status(cx), two, "the question is taken back");
     assert_eq!(
         main_action(cx),
         Some(CommandId::ENTRY_SAP_LOGIN),
@@ -2653,6 +2820,7 @@ fn the_bar_names_the_title_when_two_customers_share_a_system(cx: &mut TestAppCon
             .field("SAP_INSTANCE", "00")
             .field("SAP_CLIENT", "100")
     };
+    let with_sid = |title, sid| system(title).field("SAP_SID", sid);
     let app = open_app(
         cx,
         &[
@@ -2663,6 +2831,12 @@ fn the_bar_names_the_title_when_two_customers_share_a_system(cx: &mut TestAppCon
             system("P03 100"),
             system("P03 100"),
             system("P04 100"),
+            // Titles that do not begin with the system. An empty one is
+            // "Untitled". The search finds them by their address.
+            with_sid("Finance", "P05").url("https://p05.example"),
+            with_sid("Payroll", "P05").url("https://p05.example"),
+            with_sid("", "P06").url("https://p06.example"),
+            system("P06 100 Backup"),
             entry("Hidden twin")
                 .user("N.WEISS")
                 .password("sp-hidden")
@@ -2721,6 +2895,24 @@ fn the_bar_names_the_title_when_two_customers_share_a_system(cx: &mut TestAppCon
         )
     };
     assert_eq!(said(cx), (by_system("P03"), two));
+
+    // The system and its client stand in the sentence whatever the title is.
+    for (search, title, target) in [
+        ("p05", "Finance", "P05 100 Finance"),
+        ("p05", "Payroll", "P05 100 Payroll"),
+        ("p06", "P06 100 Backup", "P06 100 Backup"),
+        ("p06", "Untitled", "P06 100 Untitled"),
+    ] {
+        keys(cx, panel, "escape");
+        type_into(cx, panel, search);
+        let titles = app.titles(cx);
+        assert_eq!(titles.len(), 2, "{titles:?}");
+        let at = titles.iter().position(|listed| listed == title);
+        let at = at.unwrap_or_else(|| panic!("{title:?} in {titles:?}"));
+        keys(cx, panel, &format!("cmd-{}", at + 1));
+        let login = tr!("quick.footer.sap_login", target = target, user = "N.WEISS");
+        assert_eq!(said(cx).0, login, "{title:?}");
+    }
 
     // An empty search lists the hidden one next to P04 100 too.
     keys(cx, panel, "escape");

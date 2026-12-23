@@ -9,11 +9,9 @@
 //!
 //! Return runs the main action of the selected entry, which depends on what
 //! the entry is and has ([`primary_command`]), and takes that action's word
-//! ([`primary_label`]). From an empty search neither Return nor any other
-//! command that touches a secret, nor Copy user name, acts on a production
-//! system the user has not picked; that rule is the availability of those
-//! commands, `once_picked` in `commands.rs`, and is written down nowhere
-//! else.
+//! ([`primary_label`]). Before some commands act on a production system the
+//! surface asks, and the same press again is the answer. Which ones is
+//! [`asks_first`], and is written down nowhere else.
 //!
 //! Nothing here binds a key or builds a menu yet. The surfaces do that as
 //! they are built; until then the old main window keeps its own bindings and
@@ -42,10 +40,10 @@ impl CommandId {
     }
 
     /// Whether the command acts only on a row the user has had in view, and
-    /// on a production system only once it was picked: every command that
-    /// touches a secret, and Copy user name, which sits on the key people
-    /// press without looking. A command that is not in the table counts as
-    /// one that does.
+    /// asks before it acts on a production system nobody picked
+    /// ([`asks_first`]): every command that touches a secret, and Copy user
+    /// name, which sits on the key people press without looking. A command
+    /// that is not in the table counts as one that does.
     pub fn waits_for_the_row(self) -> bool {
         self == Self::ENTRY_COPY_USERNAME || command(self).is_none_or(|spec| spec.touches_secret)
     }
@@ -102,11 +100,21 @@ pub struct CommandSpec {
 pub enum Enablement {
     Enabled,
     /// Shown, but it does nothing. The text is the key of the reason a
-    /// surface shows instead, such as `quick.footer.prd_select_first`.
+    /// surface shows instead, such as `menubar.sync.unlock_first`.
     Disabled(&'static str),
     /// Not shown, because it does not apply: the app is locked, nothing is
     /// selected, or the entry lacks what the command needs.
     Hidden,
+}
+
+/// Why a command asks before it acts on a production system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AsksFirst {
+    /// It signs in to one. The answer counts for the system until its vault
+    /// locks.
+    SignIn,
+    /// The search is empty and nobody picked the row. The answer picks it.
+    Unpicked,
 }
 
 /// What a command's availability depends on, as the surface asking sees it.
@@ -203,9 +211,9 @@ pub fn command(id: CommandId) -> Option<&'static CommandSpec> {
 /// The command Return runs on this entry: signing in to an SAP system, or
 /// opening a web login's website. An entry that lacks what that takes, and
 /// any other entry, copies its password; one without a password is shown in
-/// FerrisPass. So Return never promises what cannot work. Whether Return may
-/// run it right now is `entry.primary`'s availability, which holds the rule
-/// for production systems whichever command this is, opening a website too.
+/// FerrisPass. So Return never promises what cannot work. Whether Return asks
+/// first is [`asks_first`]'s answer for `entry.primary`, whichever command
+/// this is, opening a website too.
 pub fn primary_command(selection: &Selection) -> CommandId {
     match selection.kind {
         SelectedKind::Sap { .. } if selection.sap_connection && selection.has_password => {
@@ -225,6 +233,12 @@ pub fn primary_label(selection: &Selection) -> SharedString {
     // Every main action is a row in the table; the tests make sure of it.
     command(primary_command(selection))
         .map_or_else(|| tr!("action.primary.label"), |spec| (spec.label)())
+}
+
+/// Whether `command` asks before it acts on the selected entry, because that
+/// is a production system, and why. See `asks_first` in `commands.rs`.
+pub fn asks_first(command: CommandId, ctx: &CommandCtx) -> Option<AsksFirst> {
+    commands::asks_first(command, ctx)
 }
 
 /// The commands `surface` shows in this situation, in table order, each with

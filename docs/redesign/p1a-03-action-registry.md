@@ -87,9 +87,11 @@ Each row reads its word with `tr!("action.<verb>.label")` in a small function, s
 
 Return runs the main action of the selected entry, which depends on what the entry has: `primary_command` gives `entry.sap_login` for an SAP system with a host, an instance and a password, and `entry.open_website` for a web login with an http or https address. Any other entry gets `entry.copy_password`, or `entry.show_in_app` when it has no password. `the_main_action_follows_from_what_the_entry_has` checks every combination. Copy password is offered only for an entry with a password. Sign in and Open website have no keys and no surface of their own, so Return reaches them only through `entry.primary`. `only_entry_primary_takes_return` makes sure no other command sits on Return.
 
-Mixing up a test system and a production system is the most expensive mistake a user can make here. So from an empty search, neither Return nor any other command that touches a secret, nor Copy user name, acts on a production system the user has not picked: the command is disabled, with the reason `quick.footer.prd_select_first` ("Production system: select it first (↓ or ⌘1)"). Typing in the search lifts the rule, and so does picking the row with the arrow keys or Cmd+1 to Cmd+9. A production system that is selected because it came first, or because it is the only match, has not been picked.
+Mixing up a test system and a production system is the most expensive mistake a user can make here. So some commands ask before they act on a production system, and the same press again is the answer. `asks_first` in `commands.rs` says which ones and why, and the rule is written down nowhere else. Signing in always asks, with or without a search, however the row was selected. From an empty search every other command that touches a secret, Copy user name and whatever Return does ask as well, as long as the user has not picked the row with the arrow keys, Cmd+1 to Cmd+9 or a click. A production system that is selected because it came first, or because it is the only match, has not been picked. The commands themselves stay available, so nothing is ever greyed out for this.
 
-The rule is the availability of those commands, `once_picked` in `commands.rs`, and is written down nowhere else. `prd_rule_holds_for_every_input` checks it for Return in every combination of locked, empty search, production and picked, and that nothing else in the context changes the answer; `no_secret_command_acts_on_a_production_system_nobody_picked` checks it for every command that `waits_for_the_row` names. Which row the user picked is up to the search; the context takes it as a plain flag.
+The first version had these commands wait until the row was picked. Return then did nothing although the row was marked, and whoever pressed it had to find out that an arrow key was missing. Now Return always has an answer.
+
+The table remembers nothing. Which question is open, whether it was answered and for which entries a sign-in was confirmed is kept by the surface, for quick access in `src/ui/vm/panel.rs`. `signing_in_to_a_production_system_always_asks`, `every_secret_command_asks_on_a_production_system_nobody_picked` and `only_a_production_system_is_asked_about` check the rule in every combination of locked, empty search, kind and picked. Which row the user picked is up to the search; the context takes it as a plain flag.
 
 ## What the types leave out
 
@@ -112,7 +114,7 @@ Quick Access and the menu bar item will build on these types. Three things the t
 - Lock everything is hidden rather than disabled while everything is locked. A disabled command shows a reason, and there is nothing to explain.
 - URL rules read a host and port without a scheme, such as `localhost:8080`, as the scheme `localhost`. Such an address can be copied but not opened.
 - The English words are in sentence case ("Copy password"). Menus on macOS use title case; the menus decide that when they are built.
-- Open website on its own touches no secret and does not carry the rule for production systems; Return reaches it through `entry.primary`, which does. Sign in carries the rule itself.
+- Open website on its own touches no secret and is not asked about on a production system; Return reaches it through `entry.primary`, which is, from an empty search. Sign in is asked about either way.
 
 ## Checks
 
@@ -132,7 +134,7 @@ All five gates pass on every commit: `cargo fmt --all --check`, `cargo clippy --
 | `exactly_these_commands_touch_a_secret` | a command gains or loses the mark for touching a password or one-time code, or Return lacks it while a main action it runs has it |
 | `primary_action_by_kind` | an entry kind gets the wrong main action |
 | `primary_label_names_the_main_action` | Return's word for an entry is not the word of that entry's main action |
-| `prd_rule_holds_for_every_input` | Return and production systems, see above |
+| `signing_in_to_a_production_system_always_asks`, `every_secret_command_asks_on_a_production_system_nobody_picked`, `only_a_production_system_is_asked_about` | Return and production systems, see above |
 | `only_entry_primary_takes_return` | another command sits on Return |
 | `every_disabled_reason_exists` | a reason key is missing or has a placeholder |
 | `locked_hides_every_entry_command`, `no_selection_hides_every_entry_command` | a command on an entry is offered while the app is locked or nothing is selected |
@@ -143,7 +145,7 @@ All five gates pass on every commit: `cargo fmt --all --check`, `cargo clippy --
 
 These rules were broken on purpose, one at a time, and each time the named test failed:
 
-- Return and production systems, `prd_rule_holds_for_every_input`: the condition without the part for a picked row, for the empty search, or for production.
+- Return and production systems, the three tests above: the condition without the part for a picked row, for the empty search, or for production, and a sign-in that asks only when nobody picked the row.
 - Commands on an entry while the app is locked, `locked_hides_every_entry_command`: the lock not looked at.
 - `label_key_matches_label`: a row whose `label_key` names another command's word.
 - Open address, `open_url_needs_http_or_https`: `ftp` let through, any address that is not empty opened, a few named schemes kept out instead of only http and https let through, and any address opened on a row the user picked.

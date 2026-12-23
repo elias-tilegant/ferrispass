@@ -222,9 +222,11 @@ fn host_and_rest(address: &str) -> (&str, &str) {
         address
     };
     let scheme = scheme_length(shown);
-    let end = shown[scheme..]
-        .find(['/', '\\', '?', '#'])
-        .map_or(shown.len(), |at| scheme + at);
+    let start = scheme + slashes(&shown[scheme..]);
+    let browsed = opens_in_a_browser(&shown[..scheme]);
+    let end = shown[start..]
+        .find(|c| ends_the_host(c, browsed))
+        .map_or(shown.len(), |at| start + at);
     let (host, rest) = shown.split_at(end);
     (host, if rest == "/" { "" } else { rest })
 }
@@ -242,20 +244,33 @@ const LEFT_OUT: &str = "\u{2026}";
 /// goes on up to there. Then the host the browser goes to is shown, since
 /// another one would be a lie, and the rest is left out. So is a port: in
 /// `https://nora:2026/heim@host.example` it is how the password starts.
+///
+/// More slashes than two in front of the host are a slip that browsers
+/// forgive. A backslash ends the host for a browser, but not in an address
+/// such as `smb://CORP\nora:geheim@files.example`, and someone who types a
+/// domain in front of the user name means the same in any address.
 fn without_password(address: &str) -> String {
-    let start = scheme_length(address);
+    let scheme = scheme_length(address);
+    let start = scheme + slashes(&address[scheme..]);
     let rest = &address[start..];
-    // Browsers take a backslash for a slash.
-    let end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
-    let (host, path) = rest.split_at(end);
+    let ends = |browsed| {
+        rest.find(|c| ends_the_host(c, browsed))
+            .unwrap_or(rest.len())
+    };
     let unchanged = || address.to_string();
     let Some(last) = rest.rfind('@') else {
         return unchanged();
     };
-    let Some(colon) = rest[..last].find(':').filter(|colon| *colon < end) else {
+    let Some(colon) = rest[..last].find(':').filter(|colon| *colon < ends(false)) else {
         return unchanged();
     };
     let user = &address[..start + colon];
+    let end = ends(opens_in_a_browser(&address[..scheme]));
+    let (host, path) = rest.split_at(end);
+    // The colon is behind the host the browser goes to: `CORP\nora:geheim`.
+    if colon > end {
+        return format!("{}{LEFT_OUT}", &address[..start + end]);
+    }
     if url::Url::parse(&format!("https://{host}")).is_err() {
         return format!("{user}{}", &rest[last..]);
     }
@@ -274,6 +289,25 @@ fn without_password(address: &str) -> String {
             None => unchanged(),
         },
     }
+}
+
+/// How many slashes stand in front of a host.
+fn slashes(text: &str) -> usize {
+    text.len() - text.trim_start_matches(['/', '\\']).len()
+}
+
+/// Whether `c` ends the host of an address, one that opens in a browser when
+/// it is `browsed`.
+fn ends_the_host(c: char, browsed: bool) -> bool {
+    matches!(c, '/' | '?' | '#') || (browsed && c == '\\')
+}
+
+/// Whether `scheme`, with its `://`, is one of the web, for which a browser
+/// takes a backslash for a slash. An address without one is opened as https.
+fn opens_in_a_browser(scheme: &str) -> bool {
+    ["", "http://", "https://", "ws://", "wss://", "ftp://"]
+        .iter()
+        .any(|web| scheme.eq_ignore_ascii_case(web))
 }
 
 /// How much of `address` its scheme takes with the `://` after it, 0 without
@@ -646,6 +680,31 @@ mod tests {
                 "https://n@x.example\u{2026}",
             ),
             ("https://[::1]:8443/@team", "https://[::1]\u{2026}"),
+            // More slashes than a browser needs.
+            (
+                "https:///nora:geheim@host.example",
+                "https:///nora@host.example",
+            ),
+            (
+                "https://\\nora:geheim@host.example/x",
+                "https://\\nora@host.example/x",
+            ),
+            ("//nora:geheim@host.example", "//nora@host.example"),
+            // A domain in front of the user name. A browser goes to the host
+            // of that name.
+            (
+                "smb://CORP\\nora:geheim@files.example/team",
+                "smb://CORP\\nora@files.example/team",
+            ),
+            (
+                "rdp://CORP\\nora:20/26@srv.example",
+                "rdp://CORP\\nora\u{2026}",
+            ),
+            (
+                "https://CORP\\nora:geheim@proxy.example",
+                "https://CORP\u{2026}",
+            ),
+            ("CORP\\nora:geheim@proxy.example", "CORP\u{2026}"),
             // Without an `@` behind it a port is a port, and without a port
             // there is nothing to doubt.
             (
@@ -697,6 +756,12 @@ mod tests {
                 "",
             ),
             ("portal.example/login", "portal.example", "/login"),
+            ("https:///portal.example/login", "/portal.example", "/login"),
+            (
+                "smb://CORP\\nora@files.example/team",
+                "smb://CORP\\nora@files.example",
+                "/team",
+            ),
             ("https://", "https://", ""),
             (
                 "\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}",

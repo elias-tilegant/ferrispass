@@ -264,7 +264,7 @@ impl Samples {
             own_icon: custom_icon::decode(&sample_icon()),
             card_copied: Rc::new(Cell::new(CopyState::Idle)),
             card_timer: Rc::new(RefCell::new(None)),
-            actions: Rc::new(RefCell::new(actions_for(Some(system(false, true))))),
+            actions: Rc::new(RefCell::new(actions_for(Some(system())))),
             actions_focus: cx.focus_handle(),
             last_run: Rc::new(RefCell::new("nothing yet".into())),
             kit_glyphs: kit_glyphs(),
@@ -284,7 +284,7 @@ impl Samples {
                 state.set_placeholder(tr!("glossary.password.master"), window, cx)
             });
         }
-        *self.actions.borrow_mut() = actions_for(Some(system(false, true)));
+        *self.actions.borrow_mut() = actions_for(Some(system()));
     }
 
     /// The inputs of the text field with text and of the masked one that
@@ -1470,8 +1470,12 @@ fn action_bars() -> Div {
                 .news(true),
         ),
         (
-            "production, select it first",
-            bar("waits").notice(BarNotice::Waits(tr!("quick.footer.prd_select_first"))),
+            "production, asks first",
+            bar("asks").notice(BarNotice::Asks {
+                question: tr!("quick.question.sign_in", keys = "\u{23ce}"),
+                about: tr!("quick.question.about", target = "NHP 100", user = "N.WEISS"),
+                gives: Vec::new(),
+            }),
         ),
         (
             "decision",
@@ -1529,12 +1533,11 @@ fn action_bars() -> Div {
 
 // -------------------------------------------------------- action list --
 
-/// A sample SAP system with everything an entry can have, picked by the
-/// user or only listed first.
-fn system(production: bool, picked: bool) -> Selection {
+/// A sample SAP system with everything an entry can have.
+fn system() -> Selection {
     Selection {
-        kind: SelectedKind::Sap { production },
-        explicit: picked,
+        kind: SelectedKind::Sap { production: false },
+        explicit: true,
         url: UrlKind::Empty,
         has_password: true,
         sap_connection: true,
@@ -1553,15 +1556,14 @@ fn actions_for(selection: Option<Selection>) -> Actions {
     Actions::on(Surface::Panel, &ctx)
 }
 
-/// The list for a system, for a production system that waits to be picked,
-/// for a web login and with nothing selected, and one that takes the arrow
-/// keys and Return once it was clicked.
+/// The list for a system, for a web login and with nothing selected, and one
+/// that takes the arrow keys and Return once it was clicked.
 fn action_lists(samples: &Samples, cx: &App) -> Div {
     let website = Selection {
         kind: SelectedKind::Web,
         url: UrlKind::Web,
         sap_connection: false,
-        ..system(false, true)
+        ..system()
     };
     let list = |name: &str, selection: Option<Selection>| {
         let list_id = id(format_args!("actions-{name}"));
@@ -1596,8 +1598,7 @@ fn action_lists(samples: &Samples, cx: &App) -> Div {
     section(
         "action list",
         [
-            list("a system", Some(system(false, true))),
-            list("a production system that waits", Some(system(true, false))),
+            list("a system", Some(system())),
             list("a web login", Some(website)),
             list("nothing selected", None),
             cell(

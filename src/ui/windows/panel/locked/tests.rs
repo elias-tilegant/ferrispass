@@ -915,6 +915,7 @@ fn every_locked_case_renders_its_sentence(cx: &mut TestAppContext) {
             kind: kind.clone(),
             dots,
             asks: false,
+            reads: false,
             notice: None,
             hint: None,
         };
@@ -984,6 +985,16 @@ fn return_opens_the_main_window_where_only_that_helps(
         .expect("the panel");
     assert!(panel_is_open(cx), "Return left before the header was read");
     assert_eq!(app.retrieves(), 0);
+
+    // The button does not promise Return meanwhile. A click still works.
+    let view = view(cx);
+    view.update(cx, |view, cx| view.read_kind(cx));
+    let look = view.read_with(cx, |view, cx| view.look(cx));
+    assert_eq!(look.kind, Kind::NeedsMainWindow);
+    assert!(look.reads);
+    let is_default = |reads| button(&look.kind, reads).expect("a button").is_default();
+    assert!(!is_default(true));
+    assert!(is_default(false));
 }
 
 /// Next to Touch ID the bar offers to open FerrisPass: a click on it closes
@@ -1026,6 +1037,108 @@ fn typed_text_goes_when_the_field_goes(cx: &mut TestAppContext) {
     assert!(!app.secure.held(), "secure input without a field");
     keys(cx, panel, "enter");
     assert!(!panel_is_open(cx), "Return opens the main window");
+}
+
+/// The key that finds the typed text expired starts the next one, and the
+/// panel still says that the text before it is gone.
+#[gpui::test]
+fn a_key_after_30_seconds_says_that_the_text_is_gone(cx: &mut TestAppContext) {
+    let app = locked_app(cx, Setup::TouchId);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    type_into(cx, panel, "nhq");
+    let s = Keystroke::parse("s").expect("a key");
+    panel
+        .update(cx, |_, window, cx| {
+            move_wall_clock(Duration::from_secs(31));
+            window.dispatch_keystroke(s, cx);
+            reset_wall_clock();
+        })
+        .expect("the panel");
+    cx.run_until_parked();
+    assert_eq!(dots(cx), 1, "the next text begins with this key");
+    assert_eq!(said(cx), tr!("quick.locked.expired"));
+    type_into(cx, panel, "a");
+    assert_eq!(said(cx), tr!("quick.locked.search_waits"));
+}
+
+/// macOS gives secure input, then refuses it once the Touch ID dialog has
+/// gone: the text is dropped, no field is left that takes keys, also when the
+/// state changes while the vault opens, and the open panel says that the text
+/// is gone.
+#[gpui::test]
+fn text_lost_to_a_refused_secure_input_is_said(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("text_lost_to_a_refused_secure_input_is_said") {
+        return;
+    }
+    let app = locked_app(cx, Setup::TouchId);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    type_into(cx, panel, "nhq");
+    return_with_the_dialog(cx, &app, panel);
+    app.secure.api.refuse_enables(OsStatus(-50));
+    while key_taken() == 0 || !is_key(cx, panel) {
+        assert!(cx.executor().tick(), "macOS never answered");
+    }
+    assert!(
+        !app.vault_is_open(cx),
+        "the test needs the vault still opening"
+    );
+    app.state.update(cx, |_, cx| cx.notify());
+    let shown = view(cx).update(cx, |view, cx| {
+        view.read_kind(cx);
+        view.look(cx)
+    });
+    assert_eq!(
+        shown.kind,
+        Kind::NeedsMainWindow,
+        "a field without a buffer"
+    );
+    assert_eq!(shown.dots, 0);
+    cx.run_until_parked();
+    assert!(app.vault_is_open(cx));
+    assert_eq!(search(cx), "");
+    assert_eq!(open_note(cx), Some(tr!("quick.footer.typed_dropped")));
+}
+
+/// The vault opens with nothing typed: there is no search to look at, and the
+/// vault counts as open before the next one, so an exact match takes Return
+/// at once.
+#[gpui::test]
+fn an_unlock_without_a_search_is_no_search(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("an_unlock_without_a_search_is_no_search") {
+        return;
+    }
+    let app = locked_app(cx, Setup::TouchId);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    keys(cx, panel, "enter");
+    assert!(app.vault_is_open(cx));
+    assert_eq!(open_note(cx), None);
+    let vm = cx.update(|cx| panel::for_test(cx).1).expect("the model");
+    let debug = vm.read_with(cx, |vm, _| format!("{vm:?}"));
+    assert!(debug.contains("unlocked_for_query: false"), "{debug}");
+}
+
+/// VoiceOver reads the field with what the page says: that the vaults are
+/// locked, and what to do. Nothing typed is in it.
+#[gpui::test]
+fn the_field_says_that_the_vaults_are_locked(cx: &mut TestAppContext) {
+    let app = locked_app(cx, Setup::TouchId);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    for (typed, sentence) in [
+        ("", tr!("quick.locked.typed_ahead")),
+        (SENTINEL, tr!("quick.locked.search_waits")),
+    ] {
+        type_into(cx, panel, typed);
+        let parts = drawn_parts(cx);
+        let field = parts.iter().find(|part| part.name == "field");
+        let node = &field.expect("the field").node;
+        assert_eq!(node.label(), Some(tr!("a11y.search").as_ref()));
+        let said = format!("{}. {sentence}", tr!("quick.locked.title"));
+        assert_eq!(node.description(), Some(said.as_str()));
+    }
 }
 
 /// Text that runs out while the Touch ID dialog is up is named, whether the
@@ -1376,6 +1489,7 @@ fn a_failed_unlock_is_read_out(cx: &mut TestAppContext) {
         },
         dots: 0,
         asks: false,
+        reads: false,
         notice,
         hint: None,
     };
@@ -1401,6 +1515,28 @@ fn a_failed_unlock_is_read_out(cx: &mut TestAppContext) {
         assert_eq!(part.node.live(), live, "{shown:?}");
         assert_eq!(part.node.value(), Some(said.as_ref()), "{shown:?}");
     }
+}
+
+/// Another vault is asked for while the dialog is up. The answer is for
+/// nothing then, and the panel offers Touch ID for that vault again: it does
+/// not go on saying that one is being unlocked.
+#[gpui::test]
+fn a_stale_answer_leaves_no_unlock_on_the_page(cx: &mut TestAppContext) {
+    let app = locked_app(cx, Setup::TouchId);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    press_return(cx, panel);
+    let state = app.state.clone();
+    state.update(cx, |state, cx| {
+        // A newer attempt that is over before the first one is answered.
+        state.clear_biometric_attempt_public();
+        assert!(state.begin_biometric_unlock(cx).is_some());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(!app.vault_is_open(cx), "the test needs a stale answer");
+    assert!(matches!(kind(cx), Kind::TouchId { .. }), "{:?}", kind(cx));
+    assert!(has_buffer(cx));
 }
 
 // --------------------------------------------------------- Touch ID --
@@ -2094,7 +2230,7 @@ fn only_the_dots_show_how_much_was_typed() {
         inside.join("\n")
     );
     assert!(
-        code[build].contains("button: button(&look.kind),"),
+        code[build].contains("button: button(&look.kind, look.reads),"),
         "build changes the button that `button` makes"
     );
 }

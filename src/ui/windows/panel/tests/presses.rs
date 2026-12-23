@@ -12,14 +12,9 @@ use super::apps::{OTP, SENTINEL, bounds, click, click_at_once, drawn, sales};
 use super::*;
 use crate::app::Overlay;
 
-/// A production system with something to copy.
-fn production() -> Fixture {
-    entry("NHP 100")
-        .user("N.WEISS")
-        .password("sp-prd")
-        .field("SAP_HOST", "nhp.example")
-        .field("SAP_INSTANCE", "00")
-        .field("SAP_CLIENT", "100")
+/// A system that signs in without a question.
+fn system() -> Fixture {
+    sample()[0].clone()
 }
 
 /// A login with few enough actions that the list leaves room over it.
@@ -31,6 +26,30 @@ fn vpn() -> Fixture {
 fn press(cx: &mut TestAppContext, panel: AnyWindowHandle, key: &str) {
     cx.simulate_keystrokes(panel, key);
     cx.run_until_parked();
+}
+
+/// The click at `position` that macOS counts as number `click_count`.
+fn click_as(
+    cx: &mut TestAppContext,
+    panel: AnyWindowHandle,
+    position: gpui::Point<gpui::Pixels>,
+    click_count: usize,
+) {
+    let mut window = VisualTestContext::from_window(panel, cx);
+    window.simulate_event(MouseDownEvent {
+        position,
+        button: MouseButton::Left,
+        modifiers: Modifiers::none(),
+        click_count,
+        first_mouse: false,
+    });
+    window.simulate_event(MouseUpEvent {
+        position,
+        button: MouseButton::Left,
+        modifiers: Modifiers::none(),
+        click_count,
+    });
+    window.run_until_parked();
 }
 
 fn list_is_open(app: &Harness, cx: &mut TestAppContext) -> bool {
@@ -58,11 +77,11 @@ fn tab(cx: &mut TestAppContext, panel: AnyWindowHandle, key: &str, times: usize)
 // ------------------------------------------------------------ held keys --
 
 /// Return on a row of the action list closes the list, and the same key
-/// still held means the main action, here signing in to a production system.
-/// So it runs nothing until it was let go and pressed again.
+/// still held means the main action, here signing in to a system. So it runs
+/// nothing until it was let go and pressed again.
 #[gpui::test]
 fn a_held_return_runs_one_row_and_nothing_after_it(cx: &mut TestAppContext) {
-    let app = open_app(cx, &[production()]);
+    let app = open_app(cx, &[system()]);
     let panel = app.open_panel(cx);
     activate(cx, panel);
     keys(cx, panel, "down cmd-k down");
@@ -127,10 +146,10 @@ fn a_held_escape_takes_one_layer(cx: &mut TestAppContext) {
 /// repeats, make the next one a new press.
 #[gpui::test]
 fn a_press_whose_end_went_unheard_does_not_block_the_key(cx: &mut TestAppContext) {
-    let app = open_app(cx, &[production()]);
+    let app = open_app(cx, &[system()]);
     let panel = app.open_panel(cx);
     activate(cx, panel);
-    type_into(cx, panel, "nhp");
+    type_into(cx, panel, "nhq");
     keys(cx, panel, "cmd-k down");
     look(cx, panel);
     press(cx, panel, "enter");
@@ -171,21 +190,7 @@ fn a_double_click_on_a_row_copies_what_the_row_says(cx: &mut TestAppContext) {
         let position = bounds(cx, panel, row).center();
         let before = app.copied().0;
         for click_count in [1, 2] {
-            let mut window = VisualTestContext::from_window(panel, cx);
-            window.simulate_event(MouseDownEvent {
-                position,
-                button: MouseButton::Left,
-                modifiers: Modifiers::none(),
-                click_count,
-                first_mouse: false,
-            });
-            window.simulate_event(MouseUpEvent {
-                position,
-                button: MouseButton::Left,
-                modifiers: Modifiers::none(),
-                click_count,
-            });
-            window.run_until_parked();
+            click_as(cx, panel, position, click_count);
         }
         assert_eq!(app.copied(), (before + 1, Some(value.to_string())));
         assert!(!list_is_open(&app, cx));
@@ -265,11 +270,79 @@ fn the_click_that_closes_the_list_copies_nothing(cx: &mut TestAppContext) {
     }
 }
 
+/// The same press on "Clear now" or on the thread closes the list and clears
+/// nothing. The next one clears.
+#[gpui::test]
+fn the_click_that_closes_the_list_keeps_the_copy(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[vpn()]);
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "vpn");
+    for thread in [false, true] {
+        keys(cx, panel, "cmd-shift-c cmd-k");
+        assert!(bar(cx).clear, "the test needs the button");
+        let click_clear = |cx: &mut TestAppContext| {
+            look(cx, panel);
+            let position = if thread {
+                bounds(cx, panel, "fp-copy-thread").center()
+            } else {
+                let buttons = bounds(cx, panel, "fp-action-bar-buttons");
+                gpui::point(buttons.left() + px(12.), buttons.center().y)
+            };
+            VisualTestContext::from_window(panel, cx).simulate_click(position, Modifiers::none());
+            cx.run_until_parked();
+        };
+        click_clear(cx);
+        assert!(!list_is_open(&app, cx), "thread: {thread}");
+        let kept = app.copied().1;
+        assert_eq!(kept.as_deref(), Some("sp-vpn"), "thread: {thread}");
+        click_clear(cx);
+        assert_eq!(app.copied().1, None, "thread: {thread}");
+    }
+}
+
+/// A click that came too early is told to come again, and the next one counts
+/// however fast it comes: macOS calls it the second of a double click.
+#[gpui::test]
+fn the_second_click_copies_when_the_first_came_too_early(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[vpn()]);
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "vpn");
+    let position = bounds(cx, panel, "fp-preview-password").center();
+    for (click_count, copies) in [(1, 0), (2, 1)] {
+        click_as(cx, panel, position, click_count);
+        assert_eq!(app.copied().0, copies, "click {click_count}");
+        if copies == 0 {
+            assert_eq!(status(cx), Some(tr!("quick.footer.nothing_copied.again")));
+        }
+        look(cx, panel);
+    }
+}
+
+/// Holding Return on something that fails leaves the bar saying so: the
+/// repeats of the key do not count as the key that comes after reading it.
+#[gpui::test]
+fn a_held_return_leaves_what_failed_in_the_bar(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[vpn()]);
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "vpn");
+    look(cx, panel);
+    app.pasteboard.fail_writes(true);
+    press(cx, panel, "enter");
+    let failed = |cx: &mut TestAppContext| app.vm(cx).read_with(cx, |vm, _| vm.error());
+    assert!(failed(cx).is_some(), "the test needs a failure");
+    hold(cx, panel, "enter", 40);
+    assert!(failed(cx).is_some(), "a repeat cleared it");
+    let_go(cx, panel, "enter");
+    press(cx, panel, "down");
+    assert_eq!(failed(cx), None, "the next key");
+}
+
 // --------------------------------------------- Return on a card or button --
 
 /// Tab takes the keyboard to the cards and the buttons. Return and Space
 /// press the one it is on, not the entry's main action, and the bar promises
-/// no other action meanwhile.
+/// no other action meanwhile. The keyboard stays on a card it pressed: the
+/// next Return would mean the entry's main action otherwise.
 #[gpui::test]
 fn return_presses_the_card_or_button_that_has_the_keyboard(cx: &mut TestAppContext) {
     let app = open_app(cx, &[sales()]);
@@ -286,10 +359,12 @@ fn return_presses_the_card_or_button_that_has_the_keyboard(cx: &mut TestAppConte
     assert_eq!(app.copied(), (1, Some(SENTINEL.to_string())));
     assert_eq!(cx.opened_url(), None, "and not the website");
     assert!(panel_is_open(cx));
-    assert!(in_the_search(cx, panel), "pressed, the card lets go of it");
-    tab(cx, panel, "tab", 2);
+    assert!(!in_the_search(cx, panel), "pressed, the card keeps it");
+    keys_at_once(cx, panel, "enter");
+    assert_eq!(app.copied(), (2, Some(SENTINEL.to_string())), "again");
+    assert_eq!(cx.opened_url(), None);
     keys_at_once(cx, panel, "space");
-    assert_eq!(app.copied().0, 2, "Space too");
+    assert_eq!(app.copied().0, 3, "Space too");
 
     // From the search backwards: "Actions", then "Clear now".
     click(cx, panel, "fp-search-line-text");
@@ -298,13 +373,67 @@ fn return_presses_the_card_or_button_that_has_the_keyboard(cx: &mut TestAppConte
     tab(cx, panel, "shift-tab", 1);
     keys_at_once(cx, panel, "enter");
     assert!(list_is_open(&app, cx), "Actions");
-    assert_eq!(app.copied().0, 2);
+    assert_eq!(app.copied().0, 3);
     keys_at_once(cx, panel, "escape");
     click(cx, panel, "fp-search-line-text");
     tab(cx, panel, "shift-tab", 2);
     keys_at_once(cx, panel, "enter");
     assert_eq!(app.copied().1, None, "Clear now");
     assert_eq!(cx.opened_url(), None);
+}
+
+/// Return on a card that may not copy yet leaves the keyboard on the card, so
+/// that the next Return means the card as well, and not the entry's main
+/// action. Tab moves the keyboard while the bar says what failed, and what
+/// changes in the vault meanwhile does not move it.
+#[gpui::test]
+fn the_keyboard_stays_on_a_card_whatever_the_panel_says(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales()]);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    type_into(cx, panel, "sales");
+    tab(cx, panel, "tab", 2);
+    keys_at_once(cx, panel, "enter");
+    assert_eq!(
+        app.copied().0,
+        0,
+        "the test needs a press that came too early"
+    );
+    assert_eq!(status(cx), Some(tr!("quick.footer.nothing_copied.again")));
+    assert!(!in_the_search(cx, panel), "the card lost the keyboard");
+    look(cx, panel);
+    keys_at_once(cx, panel, "enter");
+    assert_eq!(app.copied(), (1, Some(SENTINEL.to_string())));
+    assert_eq!(cx.opened_url(), None, "Return opened the website instead");
+
+    // A sync, and the end of the flash and of the copy's time.
+    app.state.update(cx, |_, cx| cx.notify());
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert!(!in_the_search(cx, panel), "a sync took the keyboard away");
+
+    // What failed is read with the key that moves on, and that key works.
+    click(cx, panel, "fp-search-line-text");
+    app.pasteboard.fail_writes(true);
+    keys(cx, panel, "cmd-shift-c");
+    assert!(app.vm(cx).read_with(cx, |vm, _| vm.error()).is_some());
+    keys_at_once(cx, panel, "tab");
+    assert!(!in_the_search(cx, panel), "Tab was swallowed");
+}
+
+/// The keys that move the selection and open the action list bring the
+/// keyboard back to the search: Return is for the row they go to.
+#[gpui::test]
+fn the_keys_that_select_bring_the_keyboard_back(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales(), entry("Presales wiki").user("nora")]);
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "sales");
+    for key in ["down", "up", "cmd-2", "cmd-1", "cmd-k"] {
+        tab(cx, panel, "tab", 1);
+        keys_at_once(cx, panel, key);
+        assert!(in_the_search(cx, panel), "{key}");
+    }
+    assert!(list_is_open(&app, cx));
 }
 
 /// The ring around the card with the keyboard is drawn whole, on every card.

@@ -26,21 +26,16 @@ quick:
     copy_password:
       en: Copy password
       de: Passwort kopieren
-    # With an empty search, neither ⏎ nor a copy acts on a production system.
-    prd_select_first:
-      en: "Production system: select it first (↓ or ⌘1)"
-      de: "Produktivsystem: erst wählen (↓ oder ⌘1)"
-    # In the place of the confirmation, when the clipboard is as it was.
+    # A key or a click came too early. The next one works. For a copy, in the
+    # place of the confirmation: the clipboard is as it was.
     nothing_copied:
-      # A copy key or a click came too early. The next one works.
       again:
         en: Nothing copied. Press again.
         de: Nichts kopiert. Erneut drücken.
-      # On a production system nobody picked. prd_select_first stands at the
-      # start of the same line and says what to do.
-      pick_first:
-        en: Nothing copied
-        de: Nichts kopiert
+    # The same for ⏎ on anything else.
+    press_again:
+      en: Too early. Press ⏎ again.
+      de: Zu früh. Drück noch einmal ⏎.
     # In the last five seconds of a one-time code. The preview counts down.
     waiting_for_code:
       en: The new code will be copied. Esc cancels.
@@ -73,7 +68,7 @@ quick:
     # The two buttons at the end of the bar.
     clear_now:
       en: Clear now
-      de: Jetzt löschen
+      de: Jetzt leeren
     actions:
       en: Actions
       de: Aktionen
@@ -85,12 +80,28 @@ quick:
     other_vaults:
       en: Other vaults aren't searched
       de: Andere Tresore werden nicht durchsucht
-  # The action list opens over the panel. While it is open the arrow keys and
-  # ⏎ are its own, so a reason in it names no keys.
-  action_list:
-    prd_select_first:
-      en: "Production system: first select it in the results"
-      de: "Produktivsystem: erst in der Trefferliste wählen"
+  # In the place of what ⏎ does, before anything happens to a production
+  # system: the same key once more is the answer. What it is about follows in
+  # the same line, quieter, as in "NHP 100 as N.WEISS".
+  question:
+    sign_in:
+      en: "Production: press %{keys} again to sign in"
+      de: "Produktion: noch einmal %{keys} zum Anmelden"
+    copy:
+      en: "Production: to copy, press %{keys} again"
+      de: "Produktion: zum Kopieren noch einmal %{keys}"
+    open:
+      en: "Production: to open, press %{keys} again"
+      de: "Produktion: zum Öffnen noch einmal %{keys}"
+    # The click was on a card or on a row of the action list.
+    click:
+      en: "Production: click again to confirm"
+      de: "Produktion: zum Bestätigen noch einmal klicken"
+    # The target is the system with its client, "NHP 100", or a title that
+    # begins with it.
+    about:
+      en: "%{target} as %{user}"
+      de: "%{target} als %{user}"
   results:
     same_matches:
       one:

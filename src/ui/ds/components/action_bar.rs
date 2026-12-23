@@ -1,8 +1,10 @@
 //! The action bar: the foot of the quick panel, one line of 44 points.
 //!
-//! At the left it says what Return does, one action with its key. While
-//! Return waits, or a decision is open, or the last action failed, that
-//! sentence stands there instead. Next to it is room for one short status.
+//! At the left it says what Return does, one action with its key. While the
+//! panel asks before a production system, or a decision is open, or the last
+//! action failed, that sentence stands there instead. A question stays whole,
+//! and what it is about, the system and the user, gives way next to it. Next
+//! to the sentence is room for one short status.
 //! When the line gets tight, the action gives what it can do without, such as
 //! the end of a long title or of the name before an `@`, but neither the
 //! client nor the user ([`Shortcut::gives_way`]). Only then does a status that
@@ -23,9 +25,10 @@
 //! [`ActionBar::description_text`], which the panel puts into the
 //! description of the element that has focus, since the texts in the bar are
 //! no nodes. What comes up by itself is an exception, since VoiceOver does not
-//! read a description again when it changes: what failed and what just
-//! happened are live texts ([`Announced`]), which it reads out as they
-//! appear, what failed at once.
+//! read a description again when it changes: a question, what failed and what
+//! just happened are live texts ([`Announced`]), which it reads out as they
+//! appear, a question and what failed at once. The same words again are read
+//! again when they are about something new ([`ActionBar::said`]).
 //!
 //! The keys of both ends are the caller's to say. The bar binds none.
 
@@ -40,6 +43,7 @@ use gpui_component::Icon;
 
 use super::announced::{Announced, announced};
 use super::button::ClickHandler;
+use super::fitted_text::{FittedText, GivesWay};
 use super::{Button, Shortcut};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
@@ -69,9 +73,19 @@ const DOT: &str = "\u{b7} ";
 const SENTENCE_SEPARATOR: &str = ". ";
 
 /// What stands at the left in place of the action.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum BarNotice {
-    /// Return waits, for a production system to be picked: ochre.
+    /// The panel asks before it acts on a production system: ochre, and read
+    /// out at once.
+    Asks {
+        /// What to press again, and what that does.
+        question: SharedString,
+        /// The system and the user, or the entry's title.
+        about: SharedString,
+        /// What of it gives way where the line gets tight.
+        gives: Vec<GivesWay>,
+    },
+    /// Something to mind before going on: ochre.
     Waits(SharedString),
     /// A decision is open: blue, and ochre once it is a day old. The text
     /// has to say how long it waits, since the glyph is the same.
@@ -80,16 +94,39 @@ pub enum BarNotice {
     Failed(SharedString),
 }
 
-impl BarNotice {
-    fn text(&self) -> &SharedString {
+/// What a question is about is an entry's, so it is left out.
+impl std::fmt::Debug for BarNotice {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Waits(text) | Self::Decision { text, .. } | Self::Failed(text) => text,
+            Self::Asks { question, .. } => formatter
+                .debug_struct("Asks")
+                .field("question", question)
+                .finish_non_exhaustive(),
+            Self::Waits(text) => formatter.debug_tuple("Waits").field(text).finish(),
+            Self::Decision { text, stale } => formatter
+                .debug_struct("Decision")
+                .field("text", text)
+                .field("stale", stale)
+                .finish(),
+            Self::Failed(text) => formatter.debug_tuple("Failed").field(text).finish(),
+        }
+    }
+}
+
+impl BarNotice {
+    /// The whole notice in words: a question with what it is about.
+    fn text(&self) -> SharedString {
+        match self {
+            Self::Asks {
+                question, about, ..
+            } => format!("{question}{SENTENCE_SEPARATOR}{about}").into(),
+            Self::Waits(text) | Self::Decision { text, .. } | Self::Failed(text) => text.clone(),
         }
     }
 
     fn color(&self, colors: &ColorSet) -> Hsla {
         match self {
-            Self::Waits(_) | Self::Decision { stale: true, .. } => {
+            Self::Asks { .. } | Self::Waits(_) | Self::Decision { stale: true, .. } => {
                 colors.status_attention_text.hsla
             }
             Self::Decision { stale: false, .. } => colors.status_decision_text.hsla,
@@ -100,7 +137,7 @@ impl BarNotice {
     /// Each has a shape of its own, so the color never carries it alone.
     fn glyph(&self) -> FpIcon {
         match self {
-            Self::Waits(_) => FpIcon::StatusAttention,
+            Self::Asks { .. } | Self::Waits(_) => FpIcon::StatusAttention,
             Self::Decision { .. } => FpIcon::StatusDecision,
             Self::Failed(_) => FpIcon::StatusDanger,
         }
@@ -175,6 +212,7 @@ pub struct ActionBar {
     notice: Option<BarNotice>,
     status: Option<BarStatus>,
     news: bool,
+    said: usize,
     on_clear: Option<ClickHandler>,
     actions: Option<(SharedString, ClickHandler)>,
     open_app: Option<(SharedString, ClickHandler)>,
@@ -189,6 +227,7 @@ impl ActionBar {
             notice: None,
             status: None,
             news: false,
+            said: 0,
             on_clear: None,
             actions: None,
             open_app: None,
@@ -218,6 +257,14 @@ impl ActionBar {
     /// that gives way where the line gets tight.
     pub fn news(mut self, news: bool) -> Self {
         self.news = news;
+        self
+    }
+
+    /// Another number for each thing the bar has to say. VoiceOver reads the
+    /// same words again when the number is another one: the second of two
+    /// copies is news too.
+    pub fn said(mut self, said: usize) -> Self {
+        self.said = said;
         self
     }
 
@@ -328,35 +375,66 @@ fn sentence(glyph: Option<FpIcon>, text: SharedString, color: Hsla) -> Div {
                 .size(u(GLYPH))
                 .text_color(color)
         }))
-        .child(div().min_w(px(0.)).truncate().child(text))
+        .child(
+            div()
+                .debug_selector(|| "fp-action-bar-sentence".into())
+                .min_w(px(0.))
+                .truncate()
+                .child(text),
+        )
 }
 
-/// The notice at the left. Only what failed is a node, which VoiceOver reads
-/// out at once.
-fn notice_line(id: &ElementId, notice: &BarNotice, colors: &ColorSet) -> AnyElement {
-    let line = sentence(
-        Some(notice.glyph()),
-        notice.text().clone(),
-        notice.color(colors),
-    )
+/// What a question is about, quieter than the question. It gets shorter
+/// before the question loses a letter.
+fn about(text: SharedString, gives: Vec<GivesWay>, colors: &ColorSet) -> Div {
+    let mut about = div()
+        .debug_selector(|| "fp-action-bar-about".into())
+        .min_w(px(0.))
+        .pl(u(dimension::SPACE_4))
+        .text_style(TextStyle::Callout)
+        .text_color(colors.text_primary.hsla)
+        .child(FittedText::new(text, gives));
+    about.style().flex_shrink = Some(GIVES_WAY);
+    about
+}
+
+/// The notice at the left. A question and what failed are nodes, which
+/// VoiceOver reads out at once. `said` counts them ([`ActionBar::said`]).
+fn notice_line(id: &ElementId, said: usize, notice: &BarNotice, colors: &ColorSet) -> AnyElement {
+    let color = notice.color(colors);
+    let line = match notice {
+        BarNotice::Asks {
+            question,
+            about: of,
+            gives,
+        } => sentence(Some(notice.glyph()), question.clone(), color).child(about(
+            of.clone(),
+            gives.clone(),
+            colors,
+        )),
+        _ => sentence(Some(notice.glyph()), notice.text(), color),
+    }
     .text_style(TextStyle::Headline)
-    .id((id.clone(), "notice"));
+    .id((id.clone(), SharedString::from(format!("notice-{said}"))));
     match notice {
-        BarNotice::Failed(text) => failure(line, text).into_any_element(),
+        BarNotice::Asks { .. } | BarNotice::Failed(_) => {
+            at_once(line, notice.text()).into_any_element()
+        }
         BarNotice::Waits(_) | BarNotice::Decision { .. } => line.into_any_element(),
     }
 }
 
-/// `line` with what failed: VoiceOver reads `text` out at once.
-fn failure(line: Stateful<Div>, text: &SharedString) -> Announced {
-    announced(line, text.clone(), Live::Assertive)
+/// `line` with a question or with what failed: VoiceOver reads `text` out at
+/// once.
+fn at_once(line: Stateful<Div>, text: SharedString) -> Announced {
+    announced(line, text, Live::Assertive)
 }
 
 /// `line` with what just happened: VoiceOver reads `text` out when it is done
 /// with what it says. The seconds until a copy is cleared count down and are
 /// not in it.
-fn happened(line: Stateful<Div>, text: &SharedString) -> Announced {
-    announced(line, text.clone(), Live::Polite)
+fn happened(line: Stateful<Div>, text: SharedString) -> Announced {
+    announced(line, text, Live::Polite)
 }
 
 /// A notice on a page of the panel, with the glyph and the color it has in
@@ -381,10 +459,10 @@ pub fn page_notice(id: impl Into<ElementId>, notice: &BarNotice, colors: &ColorS
         )
         // Lines of a page are centered. Two of a notice begin next to the
         // glyph.
-        .child(div().min_w(px(0.)).text_left().child(notice.text().clone()));
+        .child(div().min_w(px(0.)).text_left().child(notice.text()));
     match notice {
-        BarNotice::Failed(text) => failure(line, text),
-        BarNotice::Waits(text) | BarNotice::Decision { text, .. } => happened(line, text),
+        BarNotice::Asks { .. } | BarNotice::Failed(_) => at_once(line, notice.text()),
+        BarNotice::Waits(_) | BarNotice::Decision { .. } => happened(line, notice.text()),
     }
 }
 
@@ -394,7 +472,7 @@ impl RenderOnce for ActionBar {
         let buttons = self.buttons();
         let news = self.news && self.status.is_some();
         let lead: Option<AnyElement> = match (self.notice, self.primary) {
-            (Some(notice), _) => Some(notice_line(&self.id, &notice, colors)),
+            (Some(notice), _) => Some(notice_line(&self.id, self.said, &notice, colors)),
             (None, Some(action)) => Some(
                 if news {
                     action.cut_off()
@@ -410,8 +488,8 @@ impl RenderOnce for ActionBar {
         };
         // A note shows whole or not at all: next to an item that is as high
         // as the line and takes no width, it wraps out of the line when it
-        // does not fit.
-        let whole = matches!(self.status, Some(BarStatus::Note(_)));
+        // does not fit. One that is news has to show, and is cut off.
+        let whole = matches!(self.status, Some(BarStatus::Note(_))) && !news;
         let status = self.status.map(|status| {
             let color = status.color(colors);
             let (first, rest) = status.texts();
@@ -420,7 +498,8 @@ impl RenderOnce for ActionBar {
                 .when(whole, |said| said.flex_none().whitespace_nowrap());
             [
                 Some(if news {
-                    happened(said.id((self.id.clone(), "said")), first).into_any_element()
+                    let id = SharedString::from(format!("said-{}", self.said));
+                    happened(said.id((self.id.clone(), id)), first.clone()).into_any_element()
                 } else {
                     said.into_any_element()
                 }),
@@ -459,18 +538,16 @@ impl RenderOnce for ActionBar {
                     .gap(u(dimension::SPACE_12))
                     .flex_1()
                     .min_w(px(0.))
-                    // Unless there is news, the action gives way first, down
-                    // to what it cannot do without: the least its content
-                    // takes, and never more than there is.
+                    // The action gives way first: down to what it cannot do
+                    // without, the least its content takes, and never more
+                    // than there is. Next to news it goes altogether.
                     .child(
                         div()
                             .debug_selector(|| "fp-action-bar-lead".into())
                             .flex()
                             .max_w_full()
+                            .when(news, |this| this.min_w(px(0.)).overflow_hidden())
                             .map(|mut this| {
-                                if news {
-                                    return this.min_w(px(0.)).overflow_hidden();
-                                }
                                 this.style().flex_shrink = Some(GIVES_WAY);
                                 this
                             })
@@ -488,11 +565,7 @@ impl RenderOnce for ActionBar {
                             .flex_1()
                             .min_w(px(0.))
                             .map(|mut this| {
-                                let style = this.style();
-                                style.flex_basis = Some(gpui::Length::Auto);
-                                if news {
-                                    style.flex_shrink = Some(0.);
-                                }
+                                this.style().flex_basis = Some(gpui::Length::Auto);
                                 this
                             })
                             .h(u(STATUS_LINE))
@@ -531,6 +604,14 @@ mod tests {
 
     fn sign_in() -> Shortcut {
         Shortcut::from_keystroke("enter", text("Sign in to NHP, client 100 as N.WEISS"))
+    }
+
+    fn question() -> BarNotice {
+        BarNotice::Asks {
+            question: text("Production: press \u{23ce} again to sign in"),
+            about: text("NHP 100 as N.WEISS"),
+            gives: Vec::new(),
+        }
     }
 
     fn full() -> ActionBar {
@@ -585,13 +666,13 @@ mod tests {
             "\u{23ce} Sign in to NHP, client 100 as N.WEISS. \
              Password copied · cleared in 10 s"
         );
-        let waits = BarNotice::Waits(text("Production system: select it first."));
         assert_eq!(
             full()
-                .notice(waits)
+                .notice(question())
                 .status(BarStatus::Note(text("2 identical matches")))
                 .description_text(),
-            "Production system: select it first. 2 identical matches"
+            "Production: press \u{23ce} again to sign in. NHP 100 as N.WEISS. \
+             2 identical matches"
         );
         assert_eq!(ActionBar::new("bar").description_text(), "");
         assert_eq!(
@@ -626,15 +707,25 @@ mod tests {
         (words.to_string(), node.live().expect("a live node"))
     }
 
-    /// What failed is read out at once, and what just happened when VoiceOver
-    /// is done with what it says. Nothing else in the bar is a node, so of
-    /// the seconds, which count down, it hears nothing.
+    /// What a question is about is an entry's, and the log gets none of it.
+    #[test]
+    fn the_log_does_not_say_what_a_question_is_about() {
+        let shown = format!("{:?}", question());
+        assert!(shown.contains("Production"), "{shown}");
+        for secret in ["NHP", "100", "N.WEISS"] {
+            assert!(!shown.contains(secret), "{shown}");
+        }
+    }
+
+    /// A question and what failed are read out at once, and what just happened
+    /// when VoiceOver is done with what it says. Nothing else in the bar is a
+    /// node, so of the seconds, which count down, it hears nothing.
     #[gpui::test]
     fn what_failed_and_what_just_happened_are_read_out(cx: &mut TestAppContext) {
         let line = || div().id("line");
-        let failed = read_out(failure(line(), &text("SAP GUI didn't start.")));
+        let failed = read_out(at_once(line(), text("SAP GUI didn't start.")));
         assert_eq!(failed, ("SAP GUI didn't start.".into(), Live::Assertive));
-        let copied = read_out(happened(line(), &text("Password copied")));
+        let copied = read_out(happened(line(), text("Password copied")));
         assert_eq!(copied, ("Password copied".into(), Live::Polite));
 
         let nodes = |cx: &mut TestAppContext, bar: fn() -> ActionBar| {
@@ -647,14 +738,61 @@ mod tests {
             full().notice(BarNotice::Failed(text("SAP GUI didn't start.")))
         });
         assert_eq!(failed, [("SAP GUI didn't start.".into(), Live::Assertive)]);
-        let waits = nodes(cx, || {
-            full().notice(BarNotice::Waits(text("Select it first")))
-        });
-        assert_eq!(
-            waits,
-            [],
-            "it comes with the row, whose description says it"
+        let asked = nodes(cx, || full().notice(question()));
+        let words = "Production: press \u{23ce} again to sign in. NHP 100 as N.WEISS";
+        assert_eq!(asked, [(words.into(), Live::Assertive)]);
+    }
+
+    /// VoiceOver reads a live text when it comes up and when its words change.
+    /// So the same words about something new come up as another node, and stay
+    /// one node for as long as it is the same thing.
+    #[gpui::test]
+    fn the_same_words_are_read_out_again(cx: &mut TestAppContext) {
+        let ids = |cx: &mut TestAppContext, said: usize, notice: Option<BarNotice>| {
+            probe::in_frame(cx, move |_, cx| {
+                let colors = cx.ds().colors;
+                let id = ElementId::from("bar");
+                let notice = notice.clone().unwrap_or_else(question);
+                let mut line = notice_line(&id, said, &notice, colors);
+                line.downcast_mut::<Announced>()
+                    .and_then(|line| gpui::Element::id(line))
+                    .expect("an id")
+            })
+        };
+        let failed = || Some(BarNotice::Failed(text("SAP GUI didn't start.")));
+        assert_eq!(ids(cx, 1, failed()), ids(cx, 1, failed()));
+        assert_ne!(ids(cx, 1, failed()), ids(cx, 2, failed()));
+        assert_ne!(ids(cx, 1, None), ids(cx, 2, None));
+    }
+
+    /// The question stays whole for as long as there is room for it, and what
+    /// it is about gives way next to it, before the buttons lose anything.
+    #[gpui::test]
+    fn a_question_stays_whole_and_what_it_is_about_gives_way(cx: &mut TestAppContext) {
+        let mut questions = Vec::new();
+        let mut abouts = Vec::new();
+        for width in [900., 640., 560., 300.] {
+            let cx = probe::window(cx, move |_, _| {
+                let bar = ActionBar::new("bar")
+                    .notice(question())
+                    .on_clear(|_, _, _| {})
+                    .actions("cmd-k", |_, _, _| {});
+                div().w(u(width)).child(bar).into_any_element()
+            });
+            let mut part = |name| cx.debug_bounds(name).expect(name);
+            let (asked, of) = (part("fp-action-bar-sentence"), part("fp-action-bar-about"));
+            let end = part("fp-action-bar-buttons");
+            assert!(asked.right() <= of.left(), "{width}");
+            assert!(of.right() <= end.left(), "{width}: over the buttons");
+            questions.push(asked.size.width);
+            abouts.push(of.size.width);
+        }
+        assert_eq!(questions[..3], [questions[0]; 3], "{abouts:?}");
+        assert!(
+            abouts[1] <= abouts[0] && abouts[2] < abouts[1],
+            "{abouts:?}"
         );
+        assert!(questions[3] < questions[0], "then the question");
     }
 
     /// On a page a notice has the glyph and the color it has in the bar, and
@@ -709,6 +847,55 @@ mod tests {
         }
         assert!(widths.iter().all(|w| *w > px(100.)), "{widths:?}");
         assert!(leads[3] < leads[0], "{leads:?}");
+    }
+
+    /// Where there is no room for the news either, the seconds go, then the
+    /// end of the sentence. It never lies over the buttons.
+    #[gpui::test]
+    fn news_never_lies_over_the_buttons(cx: &mut TestAppContext) {
+        let statuses: [fn() -> BarStatus; 3] = [
+            || BarStatus::copied(text("Selected text copied"), Some(10)),
+            || BarStatus::Mind(text("Nothing copied. Press again.")),
+            || BarStatus::Note(text("The new code will be copied. Esc cancels.")),
+        ];
+        for status in statuses {
+            for width in [400., 340., 280.] {
+                let cx = probe::window(cx, move |_, _| {
+                    let bar = full().status(status()).news(true);
+                    div().w(u(width)).child(bar).into_any_element()
+                });
+                let mut part = |name| cx.debug_bounds(name).expect(name);
+                let (said, line) = (part("fp-action-bar-said"), part("fp-action-bar-status"));
+                let end = part("fp-action-bar-buttons");
+                assert!(line.right() <= end.left(), "{width}");
+                assert!(said.right() <= end.left(), "{width}: over the buttons");
+                assert_eq!(said.top(), line.top(), "{width}: gone");
+                assert!(said.size.width > px(0.), "{width}: nothing left of it");
+            }
+        }
+    }
+
+    /// An action with nothing that gives way, such as a long user name that is
+    /// no address, is cut where the buttons begin.
+    #[gpui::test]
+    fn an_action_never_lies_over_the_buttons(cx: &mut TestAppContext) {
+        const USER: &str = "NORA_WEISS_ADMINISTRATION_NORDHAFEN_LOGISTIK_EUROPA";
+        for width in [900., 480., 320.] {
+            let cx = probe::window(cx, move |_, _| {
+                let words = format!("Sign in to NHP, client 100 as {USER}");
+                let bar = ActionBar::new("bar")
+                    .primary(Shortcut::from_keystroke("enter", words))
+                    .on_clear(|_, _, _| {})
+                    .actions("cmd-k", |_, _, _| {});
+                div().w(u(width)).child(bar).into_any_element()
+            });
+            let word = cx.debug_bounds("fp-shortcut-label").expect("the words");
+            let end = cx
+                .debug_bounds("fp-action-bar-buttons")
+                .expect("the buttons");
+            assert!(word.right() <= end.left(), "{width}: over the buttons");
+            assert!(word.size.width > px(0.), "{width}");
+        }
     }
 
     /// The bar is 44 points high in every state and stays on one line in a

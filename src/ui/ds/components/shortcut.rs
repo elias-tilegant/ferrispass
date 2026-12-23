@@ -144,7 +144,11 @@ impl RenderOnce for Shortcut {
             .text_style(TextStyle::Callout)
             .text_color(cx.ds().colors.text_secondary.hsla);
         let mut pair = match self.layout {
-            Layout::Pair | Layout::Fitted => pair.children(keycaps).child(label),
+            Layout::Pair => pair.children(keycaps).child(label),
+            Layout::Fitted => pair
+                .min_w(px(0.))
+                .children(keycaps)
+                .child(label.min_w(px(0.))),
             Layout::CutOff => pair
                 .min_w(px(0.))
                 .children(keycaps)

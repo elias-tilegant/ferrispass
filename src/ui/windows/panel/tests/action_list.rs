@@ -12,18 +12,15 @@ use super::apps::{
 use super::*;
 use crate::app::services::one_time_code::test_clock;
 use crate::app::unlock::locked_panel::RETURN_SETTLE;
-use crate::ui::vm::panel::{PanelError, Permit, Value};
+use crate::ui::vm::panel::{PanelError, Press, Value};
 
-/// The commands of the open list, in its order, with whether each is
-/// available.
-fn rows(cx: &mut TestAppContext) -> Vec<(CommandId, bool)> {
+/// The commands of the open list, in its order.
+fn rows(cx: &mut TestAppContext) -> Vec<CommandId> {
     let vm = cx.update(|cx| for_test(cx).1).expect("the model");
     vm.read_with(cx, |vm, _| {
         let rows = vm.actions().map(|actions| actions.rows().to_vec());
-        rows.unwrap_or_default()
-            .iter()
-            .map(|row| (row.command, row.reason.is_none()))
-            .collect()
+        let rows = rows.unwrap_or_default();
+        rows.iter().map(|row| row.command).collect()
     })
 }
 
@@ -59,7 +56,7 @@ fn go_to(cx: &mut TestAppContext, panel: AnyWindowHandle, command: CommandId) {
 fn selector(cx: &mut TestAppContext, command: CommandId) -> &'static str {
     let at = rows(cx)
         .iter()
-        .position(|(listed, _)| *listed == command)
+        .position(|listed| *listed == command)
         .expect("in the list");
     Box::leak(format!("fp-action-{at}").into_boxed_str())
 }
@@ -224,11 +221,8 @@ fn the_list_holds_what_the_entry_has(cx: &mut TestAppContext) {
         type_into(cx, panel, query);
         keys(cx, panel, "cmd-k");
         let rows = rows(cx);
-        assert!(rows.iter().all(|(_, available)| *available), "{rows:?}");
         keys(cx, panel, "cmd-k");
-        rows.into_iter()
-            .map(|(command, _)| command)
-            .collect::<Vec<_>>()
+        rows
     };
     let app_commands = [
         CommandId::APP_GENERATE_PASSWORD,
@@ -396,7 +390,7 @@ fn a_system_with_a_website_lists_open_address(cx: &mut TestAppContext) {
     let panel = app.open_panel(cx);
     type_into(cx, panel, "nhq");
     keys(cx, panel, "cmd-k");
-    let listed: Vec<CommandId> = rows(cx).into_iter().map(|(command, _)| command).collect();
+    let listed = rows(cx);
     assert!(listed.contains(&CommandId::ENTRY_OPEN_URL), "{listed:?}");
     assert!(
         !listed.contains(&CommandId::ENTRY_OPEN_WEBSITE),
@@ -406,6 +400,59 @@ fn a_system_with_a_website_lists_open_address(cx: &mut TestAppContext) {
     keys(cx, panel, "enter");
     assert_eq!(cx.opened_url().as_deref(), Some("https://nhq.example"));
     assert!(!panel_is_open(cx), "the website takes over");
+}
+
+/// A web login with a whole SAP connection in protected fields: the panel
+/// shows no system, so its list offers no sign-in to one, which would tell
+/// what the fields hold. Each row does what it says, whatever Return does.
+#[gpui::test]
+fn a_connection_in_protected_fields_is_no_row(cx: &mut TestAppContext) {
+    let app = open_app(
+        cx,
+        &[entry("Nordhafen portal")
+            .user("N.WEISS")
+            .password("sp-erp")
+            .url("https://erp.example.com")
+            .protected("SAP_HOST", "nhp.example")
+            .protected("SAP_INSTANCE", "00")
+            .protected("SAP_SID", "NHP")],
+    );
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "nordhafen");
+    look(cx, panel);
+    keys(cx, panel, "cmd-k");
+    let listed = rows(cx);
+    assert!(!listed.contains(&CommandId::ENTRY_SAP_LOGIN), "{listed:?}");
+    assert_eq!(listed.first(), Some(&CommandId::ENTRY_OPEN_WEBSITE));
+    keys(cx, panel, "escape");
+    run_command_at_once(cx, panel, CommandId::ENTRY_SAP_LOGIN);
+    assert_eq!(cx.opened_url(), None, "a sign-in opened the website");
+    assert!(launches().is_empty());
+    run_command_at_once(cx, panel, CommandId::ENTRY_OPEN_WEBSITE);
+    assert_eq!(cx.opened_url().as_deref(), Some("https://erp.example.com"));
+}
+
+/// While the list lies over the card of the one-time code, nothing draws its
+/// ring ten times a second. It goes on when the list closes.
+#[gpui::test]
+fn the_ring_of_the_code_rests_behind_the_list(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales()]);
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "sales");
+    look(cx, panel);
+    let ticks_in_a_second = |cx: &mut TestAppContext| {
+        super::apps::reset();
+        for _ in 0..10 {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+        }
+        super::apps::otp_ticks()
+    };
+    assert!(ticks_in_a_second(cx) >= 9, "the test needs the ring");
+    keys(cx, panel, "cmd-k");
+    assert!(ticks_in_a_second(cx) <= 1, "it ticks behind the list");
+    keys(cx, panel, "cmd-k");
+    assert!(ticks_in_a_second(cx) >= 9, "it stopped for good");
 }
 
 /// A web login that a protected field makes a production system: the row of
@@ -422,7 +469,7 @@ fn the_row_of_return_goes_by_what_the_panel_shows(cx: &mut TestAppContext) {
             .starred()],
     );
     let panel = app.open_panel(cx);
-    keys(cx, panel, "down cmd-k");
+    keys(cx, panel, "cmd-1 cmd-k");
     assert_eq!(main_action(cx), Some(CommandId::ENTRY_OPEN_WEBSITE));
     assert_eq!(stands_on(cx), Some(CommandId::ENTRY_OPEN_WEBSITE));
     keys(cx, panel, "enter");
@@ -445,7 +492,7 @@ fn the_bar_says_what_the_selected_row_does_and_return_does_it(cx: &mut TestAppCo
     keys(cx, panel, "cmd-k");
     assert_eq!(words(cx), sentence, "the row of Return");
     let listed = rows(cx);
-    for (at, (command, _)) in listed.iter().enumerate() {
+    for (at, command) in listed.iter().enumerate() {
         assert_eq!(stands_on(cx), Some(*command));
         if at > 0 {
             let label = crate::app::registry::command(*command).expect("a command");
@@ -456,7 +503,7 @@ fn the_bar_says_what_the_selected_row_does_and_return_does_it(cx: &mut TestAppCo
     }
     assert_eq!(
         stands_on(cx),
-        listed.last().map(|(command, _)| *command),
+        listed.last().copied(),
         "the arrows stop at the end"
     );
     keys(cx, panel, "escape");
@@ -515,28 +562,23 @@ fn a_copy_key_works_over_the_open_list(cx: &mut TestAppContext) {
 
 // ------------------------------------------- the same question as the key --
 
-/// A production system nobody picked: every row that touches a secret, the
-/// row of Return among them, is listed as not available and says why. The
-/// bar gives the reason of the selected one, and neither Return nor a click
-/// runs any, however often. The rows that touch none work. Picked, all are
-/// available.
+/// The rows are the same for a production system nobody picked. Each that
+/// touches a secret, the row of Return among them, asks first, and the list
+/// stays open meanwhile: with Return and with a click, and the click takes
+/// the arrows along, so that Return means the same row. The rows that touch
+/// none run at once.
 #[gpui::test]
-fn a_waiting_production_system_runs_no_row_that_touches_a_secret(cx: &mut TestAppContext) {
+fn a_row_on_an_unpicked_production_system_asks_first(cx: &mut TestAppContext) {
     let app = open_app(cx, &[production()]);
     let panel = app.open_panel(cx);
     look(cx, panel);
     keys(cx, panel, "cmd-k");
-    let listed = rows(cx);
-    for (command, available) in &listed {
-        assert_eq!(*available, !command.waits_for_the_row(), "{command:?}");
-    }
-    let waiting: Vec<CommandId> = listed
-        .iter()
-        .filter(|(_, available)| !available)
-        .map(|(command, _)| *command)
+    let asking: Vec<CommandId> = rows(cx)
+        .into_iter()
+        .filter(|command| command.waits_for_the_row())
         .collect();
     assert_eq!(
-        waiting,
+        asking,
         [
             CommandId::ENTRY_SAP_LOGIN,
             CommandId::ENTRY_COPY_USERNAME,
@@ -544,24 +586,21 @@ fn a_waiting_production_system_runs_no_row_that_touches_a_secret(cx: &mut TestAp
             CommandId::ENTRY_COPY_CODE,
         ]
     );
-    for command in waiting {
+    for command in asking {
         go_to(cx, panel, command);
-        let bar_now = bar(cx);
-        assert_eq!(bar_now.action, None, "{command:?}: the bar promises it");
-        assert_eq!(
-            bar_now.notice,
-            Some(BarNotice::Waits(tr!("quick.action_list.prd_select_first"))),
-            "{command:?}"
-        );
-        for _ in 0..3 {
-            keys(cx, panel, "enter");
-        }
-        // A click moves the arrows there, so that the bar says why.
+        assert!(bar(cx).action.is_some(), "{command:?}: what the row does");
+        keys(cx, panel, "enter");
+        let asks = match command {
+            CommandId::ENTRY_SAP_LOGIN => sign_in_question(),
+            _ => Some(tr!("quick.question.copy", keys = "\u{23ce}")),
+        };
+        assert_eq!(question(cx), asks, "{command:?}: Return");
         keys(cx, panel, "down");
+        assert_eq!(question(cx), None, "{command:?}: another row");
         let row = selector(cx, command);
         click(cx, panel, row);
+        assert_eq!(question(cx), Some(tr!("quick.question.click")));
         assert_eq!(stands_on(cx), Some(command), "{command:?}: a click");
-        assert_eq!(bar(cx).notice, bar_now.notice, "{command:?}: a click");
         assert!(is_open(cx), "{command:?} closed the list");
         assert_eq!(app.copied().0, 0, "{command:?} copied");
         assert!(launches().is_empty(), "{command:?} signed in");
@@ -571,12 +610,18 @@ fn a_waiting_production_system_runs_no_row_that_touches_a_secret(cx: &mut TestAp
     keys(cx, panel, "enter");
     assert_eq!(app.copied(), (1, Some("https://nhp.example".to_string())));
 
-    // ↓ in the results is the pick; in the list it was not.
+    // The answer: the same press on the same row again.
     assert!(!app.vm(cx).read_with(cx, |vm, _| vm.is_explicit()));
-    keys(cx, panel, "down cmd-k");
-    assert!(rows(cx).iter().all(|(_, available)| *available));
+    go_to(cx, panel, CommandId::ENTRY_COPY_PASSWORD);
+    let row = selector(cx, CommandId::ENTRY_COPY_PASSWORD);
+    click(cx, panel, row);
+    click(cx, panel, row);
+    assert_eq!(app.copied(), (2, Some("sp-prd".to_string())));
+    assert!(!is_open(cx), "it has run");
+    keys(cx, panel, "cmd-k enter");
+    assert_eq!(question(cx), sign_in_question());
     keys(cx, panel, "enter");
-    assert_eq!(launches().len(), 1, "picked, Return signs in");
+    assert_eq!(launches().len(), 1);
 }
 
 /// The list opened right after typing runs nothing that touches a secret
@@ -631,14 +676,14 @@ fn the_list_waits_the_same_300_ms(cx: &mut TestAppContext) {
     keys_at_once(cx, panel, "cmd-k enter");
     assert!(launches().is_empty(), "signed in at once");
     assert!(is_open(cx));
+    assert_eq!(status(cx), Some(tr!("quick.footer.press_again")));
     cx.executor().advance_clock(RETURN_SETTLE);
     keys_at_once(cx, panel, "enter");
     assert_eq!(launches().len(), 1);
 }
 
-/// Every row asks `PanelVm::permit` or `PanelVm::return_runs`, also one that
-/// the list would have offered a moment ago: a command that is no longer
-/// permitted runs nothing, whoever calls for it.
+/// Every row goes through `PanelVm::press`, also one the list does not offer:
+/// a command the model does not let through runs nothing, whoever calls for it.
 #[gpui::test]
 fn no_row_gets_past_the_question(cx: &mut TestAppContext) {
     let app = open_app(cx, &[production()]);
@@ -652,10 +697,10 @@ fn no_row_gets_past_the_question(cx: &mut TestAppContext) {
         CommandId::ENTRY_COPY_PASSWORD,
         CommandId::ENTRY_COPY_CODE,
     ] {
-        let permit = app
-            .vm(cx)
-            .read_with(cx, |vm, _| vm.permit(command, false, now));
-        assert_ne!(permit, Permit::Granted, "{command:?}");
+        // On a copy, so that this press asks nothing in the panel.
+        let mut vm = app.vm(cx).read_with(cx, |vm, _| vm.clone());
+        let press = vm.press(command, PressedBy::Return, false, now);
+        assert!(!matches!(press, Press::Run(_)), "{command:?}: {press:?}");
         run_command_at_once(cx, panel, command);
         assert_eq!(app.copied().0, 0, "{command:?}");
         assert!(launches().is_empty(), "{command:?}");
@@ -710,6 +755,36 @@ fn what_failed_shows_in_the_bar_and_not_behind_the_list(cx: &mut TestAppContext)
     click(cx, panel, "fp-action-bar-buttons");
     assert!(is_open(cx));
     assert_eq!(bar(cx).notice, None, "it stands over what Return does now");
+}
+
+/// A sync takes the password away while its row is on the screen. A click on
+/// the row that is still drawn says that there is none, in the bar, and the
+/// list does not stay in front of that.
+#[gpui::test]
+fn a_row_whose_value_is_gone_closes_the_list(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales()]);
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "sales");
+    keys(cx, panel, "cmd-k");
+    look(cx, panel);
+    app.change(cx, "Salesforce", |entry| {
+        entry.set_protected(fields::PASSWORD, "");
+    });
+    assert!(is_open(cx), "the test needs the list still open");
+    let shown = app.id(cx, "Salesforce");
+    let view = cx.update(|cx| view_for_test(cx)).expect("the view");
+    panel
+        .update(cx, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.click_row(CommandId::ENTRY_COPY_PASSWORD, Some(&shown), window, cx);
+            });
+        })
+        .expect("the panel");
+    cx.run_until_parked();
+    assert_eq!(app.copied().0, 0);
+    let error = PanelError::NothingToCopy(Value::Password);
+    assert_eq!(bar(cx).notice, Some(BarNotice::Failed(error.text())));
+    assert!(!is_open(cx));
 }
 
 // ----------------------------------------------------------- VoiceOver --

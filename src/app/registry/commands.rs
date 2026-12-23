@@ -2,8 +2,8 @@
 //! label in `locales/action.yml`; the tests check that the three agree.
 
 use super::{
-    CommandCtx, CommandId, CommandSpec, Enablement, Selection, Surface, TargetKind, UrlKind,
-    primary_command,
+    AsksFirst, CommandCtx, CommandId, CommandSpec, Enablement, Selection, Surface, TargetKind,
+    UrlKind, primary_command,
 };
 use crate::tr;
 
@@ -41,7 +41,7 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         keys: &["enter"],
         surfaces: &[Surface::Panel],
         target: TargetKind::Entry,
-        enabled: primary,
+        enabled: any_entry,
         touches_secret: true,
     },
     // The main actions of SAP systems and web logins. They have no keys and
@@ -244,36 +244,34 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
     },
 ];
 
-/// The reason a command waits on a production system from an empty search.
-/// Quick Access shows it in the bar at its bottom.
-const SELECT_PRODUCTION_FIRST: &str = "quick.footer.prd_select_first";
-
-/// From an empty search, nothing that touches a secret, and no copy of the
-/// user name, acts on a production system the user has not picked. Typing in
-/// the search lifts the rule, and so does picking the row with the arrow
-/// keys or Cmd+1 to Cmd+9. A production system that is selected because it
-/// came first, or because it is the only match, stays behind it.
+/// Whether `command` asks before it acts on a production system, and why.
 ///
-/// The one place the rule is written down: every command it covers asks here
-/// for its availability, `applies` being whether the entry has what the
-/// command needs.
-fn once_picked(ctx: &CommandCtx, applies: impl FnOnce(&Selection) -> bool) -> Enablement {
-    match entry(ctx) {
-        Some(selection) if applies(selection) => {
-            if ctx.query_empty && selection.kind.is_production() && !selection.explicit {
-                Enablement::Disabled(SELECT_PRODUCTION_FIRST)
-            } else {
-                Enablement::Enabled
-            }
-        }
-        _ => Enablement::Hidden,
+/// Signing in always asks, however the row was selected. It asks once for
+/// each system until the vault locks; which ones were answered is the
+/// surface's to remember. From an empty search every command that touches a
+/// secret, the copy of the user name and whatever Return does ask as well,
+/// as long as nobody has picked the row with the arrow keys, Cmd+1 to Cmd+9
+/// or a click. A production system that is selected because it came first, or
+/// because it is the only entry, has not been picked.
+///
+/// Return is asked about as [`CommandId::ENTRY_PRIMARY`]. This is the one
+/// place the rule is written down.
+pub(super) fn asks_first(command: CommandId, ctx: &CommandCtx) -> Option<AsksFirst> {
+    let selection = entry(ctx).filter(|selection| selection.kind.is_production())?;
+    let by_return = command == CommandId::ENTRY_PRIMARY;
+    let runs = if by_return {
+        primary_command(selection)
+    } else {
+        command
+    };
+    let unpicked = ctx.query_empty && !selection.explicit;
+    if runs == CommandId::ENTRY_SAP_LOGIN {
+        Some(AsksFirst::SignIn)
+    } else if unpicked && (by_return || runs.waits_for_the_row()) {
+        Some(AsksFirst::Unpicked)
+    } else {
+        None
     }
-}
-
-/// Return. The rule covers every main action, whether it touches a secret or
-/// not: what Return does on a row nobody picked is never a surprise.
-fn primary(ctx: &CommandCtx) -> Enablement {
-    once_picked(ctx, |_| true)
 }
 
 /// Why a sync waits. The menu bar item shows it for the greyed out command.
@@ -309,9 +307,10 @@ fn shown_if(applies: bool) -> Enablement {
 // action, so `primary_command` says when they can work.
 
 fn sap_system(ctx: &CommandCtx) -> Enablement {
-    once_picked(ctx, |selection| {
-        primary_command(selection) == CommandId::ENTRY_SAP_LOGIN
-    })
+    shown_if(
+        entry(ctx)
+            .is_some_and(|selection| primary_command(selection) == CommandId::ENTRY_SAP_LOGIN),
+    )
 }
 
 fn web_login(ctx: &CommandCtx) -> Enablement {
@@ -330,15 +329,15 @@ fn without_an_entry(ctx: &CommandCtx) -> Enablement {
 }
 
 fn with_password(ctx: &CommandCtx) -> Enablement {
-    once_picked(ctx, |selection| selection.has_password)
+    shown_if(entry(ctx).is_some_and(|selection| selection.has_password))
 }
 
 fn with_username(ctx: &CommandCtx) -> Enablement {
-    once_picked(ctx, |selection| selection.has_username)
+    shown_if(entry(ctx).is_some_and(|selection| selection.has_username))
 }
 
 fn with_one_time_code(ctx: &CommandCtx) -> Enablement {
-    once_picked(ctx, |selection| selection.has_otp)
+    shown_if(entry(ctx).is_some_and(|selection| selection.has_otp))
 }
 
 fn with_address(ctx: &CommandCtx) -> Enablement {

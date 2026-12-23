@@ -24,13 +24,17 @@
 //! 5. Cmd+W and Escape close the panel and nothing else: no vault is locked,
 //!    the app is neither hidden nor unhidden, and the main window stays as
 //!    it was. Cmd+M minimizes nothing while the panel is in front.
-//! 6. It closes when it loses the keyboard, as after a click elsewhere, and
-//!    when the vault is locked. Locking also forgets the search.
-//! 7. The window is built anew every time it opens; the search and the
-//!    selection live in the model (`ui::vm::panel`) for two minutes.
-//! 8. No notification, no live region, and no title, user name or host in a
-//!    log line, an accessibility id or an error text. Ids are
-//!    `fp.panel.<component>.<index>`.
+//! 6. It closes when it loses the keyboard, as after a click elsewhere, when
+//!    the vault is locked and when another vault takes its place. The search
+//!    is forgotten with the vault it was for.
+//! 7. The window is built anew every time it opens. For two minutes the model
+//!    (`ui::vm::panel`) keeps the search and the id of the selected entry, and
+//!    of the entries it listed nothing.
+//! 8. No notification, and no title, user name or host in a log line, an
+//!    accessibility id or an error text. Ids are
+//!    `fp.panel.<component>.<index>`. What VoiceOver reads out by itself is
+//!    what the bar and a notice of the locked panel say; the question before a
+//!    production system names the system and the user, as the bar does.
 //! 9. Auto-Type never types into the panel: it has the keyboard while the
 //!    app behind it stays in front, so the user name and the password would
 //!    land in its search field. Opening the panel stops a run that is
@@ -59,8 +63,8 @@
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Entity, Global, Pixels, Size, Subscription,
-    WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, point,
-    px, size,
+    Task, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    point, px, size,
 };
 use gpui_component::Root;
 
@@ -70,7 +74,7 @@ use crate::launch::{LaunchContext, LaunchError, LaunchHandle, LaunchTarget};
 use crate::platform::activation;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
-use crate::ui::vm::panel::{Hint, PanelVm};
+use crate::ui::vm::panel::{Hint, MEMORY, PanelVm};
 
 pub mod locked;
 mod parts;
@@ -86,6 +90,8 @@ struct PanelWindow {
     vm: Entity<PanelVm>,
     state: Entity<AppState>,
     closed_from_inside: Option<std::time::Instant>,
+    /// Forgets the search of a closed panel once nobody can want it back.
+    _forget: Option<Task<()>>,
     _state_changes: Subscription,
 }
 
@@ -107,20 +113,36 @@ fn panel(cx: &mut App) -> Option<(Entity<PanelVm>, Entity<AppState>)> {
         vm: vm.clone(),
         state: state.clone(),
         closed_from_inside: None,
+        _forget: None,
         _state_changes: subscription,
     });
     Some((vm, state))
 }
 
-/// Locking closes the panel and forgets its search; any other change shows
-/// in the open panel at once.
+/// Locking closes the panel and forgets its search, and so does another vault
+/// in the place of the open one, whether or not the panel is open: a search,
+/// a pick and a wait for a one-time code belong to the vault they were made
+/// in. Any other change shows in the open panel at once.
 fn state_changed(vm: &Entity<PanelVm>, state: &Entity<AppState>, cx: &mut App) {
-    let open = matches!(state.read(cx).vault_status(), VaultStatus::Open { .. });
-    let was_open = vm.read(cx).vault_name().is_some();
-    if was_open && !open {
-        close_and_forget(cx);
+    let (path, unlocked) = {
+        let state = state.read(cx);
+        let path = match state.vault_status() {
+            VaultStatus::Open { path, .. } => Some(path.clone()),
+            _ => None,
+        };
+        (path, state.unlocked_paths())
+    };
+    let was = vm.read(cx).vault_path().map(std::path::Path::to_path_buf);
+    if was.is_some() && was != path {
+        close(cx);
+        vm.update(cx, |vm, cx| {
+            vm.forget_search();
+            vm.keep_confirmed(&unlocked);
+            cx.notify();
+        });
         return;
     }
+    vm.update(cx, |vm, _| vm.keep_confirmed(&unlocked));
     if is_open(cx) {
         vm.update(cx, |vm, cx| {
             vm.refresh(state.read(cx));
@@ -210,9 +232,10 @@ pub(crate) fn open_with_hint(hint: Option<Hint>, cx: &mut App) {
             panel.closed_from_inside = None;
             let _ = handle.update(cx, |_, window, _| activation::show_panel(window));
         }
+        // No window shows what was read for it.
         Err(_) => {
             let vm = cx.global::<PanelWindow>().vm.clone();
-            vm.update(cx, |vm, _| vm.hint = None);
+            vm.update(cx, |vm, _| vm.remember(now));
         }
     }
 }
@@ -291,6 +314,16 @@ fn forget_window(cx: &mut App) -> Option<AnyWindowHandle> {
     let vm = panel.vm.clone();
     let now = cx.background_executor().now();
     vm.update(cx, |vm, _| vm.remember(now));
+    let forget = cx.spawn(async move |cx| {
+        cx.background_executor().timer(MEMORY).await;
+        cx.update(|cx| {
+            if !is_open(cx) {
+                let now = cx.background_executor().now();
+                vm.update(cx, |vm, _| vm.forget_if_stale(now));
+            }
+        });
+    });
+    cx.global_mut::<PanelWindow>()._forget = Some(forget);
     Some(handle)
 }
 
@@ -321,7 +354,7 @@ pub fn window_options(cx: &App) -> WindowOptions {
     let panel = panel_size(cx.ds().text_size);
     let bounds = display
         .as_ref()
-        .map(|display| panel_bounds(display.bounds(), panel))
+        .map(|display| panel_bounds(display.visible_bounds(), panel))
         .unwrap_or_else(|| Bounds::centered(None, panel, cx));
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -338,10 +371,12 @@ pub fn window_options(cx: &App) -> WindowOptions {
     }
 }
 
-/// Where a panel of the size `panel` goes on a display with these bounds:
-/// centred, its top a sixth of the way down, and never larger than the
-/// display. Its origin is on whole points: AppKit widens a window that is not
-/// to the next whole point, and the panel would be a point too high.
+/// Where a panel of the size `panel` goes on a display with these bounds,
+/// which are what the menu bar and the Dock leave of it: centred, its top a
+/// sixth of the way down, and never larger than that. The panel cannot be
+/// moved out from behind either. Its origin is on whole points: AppKit widens
+/// a window that is not to the next whole point, and the panel would be a
+/// point too high.
 pub fn panel_bounds(display: Bounds<Pixels>, panel: Size<Pixels>) -> Bounds<Pixels> {
     let size = size(
         panel.width.min(display.size.width),
