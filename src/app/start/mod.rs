@@ -8,5 +8,8 @@
 #![forbid(unsafe_code)]
 
 mod place;
+pub mod sheet;
 
-pub use place::{FileName, Folders, Place};
+#[cfg(test)]
+pub(crate) use place::home;
+pub use place::{FileName, Folders, Place, Start};

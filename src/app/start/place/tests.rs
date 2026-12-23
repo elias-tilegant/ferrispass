@@ -79,14 +79,14 @@ proptest! {
 fn a_vault_goes_into_a_folder_of_its_own() {
     let home = PathBuf::from("/Users/mia");
     let drive = home.join("Library/Mobile Documents/com~apple~CloudDocs");
-    let folders = Folders::new(home.clone(), Some(drive.clone()));
+    let folders = Folders::new(home.clone(), true);
     let stick = PathBuf::from("/Volumes/STICK");
     let of = |place| folders.folder(&place).unwrap();
     assert_eq!(of(Place::ThisMac), home.join("FerrisPass"));
     assert_eq!(of(Place::ICloudDrive), drive.join("FerrisPass"));
     assert_eq!(of(Place::Folder(stick.clone())), stick);
-    let off = Folders::new(home, None);
-    assert!(!off.has_icloud_drive());
+    let off = Folders::new(home, false);
+    assert!(!off.icloud_is_on());
     assert_eq!(off.folder(&Place::ICloudDrive), None);
 }
 
@@ -94,7 +94,7 @@ fn a_vault_goes_into_a_folder_of_its_own() {
 fn the_way_to_a_file_is_the_one_in_finder() {
     let home = PathBuf::from("/Users/mia");
     let drive = home.join("Library/Mobile Documents/com~apple~CloudDocs");
-    let folders = Folders::new(home, Some(drive.clone()));
+    let folders = Folders::new(home, false);
     let way = |file: &str| folders.way_to(Path::new(file));
     let names = |names: &[&str]| names.iter().map(|it| it.to_string()).collect::<Vec<_>>();
     assert_eq!(

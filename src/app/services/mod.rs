@@ -10,6 +10,7 @@
 pub mod activity;
 pub mod clipboard;
 pub mod copy_clock;
+pub mod emergency_sheet;
 pub mod hotkeys;
 pub(crate) mod launches;
 pub mod lock;

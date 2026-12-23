@@ -26,7 +26,7 @@ forbidden_starts = ["Fehler:", "Error:"]
 # Words written in capitals, as far as texts may use them. Identifiers such as
 # NHP 100 or a user name come in through placeholders.
 capitals = [
-    "PRD", "QAS", "DEV", "SBX", "SID", "SAP", "GUI", "VPN", "RDP", "SSH",
+    "PRD", "QAS", "DEV", "SBX", "SID", "SAP", "GUI", "USB", "VPN", "RDP", "SSH",
     "PIN", "PDF", "QR", "IT", "ID", "OK", "CLI", "URL", "EWM", "S/4",
 ]
 
@@ -53,7 +53,8 @@ de = ["Tresor", "Persönlicher Tresor", "Team-Tresor", "Sonstiger Tresor"]
 en = ["Vault", "Personal vault", "Team vault", "Other vault"]
 avoid_de = ["Datenbank", "KDBX"]
 avoid_en = ["database", "KDBX"]
-allow_keys = ["msg.security_model"]
+# The first start asks for the file by its ending.
+allow_keys = ["msg.security_model", "start.existing.ending", "start.existing.not_keepass"]
 
 [[term]]
 id = "passwords"

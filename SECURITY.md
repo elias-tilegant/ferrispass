@@ -105,6 +105,7 @@ The crate denies `unsafe_code`. The places below opt in, each for a system API t
 | `src/platform/system_idle.rs` | one CoreGraphics call that reads the seconds since the last input in the login session, for the auto-lock alternative |
 | `src/platform/secret_fd.rs` | for `ferrispass-cli run --secret-fd`: `fcntl` with `F_GETFD`, which only reads a descriptor's flags, to check before anything is unlocked that the one the master password was read from is open; `fcntl` with `F_DUPFD_CLOEXEC`, which moves the read end of each secret's pipe above the descriptors the program gets, and, between fork and exec, `dup2` and `close`, which put it on the descriptor the program reads and close the one the master password was read from; and, while the program runs, a signal handler, set and removed with `sigaction`, that passes SIGINT and SIGTERM on with `kill` |
 | `src/platform/status_item.rs` | the menu bar item declares and initializes an Objective-C click target and sets the target and action for the button and each menu row. AppKit cannot check that the target answers the selector. It also sets the button's accessibility value, which AppKit takes as an object of any class |
+| `src/platform/paper.rs` | the emergency sheet: CoreGraphics and CoreText calls that make a PDF in memory, measure text and draw it, and the AppKit call that opens the print dialog over a window. The bindings mark C calls `unsafe`. The sheet has an empty field for the password and never the password itself |
 
 ## Master-password handling - what FerrisPass does and doesn't do
 

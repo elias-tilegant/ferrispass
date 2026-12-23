@@ -2,11 +2,14 @@
 //! no safe binding in our dependencies opts in to `unsafe` once with
 //! `#![allow(unsafe_code)]`, and says why in its header. `tests/architecture.rs`
 //! keeps the list, and SECURITY.md describes every entry under "Unsafe code".
-//! New `unsafe` code goes here and nowhere else. `activation` and
-//! `key_repeat` need none and forbid it.
+//! New `unsafe` code goes here and nowhere else. `activation`,
+//! `key_repeat` and `person` need none and forbid it.
 
 pub mod activation;
 pub mod key_repeat;
+#[cfg(target_os = "macos")]
+pub mod paper;
+pub mod person;
 pub mod secret_fd;
 pub mod secure_input;
 pub mod status_item;

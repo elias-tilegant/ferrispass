@@ -1,0 +1,101 @@
+//! The emergency sheet of a vault, on paper or as a PDF. The first start
+//! offers it once with the master password next to it, to copy it down. The
+//! settings can call the same functions at any time: the sheet itself never
+//! holds a password (see `app::start::sheet`).
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use gpui::{App, AppContext as _, Task};
+
+use crate::app::start::Folders;
+use crate::app::start::sheet::EmergencySheet;
+use crate::sync::config::{self, SyncProvider};
+
+/// The sheet for the vault at `vault`, printed today. One that is opened
+/// through a copy on this Mac is found in iCloud Drive, and the sheet says so.
+pub fn for_vault(vault: &Path) -> EmergencySheet {
+    let file = config::load(vault)
+        .ok()
+        .flatten()
+        .filter(|config| config.provider == SyncProvider::ICloudDrive)
+        .map_or_else(|| vault.to_path_buf(), |config| config.remote_url.into());
+    let today = chrono::Local::now().date_naive();
+    EmergencySheet::new(&file, &Folders::here(), system::name_of_this_mac(), today)
+}
+
+/// Opens the print dialog for `sheet` on the window in front. Whether it came
+/// up is the answer. What happens in it stays there.
+pub fn print(sheet: &EmergencySheet, cx: &mut App) -> Task<bool> {
+    let paper = system::paper();
+    let pdf = system::pdf(sheet, paper);
+    let title = sheet.file_name();
+    // The dialog takes the window's place in front, and GPUI hears of that at
+    // once. So it must not come up while the app's state is borrowed.
+    cx.spawn(async move |_| {
+        let Some(pdf) = pdf else { return false };
+        system::print(&pdf, paper, title.trim_end_matches(".pdf"))
+    })
+}
+
+/// Writes `sheet` as a PDF to `file`, which came out of the dialog for saving.
+pub fn save_pdf(sheet: &EmergencySheet, file: PathBuf, cx: &mut App) -> Task<io::Result<()>> {
+    let pdf = system::pdf(sheet, system::paper());
+    cx.background_spawn(async move {
+        let pdf = pdf.ok_or(io::ErrorKind::OutOfMemory)?;
+        std::fs::write(file, pdf)
+    })
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+mod system {
+    pub(super) use crate::platform::paper::{paper, pdf, print};
+    pub(super) use crate::platform::person::name_of_this_mac;
+}
+
+/// Nothing is sent to a printer in a test, and no dialog comes up.
+#[cfg(all(target_os = "macos", test))]
+pub(crate) mod system {
+    use std::cell::RefCell;
+
+    use crate::app::start::sheet::Paper;
+    pub(super) use crate::platform::paper::pdf;
+
+    thread_local! {
+        /// The titles of what would have been printed.
+        pub(crate) static PRINTED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn paper() -> Paper {
+        Paper::A4
+    }
+
+    pub(super) fn print(pdf: &[u8], _: Paper, title: &str) -> bool {
+        assert!(pdf.starts_with(b"%PDF-"));
+        PRINTED.with_borrow_mut(|printed| printed.push(title.to_owned()));
+        true
+    }
+
+    pub(super) fn name_of_this_mac() -> String {
+        "MacBook Air von Anna".to_owned()
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod system {
+    use super::EmergencySheet;
+    use crate::app::start::sheet::Paper;
+    pub(super) use crate::platform::person::name_of_this_mac;
+
+    pub(super) fn paper() -> Paper {
+        Paper::A4
+    }
+
+    pub(super) fn pdf(_: &EmergencySheet, _: Paper) -> Option<Vec<u8>> {
+        None
+    }
+
+    pub(super) fn print(_: &[u8], _: Paper, _: &str) -> bool {
+        false
+    }
+}

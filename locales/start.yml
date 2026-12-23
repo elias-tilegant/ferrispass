@@ -1,0 +1,569 @@
+_version: 2
+# The first start: making a vault, or choosing the one somebody has. "Back",
+# "Cancel" and "Later" are those of common.yml, the field for the master
+# password and its errors those of lock.yml.
+start:
+  welcome:
+    title:
+      en: Welcome to FerrisPass
+      de: Willkommen bei FerrisPass
+    text:
+      en: All your passwords in one encrypted file that belongs to you. A single one unlocks them all.
+      de: Alle Passwörter in einer verschlüsselten Datei, die dir gehört. Ein einziges entsperrt sie alle.
+    create:
+      title:
+        en: Create a new vault
+        de: Neuen Tresor erstellen
+      text:
+        en: Takes about three minutes.
+        de: Dauert etwa drei Minuten.
+    existing:
+      # The emergency sheet names this button.
+      title:
+        en: Open an existing one
+        de: Vorhandenen öffnen
+      text:
+        en: KeePass or KeePassXC.
+        de: KeePass oder KeePassXC.
+    join:
+      en: Join a shared vault
+      de: Einem geteilten Tresor beitreten
+  # Over the window while a file is held there.
+  let_go:
+    en: Let go to open
+    de: Loslassen zum Öffnen
+  # What VoiceOver says for the four dots.
+  step:
+    en: Step %{n} of 4
+    de: Schritt %{n} von 4
+  go_on:
+    en: Continue
+    de: Weiter
+  # Names of folders, the way Finder shows them.
+  folder:
+    home:
+      en: Home folder
+      de: Benutzerordner
+    documents:
+      en: Documents
+      de: Dokumente
+    desktop:
+      en: Desktop
+      de: Schreibtisch
+  place:
+    title:
+      en: A place for your vault
+      de: Ein Platz für deinen Tresor
+    text:
+      en: A vault is an encrypted file. You decide where it is kept.
+      de: Ein Tresor ist eine verschlüsselte Datei. Du entscheidest, wo sie liegt.
+    # The label of the field for the name.
+    file:
+      en: File
+      de: Datei
+    # What is in that field to begin with.
+    first_name:
+      en: Personal
+      de: Persönlich
+    place:
+      en: Place
+      de: Ort
+    this_mac:
+      title:
+        en: On this Mac
+        de: Auf diesem Mac
+      text:
+        en: Only here. Backups are up to you.
+        de: Nur hier. Um ein Backup kümmerst du dich selbst.
+    icloud:
+      title:
+        en: In iCloud Drive
+        de: In iCloud Drive
+      text:
+        en: Encrypted, for your other Macs as well.
+        de: Verschlüsselt, auch für deine anderen Macs.
+    other:
+      title:
+        en: Another folder...
+        de: Anderer Ordner ...
+      text:
+        en: On a USB stick, for example.
+        de: Zum Beispiel auf einem USB-Stick.
+    where:
+      home:
+        en: The file is called %{file}, in the folder FerrisPass in your home folder.
+        de: Die Datei heißt %{file} und liegt in deinem Benutzerordner unter FerrisPass.
+      icloud:
+        en: The file is called %{file}, in the folder %{folder} in iCloud Drive. An encrypted copy stays on this Mac, so that you can get at everything offline.
+        de: Die Datei heißt %{file} und liegt in iCloud Drive unter %{folder}. Eine verschlüsselte Kopie bleibt auf diesem Mac, damit du auch offline an alles herankommst.
+      folder:
+        en: The file is called %{file}, in the folder %{folder}.
+        de: Die Datei heißt %{file} und liegt im Ordner %{folder}.
+    # Why there is no vault.
+    error:
+      name_taken:
+        en: There already is a file with this name.
+        de: Dort liegt schon eine Datei mit diesem Namen.
+      not_allowed:
+        en: FerrisPass is not allowed to write to this folder.
+        de: In diesen Ordner darf FerrisPass nicht schreiben.
+      no_room:
+        en: There is not enough room there.
+        de: Dort ist nicht genug Platz.
+      folder_missing:
+        en: This folder is gone. Choose another one.
+        de: Diesen Ordner gibt es nicht mehr. Wähl einen anderen.
+      not_created:
+        en: The vault could not be created. Nothing was left behind.
+        de: Der Tresor ließ sich nicht anlegen. Es ist nichts zurückgeblieben.
+  words:
+    title:
+      en: Your master password
+      de: Dein Master-Passwort
+    text:
+      en: It gets you to all the others. Make up a little story around it and it will stick.
+      de: Damit kommst du an alle anderen. Denk dir eine kleine Geschichte dazu aus, dann bleibt es hängen.
+    roll:
+      en: Roll again
+      de: Neu würfeln
+    previous:
+      en: Previous words
+      de: Vorige Wörter
+    how:
+      en: All lowercase, with a space in between.
+      de: Alles klein, mit einem Leerzeichen dazwischen.
+    keep:
+      en: I will remember it
+      de: Hab ich mir gemerkt
+    own:
+      en: I would rather use my own
+      de: Lieber ein eigenes
+  own:
+    title:
+      en: Your own master password
+      de: Dein eigenes Master-Passwort
+    text:
+      en: "Long beats complicated: a few words in a row are stronger than a short one with special characters."
+      de: "Lang schlägt kompliziert: Ein paar Wörter hintereinander sind stärker als ein kurzes mit Sonderzeichen."
+    good:
+      en: That is hard to guess. Use it only for this vault.
+      de: Das ist schwer zu erraten. Nimm es nur für diesen Tresor.
+    roll:
+      en: Roll five words
+      de: Fünf Wörter würfeln
+    # Easy to guess: that it is, why, and what to do. Then why the button
+    # can't be pressed.
+    easy:
+      en: That would be guessed quickly.
+      de: Das wäre schnell erraten.
+    why:
+      one_word:
+        en: A single word is what programs try first.
+        de: Ein einzelnes Wort probieren Programme als Erstes.
+      word_with_year:
+        en: A word with a year is what programs try first.
+        de: Ein Wort mit einer Jahreszahl probieren Programme als Erstes.
+      on_lists:
+        en: This password is on lists that programs try first.
+        de: Dieses Passwort steht auf Listen, die Programme zuerst probieren.
+      date:
+        en: A date is quickly tried.
+        de: Ein Datum ist schnell durchprobiert.
+      rows:
+        en: Rows and repeats are quickly tried.
+        de: Reihen und Wiederholungen sind schnell durchprobiert.
+      short:
+        en: It is still short.
+        de: Es ist noch kurz.
+    add_words:
+      en: Add two or three words that do not belong together.
+      de: Häng zwei, drei Wörter an, die nicht zusammenpassen.
+    not_yet:
+      en: This password is still too easy to guess
+      de: Das Passwort ist noch zu leicht zu erraten
+  password:
+    show:
+      en: Show password
+      de: Passwort zeigen
+    hide:
+      en: Hide password
+      de: Passwort verbergen
+  confirm:
+    title:
+      en: Once from memory
+      de: Einmal aus dem Kopf
+    words:
+      en: Type the five words. The space bar takes you to the next one.
+      de: Tipp die fünf Wörter ein. Mit der Leertaste springst du zum nächsten.
+    own:
+      en: Type your master password once more.
+      de: Tipp dein Master-Passwort noch einmal ein.
+    # What VoiceOver says for a field.
+    slot:
+      en: Word %{n} of 5
+      de: Wort %{n} von 5
+    nothing_yet:
+      en: Nothing has been created yet.
+      de: Noch ist nichts angelegt.
+    nothing_typed:
+      en: Nothing has been typed yet
+      de: Hier steht noch nichts
+    missing:
+      en: Some words are still missing
+      de: Es fehlen noch Wörter
+    create:
+      en: Create vault
+      de: Tresor anlegen
+    creating:
+      en: Creating...
+      de: Wird angelegt ...
+    look_again:
+      en: Look again
+      de: Noch mal ansehen
+    wrong:
+      word:
+        en: The %{nth} word was a different one.
+        de: Das %{nth} Wort war ein anderes.
+      two:
+        en: The %{nth} and the %{second} word were different ones.
+        de: Das %{nth} und das %{second} Wort waren andere.
+      several:
+        en: Several words were different ones.
+        de: Mehrere Wörter waren andere.
+      own:
+        en: That was a different one. Feel free to look again.
+        de: Das war ein anderes. Schau ruhig noch mal nach.
+      calm:
+        en: Feel free to look again. Nothing has been created yet.
+        de: Schau ruhig noch mal nach. Es ist noch nichts angelegt.
+    # Why the button can't be pressed after that.
+    not_right:
+      word:
+        en: The %{nth} word is not right yet
+        de: Das %{nth} Wort stimmt noch nicht
+      several:
+        en: Some words are not right yet
+        de: Einige Wörter stimmen noch nicht
+      own:
+        en: The password is not right yet
+        de: Das Passwort stimmt noch nicht
+    nth:
+      first:
+        en: first
+        de: erste
+      second:
+        en: second
+        de: zweite
+      third:
+        en: third
+        de: dritte
+      fourth:
+        en: fourth
+        de: vierte
+      fifth:
+        en: fifth
+        de: fünfte
+  sheet:
+    title:
+      en: Just in case
+      de: Für den Fall der Fälle
+    text:
+      en: If you forget your master password, nobody can reset it. Print the sheet, write the password on it by hand and keep it with your important papers.
+      de: Vergisst du dein Master-Passwort, kann es niemand zurücksetzen. Druck das Blatt aus, schreib das Passwort von Hand hinein und leg es zu deinen wichtigen Papieren.
+    text_icloud:
+      en: Nobody can reset your master password. Write it on the sheet by hand, and the password of your Apple Account too. On a new Mac you need both.
+      de: Dein Master-Passwort kann niemand zurücksetzen. Schreib es auf das Blatt, dazu das Passwort deines Apple-Accounts. Auf einem neuen Mac brauchst du beide.
+    not_printed:
+      en: The password itself is not printed. You find the sheet later in Settings, under “Vaults”.
+      de: Das Passwort wird nicht mitgedruckt. Das Blatt findest du später in den Einstellungen unter „Tresore“.
+    words:
+      en: The five words to copy down
+      de: Die fünf Wörter zum Abschreiben
+    own:
+      en: Your master password to copy down
+      de: Dein Master-Passwort zum Abschreiben
+    only_here:
+      en: Only here, not afterwards.
+      de: Nur noch hier, danach nicht mehr.
+    show:
+      en: Show
+      de: Zeigen
+    hide:
+      en: Hide
+      de: Verbergen
+    print:
+      en: Print emergency sheet
+      de: Notfallblatt drucken
+    save_pdf:
+      en: Save as PDF...
+      de: Als PDF sichern ...
+    pdf_failed:
+      en: The PDF could not be saved there. Choose another folder.
+      de: Dort ließ sich das PDF nicht sichern. Wähl einen anderen Ordner.
+    # The little sheet in the window.
+    slip:
+      vault:
+        en: FerrisPass, vault %{vault}
+        de: FerrisPass, Tresor %{vault}
+      by_hand:
+        en: Master password, by hand
+        de: Master-Passwort, von Hand
+  # What is on the printed emergency sheet. It has no place for a password.
+  paper:
+    title:
+      en: Emergency sheet
+      de: Notfallblatt
+    # The name of the PDF.
+    file:
+      en: Emergency sheet %{vault}
+      de: Notfallblatt %{vault}
+    owner:
+      en: For the passwords of
+      de: Für die Passwörter von
+    what:
+      en: "FerrisPass is an app for the Mac that keeps passwords in an encrypted file. It is kept here:"
+      de: "FerrisPass ist ein Programm für den Mac, das Passwörter in einer verschlüsselten Datei aufbewahrt. Sie liegt hier:"
+    fact:
+      file:
+        en: File
+        de: Datei
+      on_the_mac:
+        en: On the Mac
+        de: Auf dem Mac
+      kept_in:
+        en: Kept in
+        de: Liegt in
+      copy_on:
+        en: Copy on
+        de: Kopie auf
+      printed_on:
+        en: Printed on
+        de: Gedruckt am
+    icloud_folder:
+      en: iCloud Drive, in the folder %{folder}
+      de: iCloud Drive, darin der Ordner %{folder}
+    password:
+      title:
+        en: Master password
+        de: Master-Passwort
+      how:
+        en: Write it here by hand, exactly the way you type it.
+        de: Schreib es hier von Hand hinein, genau so, wie du es tippst.
+    password_icloud:
+      title:
+        en: Master password of the vault
+        de: Master-Passwort des Tresors
+      how:
+        en: By hand, exactly the way you type it.
+        de: Von Hand, genau so, wie du es tippst.
+    apple:
+      title:
+        en: Apple Account, email and password
+        de: Apple-Account, E-Mail und Passwort
+      how:
+        en: For iCloud Drive. Apple usually wants a code from the phone as well.
+        de: Für iCloud Drive. Apple will dazu meist noch einen Code vom Telefon.
+    forgotten:
+      title:
+        en: Forgotten?
+        de: Vergessen?
+      text:
+        en: Nobody can reset the master password. Without it the vault stays shut. That is why this sheet exists.
+        de: Niemand kann das Master-Passwort zurücksetzen. Ohne es bleibt der Tresor zu. Darum gibt es dieses Blatt.
+    new_mac:
+      title:
+        en: A new Mac?
+        de: Neuer Mac?
+      text:
+        en: Copy the file to the new Mac, open FerrisPass, choose “%{button}” and type the master password.
+        de: Kopier die Datei auf den neuen Mac, öffne FerrisPass, wähl „%{button}“ und tipp das Master-Passwort ein.
+      icloud:
+        en: Sign in to the new Mac with the Apple Account. Open FerrisPass, choose “%{button}” and then the file in iCloud Drive.
+        de: Melde dich auf dem neuen Mac mit dem Apple-Account an. Öffne FerrisPass, wähl „%{button}“ und dann die Datei in iCloud Drive.
+    without:
+      title:
+        en: No FerrisPass at hand?
+        de: Kein FerrisPass zur Hand?
+      text:
+        en: It is a KeePass file. Other apps open it with the same password, for example KeePassXC on Mac, Windows and Linux.
+        de: Es ist eine KeePass-Datei. Auch andere Programme öffnen sie mit demselben Passwort, zum Beispiel KeePassXC auf Mac, Windows und Linux.
+    two_things:
+      title:
+        en: Two things protect you
+        de: Zwei Dinge schützen dich
+      text:
+        en: This sheet in a safe place, and a copy of the file in a second one. Best not both together.
+        de: Dieses Blatt an einem sicheren Ort und eine Kopie der Datei an einem zweiten Ort. Am besten nicht beides zusammen.
+    keep_safe:
+      title:
+        en: Keep it safe
+        de: Gut aufheben
+      text:
+        en: Whoever has this sheet gets to all your passwords. Keep it in a safe place, not next to the Mac.
+        de: Wer dieses Blatt hat, kommt an alle deine Passwörter. Leg es an einen sicheren Ort, nicht neben den Mac.
+  # Somebody has a KeePass file already.
+  existing:
+    title:
+      en: Your KeePass file
+      de: Deine KeePass-Datei
+    text:
+      en: It stays where it is and stays a KeePass file. Other apps can still open it.
+      de: Sie bleibt, wo sie ist, und bleibt eine KeePass-Datei. Andere Programme können sie weiter öffnen.
+    drag:
+      en: Drag the file here
+      de: Zieh die Datei hierher
+    ending:
+      en: It ends in .kdbx
+      de: Sie endet auf .kdbx
+    choose:
+      en: Choose file...
+      de: Datei wählen ...
+    not_here:
+      en: It is not on this Mac
+      de: Sie liegt nicht auf diesem Mac
+    not_keepass:
+      en: "%{file} is not a KeePass file. It has to end in .kdbx."
+      de: "%{file} ist keine KeePass-Datei. Sie muss auf .kdbx enden."
+    not_fetched:
+      en: The file did not arrive from iCloud Drive. Try again.
+      de: Die Datei kam nicht aus iCloud Drive an. Versuch es noch einmal.
+    in_folder:
+      en: In the folder %{folder}. It stays there.
+      de: Im Ordner %{folder}. Sie bleibt dort.
+    in_icloud:
+      en: In iCloud Drive. It stays there, and an encrypted copy is kept on this Mac.
+      de: In iCloud Drive. Sie bleibt dort, und eine verschlüsselte Kopie kommt auf diesen Mac.
+    key_file:
+      en: Unlock with a key file
+      de: Mit Schlüsseldatei entsperren
+    # Under "That password doesn't match", for a file that was never unlocked
+    # here. The file itself does not say whether it needs one.
+    yubikey:
+      en: FerrisPass cannot open files with a YubiKey yet.
+      de: Dateien mit YubiKey kann FerrisPass noch nicht öffnen.
+  elsewhere:
+    title:
+      en: Where is your file?
+      de: Wo liegt deine Datei?
+    text:
+      en: This is how you get at it from this Mac.
+      de: So kommst du von diesem Mac aus an sie heran.
+    other_mac:
+      title:
+        en: Another Mac
+        de: Anderer Mac
+      text:
+        en: Copy it here, with AirDrop or a USB stick, for example.
+        de: Kopier sie hierher, zum Beispiel mit AirDrop oder einem USB-Stick.
+    drive:
+      text:
+        en: Both are in the Finder like a folder. Choose the file there.
+        de: Beide stehen im Finder wie ein Ordner. Wähl die Datei dort aus.
+    sharepoint:
+      text:
+        en: FerrisPass fetches it there through its link and keeps it up to date.
+        de: FerrisPass holt sie dort über ihren Link und hält sie auf dem neuesten Stand.
+    paste_link:
+      en: Paste link
+      de: Link einfügen
+  ready:
+    made:
+      en: All done
+      de: Geschafft
+    here:
+      en: All here
+      de: Alles da
+    vault:
+      mac:
+        en: Your vault %{vault} is on this Mac, encrypted. From now on it remembers your passwords.
+        de: Dein Tresor %{vault} liegt verschlüsselt auf diesem Mac. Ab jetzt merkt er sich deine Passwörter.
+      icloud:
+        en: Your vault %{vault} is in iCloud Drive, encrypted, with a copy on this Mac.
+        de: Dein Tresor %{vault} liegt verschlüsselt in iCloud Drive, mit einer Kopie auf diesem Mac.
+      folder:
+        en: Your vault %{vault} is in the folder %{folder}, encrypted.
+        de: Dein Tresor %{vault} liegt verschlüsselt im Ordner %{folder}.
+    touch_id_later:
+      en: After you have unlocked it a few times, FerrisPass offers you Touch ID.
+      de: Nach ein paar Mal Entsperren bietet dir FerrisPass Touch ID an.
+    entries:
+      one:
+        en: "%{count} entry"
+        de: "%{count} Eintrag"
+      other:
+        en: "%{count} entries"
+        de: "%{count} Einträge"
+    # After "in", which is why the German plural has an n.
+    folders:
+      one:
+        en: "%{count} folder"
+        de: "%{count} Ordner"
+      other:
+        en: "%{count} folders"
+        de: "%{count} Ordnern"
+    unchanged:
+      en: "%{what}. The file is unchanged."
+      de: "%{what}. Die Datei ist unverändert."
+    in_folders:
+      en: "%{entries} in %{folders}"
+      de: "%{entries} in %{folders}"
+    not_at_once:
+      en: Do not edit it in another app at the same time.
+      de: Bearbeite sie nicht gleichzeitig in einer anderen App.
+    read_only:
+      en: You can look at it. To change it, convert it in KeePassXC.
+      de: Ansehen geht. Zum Ändern wandle sie in KeePassXC um.
+    to_vault:
+      en: Straight to the vault
+      de: Direkt zum Tresor
+  reach:
+    title:
+      en: Within reach everywhere
+      de: Von überall erreichbar
+    try_it:
+      en: Hold %{held}, then press %{key}. Try it right now.
+      de: Halt %{held}, dann tipp %{key}. Probier es gleich aus.
+    # "Control, Option and Command"
+    list:
+      en: "%{keys} and %{last}"
+      de: "%{keys} und %{last}"
+    worked:
+      en: Just like that
+      de: Genau so
+    works_everywhere:
+      en: This works in every app while FerrisPass is running.
+      de: Das klappt in jeder App, solange FerrisPass läuft.
+    not_set_up:
+      en: The shortcut could not be set up, another app may have it. The chest in the menu bar works as well.
+      de: Das Kürzel ließ sich nicht einrichten, vielleicht hat es eine andere App. Über die Truhe in der Menüleiste geht es auch.
+    other_shortcut:
+      en: Another shortcut...
+      de: Anderes Kürzel ...
+    menu_bar:
+      title:
+        en: In the menu bar
+        de: In der Menüleiste
+      text:
+        en: A click on the chest does the same.
+        de: Ein Klick auf die Truhe tut dasselbe.
+    login:
+      title:
+        en: Open at login
+        de: Mit dem Mac starten
+      text:
+        en: Ready and locked after a restart.
+        de: Nach dem Neustart bereit und gesperrt.
+    to_my_vault:
+      en: Go to my vault
+      de: Zu meinem Tresor
+  # The one hint, next to the first entry of a new vault.
+  first_entry:
+    saved:
+      en: Saved. %{keys} bring it up anywhere.
+      de: Gesichert. Mit %{keys} holst du es überall her.
+    saved_without_shortcut:
+      en: Saved. The chest in the menu bar brings it up anywhere.
+      de: Gesichert. Über die Truhe in der Menüleiste holst du es überall her.
+    got_it:
+      en: Got it
+      de: Verstanden

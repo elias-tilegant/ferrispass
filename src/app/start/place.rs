@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 /// asks before a program may look into it.
 const FOLDER: &str = "FerrisPass";
 
+/// Where iCloud Drive is in the home folder.
+const ICLOUD_DRIVE: &str = "Library/Mobile Documents/com~apple~CloudDocs";
+
 /// The longest name, in bytes. Disks take 255. The file of a save in progress
 /// and the lock next to the vault have some 30 more than the vault.
 const LONGEST: usize = 200;
@@ -24,25 +27,62 @@ pub enum Place {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Folders {
     home: PathBuf,
-    icloud_drive: Option<PathBuf>,
+    icloud_drive: PathBuf,
+    icloud_is_on: bool,
+}
+
+#[cfg(not(test))]
+fn home() -> PathBuf {
+    std::env::var_os("HOME").unwrap_or_default().into()
+}
+
+/// No test makes a vault in somebody's home folder.
+#[cfg(test)]
+pub(crate) fn home() -> PathBuf {
+    let support = crate::sync::config::app_support_dir().expect("a folder for this test process");
+    support.with_file_name("home")
 }
 
 impl Folders {
-    /// `icloud_drive` is `None` while it is off.
-    pub fn new(home: PathBuf, icloud_drive: Option<PathBuf>) -> Self {
-        Self { home, icloud_drive }
+    /// The folders of the person at this Mac.
+    pub fn here() -> Self {
+        let home = home();
+        let icloud_drive = home.join(ICLOUD_DRIVE);
+        // macOS leaves the folder behind when iCloud Drive is switched off,
+        // and then nothing in it is taken care of any more.
+        let is_on = crate::sync::icloud::is_icloud_item(&icloud_drive);
+        Self::new(home, is_on)
     }
 
-    pub fn has_icloud_drive(&self) -> bool {
-        self.icloud_drive.is_some()
+    pub fn new(home: PathBuf, icloud_is_on: bool) -> Self {
+        Self {
+            icloud_drive: home.join(ICLOUD_DRIVE),
+            icloud_is_on,
+            home,
+        }
+    }
+
+    pub fn icloud_drive(&self) -> &Path {
+        &self.icloud_drive
+    }
+
+    /// Whether a new vault can go to iCloud Drive.
+    pub fn icloud_is_on(&self) -> bool {
+        self.icloud_is_on
+    }
+
+    /// FerrisPass's own folder on this Mac. Also for the copies through which
+    /// vaults in iCloud Drive are opened.
+    pub fn on_this_mac(&self) -> PathBuf {
+        self.home.join(FOLDER)
     }
 
     /// The folder for a vault in `place`. `None` for iCloud Drive while it is
     /// off.
     pub fn folder(&self, place: &Place) -> Option<PathBuf> {
         match place {
-            Place::ThisMac => Some(self.home.join(FOLDER)),
-            Place::ICloudDrive => Some(self.icloud_drive.as_ref()?.join(FOLDER)),
+            Place::ThisMac => Some(self.on_this_mac()),
+            Place::ICloudDrive => self.icloud_is_on.then(|| self.icloud_drive.join(FOLDER)),
             Place::Folder(folder) => Some(folder.clone()),
         }
     }
@@ -59,9 +99,7 @@ impl Folders {
                 })
                 .collect()
         };
-        if let Some(drive) = &self.icloud_drive
-            && let Ok(rest) = folder.strip_prefix(drive)
-        {
+        if let Ok(rest) = folder.strip_prefix(&self.icloud_drive) {
             return (Start::ICloudDrive, names(rest));
         }
         if let Ok(rest) = folder.strip_prefix(&self.home) {
