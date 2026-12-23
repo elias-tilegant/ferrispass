@@ -153,9 +153,10 @@ fn no_match(
         .text(page.sentence.clone());
     let mut children = vec![if page.ferris {
         // He comes once the typing rests, and has his room before that.
+        // Nobody sees him then, so he keeps still.
         let ferris = FerrisMoment::upside_down("main-upside-down")
             .width(Shelf::figure_width(shape))
-            .covered(covered);
+            .covered(covered || !main.rested);
         let figure = div()
             .when(!main.rested, |this| this.invisible())
             .child(ferris);

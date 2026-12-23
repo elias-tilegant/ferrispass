@@ -399,14 +399,13 @@ impl On<'_> {
                     None => line,
                 }
             }
-            FieldValue::Code => {
-                let state = self.main.state.read(cx);
-                let otp = state.totp_for_entry(self.page.key.as_str(), one_time_code::now(cx));
-                // A seed nobody can read has no code. The line stays, and a
-                // press on it says so.
-                let (left, period) = otp.map_or((Duration::ZERO, Duration::from_secs(30)), |otp| {
-                    (otp.remaining, otp.period)
+            // The ring needs the time and never the code. A seed nobody can
+            // read has no code. The line stays, and a press on it says so.
+            FieldValue::Code { period } => {
+                let left = period.map_or(Duration::ZERO, |period| {
+                    one_time_code::left(period, one_time_code::now(cx))
                 });
+                let period = period.unwrap_or(Duration::from_secs(30));
                 FieldLine::code(id, shape, label, left, period)
             }
         };
@@ -480,12 +479,19 @@ impl On<'_> {
     }
 }
 
+/// The place of the one-time code among the fields of a page.
+fn code_at(page: &DetailVm) -> Option<usize> {
+    let code = |field: &FieldVm| field.id == FieldId::Code;
+    page.fields.iter().position(code)
+}
+
 impl PagePane {
-    /// The line of the one-time code, which draws itself while it counts.
+    /// The line of the one-time code, which draws itself while it counts. The
+    /// entry can get another line before it meanwhile, so the place of the
+    /// line is looked up with every frame.
     fn code_line(
         &mut self,
         key: &EntryKey,
-        at: usize,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Entity<LiveLine> {
@@ -510,8 +516,8 @@ impl PagePane {
                 shape: main.shape(window, cx),
             };
             // The page may be another one by the time this is drawn.
-            match page.fields.get(at) {
-                Some(field) if page.key == of && field.id == FieldId::Code => {
+            match code_at(page) {
+                Some(at) if page.key == of => {
                     let focus = pane.read(cx).line_focus(&FieldId::Code);
                     let line = on.field(at, focus, cx);
                     div().children(line).into_any_element()
@@ -551,13 +557,16 @@ impl PagePane {
                 self.lines.push((id.clone(), cx.focus_handle()));
             }
         }
-        let code = ids.iter().position(|id| *id == FieldId::Code);
-        let ticking = match code {
-            Some(at) => Some(self.code_line(&key, at, window, cx)),
-            None => {
-                self.code = None;
-                None
-            }
+        let code = code_at(page);
+        // Nothing counts down for a seed nobody can read, or under a dialog.
+        let counts = code.is_some_and(|at| {
+            matches!(page.fields[at].value, FieldValue::Code { period: Some(_) })
+        });
+        let ticking = if counts && !main.read(cx).covered {
+            Some(self.code_line(&key, window, cx))
+        } else {
+            self.stop_ticking();
+            None
         };
 
         let main = main.read(cx);

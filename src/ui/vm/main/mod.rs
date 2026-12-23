@@ -1061,6 +1061,9 @@ impl MainWindowVm {
                 hold: self.hold(),
                 sync,
                 vault: key.list.vault.clone(),
+                code_period: vault
+                    .code_period(entry.key.as_str())
+                    .filter(|_| whole.has_otp),
             },
         );
         if self

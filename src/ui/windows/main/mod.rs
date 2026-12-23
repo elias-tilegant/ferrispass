@@ -355,6 +355,7 @@ impl MainView {
         self.told = None;
         self.deleting = None;
         self.news = None;
+        self.typed_since_deleting = false;
         self.cursors = [None; 3];
         self.settled = Settled::default();
         self.rested = true;

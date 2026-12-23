@@ -60,7 +60,7 @@ A click arrives when the key or the mouse button comes up, and what counts is wh
 
 ### What is drawn when
 
-The four panes stand side by side and are cached, so a tick of the copy thread, of a one-time code or of the caret draws the pane it is in and no other. A countdown builds no row and no place, with 5,000 entries either, and a frame builds only the rows on the screen. The page of an entry with a one-time code is drawn as often as the ring of the code moves, ten times a second. Any other page is drawn once a second while a copy counts down. A pane that comes from the cache writes no node for VoiceOver, so while assistive technology is active nothing is cached.
+The four panes stand side by side and are cached, so a tick of the copy thread, of a one-time code or of the caret draws the pane it is in and no other. A countdown builds no row and no place, with 5,000 entries either, and a frame builds only the rows on the screen. The page of an entry with a one-time code is drawn as often as the ring of the code moves, ten times a second. The ring goes by the clock and makes no code, and it stands still under a dialog and for a seed nobody can read. Any other page is drawn once a second while a copy counts down. A pane that comes from the cache writes no node for VoiceOver, so while assistive technology is active nothing is cached.
 
 The pointer over the list draws the rows on the screen again, since a row shows that it is under the pointer. The model builds nothing for it.
 

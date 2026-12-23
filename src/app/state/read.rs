@@ -65,6 +65,12 @@ impl<'a> OpenVault<'a> {
         self.document.snapshot()
     }
 
+    /// How long a one-time code of this entry holds, and `None` for one
+    /// without a code that can be made.
+    pub fn code_period(&self, entry_id: &str) -> Option<Duration> {
+        self.document.code_period(entry_id)
+    }
+
     /// The entries of `place`, or what `query` finds when it has words, in
     /// the order the old window lists them. A search looks through the whole
     /// vault whatever the place is.

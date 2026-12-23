@@ -10,14 +10,17 @@ impl AppShell {
     /// changes: moving away from a TOTP entry stops the tick, moving onto one
     /// starts it. Saves the wasted 1 Hz re-renders for the (common) case where the
     /// user isn't looking at a TOTP entry.
+    ///
+    /// The new view counts by itself, for the one line that shows it.
     pub(super) fn sync_totp_tick(&mut self, cx: &mut Context<Self>) {
-        let needs_tick = self
-            .state
-            .read(cx)
-            .vault_browser()
-            .and_then(|b| b.selected_entry)
-            .map(|e| e.has_otp)
-            .unwrap_or(false);
+        let needs_tick = self.main_view.is_none()
+            && self
+                .state
+                .read(cx)
+                .vault_browser()
+                .and_then(|b| b.selected_entry)
+                .map(|e| e.has_otp)
+                .unwrap_or(false);
 
         match (needs_tick, self.totp_tick.is_some()) {
             (true, false) => {

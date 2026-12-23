@@ -1,6 +1,9 @@
 //! How much is drawn, and that what is drawn is what the model says.
 
+use std::rc::Rc;
+
 use super::*;
+use crate::keepass::EntryDraft;
 use crate::ui::ds::motion::TIMER_OTP_HZ;
 
 /// How often each part of the window was drawn. `rows` counts rows, the
@@ -358,4 +361,95 @@ fn the_rows_stay_when_the_head_gets_another_line(cx: &mut TestAppContext) {
     assert_eq!(again.top(), list.top(), "the line is gone");
     assert_eq!(row(cx), after, "and nothing moved");
     assert_ne!(app.shown(cx), Some(first));
+}
+
+/// The entry gets a user in the editor, so the line of its code is the third
+/// and no longer the second. The code stays on the screen.
+#[gpui::test]
+fn the_code_stays_when_a_line_comes_before_it(cx: &mut TestAppContext) {
+    const SEED: &str = "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&issuer=x";
+    let app = open(
+        cx,
+        vault(|root| {
+            new("Portal").login("", "pw").code().add(root);
+        }),
+    );
+    let key = app.pick(cx, "Portal");
+    assert!(app.at(cx, "fp-field-ring").is_some(), "the code shows");
+    let draft = EntryDraft {
+        title: "Portal".into(),
+        username: "nora".into(),
+        password: "pw".to_string().into(),
+        otp: SEED.to_string().into(),
+        ..EntryDraft::default()
+    };
+    app.state.update(cx, |state, cx| {
+        state.update_entry(key.as_str(), draft, cx).expect("saved");
+    });
+    app.wait(cx, Duration::from_secs(1));
+    assert!(app.at(cx, "fp-field-ring").is_some(), "and still shows");
+}
+
+/// How often the page is drawn in three seconds.
+fn page_in_three_seconds(app: &App, cx: &mut TestAppContext) -> usize {
+    let before = app.drawn(cx).page;
+    app.pass(cx, Duration::from_secs(3));
+    app.drawn(cx).page - before
+}
+
+/// There is a ring to draw only for a code that can be made, and only while
+/// nothing lies over the window.
+#[gpui::test]
+fn only_a_code_that_can_be_seen_counts_down(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            new("Portal").login("nora", "pw").code().add(root);
+            let mut broken = root.add_entry();
+            broken.set_unprotected(fields::TITLE, "Broken");
+            broken.set_protected(fields::OTP, "0189!");
+        }),
+    );
+    app.pick(cx, "Broken");
+    app.wait(cx, Duration::from_secs(1));
+    assert_eq!(page_in_three_seconds(&app, cx), 0, "a seed nobody can read");
+    app.pick(cx, "Portal");
+    assert!(page_in_three_seconds(&app, cx) > 20, "the ring moves");
+    app.open_dialog(cx);
+    app.wait(cx, Duration::from_secs(1));
+    assert_eq!(page_in_three_seconds(&app, cx), 0, "under a dialog");
+    app.close_dialog(cx);
+    assert!(page_in_three_seconds(&app, cx) > 20, "and moves again");
+}
+
+/// The old window counts a copy and a code down itself, and for that the
+/// shell and the state said once a second that they changed. Whoever shows
+/// the new view draws its own countdowns.
+#[gpui::test]
+fn no_second_draws_the_whole_window(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.pick(cx, "NHQ 100");
+    // The old selection is on an entry with a code as well.
+    app.keys(cx, "cmd-e");
+    app.close_dialog(cx);
+    app.keys(cx, "cmd-shift-c");
+    app.wait(cx, Duration::from_secs(1));
+    let said = Rc::new(std::cell::Cell::new((0, 0)));
+    let subscriptions = cx.update(|cx| {
+        let shell = crate::app::with_shared_shell(cx, |_, cx| cx.entity()).expect("the shell");
+        let (of_shell, of_state) = (said.clone(), said.clone());
+        [
+            cx.observe(&shell, move |_, _| {
+                let (shell, state) = of_shell.get();
+                of_shell.set((shell + 1, state));
+            }),
+            cx.observe(&app.state, move |_, _| {
+                let (shell, state) = of_state.get();
+                of_state.set((shell, state + 1));
+            }),
+        ]
+    });
+    app.pass(cx, Duration::from_secs(5));
+    assert_eq!(said.get(), (0, 0), "the shell and the state");
+    drop(subscriptions);
 }

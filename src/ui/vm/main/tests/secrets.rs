@@ -416,7 +416,10 @@ impl Texts {
                 FieldValue::Text(shown) | FieldValue::Address { shown, opens: _ } => {
                     self.say(shown);
                 }
-                FieldValue::Secret | FieldValue::Code => {}
+                FieldValue::Secret => {}
+                FieldValue::Code { period } => {
+                    let _: &Option<std::time::Duration> = period;
+                }
             }
             self.say(field.accessible_name());
         }

@@ -559,7 +559,13 @@ impl AppShell {
                     crate::ui::ds::apply_choice(choice, text_size, Some(window), cx);
                 }
             }),
-            cx.observe(&clipboard, |_shell: &mut AppShell, _, cx| cx.notify()),
+            // For the pill that counts down to the end of a copy. The new view
+            // says that itself, and is not drawn again for every second here.
+            cx.observe_in(&clipboard, window, |shell: &mut AppShell, _, window, cx| {
+                if shell.drawn_main_view(window, cx).is_none() {
+                    cx.notify();
+                }
+            }),
             cx.subscribe(&settings, Self::on_settings_event),
             cx.subscribe_in(&lock_service, window, Self::on_locked),
             Self::count_key_presses(window, cx),

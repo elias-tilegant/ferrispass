@@ -10,6 +10,8 @@
 //! what a program's window was remembered as, or that a colleague changed
 //! the password.
 
+use std::time::Duration;
+
 use chrono::{DateTime, Days, Local, TimeZone};
 use gpui::SharedString;
 
@@ -151,8 +153,11 @@ pub enum FieldValue {
     },
     /// There is one. It is drawn as twelve dots, whatever its length.
     Secret,
-    /// A one-time code, which has a clock of its own.
-    Code,
+    /// A one-time code, which has a clock of its own. It holds for `period`;
+    /// a seed nobody can read has none, and no code either.
+    Code {
+        period: Option<Duration>,
+    },
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -168,7 +173,7 @@ impl FieldVm {
     }
 
     pub fn is_secret(&self) -> bool {
-        matches!(self.value, FieldValue::Secret | FieldValue::Code)
+        matches!(self.value, FieldValue::Secret | FieldValue::Code { .. })
     }
 
     /// What VoiceOver reads for the line: "User, N.WEISS", and "Password,
@@ -178,7 +183,7 @@ impl FieldVm {
             FieldValue::Text(shown) | FieldValue::Address { shown, .. } => {
                 format!("{}, {shown}", self.label).into()
             }
-            FieldValue::Secret | FieldValue::Code => {
+            FieldValue::Secret | FieldValue::Code { .. } => {
                 tr!("main.field.hidden", field = self.label)
             }
         }
@@ -287,6 +292,8 @@ pub(super) struct Around {
     pub sync: SyncState,
     /// The name of the vault, see `sidebar::named`.
     pub vault: SharedString,
+    /// How long a one-time code of the entry holds, if it has a readable one.
+    pub code_period: Option<Duration>,
 }
 
 pub(super) fn build(
@@ -320,7 +327,7 @@ pub(super) fn build(
         question: None,
         action,
         second,
-        fields: fields(entry, &shown, whole),
+        fields: fields(entry, &shown, whole, around.code_period),
         line: line(index, entry),
         facts: facts(entry, &shown),
         notes: names::notes(&whole.notes),
@@ -591,8 +598,13 @@ fn sap_user(entry: &Indexed, whole: &VaultEntry) -> Option<FieldVm> {
 }
 
 /// User, password, code and address, each where the entry has one, then the
-/// fields somebody added.
-fn fields(entry: &Indexed, shown: &VaultEntry, whole: &VaultEntry) -> Vec<FieldVm> {
+/// fields somebody added. A one-time code holds for `period`.
+fn fields(
+    entry: &Indexed,
+    shown: &VaultEntry,
+    whole: &VaultEntry,
+    period: Option<Duration>,
+) -> Vec<FieldVm> {
     let mut fields = Vec::from_iter(sap_user(entry, whole));
     if let Some(user) = names::some_name(&shown.username) {
         fields.push(FieldVm::new(
@@ -612,7 +624,7 @@ fn fields(entry: &Indexed, shown: &VaultEntry, whole: &VaultEntry) -> Vec<FieldV
         fields.push(FieldVm::new(
             FieldId::Code,
             tr!("glossary.one_time_code"),
-            FieldValue::Code,
+            FieldValue::Code { period },
         ));
     }
     // A remote access has its address among the facts, unless nobody can tell

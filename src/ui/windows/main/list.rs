@@ -484,6 +484,7 @@ impl RowsPane {
     /// The vault is gone, and what the rows said with it.
     pub fn forget(&mut self) {
         self.measured = None;
+        (self.head, self.grown) = (None, px(0.));
         self.begin_again();
     }
 
