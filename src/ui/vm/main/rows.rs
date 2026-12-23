@@ -113,10 +113,10 @@ impl EntryRow {
     }
 
     /// What VoiceOver reads: the kind, where it is known, and the title, then
-    /// the role, the folders, the client, the user, the vault and the state,
-    /// each where there is one. Names the row cuts are read in full. Worked
-    /// out when a row is drawn, which is for a few at a time.
-    pub fn accessible_name(&self, vault: &SharedString) -> SharedString {
+    /// the role, the folders, the client, the user and the vault, each where
+    /// there is one. Names the row cuts are read in full. Worked out when a
+    /// row is drawn, which is for a few at a time.
+    pub fn parts(&self, vault: &SharedString) -> RowParts {
         let kind = words::kind(self.kind).unwrap_or_default();
         let mut parts = RowParts::new(kind, self.title.clone());
         if let Some(role) = self.role {
@@ -131,7 +131,12 @@ impl EntryRow {
         if let Some(user) = &self.user {
             parts = parts.user(user.clone());
         }
-        let name = parts.vault(vault.clone()).accessible_name();
+        parts.vault(vault.clone())
+    }
+
+    /// The same as one sentence, with the state at its end.
+    pub fn accessible_name(&self, vault: &SharedString) -> SharedString {
+        let name = self.parts(vault).accessible_name();
         match self.state_word() {
             Some(state) => format!("{name}, {state}").into(),
             None => name,

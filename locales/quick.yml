@@ -72,7 +72,7 @@ quick:
     # The two buttons at the end of the footer.
     clear_now:
       en: Clear now
-      de: Jetzt löschen
+      de: Jetzt leeren
     actions:
       en: Actions
       de: Aktionen

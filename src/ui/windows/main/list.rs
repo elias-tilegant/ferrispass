@@ -1,0 +1,722 @@
+//! The list: what stands above the rows, and the rows.
+//!
+//! They are two views side by side. The upper one counts down while a copy
+//! runs and blinks while somebody types, and neither may draw a row. The rows
+//! are a virtual list: only those on the screen are built, whatever the
+//! vault holds.
+
+use std::rc::Rc;
+
+use gpui::{
+    App, AppContext as _, Context, ElementId, Entity, IntoElement, KeyDownEvent,
+    ParentElement as _, Pixels, Render, SharedString, Size, Styled as _, WeakEntity, Window, div,
+    point, px, size,
+};
+use gpui_component::input::InputState;
+use gpui_component::{VirtualListScrollHandle, v_virtual_list};
+
+use super::copy::{Copied, Face};
+use super::menu::{MenuKind, hanging};
+use super::{MainView, on, title};
+use crate::app::actions::{MainToggleSidebar, NewEntry};
+use crate::app::kinds::Sid;
+use crate::app::services::copy_clock::CopyClock;
+use crate::domain::FaviconImage;
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::components::main_window::{
+    Announcement, ENTRY_ROW_GAP, EntryList, EntryRow, EntryTile, FOLD, GROUP_HEAD,
+    GROUP_HEAD_STICKS, GroupHead, KindWord, ListHead, ListZone, QuietVerb, RowName, RowWord,
+    SearchCapsule, Tool, Voice, WindowThread, more_below,
+};
+use crate::ui::ds::icons::FpIcon;
+use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
+use crate::ui::ds::typography::u;
+use crate::ui::vm::main::{Density, EntryRow as RowVm, ListItem, ListKind};
+use crate::{tp, tr};
+
+/// What the second line of the head says, at most one thing at a time.
+pub(super) enum Says<'a> {
+    /// What could not be done.
+    News(&'a SharedString),
+    /// An entry went to the trash and can still be taken back.
+    InTrash,
+    /// A copy waits for the next one-time code.
+    WaitsForCode,
+    /// A copy of an entry that is not shown any more.
+    Copied(&'a Copied, Face),
+    /// Where the search went.
+    Scope(&'a SharedString),
+}
+
+impl MainView {
+    /// What the head of the list has to say, the most urgent first.
+    pub(super) fn says(&self, cx: &App) -> Option<Says<'_>> {
+        if let Some(news) = &self.news {
+            return Some(Says::News(news));
+        }
+        if self.vm.undoable(cx.background_executor().now()).is_some() {
+            return Some(Says::InTrash);
+        }
+        if self.waits_for_code() {
+            return Some(Says::WaitsForCode);
+        }
+        if let Some((copied, face)) = self.copy_elsewhere()
+            && face != Face::Nothing
+        {
+            return Some(Says::Copied(copied, face));
+        }
+        let head = &self.vm.list()?.head;
+        head.scope.as_ref().map(Says::Scope)
+    }
+
+    fn voice(&self, this: &WeakEntity<Self>, cx: &App) -> Option<Voice> {
+        Some(match self.says(cx)? {
+            Says::News(words) => Voice::News(words.clone(), None),
+            Says::InTrash => Voice::News(
+                tr!("main.undo.in_trash"),
+                Some(Box::new(
+                    QuietVerb::new("main-undo", tr!("main.undo.verb"))
+                        .keys("cmd-z")
+                        .on_click(on(this, |main, _, window, cx| main.undo_delete(window, cx))),
+                )),
+            ),
+            Says::WaitsForCode => Voice::News(tr!("quick.footer.waiting_for_code"), None),
+            Says::Copied(copied, Face::Running(seconds)) => {
+                let after = copied.clears_after.map_or(seconds, |time| time.as_secs());
+                Voice::Copied {
+                    words: tr!(
+                        "main.head.copied_field",
+                        field = copied.label,
+                        seconds = seconds
+                    ),
+                    says: tp!(
+                        "main.head.copied_says",
+                        usize::try_from(after).unwrap_or(usize::MAX),
+                        field = copied.label
+                    ),
+                    clear: Box::new(
+                        QuietVerb::new("main-clear", tr!("main.tools.clear_now"))
+                            .on_click(on(this, |main, _, window, cx| main.clear_copy(window, cx))),
+                    ),
+                }
+            }
+            Says::Copied(_, Face::Cleared) => Voice::News(tr!("main.head.cleared"), None),
+            Says::Copied(copied, _) => {
+                Voice::News(tr!("main.head.copied_kept", field = copied.label), None)
+            }
+            Says::Scope(words) => Voice::Words(words.clone()),
+        })
+    }
+
+    /// The first line of the head: the place, or the kinds a search found.
+    fn list_head(&self, this: &WeakEntity<Self>) -> Option<ListHead> {
+        let head = &self.vm.list()?.head;
+        let open = self.menu_is_open(MenuKind::Kinds);
+        let pick = |label| {
+            QuietVerb::new("main-pick-kind", label)
+                .opens(open)
+                .on_click(on(this, |main, click, window, cx| {
+                    main.toggle_menu(MenuKind::Kinds, click, window, cx);
+                }))
+        };
+        if head.searching {
+            let kinds = head.kinds.iter().enumerate().map(|(at, kind)| {
+                let shows = kind.kind;
+                KindWord::new(("main-kind", at), kind.word.clone(), kind.count)
+                    .chosen(kind.chosen)
+                    .on_click(on(this, move |main, click, window, cx| {
+                        main.show_kind(shows, cx);
+                        main.back_to_the_list(click, window, cx);
+                    }))
+            });
+            return Some(ListHead::kinds(
+                "main-list-head",
+                kinds,
+                pick(tr!("main.group.rest")),
+            ));
+        }
+        let named = ListHead::new("main-list-head", head.name.clone()).count(head.count);
+        let chosen = head.kinds.iter().find(|kind| kind.chosen);
+        Some(match chosen {
+            Some(kind) => named.pick(pick(kind.word.clone())),
+            None => named,
+        })
+    }
+
+    pub(super) fn show_kind(&mut self, kind: Option<ListKind>, cx: &mut Context<Self>) {
+        self.vm.show_kind(kind);
+        self.acted(cx);
+        self.rows_pane.update(cx, |rows, _| rows.begin_again());
+    }
+
+    /// A click on a row picks its entry and gives the list the keyboard.
+    fn click_row(&mut self, row: &RowVm, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.pick(&row.key, cx);
+        self.focus_list(window, cx);
+        self.draw_rows(cx);
+    }
+
+    /// A letter typed while the list has the keyboard starts a search, or
+    /// goes on with the one that is there. Returns whether it was one.
+    pub(super) fn type_into_search(
+        &mut self,
+        press: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let keys = &press.keystroke;
+        let held = keys.modifiers;
+        let Some(typed) = keys.key_char.clone().filter(|typed| {
+            !held.platform
+                && !held.control
+                && !held.function
+                && !typed.chars().any(char::is_control)
+                && (!typed.trim().is_empty() || self.vm.is_searching())
+        }) else {
+            return false;
+        };
+        if !self.is_shown() || self.starts() {
+            return false;
+        }
+        self.focus_search(window, cx);
+        self.search.update(cx, |search, cx| {
+            let end = search.value().len();
+            search.set_selected_range(end..end, cx);
+            search.insert(typed, window, cx);
+        });
+        true
+    }
+}
+
+// ------------------------------------------------------------ above the rows --
+
+/// The search, the thread of a copy, and the head of the list.
+pub(super) struct ListPane {
+    main: WeakEntity<MainView>,
+    thread: Entity<Thread>,
+    #[cfg(test)]
+    pub drawn: usize,
+}
+
+impl ListPane {
+    pub fn new(
+        main: WeakEntity<MainView>,
+        clock: &Entity<CopyClock>,
+        search: &Entity<InputState>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // The field is no view of its own: a letter and the caret are drawn
+        // by the pane it stands in.
+        cx.observe(search, |_, _, cx| cx.notify()).detach();
+        let thread = cx.new(|cx| {
+            cx.observe(clock, |_: &mut Thread, _, cx| cx.notify())
+                .detach();
+            Thread {
+                main: main.clone(),
+                clock: clock.clone(),
+            }
+        });
+        Self {
+            main,
+            thread,
+            #[cfg(test)]
+            drawn: 0,
+        }
+    }
+}
+
+impl Render for ListPane {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.drawn += 1;
+        }
+        let this = self.main.clone();
+        let around = div().relative().size_full();
+        let Some(main) = this.upgrade() else {
+            return around;
+        };
+        let main = main.read(cx);
+        let search = SearchCapsule::new("main-search", main.search_name(cx), &main.search)
+            .keys("cmd-f")
+            .on_clear(
+                tr!("main.search.clear"),
+                on(&this, |main, _, window, cx| {
+                    main.clear_search(window, cx);
+                    main.focus_search(window, cx);
+                }),
+            );
+        let plus = Tool::new("main-new-entry", FpIcon::Plus, tr!("main.tools.new_entry"))
+            .keys("cmd-n")
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(NewEntry), cx));
+        let mut zone = ListZone::new(search).plus(plus).thread(self.thread.clone());
+        if !main.has_sidebar() {
+            // The surface under the pointer keeps off the green button.
+            let begins = title::BUTTONS_END + dimension::SPACE_6;
+            let begins = px(begins - dimension::SPACE_8 - dimension::SPACE_12);
+            let show = Tool::new(
+                "main-show-sidebar",
+                FpIcon::Sidebar,
+                tr!("main.sidebar.show"),
+            )
+            .keys("ctrl-cmd-s")
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(MainToggleSidebar), cx));
+            zone = zone.leading(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .pl(begins)
+                    .child(show),
+            );
+        }
+        let head = main
+            .list_head(&this)
+            .map(|head| match main.voice(&this, cx) {
+                Some(voice) => head.voice(voice),
+                None => head,
+            });
+        // How many there are is said once somebody pauses.
+        let results = main
+            .vm
+            .list()
+            .filter(|list| list.head.searching && main.rested)
+            .map(|list| {
+                Announcement::new("main-results", tp!("main.search.results", list.head.count))
+            });
+        let under_the_pick = ListZone::HEIGHT + dimension::SPACE_8 + 22.;
+        around
+            .child(zone)
+            .children(head)
+            .children(results)
+            .children(hanging(main, MenuKind::Kinds, &this, cx).map(|menu| {
+                div()
+                    .absolute()
+                    .top(u(under_the_pick))
+                    .right(px(dimension::SPACE_8))
+                    .child(menu)
+            }))
+    }
+}
+
+impl MainView {
+    /// What the search field is called: with one vault "Search", with more of
+    /// them the one it goes through.
+    pub(super) fn search_name(&self, cx: &App) -> SharedString {
+        if self.state.read(cx).known_vaults().len() > 1 {
+            tr!("main.search.in_vault", vault = self.vault_name(cx))
+        } else {
+            tr!("main.search.short")
+        }
+    }
+}
+
+/// The thread of a copy, which draws itself with every tick of the clock.
+struct Thread {
+    main: WeakEntity<MainView>,
+    clock: Entity<CopyClock>,
+}
+
+impl Render for Thread {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = self.clock.read(cx).thread(cx);
+        WindowThread::new("main-thread", state).on_clear(on(&self.main, |main, _, window, cx| {
+            main.clear_copy(window, cx);
+        }))
+    }
+}
+
+// ------------------------------------------------------------------ the rows --
+
+/// Where every item of a list stands, worked out once for a list and a size
+/// of the text.
+struct Measured {
+    items: Rc<[ListItem]>,
+    text_size: f32,
+    /// The upper edge of each item, and the lower one of the last.
+    edges: Vec<Pixels>,
+    sizes: Rc<Vec<Size<Pixels>>>,
+    /// The place of each item among the entries.
+    places: Vec<usize>,
+    entries: usize,
+}
+
+impl Measured {
+    fn of(items: &Rc<[ListItem]>, text_size: f32) -> Self {
+        let unit = text_size / TEXT_SIZE_STANDARD;
+        let mut edges = Vec::with_capacity(items.len() + 1);
+        let mut sizes = Vec::with_capacity(items.len());
+        let mut places = Vec::with_capacity(items.len());
+        let (mut end, mut entries) = (px(0.), 0);
+        for item in items.iter() {
+            let height = px(item.height(Density::Comfortable) * unit);
+            edges.push(end);
+            sizes.push(size(px(0.), height));
+            places.push(entries);
+            end += height;
+            entries += usize::from(item.entry().is_some());
+        }
+        edges.push(end);
+        Self {
+            items: items.clone(),
+            text_size,
+            edges,
+            sizes: Rc::new(sizes),
+            places,
+            entries,
+        }
+    }
+
+    /// The name that stands at the upper edge of the list when it is scrolled
+    /// down by `top`, and how far the next head has pushed it out. The head of
+    /// the group itself is there until its name has come to the same place.
+    fn head_at(&self, top: Pixels) -> Option<(&SharedString, Pixels)> {
+        let unit = px(self.text_size / TEXT_SIZE_STANDARD);
+        let top = top - unit * GROUP_HEAD_STICKS;
+        let last = self.items.len().checked_sub(1)?;
+        let at = self
+            .edges
+            .partition_point(|edge| *edge <= top)
+            .checked_sub(1)?
+            .min(last);
+        let name = self.items[..=at].iter().rev().find_map(|item| match item {
+            ListItem::Head(name) => Some(name),
+            ListItem::Entry(_) => None,
+        })?;
+        let end = top + unit * GROUP_HEAD.0;
+        let pushed = (at + 1..=last)
+            .take_while(|next| self.edges[*next] < end)
+            .find(|next| matches!(self.items[*next], ListItem::Head(_)))
+            .map_or(px(0.), |next| end - self.edges[next]);
+        Some((name, pushed))
+    }
+
+    /// Whether anything of the item `at` is in view, scrolled down by `top`
+    /// in a list of the height `view`.
+    fn shows(&self, at: usize, top: Pixels, view: Pixels) -> bool {
+        self.edges[at + 1] > top && self.edges[at] < top + view
+    }
+
+    /// How far the list has to be scrolled down for the item `at` to be in
+    /// view, from `top` in a list of the height `view`. It keeps clear of the
+    /// head that sticks above and of the fade below.
+    fn scroll_to(&self, at: usize, top: Pixels, view: Pixels) -> Pixels {
+        let unit = self.text_size / TEXT_SIZE_STANDARD;
+        let headed = self
+            .items
+            .iter()
+            .any(|item| matches!(item, ListItem::Head(_)));
+        let above = if headed {
+            px(GROUP_HEAD.0 * unit)
+        } else {
+            px(0.)
+        };
+        let (upper, lower) = (self.edges[at] - above, self.edges[at + 1] + px(FOLD * unit));
+        let last = (self.edges[self.items.len()] + px(ROOM * unit) - view).max(px(0.));
+        let wanted = if upper < top {
+            upper
+        } else if lower > top + view {
+            lower - view
+        } else {
+            top
+        };
+        wanted.clamp(px(0.), last)
+    }
+}
+
+/// The room under the last row, in points.
+const ROOM: f32 = dimension::SPACE_8;
+
+/// The rows under the head.
+pub(super) struct RowsPane {
+    main: WeakEntity<MainView>,
+    scroll: VirtualListScrollHandle,
+    measured: Option<Measured>,
+    /// The selected row has to come into view with the next frame.
+    wanted: bool,
+    /// How high the head above is, and how much it grew since the last frame.
+    head: Option<Pixels>,
+    grown: Pixels,
+    #[cfg(test)]
+    pub built: Rc<std::cell::Cell<usize>>,
+}
+
+impl RowsPane {
+    pub fn new(main: WeakEntity<MainView>) -> Self {
+        Self {
+            main,
+            scroll: VirtualListScrollHandle::new(),
+            measured: None,
+            wanted: false,
+            head: None,
+            grown: px(0.),
+            #[cfg(test)]
+            built: Rc::default(),
+        }
+    }
+
+    /// Scrolls to the selected row with the next frame, if it is not in view.
+    pub fn bring_into_view(&mut self) {
+        self.wanted = true;
+    }
+
+    /// The head above has this height in the frame that is drawn next. Its
+    /// second line comes and goes, and a list that is scrolled makes up for
+    /// it: the rows stay where they are and the pointer on the one it is on.
+    pub fn head_is(&mut self, height: Pixels) {
+        if let Some(before) = self.head.replace(height) {
+            self.grown += height - before;
+        }
+    }
+
+    /// Scrolls back to the top.
+    pub fn begin_again(&mut self) {
+        self.wanted = false;
+        self.scroll.set_offset(point(px(0.), px(0.)));
+    }
+
+    /// The vault is gone, and what the rows said with it.
+    pub fn forget(&mut self) {
+        self.measured = None;
+        self.begin_again();
+    }
+
+    /// The upper and the lower edge of a row in the window.
+    #[cfg(test)]
+    pub fn place_of(&self, key: Option<&crate::ui::vm::main::EntryKey>) -> (Pixels, Pixels) {
+        let measured = self.measured.as_ref().expect("a list");
+        let at = measured
+            .items
+            .iter()
+            .position(|item| item.entry().is_some_and(|row| Some(&row.key) == key))
+            .expect("the row");
+        let begins = self.scroll.bounds().top() + self.scroll.offset().y;
+        (begins + measured.edges[at], begins + measured.edges[at + 1])
+    }
+
+    fn follow_selection(&mut self, at: Option<usize>) {
+        let before = self.scroll.bounds().size.height;
+        let grown = std::mem::take(&mut self.grown);
+        // Before the first frame nothing is known of the height.
+        if before <= px(0.) {
+            return;
+        }
+        let Some(measured) = &self.measured else {
+            return;
+        };
+        let (top, view) = (-self.scroll.offset().y, before - grown);
+        let mut wanted = std::mem::take(&mut self.wanted);
+        let mut to = top;
+        if grown != px(0.) {
+            wanted |= at.is_some_and(|at| measured.shows(at, top, before));
+            if top > px(0.) {
+                to = (top + grown).max(px(0.));
+            }
+        }
+        if let Some(at) = at.filter(|_| wanted) {
+            to = measured.scroll_to(at, to, view);
+        }
+        if to != top {
+            self.scroll.set_offset(point(px(0.), -to));
+        }
+    }
+
+    /// The row of the item `at`, or the head of a group.
+    fn item(&self, at: usize, window: &Window, cx: &App) -> gpui::AnyElement {
+        #[cfg(test)]
+        self.built.set(self.built.get() + 1);
+        let (Some(measured), Some(main)) = (&self.measured, self.main.upgrade()) else {
+            return div().into_any_element();
+        };
+        let row = match measured.items.get(at) {
+            Some(ListItem::Head(name)) => {
+                return GroupHead::new(name.clone()).into_any_element();
+            }
+            Some(ListItem::Entry(row)) => row,
+            None => return div().into_any_element(),
+        };
+        let main = main.read(cx);
+        let drawn = row_part(row_id("main-row", row), row, main.vault_name(cx))
+            .selected(main.vm.selected() == Some(&row.key))
+            .list_focused(main.list_has_focus(window, cx))
+            .in_list(&main.list_focus)
+            .place(measured.places[at], measured.entries)
+            .on_click(on(&self.main, {
+                let row = row.clone();
+                move |main, _, window, cx| main.click_row(&row, window, cx)
+            }));
+        div()
+            .w_full()
+            .pb(u(ENTRY_ROW_GAP))
+            .child(drawn)
+            .into_any_element()
+    }
+}
+
+impl Render for RowsPane {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let around = div().size_full().flex().flex_col();
+        let Some(main) = self.main.upgrade() else {
+            return around;
+        };
+        let main = main.read(cx);
+        let Some(list) = main.vm.list() else {
+            return around;
+        };
+        let text_size = cx.ds().text_size;
+        let known = self.measured.as_ref().is_some_and(|measured| {
+            Rc::ptr_eq(&measured.items, &list.items) && measured.text_size == text_size
+        });
+        let measured = (!known).then(|| Measured::of(&list.items, text_size));
+        let selected = main.vm.selected().and_then(|key| list.position(key));
+        let focus = main.list_focus.clone();
+        if let Some(measured) = measured {
+            self.measured = Some(measured);
+        }
+        self.follow_selection(selected);
+        let Some(measured) = &self.measured else {
+            return around;
+        };
+        let head = measured
+            .head_at(-self.scroll.offset().y)
+            .map(|(name, pushed)| GroupHead::new(name.clone()).pushed(pushed));
+        let follows = self.scroll.clone();
+        let rows = v_virtual_list(
+            cx.entity(),
+            "main-rows",
+            measured.sizes.clone(),
+            |pane, range, window, cx| range.map(|at| pane.item(at, window, cx)).collect(),
+        )
+        .pb(u(ROOM))
+        .track_scroll(&self.scroll);
+        around.child(
+            EntryList::new("main-entries", tr!("main.region.entries"), focus)
+                .more(move || more_below(&follows))
+                .sticky(head)
+                .child(rows),
+        )
+    }
+}
+
+/// The id of the row of an entry. It goes with the entry, so that a list that
+/// changed does not take the pointer or the focus of one row for another's.
+pub(super) fn row_id(name: &'static str, row: &RowVm) -> ElementId {
+    ElementId::from((
+        ElementId::from(name),
+        SharedString::from(row.key.as_str().to_string()),
+    ))
+}
+
+/// A row as the parts draw it, with what the model says of the entry.
+pub(super) fn row_part(id: ElementId, row: &RowVm, vault: SharedString) -> EntryRow {
+    let tile = tile(row.kind, row.sid.as_ref(), row.icon.clone(), row.production);
+    let mut name = RowName::new(row.parts(&vault));
+    if let Some(state) = row.state_word() {
+        name = name.state(state);
+    }
+    let mut drawn = EntryRow::new(id, tile, row.title.clone(), name);
+    if let Some(second) = &row.second_line {
+        drawn = drawn.second(second.clone());
+    }
+    if let Some(role) = row.role_word() {
+        drawn = drawn.role(role, row.production);
+    }
+    if let Some(state) = row.state_word() {
+        drawn = drawn.word(RowWord::Due(state));
+    }
+    drawn
+}
+
+/// The tile of an entry: the id of a system, its own icon, or the glyph of
+/// its kind. A key stands for an entry nothing says the kind of.
+pub(super) fn tile(
+    kind: ListKind,
+    sid: Option<&Sid>,
+    icon: Option<FaviconImage>,
+    production: bool,
+) -> EntryTile {
+    let tile = match (sid, icon, kind) {
+        (Some(sid), ..) => EntryTile::monogram(sid),
+        (None, Some(icon), _) => EntryTile::website(Some(icon)),
+        (None, None, ListKind::Web) => EntryTile::website(None),
+        (None, None, ListKind::Sap) => EntryTile::new(FpIcon::TypeSap),
+        (None, None, ListKind::Remote) => EntryTile::new(FpIcon::TypeRemote),
+        (None, None, ListKind::Server) => EntryTile::new(FpIcon::TypeServer),
+        (None, None, ListKind::Note) => EntryTile::new(FpIcon::TypeNote),
+        (None, None, ListKind::Password | ListKind::Other) => EntryTile::new(FpIcon::Key),
+    };
+    tile.production(production)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn items(count: usize) -> Rc<[ListItem]> {
+        (0..count)
+            .map(|at| ListItem::Head(SharedString::from(format!("Group {at}"))))
+            .collect()
+    }
+
+    /// The head that sticks is the one whose group is under the edge, and
+    /// none until the name of the first head has come to its place.
+    #[test]
+    fn the_head_of_the_group_under_the_edge_sticks() {
+        let measured = Measured::of(&items(3), 13.);
+        let name = |top: f32| {
+            let (name, _) = measured.head_at(px(top))?;
+            Some(name.to_string())
+        };
+        assert_eq!(name(0.), None);
+        assert_eq!(name(5.), None);
+        assert_eq!(name(6.).as_deref(), Some("Group 0"));
+        assert_eq!(name(39.).as_deref(), Some("Group 0"));
+        assert_eq!(name(40.).as_deref(), Some("Group 1"));
+        assert_eq!(name(500.).as_deref(), Some("Group 2"));
+        assert_eq!(Measured::of(&items(0), 13.).head_at(px(5.)), None);
+    }
+
+    /// Two names never stand over each other: the next head pushes the one
+    /// that sticks out, and it is gone when the next one takes its place.
+    #[test]
+    fn the_next_head_pushes_the_one_that_sticks_out() {
+        for text_size in [13., 16.] {
+            let unit = text_size / 13.;
+            let measured = Measured::of(&items(3), text_size);
+            let pushed = |top: f32| {
+                let (_, pushed) = measured.head_at(px(top * unit)).expect("a head");
+                f32::from(pushed) / unit
+            };
+            for top in 7..40 {
+                // The upper edge of the next head, seen from the list.
+                let next = 34. - top as f32;
+                let lower_edge = 34. - pushed(top as f32);
+                let name_of_the_next = next + 12.;
+                assert!((lower_edge - (name_of_the_next - 6.)).abs() < 0.01);
+            }
+            assert!(pushed(39.9) > 33.8, "gone before the next one is there");
+            assert_eq!(pushed(40.1).round(), 0.);
+            assert_eq!(pushed(500.), 0., "nothing follows the last group");
+        }
+    }
+
+    /// A row the keys come to is clear of the fade below and of the head
+    /// above, and a row in view moves nothing.
+    #[test]
+    fn a_row_comes_into_view_clear_of_the_edges() {
+        let measured = Measured::of(&items(20), 13.);
+        let view = px(200.);
+        assert_eq!(measured.scroll_to(1, px(0.), view), px(0.), "in view");
+        let down = measured.scroll_to(8, px(0.), view);
+        assert_eq!(down, px(9. * 34. + FOLD - 200.), "above the fade");
+        let up = measured.scroll_to(3, px(400.), view);
+        assert_eq!(up, px(3. * 34. - 34.), "under the head that sticks");
+        assert_eq!(
+            measured.scroll_to(19, px(0.), view),
+            px(20. * 34. + ROOM - 200.),
+            "never past the end"
+        );
+        assert_eq!(measured.scroll_to(0, px(100.), view), px(0.));
+    }
+}

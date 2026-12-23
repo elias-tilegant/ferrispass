@@ -27,7 +27,7 @@ GPUI clips to plain rectangles, so a row at the edge of the sheet would stick ou
 |---|---|---|
 | `ListZone`, `SearchCapsule` | The title zone: search, the button for a new entry, and the thread at its lower edge | Another text field. The capsule means search |
 | `WindowThread` | The time a copy has left, inset by 16. What has run out stays as a quiet line | The quick access panel, which has `CopyThread` |
-| `ListHead` with a `Voice` | The name of the place with its count, and one line below it: what the marks mean, what is new, or that a copy counts down. The room of the second line stays when it is empty, so the rows never move | Two messages at once. There is one voice |
+| `ListHead` with a `Voice` | The name of the place with its count, and one line below it: what the marks mean, what is new, or that a copy counts down. With nothing to say, as with a single vault, the line is not there and the rows start higher | Two messages at once. There is one voice |
 | `ListHead::kinds` | The kinds a search found, as words with counts. Without room for all of them the last ones give way to a verb that opens a pick; "All" and the chosen kind stay | A filter outside the search |
 | `EntryList` | The rows. One stop for Tab, a fade while more follows, a group head that sticks | Places, which stand in a `PlaceZone` |
 | `GroupHead` | The name of a group, 34 high, 28 over compact rows, and in a form that sticks | A heading for VoiceOver: it writes no node |
@@ -143,7 +143,7 @@ A second color world changes the `ground.*` values and nothing else.
 | Main window, no folders | The same without a folder and without a sync. The entry that is open says nothing about its kind, because it is not certain |
 | Main window, the editor | The consultant's entry while it is edited, with the keyboard in the password |
 
-Names, hosts and icons are made up. The lock button shows a glyph until the chest of the lock screen has a small form; the part takes any drawing.
+Names, hosts and icons are made up. The lock button is the chest, `Chest`, whose lid shuts under the pointer; a locked vault has the shut one at its end.
 
 ## Tests
 

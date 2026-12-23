@@ -15,6 +15,13 @@ main:
     entry:
       en: Entry
       de: Eintrag
+    # The two parts of the places that have no head of their own.
+    overview:
+      en: Overview
+      de: Übersicht
+    folders_and_vaults:
+      en: Folders and vaults
+      de: Ordner und Tresore
   place:
     all:
       en: All entries
@@ -32,11 +39,8 @@ main:
     folders:
       en: Folders
       de: Ordner
-    # Over the folders in a folder somebody called "Customers". Never a
-    # guess from what the entries hold.
-    customers:
-      en: Customers
-      de: Kunden
+    # Above the customers, for the entries beside them. The head over both is
+    # the name of the folder they are in.
     all_customers:
       en: All customers
       de: Alle Kunden
@@ -151,6 +155,14 @@ main:
     in_other_fields:
       en: In other fields
       de: In anderen Feldern
+    # What VoiceOver says once somebody pauses while typing.
+    results:
+      one:
+        en: "%{count} match"
+        de: "%{count} Treffer"
+      other:
+        en: "%{count} matches"
+        de: "%{count} Treffer"
   kind:
     any:
       en: All kinds
@@ -245,20 +257,34 @@ main:
       en: Show
       de: Zeigen
     # In the head of the list while another entry is shown than the one the
-    # copy is from.
-    copied_password:
-      en: Password copied, %{seconds} s left
-      de: Passwort kopiert, noch %{seconds} s
-    copied_user:
-      en: User copied, %{seconds} s left
-      de: Benutzer kopiert, noch %{seconds} s
-    copied_code:
-      en: One-time code copied, %{seconds} s left
-      de: Einmalcode kopiert, noch %{seconds} s
-    # At the field, and in the head when there is little room.
+    # copy is from. The field is one of those under main.field, or the name of
+    # a field the entry has besides them.
+    copied_field:
+      en: "%{field} copied, %{seconds} s left"
+      de: "%{field} kopiert, noch %{seconds} s"
+    # What VoiceOver says once, when the copy is made.
+    copied_says:
+      one:
+        en: "%{field} copied, cleared in %{count} second"
+        de: "%{field} kopiert, wird in %{count} Sekunde geleert"
+      other:
+        en: "%{field} copied, cleared in %{count} seconds"
+        de: "%{field} kopiert, wird in %{count} Sekunden geleert"
+    # The same for a copy the settings say to keep.
+    copied_kept:
+      en: "%{field} copied"
+      de: "%{field} kopiert"
+    # At the field, and where there is little room.
     copied:
       en: Copied, %{seconds} s left
       de: Kopiert, noch %{seconds} s
+    copied_short:
+      en: "%{seconds} s left"
+      de: noch %{seconds} s
+    # At the field, once the copy is gone from the clipboard.
+    cleared:
+      en: Cleared
+      de: Geleert
   tools:
     new_entry:
       en: New entry
@@ -266,15 +292,29 @@ main:
     edit:
       en: Edit
       de: Bearbeiten
+    favorite:
+      en: Favorite
+      de: Favorit
     more:
       en: More actions
       de: Weitere Aktionen
     clear_now:
       en: Clear now
-      de: Jetzt löschen
+      de: Jetzt leeren
     open:
       en: Open
       de: Öffnen
+  # The menu behind the three dots.
+  menu:
+    duplicate:
+      en: Duplicate
+      de: Duplizieren
+    move:
+      en: Move to folder ...
+      de: In Ordner verschieben ...
+    to_trash:
+      en: Move to trash
+      de: In den Papierkorb
   notice:
     expires_today:
       en: Password expires today
@@ -352,6 +392,10 @@ main:
     delete_forever:
       en: Delete forever ...
       de: Endgültig löschen ...
+    # The answer to the question what deleting forever means.
+    delete_forever_confirmed:
+      en: Yes, delete forever
+      de: Ja, endgültig löschen
     complete:
       en: Add it
       de: Ergänzen
@@ -470,6 +514,13 @@ main:
     hint:
       en: Or search with ⌘F.
       de: Oder such mit ⌘F.
+    # The same page right after unlocking, when nothing was used yet.
+    fresh:
+      en: What are you looking for?
+      de: Wonach suchst du?
+    fresh_hint:
+      en: Search with ⌘F or pick an entry from the list.
+      de: Such mit ⌘F oder wähl einen Eintrag aus der Liste.
     today:
       en: Today
       de: Heute
@@ -488,8 +539,8 @@ main:
       de: Dein Tresor ist bereit
     playful:
       text:
-        en: Ferris has cleared his things out. Create your first entry or bring your passwords from another app.
-        de: Ferris hat schon Platz gemacht. Leg deinen ersten Eintrag an oder bring deine Passwörter aus einer anderen App mit.
+        en: Ferris has cleared his things out. Create your first entry.
+        de: Ferris hat schon Platz gemacht. Leg deinen ersten Eintrag an.
     create:
       en: Create first entry
       de: Ersten Eintrag anlegen

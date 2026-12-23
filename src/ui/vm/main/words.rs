@@ -7,9 +7,9 @@ use super::index::ListKind;
 use super::landscape::SystemRole;
 use crate::tr;
 
-/// The kind of an entry: "SAP system". `None` where it is not certain: an
-/// entry says that it is a note or something else only by what it does not
-/// have, so neither the page nor the row claims it.
+/// The kind of an entry: "SAP system", "Login" for one with a website, "Note"
+/// for one that is text and nothing else. `None` where it is not certain, and
+/// then neither the page nor the row claims one.
 pub(super) fn kind(kind: ListKind) -> Option<SharedString> {
     Some(match kind {
         ListKind::Remote => tr!("glossary.type.remote_access"),
@@ -17,7 +17,8 @@ pub(super) fn kind(kind: ListKind) -> Option<SharedString> {
         ListKind::Web => tr!("glossary.type.web_login"),
         ListKind::Server => tr!("glossary.type.server"),
         ListKind::Password => tr!("main.kind.password"),
-        ListKind::Note | ListKind::Other => return None,
+        ListKind::Note => tr!("glossary.type.secure_note"),
+        ListKind::Other => return None,
     })
 }
 

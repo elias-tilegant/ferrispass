@@ -179,6 +179,9 @@ pub struct AppState {
     /// Edits, deletes and sync merges leave it set, but they rebuild the list,
     /// so the choice no longer matches and stops counting.
     explicit_selection: Option<select::ExplicitChoice>,
+    /// The entry the new main window was asked to show and has not shown yet.
+    /// It goes with the vault, like the choice above.
+    show_request: Option<String>,
     /// Identity of the currently-active `VaultStatus::Open`. Kept outside the
     /// public enum so this internal race guard does not widen its public API.
     active_vault_session_id: Option<VaultSessionId>,
@@ -637,6 +640,7 @@ impl Default for AppState {
         Self {
             vault: VaultStatus::default(),
             explicit_selection: None,
+            show_request: None,
             active_vault_session_id: None,
             auto_type_cancellation: CancellationToken::new(),
             overlay: Overlay::default(),

@@ -7,6 +7,11 @@ use crate::ui::ds::motion;
 
 impl AppShell {
     fn render_body(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let screen = self.render_screen(window, cx);
+        self.below_the_strip(screen, window, cx)
+    }
+
+    fn render_screen(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let vault_status = self.state.read(cx).vault_status();
         let overlay = self.state.read(cx).overlay();
 
@@ -104,18 +109,28 @@ impl AppShell {
 
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
-        let body = AppShell::render_body(self, window, cx);
+        let new_view = self.drawn_main_view(window, cx);
+        // The new view says itself how long a copy has left.
+        let says_it_itself = new_view.is_some();
+        let body = match new_view {
+            Some(view) => view.into_any_element(),
+            None => AppShell::render_body(self, window, cx),
+        };
         // Over the vault, which is drawn and takes clicks and keys below it.
         let leaving = self.leaving.as_ref().map(|leaving| {
             crate::ui::screens::unlock::leaving(&leaving.wake_up, &leaving.vault, window, cx)
         });
         let clipboard_deadline = ClipboardService::handle(cx).read(cx).deadline();
-        let clipboard_pill = Self::render_clipboard_pill(clipboard_deadline);
+        let clipboard_pill =
+            Self::render_clipboard_pill(clipboard_deadline.filter(|_| !says_it_itself));
         let modal_overlay = self.render_modal_overlay(cx);
 
-        div()
-            .key_context(APP_CONTEXT)
-            .track_focus(&self.focus_handle)
+        // The commands of the new view come first, on the same element.
+        let root = match self.shown_main_view(cx) {
+            Some(view) => crate::ui::windows::main::commands(div(), view),
+            None => div().key_context(APP_CONTEXT),
+        };
+        root.track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_action_open_vault))
             .on_action(cx.listener(Self::on_action_open_vault_switcher))
             .on_action(cx.listener(Self::on_action_open_add_vault))

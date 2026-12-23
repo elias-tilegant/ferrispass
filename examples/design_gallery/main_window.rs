@@ -24,7 +24,7 @@ use ferrispass::ui::ds::components::main_window::{
     SelectField, Sidebar, StateLine, SyncLine, SyncState, SystemLine, SystemRole, SystemStop, Tool,
     Underlay, VaultMark, Voice, WindowGround, WindowThread, entry_width, list_width,
 };
-use ferrispass::ui::ds::components::{RowParts, ThreadState};
+use ferrispass::ui::ds::components::{Chest, RowParts, ThreadState};
 use ferrispass::ui::ds::icons::{FpIcon, IconSize, glyph};
 use ferrispass::ui::ds::tokens::dimension;
 use ferrispass::ui::ds::typography::{TextStyle, TextStyled as _, u};
@@ -449,15 +449,19 @@ fn window_buttons(cx: &App) -> Div {
         }))
 }
 
-/// Stands in for the chest that locks everything until it is drawn.
-fn chest(cx: &App) -> AnyElement {
-    glyph(FpIcon::LockClosed, IconSize::Standard16)
+/// The shut chest, the sign of a locked vault.
+fn shut_chest(cx: &App) -> AnyElement {
+    glyph(FpIcon::ChestShut, IconSize::Standard16)
         .text_color(cx.ds().colors.ground_text_secondary.hsla)
         .into_any_element()
 }
 
+/// The chest that locks everything. Its lid shuts under the pointer.
 fn lock(id: &'static str, cx: &App) -> Tool {
-    Tool::drawn(id, chest(cx), say("Alles sperren", "Lock everything"))
+    let colors = cx.ds().colors;
+    let chest =
+        Chest::new((id, 0_u64)).inks(colors.ground_text_secondary.hsla, colors.ground_text.hsla);
+    Tool::drawn(id, chest, say("Alles sperren", "Lock everything"))
         .keys("cmd-l")
         .on_click(|_, _, _| {})
 }
@@ -582,7 +586,7 @@ fn legend(team_count: usize, own_count: usize, cx: &App) -> Voice {
 fn private_groups(samples: &Samples, scene: Scene) -> Vec<(SharedString, Vec<EntryRow>)> {
     let account = SharedString::from("nora.weiss@hausboot.example");
     let web = |name, second: SharedString, site| {
-        let kind = say("Web-Login", "Web login");
+        let kind = SharedString::from("Login");
         mine(name, second, kind, samples.website(site))
     };
     let mail = web(say("Postfach", "Mailbox"), account.clone(), Site::Mail);
@@ -601,7 +605,7 @@ fn private_groups(samples: &Samples, scene: Scene) -> Vec<(SharedString, Vec<Ent
     );
     let note = mine(
         say("Schließfach am Bahnhof", "Locker at the station"),
-        say("Sichere Notiz", "Secure note"),
+        say("Notiz", "Note"),
         say("Notiz", "Note"),
         EntryTile::new(FpIcon::TypeNote),
     );
@@ -621,7 +625,7 @@ fn private_groups(samples: &Samples, scene: Scene) -> Vec<(SharedString, Vec<Ent
 
 /// The groups of the consultant's list with their rows.
 fn groups(samples: &Samples) -> Vec<(SharedString, Vec<EntryRow>)> {
-    let web = say("Web-Login", "Web login");
+    let web = SharedString::from("Login");
     let account = SharedString::from("n.weiss@nordhafen.example");
     vec![
         (
@@ -671,7 +675,7 @@ fn groups(samples: &Samples) -> Vec<(SharedString, Vec<EntryRow>)> {
             say("Notizen", "Notes"),
             vec![other(
                 say("Rufbereitschaft", "On-call duty"),
-                say("Sichere Notiz", "Secure note"),
+                say("Notiz", "Note"),
                 say("Notiz", "Note"),
                 EntryTile::new(FpIcon::TypeNote),
             )],
@@ -828,7 +832,7 @@ fn user_line(id: &'static str, shape: EntryShape) -> FieldLine {
 fn password_line(id: &'static str, shape: EntryShape) -> FieldLine {
     FieldLine::secret(id, shape, password())
         .on_copy(say("Passwort kopieren", "Copy password"), |_, _, _| {})
-        .on_clear(say("Jetzt löschen", "Clear now"), |_, _, _| {})
+        .on_clear(say("Jetzt leeren", "Clear now"), |_, _, _| {})
         .on_reveal(say("Passwort zeigen", "Show password"), |_, _, _| {})
 }
 
@@ -933,7 +937,7 @@ fn values(shape: EntryShape, lines: Vec<FieldLine>, rest: Vec<AnyElement>) -> Di
 /// A website of a private person's: where films are watched.
 fn films_entry(samples: &Samples, shape: EntryShape, _: &App) -> EntryColumn {
     let title = EntryTitle::new("title", shape, samples.website(Site::Films), "Filmkiste")
-        .what(say("Web-Zugang", "Web login"))
+        .what("Login")
         .place(say("Familie", "Family"))
         .who(VaultMark::own(), only_mine());
     let open = MainAction::new("open", shape, say("Website öffnen", "Open website"))
@@ -1194,7 +1198,7 @@ fn place_parts(cx: &App) -> Div {
             "any other vault, locked",
             PlaceRow::new("p9", "Team Hafen")
                 .vault(VaultMark::other())
-                .sign(chest(cx), say("gesperrt", "locked")),
+                .sign(shut_chest(cx), say("gesperrt", "locked")),
         ),
         (
             "a vault that needs somebody",
@@ -1239,6 +1243,17 @@ fn place_parts(cx: &App) -> Div {
             ),
         ),
         (
+            "at work",
+            foot(
+                "l5",
+                sync(
+                    "s5",
+                    SyncState::Running,
+                    say("Gleicht ab ...", "Syncing..."),
+                ),
+            ),
+        ),
+        (
             "offline",
             foot(
                 "l2",
@@ -1255,6 +1270,17 @@ fn place_parts(cx: &App) -> Div {
                     say("Anmelden nötig", "Sign-in needed"),
                 )
                 .open(true),
+            ),
+        ),
+        (
+            "somebody has to choose",
+            foot(
+                "l6",
+                sync(
+                    "s6",
+                    SyncState::DecisionNeeded,
+                    say("Entscheidung nötig", "Decision needed"),
+                ),
             ),
         ),
         (
@@ -1296,7 +1322,7 @@ fn copy_runs() -> Voice {
         words: say("Passwort kopiert, noch 7 s", "Password copied, 7 s left"),
         says: copied_says(),
         clear: Box::new(
-            QuietVerb::new("clear-copy", say("Jetzt löschen", "Clear now")).on_click(|_, _, _| {}),
+            QuietVerb::new("clear-copy", say("Jetzt leeren", "Clear now")).on_click(|_, _, _| {}),
         ),
     }
 }
@@ -1447,7 +1473,7 @@ fn row_parts(samples: &Samples, cx: &App) -> Div {
             other(
                 "Ersatzteil- und Lieferantenportal Nord Bremerhaven".into(),
                 "nathalie.weissenberger-extern@nordhafen.example".into(),
-                say("Web-Login", "Web login"),
+                SharedString::from("Login"),
                 samples.website(Site::Supplier),
             ),
         ),
@@ -1456,7 +1482,7 @@ fn row_parts(samples: &Samples, cx: &App) -> Div {
             other(
                 "Nordhafen Wiki".into(),
                 account,
-                say("Web-Login", "Web login"),
+                SharedString::from("Login"),
                 EntryTile::website(None),
             ),
         ),
@@ -1518,7 +1544,7 @@ fn head_parts(shape: EntryShape, samples: &Samples, cx: &App) -> Vec<Div> {
                 samples.website(Site::Supplier),
                 say("Lieferantenportal", "Supplier portal"),
             )
-            .what(say("Web-Zugang", "Web login"))
+            .what("Login")
             .place("Nordhafen AG")
             .who(
                 VaultMark::own(),

@@ -43,7 +43,7 @@ pub(super) fn note_launch(entry_id: String, with_password: bool) {
     LAUNCHES.with(|launches| launches.borrow_mut().push((entry_id, with_password)));
 }
 
-fn launches() -> Vec<(String, bool)> {
+pub(crate) fn launches() -> Vec<(String, bool)> {
     LAUNCHES.with(|launches| launches.borrow().clone())
 }
 
@@ -2633,11 +2633,13 @@ fn a_copy_marks_the_entry_as_recently_used(cx: &mut TestAppContext) {
     assert_eq!(app.recently_used(cx), ["Nordhafen VPN", "Webmail"]);
 }
 
+/// No window writes to the pasteboard itself. The panel and the main window
+/// each have one place that hands a value to the clipboard service.
 #[test]
 fn the_panel_never_touches_the_pasteboard() {
     let import = "use crate::app::services::clipboard::ClipboardService;";
     let mut found = Vec::new();
-    let mut secret_writes = 0;
+    let mut secret_writes = Vec::new();
     for (file, code) in panel_sources() {
         for (at, line) in code.lines().enumerate() {
             let line = line.trim();
@@ -2655,18 +2657,31 @@ fn the_panel_never_touches_the_pasteboard() {
             }
             // The one way in is the clipboard service's import. The setting
             // for the clear timer is the only other name with the word.
+            // The main window also hears from the service, for the countdown
+            // it shows.
             let rest = line.replace("clipboard_clear_secs", "");
-            if rest.contains("clipboard") && line != import {
+            let follows = file.ends_with("windows/main/mod.rs");
+            if rest.contains("clipboard") && line != import && !follows {
                 found.push(format!("{file}:{}: {line}", at + 1));
             }
-            secret_writes += line.matches("write_secret(").count();
+            if line.contains("write_secret(") {
+                secret_writes.push(
+                    file.rsplit_once("/windows/")
+                        .map(|(_, file)| file.to_string()),
+                );
+            }
         }
     }
     assert!(
         found.is_empty(),
-        "the panel reaches the pasteboard: {found:#?}"
+        "a window reaches the pasteboard: {found:#?}"
     );
-    assert_eq!(secret_writes, 1, "every copy goes through one write_secret");
+    secret_writes.sort();
+    assert_eq!(
+        secret_writes.iter().flatten().collect::<Vec<_>>(),
+        ["main/copy.rs", "panel/view.rs"],
+        "every copy goes through one write_secret of its window"
+    );
 }
 
 #[gpui::test]

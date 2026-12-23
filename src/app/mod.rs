@@ -25,6 +25,8 @@ pub use state::{
 pub use sync_history::{SyncChangeKind, SyncHistoryEntry};
 
 use crate::ui::AppShell;
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::windows::main;
 use gpui::{
     App, AppContext as _, Context, Entity, QuitMode, SharedString, Styled as _, TitlebarOptions,
     WeakEntity, WindowBounds, WindowOptions, px, size,
@@ -155,6 +157,7 @@ fn open_main_window(
     app_state: Entity<AppState>,
     saved: Option<crate::app::settings::WindowBoundsSetting>,
 ) {
+    let new_shape = main::new_main_window();
     // A saved size and position, when it still makes sense. Anything smaller
     // than the window minimum, or with a non-finite coordinate from a
     // hand-edited file, falls back to a centred default rather than opening
@@ -181,16 +184,27 @@ fn open_main_window(
                 size: size(px(bounds.width), px(bounds.height)),
             })
         })
-        .unwrap_or_else(|| WindowBounds::centered(size(px(1120.), px(760.)), cx));
+        .unwrap_or_else(|| {
+            let width = if new_shape { 1180. } else { 1120. };
+            WindowBounds::centered(size(px(width), px(760.)), cx)
+        });
+
+    let (least, titlebar) = if new_shape {
+        let text_size = cx.ds().text_size;
+        (main::LEAST_SIZE, main::titlebar(APP_NAME, text_size))
+    } else {
+        let titlebar = TitlebarOptions {
+            title: Some(SharedString::from(APP_NAME)),
+            ..TitlebarOptions::default()
+        };
+        ((860., 560.), titlebar)
+    };
 
     cx.spawn(async move |cx| {
         let window_options = WindowOptions {
             window_bounds: Some(window_bounds),
-            window_min_size: Some(size(px(860.), px(560.))),
-            titlebar: Some(TitlebarOptions {
-                title: Some(SharedString::from(APP_NAME)),
-                ..TitlebarOptions::default()
-            }),
+            window_min_size: Some(size(px(least.0), px(least.1))),
+            titlebar: Some(titlebar),
             ..WindowOptions::default()
         };
 

@@ -856,7 +856,7 @@ fn the_line_under_the_title_names_kind_folder_and_vault() {
             line("Nordhafen AG/Nordhafen VPN"),
             said("Fernzugang", Some("Nordhafen AG"))
         );
-        assert_eq!(line("Postfach"), said("Web-Zugang", None));
+        assert_eq!(line("Postfach"), said("Login", None));
     });
 }
 
@@ -1055,7 +1055,12 @@ fn an_entry_says_no_kind_it_does_not_have() {
         }
         assert_eq!(
             said("Alarmanlage"),
-            entry(ListKind::Note, None, None, "Alarmanlage, Privat")
+            entry(
+                ListKind::Note,
+                Some("Notiz"),
+                Some("Notiz"),
+                "Notiz Alarmanlage, Privat"
+            )
         );
         assert_eq!(
             said("WLAN"),
@@ -1219,7 +1224,10 @@ fn nothing_selected_lists_the_last_six_entries_by_day() {
         };
         assert!(page.days.is_empty());
         assert_eq!(page.holds, None);
-        assert_eq!(page.hint, "Oder such mit ⌘F.");
+        assert_eq!(
+            page.hint, "Such mit ⌘F oder wähl einen Eintrag aus der Liste.",
+            "there is nothing to go on with yet"
+        );
 
         for (path, used) in [
             ("Eintrag 0", at(19, 9, 0)),

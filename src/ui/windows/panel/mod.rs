@@ -336,8 +336,8 @@ pub fn panel_bounds(display: Bounds<Pixels>) -> Bounds<Pixels> {
     }
 }
 
-/// Hands the entry to SAP GUI.
-fn sign_in(
+/// Hands the entry to SAP GUI, for this window and for the main one.
+pub(in crate::ui::windows) fn sign_in(
     target: LaunchTarget,
     context: LaunchContext<'_>,
     cx: &mut App,

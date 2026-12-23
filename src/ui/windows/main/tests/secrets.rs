@@ -1,0 +1,173 @@
+//! What is secret shows for a moment, on the entry it belongs to, and is
+//! copied through the one service that clears it again.
+
+use super::*;
+use crate::app::services::settings::change_in_memory;
+
+impl App {
+    fn password_on_screen(&self, cx: &mut TestAppContext, key: &EntryKey) -> bool {
+        self.view.read_with(cx, |view, cx| {
+            view.revealed_value(key, &FieldId::Password, cx).is_some()
+        })
+    }
+
+    fn show_password(&self, cx: &mut TestAppContext, key: &EntryKey) {
+        self.with(cx, |view, _, cx| {
+            view.toggle_secret(key, FieldId::Password, cx);
+        });
+        assert!(self.password_on_screen(cx, key), "the eye shows it");
+    }
+}
+
+#[gpui::test]
+fn a_shown_password_hides_by_itself(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    // Its password is the one secret of this entry.
+    let key = app.pick(cx, "NHD 200");
+    let frame = |cx: &mut TestAppContext| {
+        let secret = app.at(cx, "fp-field-secret").is_some();
+        let dots = app.at(cx, "fp-field-dots").is_some();
+        (secret, dots)
+    };
+    assert_eq!(frame(cx), (false, true), "dots at first");
+    app.keys(cx, "cmd-y");
+    assert_eq!(frame(cx), (true, false), "a look at it");
+    app.wait(cx, Duration::from_secs(7));
+    assert!(!app.password_on_screen(cx, &key));
+    assert_eq!(frame(cx), (false, true), "and the frame has dots again");
+    app.show_password(cx, &key);
+    app.wait(cx, Duration::from_secs(61));
+    assert!(!app.password_on_screen(cx, &key), "the eye has its end too");
+}
+
+#[gpui::test]
+fn a_shown_password_goes_with_its_entry_the_window_and_the_vault(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let key = app.pick(cx, "NHQ 100");
+
+    app.show_password(cx, &key);
+    let other = app.pick(cx, "NHD 200");
+    assert!(!app.password_on_screen(cx, &other) && !app.password_on_screen(cx, &key));
+    app.pick(cx, "NHQ 100");
+    assert!(!app.password_on_screen(cx, &key), "it does not come back");
+
+    app.show_password(cx, &key);
+    app.see(cx).deactivate_window();
+    cx.run_until_parked();
+    assert!(!app.password_on_screen(cx, &key), "another app is in front");
+    app.window
+        .update(cx, |_, window, _| window.activate_window())
+        .expect("the window");
+    cx.run_until_parked();
+    assert!(!app.password_on_screen(cx, &key));
+
+    app.show_password(cx, &key);
+    app.lock(cx);
+    assert!(!app.password_on_screen(cx, &key));
+    app.unlock(cx, "Work", consultant());
+    assert!(!app.password_on_screen(cx, &key), "nor after a lock");
+}
+
+/// The eye of a page that is gone by now shows nothing of the next one.
+#[gpui::test]
+fn a_late_click_on_the_eye_shows_nothing(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let first = app.pick(cx, "NHQ 100");
+    let second = app.pick(cx, "NHD 200");
+    app.with(cx, |view, _, cx| {
+        view.toggle_secret(&first, FieldId::Password, cx);
+    });
+    assert!(!app.password_on_screen(cx, &first) && !app.password_on_screen(cx, &second));
+}
+
+/// A copy is cleared after the time the settings give, and the window says
+/// how long it has left in one place.
+#[gpui::test]
+fn a_copy_is_cleared_and_said_in_one_place(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    cx.update(|cx| {
+        change_in_memory(cx, |settings| settings.clipboard_clear_secs = Some(12));
+    });
+    let key = app.pick(cx, "NHQ 100");
+    app.keys(cx, "cmd-shift-c");
+    assert_eq!(app.copied().as_deref(), Some("pw-nhq"));
+    let places = |cx: &mut TestAppContext| {
+        app.view.read_with(cx, |view, cx| {
+            let field = view.copy_at(&key, &FieldId::Password).0 != Face::Nothing;
+            let head = matches!(view.says(cx), Some(list::Says::Copied(..)));
+            (field, head)
+        })
+    };
+    assert_eq!(places(cx), (true, false), "at the field");
+    app.pick(cx, "NHD 200");
+    let said = app.view.read_with(cx, |view, cx| {
+        matches!(view.says(cx), Some(list::Says::Copied(..)))
+    });
+    assert!(said, "in the head of the list, once another entry shows");
+    app.wait(cx, Duration::from_secs(6));
+    assert_eq!(
+        app.copied().as_deref(),
+        Some("pw-nhq"),
+        "not before its time"
+    );
+    app.wait(cx, Duration::from_secs(7));
+    assert_eq!(app.copied(), None, "after the time of the settings");
+}
+
+/// "Clear now" clears the copy, and somebody who came with the keyboard goes
+/// on at the line it was made from.
+#[gpui::test]
+fn clearing_a_copy_gives_the_line_the_keyboard(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.pick(cx, "NHQ 100");
+    app.keys(cx, "cmd-shift-c");
+    app.with(cx, |view, window, cx| view.clear_copy(window, cx));
+    assert_eq!(app.copied(), None);
+    let at_the_line = app.with(cx, |view, window, cx| {
+        let pane = view.page_pane.read(cx);
+        pane.line_focus(&FieldId::Password)
+            .is_some_and(|line| line.is_focused(window))
+    });
+    assert!(at_the_line);
+}
+
+/// No sentence of the window has a value in it, also when something fails.
+#[gpui::test]
+fn no_sentence_names_a_secret(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            new("Portal")
+                .login("the-user", "the-password")
+                .url("ftp://the-address.example")
+                .secret("PIN", "the-pin")
+                .add(root);
+        }),
+    );
+    let key = app.pick(cx, "Portal");
+    let secrets = ["the-password", "the-pin"];
+    let mut said = Vec::new();
+    app.pasteboard.fail_writes(true);
+    for field in [
+        FieldId::Password,
+        FieldId::User,
+        FieldId::Code,
+        FieldId::Custom("PIN".into()),
+    ] {
+        app.with(cx, |view, window, cx| {
+            view.copy(&key, field, cx);
+            said.extend(view.news.clone());
+            view.open_website(&key, cx);
+            said.push(format!("{:?}", view.told).into());
+            said.push(format!("{:?}", view.vm.page()).into());
+            said.push(view.search_name(cx));
+            view.focus_list(window, cx);
+        });
+    }
+    assert!(said.len() > 8, "something was said");
+    for words in &said {
+        for secret in secrets {
+            assert!(!words.contains(secret), "{words}");
+        }
+    }
+}

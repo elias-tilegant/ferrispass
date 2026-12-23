@@ -251,7 +251,7 @@ pub struct DetailVm {
     pub sid: Option<Sid>,
     pub icon: Option<FaviconImage>,
     pub production: bool,
-    /// "Production system", "Web login". `None` when nothing says for
+    /// "Production system", "Login". `None` when nothing says for
     /// certain what the entry is.
     pub what: Option<SharedString>,
     /// Where it is, after `what`: "Nordhafen AG", and the folders below when

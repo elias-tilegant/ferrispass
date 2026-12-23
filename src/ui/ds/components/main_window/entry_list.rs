@@ -12,10 +12,11 @@ use gpui::{
 };
 
 use super::fold::{fold, more_below};
-use super::list_head::GroupHead;
+use super::list_head::{GROUP_HEAD, GroupHead};
 use super::nodes::spoken;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
+use crate::ui::ds::typography::u;
 
 /// Whether more follows below what a list shows.
 type More = Box<dyn Fn() -> bool>;
@@ -110,7 +111,17 @@ impl RenderOnce for EntryList {
             .flex_1()
             .min_h(px(0.))
             .child(list)
-            .children(self.sticky)
+            // Cut off at the top of the rows, where the next head pushes it.
+            .children(self.sticky.map(|head| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(u(GROUP_HEAD.0))
+                    .overflow_hidden()
+                    .child(head)
+            }))
             .children(more.map(|more| fold(surface, more)))
     }
 }

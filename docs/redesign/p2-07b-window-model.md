@@ -38,18 +38,18 @@ The second line of a row names the folders wherever nothing above the row does, 
 | Kind | Has | Says |
 |---|---|---|
 | Server | an `rdp://`, `ssh://` or `vnc://` address | "Server" |
-| Website | an address a browser opens | "Web login" |
+| Website | an address a browser opens | "Login" |
 | Password | a password, and none of the above | "Password" |
-| Note | a note and nothing else | nothing |
+| Note | a note and nothing else | "Note" |
 | Other | none of these: a customer number, a passport number in a field, a one-time code alone | nothing |
 
-A Wi-Fi password is therefore a "Password" and not a "Web login". The last two are told by what is not there, which is no certain sign, so neither the row nor the page names a kind for them. A row with nothing else to say has no second line. The rule belongs into `app::kinds`, so that quick access says the same; it stands in `ListKind::of` until then.
+A Wi-Fi password is therefore a "Password" and not a "Login". The last one is told by what is not there, which is no certain sign, so neither the row nor the page names a kind for it. A row with nothing else to say has no second line. Each kind has one key in `locales/glossary.yml`, so its word changes in one place for the whole app. The rule belongs into `app::kinds`, so that quick access says the same; it stands in `ListKind::of` until then.
 
 SAP systems are still recognised by a title of the form "SID client" alone. In a private vault "BMW 320" has that form and is shown as an SAP system. That too is for `app::kinds` to settle, for every window at once.
 
 ### Customers and folders
 
-The standard word is "Folders". "Customers" appears only when somebody called a folder of the first level "Customers" or "Kunden": the folders in it then stand under that head, in front of the others, and are groups of their own in the list. It is never guessed from what the entries hold. `holds_customers` in `index.rs` is the one place that decides it, and the place to read a mark on a single folder once the vault has one.
+The standard word is "Folders". When somebody called a folder of the first level "Customers" or "Kunden", the folders in it stand under a head of their own, in front of the others, and are groups of their own in the list. The head says what that folder is called, so it is the person's word and not one of ours. It is never guessed from what the entries hold. `holds_customers` in `index.rs` is the one place that decides it, and the place to read a mark on a single folder once the vault has one.
 
 A vault without SAP says no word about it. `a_private_vault_says_no_word_about_sap` goes through a household's vault in both languages.
 

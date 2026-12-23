@@ -109,9 +109,72 @@ impl AppState {
                 entry_id: entry_id.clone(),
                 list: Rc::downgrade(visible_entries),
             });
-            *selected_entry_id = Some(entry_id);
+            *selected_entry_id = Some(entry_id.clone());
+            self.ask_to_show(entry_id);
             cx.notify();
         }
+    }
+
+    /// Notes that the main window should show `entry_id`: "Show in
+    /// FerrisPass", a new entry, a copy of one.
+    pub(super) fn ask_to_show(&mut self, entry_id: String) {
+        self.show_request = Some(entry_id);
+    }
+
+    /// The entry the new main window is to show, once. The window keeps a
+    /// selection of its own and follows a request when it comes. Taking it
+    /// means that no request is followed twice, and that the first one in
+    /// another vault cannot be mistaken for an old one. Nothing is notified:
+    /// the request itself was.
+    pub fn take_show_request(&mut self) -> Option<String> {
+        self.open_vault()?;
+        self.show_request.take()
+    }
+
+    /// Makes `entry_id` the entry this state's own selection is on, for a
+    /// command of the old window that acts on it. The new main window calls
+    /// it right before it hands such a command over. It is no request to show
+    /// the entry. Returns whether the old selection is on it now; a command
+    /// must not run otherwise, since it would take the first row of the list.
+    #[must_use]
+    pub fn hand_over_entry(&mut self, entry_id: &str, cx: &mut Context<Self>) -> bool {
+        if self.shown_entry_id() == Some(entry_id) {
+            return true;
+        }
+        let VaultStatus::Open {
+            document,
+            selection,
+            selected_entry_id,
+            search_query,
+            visible_entries,
+            selected_strength,
+            last_used,
+            ..
+        } = &mut self.vault
+        else {
+            return false;
+        };
+        let snapshot = document.snapshot();
+        let Some(entry) = snapshot.find_entry(entry_id) else {
+            return false;
+        };
+        let place = if entry.in_recycle_bin {
+            LibrarySelection::Trash
+        } else {
+            LibrarySelection::AllItems
+        };
+        let entries = entries_for_selection(snapshot, &place, "", last_used);
+        if entries.iter().all(|entry| entry.id != entry_id) {
+            return false;
+        }
+        *selected_strength = document.strength_for_entry(entry_id);
+        *selected_entry_id = Some(entry_id.to_string());
+        *selection = place;
+        search_query.clear();
+        *visible_entries = Rc::new(entries);
+        self.explicit_selection = None;
+        cx.notify();
+        true
     }
 
     /// Whether the row the list shows as selected is one the user picked by

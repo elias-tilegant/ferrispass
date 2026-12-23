@@ -73,7 +73,7 @@ impl EntryTitle {
         }
     }
 
-    /// What the entry is: "Web login". Without it where the kind is not
+    /// What the entry is: "Login". Without it where the kind is not
     /// certain.
     pub fn what(mut self, words: impl Into<SharedString>) -> Self {
         self.what = Some((words.into(), false));
@@ -637,11 +637,11 @@ mod tests {
         type Look = fn(EntryTitle) -> EntryTitle;
         let looks: [(Look, Option<&str>, bool); 4] = [
             (|title| title, None, false),
-            (|title| title.what("Web login"), Some("Web login"), false),
+            (|title| title.what("Login"), Some("Login"), false),
             (|title| title.place("Family"), Some("Family"), false),
             (
-                |title| title.what("Web login").place("Family"),
-                Some("Web login, Family"),
+                |title| title.what("Login").place("Family"),
+                Some("Login, Family"),
                 true,
             ),
         ];
@@ -664,7 +664,7 @@ mod tests {
     /// line of its own, and the dot stays behind on the first.
     #[gpui::test]
     fn no_line_starts_with_the_dot(cx: &mut TestAppContext) {
-        for word in ["Production system", "Entwicklungssystem", "Web login"] {
+        for word in ["Production system", "Entwicklungssystem", "Login"] {
             let mut wrapped = 0;
             for width in (90..420).step_by(15) {
                 let shape = EntryShape::of(EntryStep::Stacked);

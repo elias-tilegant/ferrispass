@@ -1,0 +1,101 @@
+//! What stands in the window when no entry does, and what a press there does.
+
+use super::*;
+
+/// A household has no word of a customer or a system anywhere, and a vault
+/// without a folder has no zone for them.
+#[gpui::test]
+fn a_new_vault_has_one_button_and_return_presses_it(cx: &mut TestAppContext) {
+    let app = open(cx, vault(|_| {}));
+    assert!(app.at(cx, "fp-welcome").is_some());
+    assert!(app.at(cx, "fp-entry-list").is_none(), "no empty list");
+    assert!(app.at(cx, "fp-sidebar").is_some(), "with its places");
+    let focused = app.with(cx, |view, window, _| view.start_focus.is_focused(window));
+    assert!(focused, "the button has the keyboard");
+    app.keys(cx, "enter");
+    let keystroke = gpui::Keystroke::parse("enter").expect("a key");
+    app.see(cx).simulate_event(gpui::KeyUpEvent { keystroke });
+    cx.run_until_parked();
+    assert_eq!(app.overlay(cx), Overlay::AddEntry);
+}
+
+#[gpui::test]
+fn no_favorites_leads_to_all_entries(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            new("Garden").login("nora", "pw").add(root);
+        }),
+    );
+    app.with(cx, |view, window, cx| {
+        view.go_to(Place::Favorites, window, cx);
+    });
+    assert!(app.at(cx, "fp-welcome").is_some());
+    app.click_on(cx, "fp-quiet-verb");
+    let place = app.view.read_with(cx, |view, _| view.vm.place().clone());
+    assert_eq!(place, Place::AllItems);
+    assert!(app.at(cx, "fp-entry-row").is_some());
+}
+
+/// Ferris comes to the page without a match once the typing rests, and never
+/// while a letter follows the other.
+#[gpui::test]
+fn ferris_waits_until_the_typing_rests(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.keys(cx, "cmd-f z z q");
+    let rested = |cx: &mut TestAppContext| app.view.read_with(cx, |view, _| view.rested);
+    assert!(app.at(cx, "fp-shelf").is_some(), "his room is there");
+    assert!(app.at(cx, "fp-ferris").is_none(), "and he is not");
+    app.wait(cx, Duration::from_millis(300));
+    app.keys(cx, "z");
+    app.wait(cx, Duration::from_millis(300));
+    assert!(!rested(cx), "another letter came");
+    assert!(app.at(cx, "fp-ferris").is_none());
+    app.wait(cx, Duration::from_millis(150));
+    assert!(rested(cx) && app.at(cx, "fp-ferris").is_some());
+}
+
+/// Every way out of the window's own screens leaves the keyboard in the
+/// list: a dialog that closes, and an unlock.
+#[gpui::test]
+fn the_list_has_the_keyboard_when_nothing_else_has(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let in_list = |cx: &mut TestAppContext| {
+        app.with(cx, |view, window, _| view.list_focus.is_focused(window))
+    };
+    assert!(in_list(cx), "after unlocking");
+    app.state
+        .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+    cx.run_until_parked();
+    app.state.update(cx, |state, cx| {
+        state.close_overlay(cx);
+    });
+    cx.run_until_parked();
+    assert!(in_list(cx), "after a dialog");
+    app.lock(cx);
+    app.unlock(cx, "Work", consultant());
+    assert!(in_list(cx), "after a lock");
+}
+
+/// The window that opens without the switch is the old one: no view, none of
+/// its keys, no strip.
+#[gpui::test]
+fn without_the_switch_the_old_window_opens(cx: &mut TestAppContext) {
+    assert!(!new_main_window(), "tests turn it on by hand");
+    let app = panel_app(cx);
+    assert!(app.see(cx).debug_bounds("fp-main-window").is_none());
+    assert!(app.see(cx).debug_bounds("shell-strip").is_none());
+}
+
+fn panel_app(cx: &mut TestAppContext) -> OldWindow {
+    use crate::ui::windows::panel::tests::{entry, open_app};
+    OldWindow(open_app(cx, &[entry("Garden")]).main)
+}
+
+struct OldWindow(AnyWindowHandle);
+
+impl OldWindow {
+    fn see(&self, cx: &mut TestAppContext) -> VisualTestContext {
+        VisualTestContext::from_window(self.0, cx)
+    }
+}

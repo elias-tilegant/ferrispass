@@ -109,6 +109,7 @@ pub struct EntryRow {
     ringed: bool,
     held: bool,
     compact: bool,
+    opens: Option<SharedString>,
     place: Option<(usize, usize)>,
     on_click: Option<ClickHandler>,
     accessibility_id: Option<AccessibilityId>,
@@ -136,6 +137,7 @@ impl EntryRow {
             ringed: false,
             held: false,
             compact: false,
+            opens: None,
             place: None,
             on_click: None,
             accessibility_id: None,
@@ -210,6 +212,14 @@ impl EntryRow {
         self
     }
 
+    /// The row is a way to its entry and stands on the page beside the list,
+    /// not in it. It is a button of its own for Tab and VoiceOver, and under
+    /// the pointer the role gives way to `verb`, "Open".
+    pub fn opens(mut self, verb: impl Into<SharedString>) -> Self {
+        self.opens = Some(verb.into());
+        self
+    }
+
     /// Which of how many rows this is, counted from 0. The heads of the
     /// groups do not count.
     pub fn place(mut self, at: usize, of: usize) -> Self {
@@ -233,17 +243,29 @@ impl EntryRow {
 
 impl RenderOnce for EntryRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = cx.ds().colors;
         let has_focus = self.selected
             && self.list.is_some_and(|list| list.is_focused(window))
             && window.last_input_was_keyboard();
-        let ringed = self.ringed || has_focus;
-        let hover = colors.bg_hover.hsla;
+        let own = self.opens.is_some().then(|| {
+            window
+                .use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
+                .read(cx)
+                .clone()
+        });
+        let colors = cx.ds().colors;
+        let own_focus = own.as_ref().is_some_and(|focus| focus.is_focused(window))
+            && window.last_input_was_keyboard();
+        let ringed = self.ringed || has_focus || own_focus;
+        let (rest, hover) = if own.is_some() {
+            (colors.bg_entry.hsla, colors.bg_entry_hover.hsla)
+        } else {
+            (colors.bg_window.hsla, colors.bg_hover.hsla)
+        };
         let surface = match (self.selected, self.list_focused) {
             (true, true) => colors.row_selected_bg.hsla,
             (true, false) => colors.row_selected_unfocused_bg.hsla,
             (false, _) if self.held => hover,
-            (false, _) => colors.bg_window.hsla,
+            (false, _) => rest,
         };
         let group: SharedString = format!("entry {}", self.id).into();
         let fading = |text: SharedString| {
@@ -254,6 +276,19 @@ impl RenderOnce for EntryRow {
                 name.hover(group.clone(), hover)
             }
         };
+        let links = self.opens.is_some();
+        let opens = self.opens.clone().map(|verb| {
+            div()
+                .debug_selector(|| "fp-entry-opens".into())
+                .absolute()
+                .right(px(dimension::SPACE_8))
+                .text_style(TextStyle::Callout)
+                .font_weight(MEDIUM)
+                .text_color(colors.text_primary.hsla)
+                .opacity(0.)
+                .group_hover(group.clone(), |style| style.opacity(1.))
+                .child(verb)
+        });
         let role = self.role.map(|(word, production)| {
             div()
                 .debug_selector(|| "fp-entry-role".into())
@@ -261,6 +296,9 @@ impl RenderOnce for EntryRow {
                 .whitespace_nowrap()
                 .text_style(TextStyle::Caption)
                 .line_height(u(16.))
+                .when(links, |this| {
+                    this.group_hover(group.clone(), |style| style.opacity(0.))
+                })
                 .map(|this| {
                     if production {
                         this.font_weight(TextStyle::Headline.weight())
@@ -399,9 +437,16 @@ impl RenderOnce for EntryRow {
             .when(!self.selected, |this| {
                 this.hover(move |style| style.bg(hover))
             })
-            .role(Role::ListBoxOption)
+            .role(if own.is_some() {
+                Role::Button
+            } else {
+                Role::ListBoxOption
+            })
             .aria_label(self.spoken_name)
-            .aria_selected(self.selected)
+            .map(|this| match own {
+                Some(focus) => this.track_focus(&focus.tab_stop(true)).cursor_pointer(),
+                None => this.aria_selected(self.selected),
+            })
             .when_some(self.place, |this, (at, of)| {
                 this.aria_position_in_set(at + 1).aria_size_of_set(of)
             })
@@ -415,6 +460,7 @@ impl RenderOnce for EntryRow {
             })
             .child(if self.compact { tile.bare() } else { tile })
             .child(div().flex_1().min_w(px(0.)).child(texts))
+            .children(opens)
             .when(self.selected, |this| {
                 // Shows with increased contrast only.
                 this.child(

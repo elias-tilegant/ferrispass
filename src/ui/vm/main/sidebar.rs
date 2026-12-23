@@ -7,7 +7,8 @@
 //!
 //! The folders of the first level stand under "Folders". Only when somebody
 //! called one of them "Customers" do the folders in it stand under a head of
-//! that name, in front of the others.
+//! their own, in front of the others. The head says what that folder is
+//! called, in the person's word and not in the language of the app.
 
 use std::rc::Rc;
 
@@ -215,11 +216,13 @@ pub(super) fn build(
         });
         row
     };
+    let head = |name| SidebarRow::new(Zone::Middle, SidebarItem::Head, name);
     let mut customers = Vec::new();
     let mut folders = Vec::new();
     let mut at = 1;
     while let Some(folder) = index.folders.get(at) {
         if folder.holds_customers {
+            customers.push(head(folder.name.clone()));
             // Entries beside the customers, which no customer's row shows.
             if !folder.own.is_empty() {
                 let mut all = folder_row(at, folder.depth);
@@ -238,11 +241,7 @@ pub(super) fn build(
             at = next_shown(index, at);
         }
     }
-    let head = |name| SidebarRow::new(Zone::Middle, SidebarItem::Head, name);
-    if !customers.is_empty() {
-        rows.push(head(tr!("main.place.customers")));
-        rows.append(&mut customers);
-    }
+    rows.append(&mut customers);
     if !folders.is_empty() {
         rows.push(head(tr!("main.place.folders")));
         rows.append(&mut folders);

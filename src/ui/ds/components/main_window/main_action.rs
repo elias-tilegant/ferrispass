@@ -111,6 +111,7 @@ pub struct MainAction {
     shape: EntryShape,
     keys: &'static str,
     calm: bool,
+    alone: bool,
     second: Option<QuietVerb>,
     state: Option<AnyElement>,
 }
@@ -127,6 +128,7 @@ impl MainAction {
             shape,
             keys: "enter",
             calm: false,
+            alone: false,
             second: None,
             state: None,
         }
@@ -142,6 +144,14 @@ impl MainAction {
     /// has to say why.
     pub fn calm(mut self, calm: bool) -> Self {
         self.calm = calm;
+        self
+    }
+
+    /// The one button of a page that has no fields: it fills the width it
+    /// gets and not a part of an entry's line. It has neither a second way
+    /// nor a line under it.
+    pub fn alone(mut self) -> Self {
+        self.alone = true;
         self
     }
 
@@ -247,6 +257,9 @@ impl RenderOnce for MainAction {
                 .when(!calm, |this| this.aria_keyshortcuts(keys_text(&keys))),
         )
         .children(ringed.then(|| outside_ring(colors.focus_ring.hsla, None)));
+        if self.alone {
+            return div().w_full().child(capsule);
+        }
         let value = if narrow {
             div()
                 .flex()
@@ -276,7 +289,7 @@ impl RenderOnce for MainAction {
                         .children(self.state),
                 )
         };
-        line(self.shape, None, 0., value, Hairline::None, cx)
+        div().child(line(self.shape, None, 0., value, Hairline::None, cx))
     }
 }
 

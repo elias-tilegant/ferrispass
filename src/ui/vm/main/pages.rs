@@ -175,12 +175,16 @@ pub(super) fn nothing_selected(
             )),
         }
     }
+    // Right after unlocking there is nothing to go on with.
+    let nothing_used = days.is_empty();
     NothingSelected {
         days: days.into_iter().map(|(_, day)| day).collect(),
         holds,
         asleep: evening(now).is_some(),
         hint: if says_evening {
             tr!("main.recent.playful.evening")
+        } else if nothing_used {
+            tr!("main.recent.fresh_hint")
         } else {
             tr!("main.recent.hint")
         },

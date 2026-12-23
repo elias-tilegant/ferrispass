@@ -79,7 +79,7 @@ impl Shortcut {
 
     /// The pair as a row of a menu: the word first, the keycaps at the far
     /// end of the room it has.
-    pub(super) fn in_menu(mut self) -> Self {
+    pub fn in_menu(mut self) -> Self {
         self.layout = Layout::Menu;
         self
     }

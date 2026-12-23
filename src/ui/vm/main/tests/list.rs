@@ -107,7 +107,10 @@ fn a_row_says_its_folder_wherever_no_head_does() {
         window.first_row("Nordhafen VPN").second_line.as_deref(),
         Some("GlobalProtect · nora.weiss")
     );
-    assert_eq!(window.first_row("Wartungsfenster").second_line, None);
+    assert_eq!(
+        window.first_row("Wartungsfenster").second_line.as_deref(),
+        Some("Note")
+    );
 
     window.go_to_folder("Nordhafen AG");
     assert_eq!(
@@ -489,9 +492,8 @@ fn a_private_vault_reads_as_well_as_a_consultants() {
             Some("filme.example")
         );
         assert_eq!(
-            window.first_row("Alarmanlage").second_line,
-            None,
-            "nothing more is known, and nothing is claimed"
+            window.first_row("Alarmanlage").second_line.as_deref(),
+            Some("Notiz")
         );
         window.go_to_folder("Familie");
         assert_eq!(
@@ -626,7 +628,7 @@ fn voiceover_reads_a_row_in_full_and_in_order() {
         );
         assert_eq!(
             name("Postfach"),
-            "Web-Zugang Postfach, nora@example.org, Beratung"
+            "Login Postfach, nora@example.org, Beratung"
         );
         let window = open(vault_with_expired());
         let vault = &window.vm.index.as_ref().expect("an index").vault;

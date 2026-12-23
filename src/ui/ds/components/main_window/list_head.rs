@@ -1,13 +1,14 @@
 //! What stands above the rows of the list: the title zone with the search and
 //! the plus, the head with the name of the list, and the heads of its groups.
 //!
-//! The head has two lines. The first says what the list shows and how much of
+//! The head has up to two lines. The first says what the list shows and how much of
 //! it, and may offer the pick for one kind; while someone searches, the kinds
 //! stand there as words with their counts, and those that have no room in a
 //! pick at the end. The second is the voice of the list. At rest it explains
 //! the marks of the vaults, otherwise it says what is new or that a copy
 //! counts down, with one verb. There are no toasts: what concerns the list is
-//! said here, and only here.
+//! said here, and only here. With nothing to say, as with a single vault, the
+//! line is not there and the first group starts right below the first line.
 
 use std::rc::Rc;
 
@@ -222,6 +223,9 @@ pub struct ListZone {
 }
 
 impl ListZone {
+    /// How high it is, in points.
+    pub const HEIGHT: f32 = ZONE;
+
     pub fn new(search: SearchCapsule) -> Self {
         Self {
             search,
@@ -388,7 +392,8 @@ pub enum Voice {
     },
 }
 
-/// The head of the list, 58 high.
+/// The head of the list, 58 high, or a line less while the list has nothing
+/// to say.
 #[derive(IntoElement)]
 pub struct ListHead {
     id: ElementId,
@@ -398,6 +403,16 @@ pub struct ListHead {
 }
 
 impl ListHead {
+    /// How high it is, in points, with a second line or without. The rows
+    /// begin under it, in a view of their own.
+    pub fn height(voice: bool) -> f32 {
+        if voice {
+            dimension::HEIGHT_LIST_HEAD
+        } else {
+            dimension::HEIGHT_LIST_HEAD - LINE
+        }
+    }
+
     /// The name of the place and how many entries it has.
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
         Self {
@@ -728,10 +743,11 @@ impl RenderOnce for ListHead {
             }
             Title::Kinds(kinds, all) => one.child(KindLine::new(kinds, *all)),
         };
+        let height = Self::height(self.voice.is_some());
         div()
             .debug_selector(|| "fp-list-head".into())
             .flex_none()
-            .h(u(dimension::HEIGHT_LIST_HEAD))
+            .h(u(height))
             .pt(u(dimension::SPACE_8))
             .px(px(TEXT_EDGE))
             .text_color(colors.text_primary.hsla)
@@ -753,7 +769,12 @@ pub struct GroupHead {
     name: SharedString,
     compact: bool,
     sticks: bool,
+    pushed: Pixels,
 }
+
+/// How far the head over rows of two lines has gone up when its name stands
+/// where the head that sticks has it, in points. There the two change places.
+pub const GROUP_HEAD_STICKS: f32 = dimension::SPACE_12 - dimension::SPACE_6;
 
 /// The height of a group head over rows of two lines and over compact rows,
 /// in points.
@@ -765,6 +786,7 @@ impl GroupHead {
             name: name.into(),
             compact: false,
             sticks: false,
+            pushed: px(0.),
         }
     }
 
@@ -779,6 +801,12 @@ impl GroupHead {
     /// as wide as the list.
     pub fn sticks(mut self) -> Self {
         self.sticks = true;
+        self
+    }
+
+    /// How far the next head has pushed the one that sticks up and out.
+    pub fn pushed(mut self, by: Pixels) -> Self {
+        self.pushed = by;
         self
     }
 }
@@ -800,7 +828,7 @@ impl RenderOnce for GroupHead {
             .map(|this| {
                 if self.sticks {
                     this.absolute()
-                        .top_0()
+                        .top(-self.pushed)
                         .left_0()
                         .right_0()
                         .h(u(GROUP_HEAD.0))
@@ -992,7 +1020,11 @@ mod tests {
                 .child(ListZone::new(SearchCapsule::new(
                     "search", "Search", &search,
                 )))
-                .child(ListHead::new("head", "All entries").count(3))
+                .child(
+                    ListHead::new("head", "All entries")
+                        .count(3)
+                        .voice(Voice::Words("In all unlocked vaults".into())),
+                )
                 .child(GroupHead::new("EWM"))
                 .into_any_element()
         });
@@ -1008,6 +1040,24 @@ mod tests {
                 "{part}: {height:?}"
             );
         }
+    }
+
+    /// With nothing to say the head keeps no empty line: what follows starts
+    /// one line higher.
+    #[gpui::test]
+    fn a_head_without_a_voice_is_a_line_shorter(cx: &mut TestAppContext) {
+        let cx = probe::window(cx, |_, _| {
+            div()
+                .w(px(320.))
+                .child(ListHead::new("head", "All entries").count(3))
+                .child(GroupHead::new("EWM"))
+                .into_any_element()
+        });
+        let unit = cx.update(|window, _| u(1.).to_pixels(window.rem_size()));
+        let head = cx.debug_bounds("fp-list-head").expect("the head");
+        let group = cx.debug_bounds("fp-group-head").expect("the group");
+        assert!((head.size.height - unit * 36.).abs() < px(1.), "{head:?}");
+        assert_eq!(group.top(), head.bottom());
     }
 
     /// The search field shows its ring inside its edge, after a click too: a

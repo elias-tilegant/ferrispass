@@ -1,0 +1,180 @@
+//! What a question is about is the entry that is shown, or the question goes.
+
+use super::*;
+use crate::app::actions::MainPrimary;
+use crate::app::services::one_time_code::test_clock;
+
+impl App {
+    fn asks_to_delete(&self, cx: &mut TestAppContext) -> bool {
+        self.view.read_with(cx, |view, _| view.deleting.is_some())
+    }
+
+    /// Shows `title` in the trash and presses "Delete for good".
+    fn ask_to_delete(&self, cx: &mut TestAppContext, key: &EntryKey) {
+        self.with(cx, |view, window, cx| {
+            view.go_to(Place::Trash, window, cx);
+            view.pick(key, cx);
+            view.run(key, crate::ui::vm::main::Does::DeleteForever, window, cx);
+        });
+        assert!(self.asks_to_delete(cx), "it asks first");
+    }
+
+    fn to_the_trash(&self, cx: &mut TestAppContext, title: &str) -> EntryKey {
+        let key = self.pick(cx, title);
+        self.keys(cx, "cmd-backspace");
+        assert_eq!(self.in_trash(cx, &key), Some(true));
+        key
+    }
+
+    /// "Show in FerrisPass" in the quick access panel.
+    fn request(&self, cx: &mut TestAppContext, key: &EntryKey) {
+        self.state
+            .update(cx, |state, cx| state.select_entry(key.as_str(), cx));
+        cx.run_until_parked();
+    }
+}
+
+/// The question was about one entry and another took its place. The button
+/// under the pointer is where "Delete for good" was, and it deletes nothing.
+#[gpui::test]
+fn another_entry_ends_the_question_whether_to_delete_one(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let first = app.to_the_trash(cx, "NHD 200");
+    let second = app.to_the_trash(cx, "Ticket portal");
+
+    app.ask_to_delete(cx, &first);
+    let button = app.at(cx, "fp-main-action").expect("the button").center();
+    app.request(cx, &second);
+    assert_eq!(app.shown(cx).as_ref(), Some(&second));
+    assert!(!app.asks_to_delete(cx), "the question went with its entry");
+    app.click(cx, button);
+    assert_eq!(app.in_trash(cx, &first), Some(true), "the first is there");
+    assert!(app.in_trash(cx, &second).is_some(), "the second as well");
+}
+
+/// The same with a click that was made on the page of the first entry and
+/// arrives when the second is shown.
+#[gpui::test]
+fn a_late_answer_deletes_nothing(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let first = app.to_the_trash(cx, "NHD 200");
+    let second = app.to_the_trash(cx, "Ticket portal");
+    app.ask_to_delete(cx, &first);
+    app.with(cx, |view, window, cx| {
+        // The model has moved on and no frame was drawn since.
+        view.vm.pick(&second);
+        view.pressed_with(&ClickEvent::default(), &first, false, window, cx);
+    });
+    assert_eq!(app.in_trash(cx, &first), Some(true));
+    assert_eq!(app.in_trash(cx, &second), Some(true));
+}
+
+/// The large button signs in to the system it was drawn for or to none.
+#[gpui::test]
+fn a_late_click_signs_in_nowhere(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let first = app.pick(cx, "NHD 200");
+    let second = app.id(cx, "NHQ 100");
+    app.with(cx, |view, window, cx| {
+        // The page of the second is ready, and the first is on the screen.
+        view.vm.pick(&second);
+        view.settle(cx);
+        assert_eq!(view.shown(), Some(&second));
+        view.pressed_with(&ClickEvent::default(), &first, false, window, cx);
+    });
+    assert_eq!(launches().len(), 0);
+}
+
+/// ⌘Z shows the entry it takes back, so it ends a question about another.
+#[gpui::test]
+fn taking_an_entry_back_ends_the_question_about_another(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let first = app.to_the_trash(cx, "NHD 200");
+    let second = app.to_the_trash(cx, "Ticket portal");
+    app.ask_to_delete(cx, &first);
+    app.keys(cx, "cmd-z");
+    assert_eq!(app.shown(cx).as_ref(), Some(&second), "it is back");
+    assert!(!app.asks_to_delete(cx));
+    app.with(cx, |view, window, cx| {
+        view.press(crate::ui::vm::main::PressedBy::Click, window, cx);
+    });
+    assert_eq!(app.in_trash(cx, &first), Some(true), "the first is there");
+}
+
+/// The answer deletes the entry it was about, once somebody clicks it.
+/// Return is not that answer.
+#[gpui::test]
+fn only_a_click_deletes_for_good(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let key = app.to_the_trash(cx, "NHD 200");
+    app.ask_to_delete(cx, &key);
+    app.dispatch(cx, &MainPrimary);
+    assert_eq!(app.in_trash(cx, &key), Some(true), "Return deletes nothing");
+    assert!(app.asks_to_delete(cx));
+    app.with(cx, |view, window, cx| {
+        view.pressed_with(&ClickEvent::default(), &key, false, window, cx);
+    });
+    assert_eq!(app.in_trash(cx, &key), None, "it is gone");
+}
+
+/// A copy that waits for the next code is about the entry it was asked for.
+#[gpui::test]
+fn another_entry_ends_the_wait_for_a_code(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    // In the last seconds of a code a copy waits for the next one.
+    cx.update(|cx| test_clock::start_with(Duration::from_secs(4), cx));
+    app.pick(cx, "NHQ 100");
+    app.keys(cx, "alt-cmd-c");
+    assert!(app.view.read_with(cx, |view, _| view.waits_for_code()));
+    let writes = app.pasteboard.ledger().writes;
+    let other = app.id(cx, "Ticket portal");
+    app.request(cx, &other);
+    assert!(!app.view.read_with(cx, |view, _| view.waits_for_code()));
+    app.wait(cx, Duration::from_secs(10));
+    assert_eq!(app.pasteboard.ledger().writes, writes, "nothing came later");
+}
+
+/// The question about a production system is about that one only.
+#[gpui::test]
+fn another_entry_ends_the_question_about_production(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.pick(cx, "NHP 100");
+    app.dispatch(cx, &MainPrimary);
+    assert!(app.view.read_with(cx, |view, _| view.vm.asks()));
+    let test = app.id(cx, "NHQ 100");
+    app.request(cx, &test);
+    assert!(!app.view.read_with(cx, |view, _| view.vm.asks()));
+    app.pick(cx, "NHP 100");
+    assert!(
+        !app.view.read_with(cx, |view, _| view.vm.asks()),
+        "it does not come back with its entry"
+    );
+    assert_eq!(launches().len(), 0);
+}
+
+/// What a dialog covers is not answered: the menu closes and secrets hide.
+#[gpui::test]
+fn a_dialog_closes_the_menu_and_hides_the_password(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let key = app.pick(cx, "NHQ 100");
+    app.keys(cx, "cmd-y");
+    app.with(cx, |view, window, cx| {
+        view.toggle_menu(menu::MenuKind::Entry, &ClickEvent::default(), window, cx);
+    });
+    app.state
+        .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+    cx.run_until_parked();
+    let (menu, secret) = app.view.read_with(cx, |view, cx| {
+        let now = cx.background_executor().now();
+        (view.menu.is_some(), view.vm.revealed(now).is_some())
+    });
+    assert!(!menu && !secret);
+    app.state.update(cx, |state, cx| {
+        state.close_overlay(cx);
+    });
+    cx.run_until_parked();
+    let shown = app.view.read_with(cx, |view, cx| {
+        view.revealed_value(&key, &FieldId::Password, cx)
+    });
+    assert!(shown.is_none(), "it does not come back");
+}

@@ -151,6 +151,7 @@ impl AppState {
             return;
         }
         self.explicit_selection = None;
+        self.show_request = None;
         let session_id = self
             .active_vault_session_id
             .take()

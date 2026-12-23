@@ -1,0 +1,308 @@
+//! The keys and menu items of the window, while a vault shows in it.
+//!
+//! They hang on the root of the window, so they work wherever the focus is,
+//! and they come before the commands of the old window, which are on the same
+//! element. A command means the entry that is shown and no other. What the
+//! view does itself ends here. What the old code still does, the editor for
+//! one, works on a selection of its own: that one is set to the entry that is
+//! shown first, and only then the command goes on ([`MainView::hand_over`]).
+//!
+//! Return, Escape and the arrow keys have a second meaning on the element
+//! that has the focus: Return presses the button, and the arrows move in a
+//! zone of the sidebar. A key binding runs before the element hears of the
+//! key, so a command that is not meant lets the key go on.
+
+use gpui::{
+    Action, Context, Div, Entity, InteractiveElement as _, KeyContext, KeyDownEvent, SharedString,
+    Window,
+};
+
+use super::{MainView, menu::OpenMenu};
+use crate::app::actions::{
+    APP_CONTEXT, CopyCode, CopyPassword, CopyUrl, CopyUsername, CopyUsernameFormerKey, DeleteEntry,
+    DuplicateEntry, EditEntry, FocusSearch, MAIN_CONTEXT, MainCopyInField, MainEscape, MainFirst,
+    MainLast, MainMoveDown, MainMoveUp, MainPrimary, MainShowPassword, MainToggleSidebar,
+    MainToggleStar, MainUndo, MoveEntryToGroup, NewEntry, PerformAutoTypeForSelected,
+};
+use crate::ui::vm::main::{EscState, EscStep, FieldId, Page, Place, PressedBy, esc};
+
+/// Whether a command is done, or somebody else on the way of the key has to
+/// have it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Then {
+    Done,
+    GoesOn,
+}
+
+/// `root`, the root of the window, with the commands of `view`. It is for a
+/// window in which `view` shows; the commands of the old window are added
+/// after these.
+pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
+    let mut context = KeyContext::default();
+    context.add(APP_CONTEXT);
+    context.add(MAIN_CONTEXT);
+    let root = root.key_context(context);
+
+    let root = on(root, view, |main, _: &MainMoveUp, window, cx| {
+        main.step(-1, window, cx)
+    });
+    let root = on(root, view, |main, _: &MainMoveDown, window, cx| {
+        main.step(1, window, cx)
+    });
+    let root = on(root, view, |main, _: &MainFirst, window, cx| {
+        main.step_to_end(false, window, cx)
+    });
+    let root = on(root, view, |main, _: &MainLast, window, cx| {
+        main.step_to_end(true, window, cx)
+    });
+    let root = on(root, view, |main, _: &MainPrimary, window, cx| {
+        main.primary(window, cx)
+    });
+    let root = on(root, view, |main, _: &MainEscape, window, cx| {
+        main.escape(window, cx)
+    });
+
+    let root = on(root, view, |main, _: &FocusSearch, window, cx| {
+        main.focus_search(window, cx);
+        Then::Done
+    });
+    let root = on(root, view, |main, _: &MainToggleSidebar, window, cx| {
+        main.toggle_sidebar(window, cx);
+        Then::Done
+    });
+
+    let root = on(root, view, |main, _: &CopyUsername, _, cx| {
+        main.copy_by_key(FieldId::User, cx);
+        Then::Done
+    });
+    let root = on(root, view, |main, _: &CopyUsernameFormerKey, _, cx| {
+        main.copy_by_key(FieldId::User, cx);
+        Then::Done
+    });
+    let root = on(root, view, |main, _: &CopyPassword, _, cx| {
+        main.copy_by_key(FieldId::Password, cx);
+        Then::Done
+    });
+    let root = on(root, view, |main, _: &CopyCode, _, cx| {
+        main.copy_by_key(FieldId::Code, cx);
+        Then::Done
+    });
+    let root = on(root, view, |main, _: &CopyUrl, _, cx| {
+        main.copy_by_key(FieldId::Address, cx);
+        Then::Done
+    });
+    let root = on(root, view, |main, _: &MainCopyInField, window, cx| {
+        // Text selected in the search field is what Cmd+C copies there.
+        let selected = main
+            .search
+            .update(cx, |search, _| !search.selected_value().is_empty());
+        if selected && main.search_has_focus(window, cx) {
+            return Then::GoesOn;
+        }
+        main.copy_by_key(FieldId::User, cx);
+        Then::Done
+    });
+    let root = on(root, view, |main, _: &MainShowPassword, _, cx| {
+        main.show_password(cx);
+        Then::Done
+    });
+
+    let root = on(root, view, |main, _: &MainToggleStar, _, cx| {
+        if let Some(key) = main.shown_and_live() {
+            main.toggle_star(&key, cx);
+        }
+        Then::Done
+    });
+    let root = on(root, view, |main, _: &DeleteEntry, _, cx| {
+        main.delete_shown(cx);
+        Then::Done
+    });
+    let root = on(root, view, |main, _: &MainUndo, window, cx| {
+        main.undo_delete(window, cx);
+        Then::Done
+    });
+    let root = on(root, view, |main, _: &DuplicateEntry, _, cx| {
+        main.duplicate_shown(cx);
+        Then::Done
+    });
+
+    // The editor and the typing into another window are the old code's.
+    let root = on(root, view, |main, _: &EditEntry, _, cx| main.hand_over(cx));
+    let root = on(root, view, |main, _: &MoveEntryToGroup, _, cx| {
+        main.hand_over(cx)
+    });
+    let root = on(root, view, |main, _: &PerformAutoTypeForSelected, _, cx| {
+        // It types the password, so it waits like every key that uses one.
+        if let Some(hold) = main.vm.hold() {
+            main.say(hold.reason(), cx);
+            return Then::Done;
+        }
+        main.hand_over(cx)
+    });
+    let starts = view.clone();
+    let root = root.on_action(move |_: &NewEntry, window, cx| {
+        // The shell reads this view on the way, so it is not lent out.
+        let main = starts.read(cx);
+        let (title, folder) = main.of_a_new_entry();
+        let new_entry = main.host.new_entry.clone();
+        new_entry(title, folder, window, cx);
+    });
+
+    let types = view.clone();
+    root.on_key_down(move |press: &KeyDownEvent, window, cx| {
+        let taken = types.update(cx, |main, cx| {
+            main.keys_are_free(window) && main.type_into_search(press, window, cx)
+        });
+        if taken {
+            cx.stop_propagation();
+        }
+    })
+}
+
+fn on<A: Action>(
+    root: Div,
+    view: &Entity<MainView>,
+    run: impl Fn(&mut MainView, &A, &mut Window, &mut Context<MainView>) -> Then + 'static,
+) -> Div {
+    let view = view.clone();
+    root.on_action(move |action: &A, window, cx| {
+        let then = view.update(cx, |main, cx| run(main, action, window, cx));
+        if then == Then::GoesOn {
+            cx.propagate();
+        }
+    })
+}
+
+impl MainView {
+    /// Whether the keyboard is where a letter starts a search: in the list,
+    /// or nowhere but in the window itself.
+    fn keys_are_free(&self, window: &Window) -> bool {
+        self.list_focus.is_focused(window) || self.host.focus.is_focused(window)
+    }
+
+    /// Whether the arrow keys and Return mean the list, and not a button or a
+    /// zone of the sidebar the focus is on.
+    fn keys_mean_the_list(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.keys_are_free(window)
+            || self.search_has_focus(window, cx)
+            || window.focused(cx).is_none()
+    }
+
+    fn step(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) -> Then {
+        if self.menu.is_some() {
+            self.move_in_menu(delta, cx);
+            return Then::Done;
+        }
+        if !self.keys_mean_the_list(window, cx) {
+            return Then::GoesOn;
+        }
+        self.vm.step(delta);
+        self.stepped(cx);
+        Then::Done
+    }
+
+    fn step_to_end(&mut self, last: bool, window: &mut Window, cx: &mut Context<Self>) -> Then {
+        if self.menu.is_some() {
+            let far = if last { isize::MAX } else { isize::MIN };
+            self.move_in_menu(far, cx);
+            return Then::Done;
+        }
+        if !self.keys_mean_the_list(window, cx) {
+            return Then::GoesOn;
+        }
+        if last {
+            self.vm.pick_last();
+        } else {
+            self.vm.pick_first();
+        }
+        self.stepped(cx);
+        Then::Done
+    }
+
+    fn stepped(&mut self, cx: &mut Context<Self>) {
+        self.acted(cx);
+        self.rows_pane.update(cx, |rows, cx| {
+            rows.bring_into_view();
+            cx.notify();
+        });
+    }
+
+    /// Return. A button that has the focus takes it as a press: "Cancel" next
+    /// to the question about a production system must not sign in.
+    fn primary(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Then {
+        if let Some(OpenMenu { kind, at }) = self.menu {
+            self.run_menu_row(kind, at, window, cx);
+            return Then::Done;
+        }
+        if !self.keys_mean_the_list(window, cx) {
+            return Then::GoesOn;
+        }
+        self.press(PressedBy::Return, window, cx);
+        Then::Done
+    }
+
+    /// Escape takes back one thing at a time.
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Then {
+        let step = esc(EscState {
+            waiting_for_code: self.waits_for_code(),
+            popover: self.menu.is_some(),
+            question: self.vm.asks() || self.deleting.is_some(),
+            editing: false,
+            changed: false,
+            searching: self.vm.is_searching(),
+            in_list: self.keys_are_free(window) || self.start_focus.is_focused(window),
+        });
+        match step {
+            EscStep::StopWaiting => self.stop_waiting(cx),
+            EscStep::ClosePopover => self.close_menu(window, cx),
+            EscStep::AnswerNo => {
+                self.deleting = None;
+                self.vm.answer_no();
+                self.acted(cx);
+                self.page_pane.update(cx, |_, cx| cx.notify());
+            }
+            EscStep::ClearSearch => {
+                self.clear_search(window, cx);
+                self.focus_list(window, cx);
+            }
+            EscStep::GoToList => self.focus_list(window, cx),
+            EscStep::LeaveEditor | EscStep::AskToSave | EscStep::Nothing => {}
+        }
+        Then::Done
+    }
+
+    /// The entry that is shown, unless it is in the trash.
+    fn shown_and_live(&self) -> Option<crate::ui::vm::main::EntryKey> {
+        self.vm
+            .page()
+            .and_then(Page::entry)
+            .filter(|page| !page.in_trash)
+            .map(|page| page.key.clone())
+    }
+
+    /// Hands the entry that is shown to a command of the old window, which
+    /// acts on that window's selection. Without one, or with one that is in
+    /// the trash, the command ends here: it would take another entry.
+    fn hand_over(&mut self, cx: &mut Context<Self>) -> Then {
+        self.menu = None;
+        let handed = self.shown_and_live().is_some_and(|key| {
+            self.state
+                .update(cx, |state, cx| state.hand_over_entry(key.as_str(), cx))
+        });
+        if handed { Then::GoesOn } else { Then::Done }
+    }
+
+    /// What a new entry begins with: what was searched for without a match,
+    /// and the folder that is shown.
+    pub(super) fn of_a_new_entry(&self) -> (SharedString, Option<String>) {
+        let title = match self.vm.page() {
+            Some(Page::NoMatch(page)) => page.query.clone(),
+            _ => SharedString::default(),
+        };
+        let folder = match self.vm.place() {
+            Place::Group(folder) => Some(folder.clone()),
+            _ => None,
+        };
+        (title, folder)
+    }
+}

@@ -19,6 +19,15 @@ pub const PANEL_CONTEXT: &str = "Panel";
 /// reach the panel either way. Cmd+W goes here too, see `bind_panel_keys`.
 const PANEL_FIELD_CONTEXT: &str = "Panel > Input";
 
+/// The key context of the main window in its new shape, while a vault shows
+/// in it and nothing covers it. The window's root has it beside
+/// [`APP_CONTEXT`], so its keys work wherever the focus is.
+pub const MAIN_CONTEXT: &str = "MainWindow";
+
+/// Its search field. A single-line Kit input binds Home, End and Cmd+C
+/// itself, so the window binds them one level further in, as the panel does.
+const MAIN_FIELD_CONTEXT: &str = "MainWindow > Input";
+
 actions!(
     ferrispass,
     [
@@ -139,6 +148,26 @@ actions!(
         PanelSettings,
         /// Close the panel and start a new entry in the main window.
         PanelNewEntry,
+        /// Up and down in the main window's list, or in its open menu.
+        MainMoveUp,
+        MainMoveDown,
+        /// The first and the last entry of the list.
+        MainFirst,
+        MainLast,
+        /// Return: the main action of the entry that is shown, unless it
+        /// waits for the entry to be picked.
+        MainPrimary,
+        /// Escape: takes back one thing, the one opened last first.
+        MainEscape,
+        /// Show the password for a moment.
+        MainShowPassword,
+        /// Take an entry back out of the trash, right after it went there.
+        MainUndo,
+        MainToggleStar,
+        MainToggleSidebar,
+        /// Cmd+C in the search field: the text selected in it, or else the
+        /// user of the entry.
+        MainCopyInField,
     ]
 );
 
@@ -491,6 +520,9 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-w", CloseWindow, None),
     ]);
     bind_panel_keys(cx);
+    if crate::ui::windows::main::new_main_window() {
+        bind_main_window_keys(cx);
+    }
 
     install_app_menus(cx);
 }
@@ -544,6 +576,31 @@ fn bind_panel_keys(cx: &mut App) {
         )
     }));
     cx.bind_keys([KeyBinding::new("cmd-n", PanelNewEntry, Some(PANEL_CONTEXT))]);
+}
+
+/// The keys of the main window in its new shape. They are bound only while
+/// the switch for it is on, so the keys and the menus of the old window stay
+/// as they are.
+pub fn bind_main_window_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("up", MainMoveUp, Some(MAIN_CONTEXT)),
+        KeyBinding::new("down", MainMoveDown, Some(MAIN_CONTEXT)),
+        KeyBinding::new("home", MainFirst, Some(MAIN_CONTEXT)),
+        KeyBinding::new("end", MainLast, Some(MAIN_CONTEXT)),
+        KeyBinding::new("home", MainFirst, Some(MAIN_FIELD_CONTEXT)),
+        KeyBinding::new("end", MainLast, Some(MAIN_FIELD_CONTEXT)),
+        KeyBinding::new("up", MainMoveUp, Some(MAIN_FIELD_CONTEXT)),
+        KeyBinding::new("down", MainMoveDown, Some(MAIN_FIELD_CONTEXT)),
+        KeyBinding::new("enter", MainPrimary, Some(MAIN_CONTEXT)),
+        KeyBinding::new("escape", MainEscape, Some(MAIN_CONTEXT)),
+        KeyBinding::new("cmd-y", MainShowPassword, Some(MAIN_CONTEXT)),
+        KeyBinding::new("cmd-z", MainUndo, Some(MAIN_CONTEXT)),
+        // Duplicating an entry keeps its place in the menus.
+        KeyBinding::new("cmd-d", MainToggleStar, Some(MAIN_CONTEXT)),
+        KeyBinding::new("cmd-r", SyncNow, Some(MAIN_CONTEXT)),
+        KeyBinding::new("ctrl-cmd-s", MainToggleSidebar, Some(MAIN_CONTEXT)),
+        KeyBinding::new("cmd-c", MainCopyInField, Some(MAIN_FIELD_CONTEXT)),
+    ]);
 }
 
 /// Register the application-level menu bar. On macOS this populates the

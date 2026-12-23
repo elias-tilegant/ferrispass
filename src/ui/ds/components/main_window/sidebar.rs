@@ -668,38 +668,47 @@ impl RenderOnce for PlaceZone {
     }
 }
 
-/// How the sync stands. Each state has a glyph of its own.
+/// How the sync stands. Each state somebody has to tell from the others at
+/// rest has a glyph of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SyncState {
     #[default]
     UpToDate,
+    /// It is at work, which takes a moment. The cloud, as quiet as the line
+    /// that says all is well.
+    Running,
     Offline,
     /// Somebody has to sign in again.
     SignInNeeded,
+    /// Two versions of an entry are there, and somebody has to choose.
+    DecisionNeeded,
     /// A change is on this Mac alone.
     NotSaved,
 }
 
 impl SyncState {
-    pub const ALL: [SyncState; 4] = [
+    pub const ALL: [SyncState; 6] = [
         Self::UpToDate,
+        Self::Running,
         Self::Offline,
         Self::SignInNeeded,
+        Self::DecisionNeeded,
         Self::NotSaved,
     ];
 
     fn glyph(self) -> FpIcon {
         match self {
             Self::UpToDate => FpIcon::Check,
-            Self::Offline => FpIcon::Cloud,
+            Self::Running | Self::Offline => FpIcon::Cloud,
             Self::SignInNeeded => FpIcon::StatusAttention,
+            Self::DecisionNeeded => FpIcon::StatusDecision,
             Self::NotSaved => FpIcon::StatusDanger,
         }
     }
 }
 
 /// The line with the state of the sync, which opens what there is to know
-/// about it.
+/// about it. Without a handler it is a line to read and no button.
 #[derive(IntoElement)]
 pub struct SyncLine {
     press: Press,
@@ -751,18 +760,24 @@ impl RenderOnce for SyncLine {
                 colors.ground_text_secondary.hsla,
                 TextStyle::Callout.weight(),
             ),
+            SyncState::Running => (
+                colors.ground_text_secondary.hsla,
+                colors.ground_text_secondary.hsla,
+                TextStyle::Callout.weight(),
+            ),
             SyncState::Offline => (
                 colors.ground_text_secondary.hsla,
                 colors.ground_text.hsla,
                 MEDIUM,
             ),
-            SyncState::SignInNeeded | SyncState::NotSaved => (
+            SyncState::SignInNeeded | SyncState::DecisionNeeded | SyncState::NotSaved => (
                 colors.ground_attention.hsla,
                 colors.ground_text.hsla,
                 MEDIUM,
             ),
         };
         let hover = colors.ground_hover.hsla;
+        let pressable = self.press.handler.is_some();
         let words = self.press.name.clone();
         let surface = if self.open {
             hover
@@ -786,13 +801,22 @@ impl RenderOnce for SyncLine {
             .font_weight(weight)
             .text_color(text)
             .when(self.open, |this| this.bg(hover))
-            .hover(move |style| style.bg(hover))
+            .when(pressable, |this| this.hover(move |style| style.bg(hover)))
             .child(glyph(self.state.glyph(), IconSize::Standard16).text_color(ink))
             .child(
                 FadingName::new(words, surface)
                     .hover("fp-sync-line", hover)
                     .fill(),
             );
+        if !pressable {
+            // While it syncs there is nothing to press, so it is a line of
+            // text: no hand, no surface under the pointer, no stop for Tab.
+            return spoken(
+                body.id(self.press.id)
+                    .role(Role::Label)
+                    .aria_value(self.press.name),
+            );
+        }
         let (line, ringed) = self.press.make(body, window, cx);
         spoken(line.aria_expanded(self.open)).children(
             ringed.then(|| outside_ring(colors.ground_focus.hsla, Some(dimension::RADIUS_MD))),
@@ -1000,7 +1024,10 @@ mod tests {
                                     ],
                                 ),
                         )
-                        .sync(SyncLine::new("sync", SyncState::Offline, "Offline")),
+                        .sync(
+                            SyncLine::new("sync", SyncState::Offline, "Offline")
+                                .on_click(|_, _, _| {}),
+                        ),
                 )
                 .into_any_element()
         });
@@ -1276,15 +1303,17 @@ mod tests {
         }
     }
 
-    /// Every state of the sync has a glyph of its own, and only a state that
-    /// is fine is quiet.
+    /// Every state of the sync that stays has a glyph of its own, so that
+    /// color never carries it alone. One that is over in a moment shares the
+    /// cloud.
     #[test]
     fn each_sync_state_has_its_glyph() {
         let glyphs: std::collections::HashSet<_> = SyncState::ALL
             .iter()
+            .filter(|state| **state != SyncState::Running)
             .map(|state| gpui_component::IconNamed::path(state.glyph()))
             .collect();
-        assert_eq!(glyphs.len(), SyncState::ALL.len());
+        assert_eq!(glyphs.len(), SyncState::ALL.len() - 1);
     }
 
     struct Dragged;

@@ -66,6 +66,13 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // With the vault in its new shape on the screen there is nothing to
+        // unlock. Return came past the view because a button has the focus,
+        // and goes on to it.
+        if self.shown_main_view(cx).is_some() {
+            cx.propagate();
+            return;
+        }
         // The Enter keybinding is global, but pressing Enter inside an
         // overlay (vault switcher, conflict picker, …) shouldn't also
         // submit the underlying unlock prompt. The overlay's own Input

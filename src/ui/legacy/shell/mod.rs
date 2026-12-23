@@ -27,7 +27,7 @@ use crate::{
     keepass::{KeePassRepository, MutationError, limits::KdfCost},
     launch::{self, LaunchContext, LaunchError},
     platform::secure_input::{self, HoldError, SecureInputGuard},
-    ui::{ds::motion::Moment, errors, widgets::secret_input::SecretInput},
+    ui::{ds::motion::Moment, errors, widgets::secret_input::SecretInput, windows::main::MainView},
 };
 pub use lock_screen::LockScreen;
 use lock_screen::{Leaving, LockParts, LockVisit};
@@ -61,6 +61,7 @@ mod handlers;
 mod inputs;
 mod lock;
 mod lock_screen;
+mod new_window;
 mod render;
 mod secrets;
 mod tasks;
@@ -99,6 +100,8 @@ pub struct CustomFieldDraftInputs {
 
 pub struct AppShell {
     state: Entity<AppState>,
+    /// The vault in its new shape, while the switch for it is on.
+    main_view: Option<Entity<MainView>>,
     password_input: Entity<InputState>,
     /// Keeps secure event input on while the master password field has
     /// focus, so other programs on this Mac don't see what is typed there.
@@ -453,9 +456,14 @@ impl AppShell {
             // The shortcuts are bound to the shell, so Cmd+L would do nothing
             // until the next click. The focus goes to whatever held the field:
             // the shell, or a dialog that is still open.
-            cx.on_focus_lost(window, |_, window, cx| {
+            cx.on_focus_lost(window, |shell, window, cx| {
                 if let Some(target) = window.focus_lost_restore_target(cx) {
                     window.focus(&target, cx);
+                    if target == shell.focus_handle
+                        && let Some(view) = shell.shown_main_view(cx).cloned()
+                    {
+                        view.update(cx, |view, cx| view.take_focus(window, cx));
+                    }
                 }
             }),
             cx.subscribe_in(&keyfile_input, window, Self::on_keyfile_input_event),
@@ -576,6 +584,7 @@ impl AppShell {
 
         let mut shell = Self {
             state,
+            main_view: None,
             password_input,
             secure_input: None,
             keyfile_input,
@@ -629,6 +638,9 @@ impl AppShell {
             window_handle: window.window_handle(),
             _subscriptions,
         };
+        if crate::ui::windows::main::new_main_window() {
+            shell.use_new_main_view(window, cx);
+        }
         // Bring up the global shortcuts the settings ask for: the quick
         // access one unless it is switched off, the Auto-Type one if the
         // user enabled it. `sync_auto_type_listener` is the only entry

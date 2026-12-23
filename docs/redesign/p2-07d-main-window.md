@@ -1,0 +1,101 @@
+# P2.07 d: The new main window
+
+The new main window can be opened: the sidebar, the list and the page of an entry, put together from the [parts](p2-07a-window-parts.md) and the [model](p2-07b-window-model.md), with every key and menu item of its first step. It is off. A release build has the old window whatever anybody sets, and in a debug build without the switch nothing has changed.
+
+Started from `rebuild` at `d2be2e9` on 2026-12-23.
+
+## How to turn it on
+
+```sh
+FERRISPASS_NEW_WINDOW=1 cargo run
+```
+
+Any value turns it on, and it counts for the whole run. `src/ui/windows/main/switch.rs` is the one place that reads it, `only_a_debug_build_can_open_the_new_window` in `tests/architecture.rs` holds that it stays the one place and stays out of release builds. The window opens the vaults of the app that runs, so try it with a copy of a vault or with a new one.
+
+## How it is put together
+
+```text
+AppShell                 the root of the window: dialogs, the old screens, the lock screen
+  MainView               the model, the commands, the focus
+    SidebarPane          the places and the vaults
+    ListPane             search, copy thread, head of the list
+    RowsPane             the rows, a virtual list
+    PagePane             the entry, or what stands there without one
+```
+
+| File in `src/ui/windows/main/` | Has |
+|---|---|
+| `mod.rs` | `MainView`: what others change (`state_changed`), what is brought up to date (`settle`), what is forgotten with a vault (`forget`), and the focus |
+| `commands.rs` | The keys and menu items, on the root of the window |
+| `list.rs`, `sidebar.rs`, `entry.rs`, `empty.rs` | One pane each. `empty.rs` has the pages without an entry |
+| `copy.rs`, `sign_in.rs` | Copying and showing a value; the main button and what changes an entry |
+| `menu.rs` | The two menus: the kinds of the list, and what else can be done with an entry |
+| `title.rs`, `switch.rs` | The title bar that is not drawn, the smallest size, the switch |
+
+`src/ui/legacy/shell/new_window.rs` puts the view into the old window. `MainView` never asks the shell for anything. What it needs of it, the lock, the editor and another vault, comes in as functions when it is made.
+
+### Two selections, one that counts
+
+The old window keeps its selection in `AppState`, and its editor and Auto-Type act on that one. The new window has a selection of its own in the model. While both exist, the model's is the one people see, so it is the one every command means:
+
+- What the view does itself (copy, show, star, delete, take back, duplicate, sign in) takes the entry by its key.
+- What the old code still does (edit, move, type into another window) takes the entry over first: `hand_over` sets the old selection to the entry that is shown, and only then the command goes on. An entry in the trash is not handed over, and the command ends there.
+- A request from outside, "Show in FerrisPass" or an entry that was just made, arrives through `take_show_request`, once.
+
+`every_command_means_the_entry_that_is_shown` runs each command with the focus in five places while the old selection is on another entry.
+
+### A question is about the entry that is shown
+
+"Delete for good?", the question before a production system, an open menu and a copy that waits for the next one-time code are all about one entry. `settle` compares the entry that is shown with the one it saw the last time and drops all four when it is another, whatever brought it there. An answer names its entry too: a click that was made on one page and arrives on the next does nothing.
+
+### What is drawn when
+
+The four panes stand side by side and are cached, so a tick of the copy thread, of a one-time code or of the caret draws the pane it is in and no other. A countdown builds no row and no place, with 5,000 entries either, and a frame builds only the rows on the screen. The page of an entry with a one-time code is drawn as often as the ring of the code moves, ten times a second. Any other page is drawn once a second while a copy counts down. A pane that comes from the cache writes no node for VoiceOver, so while assistive technology is active nothing is cached.
+
+The pointer over the list draws the rows on the screen again, since a row shows that it is under the pointer. The model builds nothing for it.
+
+The line that says what was copied elsewhere makes the head of the list higher. A list that is scrolled keeps its rows where they are, and a selected row on the screen stays clear of the edge. At the top the rows move down.
+
+### Keys
+
+The view adds a key context, `MainWindow`, beside the one of the app while a vault shows and nothing lies over it. Return and Escape are bound to the unlock screen for the whole app. Inside the new context they mean the entry and the way back. A button that has the focus keeps Return for itself: Return on "Cancel" does not sign in.
+
+| Key | Does |
+|---|---|
+| ↑ ↓ Home End | Move in the list, also from the search field |
+| any letter, ⌘F | Search |
+| ⏎ | The main button |
+| Esc | Takes back one thing: the wait for a code, a menu, a question, the search |
+| ⌘C, ⇧⌘C, ⌥⌘C | Copy the user, the password, the one-time code |
+| ⌘Y | Show the password for 6 seconds |
+| ⌘N, ⌘E, ⌘D | New entry, edit, star |
+| ⌘⌫, ⌘Z | To the trash, and back |
+| ⌘R, ⌘L, ⌃⌘S | Sync, lock, sidebar |
+
+⌘⌫ in the search field deletes what was typed and never an entry, as in every text field of macOS. "To the trash" in the menu works from there as well.
+
+⌘D is the star here. In the old window it duplicates, which has moved to the menu of the entry.
+
+## Secrets
+
+- A value is read from the vault for the frame it is drawn in or the copy that is made of it. The view, the model, ids, names and sentences hold none.
+- A password that shows hides after 60 seconds, or 6 with ⌘Y, on another entry, when a dialog opens, when another app comes to the front, and with the lock.
+- Every copy goes through `ClipboardService::write_secret` with the time from the settings.
+- A lock, or a change to another vault, takes along what was typed into the search, the messages, the menus and where the lists were scrolled to.
+
+## What it does not do yet
+
+These still open in their old shape, over the new window or in its place: the editor, new folders, settings, a sync conflict, the vault switcher and the toasts of the editor. On those screens a strip as high as a title bar moves the window.
+
+Not there, and therefore not drawn:
+
+- typing user and password into another program, "Type in" and "Type there"
+- the security page and its row in the sidebar
+- the list of earlier versions; the page says how many there are
+- what a sync brought: "New" and "Changed" at a row, "3 new" in the head
+- a search through all unlocked vaults at once
+- dragging an entry to a folder; "Move" in the menu opens the editor
+- which vault belongs to a team: every vault has the ring of one's own
+- creating a vault from inside this window, importing, and connecting a team vault
+
+Before it can replace the old window it also needs the old screens translated, since German is off until then.

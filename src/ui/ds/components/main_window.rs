@@ -17,6 +17,7 @@
 //! part is for.
 
 mod axis;
+mod blank;
 mod control;
 mod editor;
 mod entry_head;
@@ -38,6 +39,7 @@ mod system_line;
 mod tile;
 
 pub use axis::EntryColumn;
+pub use blank::{AxisLine, BlankTitle, Shelf, Welcome};
 pub use control::{QuietVerb, Tool, Underlay, VerbSize, VerbTone};
 pub use editor::{
     EditBar, EditField, EditLine, EditNote, EditTitle, HiddenField, MoreFields, SaveButton,
@@ -50,8 +52,8 @@ pub use facts::{Fact, Facts, NoteText};
 pub use field_line::FieldLine;
 pub use fold::{FOLD, fold, more_below};
 pub use list_head::{
-    GROUP_HEAD, GroupHead, KindWord, ListHead, ListZone, SearchCapsule, Voice, VoiceLine,
-    WindowThread,
+    GROUP_HEAD, GROUP_HEAD_STICKS, GroupHead, KindWord, ListHead, ListZone, SearchCapsule, Voice,
+    VoiceLine, WindowThread,
 };
 pub use live::LiveLine;
 pub use main_action::{MainAction, StateLine};

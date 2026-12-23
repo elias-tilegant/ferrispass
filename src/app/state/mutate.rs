@@ -42,6 +42,7 @@ impl AppState {
 
             new_id
         };
+        self.ask_to_show(new_id.clone());
         cx.notify();
         self.save_async(cx);
         Ok(new_id)
@@ -88,6 +89,7 @@ impl AppState {
 
             new_id
         };
+        self.ask_to_show(new_id.clone());
         cx.notify();
         self.save_async(cx);
         Ok(new_id)
