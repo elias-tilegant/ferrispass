@@ -5,6 +5,9 @@
 //! has to wipe. The one copy there is, for the estimate in the background, is
 //! wiped when it is dropped. Nothing with a password in it has a `Debug`.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
+
 use chrono::{DateTime, NaiveDateTime, Utc};
 use keepass::db::{Entry, EntryId, EntryRef};
 use uuid::Uuid;
@@ -22,6 +25,33 @@ pub struct HeldEntry<'a> {
     pub entry: &'a VaultEntry,
     held: EntryRef<'a>,
     generation: u64,
+    strengths: &'a Strengths,
+}
+
+/// What the estimates said about the passwords of a vault. It is a part of the
+/// document, so it is gone with it, and with it goes [`Self::vault`].
+#[derive(Default)]
+pub(super) struct Strengths {
+    by_entry: HashMap<EntryId, (PasswordStamp, Strength)>,
+    /// Nobody else holds one. A copy of a password on its way to the estimate
+    /// can tell by it whether its vault is still there.
+    vault: Arc<()>,
+}
+
+impl Strengths {
+    /// For an entry with a new password. Nothing is known about that one.
+    pub(super) fn forget(&mut self, entry: EntryId) {
+        self.by_entry.remove(&entry);
+    }
+}
+
+/// What is known about how strong a password is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KnownStrength {
+    Known(Strength),
+    /// The entry changed after the estimate, and the password may be another
+    /// one now.
+    BeforeAChange(Strength),
 }
 
 /// By which a password is taken for the one that was estimated before: the
@@ -56,9 +86,15 @@ impl HeldEntry<'_> {
         own_password(&self.held)
     }
 
-    pub fn stamp(&self) -> Option<PasswordStamp> {
-        let password = self.password()?;
-        Some(PasswordStamp::of(&self.held, password, self.generation))
+    /// `None` while its password was never estimated.
+    pub fn strength(&self) -> Option<KnownStrength> {
+        let now = PasswordStamp::of(&self.held, self.password()?, self.generation);
+        let (stamp, strength) = self.strengths.by_entry.get(&self.id())?;
+        Some(if *stamp == now {
+            KnownStrength::Known(*strength)
+        } else {
+            KnownStrength::BeforeAChange(*strength)
+        })
     }
 
     /// Only for an entry that is set to expire. KeePass programs write some
@@ -79,10 +115,13 @@ impl HeldEntry<'_> {
 
 /// What the estimate gets to see of a password: a copy that is wiped when it
 /// is dropped.
-pub struct PasswordToEstimate(Zeroizing<String>);
+pub struct PasswordToEstimate {
+    part: Zeroizing<String>,
+    vault: Weak<()>,
+}
 
 impl PasswordToEstimate {
-    fn new(password: &str) -> Self {
+    fn new(password: &str, vault: &Arc<()>) -> Self {
         let end = password
             .char_indices()
             .nth(ESTIMATED_CHARS)
@@ -91,12 +130,21 @@ impl PasswordToEstimate {
         // pieces of the password behind.
         let mut part = Zeroizing::new(String::with_capacity(end));
         part.push_str(&password[..end]);
-        Self(part)
+        Self {
+            part,
+            vault: Arc::downgrade(vault),
+        }
+    }
+
+    /// Whether its vault is still in memory. After that nobody may have a
+    /// copy either.
+    pub fn vault_is_open(&self) -> bool {
+        self.vault.strong_count() > 0
     }
 
     /// How hard it is to guess, by the estimate the details of an entry show.
     pub fn strength(&self) -> Strength {
-        strength_of_score(zxcvbn::zxcvbn(&self.0, &[]).score() as u8)
+        strength_of_score(zxcvbn::zxcvbn(&self.part, &[]).score() as u8)
     }
 }
 
@@ -185,6 +233,7 @@ impl VaultDocument {
                     entry,
                     held,
                     generation: self.generation,
+                    strengths: &self.strengths,
                 })
             })
             .collect()
@@ -196,8 +245,38 @@ impl VaultDocument {
         let password = own_password(&held)?;
         Some((
             PasswordStamp::of(&held, password, self.generation),
-            PasswordToEstimate::new(password),
+            PasswordToEstimate::new(password, &self.strengths.vault),
         ))
+    }
+
+    /// Remembers what an estimate said, until the entry changes. One that
+    /// comes too late, for a password from before a change, is dropped.
+    pub fn keep_strength(&mut self, id: EntryId, stamp: PasswordStamp, strength: Strength) {
+        if self.password_stamp(id) == Some(stamp) {
+            self.strengths.by_entry.insert(id, (stamp, strength));
+        }
+    }
+
+    /// Forgets the estimates of entries without a password by now.
+    pub fn tidy_strengths(&mut self) {
+        let database = &self.database;
+        let has_one = |id: &EntryId| {
+            let held = database.entry(*id);
+            held.is_some_and(|held| own_password(&held).is_some())
+        };
+        self.strengths.by_entry.retain(|id, _| has_one(id));
+    }
+
+    /// Forgets all of them, for a lock that has to keep the document until it
+    /// is saved.
+    pub fn forget_strengths(&mut self) {
+        self.strengths = Strengths::default();
+    }
+
+    /// How many estimates are remembered.
+    #[cfg(test)]
+    pub(crate) fn strengths_kept(&self) -> usize {
+        self.strengths.by_entry.len()
     }
 
     /// Every entry with its earlier versions, those in the Trash included.
@@ -218,16 +297,20 @@ impl VaultDocument {
         self.database.meta.master_key_changed.map(|at| at.and_utc())
     }
 
-    /// Whether the vault keeps an earlier version when an entry changes.
+    /// Whether the vault keeps an earlier version when an entry changes, by
+    /// both of its limits: how many, and how large all of them may be.
     pub fn keeps_versions(&self) -> bool {
-        history_cap(&self.database) != Some(0)
+        history_cap(&self.database) != Some(0) && self.database.meta.history_max_size != Some(0)
     }
 
     /// Leaves an entry out of checks like this one, in KeePass and KeePassXC
     /// too, or takes it in again. Says whether that changed anything.
     pub fn set_left_out(&mut self, entry: &str, left_out: bool) -> Result<bool, MutationError> {
-        let mut entry = entry_id(entry)
-            .and_then(|id| self.database.entry_mut(id))
+        let id = entry_id(entry).ok_or(MutationError::EntryNotFound)?;
+        let known = self.password_stamp(id);
+        let mut entry = self
+            .database
+            .entry_mut(id)
             .ok_or(MutationError::EntryNotFound)?;
         if (entry.quality_check == Some(false)) == left_out {
             return Ok(false);
@@ -240,7 +323,20 @@ impl VaultDocument {
         entry.times.last_modification = Some(changed_at);
         drop(entry);
         self.refresh_snapshot();
+        // The password is the same, so its estimate still holds.
+        if let (Some(before), Some(now)) = (known, self.password_stamp(id))
+            && let Some((stamp, _)) = self.strengths.by_entry.get_mut(&id)
+            && *stamp == before
+        {
+            *stamp = now;
+        }
         Ok(true)
+    }
+
+    fn password_stamp(&self, id: EntryId) -> Option<PasswordStamp> {
+        let held = self.database.entry(id)?;
+        let password = own_password(&held)?;
+        Some(PasswordStamp::of(&held, password, self.generation))
     }
 }
 
@@ -278,7 +374,6 @@ mod tests {
             let (document, _) = with_password(password);
             let held = &document.held_entries()[0];
             assert_eq!(held.password().is_some(), own, "{password:?}");
-            assert_eq!(held.stamp().is_some(), own);
             let to_estimate = document.password_to_estimate(held.id());
             assert_eq!(to_estimate.is_some(), own);
         }
@@ -289,9 +384,9 @@ mod tests {
     #[test]
     fn the_estimate_gets_no_more_of_a_password_than_it_reads() {
         let long = "ü7".repeat(200_000);
-        let part = PasswordToEstimate::new(&long);
-        assert_eq!(part.0.chars().count(), ESTIMATED_CHARS);
-        assert_eq!(part.0.capacity(), part.0.len(), "nothing was reallocated");
+        let part = PasswordToEstimate::new(&long, &Arc::new(())).part;
+        assert_eq!(part.chars().count(), ESTIMATED_CHARS);
+        assert_eq!(part.capacity(), part.len(), "nothing was reallocated");
         for password in ["12345", "sommer2024", "kGx7#pQ!v2Lm9", &long] {
             let (document, id) = with_password(password);
             let held = document.held_entries()[0].id();
@@ -346,7 +441,10 @@ mod tests {
     #[test]
     fn a_stamp_is_another_one_after_a_change() {
         let (mut document, id) = with_password("a word");
-        let stamp = |document: &VaultDocument| document.held_entries()[0].stamp();
+        let stamp = |document: &VaultDocument| {
+            let id = document.held_entries()[0].id();
+            document.password_stamp(id)
+        };
         let first = stamp(&document);
         document.toggle_starred(&id).expect("changed");
         let second = stamp(&document);

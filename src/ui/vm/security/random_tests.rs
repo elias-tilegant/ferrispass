@@ -15,7 +15,6 @@ use keepass::db::fields;
 use proptest::prelude::*;
 
 use super::*;
-use crate::app::health::notes;
 use crate::app::health::{Due, Reason, due};
 use crate::keepass::EntryDraft;
 use crate::ui::vm::after_leave::{Abilities, after_leave};
@@ -221,15 +220,9 @@ impl Visitor {
                 let Some(at) = self.in_front(*at) else {
                     return;
                 };
-                let Some(path) = self.paths.last() else {
-                    return;
-                };
                 let known = &mut self.known[at];
                 known.invented.hidden = *hidden;
-                let mut kept = notes::load(path).expect("notes");
-                kept.hidden.insert(known.key.id.to_string(), *hidden);
-                notes::save(path, &kept).expect("kept");
-                self.state.estimate_for_test(0);
+                self.state.hide_here_for_test(&known.key, *hidden);
             }
             Doing::Select(at) => {
                 let rows = self.rows();

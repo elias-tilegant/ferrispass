@@ -82,8 +82,21 @@ pub enum Estimate {
     /// There is nothing to estimate: no password of its own, or a code that
     /// cannot be longer ([`has_a_password_to_estimate`]).
     None,
-    Pending,
+    /// Not known yet, or no longer: the entry changed after the estimate. What
+    /// it said then is there until the next one, so that a password that was
+    /// easy to guess is not called better because of a new title.
+    Pending(Option<Strength>),
     Done(Strength),
+}
+
+impl Estimate {
+    fn strength(self) -> Option<Strength> {
+        match self {
+            Self::None => None,
+            Self::Pending(before) => before,
+            Self::Done(strength) => Some(strength),
+        }
+    }
 }
 
 /// One entry to check. Entries in the Trash are not handed in.
@@ -143,8 +156,21 @@ pub struct Findings {
     pub pending: usize,
 }
 
+#[cfg(test)]
+thread_local! {
+    static CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often a test has gone through the entries so far.
+#[cfg(test)]
+pub(crate) fn checks_run() -> usize {
+    CHECKS.get()
+}
+
 /// Goes through `entries` and says which need care at `now`.
 pub fn check<Tz: TimeZone>(entries: &[Checked<'_>], now: &DateTime<Tz>) -> Findings {
+    #[cfg(test)]
+    CHECKS.set(CHECKS.get() + 1);
     let shared = same_password(entries);
     let mut found: Vec<Finding> = entries
         .iter()
@@ -156,7 +182,7 @@ pub fn check<Tz: TimeZone>(entries: &[Checked<'_>], now: &DateTime<Tz>) -> Findi
     let (hidden, shown) = found
         .into_iter()
         .partition(|finding| entries[finding.at].hidden);
-    let waits = |entry: &&Checked<'_>| entry.estimate == Estimate::Pending;
+    let waits = |entry: &&Checked<'_>| matches!(entry.estimate, Estimate::Pending(_));
     Findings {
         shown,
         hidden,
@@ -173,8 +199,8 @@ fn finding<Tz: TimeZone>(
 ) -> Option<Finding> {
     let due = due(checked.expires_at, now);
     let guessable = matches!(
-        checked.estimate,
-        Estimate::Done(Strength::Weak | Strength::Fair)
+        checked.estimate.strength(),
+        Some(Strength::Weak | Strength::Fair)
     );
     let holds = |reason: &Reason| match reason {
         Reason::Expired => matches!(due, Some(Due::Since(_))),
@@ -254,7 +280,7 @@ fn in_order(found: &mut [Finding], entries: &[Checked<'_>]) {
             reason == Reason::Expired && !finding.production,
             dated.then_some(checked.expires_at),
             set,
-            reason == Reason::Guessable && checked.estimate != Estimate::Done(Strength::Weak),
+            reason == Reason::Guessable && checked.estimate.strength() != Some(Strength::Weak),
             title(finding.at),
             finding.at,
         )

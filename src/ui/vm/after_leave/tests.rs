@@ -1,6 +1,6 @@
 //! The page as text.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use keepass::Database;
 use keepass::db::{History, fields};
@@ -71,12 +71,11 @@ fn opened(name: &str, database: Database) -> (AppState, OpenVaultId) {
     (state, id)
 }
 
-fn keep_day(name: &str, day: Option<NaiveDate>) {
-    use crate::app::health::notes;
-    let path: &Path = &vault(name);
-    let mut notes = notes::load(path).expect("notes");
-    notes.last_day = day;
-    notes::save(path, &notes).expect("kept");
+/// The same with the last day chosen.
+fn opened_with(name: &str, database: Database, day: NaiveDate) -> (AppState, OpenVaultId) {
+    let (mut state, id) = opened(name, database);
+    state.keep_last_day(id, Some(day)).expect("kept");
+    (state, id)
 }
 
 fn show(state: &AppState, id: OpenVaultId) -> AfterLeaveVm {
@@ -158,8 +157,7 @@ fn without_a_day_it_asks_for_one() {
 
 #[test]
 fn with_a_day_it_says_what_is_left() {
-    let (state, id) = opened("a-day", some_entries());
-    keep_day("a-day", Some(day()));
+    let (state, id) = opened_with("a-day", some_entries(), day());
     let vm = show(&state, id);
     assert_eq!(
         list(&vm),
@@ -219,8 +217,7 @@ fn a_check_mark_only_for_what_is_known() {
         database
     };
     // On the last day itself does not count.
-    let (state, id) = opened("checks", changed_on("2026-11-30T20:00:00Z"));
-    keep_day("checks", Some(day()));
+    let (state, id) = opened_with("checks", changed_on("2026-11-30T20:00:00Z"), day());
     let done = |vm: &AfterLeaveVm| vm.steps.each_ref().map(|step| step.done);
     let vm = show(&state, id);
     assert_eq!(done(&vm), [false, false, true, false]);
@@ -228,13 +225,14 @@ fn a_check_mark_only_for_what_is_known() {
     assert_eq!(&*vm.steps[2].why, "The one entry is new since 11-30.");
     assert_eq!(vm.steps[2].progress, None);
 
-    let (state, id) = opened("checks", changed_on("2026-12-01T09:00:00Z"));
+    // The day is still there after the next unlock.
+    let (mut state, id) = opened("checks", changed_on("2026-12-01T09:00:00Z"));
     let vm = show(&state, id);
     assert_eq!(done(&vm), [false, true, true, false]);
     assert_eq!(&*vm.steps[1].why, "Changed on 12-01.");
     assert_eq!(vm.steps[1].verb, None);
     // Without a day it says nothing about it.
-    keep_day("checks", None);
+    state.keep_last_day(id, None).expect("forgotten");
     assert_eq!(done(&show(&state, id)), [false; 4]);
 }
 
@@ -243,8 +241,7 @@ fn a_check_mark_only_for_what_is_known() {
 fn a_vault_without_passwords_gets_no_check_mark() {
     let mut database = Database::new();
     put(&mut database, "Paper", &[]);
-    let (state, id) = opened("no-passwords", database);
-    keep_day("no-passwords", Some(day()));
+    let (state, id) = opened_with("no-passwords", database, day());
     let vm = show(&state, id);
     assert_eq!(vm.entries, 0);
     assert!(!vm.steps[2].done);
@@ -260,8 +257,8 @@ fn a_verb_is_there_only_when_it_works() {
 
 #[test]
 fn another_year_is_named() {
-    let (state, id) = opened("year", some_entries());
-    keep_day("year", NaiveDate::from_ymd_opt(2025, 2, 1));
+    let long_ago = NaiveDate::from_ymd_opt(2025, 2, 1).expect("a day");
+    let (state, id) = opened_with("year", some_entries(), long_ago);
     let vm = show(&state, id);
     let groups: Vec<&str> = vm.groups.iter().map(|group| &*group.title).collect();
     assert!(groups.contains(&"New since 2025-02-01"), "{groups:?}");

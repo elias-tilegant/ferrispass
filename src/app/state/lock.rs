@@ -94,7 +94,8 @@ impl AppState {
             candidates.push((path, session_id, document, save_status));
         }
 
-        for (path, session_id, document, save_status) in candidates {
+        for (path, session_id, mut document, save_status) in candidates {
+            document.forget_strengths();
             if self.unpersisted_vault_sessions.contains(&session_id)
                 || self.save_queue_contains_session(session_id)
             {

@@ -9,20 +9,24 @@
 //! background: [`AppState::check_passwords`] starts it, and the result is
 //! remembered for each entry until the entry changes. The state hands the
 //! passwords out a few at a time, as copies that are wiped after the
-//! estimate. A lock ends the run after the password it is at and forgets
-//! every estimate. Results that arrive for a vault that is no longer open are
-//! dropped.
+//! estimate. The results are a part of the vault's document. When a vault is
+//! closed, alone or with all others, they are gone with it, the copies of its
+//! passwords are wiped without an estimate, and results that are still on
+//! their way are dropped.
 
 use super::*;
 use crate::app::health::leaving::{self, Past, Standing};
 use crate::app::health::notes::{self, NotesError, VaultNotes};
 use crate::app::health::{self as rules, Checked, Estimate, Findings};
 use crate::domain::Strength;
-use crate::keepass::{EntryPast, HeldEntry, PasswordStamp, PasswordToEstimate, SaveTrouble};
+use crate::keepass::{
+    EntryPast, HeldEntry, KnownStrength, PasswordStamp, PasswordToEstimate, SaveTrouble,
+};
 use crate::sync::config::{self as sync_config, SyncProvider};
 use chrono::{NaiveDate, TimeZone, Utc};
 use gpui::{SharedString, Task};
 use keepass::db::EntryId;
+use std::cell::RefCell;
 use thiserror::Error;
 
 /// How many passwords are out for their estimate at a time.
@@ -42,21 +46,32 @@ pub struct EntryInVault {
 }
 
 /// What the page remembers while vaults are open. A lock replaces it, which
-/// ends the run and forgets the estimates.
+/// ends the run.
 #[derive(Default)]
 pub(super) struct Health {
-    estimates: HashMap<VaultSessionId, HashMap<EntryId, (PasswordStamp, Strength)>>,
     run: Option<Run>,
+    /// The vaults as they were when every password had its estimate.
+    done_with: Vec<(OpenVaultId, u64)>,
     /// Goes up when something changed that the vaults do not show.
     changes: u64,
+    /// What was read from the disk about the open vaults. The window asks with
+    /// every change of the state, and that must not read a file each time.
+    read: RefCell<Read>,
+}
+
+#[derive(Default)]
+struct Read {
+    /// By the path of the vault, what its sync settings say and how often
+    /// settings had been written by then ([`sync_config::writes`]).
+    shared: HashMap<PathBuf, (u64, bool)>,
+    /// Nobody else writes these, so they hold until this app writes new ones.
+    notes: HashMap<PathBuf, VaultNotes>,
 }
 
 impl std::fmt::Debug for Health {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let estimates: usize = self.estimates.values().map(HashMap::len).sum();
         formatter
             .debug_struct("Health")
-            .field("estimates", &estimates)
             .field("running", &self.run.is_some())
             .finish()
     }
@@ -123,8 +138,21 @@ pub struct VaultHealth<'a> {
 struct EntryToCheck<'a> {
     vault: usize,
     held: HeldEntry<'a>,
-    estimate: Estimate,
     hidden: bool,
+}
+
+fn estimate(held: &HeldEntry<'_>) -> Estimate {
+    let Some(password) = held.password() else {
+        return Estimate::None;
+    };
+    if !rules::has_a_password_to_estimate(held.entry, password) {
+        return Estimate::None;
+    }
+    match held.strength() {
+        Some(KnownStrength::Known(strength)) => Estimate::Done(strength),
+        Some(KnownStrength::BeforeAChange(strength)) => Estimate::Pending(Some(strength)),
+        None => Estimate::Pending(None),
+    }
 }
 
 impl VaultHealth<'_> {
@@ -138,7 +166,7 @@ impl VaultHealth<'_> {
                 entry: entry.held.entry,
                 password: entry.held.password(),
                 expires_at: entry.held.expires_at(),
-                estimate: entry.estimate,
+                estimate: estimate(&entry.held),
                 hidden: entry.hidden,
             })
             .collect();
@@ -151,6 +179,15 @@ impl VaultHealth<'_> {
 
     pub fn vault_of(&self, at: usize) -> &VaultToCheck<'_> {
         &self.vaults[self.entries[at].vault]
+    }
+
+    /// Whether the password of an entry is easy to guess, or may be: it still
+    /// waits for its estimate.
+    pub fn is_easy_or_waiting(&self, at: usize) -> bool {
+        matches!(
+            estimate(&self.entries[at].held),
+            Estimate::Pending(_) | Estimate::Done(Strength::Weak | Strength::Fair)
+        )
     }
 
     /// Whether somebody has hidden the notice of an entry.
@@ -315,14 +352,38 @@ impl AppState {
         if let Some(binding) = binding {
             return binding.config.provider == SyncProvider::SharePoint;
         }
-        if known_to_have_no_sync_config(sync_config::config_path_for(path)) {
-            return false;
+        let writes = sync_config::writes();
+        let mut read = self.health.read.borrow_mut();
+        if let Some((then, shared)) = read.shared.get(path)
+            && *then == writes
+        {
+            return *shared;
         }
-        match sync_config::load_unlocked(path) {
-            Ok(Some(config)) => config.provider == SyncProvider::SharePoint,
-            Ok(None) => false,
-            Err(_) => true,
+        let shared = !known_to_have_no_sync_config(sync_config::config_path_for(path))
+            && match sync_config::load_unlocked(path) {
+                Ok(Some(config)) => config.provider == SyncProvider::SharePoint,
+                Ok(None) => false,
+                Err(_) => true,
+            };
+        read.shared.insert(path.to_path_buf(), (writes, shared));
+        shared
+    }
+
+    fn notes_about(&self, path: &Path) -> Result<VaultNotes, NotesError> {
+        let mut read = self.health.read.borrow_mut();
+        if let Some(notes) = read.notes.get(path) {
+            return Ok(notes.clone());
         }
+        let notes = notes::load(path)?;
+        read.notes.insert(path.to_path_buf(), notes.clone());
+        Ok(notes)
+    }
+
+    fn keep_notes_about(&self, path: &Path, kept: VaultNotes) -> Result<(), NotesError> {
+        notes::save(path, &kept)?;
+        let mut read = self.health.read.borrow_mut();
+        read.notes.insert(path.to_path_buf(), kept);
+        Ok(())
     }
 
     /// The vaults FerrisPass knows and that are not open.
@@ -368,7 +429,7 @@ impl AppState {
                 document,
                 // Without the notes nothing is hidden, which is the side to
                 // err on.
-                notes: notes::load(path).unwrap_or_default(),
+                notes: self.notes_about(path).unwrap_or_default(),
             })
             .collect();
         if vaults.is_empty() {
@@ -380,7 +441,6 @@ impl AppState {
                 let here = vault.notes.hidden.get(&held.entry.id).copied();
                 entries.push(EntryToCheck {
                     vault: at,
-                    estimate: self.estimate(vault.id, &held),
                     hidden: here.unwrap_or_else(|| held.left_out()),
                     held,
                 });
@@ -393,31 +453,23 @@ impl AppState {
         })
     }
 
-    fn estimate(&self, vault: OpenVaultId, held: &HeldEntry<'_>) -> Estimate {
-        let (Some(password), Some(stamp)) = (held.password(), held.stamp()) else {
-            return Estimate::None;
-        };
-        if !rules::has_a_password_to_estimate(held.entry, password) {
-            return Estimate::None;
-        }
-        self.health
-            .estimates
-            .get(&vault.0)
-            .and_then(|estimates| estimates.get(&held.id()))
-            .filter(|(estimated, _)| *estimated == stamp)
-            .map_or(Estimate::Pending, |(_, strength)| Estimate::Done(*strength))
-    }
-
     /// Estimates every password that has no estimate yet, in the background.
     /// For the window to call when the page is there and after every change;
-    /// while a run is under way it goes on with what is new, and with nothing
-    /// to do it costs a look at the entries.
+    /// while a run is under way it goes on with what is new, and when no vault
+    /// has changed since the last one it costs nothing.
     pub fn check_passwords(&mut self, cx: &mut Context<Self>) {
-        if self.health.run.is_some() {
+        let vaults = self.generations();
+        if self.health.run.is_some() || self.health.done_with == vaults {
             return;
         }
-        self.forget_old_estimates();
+        if let VaultStatus::Open { document, .. } = &mut self.vault {
+            document.tidy_strengths();
+        }
+        for parked in self.parked.values_mut() {
+            parked.document.tidy_strengths();
+        }
         if self.passwords_without_estimate().is_empty() {
+            self.health.done_with = vaults;
             return;
         }
         let stop = Arc::new(AtomicBool::new(false));
@@ -455,11 +507,17 @@ impl AppState {
         self.health.run.is_some()
     }
 
+    fn generations(&self) -> Vec<(OpenVaultId, u64)> {
+        let open = self.open_documents().into_iter();
+        open.map(|(id, _, document)| (id, document.generation()))
+            .collect()
+    }
+
     fn passwords_without_estimate(&self) -> Vec<(OpenVaultId, EntryId)> {
         let mut waiting = Vec::new();
         for (id, _, document) in self.open_documents() {
             for held in document.held_entries() {
-                if self.estimate(id, &held) == Estimate::Pending {
+                if matches!(estimate(&held), Estimate::Pending(_)) {
                     waiting.push((id, held.id()));
                 }
             }
@@ -509,31 +567,21 @@ impl AppState {
             strength,
         } in done
         {
-            if self.open_document(vault).is_some() {
-                let estimates = self.health.estimates.entry(vault.0).or_default();
-                estimates.insert(entry, (stamp, strength));
+            let path = self.open_vault_path(vault).map(Path::to_path_buf);
+            if let Some(path) = path
+                && let Some(document) = self.document_mut_for_session(&path, vault.0)
+            {
+                document.keep_strength(entry, stamp, strength);
             }
         }
     }
 
     fn finish_the_estimates(&mut self, cx: &mut Context<Self>) {
+        self.health.done_with = self.generations();
         self.health.changes += 1;
         cx.notify();
         // Last, because this is what runs the caller.
         self.health.run = None;
-    }
-
-    /// Drops the estimates of entries that are gone.
-    fn forget_old_estimates(&mut self) {
-        let mut estimates = std::mem::take(&mut self.health.estimates);
-        estimates.retain(|vault, estimates| {
-            let Some((_, document)) = self.open_document(OpenVaultId(*vault)) else {
-                return false;
-            };
-            estimates.retain(|entry, _| document.password_to_estimate(*entry).is_some());
-            true
-        });
-        self.health.estimates = estimates;
     }
 
     /// Hides the notice of an entry, or shows it again.
@@ -552,8 +600,11 @@ impl AppState {
         let held = document.held_entries();
         let held = held.iter().find(|held| *held.entry.id == *key.id);
         let left_out = held.ok_or(HideError::Gone)?.left_out();
+        // This decides whether others get to see it, so the settings are read
+        // now. Another program, the command line, may have written them.
+        self.health.read.borrow_mut().shared.remove(&path);
         let shared = self.is_shared(&path);
-        let mut notes = notes::load(&path)?;
+        let mut notes = self.notes_about(&path)?;
         // What the entry says itself needs no note.
         if shared && left_out != hidden {
             notes.hidden.insert(key.id.to_string(), hidden);
@@ -561,7 +612,7 @@ impl AppState {
             notes.hidden.remove(&*key.id);
         }
         // The notes come first: they can fail, and then nothing has changed.
-        notes::save(&path, &notes)?;
+        self.keep_notes_about(&path, notes)?;
         if !shared {
             let document = self
                 .document_mut_for_session(&path, key.vault.0)
@@ -631,7 +682,7 @@ impl AppState {
             id: vault,
             path,
             master_key_changed_at: document.master_key_changed_at(),
-            last_day: notes::load(path).unwrap_or_default().last_day,
+            last_day: self.notes_about(path).unwrap_or_default().last_day,
             entries: document.entry_pasts(),
         })
     }
@@ -644,12 +695,21 @@ impl AppState {
         day: Option<NaiveDate>,
         cx: &mut Context<Self>,
     ) -> Result<(), HideError> {
-        let (path, _) = self.open_document(vault).ok_or(HideError::Gone)?;
-        let mut notes = notes::load(path)?;
-        notes.last_day = day;
-        notes::save(path, &notes)?;
-        self.health.changes += 1;
+        self.keep_last_day(vault, day)?;
         cx.notify();
+        Ok(())
+    }
+
+    pub(crate) fn keep_last_day(
+        &mut self,
+        vault: OpenVaultId,
+        day: Option<NaiveDate>,
+    ) -> Result<(), HideError> {
+        let (path, _) = self.open_document(vault).ok_or(HideError::Gone)?;
+        let mut notes = self.notes_about(path)?;
+        notes.last_day = day;
+        self.keep_notes_about(path, notes)?;
+        self.health.changes += 1;
         Ok(())
     }
 }
@@ -669,23 +729,23 @@ struct Estimated {
     strength: Strength,
 }
 
-/// Every password is wiped as soon as it is estimated, and all that are left
-/// when `stop` says so.
-fn estimate_all(batch: Vec<Assignment>, stop: &AtomicBool) -> Vec<Estimated> {
-    batch
-        .into_iter()
-        .map_while(|assignment| {
-            if stop.load(Ordering::Relaxed) {
-                return None;
-            }
-            Some(Estimated {
-                vault: assignment.vault,
-                entry: assignment.entry,
-                stamp: assignment.stamp,
-                strength: assignment.password.strength(),
-            })
-        })
-        .collect()
+/// Every password is wiped as soon as it is estimated, all that are left when
+/// `stop` says so, and those of a vault that was closed meanwhile.
+fn estimate_all(mut batch: Vec<Assignment>, stop: &AtomicBool) -> Vec<Estimated> {
+    let mut done = Vec::new();
+    while !stop.load(Ordering::Relaxed) {
+        batch.retain(|assignment| assignment.password.vault_is_open());
+        let Some(assignment) = batch.pop() else {
+            break;
+        };
+        done.push(Estimated {
+            vault: assignment.vault,
+            entry: assignment.entry,
+            stamp: assignment.stamp,
+            strength: assignment.password.strength(),
+        });
+    }
+    done
 }
 
 #[cfg(test)]

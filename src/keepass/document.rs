@@ -22,8 +22,10 @@ pub use entry_edit::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryField, FieldQuestion, FieldValue, FieldWrite,
     OpenedEntry, merge_edit,
 };
+use health::Strengths;
 pub use health::{
-    EntryPast, HeldEntry, PasswordStamp, PasswordState, PasswordToEstimate, is_reference,
+    EntryPast, HeldEntry, KnownStrength, PasswordStamp, PasswordState, PasswordToEstimate,
+    is_reference,
 };
 
 /// Tag we use to mark favourites. Compared case-insensitively on read so
@@ -83,6 +85,8 @@ pub struct VaultDocument {
     /// the user edited the document mid-merge, and installing the merged
     /// copy would silently discard that edit.
     generation: u64,
+    /// How strong the passwords are, as far as the page "Security" has asked.
+    strengths: Strengths,
     /// Canonical write target plus the exact bytes revision that was opened or
     /// last saved. Shared with background save payloads so a completed save
     /// advances the baseline before a queued save snapshots again.
@@ -176,6 +180,7 @@ impl VaultDocument {
             keyfile_path,
             database_key,
             generation: 0,
+            strengths: Strengths::default(),
             storage: Arc::new(Mutex::new(None)),
         }
     }
@@ -202,6 +207,7 @@ impl VaultDocument {
             keyfile_path,
             database_key,
             generation: 0,
+            strengths: Strengths::default(),
             storage: Arc::new(Mutex::new(Some(StorageState {
                 path: storage_path,
                 revision,

@@ -329,10 +329,26 @@ fn what_cannot_be_longer_is_not_easy_to_guess() {
 fn a_password_without_its_estimate_is_counted_as_waiting() {
     let one = entry("One", "me", "");
     let mut waiting = checked(&one, "pw");
-    waiting.estimate = Estimate::Pending;
+    waiting.estimate = Estimate::Pending(None);
     let found = check(&[waiting], &now());
     assert_eq!((found.pending, found.shown.len()), (1, 0));
     assert_eq!(check(&[checked(&one, "pw")], &now()).pending, 0);
+}
+
+/// A new title does not make a password better.
+#[test]
+fn while_it_is_estimated_again_the_last_estimate_counts() {
+    let one = entry("One", "me", "");
+    for (before, shown) in [
+        (Strength::Weak, 1),
+        (Strength::Fair, 1),
+        (Strength::Strong, 0),
+    ] {
+        let mut again = checked(&one, "pw");
+        again.estimate = Estimate::Pending(Some(before));
+        let found = check(&[again], &now());
+        assert_eq!((found.pending, found.shown.len()), (1, shown), "{before:?}");
+    }
 }
 
 // ------------------------------------------------------ somebody who leaves --

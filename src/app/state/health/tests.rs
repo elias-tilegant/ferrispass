@@ -64,6 +64,26 @@ impl AppState {
     pub(crate) fn fail_save_for_test(&mut self, vault: OpenVaultId) {
         self.mark_vault_session_unpersisted(vault.0);
     }
+
+    /// The next one went through.
+    pub(crate) fn save_for_test(&mut self, vault: OpenVaultId) {
+        self.mark_vault_session_persisted(vault.0);
+    }
+
+    /// Hides a notice as in a vault other people read.
+    pub(crate) fn hide_here_for_test(&mut self, key: &EntryInVault, hidden: bool) {
+        let path = self.open_vault_path(key.vault).expect("open").to_path_buf();
+        let mut kept = self.notes_about(&path).expect("notes");
+        kept.hidden.insert(key.id.to_string(), hidden);
+        self.keep_notes_about(&path, kept).expect("kept");
+        self.health.changes += 1;
+    }
+
+    /// How many estimates the open vaults hold.
+    fn estimates_kept(&self) -> usize {
+        let open = self.open_documents().into_iter();
+        open.map(|(_, _, document)| document.strengths_kept()).sum()
+    }
 }
 
 fn open(state: &mut AppState, path: &Path, entries: &[(&str, &str)]) -> OpenVaultId {
@@ -113,7 +133,9 @@ fn titles(state: &AppState, which: fn(&EntryToCheck<'_>) -> bool) -> Vec<String>
 }
 
 fn pending(state: &AppState) -> Vec<String> {
-    titles(state, |entry| entry.estimate == Estimate::Pending)
+    titles(state, |entry| {
+        matches!(estimate(&entry.held), Estimate::Pending(_))
+    })
 }
 
 fn estimated(cx: &mut TestAppContext, entries: &[(&str, &str)], name: &str) -> Entity<AppState> {
@@ -194,7 +216,7 @@ fn only_what_changed_is_estimated_again(cx: &mut TestAppContext) {
     cx.run_until_parked();
     state.read_with(cx, |state, _| {
         let strong = titles(state, |entry| {
-            entry.estimate == Estimate::Done(Strength::Strong)
+            estimate(&entry.held) == Estimate::Done(Strength::Strong)
         });
         assert_eq!(strong, ["Entry 7"]);
     });
@@ -217,7 +239,7 @@ fn a_run_ends_only_when_nothing_is_left(cx: &mut TestAppContext) {
     state.read_with(cx, |state, _| {
         assert_eq!(pending(state), [""; 0]);
         assert_eq!(
-            titles(state, |entry| entry.estimate == Estimate::None),
+            titles(state, |entry| estimate(&entry.held) == Estimate::None),
             ["None"]
         );
     });
@@ -240,14 +262,17 @@ fn a_lock_ends_the_run_and_forgets_every_estimate(cx: &mut TestAppContext) {
             let stop = Arc::clone(&run.stop);
             assert!(!stop.load(Ordering::Relaxed));
             lock(state);
-            assert!(state.health.estimates.is_empty());
             assert!(!state.is_checking_passwords());
             stop
         });
         assert!(stop.load(Ordering::Relaxed), "the run was told to stop");
         cx.run_until_parked();
         state.read_with(cx, |state, _| {
-            assert!(state.health.estimates.is_empty(), "nothing comes in late");
+            assert_eq!(state.estimates_kept(), 0);
+            let waiting = state.deferred_lock_sessions.values();
+            for session in waiting {
+                assert_eq!(session.document.strengths_kept(), 0, "nothing stays");
+            }
         });
     }
 }
@@ -267,7 +292,109 @@ fn an_answer_for_a_closed_vault_is_dropped() {
     assert_eq!(done.len(), 2);
     state.lock_vault_now();
     state.keep_estimates(done);
-    assert!(state.health.estimates.is_empty());
+    assert_eq!(state.estimates_kept(), 0);
+}
+
+/// One of two vaults is closed while its passwords are out for the estimate.
+/// The copies are not used any more, and those of the other vault are.
+#[test]
+fn a_vault_that_is_closed_alone_takes_everything_with_it() {
+    let mut state = AppState::default();
+    let closed = open(
+        &mut state,
+        &vault("closed"),
+        &[("One", "one"), ("Two", "two")],
+    );
+    let stays = open(&mut state, &vault("stays"), &[("Three", "three")]);
+    let batch = state.next_to_estimate(&mut Vec::new());
+    assert_eq!(batch.len(), 3);
+    state
+        .parked
+        .remove(&vault("closed"))
+        .expect("behind the other");
+    let done = estimate_all(batch, &AtomicBool::new(false));
+    let vaults: Vec<_> = done.iter().map(|one| one.vault).collect();
+    assert_eq!(vaults, [stays], "nothing of {closed:?} is estimated");
+    state.keep_estimates(done);
+    assert_eq!(state.estimates_kept(), 1);
+}
+
+/// A lock takes the vault away from the window at once, but its document has
+/// to wait for the last save. What the page knew does not wait with it.
+#[test]
+fn a_vault_that_waits_for_its_last_save_keeps_no_estimate() {
+    let mut state = AppState::default();
+    let id = open(
+        &mut state,
+        &vault("waits"),
+        &[("One", "one"), ("Two", "two")],
+    );
+    state.estimate_for_test(1);
+    assert_eq!(state.estimates_kept(), 1);
+    let batch = state.next_to_estimate(&mut Vec::new());
+    assert_eq!(batch.len(), 1);
+    state.fail_save_for_test(id);
+    state.quarantine_sessions_for_deferred_lock();
+    let waiting = &state.deferred_lock_sessions[&id.0];
+    assert_eq!(waiting.document.strengths_kept(), 0);
+    assert!(estimate_all(batch, &AtomicBool::new(false)).is_empty());
+}
+
+/// The entry got another password while the old one was being estimated.
+#[test]
+fn an_answer_for_an_old_password_is_dropped() {
+    let mut state = AppState::default();
+    open(&mut state, &vault("too-late"), &[("One", "one")]);
+    let batch = state.next_to_estimate(&mut Vec::new());
+    let one = key(&state, "One");
+    let change = |draft: &mut EntryDraft| draft.password = "two".to_string().into();
+    let document = state.document_for_test();
+    document.change_entry(&one.id, change).expect("changed");
+    let done = estimate_all(batch, &AtomicBool::new(false));
+    state.keep_estimates(done);
+    assert_eq!(state.estimates_kept(), 0);
+}
+
+/// Another title says nothing about the password, so what was known counts
+/// until the next estimate. With a new password nothing is known.
+#[test]
+fn an_estimate_from_before_a_change_is_known_as_such() {
+    let mut state = AppState::default();
+    open(&mut state, &vault("before"), &[("One", "one")]);
+    state.estimate_for_test(usize::MAX);
+    let one = key(&state, "One");
+    let said = |state: &AppState| {
+        let health = state.vault_health().expect("open");
+        estimate(&health.entries[0].held)
+    };
+    assert_eq!(said(&state), Estimate::Done(Strength::Weak));
+    let document = state.document_for_test();
+    let rename = |draft: &mut EntryDraft| draft.title = "Uno".into();
+    document.change_entry(&one.id, rename).expect("renamed");
+    assert_eq!(said(&state), Estimate::Pending(Some(Strength::Weak)));
+    let document = state.document_for_test();
+    let change = |draft: &mut EntryDraft| draft.password = "two".to_string().into();
+    document.change_entry(&one.id, change).expect("changed");
+    assert_eq!(said(&state), Estimate::Pending(None));
+}
+
+/// Hiding a notice writes to the entry and leaves the password as it is.
+#[gpui::test]
+fn a_hidden_notice_costs_no_new_estimate(cx: &mut TestAppContext) {
+    let state = estimated(cx, &[("One", "one")], "hide-estimate");
+    state.update(cx, |state, cx| {
+        let one = key(state, "One");
+        for hidden in [true, false] {
+            state.hide_notice(&one, hidden, cx).expect("done");
+            assert_eq!(pending(state), [""; 0], "hidden: {hidden}");
+        }
+        // One that did not hold before does not hold after it either.
+        let document = state.document_for_test();
+        let rename = |draft: &mut EntryDraft| draft.title = "Uno".into();
+        document.change_entry(&one.id, rename).expect("renamed");
+        state.hide_notice(&one, true, cx).expect("done");
+        assert_eq!(pending(state), ["Uno"]);
+    });
 }
 
 #[test]
@@ -291,8 +418,7 @@ fn estimates_of_entries_that_are_gone_are_forgotten(cx: &mut TestAppContext) {
         let empty = |draft: &mut EntryDraft| draft.password = String::new().into();
         document.change_entry(&one.id, empty).expect("changed");
         state.check_passwords(cx);
-        let kept: usize = state.health.estimates.values().map(HashMap::len).sum();
-        assert_eq!(kept, 1);
+        assert_eq!(state.estimates_kept(), 1);
     });
 }
 
@@ -315,9 +441,13 @@ fn a_vault_is_shared_when_it_comes_from_sharepoint() {
 /// cannot be read is taken for shared.
 #[test]
 fn the_settings_on_disk_say_whether_a_vault_is_shared() {
-    let mut state = AppState::default();
     let path = vault("not-connected-yet");
-    open(&mut state, &path, &[]);
+    let opened = || {
+        let mut state = AppState::default();
+        open(&mut state, &path, &[]);
+        state
+    };
+    let state = opened();
     for (provider, shared) in [
         (SyncProvider::SharePoint, true),
         (SyncProvider::ICloudDrive, false),
@@ -327,9 +457,92 @@ fn the_settings_on_disk_say_whether_a_vault_is_shared() {
     }
     let file = sync_config::config_path_for(&path).expect("a file");
     std::fs::write(&file, "{ broken").expect("written");
-    assert!(state.is_shared(&path));
+    assert!(opened().is_shared(&path));
     std::fs::remove_file(&file).expect("removed");
+    assert!(!opened().is_shared(&path));
+}
+
+/// The window asks for the stamp with every change of the state. What it needs
+/// from the disk is read once, and again when this app has written it.
+#[test]
+fn asking_again_reads_no_file() {
+    let path = vault("read-once");
+    AppState::share_for_test(&path);
+    let mut state = AppState::default();
+    let id = open(&mut state, &path, &[("One", "one")]);
+    let one = key(&state, "One");
+    state.hide_here_for_test(&one, true);
+    state
+        .keep_last_day(id, NaiveDate::from_ymd_opt(2026, 11, 30))
+        .expect("kept");
+    // Whoever looks into the files after this finds nothing.
+    let settings = sync_config::config_path_for(&path).expect("a file");
+    loop {
+        AppState::share_for_test(&path);
+        let writes = sync_config::writes();
+        let before = state.health_stamp();
+        assert!(state.is_shared(&path));
+        std::fs::remove_file(&settings).expect("removed");
+        let answers = (state.is_shared(&path), state.health_stamp() == before);
+        // Another test may have written settings meanwhile.
+        if sync_config::writes() == writes {
+            assert_eq!(answers, (true, true));
+            break;
+        }
+    }
+    notes::save(&path, &VaultNotes::default()).expect("emptied");
+    assert_eq!(titles(&state, |entry| entry.hidden), ["One"]);
+    assert!(state.vault_passwords(id).expect("open").last_day.is_some());
+    // Settings that this app writes are read again, whoever wrote them.
+    sync_config::delete(&path).expect("deleted");
     assert!(!state.is_shared(&path));
+}
+
+/// The command line connected the vault to SharePoint while it was open here.
+#[gpui::test]
+fn a_notice_is_hidden_by_what_the_settings_say_now(cx: &mut TestAppContext) {
+    let path = vault("shared-meanwhile");
+    let state = estimated(cx, &[("One", "one")], "shared-meanwhile");
+    state.update(cx, |state, cx| {
+        assert!(!state.is_shared(&path));
+        let file = sync_config::config_path_for(&path).expect("a file");
+        let settings = config(&path, SyncProvider::SharePoint);
+        let text = serde_json::to_string(&settings).expect("text");
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("made");
+        std::fs::write(&file, text).expect("written");
+        let one = key(state, "One");
+        state.hide_notice(&one, true, cx).expect("hidden");
+        std::fs::remove_file(file).expect("removed");
+        assert_eq!(titles(state, |entry| entry.held.left_out()), [""; 0]);
+        assert_eq!(titles(state, |entry| entry.hidden), ["One"]);
+    });
+}
+
+/// With nothing to do not even the entries are looked at.
+#[gpui::test]
+fn a_vault_is_gone_through_once_for_each_of_its_versions(cx: &mut TestAppContext) {
+    let state = estimated(cx, &[("One", "one")], "once");
+    state.update(cx, |state, cx| {
+        // Whoever goes through the entries now finds one to estimate.
+        state.document_for_test().forget_strengths();
+        state.check_passwords(cx);
+        assert!(!state.is_checking_passwords(), "nothing has changed");
+        let one = key(state, "One");
+        let document = state.document_for_test();
+        let rename = |draft: &mut EntryDraft| draft.title = "Uno".into();
+        document.change_entry(&one.id, rename).expect("renamed");
+        state.check_passwords(cx);
+        assert!(state.is_checking_passwords(), "a changed vault");
+    });
+    cx.run_until_parked();
+    state.update(cx, |state, cx| {
+        assert_eq!(state.estimates_kept(), 1);
+        open(state, &vault("once-more"), &[("Two", "two")]);
+        state.check_passwords(cx);
+        assert!(state.is_checking_passwords(), "another vault");
+    });
+    cx.run_until_parked();
+    state.read_with(cx, |state, _| assert_eq!(state.estimates_kept(), 2));
 }
 
 #[gpui::test]
@@ -437,9 +650,6 @@ fn what_is_remembered_is_not_in_a_debug_text() {
         &AtomicBool::new(false),
     );
     state.keep_estimates(done);
-    assert_eq!(
-        format!("{:?}", state.health),
-        "Health { estimates: 1, running: false }"
-    );
+    assert_eq!(format!("{:?}", state.health), "Health { running: false }");
     assert!(!format!("{state:?}").contains("a-secret-word"));
 }

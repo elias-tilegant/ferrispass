@@ -748,6 +748,9 @@ impl VaultDocument {
             None => entry.times.last_modification,
         };
         let changed_at = next_change_time(last_change);
+        if merge.gives_a_password() {
+            self.strengths.forget(entry_id);
+        }
         let mut entry = entry.track_changes();
         if let Some(target) = target {
             entry
