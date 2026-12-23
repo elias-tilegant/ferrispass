@@ -203,6 +203,12 @@ impl AppState {
         self.owed_pushes.contains(&session_id)
     }
 
+    /// Why the changes of this vault are not in the file.
+    pub(super) fn trouble_of(&self, session_id: VaultSessionId) -> SaveTrouble {
+        let failed = self.failed_saves.get(&session_id);
+        failed.map(|failed| failed.trouble).unwrap_or_default()
+    }
+
     pub(super) fn save_has_failed_before(&self, session_id: VaultSessionId) -> bool {
         self.failed_saves.contains_key(&session_id)
     }

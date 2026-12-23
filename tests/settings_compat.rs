@@ -7,8 +7,10 @@
 //! choices. New fields are fine: 0.9.2 ignores what it does not know, which is
 //! why the copy below has no `deny_unknown_fields`.
 
+use ferrispass::app::editor::{EditKind, PasswordRules};
 use ferrispass::app::settings::{AppSettings, TextSize, ThemeChoice, WindowBoundsSetting};
 use ferrispass::keepass::limits::{Argon2Variant, KdfCost};
+use ferrispass::keepass::password_rule::{PasswordRule, RuleKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -99,6 +101,10 @@ fn default_auto_sync_secs() -> Option<u64> {
 /// flipped, a window and two Argon2 costs. A field added to `AppSettings` has
 /// to be set here too, so the round trip writes it out.
 fn every_field_set(theme: ThemeChoice) -> AppSettings {
+    let mut password_rules = PasswordRules::default();
+    for (kind, rule) in EditKind::ALL.into_iter().zip(RuleKind::ALL) {
+        password_rules.remember(kind, PasswordRule::new(rule).with_length(12));
+    }
     AppSettings {
         auto_lock_secs: Some(60),
         mac_idle_lock_secs: Some(1800),
@@ -135,6 +141,7 @@ fn every_field_set(theme: ThemeChoice) -> AppSettings {
                 parallelism: 2,
             },
         ],
+        password_rules,
     }
 }
 

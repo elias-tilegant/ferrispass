@@ -14,8 +14,8 @@ use crate::domain::{VaultEntry, VaultSnapshot};
 use crate::keepass::limits::KdfCost;
 use crate::keepass::merge::{ConflictKind, ConflictReport, Side};
 use crate::keepass::{
-    DecodedDatabase, Deleted, EditOutcome, EntryDraft, MutationError, OpenedEntry, OtpDisplay,
-    SavePayload, StrengthReport, VaultDocument,
+    DecodedDatabase, Deleted, EditDone, EditOutcome, EntryDraft, MutationError, OpenedEntry,
+    OtpDisplay, SavePayload, StrengthReport, VaultDocument,
 };
 use crate::sync::auth::{AccessToken, DeviceCodeChallenge};
 use crate::sync::config::SyncConfig;
@@ -37,6 +37,7 @@ use zeroize::Zeroizing;
 mod binding;
 mod browse;
 mod connect;
+mod editor;
 mod failed_saves;
 mod lock;
 mod mutate;
@@ -51,6 +52,7 @@ mod sync;
 mod sync_all;
 mod updates;
 
+pub use editor::{EditorSave, EditorState, PreviousCopy};
 pub(crate) use failed_saves::UnsavedVault;
 pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
 
@@ -179,7 +181,7 @@ impl ConnectOperationGate {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct VaultSessionId(u64);
+pub(in crate::app) struct VaultSessionId(u64);
 
 impl VaultSessionId {
     fn next() -> Self {

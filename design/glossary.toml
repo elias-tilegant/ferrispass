@@ -27,7 +27,7 @@ forbidden_starts = ["Fehler:", "Error:"]
 # NHP 100 or a user name come in through placeholders.
 capitals = [
     "PRD", "QAS", "DEV", "SBX", "SID", "SAP", "GUI", "VPN", "RDP", "SSH",
-    "PIN", "PDF", "IT", "ID", "OK", "CLI", "URL", "EWM", "S/4", "WLAN", "QR",
+    "PIN", "PDF", "QR", "IT", "ID", "OK", "CLI", "URL", "EWM", "S/4", "WLAN",
 ]
 
 # German speaks to the reader with "du". The polite forms are wrong anywhere;

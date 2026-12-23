@@ -20,12 +20,19 @@ use std::{
 use thiserror::Error;
 use zeroize::Zeroizing;
 
+mod editing;
 mod entry_edit;
+mod files;
+mod open_steps;
+mod previous;
 
+pub use editing::Editing;
 pub use entry_edit::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryField, FieldQuestion, FieldValue, FieldWrite,
     OpenedEntry, merge_edit,
 };
+pub use files::{EntryFile, FileTrouble};
+pub(crate) use open_steps::OpenSince;
 
 /// Tag we use to mark favourites. Compared case-insensitively on read so
 /// vaults that already use "favorite" / "FAVORITE" / etc. just work.
@@ -84,6 +91,14 @@ pub struct VaultDocument {
     /// the user edited the document mid-merge, and installing the merged
     /// copy would silently discard that edit.
     generation: u64,
+    /// The newest `generation` that is in the file.
+    in_file: u64,
+    /// See [`Self::has_open_step`].
+    open_steps: HashMap<String, OpenSince>,
+    /// How often a merged database took the place of this one or an entry was
+    /// removed for good. An entry from before cannot be put back after that:
+    /// the files and icons it refers to may have other numbers or be gone.
+    replaced: u64,
     /// Canonical write target plus the exact bytes revision that was opened or
     /// last saved. Shared with background save payloads so a completed save
     /// advances the baseline before a queued save snapshots again.
@@ -206,6 +221,9 @@ impl VaultDocument {
             keyfile_path,
             database_key,
             generation: 0,
+            in_file: 0,
+            replaced: 0,
+            open_steps: HashMap::new(),
             storage: Arc::new(Mutex::new(None)),
         }
     }
@@ -232,6 +250,9 @@ impl VaultDocument {
             keyfile_path,
             database_key,
             generation: 0,
+            in_file: 0,
+            replaced: 0,
+            open_steps: HashMap::new(),
             storage: Arc::new(Mutex::new(Some(StorageState {
                 path: storage_path,
                 revision,
@@ -441,11 +462,6 @@ impl VaultDocument {
             .find(|e| e.id().to_string() == entry_id)?;
         let raw = entry.get_raw_otp_value()?;
         let totp = parse_otp_value(raw)?;
-        if totp.period == 0 {
-            // A code that holds for no time is no code, and the crate would
-            // divide by it.
-            return None;
-        }
         let period = Duration::from_secs(totp.period);
         let code = totp.value_at(now.as_secs());
         let into_the_second = Duration::from_nanos(now.subsec_nanos().into());
@@ -505,6 +521,7 @@ impl VaultDocument {
         let DecodedDatabase { database, icons } = merged;
         self.database = database;
         self.icons = icons;
+        self.replaced = self.replaced.wrapping_add(1);
         self.refresh_snapshot();
     }
 
@@ -583,6 +600,12 @@ impl VaultDocument {
         let mut entry = group.add_entry();
         apply_draft_to_entry(&mut entry, draft);
         entry.tags = draft.tags.clone();
+        if draft.expires.is_some() {
+            entry_edit::set_expiry(&mut entry.times, draft.expires);
+        }
+        for file in &draft.files {
+            entry.add_attachment(file.name(), file.value());
+        }
         let id = entry.id().to_string();
         self.refresh_snapshot();
         Ok(id)
@@ -878,6 +901,7 @@ impl VaultDocument {
                 .max(entry.times.location_changed),
         );
         entry.track_changes().remove();
+        self.replaced = self.replaced.wrapping_add(1);
         // `EntryTrack::remove` uses wall-clock seconds directly. A rapid edit
         // may already have advanced the entry timestamp to preserve ordering,
         // so make the tombstone monotonic as well or native merge can mistake
@@ -943,8 +967,9 @@ impl VaultDocument {
 
     /// Create a new group under `parent_id_str` and return its stringified id.
     /// Trims the name and rejects empty values up front so we don't end up
-    /// with anonymous rows in the sidebar. Caller is expected to schedule a
-    /// background save afterwards.
+    /// with anonymous rows in the sidebar. One in the Trash is refused as a
+    /// parent: whatever is put into the new group would be deleted along with
+    /// the rest. Caller is expected to schedule a background save afterwards.
     pub fn create_group(
         &mut self,
         parent_id_str: &str,
@@ -954,8 +979,7 @@ impl VaultDocument {
         if name.is_empty() {
             return Err(MutationError::GroupNameEmpty);
         }
-        let parent_id =
-            find_group_id(&self.database, parent_id_str).ok_or(MutationError::GroupNotFound)?;
+        let parent_id = self.folder_outside_trash(parent_id_str)?;
         let mut parent = self
             .database
             .group_mut(parent_id)
@@ -1276,12 +1300,16 @@ pub struct EntryDraft {
     /// that generates every future code, and wiped on drop for the same
     /// reason as the password beside it.
     pub otp: Zeroizing<String>,
+    /// When the entry expires, in UTC. `None` if it never does.
+    pub expires: Option<chrono::NaiveDateTime>,
     /// Non-standard string fields (KeePassXC's "Additional attributes").
     /// Drives our launcher detection (`SAP_CONN`, etc.) and round-trips
     /// through other clients. Entries with empty `key` are skipped on
     /// write, so the editor can keep blank rows around without polluting
     /// the saved database.
     pub custom_fields: Vec<CustomField>,
+    /// The files by their names, which are all different.
+    pub files: Vec<EntryFile>,
 }
 
 /// The password must stay in a zeroizing container. A plain `String`
@@ -1331,7 +1359,9 @@ impl fmt::Debug for EntryDraft {
             .field("notes_chars", &self.notes.chars().count())
             .field("tag_count", &self.tags.len())
             .field("has_otp", &!self.otp.is_empty())
+            .field("expires", &self.expires.is_some())
             .field("custom_field_count", &self.custom_fields.len())
+            .field("file_count", &self.files.len())
             .field(
                 "protected_custom_field_count",
                 &self
@@ -1344,7 +1374,7 @@ impl fmt::Debug for EntryDraft {
     }
 }
 
-/// Fill a new entry from `draft`, all but its tags.
+/// Fill a new entry from `draft`, all but its tags, its expiry and its files.
 fn apply_draft_to_entry<E>(entry: &mut E, draft: &EntryDraft)
 where
     E: std::ops::DerefMut<Target = keepass::db::Entry>,
@@ -1542,7 +1572,55 @@ fn parse_otp_value(raw: &str) -> Option<keepass::db::TOTP> {
         let sep = if base.contains('?') { '&' } else { '?' };
         format!("{base}{sep}digits=6")
     };
-    url.parse().ok()
+    let key: keepass::db::TOTP = url.parse().ok()?;
+    // The crate divides by the one and by a power of the other.
+    let gives_codes = key.period > 0 && (1..=LONGEST_CODE).contains(&key.digits);
+    gives_codes.then_some(key)
+}
+
+/// A code is a number below 2^31, which has ten digits.
+const LONGEST_CODE: u32 = 10;
+
+/// What somebody gave as the key of their one-time codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OneTimeKey {
+    Usable,
+    /// Six or eight digits and nothing else: one of the codes. Digits can be
+    /// part of a key, so as a key they would even give codes, and wrong ones.
+    IsACode,
+    /// No codes can be made from it, or it is too short to be a key: any word
+    /// without the letters and digits that keys leave out reads as one.
+    Unusable,
+}
+
+/// The shortest key in use, 80 bits. A link says by itself what it is, so
+/// there a shorter one is taken as well.
+const SHORTEST_KEY: usize = 16;
+
+/// `None` for nothing but blanks.
+pub fn check_one_time_key(raw: &str) -> Option<OneTimeKey> {
+    let raw = raw.trim();
+    let is_sign = |sign: &char| !sign.is_whitespace() && *sign != '-';
+    let signs = raw.chars().filter(is_sign);
+    let length = signs.clone().filter(|sign| *sign != '=').count();
+    if length == 0 {
+        return None;
+    }
+    if matches!(length, 6 | 8) && signs.clone().all(|sign| sign.is_ascii_digit()) {
+        return Some(OneTimeKey::IsACode);
+    }
+    let is_link = raw.contains("://");
+    // The other kind of link counts how often it was used, which the file has
+    // no place for.
+    let by_time = !is_link || raw.starts_with("otpauth://totp");
+    let usable = by_time
+        && (is_link || length >= SHORTEST_KEY)
+        && parse_otp_value(raw).is_some_and(|key| !Zeroizing::new(key.get_secret()).is_empty());
+    Some(if usable {
+        OneTimeKey::Usable
+    } else {
+        OneTimeKey::Unusable
+    })
 }
 
 /// Cheap "is `key=` set in this URL's query string?" check. Avoids
@@ -2429,11 +2507,13 @@ mod tests {
             notes: sentinels[4].into(),
             tags: vec![sentinels[5].into()],
             otp: Zeroizing::new(sentinels[6].to_string()),
+            expires: None,
             custom_fields: vec![CustomField {
                 key: sentinels[7].into(),
                 value: sentinels[8].into(),
                 protected: true,
             }],
+            files: Vec::new(),
         };
         let otp = OtpDisplay {
             code: sentinels[9].into(),
@@ -2872,7 +2952,9 @@ mod tests {
             notes: "Personal account".to_string(),
             tags: vec!["Work".to_string(), "2FA".to_string()],
             otp: Zeroizing::new(String::new()),
+            expires: None,
             custom_fields: Vec::new(),
+            files: Vec::new(),
         };
         let new_id = doc
             .create_entry(&root_id, &draft)
@@ -3788,6 +3870,7 @@ mod tests {
                     notes: "Development system".into(),
                     tags: vec!["SAP".into()],
                     otp: Zeroizing::new(String::new()),
+                    expires: None,
                     custom_fields: vec![
                         CustomField {
                             key: "SAP_CLIENT".into(),
@@ -3800,6 +3883,7 @@ mod tests {
                             protected: true,
                         },
                     ],
+                    files: Vec::new(),
                 },
             )
             .expect("create");
@@ -4100,6 +4184,23 @@ mod tests {
             work.entries.iter().any(|e| e.id == entry_id),
             "the entry stays where it was"
         );
+    }
+
+    #[test]
+    fn no_group_is_made_in_the_recycle_bin() {
+        let (mut doc, work_id, personal_id, _) = doc_with_entry_in_work();
+        doc.delete_group(&personal_id).expect("trash the group");
+        let bin = doc.snapshot().recycle_bin_id.clone().expect("the Trash");
+        for parent in [&bin, &personal_id] {
+            assert!(matches!(
+                doc.create_group(parent, "New"),
+                Err(MutationError::GroupInRecycleBin)
+            ));
+        }
+        let trashed = doc.snapshot().find_group(&personal_id).expect("in there");
+        assert!(trashed.groups.is_empty());
+        doc.create_group(&work_id, "New")
+            .expect("elsewhere it works");
     }
 
     #[test]
@@ -4416,6 +4517,33 @@ mod tests {
         let raw: String = otp.code.chars().filter(|c| c.is_ascii_digit()).collect();
         assert_eq!(raw.len(), 6, "expected 6 digits, got: {}", otp.code);
         assert!(otp.remaining <= otp.period);
+    }
+
+    /// A link can say anything. The crate divides by its period and by a power
+    /// of its number of digits, so either could end the app.
+    #[test]
+    fn a_link_with_impossible_numbers_gives_no_code() {
+        let snapshot = VaultSnapshot::new(VaultGroup::default());
+        let mut doc = VaultDocument::new(Database::new(), snapshot, "pw".into(), None);
+        let root_id = doc.database.root().id().to_string();
+        for (numbers, works) in [
+            ("digits=6&period=30", true),
+            ("digits=10", true),
+            ("period=0", false),
+            ("digits=0", false),
+            ("digits=11", false),
+            ("digits=20", false),
+            ("digits=64", false),
+        ] {
+            let link = format!("otpauth://totp/Mail?secret=JBSWY3DPEHPK3PXP&{numbers}");
+            let draft = EntryDraft {
+                otp: Zeroizing::new(link),
+                ..EntryDraft::default()
+            };
+            let id = doc.create_entry(&root_id, &draft).expect("an entry");
+            let code = doc.totp_for_entry_at(&id, Duration::from_secs(59));
+            assert_eq!(code.is_some(), works, "{numbers}");
+        }
     }
 
     /// A user pasting just the base32 secret (e.g. "JBSWY3DPEHPK3PXP"),

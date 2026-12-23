@@ -243,7 +243,9 @@ impl AppShell {
             notes: self.new_entry_notes_input.read(cx).value().to_string(),
             tags: Vec::new(),
             otp: Zeroizing::new(self.new_entry_otp_input.read(cx).value().to_string()),
+            expires: None,
             custom_fields,
+            files: Vec::new(),
         }
     }
 
