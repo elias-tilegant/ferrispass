@@ -27,7 +27,7 @@ pub struct LastLook {
 
 impl LastLook {
     /// `found` is what the look brought, `running` the version that looked.
-    pub(super) fn now(found: Option<&UpdateInfo>, running: &str) -> Self {
+    pub(crate) fn now(found: Option<&UpdateInfo>, running: &str) -> Self {
         let now = crate::app::time::wall_clock();
         Self {
             looked_at: now

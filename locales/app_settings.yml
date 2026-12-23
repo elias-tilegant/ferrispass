@@ -1,9 +1,234 @@
 _version: 2
-# The pages General, Locking and copying and Quick Access of the settings. The
-# first start uses the same words for the shortcut and for opening at login.
+# The pages General, Locking and copying and Quick Access of the settings.
 # What a vault has in the settings is not here.
 app_settings:
+  page:
+    general:
+      en: General
+      de: Allgemein
+    locking:
+      en: Locking and copying
+      de: Sperren und Kopieren
+    quick:
+      en: Quick Access
+      de: Schnellzugriff
+  # The heads above groups of options.
+  group:
+    look:
+      en: Appearance
+      de: Darstellung
+    start:
+      en: Startup
+      de: Start
+    updates:
+      en: Updates
+      de: Updates
+    terminal:
+      en: Terminal
+      de: Terminal
+    lock:
+      en: Lock
+      de: Sperren
+    copying:
+      en: Copying
+      de: Kopieren
+    sap_gui:
+      en: SAP GUI
+      de: SAP GUI
+    open:
+      en: Open
+      de: Öffnen
+    typing:
+      en: Typing
+      de: Eintippen
+
+  seconds:
+    one:
+      en: "%{count} second"
+      de: "%{count} Sekunde"
+    other:
+      en: "%{count} seconds"
+      de: "%{count} Sekunden"
+  minutes:
+    one:
+      en: "%{count} minute"
+      de: "%{count} Minute"
+    other:
+      en: "%{count} minutes"
+      de: "%{count} Minuten"
+  never:
+    en: Never
+    de: Nie
+  # A day and the time, inside a sentence.
+  today:
+    en: today, %{time}
+    de: heute, %{time}
+  yesterday:
+    en: yesterday, %{time}
+    de: gestern, %{time}
+  on_day:
+    en: "%{date}, %{time}"
+    de: "%{date}, %{time}"
+  system_settings:
+    en: System Settings
+    de: Systemeinstellungen
+
+  look:
+    name:
+      en: Appearance
+      de: Darstellung
+    system:
+      en: System
+      de: System
+    light:
+      en: Light
+      de: Hell
+    dark:
+      en: Dark
+      de: Dunkel
+  text_size:
+    name:
+      en: Text size
+      de: Textgröße
+    standard:
+      en: Standard
+      de: Standard
+    large:
+      en: Large
+      de: Groß
+  list:
+    name:
+      en: List
+      de: Liste
+    two_lines:
+      en: Two lines
+      de: Zweizeilig
+    compact:
+      en: Compact
+      de: Kompakt
+    about:
+      en: Compact shows more entries at once.
+      de: Kompakt zeigt mehr Einträge auf einmal.
+
+  login:
+    name:
+      en: Open at login
+      de: Mit dem Mac starten
+    about:
+      en: Quick Access is there right away. Your vaults stay locked.
+      de: Der Schnellzugriff ist dann gleich da. Deine Tresore bleiben gesperrt.
+    # Neither a shortcut nor the icon in the menu bar is switched on.
+    about_dock:
+      en: FerrisPass then waits in the Dock. Your vaults stay locked.
+      de: FerrisPass wartet dann im Dock. Deine Tresore bleiben gesperrt.
+    needs_approval:
+      en: macOS does not open FerrisPass yet. Allow it in System Settings under “Login Items”.
+      de: macOS startet FerrisPass noch nicht. Erlaub es in den Systemeinstellungen unter „Anmeldeobjekte“.
+    not_turned_on:
+      en: macOS did not accept this. FerrisPass does not open by itself.
+      de: Das hat macOS nicht angenommen. FerrisPass startet nicht von selbst.
+    not_turned_off:
+      en: macOS did not change this. FerrisPass still opens at login.
+      de: macOS hat daran nichts geändert. FerrisPass startet weiter mit dem Mac.
+
+  updates:
+    installed:
+      en: FerrisPass %{version}
+      de: FerrisPass %{version}
+    check:
+      en: Check now
+      de: Jetzt suchen
+    again:
+      en: Try again
+      de: Noch einmal
+    never:
+      en: Has not looked for updates yet.
+      de: Noch nicht nach Updates gesucht.
+    last:
+      en: Last checked %{when}.
+      de: Zuletzt gesucht %{when}.
+    nothing_newer:
+      en: There is nothing newer.
+      de: Es gibt nichts Neueres.
+    # The last look found this version, before FerrisPass was started again.
+    was_there:
+      en: Version %{version} was there.
+      de: Da gab es Version %{version}.
+    checking:
+      en: Checking ...
+      de: Sucht ...
+    asking:
+      en: FerrisPass is asking GitHub.
+      de: FerrisPass fragt bei GitHub nach.
+    not_reached:
+      en: GitHub could not be reached.
+      de: GitHub war nicht erreichbar.
+    not_understood:
+      en: The answer from GitHub could not be verified.
+      de: Die Antwort von GitHub ließ sich nicht prüfen.
+    found:
+      en: Version %{version} is here
+      de: Version %{version} ist da
+    whats_new:
+      en: What’s new
+      de: Was ist neu
+    install:
+      en: Install
+      de: Installieren
+    found_about:
+      en: You have %{version}. It restarts only when you say so.
+      de: Du hast %{version}. Neu gestartet wird erst, wenn du es sagst.
+    loading:
+      en: Getting version %{version}
+      de: Version %{version} wird geladen
+    # Not there before the first bytes, nor when GitHub does not say how much
+    # it is.
+    percent:
+      en: "%{percent} %"
+      de: "%{percent} %"
+    loading_about:
+      en: You can keep working.
+      de: Du kannst weiterarbeiten.
+    ready:
+      en: Version %{version} is ready
+      de: Version %{version} ist bereit
+    restart:
+      en: Restart
+      de: Neu starten
+    ready_about:
+      en: Afterwards your vaults are locked.
+      de: Deine Tresore sind danach gesperrt.
+    failed:
+      en: Version %{version} could not be installed
+      de: Version %{version} ließ sich nicht installieren
+    # FerrisPass runs from its disk image or a folder nobody may change.
+    wrong_place:
+      en: Put FerrisPass into the Applications folder first.
+      de: Leg FerrisPass zuerst in den Ordner Programme.
+    # The one failure after which it is not certain which version is there.
+    unresolved:
+      en: A copy of the app as it was is at %{path}.
+      de: Die App, wie sie war, liegt als Kopie unter %{path}.
+    failed_about:
+      en: You still have %{version}.
+      de: Du hast weiter %{version}.
+    at_launch:
+      en: Look for updates at launch
+      de: Beim Start nach Updates sehen
+    at_launch_about:
+      en: FerrisPass then asks GitHub. You decide when to install.
+      de: FerrisPass fragt dann bei GitHub nach. Installiert wird erst, wenn du es sagst.
+
   terminal:
+    name:
+      en: Command ferrispass-cli
+      de: Befehl ferrispass-cli
+    about:
+      en: For scripts that need an entry.
+      de: Für Skripte, die einen Eintrag brauchen.
+    remove:
+      en: Remove …
+      de: Entfernen …
     menu:
       en: Install Command ferrispass-cli …
       de: Befehl ferrispass-cli installieren …
@@ -16,7 +241,219 @@ app_settings:
     not_installed:
       en: The command ferrispass-cli could not be installed.
       de: Der Befehl ferrispass-cli ließ sich nicht installieren.
+    not_removed:
+      en: FerrisPass could not remove the command ferrispass-cli.
+      de: Den Befehl ferrispass-cli konnte FerrisPass nicht entfernen.
+
+  locking:
+    # Both words in the sentence are buttons that open the choices.
+    after:
+      en: After %{time} without input %{where}
+      de: Nach %{time} ohne Eingabe %{where}
+    not_after:
+      en: "%{never} after a time without input"
+      de: "%{never} nach einer Zeit ohne Eingabe"
+    in_ferrispass:
+      en: in FerrisPass
+      de: in FerrisPass
+    on_the_mac:
+      en: on the Mac
+      de: am Mac
+    time_label:
+      en: Time until locking
+      de: Zeit bis zum Sperren
+    where_label:
+      en: What counts as input
+      de: Was als Eingabe zählt
+    in_ferrispass_about:
+      en: What you do in other apps does not keep your vaults open.
+      de: Was du in anderen Programmen tust, hält deine Tresore nicht offen.
+    on_the_mac_about:
+      en: As long as you work on the Mac, your vaults stay open.
+      de: Solange du am Mac arbeitest, bleiben deine Tresore offen.
+    at_once:
+      en: "Also at once: with the screen saver and the lock screen, when the display or the Mac sleeps, when you switch users and when you close the main window."
+      de: "Außerdem sofort: bei Bildschirmschoner und Bildschirmsperre, wenn Bildschirm oder Mac schlafen, beim Benutzerwechsel und wenn du das Hauptfenster schließt."
+  copying:
+    name:
+      en: Clear what you copied after %{time}
+      de: Kopiertes löschen nach %{time}
+    # Only for whoever chose it before it was taken away.
+    never:
+      en: "%{never} clear what you copied"
+      de: "%{never} löschen, was du kopiert hast"
+    label:
+      en: Time until what you copied is cleared
+      de: Zeit, nach der Kopiertes gelöscht wird
+    about:
+      en: Only what FerrisPass copied. At once when locking.
+      de: Nur, was FerrisPass kopiert hat. Beim Sperren sofort.
+  launch_file:
+    name:
+      en: Delete launch file after %{time}
+      de: Startdatei löschen nach %{time}
+    label:
+      en: Time until the launch file is deleted
+      de: Zeit bis zum Löschen der Startdatei
+    about:
+      en: To sign in, SAP GUI gets a file with your password.
+      de: SAP GUI bekommt zum Anmelden eine Datei mit deinem Passwort.
+
   shortcut:
+    open:
+      en: Shortcut to open it
+      de: Kürzel zum Öffnen
+    open_about:
+      en: Quick Access appears above the app in front of you.
+      de: Der Schnellzugriff erscheint über dem Programm vor dir.
+    type_in:
+      en: Shortcut to type in
+      de: Kürzel zum Eintippen
+    type_in_about:
+      en: Press it while the sign-in window is in front.
+      de: Drück es, wenn das Fenster zum Anmelden vorn ist.
     space:
       en: Space
       de: Leertaste
+    none:
+      en: No shortcut
+      de: Kein Kürzel
+    change:
+      en: Change shortcut, %{keys}
+      de: Kürzel ändern, %{keys}
+    choose:
+      en: Choose a shortcut
+      de: Kürzel festlegen
+    remove:
+      en: Remove shortcut
+      de: Kürzel entfernen
+    press:
+      en: Press the new keys
+      de: Neue Tasten drücken
+    press_about:
+      en: Two of ⌘, ⌥ and ⌃ and one more key. With ⇧, ⌘ or ⌃ is enough. If something else opens, the shortcut is already in use. Esc cancels.
+      de: Zwei von ⌘, ⌥ und ⌃ und noch eine Taste. Mit ⇧ reicht auch ⌘ oder ⌃. Öffnet sich dabei etwas anderes, ist das Kürzel schon vergeben. Esc bricht ab.
+    still:
+      en: "%{keys} still applies. Esc cancels."
+      de: Es gilt weiter %{keys}. Esc bricht ab.
+    still_none:
+      en: So far there is none. Esc cancels.
+      de: Bisher gibt es keins. Esc bricht ab.
+    either:
+      en: "%{first} or %{second}"
+      de: "%{first} oder %{second}"
+    fresh:
+      en: "%{keys} applies. Try it right away."
+      de: "%{keys} gilt. Probier es gleich aus."
+    fresh_else:
+      en: If nothing happens, choose another one.
+      de: Passiert nichts, nimm ein anderes.
+    worked:
+      en: "%{keys} worked."
+      de: "%{keys} hat funktioniert."
+    not_set_up:
+      en: "%{keys} could not be set up, another app may have it. Choose other keys."
+      de: "%{keys} ließ sich nicht einrichten, vielleicht hat es ein anderes Programm. Nimm andere Tasten."
+    refused:
+      copies:
+        en: "%{keys} copies in every app. Add %{add}."
+        de: "%{keys} kopiert in jedem Programm. Nimm noch %{add} dazu."
+      many_apps:
+        en: Many apps use %{keys} themselves. Add %{add}.
+        de: "%{keys} benutzen viele Programme selbst. Nimm noch %{add} dazu."
+      types:
+        en: You need this to type %{character}. Add %{add}.
+        de: Damit schreibst du sonst %{character}. Nimm noch %{add} dazu.
+      too_few:
+        en: Add two of ⌘, ⌥ and ⌃.
+        de: Nimm zwei von ⌘, ⌥ und ⌃ dazu.
+      # F1 to F19 need only one of them.
+      too_few_function:
+        en: Add ⌘, ⌥ or ⌃.
+        de: Nimm ⌘, ⌥ oder ⌃ dazu.
+      type_in_has_it:
+        en: This is already your shortcut to type in.
+        de: Das ist schon dein Kürzel zum Eintippen.
+      open_has_it:
+        en: You already open Quick Access with this.
+        de: Damit öffnest du schon den Schnellzugriff.
+      in_ferrispass:
+        en: FerrisPass itself uses %{keys}. Choose other keys.
+        de: FerrisPass benutzt %{keys} selbst. Nimm andere Tasten.
+      macos:
+        en: macOS uses this shortcut itself.
+        de: Dieses Kürzel benutzt macOS selbst.
+      no_such_key:
+        en: This key cannot be part of a shortcut.
+        de: Diese Taste geht in einem Kürzel nicht.
+      not_registered:
+        en: macOS refused %{keys}. Choose other keys.
+        de: macOS lehnt %{keys} ab. Nimm andere Tasten.
+  menu_bar:
+    name:
+      en: Icon in the menu bar
+      de: Symbol in der Menüleiste
+    about:
+      en: A click on it opens Quick Access as well.
+      de: Ein Klick darauf öffnet den Schnellzugriff ebenfalls.
+    # The icon is off and there is no shortcut.
+    way_back:
+      en: Without the icon and a shortcut you open FerrisPass in the Dock.
+      de: Ohne Symbol und Kürzel öffnest du FerrisPass im Dock.
+
+  typing:
+    name:
+      en: Type in with a shortcut
+      de: Per Kürzel eintippen
+    about:
+      en: FerrisPass types user and password into the window in front of you when exactly one entry safely fits it.
+      de: FerrisPass tippt Benutzer und Passwort in das Fenster vor dir, wenn genau ein Eintrag sicher dazu passt.
+    permission:
+      en: Permission is missing
+      de: Erlaubnis fehlt noch
+    permission_about:
+      en: Turn on FerrisPass there under “Accessibility”. Then restart it once.
+      de: Schalte FerrisPass dort unter „Bedienungshilfen“ ein. Danach startest du es einmal neu.
+    order:
+      en: Order
+      de: Reihenfolge
+    change:
+      en: Change …
+      de: Ändern …
+    usual:
+      en: User, password, Return
+      de: Benutzer, Passwort, Eingabetaste
+    user_only:
+      en: Only the user, then Return
+      de: Nur der Benutzer, dann die Eingabetaste
+    pause:
+      en: With a short pause before the password
+      de: Mit einer kurzen Pause vor dem Passwort
+    no_return:
+      en: Without Return at the end
+      de: Ohne Eingabetaste am Ende
+    own:
+      en: Your own order
+      de: Eigene Reihenfolge
+    # What is typed one after the other, each as a small key. The Tab and the
+    # Return key show their signs.
+    user:
+      en: User
+      de: Benutzer
+    password:
+      en: Password
+      de: Passwort
+    wait:
+      en: Pause
+      de: Pause
+    # The parts are written as in KeePass, such as {USERNAME}.
+    own_about:
+      en: Use %{parts} and %{pause} for a pause.
+      de: Es gibt %{parts} und %{pause} für eine Pause.
+    own_not_understood:
+      en: FerrisPass does not understand this yet. The order before it still applies.
+      de: Das versteht FerrisPass so noch nicht. Es gilt weiter die Reihenfolge davor.
+    # For an order that was stored before FerrisPass checked it.
+    own_broken:
+      en: This order cannot be read, so nothing is typed.
+      de: Diese Reihenfolge lässt sich nicht lesen, deshalb wird nichts getippt.
