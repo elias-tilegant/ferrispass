@@ -11,6 +11,10 @@
 //! that has the focus: Return presses the button, and the arrows move in a
 //! zone of the sidebar. A key binding runs before the element hears of the
 //! key, so a command that is not meant lets the key go on.
+//!
+//! macOS repeats a key that is held down, and each repeat runs the command
+//! again. A Return that is held would answer a question it has only just
+//! asked, so its repeats do nothing (`platform::key_repeat`).
 
 use gpui::{
     Action, Context, Div, Entity, InteractiveElement as _, KeyContext, KeyDownEvent, SharedString,
@@ -24,6 +28,7 @@ use crate::app::actions::{
     MainLast, MainMoveDown, MainMoveUp, MainPrimary, MainShowPassword, MainToggleSidebar,
     MainToggleStar, MainUndo, MoveEntryToGroup, NewEntry, PerformAutoTypeForSelected,
 };
+use crate::platform::key_repeat;
 use crate::ui::vm::main::{EscState, EscStep, FieldId, Page, Place, PressedBy, esc};
 
 /// Whether a command is done, or somebody else on the way of the key has to
@@ -228,16 +233,22 @@ impl MainView {
     }
 
     /// Return. A button that has the focus takes it as a press: "Cancel" next
-    /// to the question about a production system must not sign in.
+    /// to the question about a production system must not sign in. A Return
+    /// that is held down acts once: its repeats are no second press.
     fn primary(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Then {
+        let repeats = key_repeat::is_a_repeat();
         if let Some(OpenMenu { kind, at }) = self.menu {
-            self.run_menu_row(kind, at, window, cx);
+            if !repeats {
+                self.run_menu_row(kind, at, window, cx);
+            }
             return Then::Done;
         }
         if !self.keys_mean_the_list(window, cx) {
             return Then::GoesOn;
         }
-        self.press(PressedBy::Return, window, cx);
+        if !repeats {
+            self.press(PressedBy::Return, window, cx);
+        }
         Then::Done
     }
 

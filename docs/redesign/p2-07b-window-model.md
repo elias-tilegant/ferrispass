@@ -92,18 +92,17 @@ There is room for one notice, the worst first: a failed save, a password that ha
 
 ## Which keys have to wait
 
-An entry is selected because somebody picked it, because a search put it first, or because the one that was selected is gone. `hold` keeps the keys that sign in, copy, show a secret or remove an entry away from the last two:
+An entry is selected because somebody picked it, because a search put it first, or because the one that was selected is gone. `hold` keeps the keys that sign in, copy, show a secret or remove an entry away from the last one. The neighbor of an entry that was deleted, here or by a sync, waits until somebody picks it: a copy that was on its way must not take the neighbor's password. An entry that only moved is still the same entry and stays picked.
 
-- The first match of a search waits when it is a production system. ↓ picks it, then Return acts.
-- The neighbor of an entry that was deleted, here or by a sync, always waits. A copy that was on its way must not take the neighbor's password. An entry that only moved is still the same entry and stays picked.
+The first match of a search behaves like any other entry, also when it is a production system. Return always does something there: it asks, as everywhere, and the next one signs in.
 
 When a search has nothing left next to the entry that is gone, because it was the last one of the chosen kind, its first match is selected. It waits like a neighbor.
 
 A click is not held, since it is on the thing it means, and a click on the main button picks the entry: Return can then answer the question.
 
-Before the first sign-in to a production system since the vault was unlocked the page asks, once for each system. A second press is the answer only when the question has been on the screen for 300 ms, so that neither a held Return nor a slow frame answers it. The model cannot see the screen, so the view says when it has drawn the question (`question_drawn`). Without that call no press signs in to a production system, and a debug build stops at the first press that comes a second later and says what is missing.
+Before the first sign-in to a production system since the vault was unlocked the page asks, once for each system. A second press is the answer only when the question has been on the screen for 300 ms, so that neither a Return that was on its way nor a slow frame answers it. A key that is held down repeats for longer than that, and the model cannot tell a repeat from a press. The view can, and lets no repeat through. The model cannot see the screen, so the view says when it has drawn the question (`question_drawn`). Without that call no press signs in to a production system, and a debug build stops at the first press that comes a second later and says what is missing.
 
-The question is about the entry as it was when the button was pressed. Any change of the vault takes it back, also one by a sync, and so do another selection, the same entry suggested by another search, and SAP GUI that turns out to be missing. The next press asks again.
+The question is about the entry as it was when the button was pressed. Any change of the vault takes it back, also one by a sync, and so do another selection, any change of what is searched for, also when the same system comes first again, and SAP GUI that turns out to be missing. The next press asks again.
 
 An `EntryKey` names the vault it is from for as long as that is unlocked, besides the id. A copy of a vault has the same ids, and a key left over from the one matches nothing in the other.
 
@@ -194,7 +193,8 @@ Each rule was taken out once on 2026-12-23, and at least one test failed each ti
 | What is hidden out of caution cannot be reached any more | `what_is_hidden_out_of_caution_is_as_easy_to_use_as_a_password` |
 | `Debug` prints a title | `debug_names_no_secret_and_nobodys_data`, `debug_of_a_button_names_no_system_and_no_program` |
 | The neighbor of an entry that is gone counts as picked | `a_deleted_entry_gives_way_to_its_neighbor_and_the_keys_wait` |
-| A production system a search suggested does not wait | `return_after_a_search_waits_for_a_choice_in_production` |
+| A production system a search put first signs in without a question | `return_after_a_search_asks_in_production` |
+| The question stays while somebody types on | `typing_on_closes_the_question` |
 | Production is not asked about | `the_first_sign_in_to_a_production_system_is_asked_about` |
 | The time of the question counts from the press and not from when it was drawn | `a_question_nobody_saw_takes_no_answer` |
 | The question stays after a change of the vault, of the selection or of SAP GUI | `a_change_takes_the_question_back` |

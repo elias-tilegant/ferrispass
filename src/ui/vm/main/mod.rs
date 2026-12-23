@@ -30,7 +30,7 @@
 //!
 //! An entry is selected because somebody picked it, because a search put it
 //! first, or because the one that was selected is gone. [`Hold`] keeps the
-//! keys away from the last two where a wrong entry would hurt.
+//! keys away from the last one until somebody picks it.
 
 mod clock;
 mod detail;
@@ -240,7 +240,8 @@ pub enum PressedBy {
 
 /// How long the question before a production system has to stand on the
 /// screen before it takes an answer. A second Return that was on its way
-/// already does not sign in.
+/// already does not sign in. The model cannot tell a second press from a key
+/// that is held down, so the view keeps the repeats of one away.
 const QUESTION_RESTS: Duration = Duration::from_millis(300);
 
 /// By when a view has drawn a question for certain. A press that comes later
@@ -408,6 +409,9 @@ impl MainWindowVm {
         if query == self.query {
             return;
         }
+        // Somebody who types on has not answered. A Return that comes next
+        // asks again, also about the same system.
+        self.question = None;
         let was_searching = self.is_searching();
         let same_words = query.trim() == self.query.trim();
         self.query = query;
@@ -440,6 +444,7 @@ impl MainWindowVm {
         if self.filter == kind {
             return;
         }
+        self.question = None;
         self.filter = kind;
         self.follow = if self.is_searching() {
             Follow::FirstMatch
@@ -529,23 +534,16 @@ impl MainWindowVm {
 
     /// Why the keys do not act on the selected entry yet, or `None` when
     /// they do. It holds for Return, for the keys that copy or show a secret
-    /// and for the one that removes the entry:
+    /// and for the one that removes the entry: when the selected entry goes
+    /// away, the one next to it is shown, and a copy that was on its way must
+    /// not take the neighbor's password.
     ///
-    /// - A search puts its best match first. When that is a production
-    ///   system, somebody has to choose it: "nhp" and Return must not end in
-    ///   the wrong customer's production.
-    /// - When the selected entry goes away, the one next to it is shown. A
-    ///   copy that was on its way must not take the neighbor's password.
+    /// The first match of a search does not wait. When it is a production
+    /// system, the question before the sign-in is what stands between "nhp"
+    /// and the wrong customer's production ([`Self::press`]).
     pub fn hold(&self) -> Option<Hold> {
         let choice = self.choice.as_ref()?;
-        match choice.how {
-            How::Picked => None,
-            How::Neighbor => Some(Hold::Neighbor),
-            How::Suggested => self
-                .indexed(&choice.key)
-                .is_some_and(|entry| entry.production)
-                .then_some(Hold::Production),
-        }
+        (choice.how == How::Neighbor).then_some(Hold::Neighbor)
     }
 
     /// The main button was pressed, at `now`. The view refreshes first, so
@@ -959,8 +957,7 @@ impl MainWindowVm {
 
     /// The one place that changes the selection. What belongs to the entry
     /// that was selected ends with it, and the question also when the same
-    /// entry is selected in another way: nobody chose the first match of a
-    /// search.
+    /// entry is selected in another way.
     fn select(&mut self, choice: Option<Choice>) {
         let same = match (&self.choice, &choice) {
             (Some(now), Some(next)) => now.key == next.key,

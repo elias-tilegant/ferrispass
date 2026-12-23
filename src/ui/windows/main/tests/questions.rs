@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::actions::MainPrimary;
 use crate::app::services::one_time_code::test_clock;
+use crate::platform::key_repeat;
 
 impl App {
     fn asks_to_delete(&self, cx: &mut TestAppContext) -> bool {
@@ -88,6 +89,52 @@ fn a_production_system_waits_until_the_question_was_seen(cx: &mut TestAppContext
     assert_eq!(launches().len(), 1, "that was the answer");
     app.keys(cx, "enter");
     assert_eq!(launches().len(), 2, "once until the lock");
+}
+
+/// The first match of a search takes Return like any other entry: it asks,
+/// and the next Return signs in. The focus stays in the search field, so
+/// typing on goes into the text and takes the question back.
+#[gpui::test]
+fn return_after_a_search_asks_and_typing_on_takes_it_back(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let asks = |cx: &mut TestAppContext| app.view.read_with(cx, |view, _| view.vm.asks());
+    app.keys(cx, "cmd-f n h p enter");
+    assert!(asks(cx) && launches().is_empty(), "one Return only asks");
+    app.wait(cx, Duration::from_millis(400));
+    app.keys(cx, "space");
+    assert!(!asks(cx), "typing on is no answer");
+    app.keys(cx, "enter");
+    assert!(asks(cx) && launches().is_empty(), "it asks again");
+    app.wait(cx, Duration::from_millis(400));
+    app.keys(cx, "enter");
+    assert_eq!(launches().len(), 1);
+}
+
+/// A Return that is held down repeats for longer than the question rests. It
+/// is one press however long it takes, so it asks and answers nothing; and
+/// where nothing is asked it signs in once.
+#[gpui::test]
+fn a_return_that_is_held_down_is_one_press(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let hold = |cx: &mut TestAppContext| {
+        app.keys(cx, "enter");
+        key_repeat::fake::set_held(true);
+        for _ in 0..20 {
+            app.wait(cx, Duration::from_millis(100));
+            app.keys(cx, "enter");
+        }
+        key_repeat::fake::set_held(false);
+    };
+    app.keys(cx, "cmd-f n h p");
+    hold(cx);
+    let asks = app.view.read_with(cx, |view, _| view.vm.asks());
+    assert!(asks && launches().is_empty(), "it asks and waits");
+    app.keys(cx, "enter");
+    assert_eq!(launches().len(), 1, "a press of its own is the answer");
+
+    app.pick(cx, "NHQ 100");
+    hold(cx);
+    assert_eq!(launches().len(), 2, "one press, one sign-in");
 }
 
 /// The large button signs in to the system it was drawn for or to none.

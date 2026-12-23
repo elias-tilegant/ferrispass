@@ -1621,13 +1621,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 /// Texts that open alike on purpose. Quick access and the main window name
 /// the same step, each with what its keys can do: the panel's bar has room for
 /// the user and offers ⌘1, the window's button and its line do not.
-const MEANT_ALIKE: [[&str; 2]; 2] = [
-    [
-        "main.action.pick_production",
-        "quick.footer.prd_select_first",
-    ],
-    ["main.action.sign_in", "quick.footer.sap_login"],
-];
+const MEANT_ALIKE: [[&str; 2]; 1] = [["main.action.sign_in", "quick.footer.sap_login"]];
 
 /// How many words two texts may share at their start before they count as
 /// the same message written twice.

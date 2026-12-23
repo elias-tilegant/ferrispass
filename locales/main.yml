@@ -406,9 +406,6 @@ main:
     no_sap_gui:
       en: SAP GUI is not installed on this Mac.
       de: SAP GUI ist auf diesem Mac nicht installiert.
-    pick_production:
-      en: "Production system: select it with ↓ first, then ⏎."
-      de: "Produktivsystem: erst mit ↓ auswählen, dann ⏎."
     # The entry that was selected is gone and this is the one next to it.
     pick_neighbor:
       en: Select this entry with ↓ first, then ⏎.

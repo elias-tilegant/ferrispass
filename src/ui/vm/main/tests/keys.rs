@@ -373,37 +373,77 @@ fn a_search_starts_on_its_first_match_and_ends_where_it_began() {
     assert_eq!(window.selected_title().as_deref(), Some("Ticketportal"));
 }
 
-/// "nhp" and Return must not end in a customer's production.
+/// "nhp" and Return: the first match behaves like any other entry. The
+/// button takes Return, Return asks, and the next one signs in. "nhp" and
+/// one Return must not end in a customer's production.
 #[test]
-fn return_after_a_search_waits_for_a_choice_in_production() {
+fn return_after_a_search_asks_in_production() {
     in_german(|| {
         let mut window = open(consultant());
         window.search("nhp");
         assert_eq!(window.selected_title().as_deref(), Some("NHP 100"));
-        assert_eq!(window.vm.hold(), Some(Hold::Production));
-        let action = window.entry().action.clone().expect("an action");
-        assert!(!action.takes_return());
-        assert_eq!(
-            action.reason.as_deref(),
-            Some("Produktivsystem: erst mit ↓ auswählen, dann ⏎.")
-        );
-        let now = Instant::now();
-        assert_eq!(window.vm.press(PressedBy::Return, now), Press::Nothing);
-        assert!(!window.vm.reveal(FieldId::Password, RevealBy::Key, now));
-
-        window.vm.step(1);
-        window.refresh();
+        assert!(!window.vm.is_picked());
         assert_eq!(window.vm.hold(), None);
-        assert!(
-            window
-                .entry()
-                .action
-                .clone()
-                .expect("an action")
-                .takes_return()
-        );
-        assert_eq!(window.vm.press(PressedBy::Return, now), Press::Asked);
+        let action = window.entry().action.clone().expect("an action");
+        assert!(action.takes_return());
+        assert_eq!(action.reason, None);
+
+        let start = Instant::now();
+        assert_eq!(window.vm.press(PressedBy::Return, start), Press::Asked);
+        window.refresh();
+        let action = window.entry().action.clone().expect("an action");
+        assert_eq!(action.label, "Ja, in NHP 100 anmelden");
+        assert!(action.takes_return());
+        window.vm.question_drawn(start);
+        let soon = start + Duration::from_millis(299);
+        assert_eq!(window.vm.press(PressedBy::Return, soon), Press::Nothing);
+        let key = window.key("Nordhafen AG/NHP 100");
+        let run = Press::Run(key, Does::SignIn);
+        let later = start + Duration::from_millis(300);
+        assert_eq!(window.vm.press(PressedBy::Return, later), run);
+
+        // Once per system, for another search as well.
+        window.search("nordhafen nhp");
+        assert_eq!(window.selected_title().as_deref(), Some("NHP 100"));
+        assert_eq!(window.vm.press(PressedBy::Return, later), run);
     });
+}
+
+/// A Return that was meant for the text must never sign in by itself. So
+/// nothing that is typed after the question leaves it open, not even a space
+/// that changes no match, and the first match starts without one.
+#[test]
+fn typing_on_closes_the_question() {
+    for typed in ["nhp ", "nhp 1", "nh", "nhp nordhafen", ""] {
+        let mut window = open(consultant());
+        window.search("nhp");
+        let start = Instant::now();
+        assert_eq!(window.vm.press(PressedBy::Return, start), Press::Asked);
+        window.refresh();
+        window.vm.question_drawn(start);
+
+        window.vm.set_query(typed);
+        assert!(!window.vm.asks(), "{typed:?}, before it is drawn");
+        window.refresh();
+        if let Some(page) = window.page().entry() {
+            assert_eq!(page.question, None, "{typed:?}");
+        }
+        window.search("nhp");
+        let later = start + Duration::from_secs(5);
+        assert_eq!(
+            window.vm.press(PressedBy::Return, later),
+            Press::Asked,
+            "{typed:?}: it asks again"
+        );
+    }
+
+    // The kinds of the list are part of what is searched for.
+    let mut window = open(consultant());
+    window.search("nhp");
+    let now = Instant::now();
+    assert_eq!(window.vm.press(PressedBy::Return, now), Press::Asked);
+    window.vm.show_kind(Some(ListKind::Sap));
+    assert!(!window.vm.asks());
 }
 
 #[test]
@@ -419,9 +459,9 @@ fn return_after_a_search_acts_at_once_outside_production() {
     );
 }
 
-/// The production in a protected field holds as well.
+/// The production in a protected field asks as well.
 #[test]
-fn a_protected_production_role_holds_return_too() {
+fn a_protected_production_role_asks_too() {
     let mut window = open(vault(|root| {
         new("NHD 100")
             .login("N.WEISS")
@@ -430,7 +470,8 @@ fn a_protected_production_role_holds_return_too() {
             .add(root);
     }));
     window.search("nhd");
-    assert_eq!(window.vm.hold(), Some(Hold::Production));
+    let now = Instant::now();
+    assert_eq!(window.vm.press(PressedBy::Return, now), Press::Asked);
 }
 
 // ------------------------------------------- the question in production --
@@ -457,7 +498,7 @@ fn the_first_sign_in_to_a_production_system_is_asked_about() {
             (Does::Cancel, "Abbrechen")
         );
 
-        // A Return that was held down is no answer.
+        // A Return that was on its way is no answer.
         window.vm.question_drawn(start);
         let soon = start + Duration::from_millis(299);
         assert_eq!(window.vm.press(PressedBy::Return, soon), Press::Nothing);
@@ -480,14 +521,13 @@ fn the_first_sign_in_to_a_production_system_is_asked_about() {
 }
 
 /// A click on the button is on the thing it means, so it picks the entry a
-/// search only suggested. The page does not ask with the button and say under
-/// it that Return does not work.
+/// search only suggested, and Return can answer what the click asked.
 #[test]
 fn the_question_after_a_click_takes_return() {
     let mut window = open(consultant());
     window.search("nhp");
     let key = window.vm.selected().expect("a suggestion").clone();
-    assert_eq!(window.vm.hold(), Some(Hold::Production));
+    assert!(!window.vm.is_picked());
     let start = Instant::now();
     assert_eq!(window.vm.press(PressedBy::Click, start), Press::Asked);
     window.refresh();
@@ -497,7 +537,7 @@ fn the_question_after_a_click_takes_return() {
     let action = page.action.as_ref().expect("an action");
     assert!(action.takes_return());
     assert_eq!(action.reason, None);
-    assert_eq!(window.vm.hold(), None);
+    assert!(window.vm.is_picked());
     let later = start + Duration::from_millis(300);
     assert_eq!(
         window.vm.press(PressedBy::Return, later),
@@ -515,7 +555,7 @@ fn a_click_that_does_nothing_picks_nothing() {
     window.search("nhp");
     let now = Instant::now();
     assert_eq!(window.vm.press(PressedBy::Click, now), Press::Nothing);
-    assert_eq!(window.vm.hold(), Some(Hold::Production));
+    assert!(!window.vm.is_picked());
 }
 
 #[test]
@@ -874,7 +914,7 @@ fn a_change_takes_the_question_back() {
     window.around.sap_gui = SapGui::Missing;
     gone(&mut window, "no SAP GUI");
 
-    // Another search puts the same entry first, and nobody chose it there.
+    // Another search puts the same entry first.
     let mut window = open(consultant());
     window.search("nordhafen nh");
     window.pick("Nordhafen AG/NHP 100");
@@ -883,7 +923,6 @@ fn a_change_takes_the_question_back() {
     window.refresh();
     window.search("nordhafen nhp");
     assert_eq!(window.selected_title().as_deref(), Some("NHP 100"));
-    assert_eq!(window.vm.hold(), Some(Hold::Production));
     gone(&mut window, "a suggestion");
 }
 

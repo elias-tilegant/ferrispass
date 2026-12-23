@@ -9,8 +9,6 @@ use crate::tr;
 /// not held: it is on the thing it means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hold {
-    /// A search put a production system first and nobody chose it.
-    Production,
     /// The entry that was selected is gone, and this is the one next to it.
     /// The hand that was about to press meant the other one.
     Neighbor,
@@ -19,7 +17,6 @@ pub enum Hold {
 impl Hold {
     pub fn reason(self) -> SharedString {
         match self {
-            Self::Production => tr!("main.action.pick_production"),
             Self::Neighbor => tr!("main.action.pick_neighbor"),
         }
     }
