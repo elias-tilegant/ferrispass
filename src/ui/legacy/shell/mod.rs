@@ -528,6 +528,9 @@ impl AppShell {
                 if password_focus.is_focused(window) {
                     shell.hold_secure_input(window, cx);
                 }
+                // The app menu offers the command for Terminal until it is
+                // installed, which can happen outside of FerrisPass.
+                crate::app::services::terminal_command::look_again(cx);
                 shell.automatic_biometric_rearmed = false;
                 if std::mem::take(&mut shell.automatic_biometric_interrupted) {
                     shell.automatic_biometric_attempted_for = None;

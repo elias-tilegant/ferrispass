@@ -37,6 +37,7 @@ mod binding;
 mod browse;
 mod connect;
 mod failed_saves;
+mod launch_file;
 mod lock;
 mod mutate;
 mod open;

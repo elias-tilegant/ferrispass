@@ -1,23 +1,30 @@
 //! What macOS keeps about FerrisPass and the settings show: whether FerrisPass
-//! opens at login.
+//! opens at login, and whether it may type into other apps.
 //!
 //! The rules:
 //!
 //! 1. macOS is asked, nothing is written down here. People change the same
 //!    things in System Settings, so the answer from before is only good until
-//!    FerrisPass is in front again ([`look_again`]).
+//!    FerrisPass is in front again. A page that shows it calls [`follow`].
 //! 2. A switch shows what macOS says after the request, not what was asked
 //!    for. If the two differ, [`SystemState::login_refused`] says which one
 //!    was wanted, until the next request or until macOS says it after all.
 //! 3. Nothing is asked for but on a click. Reading asks nobody.
 
-use gpui::{App, AppContext as _, Context, Entity, Global};
+use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Window};
 
+#[cfg(not(test))]
+use crate::autotype::permissions as accessibility;
 use crate::platform::login_item::{self, LoginItem};
+#[cfg(test)]
+use fake as accessibility;
+
+use super::terminal_command;
 
 pub struct SystemState {
     login_item: LoginItem,
     login_refused: Option<bool>,
+    may_type: bool,
 }
 
 struct Shared(Entity<SystemState>);
@@ -34,6 +41,7 @@ impl SystemState {
         let state = cx.new(|_| Self {
             login_item: login_item::status(),
             login_refused: None,
+            may_type: accessibility::is_trusted(),
         });
         cx.set_global(Shared(state.clone()));
         state
@@ -50,13 +58,24 @@ impl SystemState {
         self.login_refused
     }
 
-    fn heard(&mut self, now: LoginItem, cx: &mut Context<Self>) {
+    /// Whether FerrisPass is switched on under "Accessibility". Without that,
+    /// macOS drops what Auto-Type types.
+    pub fn may_type(&self) -> bool {
+        self.may_type
+    }
+
+    fn look(&mut self, cx: &mut Context<Self>) {
+        self.heard(login_item::status(), accessibility::is_trusted(), cx);
+    }
+
+    fn heard(&mut self, now: LoginItem, may_type: bool, cx: &mut Context<Self>) {
         let refused = self
             .login_refused
             .filter(|wanted| *wanted != is_registered(now));
-        if (self.login_item, self.login_refused) != (now, refused) {
+        if (self.login_item, self.login_refused, self.may_type) != (now, refused, may_type) {
             self.login_item = now;
             self.login_refused = refused;
+            self.may_type = may_type;
             cx.notify();
         }
     }
@@ -68,10 +87,33 @@ fn is_registered(item: LoginItem) -> bool {
     matches!(item, LoginItem::On | LoginItem::NeedsApproval)
 }
 
-/// Asks macOS again, for a page that opens and a window that comes back to
-/// the front: the person may come from System Settings.
+/// Asks macOS again.
 pub fn look_again(cx: &mut App) {
-    SystemState::handle(cx).update(cx, |state, cx| state.heard(login_item::status(), cx));
+    SystemState::handle(cx).update(cx, SystemState::look);
+}
+
+/// Asks macOS now, and again whenever `window` comes back to the front, for as
+/// long as the subscription lives: the person may come from System Settings.
+/// For a page that shows any of this. The command for Terminal is looked at
+/// along with it.
+pub fn follow(window: &mut Window, cx: &mut App) -> Subscription {
+    SystemState::handle(cx).update(cx, |state, cx| {
+        state.look(cx);
+        terminal_command::look_again(cx);
+        cx.observe_window_activation(window, |state, window, cx| {
+            if window.is_window_active() {
+                state.look(cx);
+                terminal_command::look_again(cx);
+            }
+        })
+    })
+}
+
+/// The button next to "Permission is missing". macOS shows its own dialog,
+/// which puts FerrisPass on the list and leads to it. Only for a click.
+pub fn ask_for_typing(cx: &mut App) {
+    let _ = accessibility::request_trust();
+    look_again(cx);
 }
 
 /// The switch "Open at login".
@@ -79,8 +121,43 @@ pub fn set_login_item(on: bool, cx: &mut App) {
     SystemState::handle(cx).update(cx, |state, cx| {
         let now = login_item::set(on);
         state.login_refused = Some(on);
-        state.heard(now, cx);
+        let may_type = state.may_type;
+        state.heard(now, may_type, cx);
     });
+}
+
+/// The list under "Accessibility" in a test, for each thread its own.
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::cell::Cell;
+
+    thread_local! {
+        static TRUSTED: Cell<bool> = const { Cell::new(false) };
+        static ASKED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn reset() {
+        TRUSTED.set(false);
+        ASKED.set(0);
+    }
+
+    pub(crate) fn trust(trusted: bool) {
+        TRUSTED.set(trusted);
+    }
+
+    /// How often macOS showed its dialog.
+    pub(crate) fn asked() -> usize {
+        ASKED.get()
+    }
+
+    pub(super) fn is_trusted() -> bool {
+        TRUSTED.get()
+    }
+
+    pub(super) fn request_trust() -> bool {
+        ASKED.set(ASKED.get() + 1);
+        TRUSTED.get()
+    }
 }
 
 #[cfg(test)]
@@ -139,6 +216,50 @@ mod tests {
         cx.update(|cx| set_login_item(false, cx));
         assert_eq!(says(cx), (LoginItem::On, Some(false)));
         assert_eq!(fake::settings_opened(), 0, "nobody asked for them");
+    }
+
+    /// Back from System Settings, without a click in FerrisPass.
+    #[gpui::test]
+    fn a_window_in_front_again_learns_what_changed(cx: &mut TestAppContext) {
+        use crate::app::services::terminal_command::fake as command;
+        use crate::app::services::terminal_command::{CommandService, TerminalCommand};
+
+        fake::reset();
+        super::fake::reset();
+        command::reset(command::Disk::Free);
+        let cx = cx.add_empty_window();
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let state = cx.update(|_, cx| SystemState::handle(cx));
+        let service = cx.update(|_, cx| CommandService::handle(cx));
+        let following = cx.update(follow);
+        assert!(!state.read_with(cx, |state, _| state.may_type()));
+        cx.update(|_, cx| ask_for_typing(cx));
+        assert_eq!(super::fake::asked(), 1);
+
+        cx.deactivate_window();
+        super::fake::trust(true);
+        fake::change(LoginItem::On);
+        command::put(command::Disk::Ours);
+        cx.run_until_parked();
+        assert!(!state.read_with(cx, |state, _| state.may_type()));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        state.read_with(cx, |state, _| {
+            assert!(state.may_type());
+            assert_eq!(state.login_item(), LoginItem::On);
+        });
+        service.read_with(cx, |service, _| {
+            assert_eq!(*service.now(), TerminalCommand::Installed);
+        });
+        assert_eq!(super::fake::asked(), 1, "looking asked for the permission");
+
+        drop(following);
+        cx.deactivate_window();
+        super::fake::trust(false);
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert!(state.read_with(cx, |state, _| state.may_type()));
     }
 
     #[gpui::test]
