@@ -204,6 +204,10 @@ impl EntryRow {
         self
     }
 
+    pub fn is_selected(&self) -> bool {
+        self.selected
+    }
+
     /// Whether the list holds the selection. It does not while somebody
     /// types in the search or in the editor, and in a window behind another
     /// one. Then the selected row is neutral.
