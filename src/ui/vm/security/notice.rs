@@ -8,7 +8,7 @@ use super::Around;
 use super::list::{Progress, name, title, why};
 use crate::app::health::{Due, Finding, Reason, Shared};
 use crate::app::kinds::{EntryKind, SapSystem, classify};
-use crate::app::{EntryInVault, VaultHealth};
+use crate::app::{AppState, EntryInVault, VaultHealth};
 use crate::ui::vm::panel::{vault_name, web_url};
 use crate::ui::vm::save::not_saved;
 use crate::{tp, tr};
@@ -150,6 +150,30 @@ pub(super) fn of(
             word: tr!("security.change.password"),
             action: MainAction::ChangePassword,
         }),
+    }
+}
+
+impl Notice {
+    /// For an entry with a password somebody still knows who should not, as
+    /// `headline` says. `None` when the entry is gone.
+    pub fn to_change(
+        state: &AppState,
+        key: &EntryInVault,
+        headline: SharedString,
+        around: &Around,
+    ) -> Option<Self> {
+        let health = state.vault_health()?;
+        Some(Self {
+            tone: Tone::Attention,
+            headline,
+            why: None,
+            also: Vec::new(),
+            steps: steps(&health, health.find(key)?, around),
+            main: Some(MainVerb {
+                word: tr!("security.change.password"),
+                action: MainAction::ChangePassword,
+            }),
+        })
     }
 }
 

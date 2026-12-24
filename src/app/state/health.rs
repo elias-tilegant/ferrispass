@@ -14,6 +14,7 @@
 //! passwords are wiped without an estimate, and results that are still on
 //! their way are dropped.
 
+use super::read::VaultSession;
 use super::*;
 use crate::app::health::leaving::{self, Past, Standing};
 use crate::app::health::notes::{self, NotesError, VaultNotes};
@@ -36,6 +37,18 @@ const AT_A_TIME: usize = 16;
 /// another one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OpenVaultId(VaultSessionId);
+
+impl OpenVaultId {
+    /// The open vault that `session` is about, or `None` for no vault.
+    pub fn of(session: VaultSession) -> Option<Self> {
+        session.0.map(Self)
+    }
+
+    /// The same vault, as what the window reads from calls it.
+    pub fn session(self) -> VaultSession {
+        VaultSession(Some(self.0))
+    }
+}
 
 /// An entry in one of the open vaults. Two files can hold the same entry under
 /// the same id, a copy above all, so the id alone does not say which is meant.

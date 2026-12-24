@@ -41,7 +41,7 @@ impl SnapshotId {
 /// entries under the same ids, a copy above all, so an id says which entry
 /// is meant only together with this. The default is no vault at all.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct VaultSession(Option<VaultSessionId>);
+pub struct VaultSession(pub(super) Option<VaultSessionId>);
 
 /// The vault that is open, to read from.
 #[derive(Clone, Copy)]

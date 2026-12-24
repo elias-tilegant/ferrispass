@@ -18,6 +18,7 @@ use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Utc};
 use gpui::SharedString;
 
 use super::panel::{display_untrusted, vault_name};
+use super::security::{Around, Notice};
 use crate::app::health::leaving::Standing;
 use crate::app::kinds::{EntryKind, SapRole, classify};
 use crate::app::{AppState, EntryInVault, OpenVaultId};
@@ -57,6 +58,27 @@ pub struct AfterLeaveVm {
 pub struct Group {
     pub title: SharedString,
     pub rows: Vec<Row>,
+    /// How the passwords of its entries stand, once there is a day.
+    standing: Option<GroupStanding>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GroupStanding {
+    /// That person knows it, or nobody can tell.
+    ToChange,
+    New,
+}
+
+impl Group {
+    /// What VoiceOver reads at the end of a row: how its password stands, and
+    /// since when. The user is a part of its name already.
+    pub fn says(&self, row: &Row) -> Option<SharedString> {
+        let since = row.second_line.as_ref();
+        Some(match (self.standing?, since) {
+            (GroupStanding::New, Some(since)) => format!("{}, {since}", self.title).into(),
+            _ => self.title.clone(),
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,6 +126,19 @@ pub struct Progress {
     pub all: usize,
     /// What VoiceOver reads.
     pub spoken: SharedString,
+}
+
+impl AfterLeaveVm {
+    /// What to do about an entry of the list, which its page says above the
+    /// fields. `None` for one with a new password, and while no day is chosen.
+    pub fn notice(&self, state: &AppState, key: &EntryInVault, around: &Around) -> Option<Notice> {
+        let has = |group: &&Group| group.rows.iter().any(|row| row.key == *key);
+        let group = self.groups.iter().find(has)?;
+        if group.standing != Some(GroupStanding::ToChange) {
+            return None;
+        }
+        Notice::to_change(state, key, group.title.clone(), around)
+    }
 }
 
 /// The page for an open vault. `None` for one that is not open or that nobody
@@ -174,15 +209,17 @@ fn page<Tz: TimeZone>(
     };
     let entries = all.len() + counts.all();
     let since = day.map(in_words);
+    let to_change = Some(GroupStanding::ToChange);
     let mut groups = vec![
-        (tr!("after_leave.group.all"), all),
-        (tr!("after_leave.group.old"), old),
-        (tr!("after_leave.group.unknown"), unknown),
+        (tr!("after_leave.group.all"), None, all),
+        (tr!("after_leave.group.old"), to_change, old),
+        (tr!("after_leave.group.unknown"), to_change, unknown),
     ];
     if let Some(since) = &since {
-        groups.push((tr!("after_leave.group.new", day = since), new));
+        let title = tr!("after_leave.group.new", day = since);
+        groups.push((title, Some(GroupStanding::New), new));
     }
-    groups.retain(|(_, rows)| !rows.is_empty());
+    groups.retain(|(_, _, rows)| !rows.is_empty());
 
     let changed = passwords.master_key_changed_at;
     let changed = changed.filter(|_| {
@@ -200,7 +237,11 @@ fn page<Tz: TimeZone>(
         back: tr!("after_leave.back"),
         groups: groups
             .into_iter()
-            .map(|(title, rows)| Group { title, rows })
+            .map(|(title, standing, rows)| Group {
+                title,
+                rows,
+                standing,
+            })
             .collect(),
         title: tr!("after_leave.title"),
         why: tr!("after_leave.why"),

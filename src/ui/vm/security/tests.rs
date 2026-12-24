@@ -120,7 +120,7 @@ fn list(page: &SecurityPage) -> Vec<String> {
         Item::Entry(row) => {
             let second = row.second_line.as_deref().unwrap_or("-");
             let role = row.role.map(|role| format!(" ({role:?})"));
-            let vault = row.vault.as_ref().map(|vault| format!(" in {vault}"));
+            let vault = row.names_vault.then(|| format!(" in {}", row.vault));
             let saved = match row.state {
                 RowState::NeedsCare => "",
                 RowState::NotDone => " ~",
@@ -959,10 +959,7 @@ fn a_weak_new_password_gets_no_check_mark_while_another_vault_is_checked() {
     state.open_in_front_for_test(&vault("weak-again-too"), database(&another));
     page.refresh(&state, &around());
     assert_eq!(list(&page)[0], "Security 1 / Still checking …");
-    assert_eq!(
-        list(&page)[1..],
-        ["[Easy to guess]", "Radio / me in weak-again"]
-    );
+    assert_eq!(list(&page)[1..], expected);
     assert_eq!(beside_entry(&page)[0], "Easy to guess");
 }
 

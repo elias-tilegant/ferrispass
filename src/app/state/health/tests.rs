@@ -56,6 +56,15 @@ impl AppState {
         sync_config::save_unlocked(&config(path, SyncProvider::SharePoint)).expect("saved");
     }
 
+    /// Shows another open vault and sets the one before it aside.
+    pub(crate) fn show_for_test(&mut self, vault: OpenVaultId) {
+        let path = self.open_vault_path(vault).expect("open").to_path_buf();
+        if self.active_vault_session_id != Some(vault.0) {
+            self.park_active();
+            assert!(self.unpark(&path));
+        }
+    }
+
     pub(crate) fn lock_for_test(&mut self) {
         self.lock_vault_now();
     }
