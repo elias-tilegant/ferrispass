@@ -148,6 +148,45 @@ fn a_lock_that_asks_first_takes_the_words_of_a_first_start(cx: &mut TestAppConte
     assert!(is_in_front(cx, main));
 }
 
+/// Nobody is there any more, and the other vaults are locked. What is secret
+/// goes with the window. A name is none.
+#[gpui::test]
+fn nothing_secret_is_left_lying_about_beside_a_locked_vault(cx: &mut TestAppContext) {
+    let (_keychain, _microsoft) = (tokens::fake::empty(), microsoft("Niemand hier", 200));
+    type Go = fn(&mut TestAppContext, &Start);
+    let ways: [(&str, Way, bool, Go); 3] = [
+        ("a name", Way::New, true, |cx, app| {
+            app.type_text(cx, "Nur ein Name");
+        }),
+        ("the words", Way::New, false, |cx, app| {
+            app.name_it_up_to_the_words(cx, "Und weg");
+        }),
+        ("a password", Way::Join, false, |cx, app| {
+            from_the_link_to_the_facts(cx, app);
+            app.keys(cx, "enter");
+            app.on(cx, Step::Unlock);
+            app.type_text(cx, TYPED);
+        }),
+    ];
+    for (what, way, stays, go) in ways {
+        let mut cx = cx.new_app();
+        let cx = &mut cx;
+        let (app, _) = one_more(cx, way);
+        // Not by the lock service, which closes the window at once.
+        app.state.update(cx, |state, cx| {
+            let _ = state.lock_vault(cx);
+        });
+        go(cx, &app);
+        let pages = cx.update(|cx| first_start::running(cx)).unwrap();
+        be_away(cx);
+        assert_eq!(app.is_there(cx), stays, "{what}");
+        assert!(
+            !pages.read_with(cx, |pages, _| pages.flow().holds_a_secret()),
+            "{what}"
+        );
+    }
+}
+
 // ------------------------------------------------ the settings beside it --
 
 /// They come up in a window of their own, and stay when the main window goes
@@ -198,6 +237,50 @@ fn a_new_vault_that_was_removed_stays_away(cx: &mut TestAppContext) {
         assert_eq!(on_screen(cx, &app), (Some(WORK.into()), true));
         assert!(!is_listed(cx, &app, &file(&name)));
         assert_eq!(notices(cx, main), 0);
+    }
+}
+
+/// Somebody removes a vault in the settings while its password is asked for
+/// here. Nothing asks for that any more: the vault would be on the list again.
+#[gpui::test]
+fn a_removed_vault_is_not_asked_for(cx: &mut TestAppContext) {
+    let (_keychain, _microsoft) = (tokens::fake::empty(), microsoft("Doch nicht", 200));
+    for is_shared in [false, true] {
+        let mut cx = cx.new_app();
+        let cx = &mut cx;
+        let (app, vault, before) = if is_shared {
+            let (app, _) = one_more(cx, Way::Join);
+            from_the_link_to_the_facts(cx, &app);
+            app.keys(cx, "enter");
+            (app, file("Doch nicht"), Step::Join)
+        } else {
+            // A file that somebody has chosen, and that was opened before.
+            let state = with_all_windows(cx);
+            let app = first_start(cx, state);
+            let vault = home().join("Doch nicht.kdbx");
+            fs::write(&vault, b"some vault").unwrap();
+            app.state.update(cx, |state, cx| {
+                state.remember_for_test(&vault);
+                cx.notify();
+            });
+            app.with(cx, |view, _, cx| view.act(cx, FirstStart::existing_file));
+            app.with(cx, |view, _, cx| view.take_file(vault.clone(), cx));
+            (app, vault, Step::Open)
+        };
+        app.on(cx, Step::Unlock);
+        assert!(is_listed(cx, &app, &vault), "{before:?}");
+        app.type_text(cx, TYPED);
+        assert_eq!(app.secrets(cx)[2], TYPED);
+        app.state.update(cx, |state, cx| {
+            state.remove_vault(&vault, cx).expect("it goes");
+        });
+        cx.run_until_parked();
+        assert_eq!(app.flow(cx, FirstStart::step), before);
+        assert_eq!(app.secrets(cx)[2], "", "{before:?}");
+        assert!(!is_listed(cx, &app, &vault), "{before:?}");
+        app.state.read_with(cx, |state, _| {
+            assert_eq!(state.pending_unlock_path(), None, "{before:?}");
+        });
     }
 }
 

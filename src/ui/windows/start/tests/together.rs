@@ -361,18 +361,20 @@ fn a_new_vault_is_everywhere_at_once(cx: &mut TestAppContext) {
     assert!(says(cx, main, NAME));
 }
 
+/// Longer than anybody has set for the lock.
+pub(super) fn be_away(cx: &mut TestAppContext) {
+    activity::reset(SystemTime::now() - Duration::from_secs(600));
+    cx.executor()
+        .advance_clock(Duration::from_secs(lock::IDLE_CHECK_SECS));
+    cx.run_until_parked();
+}
+
 /// Nobody is there any more, and no vault is unlocked. The words and what
 /// somebody typed are gone all the same.
 #[gpui::test]
 fn nothing_stays_on_a_page_when_nobody_is_there(cx: &mut TestAppContext) {
     let state = with_all_windows(cx);
     let app = first_start(cx, state);
-    let be_away = |cx: &mut TestAppContext| {
-        activity::reset(SystemTime::now() - Duration::from_secs(600));
-        cx.executor()
-            .advance_clock(Duration::from_secs(lock::IDLE_CHECK_SECS));
-        cx.run_until_parked();
-    };
     app.up_to_the_words(cx, "Niemand da");
     assert!(app.flow(cx, FirstStart::holds_a_secret));
     be_away(cx);
@@ -545,6 +547,10 @@ pub(super) fn empty_vault() -> VaultDocument {
 /// Up to the page that asks whether the vault behind the link is the right one.
 fn up_to_the_shared_vault(cx: &mut TestAppContext, app: &Start) {
     app.keys(cx, "3");
+    from_the_link_to_the_facts(cx, app);
+}
+
+pub(super) fn from_the_link_to_the_facts(cx: &mut TestAppContext, app: &Start) {
     app.type_text(cx, LINK);
     app.keys(cx, "enter");
     app.keys(cx, "enter");

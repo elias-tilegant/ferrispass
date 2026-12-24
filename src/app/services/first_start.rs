@@ -89,9 +89,9 @@ pub struct FirstStartService {
     /// The vault behind the chosen file, or behind the one that was made. For
     /// one in iCloud Drive this is the copy on this Mac.
     opened: Option<PathBuf>,
-    /// The vault at the end is on the list, or was. It gets there a moment
+    /// The vault of the page, once it was on the list. It gets there a moment
     /// after its page is up.
-    was_listed: bool,
+    listed: Option<PathBuf>,
     /// The lock screen of a shared vault, if it is not that of the app.
     beside: Option<Beside>,
     /// The vault the main window goes to after one more was made or joined.
@@ -212,7 +212,7 @@ impl FirstStartService {
             flow,
             last_page,
             opened: None,
-            was_listed: false,
+            listed: None,
             beside: None,
             to_show: None,
             waiting: None,
@@ -518,11 +518,18 @@ impl FirstStartService {
         if self.flow.has_secret_to_copy() && matches!(change, Some(PasswordChange::Done { .. })) {
             self.act(cx, FirstStart::password_changed);
         }
-        if self.flow.step() != Step::Unlock {
-            self.was_listed |= self.is_listed(cx);
-            if self.was_removed(cx) {
-                self.act(cx, FirstStart::vault_removed);
+        if self.is_listed(cx) {
+            self.listed = self.vault_of_the_page().map(Path::to_path_buf);
+        }
+        if self.was_removed(cx) {
+            if self.flow.step() == Step::Unlock {
+                // Its password would put it on the list again.
+                self.back(cx);
+                return;
             }
+            self.act(cx, FirstStart::vault_removed);
+        }
+        if self.flow.step() != Step::Unlock {
             // A page says whether the vault is locked.
             cx.notify();
             return;
@@ -647,18 +654,29 @@ impl FirstStartService {
         Some(self.opened.as_deref().unwrap_or(vault.file()))
     }
 
-    /// Whether FerrisPass knows the vault at the end. It is on the list after a
-    /// lock as well, and only removing it takes it off.
+    /// The same, and before that the vault that waits for its password.
+    fn vault_of_the_page(&self) -> Option<&Path> {
+        if self.flow.step() == Step::Unlock {
+            self.opened.as_deref()
+        } else {
+            self.vault_here()
+        }
+    }
+
+    /// Whether FerrisPass knows the vault of the page. It is on the list after
+    /// a lock as well, and only removing it takes it off.
     fn is_listed(&self, cx: &App) -> bool {
-        self.vault_here().is_some_and(|vault| {
+        self.vault_of_the_page().is_some_and(|vault| {
             let known = self.state.read(cx).known_vaults();
             known.iter().any(|known| known.path == vault)
         })
     }
 
-    /// Whether somebody has removed the vault at the end in the settings.
+    /// Whether somebody has removed the vault of the page in the settings.
     fn was_removed(&self, cx: &App) -> bool {
-        self.was_listed && !self.is_listed(cx)
+        self.listed.is_some()
+            && self.listed.as_deref() == self.vault_of_the_page()
+            && !self.is_listed(cx)
     }
 
     /// Whether the vault at the end is locked. A lock can come at any time,
