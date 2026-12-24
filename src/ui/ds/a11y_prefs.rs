@@ -25,10 +25,28 @@ pub fn read() -> A11yPrefs {
     }
 }
 
-/// Other platforms have nothing to read here: everything off. The same in
-/// unit tests, so that they do not depend on the settings of the Mac they run
-/// on; GitHub's, for one, have Reduce Motion on.
-#[cfg(any(test, not(target_os = "macos")))]
+/// Other platforms have nothing to read here: everything off.
+#[cfg(all(not(target_os = "macos"), not(test)))]
 pub fn read() -> A11yPrefs {
     A11yPrefs::default()
+}
+
+/// Everything is off in unit tests, unless one says that VoiceOver runs. They
+/// do not depend on the settings of the Mac they run on; GitHub's, for one,
+/// have Reduce Motion on.
+#[cfg(test)]
+pub fn read() -> A11yPrefs {
+    A11yPrefs {
+        voiceover: fake::VOICEOVER.get(),
+        ..A11yPrefs::default()
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::cell::Cell;
+
+    thread_local! {
+        pub(crate) static VOICEOVER: Cell<bool> = const { Cell::new(false) };
+    }
 }

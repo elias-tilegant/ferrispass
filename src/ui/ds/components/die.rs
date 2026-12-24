@@ -175,6 +175,7 @@ impl Die {
         DieFace {
             die: self.clone(),
             frame: None,
+            size: IconSize::Standard16,
         }
     }
 }
@@ -185,6 +186,7 @@ impl Die {
 pub struct DieFace {
     die: Die,
     frame: Option<Picture>,
+    size: IconSize,
 }
 
 impl DieFace {
@@ -196,7 +198,14 @@ impl DieFace {
         Self {
             die: Die::default(),
             frame: Some(Roll::picture(from, via, to, at)),
+            size: IconSize::Standard16,
         }
+    }
+
+    /// 24 by 24, beside the five words of the first start.
+    pub fn large(mut self) -> Self {
+        self.size = IconSize::Words24;
+        self
     }
 
     /// How the die is drawn now, and whether it still rolls.
@@ -226,7 +235,7 @@ impl RenderOnce for DieFace {
         };
         let ink = window.text_style().color;
         let icon = SIDES[picture.side];
-        let size = IconSize::Standard16;
+        let size = self.size;
         div()
             .debug_selector(|| "fp-die".into())
             .flex_none()

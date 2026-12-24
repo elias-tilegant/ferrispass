@@ -128,13 +128,7 @@ impl AppState {
             return false;
         }
 
-        let snapshot = recents::RecentVaults {
-            entries: self.recents.clone(),
-        };
-        cx.background_spawn(async move {
-            let _ = recents::save(&snapshot);
-        })
-        .detach();
+        self.save_recents(cx);
         cx.notify();
         true
     }
@@ -360,10 +354,17 @@ impl AppState {
             || !self.held_elsewhere.is_empty()
     }
 
-    /// `true` whenever any vault is unlocked in memory (active or parked).
-    /// Drives the global auto-lock task gate: the idle timer must keep
-    /// ticking even when the active slot is `Empty`/`AwaitingPassword` but
-    /// parked vaults are still decrypted in memory.
+    /// Whether a lock has to come when nobody uses the app or the Mac. That is
+    /// so while a vault is unlocked, and while the words of a new one or a
+    /// master password are on the pages of the first start or on the unlock
+    /// screen. The settings ask for a master password only while its vault is
+    /// unlocked.
+    pub(crate) fn locks_when_idle(&self) -> bool {
+        self.has_any_unlocked() || (self.held_elsewhere.iter()).any(|(held, _)| held.is_in_sight())
+    }
+
+    /// `true` whenever any vault is unlocked in memory (active or parked),
+    /// also when the active slot is `Empty`/`AwaitingPassword`.
     pub fn has_any_unlocked(&self) -> bool {
         matches!(self.vault, VaultStatus::Open { .. }) || !self.parked.is_empty()
     }

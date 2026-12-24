@@ -1,0 +1,307 @@
+//! Every page in German with the longest names that get through, at both text
+//! sizes and on a display with little room. The title and the main action are
+//! always there, and nothing lies behind them: what has no room between them
+//! scrolls.
+//!
+//! Letters are wider in a test than in the app, so a line breaks earlier here
+//! and a page is longer.
+
+use super::*;
+use crate::app::settings::{TextSize, ThemeChoice};
+use crate::app::start::Place;
+use crate::app::unlock::failure::UnlockFailure;
+use crate::i18n::Language;
+use crate::i18n::shown_in::with;
+use crate::keepass::create::CreateError;
+use crate::sync::graph::DriveItemHit;
+use crate::sync::shared_vault::{Account, OneDrive, Stop};
+use crate::ui::ds;
+
+/// Longer than anything a page shows of a name.
+const LONG: &str = "Zugänge für den Umbau Nordhafen, Halle sieben bis elf, mit allen Baustellen";
+
+/// The window at both text sizes, and as high as it is on a display of 1024
+/// by 640 with a menu bar and a Dock.
+const WINDOWS: [(TextSize, f32, f32); 4] = [
+    (TextSize::Standard, 460., 580.),
+    (TextSize::Large, 531., 669.),
+    (TextSize::Standard, 460., 530.),
+    (TextSize::Large, 531., 530.),
+];
+
+/// The page has its title and its main action, whatever is between them.
+#[track_caller]
+fn has_room(app: &Start, cx: &mut TestAppContext, what: &str) {
+    for (text, width, height) in WINDOWS {
+        cx.update(|cx| ds::apply_choice(ThemeChoice::Light, text, None, cx));
+        let mut cx = app.see(cx);
+        cx.simulate_resize(size(px(width), px(height)));
+        cx.run_until_parked();
+        let about = format!("{what} in a window of {width} by {height}");
+        let mut bounds = |part: &'static str| cx.debug_bounds(part);
+        let sheet = bounds("fp-start-sheet").expect("the sheet");
+        let title = bounds("fp-start-title").expect("the title");
+        let middle = bounds("fp-start-middle").expect("the middle");
+        assert!(sheet.bottom() < px(height), "{about}");
+        assert!(title.top() > sheet.top(), "{about}");
+        assert!(title.bottom() <= middle.top(), "{about}");
+        assert!(title.left() > sheet.left() && title.right() < sheet.right());
+        // Enough to read by, and to see that there is more.
+        assert!(middle.size.height > px(100.), "{about}: {middle:?}");
+        let Some(foot) = bounds("fp-start-foot") else {
+            assert!(middle.bottom() <= sheet.bottom(), "{about}");
+            continue;
+        };
+        assert!(middle.bottom() <= foot.top(), "{about}");
+        assert!(foot.bottom() <= sheet.bottom(), "{about}");
+        let action = bounds("fp-main-action").expect("the main action");
+        assert!(foot.contains(&action.center()), "{about}");
+    }
+}
+
+fn in_german(test: impl FnOnce()) {
+    with(Language::German, test);
+}
+
+#[gpui::test]
+fn a_new_vault_has_room(cx: &mut TestAppContext) {
+    in_german(|| {
+        let app = start(cx);
+        has_room(&app, cx, "the welcome");
+        let folder = home().join(format!("Neu, {LONG}"));
+        fs::create_dir_all(&folder).unwrap();
+        app.keys(cx, "1");
+        let far = Place::Folder(folder);
+        app.with(cx, |view, _, cx| {
+            view.act(cx, |flow| {
+                flow.type_name(LONG);
+                flow.choose_place(far);
+            });
+        });
+        has_room(&app, cx, "the place");
+        app.keys(cx, "enter");
+        app.on(cx, Step::Words);
+        has_room(&app, cx, "the words");
+        let words = app.flow(cx, |flow| flow.words().unwrap().password().to_owned());
+        app.keys(cx, "enter");
+        app.type_text(cx, "eins zwei drei vier fünf");
+        app.keys(cx, "enter");
+        has_room(&app, cx, "the words that were others");
+
+        app.with(cx, |view, _, cx| {
+            view.act(cx, FirstStart::look_again);
+            view.act(cx, FirstStart::make_up_own);
+        });
+        app.type_text(cx, "Sommer2026");
+        has_room(&app, cx, "an easy password");
+        app.with(cx, |view, _, cx| {
+            view.act(cx, |flow| flow.type_own("Regen tuba blechdach sieben"));
+        });
+        app.keys(cx, "enter");
+        app.on(cx, Step::Confirm);
+        app.type_text(cx, "nein");
+        app.keys(cx, "enter");
+        has_room(&app, cx, "an own password that was another one");
+
+        app.with(cx, |view, _, cx| {
+            view.act(cx, FirstStart::look_again);
+            view.act(cx, FirstStart::use_words);
+        });
+        app.on(cx, Step::Words);
+        let now = app.flow(cx, |flow| flow.words().unwrap().password().to_owned());
+        assert_eq!(now, words);
+        app.keys(cx, "enter");
+        app.type_text(cx, &words);
+        app.keys(cx, "enter");
+        cx.run_until_parked();
+        app.on(cx, Step::Sheet);
+        has_room(&app, cx, "the sheet");
+        app.with(cx, |view, _, cx| {
+            view.act(cx, |flow| {
+                flow.show_secret(true);
+                flow.pdf_saved(false);
+            });
+        });
+        has_room(&app, cx, "the sheet with the words");
+        cx.update(|cx| lock_all(LockReason::Idle, cx));
+        cx.run_until_parked();
+        has_room(&app, cx, "the sheet after a lock");
+        app.with(cx, |view, _, cx| view.act(cx, FirstStart::sheet_done));
+        has_room(&app, cx, "the new vault");
+        app.with(cx, |view, _, cx| view.act(cx, FirstStart::ready_done));
+        has_room(&app, cx, "the shortcut");
+    });
+}
+
+#[gpui::test]
+fn a_place_that_does_not_work_has_room(cx: &mut TestAppContext) {
+    in_german(|| {
+        let app = start(cx);
+        let words = app.up_to_the_words(cx, "Schon vergeben");
+        // Somebody else was faster.
+        fs::create_dir_all(file("Schon vergeben").parent().unwrap()).unwrap();
+        fs::write(file("Schon vergeben"), "another one").unwrap();
+        app.type_text(cx, &words);
+        app.keys(cx, "enter");
+        cx.run_until_parked();
+        app.on(cx, Step::Place);
+        assert_eq!(
+            app.flow(cx, FirstStart::failure),
+            Some(CreateError::NameTaken)
+        );
+        has_room(&app, cx, "a name that is taken");
+
+        // The longest reason: a connected vault whose file is gone.
+        let name = "Nicht an seinem Platz";
+        fs::remove_file(joined_before(name)).unwrap();
+        app.with(cx, |view, window, cx| {
+            view.act(cx, |flow| {
+                flow.type_name(name);
+                flow.choose_place(Place::Folder(home()));
+            });
+            view.go_on(window, cx);
+        });
+        let why = app.flow(cx, FirstStart::failure);
+        assert_eq!(why, Some(CreateError::FileMissing));
+        has_room(&app, cx, "a place that belongs to another vault");
+        app.with(cx, |view, _, cx| {
+            view.act(cx, |flow| flow.type_name("Schon vergeben"));
+        });
+
+        // Whoever pressed the button sees why nothing came of it.
+        for (text, width, height) in WINDOWS {
+            cx.update(|cx| ds::apply_choice(ThemeChoice::Light, text, None, cx));
+            app.see(cx).simulate_resize(size(px(width), px(height)));
+            app.with(cx, |view, _, cx| {
+                view.act(cx, |flow| flow.choose_place(Place::ThisMac));
+            });
+            assert_eq!(app.flow(cx, FirstStart::failure), None);
+            app.with(cx, |view, window, cx| view.go_on(window, cx));
+            assert!(app.flow(cx, FirstStart::failure).is_some());
+            let mut cx = app.see(cx);
+            let middle = cx.debug_bounds("fp-start-middle").expect("the middle");
+            let says = cx.debug_bounds("fp-start-hint").expect("what is wrong");
+            assert!(middle.contains(&says.center()), "{width} by {height}");
+            assert!(says.bottom() <= middle.bottom() + px(1.));
+        }
+    });
+}
+
+#[gpui::test]
+fn a_file_that_is_there_has_room(cx: &mut TestAppContext) {
+    in_german(|| {
+        let app = start(cx);
+        app.keys(cx, "2");
+        has_room(&app, cx, "an existing file");
+        let text = home().join(format!("{LONG}.pdf"));
+        cx.update(|cx| incoming::open(text, cx));
+        cx.run_until_parked();
+        app.on(cx, Step::Open);
+        has_room(&app, cx, "a file that is no vault");
+        app.with(cx, |view, _, cx| view.act(cx, FirstStart::not_here));
+        app.on(cx, Step::Elsewhere);
+        has_room(&app, cx, "a file somewhere else");
+
+        let folder = home().join(LONG);
+        fs::create_dir_all(&folder).unwrap();
+        let vault = folder.join(format!("{LONG}.kdbx"));
+        fs::write(&vault, b"some vault").unwrap();
+        cx.update(|cx| incoming::open(vault, cx));
+        cx.run_until_parked();
+        app.on(cx, Step::Unlock);
+        has_room(&app, cx, "the lock screen");
+        app.with(cx, |view, window, cx| {
+            let key_file = home().join(format!("{LONG}.keyx"));
+            view.use_key_file(Some(key_file), window, cx);
+            view.state.update(cx, |state, cx| {
+                let wrong = UnlockFailure::WrongPassword { key_file: true };
+                state.set_unlock_error(wrong, cx);
+            });
+        });
+        has_room(&app, cx, "a key file that does not fit");
+    });
+}
+
+#[gpui::test]
+fn a_shared_vault_has_room(cx: &mut TestAppContext) {
+    in_german(|| {
+        let _microsoft = microsoft("Raum", 200);
+        let app = start(cx);
+        app.keys(cx, "3");
+        app.type_text(cx, "https://nordhafen.sharepoint.com/:f:/s/Beratung/EaBcD");
+        has_room(&app, cx, "an odd link");
+        app.with(cx, |view, _, cx| {
+            view.join_act(cx, |join| {
+                join.type_link(LINK);
+                None
+            });
+        });
+        app.keys(cx, "enter");
+        has_room(&app, cx, "the sign-in");
+        app.keys(cx, "enter");
+        cx.run_until_parked();
+        assert_eq!(app.page(cx), Page::Join(JoinPage::Code));
+        has_room(&app, cx, "the code");
+
+        // What Microsoft says, without asking it.
+        let join = |cx: &mut TestAppContext, what: &dyn Fn(&mut Join)| {
+            app.with(cx, |view, _, cx| {
+                view.join_act(cx, |join| {
+                    what(join);
+                    None
+                });
+            });
+            app.page(cx)
+        };
+        let account = |is_guest| Account {
+            address: format!("{}@nordhafen.example", "vorname.nachname".repeat(4)),
+            is_guest,
+            one_drive: Some(OneDrive {
+                organization: format!("{}.sharepoint.com", "nordhafen".repeat(6)),
+                of: "vorname".into(),
+            }),
+        };
+        let found = |n: usize| DriveItemHit {
+            item_id: format!("{n}"),
+            site_id: String::new(),
+            drive_id: "drive".into(),
+            name: format!("{LONG} {n}.kdbx"),
+            web_url: format!(
+                "https://{}.sharepoint.com/sites/{LONG}/{LONG}/{n}.kdbx",
+                "hafenbau".repeat(6)
+            ),
+            path: String::new(),
+            last_modified: "2026-12-23T08:12:00Z".into(),
+        };
+        let page = join(cx, &|join| drop(join.signed_in(account(false))));
+        assert_eq!(page, Page::Join(JoinPage::Looking));
+        has_room(&app, cx, "the search");
+        let page = join(cx, &|join| join.found(found(1)));
+        assert_eq!(page, Page::Join(JoinPage::Found));
+        has_room(&app, cx, "what was found");
+        let page = join(cx, &|join| join.failed(Stop::Blocked));
+        assert_eq!(page, Page::Join(JoinPage::Blocked));
+        has_room(&app, cx, "a refusal");
+        let page = join(cx, &|join| {
+            join.signed_in(account(false));
+            join.failed(Stop::NoAccess);
+        });
+        assert_eq!(page, Page::Join(JoinPage::NoAccess));
+        has_room(&app, cx, "a file for others");
+
+        join(cx, &|join| {
+            join.other_link();
+            join.no_link();
+            join.signed_in(account(true));
+        });
+        let page = join(cx, &|join| join.listed((0..12).map(found).collect()));
+        assert_eq!(page, Page::Join(JoinPage::Which));
+        has_room(&app, cx, "the list");
+        let list = app.see(cx).debug_bounds("fp-vault-rows").expect("the list");
+        let middle = app.see(cx).debug_bounds("fp-start-middle").unwrap();
+        assert!(list.bottom() <= middle.bottom(), "the list scrolls itself");
+        let page = join(cx, &|join| join.listed(Vec::new()));
+        assert_eq!(page, Page::Join(JoinPage::Nothing));
+        has_room(&app, cx, "an empty list");
+    });
+}

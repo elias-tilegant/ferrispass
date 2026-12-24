@@ -8,8 +8,9 @@ use super::services::lock::{self, LockReason};
 use super::services::settings::SettingsStore;
 use super::services::terminal_command;
 use super::state::QuitWaits;
-use crate::platform::activation;
+use crate::platform::{activation, minimized};
 use crate::tr;
+use crate::ui::windows::start;
 
 pub const APP_CONTEXT: &str = "FerrisPass";
 
@@ -32,6 +33,10 @@ const SWITCHER_FIELD_CONTEXT: &str = "VaultSwitcher > Input";
 
 /// The key context of the settings while they are a window of their own.
 pub const SETTINGS_CONTEXT: &str = "Settings";
+
+/// The key context of the window of the first start. It has two of the keys
+/// that the other windows have, and Return and Escape of its own.
+pub const START_CONTEXT: &str = "FirstStart";
 
 /// The key context of the main window in its new shape, while a vault shows
 /// in it and nothing covers it. The window's root has it beside
@@ -247,11 +252,18 @@ pub(crate) fn main_window(cx: &App) -> Option<AnyWindowHandle> {
     cx.try_global::<MainWindow>().map(|main| main.0)
 }
 
+/// The same without the window of the first start, which stands in for the main
+/// one until that opens. It shows nothing of what the main window says and asks,
+/// and always has the same place.
+pub(crate) fn real_main_window(cx: &App) -> Option<AnyWindowHandle> {
+    main_window(cx).filter(|main| start::handle(cx) != Some(*main))
+}
+
 /// Whether anybody can see the main window. Closing it only hides it, and a
 /// vault can be unlocked from the quick access panel then. Not from inside an
-/// update of that window, where the answer is no.
+/// update of the main window, where the answer is no.
 pub(crate) fn main_window_is_visible(cx: &mut App) -> bool {
-    main_window(cx).is_some_and(|main| {
+    real_main_window(cx).is_some_and(|main| {
         main.update(cx, |_root, window, _cx| window.is_visible())
             .unwrap_or(false)
     })
@@ -274,22 +286,25 @@ pub(crate) fn notify_main_window(
     }
 }
 
-/// Says why nobody can quit or close the main window yet, in that window. It
+/// Says why nobody can quit or close `window` yet, in the main window. That one
 /// comes to the front for it: the settings can lie over it, or another app
 /// while somebody presses the red button. Whoever tries again without having
-/// read that loses something.
+/// read that loses something. The window of the first start has no place for
+/// such words, so the main one opens beside it.
 fn say_what_holds_it_back(window: Option<&mut Window>, message: SharedString, cx: &mut App) {
-    if let Some(window) = window {
+    let start = start::handle(cx);
+    if let Some(window) = window.filter(|window| Some(window.window_handle()) != start) {
         window.activate_window();
         activation::come_forward(cx);
         window.push_notification(message, cx);
         return;
     }
-    if let Some(main) = main_window(cx) {
-        let _ = main.update(cx, |_, window, _| window.activate_window());
-        activation::come_forward(cx);
-    }
-    notify_main_window(None, message, cx);
+    cx.defer(move |cx| {
+        start::with_the_main_window(cx, |cx| {
+            activation::come_forward(cx);
+            notify_main_window(None, message, cx);
+        });
+    });
 }
 
 /// Open the "New group" modal targeting the database root. Dispatched by
@@ -368,10 +383,15 @@ fn block_lifecycle_action_over_dirty_editor(window: Option<&mut Window>, cx: &mu
     true
 }
 
-fn request_quit(cx: &mut App) -> bool {
-    if block_lifecycle_action_while_saving(None, cx)
+/// Whether the main window has a reason to stay open. It comes to the front and
+/// says it.
+fn main_window_holds_back(cx: &mut App) -> bool {
+    block_lifecycle_action_while_saving(None, cx)
         || block_lifecycle_action_over_dirty_editor(None, cx)
-    {
+}
+
+fn request_quit(cx: &mut App) -> bool {
+    if main_window_holds_back(cx) {
         return false;
     }
     quit(cx);
@@ -428,7 +448,16 @@ fn remember_window_geometry(window: &Window, cx: &mut App) {
 /// Native window-close callbacks run while that window is already on GPUI's
 /// update stack, so notify it directly instead of resolving `active_window`.
 pub(crate) fn request_window_close(window: &mut Window, cx: &mut App) -> bool {
+    // Nothing is locked with this one, so no save has to wait for it.
+    if start::is_in_front_of_the_main_one(window, cx) {
+        start::closed(window, cx);
+        return false;
+    }
     if block_lifecycle_action_while_saving(Some(window), cx) {
+        return false;
+    }
+    // An editor is in the main window, so it holds only that one back.
+    if start::closed(window, cx) {
         return false;
     }
     if block_lifecycle_action_over_dirty_editor(Some(window), cx) {
@@ -471,7 +500,7 @@ pub(crate) mod stored_geometry {
 /// main window's, whichever window is in front.
 /// Returns false when the main window has a reason to stay open.
 pub(crate) fn quit_from_anywhere(cx: &mut App) -> bool {
-    if let Some(main) = main_window(cx) {
+    if let Some(main) = real_main_window(cx) {
         let _ = main.update(cx, |_root, window, cx| {
             remember_window_geometry(window, cx);
         });
@@ -488,36 +517,45 @@ pub(crate) fn close_main_window(cx: &mut App) {
     if crate::ui::windows::settings::close_in_front(cx) {
         return;
     }
-    if let Some(main) = main_window(cx) {
-        let closed = main.update(cx, |_root, window, cx| {
-            let key = window.is_window_active();
-            if key {
-                request_window_close(window, cx);
-            }
-            key
-        });
-        if closed.unwrap_or(false) {
-            return;
-        }
-    }
-    if crate::ui::windows::panel::is_open(cx) {
+    let closes = |window: &mut Window, cx: &mut App| {
+        request_window_close(window, cx);
+    };
+    if !in_the_key_window(cx, closes) && crate::ui::windows::panel::is_open(cx) {
         cx.defer(crate::ui::windows::panel::close);
     }
 }
 
-/// Cmd+M: minimize the main window while it is the key window. With the quick
-/// access panel in front it does nothing; the panel is not minimized either.
+/// Runs `f` in the main window or in the one of the first start, if one of
+/// them is the key window, and returns whether it was. They are two while the
+/// main window is open beside the first start.
+fn in_the_key_window(cx: &mut App, f: impl Fn(&mut Window, &mut App)) -> bool {
+    let windows = [start::handle(cx), main_window(cx)];
+    windows.into_iter().flatten().any(|window| {
+        let ran = window.update(cx, |_root, window, cx| {
+            let key = window.is_window_active();
+            if key {
+                f(window, cx);
+            }
+            key
+        });
+        ran.unwrap_or(false)
+    })
+}
+
+/// Cmd+M: minimize the main window or the first start while it is the key
+/// window. With the quick access panel in front it does nothing; the panel is
+/// not minimized either. No password and no word of one is on the picture that
+/// the Dock shows.
 pub(crate) fn minimize_main_window(cx: &mut App) {
     if crate::ui::windows::settings::minimize_in_front(cx) {
         return;
     }
-    if let Some(main) = main_window(cx) {
-        let _ = main.update(cx, |_root, window, _cx| {
-            if window.is_window_active() {
-                window.minimize_window();
-            }
-        });
-    }
+    in_the_key_window(cx, |window, cx| {
+        if !start::cover(window, cx) {
+            super::with_shared_shell(cx, |shell, cx| shell.cover_secrets(window, cx));
+        }
+        minimized::minimize_after_the_next_picture(window);
+    });
 }
 
 pub fn init(cx: &mut App) {
@@ -548,10 +586,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &InstallTerminalCommand, cx: &mut App| terminal_command::install(cx));
 
     cx.on_action(|_: &RestartToUpdate, cx: &mut App| {
-        if block_lifecycle_action_while_saving(None, cx) {
-            return;
-        }
-        if block_lifecycle_action_over_dirty_editor(None, cx) {
+        if main_window_holds_back(cx) {
             return;
         }
         restart(cx);
@@ -728,7 +763,8 @@ pub fn bind_main_window_keys(cx: &mut App) {
     crate::ui::ds::components::security::bind_keys(cx);
 }
 
-/// The keys of the settings window, and what brings it back to the front from
+/// The keys of the settings window, and what opens it from the one of the
+/// first start, which locks as well, or brings it back to the front from
 /// the menu while it is not the main window that has the keyboard. They come
 /// with the main window in its new shape; the old one shows a dialog.
 pub fn bind_settings_keys(cx: &mut App) {
@@ -736,6 +772,8 @@ pub fn bind_settings_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-,", OpenSettings, Some(SETTINGS_CONTEXT)),
         KeyBinding::new("cmd-l", LockVault, Some(SETTINGS_CONTEXT)),
+        KeyBinding::new("cmd-,", OpenSettings, Some(START_CONTEXT)),
+        KeyBinding::new("cmd-l", LockVault, Some(START_CONTEXT)),
     ]);
     cx.bind_keys((1..=9).map(|number| {
         let keys = format!("cmd-{number}");

@@ -50,7 +50,7 @@ Steps 5 and 6 are `wipe`. The Quit command and the restart into an update use th
 
 | | Runs | How |
 |---|---|---|
-| Idle check | while a vault is unlocked, in front or behind another vault's unlock screen, and one of the two idle times is set | every 5 seconds |
+| Idle check | while a vault is unlocked, in front or behind another vault's unlock screen, or a master password is on the pages of the first start or typed on the unlock screen, and one of the two idle times is set | every 5 seconds |
 | Watch on the Mac's lock screen, sleep and user switches | while there is anything a lock takes away | waits for macOS, no timer |
 
 Each exists once for the app. The idle check ends with the lock and starts again with the next vault. The watch ends with the lock too, unless the main window shows the lock screen of a vault afterwards: a password can be typed there. With no vault on the screen and no sign-in to SharePoint, nothing runs.
@@ -64,7 +64,8 @@ macOS also reports when the Mac wakes up, sometimes seconds after the user is ba
 | a vault that is unlocked, in front or behind another vault's unlock screen | locks, unless every open vault comes from an unlock that was started in the last 5 seconds |
 | a vault that is being opened, with the password or with the one Touch ID gave | ends that, unless it was started in the last 5 seconds: then someone who is back has just done so |
 | a vault that is locked and waits for its last save | tries the save again, unless the quick access panel is open |
-| nothing decrypted: a password being typed on the lock screen or into the panel, a Touch ID prompt nobody has answered, a sign-in to SharePoint, or nothing at all | nothing, but text typed into the panel more than 30 seconds before is wiped |
+| a master password on the pages of the first start or typed on the lock screen, with everything else locked | wipes it, unless somebody typed at it or started an unlock in the last 5 seconds, or the quick access panel is open. A caret that blinks in the field is nobody who types |
+| nothing decrypted: a password being typed into the panel, a Touch ID prompt nobody has answered, a sign-in to SharePoint, or nothing at all | nothing, but text typed into the panel more than 30 seconds before is wiped |
 
 An unlock starts when the password is sent or the Touch ID prompt goes up, not when the vault is open. An unlock from before the Mac slept is therefore locked by the report, also if its vault opens only after the Mac woke up. An unlock that takes longer than 5 seconds has no such time left when it is done, so a late report then locks the vault again.
 
@@ -106,7 +107,8 @@ The view hears `Locked` and clears the password and key file fields, the editor,
 | `a_session_lock_ends_an_unlock_under_way`, `a_session_lock_clears_a_password_nobody_sent` | nothing opens behind the Mac's lock screen, and no password waits there |
 | `the_watch_starts_with_an_app_that_waits_for_a_password`, `a_session_lock_ends_a_sign_in_without_a_vault`, `a_pending_sync_is_something_to_lock` | the watch is there from the start of the app and over a sign-in to SharePoint |
 | `a_wake_up_locks_unless_the_user_is_already_back`, `a_late_wake_up_leaves_the_locked_panel_open` | a late report from macOS does not close a vault unlocked in the last 5 seconds, nor the locked panel, but does lock a vault that is open behind it, or that was being opened already when the Mac went to sleep |
-| `a_wake_up_takes_nothing_from_a_user_who_is_back` | a sign-in to SharePoint, a password not sent yet and an unlock that has just begun outlast a late report; an unlock from before does not |
+| `a_wake_up_takes_nothing_from_a_user_who_is_back` | a sign-in to SharePoint, a password somebody is typing, however long that takes, and an unlock that has just begun outlast a late report, also with an older password in the other window; a password and an unlock from before do not |
+| `a_password_nobody_sends_does_not_stay`, `an_unlock_under_way_does_not_end_with_the_time` | the idle time wipes a password on the lock screen with no vault open, and neither Touch ID nor a dialog comes up by that; a password that was sent opens its vault |
 | `a_wake_up_locks_what_was_unlocked_before_the_sleep` | the 5 seconds count from the start of the unlock, sleep included, and a new vault does not cover an older one behind it |
 | `a_wake_up_ends_a_touch_id_unlock_from_before_the_sleep` | the same for Touch ID, while the key is derived behind the open panel |
 | `a_wake_up_wipes_text_from_before_a_long_sleep` | text typed into the panel is gone with the report once its 30 seconds are over, and stays before that; the panel stays open |

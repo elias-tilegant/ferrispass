@@ -115,8 +115,7 @@ fn minimizing_takes_the_password_away(cx: &mut TestAppContext) {
 }
 
 /// The Dock keeps the last picture of the window, so it does not go there in
-/// the step that takes the password away. A test draws no frame that macOS
-/// asks for, so it never goes there in one.
+/// the step that takes the password away.
 #[gpui::test]
 fn the_picture_in_the_dock_has_no_password(cx: &mut TestAppContext) {
     let app = bench(cx);
@@ -125,11 +124,7 @@ fn the_picture_in_the_dock_has_no_password(cx: &mut TestAppContext) {
     let own = handle(cx);
     cx.simulate_keystrokes(own, "cmd-m");
     assert_eq!(typed(cx), "");
-    assert_eq!(
-        minimized::fake::take_sent_there(),
-        0,
-        "with the old picture"
-    );
+    assert_eq!(minimized::fake::take(), (1, 0), "with the old picture");
 }
 
 /// Goes from the field to every control after it, uses that, and returns how

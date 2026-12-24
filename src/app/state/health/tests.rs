@@ -118,6 +118,7 @@ fn config(path: &Path, provider: SyncProvider) -> SyncConfig {
         schema_version: 2,
         provider,
         account_email: "someone@example.com".into(),
+        tenant: None,
         site_id: "site".into(),
         drive_id: "drive".into(),
         item_id: "item".into(),
@@ -125,7 +126,6 @@ fn config(path: &Path, provider: SyncProvider) -> SyncConfig {
         local_path: path.to_path_buf(),
         remote_url: "https://example.invalid/team.kdbx".into(),
         authenticated_at: None,
-        tenant: None,
         remote_bookmark: None,
         uploaded_local_revision: None,
     }

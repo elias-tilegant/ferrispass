@@ -150,10 +150,10 @@ fn an_offer_changes_no_status(cx: &mut TestAppContext) {
     });
 }
 
-/// "Back" after a sign-in that did not work leads to a new vault. The next
-/// token is for that one.
+/// Somebody connects a new vault after a sign-in that did not work. The next
+/// token is for the new one.
 #[gpui::test]
-fn back_to_the_providers_forgets_the_vault(cx: &mut TestAppContext) {
+fn a_new_vault_forgets_the_one_that_signs_in(cx: &mut TestAppContext) {
     let state = mine_behind_another(cx);
     state.update(cx, |state, cx| {
         state.overlay = Overlay::Connect;

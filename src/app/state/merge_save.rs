@@ -92,7 +92,7 @@ impl AppState {
                 return MergeSaved::NotSaved { message, installed };
             }
         };
-        // The merge has all of it in it.
+        // The merge was made from it, whatever was typed since.
         self.note_in_file(&target, vault, Some(base_generation));
         if self.document_generation_for_session(&target, vault) != Some(base_generation) {
             // What failed before is over all the same. The save that follows

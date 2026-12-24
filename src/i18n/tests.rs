@@ -1677,7 +1677,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 10] = [
+const MEANT_ALIKE: [&[&str]; 11] = [
     // The old editor and the new one ask about the same thing. The new one
     // says since when, and the old one goes.
     &["editor.changed.password", "main.edit.changed_elsewhere"],
@@ -1713,6 +1713,9 @@ const MEANT_ALIKE: [&[&str]; 10] = [
     &["lock.error.not_a_vault", "main.edit.key_wrong"],
     // A place inside a sentence, and a line of its own.
     &["start.where", "vault_settings.file.folder"],
+    // A shared vault is joined under one name everywhere, and in a menu an
+    // ellipsis follows it.
+    &["action.add_sharepoint.label", "join.link.title"],
 ];
 
 /// How many words two texts may share at their start before they count as

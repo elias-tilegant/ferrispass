@@ -2,7 +2,7 @@
 //! Return takes.
 //!
 //! - The list is that of the sidebar: every vault FerrisPass knows, by name,
-//!   with the same names. Below it stand the two ways to one it does not know.
+//!   with the same names. Below it stand the ways to one it does not know.
 //! - The mark begins on the vault somebody most likely wants: another one that
 //!   is unlocked, else one that is locked. The vault that is shown already is
 //!   never it.
@@ -21,11 +21,16 @@ use crate::ui::vm::panel::display_untrusted;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stop {
     Vault(PathBuf),
+    /// Makes one, in the window for it.
+    NewVault,
     /// Chooses the file of a vault on this Mac.
     OpenFile,
-    /// Brings a vault from SharePoint.
+    /// Joins one that somebody shares, in the same window.
     SharePoint,
 }
+
+/// The ways to a vault that is not in the list.
+pub const WAYS: [Stop; 3] = [Stop::NewVault, Stop::OpenFile, Stop::SharePoint];
 
 pub struct Row {
     pub path: PathBuf,
@@ -37,13 +42,20 @@ pub struct Row {
 
 pub struct Switcher {
     pub rows: Vec<Row>,
+    ways: &'static [Stop],
     /// Where the mark begins.
     first: Stop,
 }
 
 impl Switcher {
-    /// `home` is the home folder, which a path shows as `~`.
-    pub fn new(vaults: &[KnownVault], query: &str, home: Option<&Path>) -> Self {
+    /// `ways` are those of [`WAYS`] there are here, one at least. `home` is
+    /// the home folder, which a path shows as `~`.
+    pub fn new(
+        vaults: &[KnownVault],
+        ways: &'static [Stop],
+        query: &str,
+        home: Option<&Path>,
+    ) -> Self {
         let query = query.trim().to_lowercase();
         let fits = |text: &str| text.to_lowercase().contains(&query);
         let mut rows: Vec<Row> = vaults_by_name(vaults)
@@ -64,8 +76,9 @@ impl Switcher {
             rows.first()
         };
         Self {
-            first: first.map_or(Stop::OpenFile, |row| Stop::Vault(row.path.clone())),
+            first: first.map_or(ways[0].clone(), |row| Stop::Vault(row.path.clone())),
             rows,
+            ways,
         }
     }
 
@@ -87,7 +100,7 @@ impl Switcher {
 
     fn stops(&self) -> impl Iterator<Item = Stop> + '_ {
         let vaults = self.rows.iter().map(|row| Stop::Vault(row.path.clone()));
-        vaults.chain([Stop::OpenFile, Stop::SharePoint])
+        vaults.chain(self.ways.iter().cloned())
     }
 }
 
@@ -138,14 +151,15 @@ mod tests {
     /// again: with two of them that is one key each way.
     #[test]
     fn the_mark_begins_on_another_vault() {
-        let first =
-            |vaults: &[(&str, VaultStanding)]| Switcher::new(&known(vaults), "", None).marked(None);
+        let first = |vaults: &[(&str, VaultStanding)]| {
+            Switcher::new(&known(vaults), &WAYS, "", None).marked(None)
+        };
         let vault = |path: &str| Stop::Vault(path.into());
         assert_eq!(first(&VAULTS), vault("/Users/nora/Personal.kdbx"));
         let locked = [VAULTS[0], VAULTS[2], VAULTS[3]];
         assert_eq!(first(&locked), vault("/Users/nora/Old/Archive.kdbx"));
-        assert_eq!(first(&VAULTS[..1]), Stop::OpenFile, "it is shown already");
-        assert_eq!(first(&[]), Stop::OpenFile);
+        assert_eq!(first(&VAULTS[..1]), Stop::NewVault, "it is shown already");
+        assert_eq!(first(&[]), Stop::NewVault);
     }
 
     #[test]
@@ -155,27 +169,28 @@ mod tests {
             ("/Users/nora/Old/Work archive.kdbx", VaultStanding::Locked),
             ("/Users/nora/Personal.kdbx", VaultStanding::Unlocked),
         ]);
-        let found = Switcher::new(&vaults, " ARCHIVE ", None);
+        let found = Switcher::new(&vaults, &WAYS, " ARCHIVE ", None);
         assert_eq!(names(&found), ["Work archive", "Family"]);
         let first = Stop::Vault("/Users/nora/Old/Work archive.kdbx".into());
         assert_eq!(found.marked(None), first);
-        let nothing = Switcher::new(&vaults, "xyz", None);
+        let nothing = Switcher::new(&vaults, &WAYS, "xyz", None);
         assert!(nothing.rows.is_empty());
-        assert_eq!(nothing.marked(None), Stop::OpenFile, "the ways stay");
+        assert_eq!(nothing.marked(None), Stop::NewVault, "the ways stay");
     }
 
     #[test]
     fn the_mark_stops_at_both_ends_and_stays_while_its_vault_is_there() {
-        let switcher = Switcher::new(&known(&VAULTS), "", None);
+        let switcher = Switcher::new(&known(&VAULTS), &WAYS, "", None);
         let first = Stop::Vault(switcher.rows[0].path.clone());
         assert_eq!(switcher.step(&first, -1), first);
+        assert_eq!(switcher.step(&Stop::NewVault, 1), Stop::OpenFile);
         assert_eq!(switcher.step(&Stop::OpenFile, 1), Stop::SharePoint);
         assert_eq!(switcher.step(&Stop::SharePoint, 1), Stop::SharePoint);
         let last = Stop::Vault(switcher.rows[3].path.clone());
-        assert_eq!(switcher.step(&Stop::OpenFile, -1), last);
+        assert_eq!(switcher.step(&Stop::NewVault, -1), last);
 
         assert_eq!(switcher.marked(Some(&last)), last);
-        let fewer = Switcher::new(&known(&VAULTS[..2]), "", None);
+        let fewer = Switcher::new(&known(&VAULTS[..2]), &WAYS, "", None);
         let gone = Stop::Vault(VAULTS[2].0.into());
         assert_eq!(fewer.marked(Some(&gone)), fewer.marked(None));
     }

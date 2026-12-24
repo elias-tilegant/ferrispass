@@ -62,6 +62,11 @@ impl Folders {
         }
     }
 
+    /// Where a dialog that saves a paper begins.
+    pub fn documents(&self) -> PathBuf {
+        self.home.join("Documents")
+    }
+
     pub fn icloud_drive(&self) -> &Path {
         &self.icloud_drive
     }

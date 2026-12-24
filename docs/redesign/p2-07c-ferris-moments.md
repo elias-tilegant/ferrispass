@@ -13,6 +13,8 @@ The parts are in the design system. Until the pages of the new main window are b
 | `FerrisMoment::upside_down(id)` | a search found nothing, and every vault is open | the empty chest over his head, a moth beside it | the pointer on him: he shakes the chest, and the moth flies a loop, 1200 ms |
 | `FerrisMoment::made_room(id)` | a new vault without an entry | the chest stands open, his pillow and his mug outside, the key in his claw | 500 ms after a click has led to the page, once for each vault, and the pointer on him: two waves, 640 ms |
 | `FerrisMoment::star_is_taken(id)` | there are no favorites yet | a starfish on his head | the pointer on him: the star wobbles, 640 ms |
+| `FerrisMoment::welcome(id)` | the welcome of the first start, on the ground of its window | on his chest, with the key | half a second after the window has come to the front, once, and the pointer on him: two waves, 640 ms |
+| `FerrisMoment::glad(id)` | the last page of the first start, once there is a vault | both claws up, the key in one, eyes that laugh | a click that led to the page: he hops twice, 900 ms, once |
 | `FirstStar` | the star of an entry, the first time somebody makes a favorite | none: the star itself stands there before and after | that first star, by a click or by ⌘D: the starfish from his head wobbles in its place, 640 ms, once and never again |
 | `Ferris::breathing(id).after(&ride)` | the lock screen | asleep, as before | a click on a lock button: he rides the lid of the chest down, sits, shuts his eyes and sleeps, 640 ms |
 

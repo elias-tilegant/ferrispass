@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::flow::Create;
+use super::places::Places;
 use crate::keepass::VaultDocument;
 use crate::keepass::create::{CreateError, create_vault, create_vault_and, is_taken};
 use crate::sync::config::SyncConfig;
@@ -26,12 +27,13 @@ pub struct Made {
 }
 
 /// Takes about two seconds, so it belongs on a background thread. `copies` is
-/// the folder for the file on this Mac, if the vault goes to iCloud Drive.
-pub fn make(create: Create, copies: &Path) -> Result<Made, CreateError> {
+/// the folder for the file on this Mac, if the vault goes to iCloud Drive, and
+/// `places` says which names are free there.
+pub(crate) fn make(create: Create, copies: &Path, places: &Places) -> Result<Made, CreateError> {
     // macOS can also keep the Desktop and the Documents there.
     let in_icloud = create.in_icloud || create.path.parent().is_some_and(icloud::is_icloud_item);
     if in_icloud {
-        make_in_icloud(create, copies, service::publish_icloud_binding)
+        make_in_icloud(create, copies, places, service::publish_icloud_binding)
     } else {
         let Create {
             path,
@@ -47,13 +49,14 @@ pub fn make(create: Create, copies: &Path) -> Result<Made, CreateError> {
 fn make_in_icloud(
     create: Create,
     copies: &Path,
+    places: &Places,
     publish: impl FnOnce(&Path, &Path, &Arc<Vec<u8>>) -> Result<SyncConfig, ServiceError>,
 ) -> Result<Made, CreateError> {
     let remote = &create.path;
     if is_taken(remote) {
         return Err(CreateError::NameTaken);
     }
-    let copy = free_name(copies, remote);
+    let copy = places.free_name(copies, remote);
     let vault = create_vault_and(&copy, &create.name, create.password, |copy| {
         let bytes = Arc::new(fs::read(copy).map_err(|error| CreateError::from(&error))?);
         let new_folder = make_folder_of(remote)?;
@@ -91,19 +94,6 @@ fn reason(error: &ServiceError) -> CreateError {
         ServiceError::ICloud(ICloudError::Io { source, .. }) => source.into(),
         _ => CreateError::Other,
     }
-}
-
-/// A path in `folder` that nothing has, with the name of `file` or a number
-/// after it.
-pub(crate) fn free_name(folder: &Path, file: &Path) -> PathBuf {
-    let name = file.file_stem().unwrap_or_default().to_string_lossy();
-    (1..)
-        .map(|n| match n {
-            1 => folder.join(format!("{name}.kdbx")),
-            n => folder.join(format!("{name} {n}.kdbx")),
-        })
-        .find(|path| !is_taken(path) && !crate::sync::config::is_on_record(path))
-        .expect("there are more numbers than files")
 }
 
 #[cfg(test)]
@@ -170,9 +160,13 @@ mod tests {
         // A vault of another name is in the way.
         fs::create_dir(mac.copies()).unwrap();
         fs::write(mac.copies().join("Persönlich.kdbx"), "another one").unwrap();
-        let made = make_in_icloud(mac.create(), &mac.copies(), |copy, remote, bytes| {
-            Ok(published(copy, remote, bytes))
-        })
+        let nothing = Places::default();
+        let made = make_in_icloud(
+            mac.create(),
+            &mac.copies(),
+            &nothing,
+            |copy, remote, bytes| Ok(published(copy, remote, bytes)),
+        )
         .unwrap();
         assert_eq!(made.file, mac.copies().join("Persönlich 2.kdbx"));
         assert!(made.vault.can_be_written());
@@ -204,8 +198,9 @@ mod tests {
             ),
         ];
         let mac = Mac::new();
+        let nothing = Places::default();
         for (error, why) in cases {
-            let made = make_in_icloud(mac.create(), &mac.copies(), |_, _, _| Err(error));
+            let made = make_in_icloud(mac.create(), &mac.copies(), &nothing, |_, _, _| Err(error));
             assert_eq!(made.err(), Some(why));
             assert_eq!(mac.names(), ["drive"]);
         }
@@ -218,7 +213,13 @@ mod tests {
         fs::create_dir(remote.parent().unwrap()).unwrap();
         // Up to macOS 13, this is a file that is not on this Mac.
         fs::write(remote.with_file_name(".Persönlich.kdbx.icloud"), "").unwrap();
-        let made = make_in_icloud(mac.create(), &mac.copies(), |_, _, _| unreachable!());
+        let nothing = Places::default();
+        let made = make_in_icloud(
+            mac.create(),
+            &mac.copies(),
+            &nothing,
+            |_, _, _| unreachable!(),
+        );
         assert_eq!(made.err(), Some(CreateError::NameTaken));
         assert!(!mac.copies().exists());
     }
