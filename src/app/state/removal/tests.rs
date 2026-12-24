@@ -283,12 +283,75 @@ fn whoever_unlocks_it_again_meanwhile_keeps_it(cx: &mut TestAppContext) {
         return;
     }
     let app = bench(&["one"], cx);
+    let one = app.path("one");
+    let take_notice =
+        |cx: &mut TestAppContext| app.state.update(cx, |state, _| state.take_pending_notice());
     app.store_everything("one", cx);
+    assert_eq!(app.start("one", cx), Ok(()));
+    app.open("one", cx);
+    app.state.update(cx, |state, _| {
+        // The unlock was faster than the deletion and still found them.
+        state.sync = Some(SyncBinding {
+            config: icloud(&one),
+            access_token: AccessToken::provider_placeholder(),
+        });
+        state.sync_status = SyncStatus::Idle;
+    });
+    cx.run_until_parked();
+    assert_eq!(app.listed(cx), ["one"]);
+    assert_eq!(app.stored("one", cx), NOTHING);
+    assert!(app.unlocked("one", cx));
+    app.state.read_with(cx, |state, _| {
+        assert!(matches!(state.sync_status, SyncStatus::Disconnected));
+    });
+    assert_eq!(
+        take_notice(cx).expect("it says what is off"),
+        "The vault “one” was unlocked again and stays in the list. \
+         It no longer syncs. Touch ID is already off for it."
+    );
+
+    // Nothing was stored for it, so nothing is off.
     assert_eq!(app.start("one", cx), Ok(()));
     app.open("one", cx);
     cx.run_until_parked();
     assert_eq!(app.listed(cx), ["one"]);
-    assert_eq!(app.stored("one", cx), NOTHING);
+    assert_eq!(take_notice(cx), None);
+}
+
+/// The button of the window from before asks the same question.
+#[gpui::test]
+fn the_vault_in_front_is_no_exception(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "the_vault_in_front_is_no_exception") {
+        return;
+    }
+    let app = bench(&["one", "two"], cx);
+    app.store_everything("one", cx);
+    app.open("one", cx);
+    let one = app.path("one");
+    let disconnect = |cx: &mut TestAppContext| {
+        let ended = app.state.update(cx, |state, cx| state.disconnect_sync(cx));
+        cx.run_until_parked();
+        ended
+    };
+    let operation = app.state.update(cx, |state, _| {
+        state.sync = Some(SyncBinding {
+            config: icloud(&one),
+            access_token: AccessToken::provider_placeholder(),
+        });
+        state.connect_flow = Some(ConnectFlow::Downloading);
+        state.connect_operations.advance()
+    });
+    assert_eq!(disconnect(cx), Err(AnotherConnects));
+    app.state.update(cx, |state, _| {
+        assert!(state.connect_operations.is_current(operation));
+        assert!(state.has_sync_binding_for(&one));
+        let notice = state.take_pending_notice().expect("it says why");
+        assert!(notice.contains("being connected"), "{notice}");
+        state.unwind_connect_flow();
+    });
+    assert_eq!(app.stored("one", cx), EVERYTHING);
+    assert_eq!(disconnect(cx), Ok(()));
+    assert!(!app.stored("one", cx).sync);
 }
 
 /// Only that one. The others stay as they are, and the last one leaves a
@@ -400,7 +463,7 @@ fn nothing_ends_while_another_vault_is_being_connected(cx: &mut TestAppContext) 
         let said = format!("{step:?}");
         let operation = app.state.update(cx, |state, _| {
             let operation = state.connect_operations.advance();
-            state.rebinding = rebinds.then(|| (four.clone(), operation));
+            state.connecting = rebinds.then(|| (four.clone(), operation));
             state.connect_flow = step;
             state.reconnect_target = signs_in;
             state.overlay = if has_screen {
@@ -448,10 +511,10 @@ fn nothing_ends_while_another_vault_is_being_connected(cx: &mut TestAppContext) 
     app.state.update(cx, |state, _| {
         let earlier = state.connect_operations.advance();
         let operation = state.connect_operations.advance();
-        state.rebinding = Some((four.clone(), operation));
-        state.rebinding_ended(earlier);
+        state.connecting = Some((four.clone(), operation));
+        state.connection_ended(earlier);
         assert!(state.connects_another(&app.path("one")));
-        state.rebinding_ended(operation);
+        state.connection_ended(operation);
         assert!(state.connect_operations.is_current(operation));
         assert!(!state.connects_another(&app.path("one")));
     });
@@ -479,7 +542,7 @@ fn a_connection_on_its_way_ends_with_its_vault(cx: &mut TestAppContext) {
         let connection = app.state.update(cx, |state, cx| {
             state.sync_status = SyncStatus::Connecting;
             let connection = state.connect_operations.advance();
-            state.rebinding = Some((one.clone(), connection));
+            state.connecting = Some((one.clone(), connection));
             if locked {
                 assert!(state.lock_vault(cx));
             }

@@ -182,8 +182,7 @@ impl AppState {
             // Remember the vault for next launch's auto-resume + the
             // Welcome screen's Recents list.
             self.push_recent(opened.clone(), cx);
-            // Whoever typed the password knows by now which one it is.
-            self.password_changes.remove(&opened);
+            self.note_unlocked_with_the_new_password(&opened);
             if self.install_pending_sync_for(&opened) {
                 cx.notify();
                 return did_open;

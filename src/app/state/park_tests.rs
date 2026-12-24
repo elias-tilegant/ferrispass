@@ -605,9 +605,10 @@ fn a_binding_for_a_parked_vault_never_lands_on_the_active_one() {
         &published,
         sync_session_of(publishing_session),
         generation,
-        Ok(Some(
+        Ok(Some((
             fake_binding_for("a@example.invalid", published.clone(), "item-a").config,
-        )),
+            KeyNumber::default(),
+        ))),
     );
 
     assert_eq!(

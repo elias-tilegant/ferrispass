@@ -205,6 +205,10 @@ fn published_or_conflict(written: &[u8], after: ICloudRead) -> Result<ICloudRead
 /// Publish a new remote without ever replacing a file that appeared after
 /// the save panel closed.
 pub fn create_remote(path: &Path, bytes: &[u8]) -> Result<ICloudRead, ICloudError> {
+    #[cfg(test)]
+    if let Some(answer) = super::test_cloud::create(bytes) {
+        return answer;
+    }
     validate_kdbx_path(path)?;
     if path.exists() {
         return Err(io_error(

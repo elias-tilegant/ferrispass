@@ -743,10 +743,15 @@ impl AppShell {
 
     pub(crate) fn confirm_disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.disconnect_armed = false;
-        self.state.clone().update(cx, |state, cx| {
-            state.disconnect_sync(cx);
+        let ended = self.state.clone().update(cx, |state, cx| {
+            let ended = state.disconnect_sync(cx);
             let _ = state.close_overlay(cx);
+            ended
         });
+        if ended.is_err() {
+            // The notice that the state left says why.
+            return;
+        }
         // The removal itself runs in the background; a failure there arrives
         // through the pending-notice channel the observer drains.
         window.push_notification("Cloud sync disconnected.", cx);

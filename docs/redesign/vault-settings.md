@@ -10,11 +10,12 @@ What the page of a vault and the Touch ID rows in the new settings need from the
 - The document takes the new key only when the file has it. If the save fails, both keep the old one, and nothing repeats the change by itself. What was unsaved besides is tried again with the old key.
 - A file that another program changed is not replaced, so the change fails there.
 - Touch ID follows in the same step. If the keychain refuses the new password, the item is deleted. If that is refused too, the answer is `KeepsTheOld`, and Touch ID counts as on so that it can be turned off. `touch_id_is_outdated` remembers this in the list of the vaults with Touch ID, also after a restart, until Touch ID is turned off or on again, or opens the vault.
+- How it went stays until somebody has read it or the next change begins, also behind the lock. An unlock ends it only if there is nothing to add to the new password.
 - A lock in the middle takes the typed password. The save goes on with the key, and Touch ID is off afterwards.
 - The file notes the time of the change (`MasterKeyChanged`).
 - The key file stays what it was. The unlock screen suggests the key file next to the vault, so a vault that lost its own would be refused there with the right password. That has to change first.
 
-**Synced vaults.** The copy in the cloud has the old password until the next upload. If another device writes to it before that, the merge opens it with the former key, which stays in memory until the cloud has a file with the new one, the sync ends or a lock comes. Each key has a number. It is kept with the file that was written with the key, under the same lock, and what is sent takes it along. So neither an edit during the upload nor a sync during the change leaves the vault in doubt about which key the copy has. Another device then finds a copy it cannot open. Its sync asks (`SyncQuestion::OtherPassword`) instead of failing, and goes on once the password was changed there to the same one, or the vault was unlocked with the new one.
+**Synced vaults.** The copy in the cloud has the old password until the next upload. If another device writes to it before that, the merge opens it with the former key, which stays in memory until the cloud has a file with the new one, the sync ends or a lock comes. Each key has a number. It is kept with the file that was written with the key, under the same lock, and what is sent takes it along. So neither an edit during the upload nor a sync during the change leaves the vault in doubt about which key the copy has. The first copy in iCloud Drive counts from the moment it is on its way. If it does not come about, the former key goes. A copy that opened with none of the vault's keys has a password of its own, and no former key is kept for it. Another device then finds a copy it cannot open. Its sync asks (`SyncQuestion::OtherPassword`) instead of failing, and goes on once the password was changed there to the same one, or the vault was unlocked with the new one.
 
 `judge` is a parameter with the signature of `judge_master_password` in the first start: the password, and the names somebody would try first. The state adds the name of the vault to them.
 
@@ -24,9 +25,9 @@ What the page of a vault and the Touch ID rows in the new settings need from the
 |---|---|
 | `turn_on_touch_id` | checks the password against the unlocked vault and stores it. A vault that only a key file opens is refused, because there is nothing to keep for it. When no vault had Touch ID before, "With the Mac password as well" goes off, from the lock screen too |
 | `forget_biometric` | deletes the item, or returns `false` and Touch ID stays on |
-| `stored_for`, `remove_vault` | says what there is; the keychain goes first, and if it fails nothing else happens. The sync settings and the place in the list follow, also those of a connection that was being written when the vault was locked. If they stay, so does the vault, and a notice says so. A vault with something unsaved is not removed |
+| `stored_for`, `remove_vault` | says what there is; the keychain goes first, and if it fails nothing else happens. The sync settings and the place in the list follow, also those of a connection that was being written when the vault was locked. If they stay, so does the vault, and a notice says so. A vault that is unlocked again meanwhile stays too, without its sync and its Touch ID, and the notice says what is off. A vault with something unsaved is not removed |
 | `sign_in_after_disconnect`, `disconnect_sync_for` | says whether the Microsoft sign-in goes or which vaults still need it |
-| both `remove_vault` and `disconnect_sync_for` | are refused while another vault is being connected, because ending a sync ends every connection on its way. The answer asks to finish or cancel that first |
+| `remove_vault`, `disconnect_sync_for` and `disconnect_sync` of the old window | are refused while another vault is being connected, because ending a sync ends every connection on its way. The answer asks to finish or cancel that first |
 | `sync_question`, `accept_cost`, `put_off_cost` | the question about the cost of unlocking, with the settings of both sides. The sync rests while it stands, also after "Do not accept" |
 | `unlocked_vault` | everything the page asks about an unlocked vault, in front or behind another one |
 
@@ -50,18 +51,6 @@ Every vault counts as somebody's own. The name and color of a vault, and one tha
 - "One change since then is on this Mac only": FerrisPass knows that the file is ahead and not by how many changes. The sentence has no number.
 - "Up to date" counts from the start of the app. Before the first sync the row says "Not synced since you unlocked it". If the last one was not today, the row says when it was and has no green sign.
 - `start_sharepoint_reconnect`, `start_favicon_download` and setting up a sync work on the vault in front, so their buttons bring it there first.
-
-## Open: a new password while the vault goes to iCloud Drive for the first time
-
-Read in the code, not reproduced. `publish_active_to_icloud` reads the file, writes the copy and saves the settings of the sync in the background. Until it answers, the vault has no sync. It would take this order:
-
-1. The publication reads the file, which has the old password.
-2. A change of the master password reaches the file. `has_cloud_copy` says no, so `take_key` does not keep the former key.
-3. The publication answers and the vault is synced from then on. The number of the key that came with the bytes is dropped there.
-
-The copy in iCloud Drive then has the old password until the next upload, and the page does not say so. The next sync finds the file ahead and uploads it, which ends this. If another device writes to the copy before that, the merge cannot open it here, and the sync asks about another password.
-
-Next: a test that changes the password between the read and the answer. If it shows this, a vault that is being published counts as one with a copy, and the answer takes the number of the key along, as a sync does.
 
 ## To check on a Mac
 

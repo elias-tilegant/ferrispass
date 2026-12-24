@@ -150,11 +150,25 @@ impl AppState {
     }
 
     /// How the last change of the master password of the vault at `target`
-    /// went, until somebody has read it or the vault is unlocked again. A
-    /// change can end behind the lock, so this is there for a locked vault as
-    /// well.
+    /// went, until somebody has read it or the next one begins. A change can
+    /// end behind the lock, so this is there for a locked vault as well.
     pub fn password_change(&self, target: &Path) -> Option<PasswordChange> {
         self.password_changes.get(target).copied()
+    }
+
+    /// The vault was unlocked. Whoever typed the new password knows that it is
+    /// the one, and what else there is to say stays: that the change failed, or
+    /// that Touch ID no longer works.
+    pub(super) fn note_unlocked_with_the_new_password(&mut self, target: &Path) {
+        let says_no_more = matches!(
+            self.password_change(target),
+            Some(PasswordChange::Done {
+                touch_id: TouchIdAfterwards::NotUsed | TouchIdAfterwards::GoesOn,
+            })
+        );
+        if says_no_more {
+            self.password_changes.remove(target);
+        }
     }
 
     /// The user has read how it went. A change that runs goes on.
@@ -198,7 +212,10 @@ impl AppState {
             password,
             ..
         } = change;
-        let has_cloud_copy = self.has_cloud_copy(&target);
+        // One that opened with none of the vault's keys does not need the one
+        // from before either.
+        let is_foreign = self.sync_question(&target) == Some(SyncQuestion::OtherPassword);
+        let has_cloud_copy = self.has_cloud_copy(&target) && !is_foreign;
         let mut written = written;
         if let Some(document) = self.retained_document_mut(&target, session) {
             let is_what_was_written = written == Some(document.generation());
@@ -282,7 +299,18 @@ impl AppState {
         }
     }
 
-    /// Whether there is, or may be, a copy of the vault in a cloud.
+    /// The vault got no copy after all, so there is nothing an old key could
+    /// be good for.
+    pub(super) fn no_copy_came_about(&mut self, target: &Path, session: VaultSessionId) {
+        if !self.has_cloud_copy(target)
+            && let Some(document) = self.document_mut_for_session(target, session)
+        {
+            document.forget_former_keys();
+        }
+    }
+
+    /// Whether there is, or may be, a copy of the vault in a cloud. One that is
+    /// on its way there counts.
     pub(super) fn has_cloud_copy(&self, target: &Path) -> bool {
         let status = if self.is_active_vault(target) {
             Some(&self.sync_status)
@@ -290,6 +318,7 @@ impl AppState {
             self.parked.get(target).map(|parked| &parked.sync_status)
         };
         self.has_sync_binding_for(target)
+            || self.is_being_connected(target)
             || status.is_some_and(|status| !matches!(status, SyncStatus::Disconnected))
     }
 

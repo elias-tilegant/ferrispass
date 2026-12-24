@@ -52,6 +52,7 @@ fn private() -> Facts {
         password_change: None,
         stored: StoredForVault::default(),
         touch_id_is_outdated: false,
+        sensor: true,
         place: None,
         sign_in: SignIn::Unsaid,
         often: Some(900),
@@ -393,7 +394,8 @@ fn a_copy_that_does_not_open_says_what_helps() {
     assert_eq!(
         said(false, Some("/keys/a.keyx")),
         "Mit deiner Schlüsseldatei geht die Kopie in SharePoint nicht auf. \
-         Weißt du nichts davon, trenne den Abgleich."
+         Hast du auf einem anderen Gerät geändert, was sie aufschließt, mach das dort \
+         rückgängig und gleiche noch einmal ab. Sonst trenne den Abgleich."
     );
 }
 
@@ -493,7 +495,7 @@ fn disconnecting_says_what_stays_and_what_becomes_of_the_sign_in() {
     let stays = "Die Datei bleibt, hier und in iCloud Drive.";
     assert_eq!(asks(&facts), format!("{stays} {ends}"));
     facts.file_is_there = false;
-    let stays = "Nur die Kopie in iCloud Drive bleibt.";
+    let stays = "In iCloud Drive bleibt die Kopie.";
     assert_eq!(asks(&facts), format!("{stays} {ends}"));
     let gone = SyncStage::Failed(SyncFailure::FileGone);
     sync_of(&mut facts).stage = gone;
@@ -585,8 +587,14 @@ fn the_step_for_a_new_password_says_who_else_needs_it() {
         Some(format!("{copy} {devices}").into())
     );
     let gone = SyncStage::Failed(SyncFailure::FileGone);
-    let facts = synced(SyncProvider::SharePoint, gone);
-    assert_eq!(facts.new_password_elsewhere(), None);
+    let own = SyncStage::Question(SyncQuestion::OtherPassword);
+    for stage in [gone, own] {
+        let mut facts = synced(SyncProvider::SharePoint, stage);
+        assert_eq!(facts.new_password_elsewhere(), None);
+        // The file is in a cloud as well, and that one takes it along.
+        facts.in_icloud = true;
+        assert_eq!(facts.new_password_elsewhere(), Some(devices.into()));
+    }
 }
 
 #[test]
@@ -845,6 +853,7 @@ fn every_vault(mut look: impl FnMut(&Facts)) {
                                         sync: is_synced,
                                     },
                                     touch_id_is_outdated,
+                                    sensor: pick(number, &BOTH),
                                     place,
                                     sign_in: pick(
                                         number,
@@ -936,8 +945,9 @@ fn check(facts: &Facts) {
     );
     let copy_stays = words
         .iter()
-        .any(|it| it.contains("Only the copy in") && it.contains(" stays"));
+        .any(|it| it.starts_with("In ") && it.contains(" the copy stays."));
     same(copy_stays, copy && !file, "the copy stays if it is there");
+    must(!has("Only the copy"), "other things can stay as well");
 
     // What goes out, and what is still here.
     let goes_out = matches!(
@@ -976,13 +986,21 @@ fn check(facts: &Facts) {
         has_password && on && !outdated,
         "Touch ID goes on with a password that fits",
     );
-    let old = "still has the old master password";
-    let told = words.iter().filter(|words| words.contains(old)).count();
+    let old = [
+        "still has the old master password",
+        "old master password is still in",
+    ];
+    let tells = |words: &&String| old.iter().any(|old| words.contains(old));
+    let told = words.iter().filter(tells).count();
     if open.is_some() {
         must(told == usize::from(has_password && outdated), "said once");
     }
     must(told == 0 || outdated, "it has the old one");
     must(!has("Touch ID is off") || !on, "Touch ID is off");
+    must(
+        facts.sensor || !(has("on again")),
+        "nobody can turn it on without a sensor",
+    );
     must(
         !has("Touch ID works") || (on && !outdated),
         "Touch ID works",
@@ -1004,13 +1022,18 @@ fn check(facts: &Facts) {
     );
     let is_done = matches!(facts.password_change, Some(PasswordChange::Done { .. }));
     let old_password = sync.is_some_and(|sync| sync.old_password);
+    let has_its_own = stage == Some(SyncStage::Question(SyncQuestion::OtherPassword));
     let shows_result = open.is_none() || has_password;
     same(
         has("still has the old one."),
-        is_done && old_password && copy && shows_result,
+        is_done && old_password && copy && !has_its_own && shows_result,
         "the copy has the old password until it is synced",
     );
-    same(has("With the next sync the copy"), copy, "the copy gets it");
+    same(
+        has("With the next sync the copy"),
+        copy && !has_its_own,
+        "the copy gets it",
+    );
 
     // Nobody hears of a cloud that no vault is in.
     let microsoft = facts.any_in_sharepoint;

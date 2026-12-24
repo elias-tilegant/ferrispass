@@ -27,7 +27,7 @@ use chrono::{DateTime, Local};
 use gpui::{App, Entity, SharedString};
 
 use super::new_password::{self, Now};
-use super::{Note, Tone, change, say, say_if_any};
+use super::{Note, Tone, change, say, say_if_any, touch_id};
 use crate::app::services::settings::SettingsStore;
 use crate::app::{
     AppState, FaviconDownloadStatus, PasswordChange, SignInAfterwards, StoredForVault, SyncFailure,
@@ -62,6 +62,8 @@ pub struct Facts {
     pub stored: StoredForVault,
     /// Touch ID still has the master password from before the last change.
     pub touch_id_is_outdated: bool,
+    /// This Mac has a sensor for it.
+    pub sensor: bool,
     /// Where the copy is, for a locked vault as well. `None` without a sync,
     /// and when nobody can read where.
     pub place: Option<SyncProvider>,
@@ -319,6 +321,7 @@ impl Facts {
             open,
             password_change: state.password_change(path),
             touch_id_is_outdated: state.touch_id_is_outdated(path),
+            sensor: touch_id::has_sensor(state),
             place,
             stored: state.stored_for(path),
             sign_in: match state.sign_in_after_disconnect(path) {
@@ -387,6 +390,14 @@ impl Facts {
         self.place.filter(|_| !is_gone).map(place_name)
     }
 
+    /// The copy, unless it has a password of its own. That one got it on
+    /// another device, and the next sync does not change it.
+    fn copy_that_follows(&self) -> Option<&'static str> {
+        let own = SyncStage::Question(SyncQuestion::OtherPassword);
+        let has_its_own = self.sync().is_some_and(|sync| sync.stage == own);
+        self.copy().filter(|_| !has_its_own)
+    }
+
     /// What is left once FerrisPass lets go of the vault.
     fn stays(&self) -> Option<SharedString> {
         match (self.file_is_there, self.copy()) {
@@ -419,7 +430,7 @@ impl Facts {
         let touch_id = if self.touch_id_is_outdated {
             // The result says it as well, right after the change.
             let is_said = new_password::says_that_touch_id_has_the_old(self.password_change);
-            (!is_said).then(|| tr!("vault_settings.touch_id.outdated"))
+            (!is_said).then(|| touch_id::outdated(self.sensor))
         } else {
             let is_on = self.stored.touch_id;
             is_on.then(|| tr!("vault_settings.password.touch_id"))
@@ -443,7 +454,8 @@ impl Facts {
         let now = Now {
             touch_id: self.stored.touch_id,
             touch_id_is_outdated: self.touch_id_is_outdated,
-            old_copy: self.copy().filter(|_| has_the_old),
+            sensor: self.sensor,
+            old_copy: self.copy_that_follows().filter(|_| has_the_old),
         };
         Some(new_password::outcome(self.password_change?, &now))
     }
@@ -452,7 +464,7 @@ impl Facts {
     /// it, and there is nothing to say about a vault that is on this Mac
     /// alone.
     pub fn new_password_elsewhere(&self) -> Option<SharedString> {
-        let copy = self.copy();
+        let copy = self.copy_that_follows();
         let is_elsewhere = copy.is_some() || self.is_in_icloud_drive();
         say_if_any(
             copy.map(|place| tr!("vault_settings.new_password.copy", place = place))
@@ -629,11 +641,19 @@ impl Facts {
             (true, true) => tr!("vault_settings.sync.other_key", place = place),
             (false, _) => tr!("vault_settings.sync.other_key_file", place = place),
         };
-        vec![
-            Some(copy),
-            has_password.then(|| tr!("vault_settings.sync.the_same_here")),
-            Some(tr!("vault_settings.sync.or_disconnect")),
-        ]
+        // A key file cannot be changed here.
+        let way_on = if has_password {
+            [
+                tr!("vault_settings.sync.the_same_here"),
+                tr!("vault_settings.sync.or_disconnect"),
+            ]
+        } else {
+            [
+                tr!("vault_settings.sync.change_it_back"),
+                tr!("vault_settings.sync.else_disconnect"),
+            ]
+        };
+        [copy].into_iter().chain(way_on).map(Some).collect()
     }
 
     fn often(&self, place: SyncProvider, stage: SyncStage) -> Often {

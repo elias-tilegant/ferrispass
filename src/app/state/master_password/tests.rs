@@ -551,7 +551,32 @@ fn a_lock_in_the_middle_ends_the_change_without_the_password(cx: &mut TestAppCon
     });
     assert!(app.is_settled(cx));
     app.unlock(&file, NEW, cx);
-    assert_eq!(app.result(&file, cx), None, "whoever got in knows");
+    assert_eq!(app.result(&file, cx), Some(done), "nobody has read it");
+}
+
+/// Whoever typed the new password knows that it is the one. That the change
+/// failed or that Touch ID is off is something they do not know from that.
+#[gpui::test]
+fn an_unlock_ends_only_what_it_says_itself(cx: &mut TestAppContext) {
+    use TouchIdAfterwards::{GoesOn, KeepsTheOld, NotUsed, TurnedOff};
+    let app = bench(cx);
+    let file = app.open("personal.kdbx", cx);
+    let done = |touch_id| PasswordChange::Done { touch_id };
+    for (change, stays) in [
+        (done(NotUsed), false),
+        (done(GoesOn), false),
+        (done(TurnedOff), true),
+        (done(KeepsTheOld), true),
+        (PasswordChange::Failed(SaveTrouble::NoRoom), true),
+        (PasswordChange::Running, true),
+    ] {
+        assert!(app.lock(cx));
+        app.state.update(cx, |state, _| {
+            state.password_changes.insert(file.path.clone(), change);
+        });
+        app.unlock(&file, OLD, cx);
+        assert_eq!(app.result(&file, cx), stays.then_some(change), "{change:?}");
+    }
 }
 
 #[gpui::test]

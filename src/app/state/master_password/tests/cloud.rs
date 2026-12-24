@@ -535,3 +535,101 @@ fn the_old_password_ends_with_the_sync(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(former_keys(&app, &file, cx), 0);
 }
+
+/// A vault gets its first copy while its password changes. Whichever comes
+/// first: as long as the copy opens with the old password alone, the vault
+/// keeps the key for it, and not for longer.
+#[gpui::test(iterations = 40)]
+fn a_first_copy_has_the_key_that_was_sent(cx: &mut TestAppContext) {
+    for copy_first in [true, false] {
+        let app = bench(cx);
+        let file = app.open("personal.kdbx", cx);
+        let cloud = TestCloud::with(Vec::new());
+        let publish = |cx: &mut TestAppContext| {
+            app.state.update(cx, |state, cx| {
+                state.publish_active_to_icloud("/nowhere/personal.kdbx".into(), cx);
+                assert!(state.is_being_connected(&file.path));
+            });
+        };
+        if copy_first {
+            publish(cx);
+        }
+        app.start(&file, OLD, NEW, cx).expect("it begins");
+        if !copy_first {
+            publish(cx);
+        }
+        cx.run_until_parked();
+        assert!(app.session_has(&file, NEW, cx));
+        assert!(app.state.read_with(cx, |state, _| {
+            state.has_sync_binding_for(&file.path) && state.connecting.is_none()
+        }));
+        let opens = |password| {
+            Database::parse(&cloud.copy(), DatabaseKey::new().with_password(password)).is_ok()
+        };
+        assert_ne!(opens(OLD), opens(NEW));
+        assert_eq!(former_keys(&app, &file, cx), usize::from(opens(OLD)));
+
+        // Another device can still write to it, and the next sync ends that.
+        let theirs = if opens(OLD) { OLD } else { NEW };
+        cloud.put(with_theirs(&cloud.copy(), theirs));
+        app.state.update(cx, |state, cx| state.sync_now(cx));
+        cx.run_until_parked();
+        assert_eq!(former_keys(&app, &file, cx), 0);
+        assert_eq!(entries(&file, NEW), 2);
+    }
+}
+
+/// A first copy that was given up or did not work leaves no old key behind.
+#[gpui::test]
+fn no_first_copy_leaves_no_old_key(cx: &mut TestAppContext) {
+    for cancelled in [true, false] {
+        let app = bench(cx);
+        let file = app.open("personal.kdbx", cx);
+        let (session, operation) = app.state.update(cx, |state, _| {
+            let operation = state.connect_operations.advance();
+            state.connecting = Some((file.path.clone(), operation));
+            (state.sync_session_for(&file.path), operation)
+        });
+        app.change(&file, cx);
+        assert_eq!(former_keys(&app, &file, cx), 1, "it may be there");
+        app.state.update(cx, |state, _| {
+            if cancelled {
+                state.unwind_connect_flow();
+            }
+            let error = crate::sync::service::ServiceError::LocalVault("no".into());
+            let session = session.expect("unlocked");
+            state.apply_icloud_publish_result(&file.path, session, operation, Err(error));
+        });
+        assert_eq!(former_keys(&app, &file, cx), 0, "cancelled: {cancelled}");
+    }
+}
+
+/// A copy that opened with none of the vault's keys has a password of its own.
+/// The one from before is no use for it.
+#[gpui::test]
+fn a_copy_with_its_own_password_needs_no_old_key(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("personal.kdbx", cx);
+    let cloud = bind_to(&app, &file, cx);
+    let mut database = Database::parse(&cloud.copy(), DatabaseKey::new().with_password(OLD))
+        .expect("the copy opens");
+    let mut foreign = Vec::new();
+    database.root_mut().add_entry();
+    database
+        .save(
+            &mut foreign,
+            DatabaseKey::new().with_password("SENTINEL-THIRD"),
+        )
+        .expect("its bytes");
+    cloud.put(foreign);
+    app.state.update(cx, |state, cx| state.sync_now(cx));
+    cx.run_until_parked();
+    let question = |cx: &TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| state.sync_question(&file.path))
+    };
+    assert_eq!(question(cx), Some(SyncQuestion::OtherPassword));
+    app.change(&file, cx);
+    assert_eq!(former_keys(&app, &file, cx), 0);
+    assert_eq!(question(cx), Some(SyncQuestion::OtherPassword));
+}
