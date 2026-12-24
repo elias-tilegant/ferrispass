@@ -545,6 +545,15 @@ impl Editor {
         }
     }
 
+    /// A long text that nobody is in shows how it begins. The input would
+    /// leave it where the cursor was.
+    fn show_from_the_start(&self, id: usize, cx: &mut Context<MainView>) {
+        let field = self.boxes.iter().find(|field| field.id == id);
+        if let Some(state) = field.and_then(|field| field.line()) {
+            state.update(cx, |state, cx| state.set_selected_range(0..0, cx));
+        }
+    }
+
     /// Puts the cursor back to where it was last, or into the name.
     pub(super) fn go_to_the_last(&mut self, window: &mut Window, cx: &mut Context<MainView>) {
         let last = self.last.clone().filter(|key| self.has(key));
@@ -668,6 +677,10 @@ impl MainView {
             }
             InputEvent::Blur => {
                 editor.leave(id, window, cx);
+                // Another app in front takes the focus for a while only.
+                if window.is_window_active() {
+                    editor.show_from_the_start(id, cx);
+                }
                 self.lay_out_form(window, cx);
             }
             // One that is held down goes on by one field and no further.

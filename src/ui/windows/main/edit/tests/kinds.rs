@@ -152,6 +152,19 @@ fn the_number_of_a_card_shows(cx: &mut TestAppContext) {
 
 /// A day nobody can read is gone with the field it was typed into, and a card
 /// does not ask about it.
+/// The picture of a website stays with the login. A card has its own sign.
+#[gpui::test]
+fn the_picture_is_that_of_the_kind(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Savings");
+    let has_one = |cx: &mut TestAppContext| app.form(cx, |form| form.picture_now().is_some());
+    assert!(has_one(cx));
+    app.choose(cx, EditKind::Card);
+    assert!(!has_one(cx));
+    app.choose(cx, EditKind::Login);
+    assert!(has_one(cx));
+}
+
 #[gpui::test]
 fn an_odd_day_does_not_follow_into_a_card(cx: &mut TestAppContext) {
     let app = open(cx, home());

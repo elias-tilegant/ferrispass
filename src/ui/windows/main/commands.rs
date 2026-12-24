@@ -9,9 +9,9 @@
 //! ([`MainView::hand_over`]).
 //!
 //! While an entry is edited, the commands that use or change it do nothing.
-//! Those that lead away from it wait until nothing can be lost, and the ones
-//! that take the vault from the screen are caught on their way down
-//! ([`before_leaving`]).
+//! Those that lead away from it wait until nothing can be lost. The ones that
+//! take the vault from the screen belong to the shell, which asks the editor
+//! first ([`MainView::holds_back`]).
 //!
 //! Return, Escape and the arrow keys have a second meaning on the element
 //! that has the focus: Return presses the button, and the arrows move in a
@@ -31,12 +31,11 @@ use gpui_component::input;
 
 use super::{MainView, menu::OpenMenu};
 use crate::app::actions::{
-    APP_CONTEXT, AddSharePointVault, CopyCode, CopyPassword, CopyUrl, CopyUsername,
-    CopyUsernameFormerKey, DeleteEntry, DuplicateEntry, EditEntry, FocusSearch, GeneratePassword,
-    LockVault, MAIN_CONTEXT, MainCopyInField, MainEscape, MainFirst, MainLast, MainMoveDown,
-    MainMoveUp, MainPrimary, MainShowPassword, MainToggleSidebar, MainToggleStar, MainUndo,
-    MoveEntryToGroup, NewEntry, OpenAddVault, OpenConnect, OpenReconnect, OpenVault,
-    OpenVaultSwitcher, PerformAutoTypeForSelected, SaveVault,
+    APP_CONTEXT, CopyCode, CopyPassword, CopyUrl, CopyUsername, CopyUsernameFormerKey, DeleteEntry,
+    DuplicateEntry, EditEntry, FocusSearch, GeneratePassword, MAIN_CONTEXT, MainCopyInField,
+    MainEscape, MainFirst, MainLast, MainMoveDown, MainMoveUp, MainPrimary, MainShowPassword,
+    MainToggleSidebar, MainToggleStar, MainUndo, MoveEntryToGroup, NewEntry,
+    PerformAutoTypeForSelected, SaveVault,
 };
 use crate::platform::key_repeat;
 use crate::tr;
@@ -196,13 +195,6 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
         main.save_entry(window, cx);
         Then::Done
     });
-    let root = before_leaving::<LockVault>(root, view);
-    let root = before_leaving::<OpenVault>(root, view);
-    let root = before_leaving::<OpenVaultSwitcher>(root, view);
-    let root = before_leaving::<OpenAddVault>(root, view);
-    let root = before_leaving::<OpenConnect>(root, view);
-    let root = before_leaving::<OpenReconnect>(root, view);
-    let root = before_leaving::<AddSharePointVault>(root, view);
 
     // The typing into another window is the old code's.
     let root = on(root, view, |main, _: &PerformAutoTypeForSelected, _, cx| {
@@ -235,17 +227,6 @@ fn on<A: Action>(
         }
         main.close_menu(window, cx);
         run(main, action, window, cx)
-    })
-}
-
-/// A command that takes the vault from the screen. It waits while an entry is
-/// edited and something could be lost.
-fn before_leaving<A: Action>(root: Div, view: &Entity<MainView>) -> Div {
-    let view = view.clone();
-    root.capture_action(move |command: &A, window, cx| {
-        if view.update(cx, |main, cx| main.holds_command(command, window, cx)) {
-            cx.stop_propagation();
-        }
     })
 }
 

@@ -89,6 +89,27 @@ impl MainView {
     }
 }
 
+impl Editor {
+    /// The kind as the list has it.
+    fn list_kind(&self) -> ListKind {
+        match self.session.kind() {
+            EditKind::Login => ListKind::Web,
+            EditKind::Note => ListKind::Note,
+            EditKind::Wifi => ListKind::Wifi,
+            EditKind::Card => ListKind::Card,
+            EditKind::Server => ListKind::Server,
+            EditKind::Remote => ListKind::Remote,
+            EditKind::Sap => ListKind::Sap,
+        }
+    }
+
+    /// The picture of the entry, for as long as it is of the kind that has it.
+    pub(super) fn picture_now(&self) -> Option<&Picture> {
+        let kind = self.list_kind();
+        self.picture.as_ref().filter(|picture| picture.kind == kind)
+    }
+}
+
 impl MainView {
     fn keep_the_picture(&mut self) {
         let edited = self.edited();
@@ -301,20 +322,11 @@ impl Form<'_> {
     }
 
     fn tile(&self) -> EntryTile {
-        let kind = match self.editor.session.kind() {
-            EditKind::Login => ListKind::Web,
-            EditKind::Note => ListKind::Note,
-            EditKind::Wifi => ListKind::Wifi,
-            EditKind::Card => ListKind::Card,
-            EditKind::Server => ListKind::Server,
-            EditKind::Remote => ListKind::Remote,
-            EditKind::Sap => ListKind::Sap,
-        };
+        let kind = self.editor.list_kind();
         let sid = (kind == ListKind::Sap)
             .then(|| Sid::parse(self.said(KEY_SID).trim()))
             .flatten();
-        let picture = self.editor.picture.as_ref();
-        let picture = picture.filter(|picture| picture.kind == kind);
+        let picture = self.editor.picture_now();
         let icon = picture.and_then(|picture| picture.icon.clone());
         let letter = picture.and_then(|picture| picture.letter.clone());
         if kind == ListKind::Web && icon.is_none() && letter.is_none() {

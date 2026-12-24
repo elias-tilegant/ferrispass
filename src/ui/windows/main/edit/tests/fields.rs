@@ -97,8 +97,33 @@ fn the_input_shows_what_is_kept_of_a_text(cx: &mut TestAppContext) {
     assert_eq!(app.value(cx, sid), "NHX");
 }
 
-/// Tab goes through everything there is and comes back, and never gets stuck
-/// in a field.
+/// Who leaves a field sees its text from the start. Another app in front does
+/// not count: they come back to where they were.
+#[gpui::test]
+fn a_long_text_shows_its_start_again(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    let to_the_front = |cx: &mut TestAppContext| {
+        app.with(cx, |_, window, _| window.activate_window());
+        cx.run_until_parked();
+    };
+    let at = |cx: &mut TestAppContext| {
+        app.view.read_with(cx, |view, cx| {
+            let editor = view.editor.as_ref().expect("the editor is open");
+            let field = editor.at(&Editor::name()).expect("the name");
+            field.line().expect("a line").read(cx).cursor()
+        })
+    };
+    to_the_front(cx);
+    app.edit_entry(cx, "Savings");
+    app.typed(cx, "X");
+    assert_eq!(at(cx), "SavingsX".len());
+    app.see(cx).deactivate_window();
+    assert_eq!(at(cx), "SavingsX".len());
+    to_the_front(cx);
+    app.keys(cx, "tab");
+    assert_eq!(at(cx), 0);
+}
+
 /// The three fields of a server show what is saved, whichever of them it was
 /// typed into.
 #[gpui::test]
@@ -151,6 +176,8 @@ fn a_value_sap_gui_cannot_take_has_a_hint(cx: &mut TestAppContext) {
     assert!(notes(cx));
 }
 
+/// Tab goes through everything there is and comes back, and never gets stuck
+/// in a field.
 #[gpui::test]
 fn tab_reaches_every_field(cx: &mut TestAppContext) {
     let app = open(cx, family());

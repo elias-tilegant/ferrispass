@@ -1550,6 +1550,9 @@ impl RenderOnce for EditNote {
             .flex()
             .flex_wrap()
             .items_center()
+            // As far as the verbs are from one another. The words reach
+            // beyond their own end, see above.
+            .gap_x(u(dimension::SPACE_6 + dimension::SPACE_8))
             .child(note)
             .child(
                 div()

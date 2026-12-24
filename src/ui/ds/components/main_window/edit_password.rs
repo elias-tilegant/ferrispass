@@ -862,6 +862,8 @@ impl RenderOnce for OtherVersion {
         self.secret = self
             .secret
             .map(|(secret, made_of)| as_number(secret, made_of, number));
+        let secret_shows = self.secret.is_some();
+        let opens = self.open.as_ref().is_some_and(|value| !value.is_empty());
         // "Password, from 10:41" is what the eye shows.
         let name = format!("{}, {}", self.field, self.words);
         let state = if self.secret.is_some() || self.open.is_some() {
@@ -927,8 +929,10 @@ impl RenderOnce for OtherVersion {
         )
         .child(div().flex().flex_1().min_w(px(0.)).child(shown));
         // Beside narrow labels there is no room for all of it, so the verb
-        // stands below, with its word on the axis.
-        let below = shape.narrow() && !shape.stacked();
+        // stands below, with its word on the axis. Under a label there is
+        // enough for a few dots and not for a value.
+        let is_read = secret_shows || opens;
+        let below = shape.narrow() && (!shape.stacked() || is_read);
         let take = self.take.in_shape(shape);
         let row = div()
             .flex()
@@ -1598,6 +1602,29 @@ mod tests {
                 "{step:?}"
             );
             assert_eq!(verb.top() > line.top() + px(20.), below, "{step:?}");
+        }
+    }
+
+    /// Where a label stands over its field, a value to read has a line for
+    /// itself. Beside the verb it would break after a few letters.
+    #[gpui::test]
+    fn a_value_does_not_share_the_little_room(cx: &mut TestAppContext) {
+        for shown in [false, true] {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(13.));
+                let take = QuietVerb::new("take", "Take the other one").on_click(|_, _, _| {});
+                let shape = EntryShape::of(EntryStep::Stacked);
+                let other = OtherVersion::new("other", shape, "Elsewhere", "Name", take);
+                let other = if shown {
+                    other.revealed(secret(SECRET), false)
+                } else {
+                    other.open("Harbor savings bank")
+                };
+                div().w(px(300.)).child(other).into_any_element()
+            });
+            let line = cx.debug_bounds("fp-other-version").expect("the line");
+            let verb = cx.debug_bounds("fp-quiet-verb").expect("the verb");
+            assert!(verb.top() > line.top() + px(20.), "shown: {shown}");
         }
     }
 }

@@ -4,7 +4,7 @@
 //! done once nothing can be lost any more: at once, after the question in the
 //! bar, or after a save that got into the file.
 
-use gpui::{Action, App, Context, Window};
+use gpui::{App, Context, Window};
 
 use super::{Editor, MainView};
 use crate::app::EditorDiscard;
@@ -145,28 +145,10 @@ impl MainView {
         self.leave_then(Self::back_to_reading, window, cx);
     }
 
-    /// A command that takes the vault from the screen. With changes that would
-    /// be lost it waits for the answer, and runs again after it.
-    pub(in crate::ui::windows::main) fn holds_command(
-        &mut self,
-        command: &dyn Action,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if !self.would_lose(window, cx) {
-            return false;
-        }
-        let command = command.boxed_clone();
-        let again = move |_: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            window.dispatch_action(command, cx);
-        };
-        self.ask_first(Box::new(again), window, cx);
-        true
-    }
-
-    /// The same for what comes from outside the window, such as Quit in the
-    /// menu bar. What lies over the editor closes, or nobody could see the
-    /// question.
+    /// The gate for what takes the vault from the screen, whether it comes
+    /// from this window or from the menu bar. With changes that would be lost
+    /// it waits for the answer, and `then` runs after it. What lies over the
+    /// editor closes, or nobody could see the question.
     pub(crate) fn holds_back(&mut self, then: fn(&mut App), cx: &mut Context<Self>) -> bool {
         if !self.has_unsaved_entry() {
             return false;

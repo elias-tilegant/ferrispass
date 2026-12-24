@@ -8,6 +8,8 @@ use std::time::Duration;
 use super::*;
 use crate::app::EditorState;
 use crate::app::editor::Addition;
+use crate::app::kinds::{KEY_CVV, KEY_HOLDER, KEY_NUMBER, KEY_PIN, KEY_SSID};
+use crate::ui::ds::components::main_window::KindPick;
 use crate::ui::vm::main::EntryKey;
 use crate::ui::vm::question::QUESTION_RESTS;
 
@@ -42,6 +44,9 @@ const FIELDS: [EntryField; 5] = [
     EntryField::Notes,
 ];
 
+/// What a card and a network have on top.
+const OWN_LINES: [&str; 5] = [KEY_NUMBER, KEY_CVV, KEY_PIN, KEY_HOLDER, KEY_SSID];
+
 /// What a step may do to the vault.
 #[derive(Clone, Copy, PartialEq)]
 enum May {
@@ -70,13 +75,19 @@ impl Run {
                 let opened = state.document_for_test().open_entry(&id);
                 let opened = opened.expect("the entry");
                 let fields = opened.fields();
-                let look = vec![
+                let mut look = vec![
                     fields.title.clone(),
                     fields.username.clone(),
                     fields.password.to_string(),
                     fields.url.clone(),
                     fields.notes.clone(),
                 ];
+                look.extend(OWN_LINES.iter().map(|key| {
+                    let field = fields.custom_fields.iter().find(|field| field.key == *key);
+                    field
+                        .map(|field| field.value.to_string())
+                        .unwrap_or_default()
+                }));
                 (id, look)
             };
             ids.into_iter().map(look).collect()
@@ -91,7 +102,8 @@ impl Run {
                 let proposed = form.session.proposed(&field.clone().into());
                 proposed.filter(|_| text.is_empty()).unwrap_or(text)
             };
-            FIELDS.iter().map(text).collect()
+            let own = OWN_LINES.map(|key| EntryField::Extra(key.to_string()));
+            FIELDS.iter().chain(&own).map(text).collect()
         })
     }
 
@@ -137,7 +149,7 @@ impl Run {
                 _ => May::Nothing,
             };
         }
-        let step = self.dice.below(22);
+        let step = self.dice.below(23);
         self.done.push(step.to_string());
         let app = &self.app;
         match step {
@@ -191,7 +203,11 @@ impl Run {
                 app.open_dialog(cx);
                 self.dialog = true;
             }
-            20 => app.wait(cx, Duration::from_secs(self.dice.below(70) as u64)),
+            20 => {
+                let pick = KindPick::Kind(self.dice.below(5));
+                app.with(cx, |view, window, cx| view.pick_kind(pick, window, cx));
+            }
+            21 => app.wait(cx, Duration::from_secs(self.dice.below(70) as u64)),
             _ => {
                 // Somebody wants to see another entry.
                 let ids: Vec<_> = self.stored(cx).into_keys().collect();
@@ -216,10 +232,7 @@ impl Run {
         });
         for key in secrets {
             let (is_in, shows) = self.app.form(cx, |form| {
-                (
-                    form.cursor.as_ref() == Some(&key),
-                    form.shown.as_ref() == Some(&key),
-                )
+                (form.cursor.as_ref() == Some(&key), form.shows(&key))
             });
             if !is_in {
                 assert_eq!(self.app.input(cx, key.clone()), "", "{done:?}");
