@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use gpui::accesskit::Live;
 use gpui::{
-    AppContext as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
-    VisualTestContext,
+    AppContext as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
+    TestAppContext, VisualTestContext,
 };
 
 use super::super::super::main_window::EntryStep;
@@ -117,6 +117,24 @@ fn focused(days: &Days, cx: &mut VisualTestContext) -> String {
         let has = names.iter().find(|(part, _)| part.is_focused(window));
         has.map(|(_, name)| (*name).to_string()).unwrap_or_default()
     })
+}
+
+fn button_down(cx: &mut VisualTestContext, position: Point<Pixels>) {
+    cx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position,
+        click_count: 1,
+        ..MouseDownEvent::default()
+    });
+}
+
+fn button_up(cx: &mut VisualTestContext, position: Point<Pixels>) {
+    cx.simulate_event(MouseUpEvent {
+        button: MouseButton::Left,
+        position,
+        click_count: 1,
+        ..MouseUpEvent::default()
+    });
 }
 
 /// Draws until the window has heard where the focus went. It hears of that
@@ -257,21 +275,9 @@ fn a_press_outside_closes_the_calendar(cx: &mut TestAppContext) {
     click(cx, "fp-day-field");
     assert!(days.is_open(cx));
     let calendar = cx.debug_bounds("fp-calendar").expect("the calendar");
-    let position = point(calendar.right() + px(40.), calendar.center().y);
-    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
-    cx.simulate_event(MouseDownEvent {
-        button,
-        position,
-        modifiers,
-        click_count: 1,
-        ..MouseDownEvent::default()
-    });
-    cx.simulate_event(MouseUpEvent {
-        button,
-        position,
-        modifiers,
-        click_count: 1,
-    });
+    let beside = point(calendar.right() + px(40.), calendar.center().y);
+    button_down(cx, beside);
+    button_up(cx, beside);
     assert!(!days.is_open(cx));
     assert_eq!(days.picked(), []);
 }
@@ -359,6 +365,31 @@ fn the_calendar_stays_on_the_sheet(cx: &mut TestAppContext) {
         );
         assert!((free.top() - now.top() - up).abs() <= px(0.5), "{less:?}");
     }
+}
+
+/// Only the day with the mark has the focus. A press on another one that ends
+/// beside it has pressed nothing, and the arrows go on from the mark.
+#[gpui::test]
+fn a_day_without_the_mark_never_has_the_keyboard(cx: &mut TestAppContext) {
+    let (days, cx) = days(cx, Some(date(2026, 11, 30)), EntryShape::default());
+    click(cx, "fp-day-field");
+    let other = cx.debug_bounds("fp-day-2026-11-11").expect("a day");
+    button_down(cx, other.center());
+    settle(cx);
+    assert_eq!(focused(&days, cx), "2026-11-30");
+    let month = cx.debug_bounds("fp-calendar-month").expect("the month");
+    button_up(cx, month.center());
+    assert!(days.is_open(cx));
+    assert_eq!(days.picked(), []);
+    cx.simulate_keystrokes("right pagedown enter");
+    assert_eq!(days.picked(), [Some(date(2027, 1, 1))]);
+    // VoiceOver presses them all the same.
+    click(cx, "fp-day-field");
+    let heard = heard::again(cx);
+    let pressable = heard
+        .iter()
+        .filter(|node| node.name.contains("day 2") && node.pressable);
+    assert_eq!(pressable.count(), 42);
 }
 
 /// On a Mac every text of a day makes a formatter. The month keeps its 43

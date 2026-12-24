@@ -4,22 +4,32 @@
 //! open: the arrows go from day to day, Page Up and Page Down from month to
 //! month, Home and End to the ends of a week, Return picks, and Escape closes
 //! it without a change. Tab goes round inside it. The day with the mark has the
-//! focus itself, so VoiceOver reads it as it moves.
+//! focus itself, so VoiceOver reads it as it moves, and no other day can have
+//! it. A key that is held down closes or picks once, and goes no further than
+//! this field.
+//!
+//! The calendar closes when the keyboard leaves it, whoever takes it.
 //!
 //! The weeks start as the region says. Today has a dot, and the days of the
 //! months before and after are paler, but they can be picked as well. macOS
 //! makes a formatter for the text of every day, so the texts of a month stay
 //! while it is shown.
 
+use std::rc::Rc;
+
 use chrono::{Datelike as _, NaiveDate, Weekday};
 use gpui::{
     Anchor, AnyElement, App, BoxShadow, ClickEvent, Context, ElementId, Entity, EventEmitter,
     FocusHandle, Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyBinding,
-    ParentElement as _, Render, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, accesskit::Live, actions, anchored, deferred, div, point,
-    prelude::FluentBuilder as _, px,
+    MouseButton, ParentElement as _, Render, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window,
+    accesskit::{self, Live},
+    actions, anchored, deferred, div, point,
+    prelude::FluentBuilder as _,
+    px,
 };
 
+use super::super::button::{ClickHandler, voiceover_press};
 use super::super::main_window::axis::{Hairline, label, line};
 use super::super::main_window::control::{Press, inside_ring};
 use super::super::main_window::nodes::{announced, spoken};
@@ -518,17 +528,37 @@ impl DayField {
                         .bg(ink.hsla),
                 )
             });
-        // The mark is the focus itself: one handle, and it goes along.
-        let focus = marked.then(|| self.parts.days.clone());
-        let handler = cx.listener(move |this, _: &ClickEvent, window, cx| {
-            this.pick(Some(day), window, cx);
-        });
+        let handler: ClickHandler =
+            Rc::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.pick(Some(day), window, cx);
+            }));
         let id = ElementId::Name(day.format("%Y-%m-%d").to_string().into());
-        let (button, ringed) = Press::new(id, says)
-            .focus(focus)
-            .handler(Some(std::rc::Rc::new(handler)))
-            .make(number, window, cx);
-        spoken(button.aria_selected(chosen))
+        // The mark is the focus itself: one handle, and it goes along. A day
+        // without the mark has none, or a press that ends beside it would leave
+        // the keyboard on a day the arrows do not start from.
+        let (button, ringed) = if marked {
+            let press = Press::new(id, says).focus(Some(self.parts.days.clone()));
+            let (button, ringed) = press.handler(Some(handler)).make(number, window, cx);
+            (spoken(button.aria_selected(chosen)), ringed)
+        } else {
+            let click = handler.clone();
+            let button = number
+                .id(id)
+                .role(Role::Button)
+                .aria_label(says)
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+                .on_a11y_action(accesskit::Action::Click, voiceover_press(handler))
+                .on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    click(event, window, cx);
+                });
+            (spoken(button.aria_selected(chosen)), false)
+        };
+        button
             .debug_selector(move || format!("fp-day-{day}"))
             .children(
                 ringed.then(|| inside_ring(colors.focus_ring.hsla, Some(dimension::RADIUS_SM))),
