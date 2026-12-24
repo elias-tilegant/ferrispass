@@ -4,7 +4,10 @@
 //! Only what was changed in this edit is judged. An odd value from an old file
 //! never stops saving something else.
 
+use chrono::{NaiveDateTime, Utc};
+
 use super::{EditKind, EditSession, FormField};
+use crate::app::kinds::KEY_NETWORK_TYPE;
 use crate::keepass::{EntryField, OneTimeKey, check_one_time_key};
 use crate::launch::sap::{
     KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER, fits_launch_file,
@@ -31,6 +34,8 @@ pub enum Wrong {
     /// Somebody pasted a one-time code where its key belongs.
     CodeNotKey,
     NoKey,
+    /// A card is valid until a month.
+    Month,
 }
 
 /// Something worth saying about a value that can be saved.
@@ -41,6 +46,8 @@ pub enum Remark {
     LaunchFile,
     /// Nor with this value, and there is no other way for it.
     LaunchValue,
+    /// Most networks don't take a password this short or this long.
+    NetworkPassword,
 }
 
 impl Wrong {
@@ -50,6 +57,7 @@ impl Wrong {
             Self::SystemNumber => tr!("editor.check.system_number"),
             Self::CodeNotKey => tr!("editor.check.code_not_key"),
             Self::NoKey => tr!("editor.check.no_key"),
+            Self::Month => tr!("editor.check.month"),
         }
         .to_string()
     }
@@ -62,6 +70,7 @@ impl Remark {
             Self::KeyRecognized => tr!("editor.check.key_recognized"),
             Self::LaunchFile => tr!("editor.check.launch_file"),
             Self::LaunchValue => tr!("editor.check.launch_value"),
+            Self::NetworkPassword => tr!("editor.check.network_password"),
         }
         .to_string()
     }
@@ -74,10 +83,38 @@ pub struct LinePart {
     pub field: Option<EntryField>,
 }
 
+/// What to say under a new password of an entry whose date is over. The date
+/// stays until somebody changes it, and nothing else would tell them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StillExpired {
+    pub text: String,
+    /// The button for another day, see [`EditSession::set_valid_until`].
+    pub new_date: String,
+    /// The button for none at all.
+    pub no_expiry: String,
+}
+
 impl EditSession {
+    /// Whether the entry goes on counting as expired with the new password
+    /// that is in the form.
+    pub fn still_expired(&self) -> Option<StillExpired> {
+        self.still_expired_at(Utc::now().naive_utc())
+    }
+
+    fn still_expired_at(&self, now: NaiveDateTime) -> Option<StillExpired> {
+        let password = EntryField::Password;
+        let is_over = self.fields().expires.is_some_and(|expires| expires <= now);
+        let has_another = !self.text(&password).is_empty() && self.is_changed(&password.into());
+        (is_over && has_another && !self.is_new()).then(|| StillExpired {
+            text: tr!("editor.expired.text").to_string(),
+            new_date: tr!("editor.expired.new_date").to_string(),
+            no_expiry: tr!("editor.expired.no_expiry").to_string(),
+        })
+    }
+
     /// What is wrong with this field, if it was changed.
     pub fn wrong(&self, field: &EntryField) -> Option<Wrong> {
-        let wrong = wrong(self.is_a_system(), field, &self.text(field))?;
+        let wrong = self.wrong_with(field)?;
         self.is_changed(&field.into()).then_some(wrong)
     }
 
@@ -85,9 +122,37 @@ impl EditSession {
     /// wrong.
     pub fn remark(&self, field: &EntryField) -> Option<Remark> {
         let text = self.text(field);
-        let remark = remark(self.is_a_system(), field, &text)?;
-        let is_worth_it = wrong(self.is_a_system(), field, &text).is_none();
+        let is_password = *field == EntryField::Password;
+        let remark = if is_password && self.is_a_network() && !self.fits_the_network(&text) {
+            Remark::NetworkPassword
+        } else {
+            remark(self.is_a_system(), field, &text)?
+        };
+        let is_worth_it = self.wrong_with(field).is_none();
         (is_worth_it && self.is_changed(&field.into())).then_some(remark)
+    }
+
+    fn wrong_with(&self, field: &EntryField) -> Option<Wrong> {
+        if *field == EntryField::Expires {
+            return self.has_no_month().then_some(Wrong::Month);
+        }
+        wrong(self.is_a_system(), field, &self.text(field))
+    }
+
+    fn is_a_network(&self) -> bool {
+        self.kind() == EditKind::Wifi || self.kind_after_saving() == EditKind::Wifi
+    }
+
+    /// WPA takes 8 to 63 characters, or a key of 64 hexadecimal digits. WEP is
+    /// older and has other lengths. A network can also be open.
+    fn fits_the_network(&self, password: &str) -> bool {
+        let is_wep = self
+            .text(extra(KEY_NETWORK_TYPE))
+            .to_lowercase()
+            .contains("wep");
+        let is_key = password.len() == 64 && password.bytes().all(|sign| sign.is_ascii_hexdigit());
+        let length = password.chars().count();
+        is_wep || is_key || matches!(length, 0 | 8..=63)
     }
 
     /// A system stays one while its fields are there, whatever kind the form
@@ -112,12 +177,11 @@ impl EditSession {
         if let Some(row) = unnamed {
             return Some(Unready::NoFieldName(row));
         }
-        let is_a_system = self.is_a_system();
         changes.into_iter().find_map(|change| {
             let FormField::Entry(field) = change else {
                 return None;
             };
-            let wrong = wrong(is_a_system, &field, &self.text(&field))?;
+            let wrong = self.wrong_with(&field)?;
             Some(Unready::Wrong(field, wrong))
         })
     }

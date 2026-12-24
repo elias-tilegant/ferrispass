@@ -6,7 +6,7 @@ use crate::{
 use chrono::{NaiveDateTime, Utc};
 use keepass::{
     Database, DatabaseKey,
-    db::{DatabaseOpenError, EntryId, EntryRef, GroupId, GroupRef, Value, fields},
+    db::{DatabaseOpenError, Entry, EntryId, EntryRef, GroupId, GroupRef, Icon, Value, fields},
 };
 
 /// The six KeePass-standard string fields. Anything stored on `Entry.fields`
@@ -389,7 +389,17 @@ fn entry_from_ref(
         in_recycle_bin,
         auto_type_enabled,
         auto_type_windows,
+        standard_icon: standard_icon(entry),
+        has_files: entry.named_attachments().next().is_some(),
         custom_fields,
+    }
+}
+
+/// The number of the standard icon an entry has, if it has one.
+pub(crate) fn standard_icon(entry: &Entry) -> Option<usize> {
+    match entry.icon() {
+        Some(Icon::BuiltIn(number)) => Some(*number),
+        _ => None,
     }
 }
 
@@ -585,6 +595,32 @@ mod tests {
         assert_eq!(enabled_by_title.get("InheritsEntry"), Some(&false));
         // …but a child's explicit true overrides the parent's false.
         assert_eq!(enabled_by_title.get("ReenabledEntry"), Some(&true));
+    }
+
+    #[test]
+    fn a_snapshot_says_which_icon_an_entry_has_and_that_it_has_files() {
+        let mut db = Database::new();
+        {
+            let mut root = db.root_mut();
+            add_titled_entry(&mut root, "Plain");
+            let mut card = root.add_entry();
+            card.set_unprotected(fields::TITLE, "Card");
+            card.set_icon_builtin(37);
+            let mut contract = root.add_entry();
+            contract.set_unprotected(fields::TITLE, "Contract");
+            contract.add_attachment("Contract.pdf", Value::Unprotected(b"a page".to_vec()));
+        }
+        let snapshot = snapshot_from_database(&db);
+        let said = |title: &str| {
+            let entries = snapshot.entries_recursive().into_iter();
+            let mut entries = entries.filter(|entry| entry.title == title);
+            let entry = entries.next().expect("an entry");
+            (entry.standard_icon, entry.has_files)
+        };
+        assert_eq!(said("Card"), (Some(37), false));
+        assert!(said("Contract").1);
+        assert!(!said("Plain").1);
+        assert_ne!(said("Plain").0, Some(37));
     }
 
     #[test]

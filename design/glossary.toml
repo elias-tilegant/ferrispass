@@ -27,7 +27,7 @@ forbidden_starts = ["Fehler:", "Error:"]
 # NHP 100 or a user name come in through placeholders.
 capitals = [
     "PRD", "QAS", "DEV", "SBX", "SID", "SAP", "GUI", "VPN", "RDP", "SSH",
-    "PIN", "PDF", "QR", "IT", "ID", "OK", "CLI", "URL", "EWM", "S/4",
+    "PIN", "PDF", "QR", "IT", "ID", "OK", "CLI", "URL", "EWM", "S/4", "WLAN",
 ]
 
 # German speaks to the reader with "du". The polite forms are wrong anywhere;
@@ -71,8 +71,8 @@ en = ["Unlock", "Lock", "Open"]
 
 [[term]]
 id = "entry_types"
-de = ["SAP-System", "Fernzugang", "Login", "Server", "Notiz"]
-en = ["SAP system", "Remote access", "Login", "Server", "Note"]
+de = ["SAP-System", "Fernzugang", "Login", "Server", "WLAN", "Karte", "Notiz"]
+en = ["SAP system", "Remote access", "Login", "Server", "Wi-Fi", "Card", "Note"]
 
 [[term]]
 id = "order"
@@ -151,8 +151,8 @@ avoid_en = ["tenant"]
 
 [[term]]
 id = "network"
-de = ["Erst verbinden", "Weg ins Netz"]
-en = ["Connect first", "Way into the network"]
+de = ["Erst verbinden", "Weg ins Netz", "Router"]
+en = ["Connect first", "Way into the network", "router"]
 avoid_de = ["Route"]
 
 [[term]]

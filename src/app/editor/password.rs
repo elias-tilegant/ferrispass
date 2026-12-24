@@ -18,7 +18,10 @@ use crate::{tp, tr};
 pub fn rule_kinds(kind: EditKind) -> &'static [RuleKind] {
     match kind {
         EditKind::Sap => &RuleKind::ALL,
-        EditKind::Login | EditKind::Note | EditKind::Server | EditKind::Remote => {
+        // It gets read out to guests, and typed on a television. Six digits
+        // are too short for a network.
+        EditKind::Wifi => &[RuleKind::Words, RuleKind::EasyToType, RuleKind::Mixed],
+        EditKind::Login | EditKind::Note | EditKind::Card | EditKind::Server | EditKind::Remote => {
             &RuleKind::ALL[1..]
         }
     }
@@ -138,10 +141,10 @@ mod tests {
             let kinds = rule_kinds(kind);
             let is_sap = kind == EditKind::Sap;
             assert_eq!(kinds.contains(&RuleKind::SapGui), is_sap, "{kind:?}");
-            let first = if is_sap {
-                RuleKind::SapGui
-            } else {
-                RuleKind::Mixed
+            let first = match kind {
+                EditKind::Sap => RuleKind::SapGui,
+                EditKind::Wifi => RuleKind::Words,
+                _ => RuleKind::Mixed,
             };
             assert_eq!(kinds[0], first);
             assert_eq!(
@@ -149,6 +152,19 @@ mod tests {
                 PasswordRule::new(first),
                 "{kind:?} starts with the first"
             );
+        }
+    }
+
+    /// Whatever somebody chooses for a network, WPA takes it.
+    #[test]
+    fn a_password_for_a_network_is_one_it_takes() {
+        let offered = rule_kinds(EditKind::Wifi);
+        assert_eq!(offered.len(), 3);
+        for kind in offered {
+            for _ in 0..50 {
+                let length = roll(PasswordRule::new(*kind)).chars().count();
+                assert!((8..=63).contains(&length), "{kind:?}: {length}");
+            }
         }
     }
 

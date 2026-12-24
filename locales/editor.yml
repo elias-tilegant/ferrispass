@@ -129,6 +129,24 @@ editor:
     file:
       en: File
       de: Datei
+    # The name of a Wi-Fi network.
+    network:
+      en: Network
+      de: Netzwerk
+    # The next four are for a card with a number, to pay with or to show who
+    # is a member.
+    card_number:
+      en: Card number
+      de: Kartennummer
+    security_code:
+      en: Security code
+      de: Prüfnummer
+    pin:
+      en: PIN
+      de: PIN
+    holder:
+      en: Name on card
+      de: Name auf der Karte
   # Under a field that was changed, and in the line above all fields.
   check:
     system_number:
@@ -150,6 +168,13 @@ editor:
     launch_value:
       en: With & or = in it, SAP GUI can't be opened from here.
       de: Mit & oder = darin lässt sich SAP GUI von hier nicht öffnen.
+    # The month a card is valid until.
+    month:
+      en: Month and year, for example 11/29.
+      de: Monat und Jahr, zum Beispiel 11/29.
+    network_password:
+      en: Most Wi-Fi networks take 8 to 63 characters.
+      de: Die meisten WLANs nehmen 8 bis 63 Zeichen.
     # What an SAP system lacks. The fields are named by the words below, and
     # each of them is a button.
     missing:
@@ -183,6 +208,18 @@ editor:
     all_there:
       en: Everything is there to sign in.
       de: Alles da zum Anmelden.
+  # An entry that has expired got a new password. The date is still the old
+  # one, and two buttons offer to change that.
+  expired:
+    text:
+      en: Still counts as expired
+      de: Läuft weiter als abgelaufen
+    new_date:
+      en: New date
+      de: Neues Datum
+    no_expiry:
+      en: No expiry
+      de: Kein Ablauf
   # A new password was made for an entry that had one. It is new only in
   # FerrisPass: the website or the system still has the old one.
   step:
@@ -198,6 +235,10 @@ editor:
       website:
         en: on the website
         de: auf der Website
+      # For a Wi-Fi network.
+      router:
+        en: in the router
+        de: im Router
       # A server, by its name.
       host:
         en: on %{name}

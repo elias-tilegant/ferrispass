@@ -18,6 +18,13 @@ fn entry(title: &str, url: &str) -> EntryDraft {
     }
 }
 
+fn cabin() -> EntryDraft {
+    EntryDraft {
+        custom_fields: vec![field("SSID", "Seven Gulls")],
+        ..entry("Cabin", "")
+    }
+}
+
 fn vpn(url: &str) -> EntryDraft {
     EntryDraft {
         custom_fields: vec![field("REMOTE_CLIENT", "Citrix")],
@@ -49,6 +56,7 @@ fn it_says_where_else_the_password_has_to_change() {
             entry("Mail", ""),
             "After saving, change it where you sign in with it too.",
         ),
+        (cabin(), "After saving, change it in the router too."),
         (
             entry("Database", "ssh://mw-db02.north.example:22"),
             "After saving, change it on mw-db02 too.",
@@ -82,6 +90,14 @@ fn every_kind_has_its_sentences_in_german() {
                 "Ändere es nach dem Sichern auch auf der Website.".to_string(),
                 format!("{kept} auf der Website."),
                 format!("{saved} auf der Website."),
+            ],
+        ),
+        (
+            cabin(),
+            [
+                "Ändere es nach dem Sichern auch im Router.".to_string(),
+                format!("{kept} im Router."),
+                format!("{saved} im Router."),
             ],
         ),
         (

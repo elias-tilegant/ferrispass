@@ -30,6 +30,36 @@ fn login() -> EntryDraft {
     }
 }
 
+fn secret(key: &str, value: &str) -> CustomField {
+    let mut field = field(key, value);
+    field.protected = true;
+    field
+}
+
+fn card() -> EntryDraft {
+    EntryDraft {
+        title: "Everyday".into(),
+        expires: Some(chrono::DateTime::UNIX_EPOCH.naive_utc() + chrono::Days::new(21_000)),
+        custom_fields: vec![
+            secret(KEY_NUMBER, "4000 0012"),
+            secret(KEY_CVV, "123"),
+            secret(KEY_PIN, "4711"),
+            field(KEY_HOLDER, "A. Tern"),
+        ],
+        ..EntryDraft::default()
+    }
+}
+
+/// As KeePassDX writes one.
+fn network() -> EntryDraft {
+    EntryDraft {
+        title: "Cabin".into(),
+        password: Zeroizing::new("gulls over the bay".into()),
+        custom_fields: vec![field(KEY_SSID, "Seven Gulls"), field("Type", "WPA2")],
+        ..EntryDraft::default()
+    }
+}
+
 fn server() -> EntryDraft {
     EntryDraft {
         title: "db02".into(),
@@ -46,6 +76,17 @@ fn each_kind_has_its_fields_in_its_order() {
             vec!["Website", "User", "Password", "Notes"],
         ),
         (EditKind::Note, vec!["Note"]),
+        (EditKind::Wifi, vec!["Network", "Password", "Notes"]),
+        (
+            EditKind::Card,
+            vec![
+                "Card number",
+                "Valid until, Security code",
+                "PIN",
+                "Name on card",
+                "Notes",
+            ],
+        ),
         (
             EditKind::Server,
             vec!["Address", "Connect with, Port", "User", "Password", "Notes"],
@@ -89,7 +130,7 @@ fn the_table_has_every_kind_once_and_the_notes_last() {
         assert!(!german.0.is_empty() && !english.0.is_empty());
         assert_eq!(german.1.len(), english.1.len());
     }
-    assert_eq!(EditKind::from_key("wifi"), None);
+    assert_eq!(EditKind::from_key("passport"), None);
 }
 
 /// Every kind changed into every other one, and back. It is a change only
@@ -101,13 +142,17 @@ fn changing_the_kind_loses_nothing() {
     let mut sap = system();
     sap.url = "https://sap.example".into();
     sap.otp = Zeroizing::new("JBSWY3DPEHPK3PXP".into());
-    for fields in [login(), server(), remote, sap] {
+    let mut card = card();
+    card.password = Zeroizing::new("portal".into());
+    for fields in [login(), server(), remote, sap, card, network()] {
         for kind in EditKind::ALL {
             let mut editor = editor(&fields);
             let fields = editor.fields().clone();
             let from = editor.kind();
+            let before = editor.text(EntryField::Expires);
             editor.set_kind(kind);
             assert_eq!(*editor.fields(), fields, "{from:?} to {kind:?}");
+            assert_eq!(editor.text(EntryField::Expires), before, "{kind:?}");
             let shown: Vec<FormField> = editor
                 .lines()
                 .into_iter()
@@ -126,6 +171,7 @@ fn changing_the_kind_loses_nothing() {
                 EntryField::Url,
                 EntryField::Notes,
                 EntryField::OneTimeCode,
+                EntryField::Expires,
             ]
             .into_iter()
             .chain(extras)
@@ -389,6 +435,7 @@ fn an_address_that_says_the_same_is_not_written() {
     mail.set_kind(EditKind::Server);
     mail.set_text(FormField::Address, "https://mail.example");
     assert!(!mail.has_changes());
+    assert_eq!(mail.fields().url, " https://mail.example ");
     mail.set_text(FormField::Port, "2222");
     assert_eq!(mail.changes(), [FormField::Kind, FormField::Address]);
     mail.take_back(&FormField::Address);
@@ -561,6 +608,10 @@ fn a_field_that_is_being_named_stays_in_its_place() {
         for name in ["SAP_SI", KEY_SID, "SAP_SID2"] {
             new.set_extra(0, field(name, value));
             assert_eq!(names(&new), [name], "{kind:?} {value:?}");
+            let slots = new.lines().into_iter().flatten();
+            let of_this_name = slots.filter(|slot| slot.field == extra(name));
+            let is_a_place = kind == EditKind::Sap && name == KEY_SID;
+            assert_eq!(of_this_name.count(), 1 + usize::from(is_a_place), "{name}");
         }
         new.set_extra(0, field(KEY_SID, value));
         let slots: Vec<Slot> = new.lines().into_iter().flatten().collect();
@@ -723,4 +774,97 @@ fn a_slot_does_not_print_its_label() {
         text.contains("own") && !text.contains("Geheimnis"),
         "{text}"
     );
+}
+
+#[test]
+fn a_card_and_a_network_show_what_another_app_wrote() {
+    let editor_of_a_card = editor(&card());
+    assert_eq!(editor_of_a_card.kind(), EditKind::Card);
+    let lines = [
+        "Card number",
+        "Valid until, Security code",
+        "PIN",
+        "Name on card",
+        "Notes",
+    ];
+    assert_eq!(labels(&editor_of_a_card), lines);
+    let additions = [Addition::Tags, Addition::OwnField, Addition::File];
+    assert_eq!(editor_of_a_card.additions(), additions);
+
+    // How the network is encrypted is a field like any other.
+    let editor = editor(&network());
+    assert_eq!(editor.kind(), EditKind::Wifi);
+    assert_eq!(labels(&editor), ["Network", "Password", "-Type", "Notes"]);
+    assert!(!editor.additions().contains(&Addition::OneTimeCode));
+}
+
+/// "PIN" and "Number" are words, and "SAP_HOST" is not. Only an entry that is
+/// or was a card here has a place for them.
+#[test]
+fn an_own_field_that_is_called_like_one_of_a_card_stays_an_own_field() {
+    let mut fields = login();
+    fields.custom_fields = vec![field(KEY_HOLDER, ""), field(KEY_PIN, "4711")];
+    let mut bank = editor(&fields);
+    let own = |editor: &EditSession| -> Vec<(Option<usize>, String)> {
+        let slots = editor.lines().into_iter().flatten();
+        let extra =
+            slots.filter(|slot| matches!(slot.field, FormField::Entry(EntryField::Extra(_))));
+        extra.map(|slot| (slot.own, slot.label)).collect()
+    };
+    let rows = [
+        (Some(0), KEY_HOLDER.to_string()),
+        (Some(1), KEY_PIN.to_string()),
+    ];
+    assert_eq!(own(&bank), rows);
+    // It is one change to give it another name.
+    bank.set_extra(1, field("Phone PIN", "4711"));
+    assert_eq!(bank.changes(), [extra("Phone PIN")]);
+    bank.take_back(&extra("Phone PIN"));
+
+    bank.set_kind(EditKind::Card);
+    assert!(own(&bank).iter().all(|(row, _)| row.is_none()));
+    // Now it is the card's, also while another kind is shown.
+    bank.set_kind(EditKind::Login);
+    assert_eq!(own(&bank), [(None, "PIN".to_string())]);
+}
+
+#[test]
+fn the_number_of_a_card_can_be_read_and_the_other_two_are_dots() {
+    let dots = |editor: &EditSession, key: &str| editor.shows_dots(&extra(key));
+    // An empty one is a secret as well: dots from the first digit on.
+    for editor in [editor(&card()), new_editor(EditKind::Card)] {
+        assert!(!dots(&editor, KEY_NUMBER));
+        assert!(dots(&editor, KEY_CVV) && dots(&editor, KEY_PIN));
+        assert!(!dots(&editor, KEY_HOLDER));
+    }
+    // KeePassDX leaves nothing open that is a secret, but another app may.
+    let mut open = card();
+    open.custom_fields[2].protected = false;
+    assert!(dots(&editor(&open), KEY_PIN));
+
+    let mut mail = login();
+    mail.custom_fields = vec![secret(KEY_NUMBER, "0042")];
+    let mail = editor(&mail);
+    assert!(dots(&mail, KEY_NUMBER), "nobody's card");
+    assert!(mail.shows_dots(&EntryField::Password.into()));
+    let mut bank = login();
+    bank.custom_fields = vec![field(KEY_PIN, "4711")];
+    assert!(!dots(&editor(&bank), KEY_PIN), "as the entry has it");
+    assert!(!mail.shows_dots(&EntryField::Username.into()));
+    assert!(!mail.shows_dots(&FormField::Tags));
+}
+
+#[test]
+fn a_network_can_go_by_its_own_name() {
+    let mut cabin = new_editor(EditKind::Wifi);
+    let title = FormField::from(EntryField::Title);
+    assert_eq!(cabin.proposed(&title), None);
+    cabin.set_text(extra(KEY_SSID), " Seven Gulls ");
+    assert_eq!(cabin.proposed(&title).as_deref(), Some("Seven Gulls"));
+    cabin.set_text(&title, "Cabin");
+    assert_eq!(cabin.proposed(&title), None);
+    // A card has nothing that could stand in a list.
+    let mut card = new_editor(EditKind::Card);
+    card.set_text(extra(KEY_NUMBER), "4000 0012");
+    assert_eq!(card.proposed(&title), None);
 }

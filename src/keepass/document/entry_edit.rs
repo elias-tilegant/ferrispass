@@ -27,7 +27,7 @@ use super::{
     next_change_time,
 };
 use crate::domain::CustomField;
-use crate::keepass::repository::{STANDARD_FIELDS, collect_custom_fields};
+use crate::keepass::repository::{STANDARD_FIELDS, collect_custom_fields, standard_icon};
 
 #[cfg(test)]
 mod tests;
@@ -420,6 +420,8 @@ pub fn merge_edit(opened: &EntryDraft, mine: &EntryDraft, current: &EntryDraft) 
         expires,
         custom_fields,
         files,
+        // No editor changes it.
+        standard_icon: _,
     } = opened;
 
     let mut merge = EditMerge::default();
@@ -680,7 +682,7 @@ pub(super) fn set_expiry(times: &mut Times, expires: Option<NaiveDateTime>) {
     }
 }
 
-/// The fields as an entry holds them, without its files. The title is the real
+/// The fields as an entry holds them, without its files and its icon. The title is the real
 /// one, not the "Untitled" the list shows for an entry without one.
 pub(super) fn draft_of(
     held: &HashMap<String, Value<String>>,
@@ -701,7 +703,7 @@ pub(super) fn draft_of(
         otp: Zeroizing::new(text(fields::OTP)),
         expires,
         custom_fields: collect_custom_fields(held),
-        files: Vec::new(),
+        ..EntryDraft::default()
     }
 }
 
@@ -951,7 +953,10 @@ impl VaultDocument {
         let entry = self.database.entry(entry_id)?;
         let times = &entry.times;
         let expires = times.expires.unwrap_or(false).then_some(times.expiry);
-        Some(draft_of(&entry.fields, &entry.tags, expires.flatten()))
+        Some(EntryDraft {
+            standard_icon: standard_icon(&entry),
+            ..draft_of(&entry.fields, &entry.tags, expires.flatten())
+        })
     }
 
     pub(super) fn is_in_trash(&self, group: GroupId) -> bool {

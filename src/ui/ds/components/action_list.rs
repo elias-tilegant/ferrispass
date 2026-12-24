@@ -111,7 +111,8 @@ impl Actions {
             } else {
                 spec
             };
-            rows.push((is_return, row_of(spec, word)));
+            let keys = registry::keys_on(spec, ctx.selection.map(|entry| entry.kind));
+            rows.push((is_return, row_of(spec, word, keys)));
         }
         // The main action may have a row under its own keys as well. The row
         // of Return stays.
@@ -194,8 +195,8 @@ impl Actions {
 }
 
 /// The row for `spec` under the word of `word`, which is another command only
-/// for what Return does. The keys are those of `spec`.
-fn row_of(spec: &CommandSpec, word: &CommandSpec) -> Action {
+/// for what Return does. `keys` are those of `spec` on the selected entry.
+fn row_of(spec: &CommandSpec, word: &CommandSpec, keys: &[&'static str]) -> Action {
     Action {
         command: word.id,
         section: match spec.target {
@@ -203,7 +204,7 @@ fn row_of(spec: &CommandSpec, word: &CommandSpec) -> Action {
             TargetKind::None | TargetKind::Window => ActionSection::App,
         },
         label: (word.label)(),
-        keys: spec.keys.first().copied().unwrap_or_default(),
+        keys: keys.first().copied().unwrap_or_default(),
     }
 }
 

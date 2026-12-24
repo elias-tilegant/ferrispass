@@ -19,7 +19,9 @@ use crate::app::unlock::locked_panel::RETURN_SETTLE;
 use crate::biometric::EnrollmentId;
 use crate::biometric::memory::InMemoryBiometricStore;
 use crate::biometric::registry::{BiometricEnrollment, BiometricRegistry};
-use crate::ui::vm::panel::{Press, PressedBy};
+use crate::ui::ds::components::{CopyState, probe};
+use crate::ui::vm::panel::{Press, PressedBy, Value};
+use crate::ui::windows::panel::parts::{CopyHandler, preview};
 
 /// What someone would paste after an ordinary copy.
 fn pasted(cx: &mut TestAppContext) -> Option<String> {
@@ -151,6 +153,201 @@ fn cmd_c_copies_text_selected_in_the_search_the_ordinary_way(cx: &mut TestAppCon
     assert_eq!(pasted(cx).as_deref(), Some("hq"), "the user name did");
 }
 
+/// A card with everything a card can have, and what any other entry has.
+fn card() -> Fixture {
+    entry("Everyday")
+        .user("petra")
+        .password("sp-portal")
+        .protected("Number", "4000 0012")
+        .protected("PIN", "4711")
+        .protected("CVV", "123")
+        .protected("Holder", "P. Engel")
+        .field("otp", OTP)
+}
+
+fn network() -> Fixture {
+    entry("Cabin")
+        .user("petra")
+        .password("sp-cabin")
+        .field("SSID", "Seven Gulls")
+}
+
+/// On a card and on a Wi-Fi network the known keys copy what somebody wants
+/// from it, Return the main thing of them, and the bar says which. The list
+/// has the other values as well, without a key, and the preview shows no key
+/// that would copy something else.
+#[gpui::test]
+fn a_card_and_a_network_copy_their_own_values(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[card(), network()]);
+    let panel = app.open_panel(cx);
+    let mut copies = 0;
+    let mut presses = |cx: &mut TestAppContext, presses: &[(&str, &str, SharedString)]| {
+        for (key, value, says) in presses {
+            keys(cx, panel, key);
+            copies += 1;
+            assert_eq!(app.copied(), (copies, Some((*value).to_string())), "{key}");
+            assert_eq!(status(cx).as_ref(), Some(says), "{key}");
+            assert_eq!(error_of(&app, cx), None, "{key}");
+        }
+    };
+    let listed = |cx: &mut TestAppContext| -> Vec<(CommandId, &'static str)> {
+        let vm = app.vm(cx).read_with(cx, |vm, _| vm.clone());
+        let mut vm = vm;
+        vm.toggle_actions();
+        let rows = vm.actions().map(|actions| actions.rows().to_vec());
+        let rows = rows.unwrap_or_default().into_iter();
+        let of_a_copy =
+            |row: &crate::ui::ds::components::Action| Value::copied_by(row.command).is_some();
+        rows.filter(of_a_copy)
+            .map(|row| (row.command, row.keys))
+            .collect()
+    };
+
+    type_into(cx, panel, "everyday");
+    assert_eq!(main_action(cx), Some(CommandId::ENTRY_COPY_NUMBER));
+    let number = tr!("quick.footer.copied.card_number");
+    presses(
+        cx,
+        &[
+            ("enter", "4000 0012", number.clone()),
+            ("cmd-c", "4000 0012", number),
+            ("cmd-shift-c", "4711", tr!("quick.footer.copied.pin")),
+            ("alt-cmd-c", "123", tr!("quick.footer.copied.security_code")),
+        ],
+    );
+    assert_eq!(
+        listed(cx),
+        [
+            (CommandId::ENTRY_COPY_NUMBER, "enter"),
+            (CommandId::ENTRY_COPY_USERNAME, ""),
+            (CommandId::ENTRY_COPY_PASSWORD, ""),
+            (CommandId::ENTRY_COPY_CODE, ""),
+            (CommandId::ENTRY_COPY_PIN, "cmd-shift-c"),
+            (CommandId::ENTRY_COPY_SECURITY_CODE, "alt-cmd-c"),
+        ]
+    );
+    keys(cx, panel, "escape");
+
+    type_into(cx, panel, "cabin");
+    assert_eq!(main_action(cx), Some(CommandId::ENTRY_COPY_PASSWORD));
+    let password = tr!("quick.footer.copied.password");
+    presses(
+        cx,
+        &[
+            ("enter", "sp-cabin", password.clone()),
+            ("cmd-shift-c", "sp-cabin", password),
+            ("cmd-c", "Seven Gulls", tr!("quick.footer.copied.network")),
+        ],
+    );
+    assert_eq!(
+        listed(cx),
+        [
+            (CommandId::ENTRY_COPY_PASSWORD, "enter"),
+            (CommandId::ENTRY_COPY_USERNAME, ""),
+            (CommandId::ENTRY_COPY_NETWORK, "cmd-c"),
+        ]
+    );
+}
+
+/// Nothing of a card is on the row, in the preview or in the bar, but what it
+/// is.
+#[gpui::test]
+fn the_panel_says_that_it_is_a_card_and_no_more(cx: &mut TestAppContext) {
+    let only_a_number = entry("Library")
+        .protected("Number", "0042")
+        .protected("Holder", "P. Engel");
+    let app = open_app(cx, &[card(), network(), only_a_number]);
+    let panel = app.open_panel(cx);
+    for (search, about) in [
+        ("everyday", tr!("glossary.type.card")),
+        ("cabin", tr!("glossary.type.wifi")),
+        ("library", tr!("glossary.type.card")),
+    ] {
+        drawn_texts();
+        type_into(cx, panel, search);
+        let vm = app.vm(cx).read_with(cx, |vm, _| vm.clone());
+        let hit = vm.selected().expect(search).clone();
+        assert_eq!(hit.about, about, "{search}");
+        assert!(!hit.note, "{search}");
+        assert!(hit.parts.accessible_name().contains(about.as_ref()));
+        for text in drawn_texts() {
+            for secret in ["4000", "4711", "123", "0042", "Engel", "Gulls"] {
+                assert!(!text.contains(secret), "{search}: {text}");
+            }
+        }
+        keys(cx, panel, "escape");
+    }
+}
+
+/// A card can have a user name and a password for a website as well. The
+/// preview shows them, without the keys that copy its number and its PIN.
+#[gpui::test]
+fn the_preview_of_a_card_shows_no_key_that_copies_something_else(cx: &mut TestAppContext) {
+    let only_a_number = entry("Library")
+        .protected("Number", "0042")
+        .protected("Holder", "P. Engel");
+    let app = open_app(cx, &[card(), network(), only_a_number, sales()]);
+    let panel = app.open_panel(cx);
+    let (user, password) = (Value::User, Value::Password);
+    for (search, shown, nothing) in [
+        ("everyday", vec![(user, None), (password, None)], true),
+        ("cabin", vec![(user, None), (password, Some("⇧⌘C"))], true),
+        ("library", vec![], true),
+        (
+            "sales",
+            vec![(user, Some("⌘C")), (password, Some("⇧⌘C"))],
+            false,
+        ),
+    ] {
+        type_into(cx, panel, search);
+        let model = app.vm(cx).read_with(cx, |vm, _| vm.preview());
+        let model = model.expect(search);
+        let (keys_of, says) = probe::in_frame(cx, move |window, cx| {
+            let on_copy: CopyHandler = std::rc::Rc::new(|_, _, _, _| {});
+            let parts = preview(&model, None, |_| CopyState::Idle, &on_copy);
+            let cards = parts.cards.into_iter();
+            let cards = cards.filter(|(value, _)| [user, password].contains(value));
+            let keys_of: Vec<(Value, Option<String>)> = cards
+                .map(|(value, card)| {
+                    let node = card.node(window, cx);
+                    (value, node.keyboard_shortcut().map(str::to_string))
+                })
+                .collect();
+            let nothing = probe::part("nothing", parts.nothing).node;
+            (keys_of, format!("{nothing:?}"))
+        });
+        let shown: Vec<(Value, Option<String>)> = shown
+            .into_iter()
+            .map(|(value, keys): (Value, Option<&str>)| (value, keys.map(str::to_string)))
+            .collect();
+        assert_eq!(keys_of, shown, "{search}");
+        // An entry with a number has something to copy.
+        let by_actions = says.contains(tr!("quick.preview.by_actions").as_ref());
+        assert_eq!(by_actions, nothing, "{search}: {says}");
+        keys(cx, panel, "escape");
+    }
+}
+
+/// A copy counts as using the entry, so the card is among the recent ones.
+#[gpui::test]
+fn a_copy_from_a_card_counts_as_using_it(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[card(), network()]);
+    let panel = app.open_panel(cx);
+    for (search, key, title) in [
+        ("everyday", "cmd-c", "Everyday"),
+        ("cabin", "cmd-c", "Cabin"),
+    ] {
+        type_into(cx, panel, search);
+        assert!(!app.recently_used(cx).contains(&title.to_string()));
+        keys(cx, panel, key);
+        assert!(
+            app.recently_used(cx).contains(&title.to_string()),
+            "{title}"
+        );
+        keys(cx, panel, "escape");
+    }
+}
+
 // ------------------------------------------------- a production system --
 
 /// In an empty search nothing that touches a secret of a production system
@@ -197,12 +394,18 @@ fn nothing_secret_leaves_an_unpicked_production_system_unasked(cx: &mut TestAppC
     keys(cx, panel, "escape");
 
     // Every command of the panel the rule covers, as the action list would
-    // run it.
+    // run it. No system has what a card or a network has.
+    let only_elsewhere = [
+        CommandId::ENTRY_COPY_NETWORK,
+        CommandId::ENTRY_COPY_NUMBER,
+        CommandId::ENTRY_COPY_PIN,
+        CommandId::ENTRY_COPY_SECURITY_CODE,
+    ];
     let covered: Vec<CommandId> = commands()
         .iter()
         .filter(|spec| spec.surfaces.contains(&Surface::Panel))
         .map(|spec| spec.id)
-        .filter(|id| id.waits_for_the_row())
+        .filter(|id| id.waits_for_the_row() && !only_elsewhere.contains(id))
         .collect();
     for needed in [
         CommandId::ENTRY_PRIMARY,
@@ -437,7 +640,8 @@ fn nothing_secret_happens_before_the_row_was_in_view_for_300_ms(cx: &mut TestApp
 /// under it.
 #[gpui::test]
 fn nothing_secret_happens_while_a_vault_is_being_unlocked(cx: &mut TestAppContext) {
-    let app = open_app(cx, &[sales(), sample()[0].clone()]);
+    let entries = [sales(), sample()[0].clone(), card(), network()];
+    let app = open_app(cx, &entries);
     app.state.update(cx, |state, cx| {
         let mut enrolled = BiometricRegistry::new();
         enrolled.upsert(
@@ -452,10 +656,7 @@ fn nothing_secret_happens_while_a_vault_is_being_unlocked(cx: &mut TestAppContex
         assert!(state.lock_vault(cx));
         state.request_password(PathBuf::from(VAULT), cx);
         assert!(state.begin_biometric_unlock(cx).is_some(), "an attempt");
-        state.open_for_test(
-            PathBuf::from(VAULT),
-            document(&[sales(), sample()[0].clone()]),
-        );
+        state.open_for_test(PathBuf::from(VAULT), document(&entries));
     });
     cx.run_until_parked();
     let panel = app.open_panel(cx);
@@ -469,6 +670,8 @@ fn nothing_secret_happens_while_a_vault_is_being_unlocked(cx: &mut TestAppContex
     let mut offered = Vec::new();
     for (search, main_action) in [
         ("sales", CommandId::ENTRY_OPEN_WEBSITE),
+        ("everyday", CommandId::ENTRY_COPY_NUMBER),
+        ("cabin", CommandId::ENTRY_COPY_PASSWORD),
         ("nhq", CommandId::ENTRY_SAP_LOGIN),
     ] {
         if !app.query(cx).is_empty() {

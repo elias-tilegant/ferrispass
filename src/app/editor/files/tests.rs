@@ -3,7 +3,9 @@ use zeroize::Zeroizing;
 use super::super::testing::editor;
 use super::super::{Addition, FormField};
 use super::*;
+use crate::app::editor::EditKind;
 use crate::keepass::EntryDraft;
+use crate::keepass::EntryField;
 
 fn file(name: &str, contents: &str) -> EntryFile {
     let contents = Zeroizing::new(contents.as_bytes().to_vec());
@@ -73,6 +75,8 @@ fn a_file_with_a_name_that_is_there_replaces_nothing() {
 #[test]
 fn a_file_has_its_line_above_the_notes() {
     let mut editor = mail();
+    editor.set_text(EntryField::Username, "alice");
+    editor.set_kind(EditKind::Login);
     let lines = editor.lines();
     let slots: Vec<_> = lines.iter().flatten().collect();
     let fields: Vec<_> = slots.iter().map(|slot| &slot.field).collect();

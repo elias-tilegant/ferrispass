@@ -991,8 +991,8 @@ fn the_ring_ticks_only_while_a_code_is_shown(cx: &mut TestAppContext) {
 }
 
 /// Under the title stands what the entry is, when something says so: only one
-/// with a website is a login, and the address of a remote desktop is remote
-/// access. A door code and a password without a website are not called
+/// with a website is a login, and one with the address of a remote desktop is
+/// a server. A door code and a password without a website are not called
 /// anything. The cards of all of them begin at the same height.
 #[gpui::test]
 fn the_preview_calls_only_a_website_a_login(cx: &mut TestAppContext) {
@@ -1015,7 +1015,7 @@ fn the_preview_calls_only_a_website_a_login(cx: &mut TestAppContext) {
         ("door", SharedString::default()),
         ("files", SharedString::default()),
         ("home", SharedString::default()),
-        ("terminal", tr!("glossary.type.remote_access")),
+        ("terminal", tr!("glossary.type.server")),
     ] {
         type_into(cx, panel, search);
         let shown = app
@@ -1028,10 +1028,10 @@ fn the_preview_calls_only_a_website_a_login(cx: &mut TestAppContext) {
     assert!(tops.iter().all(|top| *top == tops[0]), "{tops:?}");
 }
 
-/// An entry with a text and nothing else is a note, on the row, for VoiceOver
-/// and in the preview, and gets the glyph of one. Anything else in it, also a
-/// protected field, and it is no longer called that. Of the text itself
-/// nothing is shown.
+/// An entry with a text is a note, on the row, for VoiceOver and in the
+/// preview, and gets the glyph of one. It may have fields of its own. With
+/// anything to sign in with it is no longer called that, and neither is one
+/// that has nothing at all. Of the text itself nothing is shown.
 #[gpui::test]
 fn only_an_entry_with_nothing_but_a_text_is_a_note(cx: &mut TestAppContext) {
     const TEXT: &str = "frame number WTU 204 K";
@@ -1046,25 +1046,28 @@ fn only_an_entry_with_nothing_but_a_text_is_a_note(cx: &mut TestAppContext) {
             entry("F field").notes(TEXT).field("Number", "4711"),
             entry("G protected").notes(TEXT).protected("PIN", "4711"),
             entry("H title only"),
+            entry("I half a system")
+                .notes(TEXT)
+                .field("SAP_CLIENT", "100"),
         ],
     );
     let panel = app.open_panel(cx);
     type_into(cx, panel, "");
     let vm = app.vm(cx);
     let hits = vm.read_with(cx, |vm, _| vm.results().to_vec());
-    assert_eq!(hits.len(), 8);
+    assert_eq!(hits.len(), 9);
     for hit in hits {
         let name = hit.parts.accessible_name();
-        let note = hit.title.as_ref() == "A plain one";
+        let note = ["A plain one", "F field", "G protected"].contains(&hit.title.as_ref());
         let word = tr!("glossary.type.secure_note");
         assert_eq!(hit.note, note, "{name}");
         assert_eq!(name.contains(word.as_ref()), note, "{name}");
         assert_eq!(hit.about == word, note, "{name}");
         for text in [&name, &hit.about] {
-            assert!(!text.contains("WTU"), "{text}");
+            assert!(!text.contains("WTU") && !text.contains("4711"), "{text}");
         }
         let glyph = match hit.title.as_ref() {
-            "A plain one" => FpIcon::TypeNote,
+            _ if note => FpIcon::TypeNote,
             "D website" => FpIcon::TypeWeb,
             _ => FpIcon::Key,
         };
@@ -1481,24 +1484,35 @@ fn a_failed_copy_names_its_value(cx: &mut TestAppContext) {
             sales(),
             entry("Bare entry"),
             entry("Broken code").field("otp", "otpauth://totp/X?secret=!"),
+            entry("Everyday")
+                .protected("Number", "4000")
+                .protected("PIN", "4711")
+                .protected("CVV", "123")
+                .protected("SSID", "Gulls"),
         ],
     );
-    let values = [
+    let of_a_login = [
         (CommandId::ENTRY_COPY_PASSWORD, Value::Password),
         (CommandId::ENTRY_COPY_USERNAME, Value::User),
         (CommandId::ENTRY_COPY_CODE, Value::Code),
         (CommandId::ENTRY_COPY_URL, Value::Address),
     ];
+    let of_the_others = [
+        (CommandId::ENTRY_COPY_NETWORK, Value::Network),
+        (CommandId::ENTRY_COPY_NUMBER, Value::CardNumber),
+        (CommandId::ENTRY_COPY_PIN, Value::Pin),
+        (CommandId::ENTRY_COPY_SECURITY_CODE, Value::SecurityCode),
+    ];
     let panel = app.open_panel(cx);
     let vm = app.vm(cx);
     app.pasteboard.fail_writes(true);
     let mut said = Vec::new();
-    for (title, failed) in [
-        (
-            "bare entry",
-            PanelError::NothingToCopy as fn(Value) -> PanelError,
-        ),
-        ("salesforce", PanelError::CopyFailed),
+    let nothing = PanelError::NothingToCopy as fn(Value) -> PanelError;
+    for (title, failed, values) in [
+        ("bare entry", nothing, of_a_login),
+        ("salesforce", PanelError::CopyFailed, of_a_login),
+        ("bare entry", nothing, of_the_others),
+        ("everyday", PanelError::CopyFailed, of_the_others),
     ] {
         if !app.query(cx).is_empty() {
             keys(cx, panel, "escape");
@@ -1516,9 +1530,17 @@ fn a_failed_copy_names_its_value(cx: &mut TestAppContext) {
     let mut different = said.clone();
     different.sort();
     different.dedup();
-    assert_eq!(different.len(), 8, "a sentence for each: {said:#?}");
+    assert_eq!(different.len(), 16, "a sentence for each: {said:#?}");
     for text in &said {
-        for word in ["Salesforce", "Bare", "petra", SENTINEL, "login."] {
+        for word in [
+            "Salesforce",
+            "Bare",
+            "petra",
+            SENTINEL,
+            "login.",
+            "4711",
+            "Gulls",
+        ] {
             assert!(!text.contains(word), "{word} in {text}");
         }
     }

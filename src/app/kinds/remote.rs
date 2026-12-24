@@ -1,6 +1,7 @@
 //! Remote access: the VPN or remote desktop client someone signs in to before
 //! they can reach anything else.
 
+use crate::app::registry::UrlKind;
 use crate::domain::VaultEntry;
 
 use super::{Source, field, is_word_char};
@@ -66,26 +67,27 @@ impl RemoteAccess {
     }
 }
 
-/// Remote access recognised by a word in the title, the URL or a tag: VPN or
-/// the name of a known program, or by the address of a remote desktop. VPN
-/// and such an address leave the program open.
+/// Remote access recognised by a word in the title, the URL or a tag: VPN,
+/// which leaves the program open, or the name of a known program.
 pub(super) fn guess(entry: &VaultEntry) -> Option<RemoteAccess> {
     let program = named_program(entry);
-    let found = program.is_some()
-        || words(entry).any(|word| word.eq_ignore_ascii_case("vpn"))
-        || leads_to_a_desktop(&entry.url);
+    let says_so = words(entry).any(|word| {
+        ["vpn", "anyconnect"]
+            .iter()
+            .any(|known| word.eq_ignore_ascii_case(known))
+    });
+    let found = says_so
+        || match program {
+            // Both make websites as well.
+            Some(RemoteProgram::Cisco | RemoteProgram::Citrix) => {
+                UrlKind::of(&entry.url) != UrlKind::Web
+            }
+            Some(_) => true,
+            None => false,
+        };
     found.then_some(RemoteAccess {
         program,
         source: Source::Heuristic,
-    })
-}
-
-/// Whether `url` opens a remote desktop. No browser goes there.
-fn leads_to_a_desktop(url: &str) -> bool {
-    url.trim().split_once("://").is_some_and(|(scheme, _)| {
-        ["rdp", "vnc"]
-            .iter()
-            .any(|desktop| scheme.eq_ignore_ascii_case(desktop))
     })
 }
 

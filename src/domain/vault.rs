@@ -101,6 +101,9 @@ pub struct VaultEntry {
     /// (`*`/`?` wildcards). An explicit association is a trustworthy hotkey
     /// match signal precisely because the user wrote the pattern themselves.
     pub auto_type_windows: Vec<String>,
+    /// The number of its standard icon. `None` if it has none, or a picture.
+    pub standard_icon: Option<usize>,
+    pub has_files: bool,
     /// Arbitrary key-value pairs stored on the KeePass entry beyond the
     /// six standard fields (Title/UserName/Password/URL/Notes/otp). Used
     /// by KeePassXC's "Additional attributes" UI and by our launcher
@@ -588,6 +591,8 @@ impl VaultEntry {
             in_recycle_bin: false,
             auto_type_enabled: true,
             auto_type_windows: Vec::new(),
+            standard_icon: None,
+            has_files: false,
             custom_fields: Vec::new(),
         }
     }

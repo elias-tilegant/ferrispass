@@ -982,9 +982,11 @@ fn a_step_that_is_done_stays_done() {
 fn a_step_stays_with_an_entry_that_is_brought_back() {
     let mut bench = bench();
     let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    let (mut mine, folder) = (named("Mail", "rolled"), bench.folder.clone());
+    // A first try that did not get to the file before it was deleted.
+    bench.try_to_save(&mut editing, &named("Mail", "typed"), &folder);
     let gone = bench.doc.delete_entry_permanent(&bench.entry);
     gone.expect("it goes");
-    let (mut mine, folder) = (named("Mail", "rolled"), bench.folder.clone());
     let asked = bench
         .doc
         .save_editing(&mut editing, &mine, &folder, None, true);
@@ -995,6 +997,9 @@ fn a_step_stays_with_an_entry_that_is_brought_back() {
         .doc
         .save_editing(&mut editing, &mine, &folder, Some(deleted), true);
     assert!(matches!(saved, Ok(EditOutcome::Done(_))));
+    let waiting: Vec<&String> = bench.doc.unsaved.keys().collect();
+    let new = editing.in_vault().expect("the entry").entry_id();
+    assert_eq!(waiting, [new], "nothing is kept of the one that is gone");
     mine.notes = "second try".into();
     let saved = bench
         .doc
@@ -1242,4 +1247,99 @@ fn an_entry_goes_where_it_would_be_without_the_edit() {
         let place = edit.place_without(&at(before), &at(now), bin);
         assert_eq!(place, at(expected).place(), "{what}");
     }
+}
+
+/// What becomes of an entry can change between two tries, and its icon with it.
+/// One that somebody has chosen in between stays.
+#[test]
+fn a_new_entry_has_the_icon_of_what_it_is_now() {
+    let icon_of = |bench: &Bench, id: &str| {
+        let id = bench.doc.entry_id(id).expect("the entry");
+        standard_icon(&bench.doc.database.entry(id).expect("the entry"))
+    };
+    let with_icon = |icon| EntryDraft {
+        standard_icon: icon,
+        ..named("Library", "x")
+    };
+    for chosen in ["nothing", "a number", "a picture"] {
+        let mut bench = bench();
+        let mut editing = Editing::default();
+        let folder = bench.folder.clone();
+        bench.try_to_save(&mut editing, &with_icon(Some(37)), &folder);
+        let id = editing
+            .in_vault()
+            .expect("it is there")
+            .entry_id()
+            .to_string();
+        assert_eq!(icon_of(&bench, &id), Some(37));
+        let expected = match chosen {
+            "nothing" => Some(12),
+            "a number" => {
+                let entry = bench.doc.entry_id(&id).expect("the entry");
+                let mut entry = bench.doc.database.entry_mut(entry).expect("the entry");
+                entry.set_icon_builtin(5);
+                bench.doc.refresh_snapshot();
+                Some(5)
+            }
+            _ => {
+                let picture = b"the person's own".to_vec();
+                let set = bench.doc.set_entry_custom_icon(&id, picture);
+                set.expect("a picture");
+                None
+            }
+        };
+        let before = bench.doc.generation();
+        bench.try_to_save(&mut editing, &with_icon(Some(12)), &folder);
+        assert_eq!(icon_of(&bench, &id), expected);
+        let shown = bench.doc.snapshot().find_entry(&id).expect("the entry");
+        assert_eq!(shown.standard_icon, expected);
+        if chosen == "nothing" {
+            assert_ne!(bench.doc.generation(), before, "it has to be written");
+            bench.try_to_save(&mut editing, &with_icon(None), &folder);
+            assert_eq!(icon_of(&bench, &id), None, "and one that needs none");
+        }
+        bench.give_up(&mut editing);
+        assert!(bench.doc.entry_id(&id).is_none());
+    }
+}
+
+/// An entry the file has keeps its icon, whatever kind it is made into, and so
+/// does one that comes back after it was deleted for good.
+#[test]
+fn an_edit_leaves_the_icon_of_an_entry_alone() {
+    let mut bench = bench();
+    let id = bench.doc.entry_id(&bench.entry).expect("the entry");
+    let mut entry = bench.doc.database.entry_mut(id).expect("the entry");
+    entry.set_icon_builtin(5);
+    let icon = |bench: &Bench| standard_icon(&bench.entry());
+    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    let opened = editing.in_vault().expect("opened").fields().clone();
+    assert_eq!(opened.standard_icon, Some(5));
+    let folder = bench.folder.clone();
+    let mine = EntryDraft {
+        standard_icon: Some(37),
+        username: "alice".into(),
+        ..opened.clone()
+    };
+    for _ in 0..2 {
+        bench.try_to_save(&mut editing, &mine, &folder);
+        assert_eq!(icon(&bench), Some(5));
+        assert_eq!(
+            editing.in_file().expect("it is").fields().standard_icon,
+            Some(5)
+        );
+    }
+
+    bench.doc.note_in_file(bench.doc.generation());
+    let id = bench.entry.clone();
+    bench.doc.delete_entry_permanent(&id).expect("removed");
+    let answer = Some(Deleted::ForGood);
+    let saved = bench
+        .doc
+        .save_editing(&mut editing, &opened, &folder, answer, false);
+    let Ok(EditOutcome::Done(done)) = saved else {
+        panic!("it comes back");
+    };
+    bench.entry = done.new_entry.expect("a new entry");
+    assert_eq!(icon(&bench), Some(5));
 }
