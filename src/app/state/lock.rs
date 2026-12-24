@@ -70,6 +70,7 @@ impl AppState {
         self.confirmed.forget();
         // A request to show an entry is about the vault that goes away.
         self.show_request = None;
+        self.forget_new_passwords();
         self.discard_deferred_armed = false;
         self.deferred_lock_since = Some(std::time::Instant::now());
         let previous_vault = std::mem::replace(&mut self.vault, VaultStatus::LockedPendingSave);
@@ -181,6 +182,7 @@ impl AppState {
         self.deferred_lock_sessions.clear();
         self.failed_saves.clear();
         self.owed_pushes.clear();
+        self.give_up_key_changes();
         self.lock_requested_after_save = false;
         // Touch ID UI bits are session-scoped; drop them so the next
         // unlock screen starts clean rather than re-showing a stale

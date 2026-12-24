@@ -9,58 +9,159 @@ impl AppState {
     /// entry + sync-config file. UI updates immediately; the reserved cleanup
     /// runs before any newer Connect publication.
     pub fn disconnect_sync(&mut self, cx: &mut Context<Self>) {
-        self.connect_operations.reserve_cleanup();
         let current_path = match &self.vault {
             VaultStatus::Open { path, .. } => Some(path.clone()),
             _ => None,
         };
-        let config = self
-            .sync
-            .take()
-            .map(|binding| binding.config)
-            .or_else(|| self.reconnect_target.take())
-            .or_else(|| {
-                current_path
-                    .as_deref()
-                    .and_then(|path| crate::sync::config::load(path).ok().flatten())
-            });
-        self.end_sync_relationship(current_path.as_deref());
-        // Activity log is tied to the connected sync - once the user
-        // disconnects, the events refer to a relationship that no
-        // longer exists. Clearing avoids stale "Updated from remote"
-        // lines hanging around after a fresh Connect.
-        self.sync_history.clear();
+        let deleted = match current_path {
+            Some(path) => self.end_sync_of(&path, cx),
+            None => {
+                let config = self.sync.take().map(|binding| binding.config);
+                let config = config.or_else(|| self.reconnect_target.take());
+                self.end_sync_relationship(None);
+                self.sync_history.clear();
+                self.delete_sync_data(None, config, cx)
+            }
+        };
+        self.say_what_stayed(
+            deleted,
+            |failure| format!("Disconnected, but some data could not be removed: {failure}"),
+            cx,
+        );
+    }
+
+    /// The same for the vault at `target`, in front, behind another one or
+    /// locked. Refused while another vault is being connected.
+    pub fn disconnect_sync_for(
+        &mut self,
+        target: &Path,
+        cx: &mut Context<Self>,
+    ) -> Result<(), AnotherConnects> {
+        if self.connects_another(target) {
+            return Err(AnotherConnects);
+        }
+        let deleted = self.end_sync_of(target, cx);
+        let vault = self.name_in_the_list(target);
+        self.say_what_stayed(
+            deleted,
+            move |_| crate::tr!("vault_settings.disconnect.data_stays", vault = vault).into(),
+            cx,
+        );
+        Ok(())
+    }
+
+    /// Whether a vault is being connected that is not the one at `target`, as
+    /// far as anybody knows. Ending the sync of `target` ends every connection
+    /// on its way, so whoever started this one finishes or cancels it first.
+    pub(super) fn connects_another(&self, target: &Path) -> bool {
+        let is_written = matches!(
+            self.connect_flow,
+            Some(ConnectFlow::Downloading | ConnectFlow::ICloudTransferring { .. })
+        );
+        if is_written || matches!(self.overlay, Overlay::Connect) {
+            // Only a new sign-in knows from the start which vault it is for.
+            let signs_in = self.reconnect_target.as_ref();
+            return signs_in.is_none_or(|config| config.local_path != target);
+        }
+        self.rebinding.as_ref().is_some_and(|(vault, operation)| {
+            vault != target && self.connect_operations.is_current(*operation)
+        })
+    }
+
+    fn say_what_stayed(
+        &mut self,
+        deleted: gpui::Task<Option<String>>,
+        notice: impl FnOnce(String) -> String + 'static,
+        cx: &mut Context<Self>,
+    ) {
         cx.notify();
-        let operation_gate = self.connect_operations.clone();
-        let cleanup = cx.background_spawn(async move {
-            let mut failure = None;
-            operation_gate.run_reserved_cleanup(|| {
-                if let Some(config) = config
-                    && let Err(error) = crate::sync::lock::retrying(
-                        || crate::sync::service::disconnect(&config),
-                        crate::sync::service::ServiceError::is_busy,
-                    )
-                {
-                    failure = Some(error.to_string());
-                }
-            });
-            failure
-        });
         cx.spawn(async move |this, cx| {
             // The local binding is gone either way. A refresh token or config
             // file that would not go is worth saying out loud: it was
             // swallowed, and the user had no way to know their token was
             // still in the keychain.
-            if let Some(failure) = cleanup.await {
+            if let Some(failure) = deleted.await {
                 let _ = this.update(cx, |state, cx| {
-                    state.leave_pending_notice(format!(
-                        "Disconnected, but some data could not be removed: {failure}"
-                    ));
+                    state.leave_pending_notice(notice(failure));
                     cx.notify();
                 });
             }
         })
         .detach();
+    }
+
+    /// Ends the sync of the vault at `target` in memory at once and on disk in
+    /// the background. A connection that is being written at this moment ends
+    /// first, and what it wrote goes too. The answer is what could not be
+    /// deleted, if anything.
+    ///
+    /// It ends every connection on its way, so [`Self::connects_another`] comes
+    /// before it.
+    pub(super) fn end_sync_of(
+        &mut self,
+        target: &Path,
+        cx: &mut Context<Self>,
+    ) -> gpui::Task<Option<String>> {
+        let bound = if self.is_active_vault(target) {
+            let bound = self.sync.take().map(|binding| binding.config);
+            let bound = bound.or_else(|| self.reconnect_target.take());
+            self.end_sync_relationship(Some(target));
+            // Activity log is tied to the connected sync - once the user
+            // disconnects, the events refer to a relationship that no
+            // longer exists. Clearing avoids stale "Updated from remote"
+            // lines hanging around after a fresh Connect.
+            self.sync_history.clear();
+            bound
+        } else {
+            if self.connect_flow.is_some() {
+                self.unwind_connect_flow();
+            }
+            self.forget_sync_relationship(target);
+            self.parked.get_mut(target).and_then(|parked| {
+                parked.sync_status = SyncStatus::Disconnected;
+                parked.sync_history.clear();
+                parked.sync.take().map(|binding| binding.config)
+            })
+        };
+        // The screen of its own new sign-in has nothing to wait for any more.
+        if matches!(self.overlay, Overlay::Connect) {
+            self.overlay = Overlay::None;
+        }
+        self.delete_sync_data(Some(target.to_path_buf()), bound, cx)
+    }
+
+    /// `bound` is the config of a live binding. Without one, it is read here.
+    fn delete_sync_data(
+        &mut self,
+        target: Option<PathBuf>,
+        bound: Option<SyncConfig>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Task<Option<String>> {
+        use crate::sync::{config, lock, service};
+        let cleanup = self.connect_operations.reserve_cleanup();
+        let delete = move || -> Result<(), service::ServiceError> {
+            let config = match (bound, &target) {
+                (Some(config), _) => config,
+                (None, None) => return Ok(()),
+                (None, Some(target)) => {
+                    match lock::retrying(|| config::load(target), config::ConfigError::is_busy) {
+                        Ok(Some(config)) => config,
+                        Ok(None) => return Ok(()),
+                        Err(error) if error.is_busy() => return Err(error.into()),
+                        // Settings that cannot be read name no account. They
+                        // go all the same.
+                        Err(_) => return Ok(config::delete(target)?),
+                    }
+                }
+            };
+            lock::retrying(
+                || service::disconnect(&config),
+                service::ServiceError::is_busy,
+            )
+        };
+        cx.background_spawn(
+            async move { cleanup.run(|| delete().err().map(|error| error.to_string())) },
+        )
     }
 
     /// User-driven *reconnect* for the active vault whose refresh token
@@ -522,7 +623,7 @@ impl AppState {
         let operation_gate = self.connect_operations.clone();
         let task_local_path = local_path.clone();
         let task = cx.background_spawn(async move {
-            let bytes = reader().map_err(|error| {
+            let PublishedBytes { bytes, .. } = reader().map_err(|error| {
                 crate::sync::service::ServiceError::LocalVault(error.to_string())
             })?;
             let Some(result) = operation_gate.commit_if_current(generation, || {
@@ -559,8 +660,10 @@ impl AppState {
         generation: u64,
         result: Result<Option<SyncConfig>, crate::sync::service::ServiceError>,
     ) {
-        let current = self.connect_operations.is_current(generation)
-            && self.sync_session_is_current(local_path, session);
+        if !self.connect_operations.is_current(generation) {
+            return;
+        }
+        let current = self.sync_session_is_current(local_path, session);
         match result {
             Ok(Some(config)) if current => {
                 self.connect_operations.advance();
@@ -573,14 +676,7 @@ impl AppState {
                     // revision check has run for this session yet.
                     self.route_sync_status_for_session(local_path, session, SyncStatus::Idle);
                 }
-                // The overlay belongs to the window, so it only closes when
-                // this vault is still the one in front of the user.
-                if self.is_active_vault(local_path) {
-                    self.connect_flow = None;
-                    self.overlay = Overlay::None;
-                }
             }
-            Ok(_) => {}
             Err(error) if current => {
                 self.connect_flow = Some(ConnectFlow::Failed(error.to_string()));
                 self.route_sync_status_for_session(
@@ -588,8 +684,15 @@ impl AppState {
                     session,
                     SyncStatus::Failed(error.to_string()),
                 );
+                return;
             }
-            Err(_) => {}
+            Ok(_) | Err(_) => {}
+        }
+        // It is over, also if another vault is in front by now. The screen
+        // goes with it, and nothing else that is open there.
+        self.connect_flow = None;
+        if matches!(self.overlay, Overlay::Connect) {
+            self.overlay = Overlay::None;
         }
     }
 
@@ -606,6 +709,7 @@ impl AppState {
             return;
         };
         let generation = self.connect_operations.advance();
+        self.rebinding = Some((path.clone(), generation));
         // Close the device-code overlay right away - the rebind is quick and
         // headless. The status pill carries the progress from here.
         self.connect_flow = None;
@@ -627,6 +731,9 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |state, cx| {
+                state
+                    .rebinding
+                    .take_if(|(_, operation)| *operation == generation);
                 if !state.connect_operations.is_current(generation)
                     || !state.sync_session_is_current(&path, session)
                 {

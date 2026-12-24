@@ -398,22 +398,20 @@ impl AppShell {
     /// cost and run the sync again, interactively, so a real conflict behind
     /// it can open the Conflict screen.
     pub(crate) fn confirm_remote_kdf_cost(&mut self, cx: &mut Context<Self>) {
-        let Some((target, cost)) = self
-            .state
-            .update(cx, |state, cx| state.take_remote_kdf_confirmation(cx))
-        else {
-            return;
-        };
-        self.remember_kdf_cost(cost, cx);
-        self.state
-            .update(cx, |state, cx| state.sync_now_for_path(&target, cx));
+        self.state.update(cx, |state, cx| {
+            if let Some(target) = state.current_vault_path() {
+                state.accept_cost(&target, cx);
+            }
+        });
     }
 
-    /// "Not now": drop the notice. The sync stays failed, and the next
-    /// attempt asks again.
+    /// "Not now": drop the notice. The question stands, and the next attempt
+    /// asks again.
     pub(crate) fn dismiss_remote_kdf_cost(&mut self, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
-            state.take_remote_kdf_confirmation(cx);
+            if let Some(target) = state.current_vault_path() {
+                state.put_off_cost(&target, cx);
+            }
         });
     }
 }

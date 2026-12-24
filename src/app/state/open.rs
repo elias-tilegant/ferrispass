@@ -103,6 +103,11 @@ impl AppState {
         }
         self.rotate_auto_type_context();
 
+        // An older copy of the file is back in its place.
+        if result.is_ok() && matches!(self.biometric_attempt, BiometricAttempt::InFlight { .. }) {
+            self.note_touch_id_is_outdated(&path, false);
+        }
+
         // Track whether the unlock succeeded so we can fire post-open
         // side-effects (recents push, sync rebind) below - they need a
         // `&mut self` borrow that conflicts with the match arm.
@@ -177,6 +182,8 @@ impl AppState {
             // Remember the vault for next launch's auto-resume + the
             // Welcome screen's Recents list.
             self.push_recent(opened.clone(), cx);
+            // Whoever typed the password knows by now which one it is.
+            self.password_changes.remove(&opened);
             if self.install_pending_sync_for(&opened) {
                 cx.notify();
                 return did_open;
@@ -276,25 +283,6 @@ impl AppState {
     #[cfg(test)]
     pub(crate) fn assume_kdf_check_running(&mut self) {
         self.kdf_check = None;
-    }
-
-    /// The remote cost waiting for confirmation on the active vault's sync.
-    pub fn remote_kdf_confirmation_for_active(&self) -> Option<KdfCost> {
-        let active = self.current_vault_path()?;
-        self.remote_kdf_confirmations.get(&active).copied()
-    }
-
-    /// Hand the pending remote cost to the caller and forget it, for either
-    /// answer: confirmed, it is persisted and the sync re-runs; declined, the
-    /// sync stays failed until the next attempt asks again.
-    pub fn take_remote_kdf_confirmation(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Option<(PathBuf, KdfCost)> {
-        let active = self.current_vault_path()?;
-        let cost = self.remote_kdf_confirmations.remove(&active)?;
-        cx.notify();
-        Some((active, cost))
     }
 
     /// Start a header pre-check. The returned generation goes back into
@@ -592,12 +580,17 @@ impl AppState {
         // path, drop the old keychain item before installing the new
         // one. Confirm the delete; if it can't be confirmed, abort
         // rather than risk two keychain items for one vault.
+        let first = !self.any_vault_uses_touch_id();
         if let Some(prior) = self.biometric_registry.get(&path).cloned() {
             self.biometric.forget(&prior.id)?;
             self.biometric_registry.remove(&path);
         }
         let id = EnrollmentId::new_random();
-        self.biometric.enroll(&id, password)?;
+        if let Err(error) = self.biometric.enroll(&id, password) {
+            // The prior item is gone, and the list on disk still has it.
+            let _ = crate::biometric::registry::save(&self.biometric_registry);
+            return Err(error);
+        }
 
         // Tentatively install the pointer, then persist. On a persist
         // failure, roll back both the in-memory registry and the
@@ -621,6 +614,9 @@ impl AppState {
         }
 
         self.pending_biometric_enrollment = false;
+        if first {
+            self.first_vault_uses_touch_id(cx);
+        }
         cx.notify();
         Ok(())
     }
@@ -633,6 +629,12 @@ impl AppState {
     /// stored master password. Returns whether the enrolment is fully
     /// gone.
     pub fn forget_biometric(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
+        let gone = self.forget_enrollment(path);
+        cx.notify();
+        gone
+    }
+
+    pub(super) fn forget_enrollment(&mut self, path: &Path) -> bool {
         let Some(entry) = self.biometric_registry.get(path).cloned() else {
             return true; // nothing enrolled - already "forgotten"
         };
@@ -641,12 +643,11 @@ impl AppState {
             // Keychain item may still be present; keep the registry
             // pointer so the UI doesn't claim Touch ID is gone while
             // the password lingers in the keychain.
-            cx.notify();
             return false;
         }
         self.biometric_registry.remove(path);
         let _ = crate::biometric::registry::save(&self.biometric_registry);
-        cx.notify();
+        self.forget_new_password_of(path);
         true
     }
 }

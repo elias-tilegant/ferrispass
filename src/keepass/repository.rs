@@ -54,7 +54,8 @@ impl KeePassRepository {
         let bytes = read_database_bytes(&storage_path)?;
         let revision = crate::keepass::document::DiskRevision::from_bytes(&bytes);
         let mut key = DatabaseKey::new();
-        if !password.as_ref().is_empty() {
+        let without_password = password.as_ref().is_empty();
+        if !without_password {
             key = key.with_password(password.as_ref());
         }
         drop(password);
@@ -76,6 +77,7 @@ impl KeePassRepository {
             storage_path,
             revision,
         )
+        .opened_without_password(without_password)
         .with_icons(icons))
     }
 
@@ -105,6 +107,7 @@ impl KeePassRepository {
             keyfile.map(PathBuf::from),
             database_key,
         )
+        .opened_without_password(password.is_empty())
         .with_icons(icons))
     }
 

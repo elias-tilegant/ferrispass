@@ -129,7 +129,7 @@ impl SyncState {
             SyncStatus::Disconnected | SyncStatus::Idle => Self::Silent,
             SyncStatus::Connecting | SyncStatus::Restoring | SyncStatus::Syncing => Self::Running,
             SyncStatus::Synced { at, .. } => Self::UpToDate(*at),
-            SyncStatus::Conflict(_) => Self::DecisionNeeded,
+            SyncStatus::Conflict(_) | SyncStatus::Question { .. } => Self::DecisionNeeded,
             // The status carries a sentence and no reason, so "offline"
             // cannot be told from other failures here.
             SyncStatus::Failed(_) => Self::Failed,

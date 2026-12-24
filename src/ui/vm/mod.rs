@@ -1,8 +1,8 @@
 //! View models for the windows in `ui::windows`, for the lock screen, for the
-//! settings of the app and for what every window says about a failed save. A
-//! view model holds what a window shows and decides what its keys do, reading
-//! the app's state through `AppState`'s functions. It draws nothing, so its
-//! rules can be tested without a window.
+//! settings and for what every window says about a failed save. A view model
+//! holds what a window shows and decides what its keys do, reading the app's
+//! state through `AppState`'s functions. It draws nothing, so its rules can be
+//! tested without a window.
 
 pub mod lock;
 pub mod main;

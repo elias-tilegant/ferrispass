@@ -21,11 +21,13 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 mod entry_edit;
+mod master_key;
 
 pub use entry_edit::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryField, FieldQuestion, FieldValue, FieldWrite,
     OpenedEntry, merge_edit,
 };
+pub(crate) use master_key::{KeyNumber, NewKey, is_wrong_key, open_with_one_of};
 
 /// Tag we use to mark favourites. Compared case-insensitively on read so
 /// vaults that already use "favorite" / "FAVORITE" / etc. just work.
@@ -77,6 +79,15 @@ pub struct VaultDocument {
     /// zeroizes itself on drop. Reusing it prevents an external keyfile
     /// replacement from silently changing the key used by the next save.
     database_key: DatabaseKey,
+    /// Keys this vault had before, the newest last, for as long as its cloud
+    /// copy may still have one of them.
+    former_keys: Vec<(KeyNumber, DatabaseKey)>,
+    /// Which key this one is since the unlock.
+    key_number: KeyNumber,
+    /// The newest key the cloud copy is known to have had.
+    cloud_key: KeyNumber,
+    /// Whether there is a password in the key, or a key file alone.
+    has_password: bool,
     /// Monotonic mutation counter. Every mutator funnels through
     /// `refresh_snapshot`, which bumps it. The sync merge flow snapshots
     /// this alongside the database clone it diffs against and compares it
@@ -127,6 +138,12 @@ impl DiskRevision {
         Self(Sha256::digest(bytes).into())
     }
 
+    /// As [`crate::sync::config::local_revision`] writes it.
+    fn name(&self) -> String {
+        let digits: String = self.0.iter().map(|byte| format!("{byte:02x}")).collect();
+        format!("sha256:{digits}")
+    }
+
     fn from_path(path: &Path) -> Result<Self, io::Error> {
         let mut file = fs::File::open(path)?;
         let mut hasher = Sha256::new();
@@ -142,22 +159,47 @@ impl DiskRevision {
     }
 }
 
+/// What FerrisPass has written into a vault's file, on its way to the cloud.
+#[derive(Clone)]
+pub struct PublishedBytes {
+    pub bytes: Arc<Vec<u8>>,
+    /// The key that opens them. It comes from under the same lock as they do:
+    /// a save with a new key may end at any time.
+    pub(crate) key: KeyNumber,
+}
+
+/// Not the vault, not even encrypted.
+impl fmt::Debug for PublishedBytes {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PublishedBytes")
+            .field("encrypted_bytes", &self.bytes.len())
+            .field("key", &self.key)
+            .finish()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct StorageState {
     path: PathBuf,
     revision: DiskRevision,
+    /// The key of the file at that revision.
+    key: KeyNumber,
 }
 
 impl StorageState {
     /// The bytes of the file, as long as nobody else has written it.
-    fn read_unchanged(&self) -> Result<Vec<u8>, SaveError> {
+    fn read_unchanged(&self) -> Result<PublishedBytes, SaveError> {
         let _sidecar_lock = acquire_save_lock(&self.path)?;
         let _target_lock = acquire_target_lock(&self.path)?;
         let bytes = read_bounded_file(&self.path)?;
         if DiskRevision::from_bytes(&bytes) != self.revision {
             return Err(SaveError::ExternalModification(self.path.clone()));
         }
-        Ok(bytes)
+        Ok(PublishedBytes {
+            bytes: Arc::new(bytes),
+            key: self.key,
+        })
     }
 }
 
@@ -186,6 +228,7 @@ impl VaultDocument {
         let database_key = database_key_from_sources(&password, keyfile_path.as_deref())
             .expect("VaultDocument::new keyfile must be readable");
         Self::new_with_key(database, snapshot, keyfile_path, database_key)
+            .opened_without_password(password.is_empty())
     }
 
     /// The password is deliberately not a parameter and never stored. It is
@@ -205,6 +248,10 @@ impl VaultDocument {
             icons: CustomIcons::default(),
             keyfile_path,
             database_key,
+            former_keys: Vec::new(),
+            key_number: KeyNumber::default(),
+            cloud_key: KeyNumber::default(),
+            has_password: true,
             generation: 0,
             storage: Arc::new(Mutex::new(None)),
         }
@@ -231,10 +278,15 @@ impl VaultDocument {
             icons: CustomIcons::default(),
             keyfile_path,
             database_key,
+            former_keys: Vec::new(),
+            key_number: KeyNumber::default(),
+            cloud_key: KeyNumber::default(),
+            has_password: true,
             generation: 0,
             storage: Arc::new(Mutex::new(Some(StorageState {
                 path: storage_path,
                 revision,
+                key: KeyNumber::default(),
             }))),
         }
     }
@@ -472,6 +524,8 @@ impl VaultDocument {
         SavePayload {
             database: self.database.clone(),
             database_key: self.database_key.clone(),
+            key_number: self.key_number,
+            must_open: false,
             storage: Arc::clone(&self.storage),
             expected_storage,
         }
@@ -488,6 +542,8 @@ impl VaultDocument {
         SavePayload {
             database,
             database_key: self.database_key.clone(),
+            key_number: self.key_number,
+            must_open: false,
             storage: Arc::clone(&self.storage),
             expected_storage,
         }
@@ -512,7 +568,7 @@ impl VaultDocument {
     /// The storage revision is verified while the same guards used by saves are
     /// held, so a retargeted symlink or externally replaced KDBX can never be
     /// uploaded under this document's cloud binding.
-    pub fn read_current_bytes(&self) -> Result<Arc<Vec<u8>>, SaveError> {
+    pub fn read_current_bytes(&self) -> Result<PublishedBytes, SaveError> {
         self.current_bytes_reader()()
     }
 
@@ -522,12 +578,12 @@ impl VaultDocument {
     /// thread can freeze the app for the full save duration.
     pub fn current_bytes_reader(
         &self,
-    ) -> impl FnOnce() -> Result<Arc<Vec<u8>>, SaveError> + Send + 'static {
+    ) -> impl FnOnce() -> Result<PublishedBytes, SaveError> + Send + 'static {
         let storage = Arc::clone(&self.storage);
         move || {
             let storage = storage.lock().map_err(|_| SaveError::StorageState)?;
             let state = storage.as_ref().ok_or(SaveError::StorageUnbound)?;
-            state.read_unchanged().map(Arc::new)
+            state.read_unchanged()
         }
     }
 
@@ -551,12 +607,12 @@ impl VaultDocument {
                     actual,
                 });
             }
-            let bytes = state.read_unchanged()?;
+            let published = state.read_unchanged()?;
             // Left behind when the name the file was written under could not
             // be removed. The next save would stop at it.
             reject_hardlinked_target(&state.path)?;
             Ok(SaveReceipt {
-                bytes: Arc::new(bytes),
+                published,
                 durability: match sync_parent_directory(&state.path) {
                     Ok(()) => SaveDurability::Durable,
                     Err(error) => SaveDurability::DirectorySyncFailed(error.to_string()),
@@ -1579,6 +1635,9 @@ fn format_code(raw: &str) -> String {
 pub struct SavePayload {
     database: Database,
     database_key: DatabaseKey,
+    key_number: KeyNumber,
+    /// Whether the written file is opened once before it takes its place.
+    must_open: bool,
     storage: Arc<Mutex<Option<StorageState>>>,
     expected_storage: Option<StorageState>,
 }
@@ -1587,7 +1646,7 @@ pub struct SavePayload {
 /// instead of re-reading a path that another process may have replaced after
 /// the revision check.
 pub struct SaveReceipt {
-    bytes: Arc<Vec<u8>>,
+    published: PublishedBytes,
     durability: SaveDurability,
 }
 
@@ -1597,8 +1656,8 @@ enum SaveDurability {
 }
 
 impl SaveReceipt {
-    pub fn bytes(&self) -> Arc<Vec<u8>> {
-        Arc::clone(&self.bytes)
+    pub fn published(&self) -> PublishedBytes {
+        self.published.clone()
     }
 
     pub fn durability_error(&self) -> Option<&str> {
@@ -1617,7 +1676,7 @@ impl fmt::Debug for SaveReceipt {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("SaveReceipt")
-            .field("encrypted_bytes", &self.bytes.len())
+            .field("published", &self.published)
             .field("durable", &self.is_durable())
             .finish()
     }
@@ -1680,6 +1739,7 @@ impl SavePayload {
         }
         reject_hardlinked_target(&write_path)?;
 
+        let must_open_with = self.must_open.then(|| self.database_key.clone());
         let tmp_path = temp_path_for(&write_path);
         let mut tmp = create_temp_file(&write_path, &tmp_path)?;
         let write_result = (|| {
@@ -1716,6 +1776,12 @@ impl SavePayload {
                 return Err(error);
             }
         };
+        if let Some(key) = must_open_with
+            && let Err(error) = master_key::check_it_opens(&published_bytes, key)
+        {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(error);
+        }
         let new_revision = DiskRevision::from_bytes(&published_bytes);
 
         // Recheck after encoding, while the process-wide storage guard,
@@ -1802,6 +1868,7 @@ impl SavePayload {
         *storage = Some(StorageState {
             path: write_path.clone(),
             revision: new_revision,
+            key: self.key_number,
         });
         let durability = match (cleanup_error, sync_parent_directory(&write_path)) {
             (None, Ok(())) => SaveDurability::Durable,
@@ -1811,7 +1878,10 @@ impl SavePayload {
             (None, Err(error)) => SaveDurability::DirectorySyncFailed(error.to_string()),
         };
         Ok(SaveReceipt {
-            bytes: Arc::new(published_bytes),
+            published: PublishedBytes {
+                bytes: Arc::new(published_bytes),
+                key: self.key_number,
+            },
             durability,
         })
     }
@@ -2231,6 +2301,9 @@ pub enum SaveError {
     #[error("could not encode database: {0}")]
     Encode(String),
 
+    #[error("the written vault does not open with its new key")]
+    DoesNotOpen,
+
     /// The vault opened, and it cannot be written back.
     ///
     /// The library reads KDB 1.x and KDBX 3; this application writes KDBX 4
@@ -2490,7 +2563,10 @@ mod tests {
             .save_to(&path)
             .expect("first save succeeds");
         assert!(receipt.is_durable());
-        assert_eq!(receipt.bytes().as_slice(), fs::read(&path).unwrap());
+        assert_eq!(
+            receipt.published().bytes.as_slice(),
+            fs::read(&path).unwrap()
+        );
 
         // No leftover temp file from a successful save. The stable sidecar
         // lock is intentionally retained for cross-process coordination.
@@ -2571,7 +2647,7 @@ mod tests {
         let reopened =
             crate::keepass::KeePassRepository::open(&path, "vault-pw", None).expect("reopen");
         let expected = reopened.read_current_bytes().expect("bound bytes");
-        assert_eq!(expected.as_slice(), fs::read(&path).unwrap());
+        assert_eq!(expected.bytes.as_slice(), fs::read(&path).unwrap());
 
         fs::write(&path, b"different vault bytes").expect("external replace");
         let error = reopened

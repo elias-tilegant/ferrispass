@@ -39,7 +39,7 @@ impl AppState {
         target: &Path,
         session: SyncSession,
         interactive: bool,
-        published_bytes: Option<Arc<Vec<u8>>>,
+        published: Option<PublishedBytes>,
         cx: &mut Context<Self>,
     ) {
         if !self.sync_session_is_current(target, session) {
@@ -53,7 +53,7 @@ impl AppState {
             queued.queue(QueuedSyncRequest {
                 session,
                 interactive,
-                bytes: published_bytes,
+                bytes: published,
             });
             return;
         }
@@ -70,14 +70,14 @@ impl AppState {
                 QueuedSyncRequest {
                     session,
                     interactive,
-                    bytes: published_bytes,
+                    bytes: published,
                 },
             );
             self.try_restore_sync_binding(target.to_path_buf(), cx);
             return;
         };
-        let bytes_source = match published_bytes {
-            Some(bytes) => BytesSource::Published(bytes),
+        let bytes_source = match published {
+            Some(published) => BytesSource::Published(published),
             None => match self.current_bytes_reader_for_session(target, session.vault) {
                 Some(reader) => BytesSource::Read(Box::new(reader)),
                 None => return,
@@ -91,8 +91,8 @@ impl AppState {
 
         let task_config = config.clone();
         let task = cx.background_spawn(async move {
-            let bytes = match bytes_source {
-                BytesSource::Published(bytes) => bytes,
+            let PublishedBytes { bytes, key } = match bytes_source {
+                BytesSource::Published(published) => published,
                 BytesSource::Read(reader) => reader().map_err(|error| {
                     crate::sync::service::ServiceError::LocalVault(error.to_string())
                 })?,
@@ -100,7 +100,7 @@ impl AppState {
             let token = crate::sync::service::ensure_provider_ready(&task_config, token)?;
             let outcome = crate::sync::service::upload_after_save(&task_config, &token, &bytes)?;
             let uploaded = crate::sync::config::local_revision(&bytes);
-            Ok::<_, crate::sync::service::ServiceError>((outcome, token, uploaded))
+            Ok::<_, crate::sync::service::ServiceError>((outcome, token, uploaded, key))
         });
 
         let callback_path = local_path;
@@ -131,7 +131,7 @@ impl AppState {
                         .as_ref()
                         .is_some_and(|pending| pending.session == session && pending.interactive);
                 match result {
-                    Ok((outcome, fresh_token, uploaded_revision)) => {
+                    Ok((outcome, fresh_token, uploaded_revision, key)) => {
                         state.with_sync_binding_mut_for_session(
                             &callback_path,
                             session,
@@ -148,6 +148,7 @@ impl AppState {
                                     session,
                                     new_etag,
                                     uploaded_revision,
+                                    key,
                                 ) {
                                     let _ = crate::sync::config::save(&config);
                                 }
@@ -315,7 +316,10 @@ impl AppState {
         // the pull check below would call that Synced. It happens whenever a
         // push was dropped: a lock during a save, a quit, a crash, a binding
         // that had not been restored yet. Push instead of checking.
-        if Self::local_is_ahead_of_the_cloud(target, &config) {
+        // Not while a question stands: until then nothing is sent, and only
+        // another copy than the one it is about is worth a look.
+        let questioned = self.questioned_revision(target).map(ToOwned::to_owned);
+        if questioned.is_none() && Self::local_is_ahead_of_the_cloud(target, &config) {
             self.sync_now_for_path_inner(target, session, false, None, cx);
             return;
         }
@@ -326,7 +330,7 @@ impl AppState {
         // about. The check below already names the remote's, so recognising
         // the same one costs nothing and saves fetching the whole file again
         // on every interval for as long as the user puts off answering.
-        let deferred = self.deferred_conflicts.get(target).cloned();
+        let deferred = questioned.or_else(|| self.deferred_conflicts.get(target).cloned());
         let task = cx.background_spawn(async move {
             let token = crate::sync::service::ensure_provider_ready(&task_config, token)?;
             let pulled = match crate::sync::service::refresh_check(&task_config, &token)? {
@@ -379,8 +383,9 @@ impl AppState {
                         // moved was fetched and thrown away on every tick,
                         // and the user was never told there was more to it.
                         let waiting_for_the_user =
-                            state.deferred_conflicts.get(&callback_path).cloned();
-                        if waiting_for_the_user.is_none()
+                            state.deferred_conflicts.contains_key(&callback_path)
+                                || state.questioned_revision(&callback_path).is_some();
+                        if !waiting_for_the_user
                             && state.sync_activity_for(&callback_path)
                                 != Some(SyncActivity::Resting)
                         {
@@ -389,7 +394,7 @@ impl AppState {
                         match pulled {
                             // Nothing new, and a conflict is still waiting: it
                             // is not synced, whatever the keep-alive says.
-                            None if waiting_for_the_user.is_some() => {}
+                            None if waiting_for_the_user => {}
                             None => {
                                 // Up to date - stamp "synced just now" so the
                                 // UI shows the keep-alive ran.
@@ -475,7 +480,7 @@ impl AppState {
             return;
         };
 
-        let Some(remote_key) = self.database_key_for_session(target, session.vault) else {
+        let Some(keys) = self.keys_of_the_cloud_copy(target, session.vault) else {
             // Vault was locked between issuing the upload and the 412
             // response landing - nothing to merge against. Drop silently.
             return;
@@ -489,9 +494,8 @@ impl AppState {
         let token = self.remote_merge_token;
         self.remote_merges_in_flight
             .insert(target.to_path_buf(), token);
-        let parse = cx.background_spawn(async move {
-            crate::keepass::repository::parse_database_bytes(&remote_bytes, remote_key)
-        });
+        let parse = cx
+            .background_spawn(async move { crate::keepass::open_with_one_of(&remote_bytes, keys) });
         let target = target.to_path_buf();
         cx.spawn(async move |this, cx| {
             let parsed = parse.await;
@@ -532,11 +536,11 @@ impl AppState {
     /// `commit_merged_for` refuses the result if the live document was edited
     /// since.
     #[allow(clippy::too_many_arguments)]
-    fn continue_remote_conflict_for(
+    pub(super) fn continue_remote_conflict_for(
         &mut self,
         target: &Path,
         session: SyncSession,
-        parsed: Result<Database, keepass::db::DatabaseOpenError>,
+        parsed: Result<(Database, usize), keepass::db::DatabaseOpenError>,
         local_db: Database,
         base_generation: u64,
         remote_etag: String,
@@ -549,8 +553,10 @@ impl AppState {
         );
 
         match parsed {
-            Ok(remote_db) => {
-                self.remote_kdf_confirmations.remove(target);
+            Ok((remote_db, key)) => {
+                // It opened with a key this vault has given up. It has to get
+                // the new one, also if nothing else in it is missing.
+                let has_an_old_key = key > 0;
                 let report = crate::keepass::merge::diff(&local_db, &remote_db);
 
                 let editing = matches!(
@@ -568,7 +574,7 @@ impl AppState {
                     // redundant SharePoint version for someone else's change.
                     // We must push only when the local side contributes:
                     // entries only we have, or a divergence our side won.
-                    let needs_upload = report.has_local_contribution();
+                    let needs_upload = report.has_local_contribution() || has_an_old_key;
                     // Snapshot the change list now (silent path → empty
                     // picks), but defer the actual append until the
                     // local save phase inside commit_merged_for has
@@ -659,6 +665,13 @@ impl AppState {
                 }
                 cx.notify();
             }
+            Err(error) if let Some(about) = SyncQuestion::raised_by(&error, &local_db) => {
+                let question = SyncStatus::Question {
+                    about,
+                    revision: remote_etag,
+                };
+                self.apply_sync_status_for_session(target, session, question, cx);
+            }
             Err(error) => {
                 // Only credential/crypto failures mean "wrong password".
                 // The resource limits in `keepass::limits` surface as
@@ -667,13 +680,6 @@ impl AppState {
                 // blaming the master password for those sends the user
                 // chasing a credential problem that does not exist.
                 let message = match &error {
-                    _ if let Some(cost) = crate::keepass::limits::confirmation_required(&error) => {
-                        self.remote_kdf_confirmations
-                            .insert(target.to_path_buf(), cost);
-                        "The synced vault now takes longer to unlock. \
-                         Review it in Settings → Sync."
-                            .to_string()
-                    }
                     keepass::db::DatabaseOpenError::Io(io_error)
                         if io_error.kind() == std::io::ErrorKind::InvalidData =>
                     {
@@ -924,7 +930,7 @@ impl AppState {
                 Ok(receipt) => (Some(receipt), None),
                 Err(error) => (None, Some((error.trouble(), error.to_string()))),
             };
-            let published_bytes = this
+            let published = this
                 .update(cx, |state, cx| {
                     // Release the per-path save slot taken above; pick up
                     // any ordinary-save request that queued behind the
@@ -1051,6 +1057,9 @@ impl AppState {
                             cx,
                         );
                     } else if installed {
+                        let generation =
+                            state.document_generation_for_session(&callback_path, session.vault);
+                        state.note_saved_state(session.vault, generation);
                         if state.save_worked(session.vault) {
                             cx.notify();
                         }
@@ -1080,12 +1089,16 @@ impl AppState {
                         return None;
                     }
 
-                    (installed && durable).then(|| receipt.bytes())
+                    (installed && durable).then(|| receipt.published())
                 })
                 .ok()
                 .flatten();
 
-            let Some(published_bytes) = published_bytes else {
+            let Some(PublishedBytes {
+                bytes: published_bytes,
+                key,
+            }) = published
+            else {
                 return;
             };
 
@@ -1105,6 +1118,7 @@ impl AppState {
                         session,
                         if_match.clone(),
                         &published_bytes,
+                        key,
                     ) {
                         // Best effort: a failed write means the next start
                         // re-detects the difference and uploads once.
@@ -1174,6 +1188,7 @@ impl AppState {
                                 session,
                                 new_etag,
                                 uploaded_revision,
+                                key,
                             ) {
                                 let _ = crate::sync::config::save(&config);
                             }

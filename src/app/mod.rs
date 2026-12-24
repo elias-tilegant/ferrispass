@@ -18,10 +18,12 @@ pub(crate) use search::match_groups;
 pub use settings::AppSettings;
 pub use state::read;
 pub use state::{
-    AppState, BiometricAttempt, BiometricLaunch, ConflictState, ConnectFlow, CopyValueKind,
-    FaviconDownloadStatus, LibrarySelection, Overlay, SaveStatus, SyncActivity, SyncBinding,
-    SyncNeeds, SyncOverview, SyncStatus, SyncTone, SyncTrouble, UnlockPrompt, VaultBrowserModel,
-    VaultStatus, VaultSummary,
+    AnotherConnects, AppState, BiometricAttempt, BiometricLaunch, ConflictState, ConnectFlow,
+    CopyValueKind, FaviconDownloadStatus, LibrarySelection, Overlay, PasswordChange,
+    PasswordRefused, RemovalRefused, SaveStatus, SignInAfterwards, StoredForVault, SyncActivity,
+    SyncBinding, SyncFailure, SyncNeeds, SyncOverview, SyncQuestion, SyncStage, SyncStatus,
+    SyncTone, SyncTrouble, TouchIdAfterwards, TouchIdRefused, UnlockPrompt, UnlockedVault,
+    VaultBrowserModel, VaultIcons, VaultStatus, VaultSummary, VaultSync,
 };
 pub use sync_history::{SyncChangeKind, SyncHistoryEntry};
 

@@ -984,7 +984,8 @@ fn execute_sync(
     let token = crate::sync::service::restore_provider(&mut config).map_err(sync_service_error)?;
     let local_bytes = document
         .read_current_bytes()
-        .map_err(|e| CliError::new("local_revision_changed", 5, e.to_string()))?;
+        .map_err(|e| CliError::new("local_revision_changed", 5, e.to_string()))?
+        .bytes;
     let (remote_bytes, remote_etag) =
         crate::sync::service::download_remote(&config, &token).map_err(sync_error)?;
     // Through the key the open vault already holds, not the password: that
@@ -1085,7 +1086,7 @@ fn execute_sync(
             .map_err(|e| CliError::new("save_failed", 7, e.to_string()))?;
         let merged = DecodedDatabase::new(merged, document.known_icons());
         document.replace_database(merged);
-        receipt.bytes()
+        receipt.published().bytes
     } else {
         local_bytes
     };

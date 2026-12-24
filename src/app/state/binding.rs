@@ -150,6 +150,10 @@ impl AppState {
                 // retries on its own from here: the next save or "Sync now"
                 // does, and so does the Retry button on the restore card
                 // (`retry_sync_restore`).
+                if self.sync_session_is_current(path, session) {
+                    self.sync_failures
+                        .insert(path.to_path_buf(), SyncFailure::of(&error));
+                }
                 RestoreOutcome {
                     bound: false,
                     repaint: self.route_sync_status_for_session(
@@ -175,6 +179,8 @@ impl AppState {
         target: &Path,
         error: crate::sync::service::ServiceError,
     ) -> SyncStatus {
+        self.sync_failures
+            .insert(target.to_path_buf(), SyncFailure::of(&error));
         if let Some(retry_after) = error.throttle_retry_after() {
             self.record_sync_throttle(target, retry_after);
             return SyncStatus::Failed(
@@ -274,11 +280,12 @@ impl AppState {
     /// are both excluded: there is nothing to push to, and holding the vault
     /// bytes for a push that cannot happen only keeps ciphertext alive.
     pub(super) fn save_should_reach_the_cloud(&self, target: &Path) -> bool {
-        self.has_sync_binding_for(target)
-            || matches!(
-                self.sync_activity_for(target),
-                Some(SyncActivity::Busy | SyncActivity::Failed)
-            )
+        match self.sync_activity_for(target) {
+            // It would meet the same question again.
+            Some(SyncActivity::Waiting) => false,
+            Some(SyncActivity::Busy | SyncActivity::Failed) => true,
+            _ => self.has_sync_binding_for(target),
+        }
     }
 
     /// Adopt the merged file as this vault's new baseline after a pure
@@ -291,6 +298,8 @@ impl AppState {
     /// cloud lacks"; without it the next tick reads the difference as an
     /// unsent edit and uploads after every single pull.
     ///
+    /// `key` is that of the merged file, and the cloud copy has it as well.
+    ///
     /// The disk write is the caller's, so a test can drive the decision
     /// without writing into the user's configuration directory.
     pub(super) fn adopt_fast_forward_baseline(
@@ -299,6 +308,7 @@ impl AppState {
         session: SyncSession,
         remote_etag: String,
         merged_bytes: &[u8],
+        key: KeyNumber,
     ) -> Option<SyncConfig> {
         let revision = crate::sync::config::local_revision(merged_bytes);
         let mut updated = None;
@@ -307,6 +317,10 @@ impl AppState {
             binding.config.uploaded_local_revision = Some(revision);
             updated = Some(binding.config.clone());
         });
+        // Not after the relationship has ended: that was another copy.
+        if updated.is_some() {
+            self.the_cloud_has(target, session.vault, key);
+        }
         updated
     }
 
@@ -317,6 +331,8 @@ impl AppState {
     /// written before the field existed reads as ahead, which costs one
     /// upload rather than stranding an edit.
     ///
+    /// `key` is the one that opens what was sent.
+    ///
     /// The disk write is the caller's, so a test can drive the decision
     /// without writing into the user's configuration directory. Both call
     /// sites sit inside spawn closures no test can reach.
@@ -326,6 +342,7 @@ impl AppState {
         session: SyncSession,
         new_etag: String,
         uploaded_revision: String,
+        key: KeyNumber,
     ) -> Option<SyncConfig> {
         let mut updated = None;
         self.with_sync_binding_mut_for_session(target, session, |binding| {
@@ -333,6 +350,10 @@ impl AppState {
             binding.config.uploaded_local_revision = Some(uploaded_revision);
             updated = Some(binding.config.clone());
         });
+        // Not after the relationship has ended: that was another copy.
+        if updated.is_some() {
+            self.the_cloud_has(target, session.vault, key);
+        }
         updated
     }
 
