@@ -1132,6 +1132,184 @@ fn what_is_hidden_out_of_caution_is_as_easy_to_use_as_a_password() {
     assert!(!fields.any(|field| field.label == "Server"));
 }
 
+/// Fields nobody has marked, by the names people and programs give them. The
+/// value looks like nothing.
+const CALLED_A_SECRET: &[&str] = &[
+    "API Key",
+    "API Key (Prod)",
+    "api_key_prod",
+    "apiKeyV2",
+    "API Keys",
+    "Access Key EU",
+    "AWS_SECRET_ACCESS_KEY",
+    "Private Key (SSH)",
+    "SSHKey",
+    "SSH Keys",
+    "ssh-key-hetzner",
+    "Pre-shared Key",
+    "PSK",
+    "JWT",
+    "Auth",
+    "Bearer",
+    "HMAC",
+    "HMAC Key 2",
+    "Recovery Key (Mac)",
+    "Netzwerkschlüssel",
+    "Netzwerkschluessel Gast",
+    "Lizenzschlüssel Office",
+    "WLAN-Schlüssel",
+    "Client Secret (Test)",
+];
+
+/// Tokens as they come, in a field that says nothing about them. None of them
+/// was ever valid.
+const TOKENS: &[&str] = &[
+    // GitHub, GitLab, Stripe, OpenAI, Anthropic, Slack, Google.
+    concat!("gh", "p_9fKq2ZxT7mVb4RcW1nYs8LdJ3hGp6EaUoQi5"),
+    concat!("github", "_pat_11AAAAAAA0abcdefghijkl_mnopqrstuvwxyz"),
+    concat!("gl", "pat-xY7kQ2mR9tLw4vBn8sZc"),
+    concat!("sk_", "live_4eC39HqLyjWDarjtT1zdp7dc"),
+    concat!("sk-", "proj-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY"),
+    concat!("sk-", "ant-api03-abcdefghijklmnop"),
+    concat!(
+        "xo",
+        "xb-263594206564-2343594206574-FGqddMF8t08v8N7Oq4i57vs1"
+    ),
+    concat!("AI", "zaSyD4k9QmX2vB7nR5tL8wZ1cF3hJ6pG0sY"),
+    // A JWT, alone and as it is sent, and a login as it is sent.
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJub3JhIn0.dozjgNryP4J3jVmNHl0w5N",
+    "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJub3JhIn0.dozjgNryP4J3jVmN",
+    "Authorization: Basic bm9yYTpnZWhlaW0=",
+    "Basic bm9yYTpnZWhlaW0",
+    // Hex: 32 signs, 40, 64 and a UUID.
+    "4f9a2b8c1d6e3f7a0b5c8d2e9f1a4b6c",
+    "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "8f14e45f-ceea-467a-9575-1c2b4e6d7f80",
+    // AWS, Azure, and what a generator makes.
+    concat!("wJalrXUtnFEMI", "/K7MDENG/bPxRfiCYEXAMPLEKEY"),
+    "Zk8Q~3xT7mVb4RcW1nYs8LdJ3hGp6EaUoQi5tN",
+    "xK9fQ2mZ7rT4vB1n",
+    "Zugang für das Skript: xK9fQ2mZ7rT4vB1n, bis März",
+    // The key of a program somebody bought.
+    "XK9F2-Q2MZ7-7RT4V-VB1N8-H3J6K",
+];
+
+/// What people keep in fields of their own and want to read: hosts, numbers
+/// of customers, contracts and devices, and words.
+const NO_SECRET: &[&str] = &[
+    // Hosts.
+    "sapnhpprodserver2",
+    "win2019dc01ffm02",
+    "SapNhpProdServer2",
+    "SapNordhafenProdServer02Berlin",
+    "sap-nhp-app01-fra1-prod02",
+    "nhp-app01.eu-central-1.compute.example",
+    "ec2-3-120-45-67.eu-central-1.compute.amazonaws.com",
+    "sapnhp-a7b3c2d4e5f6a7b8.z01.azurefd.net",
+    "sk-bratislava-01-prod",
+    "fritz.box",
+    "2001:0db8:85a3:0000:0000:8a2e:0370:7334",
+    "00:1B:44:11:3A:B7",
+    "00-1B-44-11-3A-B7-00-1C",
+    "/usr/sap/NHP/DVEBMGS00/exe",
+    "C:\\Program Files\\SAP\\FrontEnd\\SAPgui\\saplogon.exe",
+    // Numbers.
+    "4711",
+    "0020123456",
+    "1000234567891234",
+    "K-2026-004711",
+    "KD-4711-0815-2026-0001",
+    "4711-0815-2026-0001",
+    "DE44500105175407324931",
+    "GB29NWBK60161331926819",
+    "DE123456789",
+    "6ES7 214-1AG40-0XB0",
+    "6ES7214-1AG40-0XB0",
+    "SN C02XK1ABJGH5",
+    "+49 421 4711-0815",
+    "2026-12-24T10:15:00+01:00",
+    "v2.14.3-beta.2",
+    "SAP_S4HANA_ON-PREMISE_2023_FPS01",
+    "NordhafenKundenportalProd2026",
+    // Words.
+    "Wartungsfenster",
+    "Donaudampfschifffahrtsgesellschaft",
+    "Basic Authentication",
+    "Bearer Token",
+    "Frau Weiss, Durchwahl 4711",
+];
+
+/// Both ways, by the name and by the value. Hiding too much costs a click,
+/// and showing a key cannot be taken back; but a host, a number or a word has
+/// to stay readable, or the page becomes a wall of dots.
+#[test]
+fn a_key_is_hidden_and_a_host_a_number_and_a_word_are_not() {
+    let is_hidden = |key: &str, value: &str| {
+        let mut window = open(vault(|root| {
+            new("Zugang").field(key, value).add(root);
+        }));
+        window.pick("Zugang");
+        let fields = &window.entry().fields;
+        assert_eq!(fields.len(), 1, "{key}: {value}");
+        fields[0].is_secret()
+    };
+    let shown: Vec<&&str> = CALLED_A_SECRET
+        .iter()
+        .filter(|key| !is_hidden(key, "Nordhafen"))
+        .chain(TOKENS.iter().filter(|value| !is_hidden("Raum", value)))
+        .collect();
+    assert!(shown.is_empty(), "not hidden: {shown:#?}");
+    let hidden: Vec<&&str> = NO_SECRET
+        .iter()
+        .filter(|value| is_hidden("Raum", value))
+        .chain(
+            [
+                "Key User",
+                "Key Account",
+                "Keyboard",
+                "Auth Method",
+                "Monkey",
+                "Kundennummer",
+                "Vertragsnummer",
+                "Author",
+                "Autor",
+                "Schlüsseldienst",
+            ]
+            .iter()
+            .filter(|key| is_hidden(key, "Nordhafen")),
+        )
+        .collect();
+    assert!(hidden.is_empty(), "hidden for nothing: {hidden:#?}");
+}
+
+/// A token somebody put into the place of the address is no host.
+#[test]
+fn a_token_in_the_place_of_the_address_is_hidden() {
+    for token in TOKENS {
+        let texts = texts_with(new("Zugang").url(token));
+        assert!(
+            !texts
+                .iter()
+                .any(|text| plain(text).contains(&plain(token)[..12])),
+            "{token}: {texts:?}"
+        );
+    }
+    for host in [
+        "sapnhpprodserver2",
+        "win2019dc01ffm02",
+        "sapnhp-a7b3c2d4e5f6a7b8.z01.azurefd.net",
+        "d111111abcdef8.cloudfront.net",
+        "SapNhpProdServer2",
+    ] {
+        let mut window = open(vault(|root| {
+            new("Zugang").url(host).add(root);
+        }));
+        window.pick("Zugang");
+        assert!(!window.entry().fields[0].is_secret(), "{host}");
+    }
+}
+
 /// What is no secret for certain stays readable.
 #[test]
 fn a_field_without_a_secret_keeps_its_text() {
