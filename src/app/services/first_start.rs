@@ -332,7 +332,7 @@ impl FirstStartService {
     /// that every file is for this window, also one that it does not open: it
     /// says so, or goes on with what somebody was doing.
     pub fn take_file(&mut self, file: PathBuf, cx: &mut Context<Self>) -> bool {
-        if !self.flow.is_before_the_vault() {
+        if !self.flow.files_are_for_it() {
             return false;
         }
         if self.flow.is_making() {
