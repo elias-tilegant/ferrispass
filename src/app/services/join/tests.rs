@@ -15,13 +15,13 @@ use crate::app::start::join::Page;
 use crate::sync::http::fake;
 use crate::sync::{config, tokens};
 
-const LINK: &str = "https://nordhafen.sharepoint.com/:u:/s/Beratung/EaBcD?e=1";
+pub(crate) const LINK: &str = "https://nordhafen.sharepoint.com/:u:/s/Beratung/EaBcD?e=1";
 
 /// Nobody looks into the file before its master password is typed.
 const VAULT: &str = "what is in the vault";
 
 /// What Microsoft knows and says.
-struct Microsoft {
+pub(crate) struct Microsoft {
     /// How often the person was not done in the browser yet.
     still_typing: Cell<u32>,
     /// It wants to be asked less often, as long as they are not.
@@ -34,7 +34,7 @@ struct Microsoft {
     asked: RefCell<Vec<String>>,
 }
 
-fn microsoft(item: &'static str, download: u16) -> Rc<Microsoft> {
+pub(crate) fn microsoft(item: &'static str, download: u16) -> Rc<Microsoft> {
     let microsoft = Rc::new(Microsoft {
         still_typing: Cell::new(2),
         slow_down: Cell::new(false),

@@ -6,6 +6,7 @@ use super::services::settings::SettingsStore;
 use super::services::terminal_command;
 use super::state::QuitWaits;
 use crate::tr;
+use crate::ui::windows::start;
 
 pub const APP_CONTEXT: &str = "FerrisPass";
 
@@ -379,6 +380,9 @@ pub(crate) fn request_window_close(window: &mut Window, cx: &mut App) -> bool {
     if block_lifecycle_action_over_dirty_editor(Some(window), cx) {
         return false;
     }
+    if start::closed(window, cx) {
+        return false;
+    }
     remember_window_geometry(window, cx);
     // Locking is the point: a window that is not on screen must not leave a
     // decrypted vault and a live clipboard behind it.
@@ -416,7 +420,8 @@ pub(crate) mod stored_geometry {
 /// main window's, whichever window is in front.
 /// Returns false when the main window has a reason to stay open.
 pub(crate) fn quit_from_anywhere(cx: &mut App) -> bool {
-    if let Some(main) = main_window(cx) {
+    // The window of the first start always has the same place.
+    if let Some(main) = main_window(cx).filter(|main| start::handle(cx) != Some(*main)) {
         let _ = main.update(cx, |_root, window, cx| {
             remember_window_geometry(window, cx);
         });
@@ -430,8 +435,9 @@ pub(crate) fn quit_from_anywhere(cx: &mut App) -> bool {
 /// window in front. The panel may be the window this runs in, so it closes
 /// right after.
 pub(crate) fn close_main_window(cx: &mut App) {
-    if let Some(main) = main_window(cx) {
-        let closed = main.update(cx, |_root, window, cx| {
+    // They are two while a file from the Finder is open beside the first start.
+    for window in [start::handle(cx), main_window(cx)].into_iter().flatten() {
+        let closed = window.update(cx, |_root, window, cx| {
             let key = window.is_window_active();
             if key {
                 request_window_close(window, cx);

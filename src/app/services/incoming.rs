@@ -61,7 +61,7 @@ pub fn open(file: PathBuf, cx: &mut App) {
         cx.activate(true);
         return;
     }
-    crate::app::show_main_window(cx);
+    crate::ui::windows::start::open_the_main_window(cx);
     // The window may still be opening. It is there by the next turn.
     cx.spawn(async move |cx| {
         cx.update(|cx| {

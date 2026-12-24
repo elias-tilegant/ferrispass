@@ -1,0 +1,147 @@
+//! The window itself: when there is one, how large it is, and how it makes
+//! room for the main window.
+//!
+//! While it is the only window, everything that asks for the main window gets
+//! this one: the Dock, the item in the menu bar, Quick Access. A file from the
+//! Finder that is not for the first start any more opens the main window
+//! beside it, and the pages stay until somebody has read them.
+
+use std::rc::Rc;
+
+use gpui::{
+    AnyWindowHandle, App, AppContext as _, Context, Entity, Global, Styled as _, TitlebarOptions,
+    Window, WindowBounds, WindowOptions, point, px, size,
+};
+use gpui_component::Root;
+
+use super::StartView;
+use crate::app::services::first_start::{self, LastPage};
+use crate::app::services::lock::{self, LockReason};
+use crate::app::{AppState, actions};
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
+use crate::ui::windows::main;
+
+/// At the text size 13, in points.
+const SIZE: (f32, f32) = (460., 580.);
+
+/// Where the buttons of the window begin, and the middle of the low stage they
+/// are in. macOS draws them 14 pixels high whatever the text size is.
+const BUTTONS_LEFT: f32 = 19.;
+const BUTTONS_MIDDLE: f32 = 22.;
+const BUTTON_HEIGHT: f32 = 14.;
+
+/// The window of the first start, while there is one.
+struct StartWindow(AnyWindowHandle);
+
+impl Global for StartWindow {}
+
+/// Whether FerrisPass begins with this window and not with the main one.
+pub(crate) fn is_wanted(state: &Entity<AppState>, cx: &App) -> bool {
+    main::new_main_window() && first_start::is_due(state.read(cx))
+}
+
+pub(crate) fn handle(cx: &App) -> Option<AnyWindowHandle> {
+    cx.try_global::<StartWindow>().map(|window| window.0)
+}
+
+fn options(cx: &App) -> WindowOptions {
+    let scale = cx.ds().text_size / TEXT_SIZE_STANDARD;
+    let points = |points: f32| px((points * scale).round());
+    let middle = f32::from(points(BUTTONS_MIDDLE));
+    WindowOptions {
+        window_bounds: Some(WindowBounds::centered(
+            size(points(SIZE.0), points(SIZE.1)),
+            cx,
+        )),
+        titlebar: Some(TitlebarOptions {
+            title: Some("FerrisPass".into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(
+                px(BUTTONS_LEFT),
+                px((middle - BUTTON_HEIGHT / 2.).round()),
+            )),
+        }),
+        is_resizable: false,
+        ..WindowOptions::default()
+    }
+}
+
+/// Opens the window, or goes on where an earlier one was closed.
+pub(crate) fn open(state: Entity<AppState>, cx: &mut App) {
+    open_with(state, super::last_page::from_the_settings(), cx);
+}
+
+pub(super) fn open_with(state: Entity<AppState>, last_page: Rc<dyn LastPage>, cx: &mut App) {
+    let options = options(cx);
+    cx.spawn(async move |cx| {
+        cx.open_window(options, |window, cx| {
+            window.on_window_should_close(cx, actions::request_window_close);
+            cx.set_global(StartWindow(window.window_handle()));
+            cx.set_global(actions::MainWindow(window.window_handle()));
+            let view = cx.new(|cx| StartView::new(state, last_page, window, cx));
+            let ground = cx.ds().colors.ground_bg.hsla;
+            cx.new(|cx| Root::new(view, window, cx).bg(ground))
+        })
+        .expect("failed to open the window of the first start");
+    })
+    .detach();
+}
+
+/// The red button, Cmd+W, and Close in the menu. The window goes, and with it
+/// what somebody has typed; the first start begins anew the next time, unless
+/// there is a vault by then. True if `window` was this one.
+pub(crate) fn closed(window: &mut Window, cx: &mut App) -> bool {
+    if handle(cx) != Some(window.window_handle()) {
+        return false;
+    }
+    let is_alone = is_the_only_one(cx);
+    first_start::end(cx);
+    forget(cx);
+    if is_alone {
+        // A window that is not on screen must not leave a decrypted vault and
+        // a live clipboard behind it.
+        lock::lock_all(LockReason::WindowClosed, cx);
+    }
+    window.remove_window();
+    true
+}
+
+/// Whether the main window is not open yet.
+fn is_the_only_one(cx: &App) -> bool {
+    actions::main_window(cx) == handle(cx)
+}
+
+/// Nothing leads to this window any more.
+fn forget(cx: &mut App) {
+    if is_the_only_one(cx) {
+        cx.remove_global::<actions::MainWindow>();
+    }
+    cx.remove_global::<StartWindow>();
+}
+
+/// The first start is over: the main window comes, and this one goes once it
+/// is there, so that FerrisPass never has no window at all.
+pub(super) fn hand_over(window: &Window, cx: &mut Context<StartView>) {
+    let start = window.window_handle();
+    cx.defer(move |cx| {
+        if handle(cx) != Some(start) {
+            return;
+        }
+        first_start::end(cx);
+        open_the_main_window(cx);
+        cx.remove_global::<StartWindow>();
+        cx.spawn(async move |cx| {
+            let _ = start.update(cx, |_, window, _| window.remove_window());
+        })
+        .detach();
+    });
+}
+
+/// The main window, beside this one if it is still open.
+pub(crate) fn open_the_main_window(cx: &mut App) {
+    if handle(cx).is_some() && is_the_only_one(cx) {
+        cx.remove_global::<actions::MainWindow>();
+    }
+    crate::app::show_main_window(cx);
+}

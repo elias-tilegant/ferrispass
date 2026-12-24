@@ -6,3 +6,4 @@ pub(crate) mod input;
 pub mod main;
 pub mod panel;
 mod press;
+pub(crate) mod start;

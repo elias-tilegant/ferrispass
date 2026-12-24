@@ -1,0 +1,115 @@
+//! The last two pages: there is a vault, and how to get at it from anywhere.
+
+use gpui::{Context, SharedString, Window};
+
+use super::StartView;
+use crate::app::services::first_start::Shortcut;
+use crate::tr;
+use crate::ui::ds::components::start::{BigKeys, Stage, StartFrame, StartPage, StartRow};
+use crate::ui::ds::components::{FerrisMoment, Switch};
+use crate::ui::ds::icons::FpIcon;
+use crate::ui::vm::start as vm;
+use crate::ui::windows::panel;
+
+impl StartView {
+    pub(super) fn ready(&mut self, window: &Window, cx: &mut Context<Self>) -> StartFrame {
+        let has_sensor = self.state.read(cx).biometric_store().is_supported();
+        let is_locked = self.service.read(cx).is_locked(cx);
+        let flow = self.flow(cx);
+        let Some(page) = vm::ready_page(flow, has_sensor, is_locked) else {
+            return self.welcome(cx);
+        };
+        let to_vault = self.verb(
+            "start-to-vault",
+            tr!("start.ready.to_vault"),
+            |view, _, cx| view.finish(cx),
+            cx,
+        );
+        // What there is to know about a vault that was here before belongs to
+        // what is in it. About a new one it is a thought of its own.
+        let (lead, second) = match page.second {
+            Some(second) if !self.service.read(cx).made_a_vault() => {
+                (format!("{}\n{second}", page.text).into(), None)
+            }
+            second => (page.text, second),
+        };
+        let sheet = StartPage::new(page.title)
+            .under_ferris()
+            .lead(lead)
+            .strong(&page.strong)
+            .second(second)
+            .action(self.main_action(tr!("start.go_on"), window, cx))
+            .other(to_vault);
+        StartFrame::new(Stage::Glad, sheet).scene(FerrisMoment::glad("start-glad"))
+    }
+
+    pub(super) fn reach(&mut self, window: &Window, cx: &mut Context<Self>) -> StartFrame {
+        let shortcut = self.service.read(cx).shortcut(cx);
+        let page = vm::reach_page(&shortcut);
+        let (title, lead) = match page.works_everywhere {
+            Some(works) => (page.said, works),
+            None => (tr!("start.reach.title"), page.said),
+        };
+        let show = self.verb(
+            "start-menu-bar",
+            tr!("start.sheet.show"),
+            // What the click on the chest does. Its window cannot open while
+            // this one is drawn or takes a click.
+            |_, _, cx| cx.defer(panel::toggle),
+            cx,
+        );
+        let sheet = StartPage::new(title).lead(lead).child(StartRow::verb(
+            FpIcon::Shell,
+            tr!("start.reach.menu_bar.title"),
+            tr!("start.reach.menu_bar.text"),
+            show,
+        ));
+        let sheet = if self.service.read(cx).can_open_at_login() {
+            let on = self.flow(cx).opens_at_login();
+            sheet.child(StartRow::switch(
+                FpIcon::Mac,
+                tr!("app_settings.login.name"),
+                tr!("start.reach.login.text"),
+                Switch::new("start-login", tr!("app_settings.login.name"))
+                    .checked(on)
+                    .on_change(cx.listener(|view, on: &bool, _, cx| {
+                        let on = *on;
+                        view.act(cx, |flow| flow.set_opens_at_login(on));
+                    })),
+            ))
+        } else {
+            sheet
+        };
+        let sheet = sheet.action(self.main_action(tr!("start.reach.to_my_vault"), window, cx));
+        StartFrame::new(Stage::High, sheet).scene(big_keys(&shortcut))
+    }
+}
+
+/// The keys of the shortcut as large ones.
+fn big_keys(shortcut: &Shortcut) -> BigKeys {
+    match shortcut {
+        Shortcut::Ready {
+            held,
+            key,
+            signs,
+            worked,
+        } => {
+            // The signs stand in the order of the names, and the key is last.
+            let mut signs = signs.chars();
+            let keys = (held.iter())
+                .map(|name| {
+                    let sign = signs
+                        .next()
+                        .map(|sign| SharedString::from(sign.to_string()));
+                    (sign, SharedString::from(name.clone()))
+                })
+                .chain([(None, SharedString::from(key.clone()))]);
+            let says = (held.iter().map(String::as_str))
+                .chain([key.as_str()])
+                .collect::<Vec<_>>()
+                .join(", ");
+            BigKeys::new(says, keys).worked(*worked)
+        }
+        Shortcut::NotSetUp => BigKeys::new(SharedString::default(), []).off(),
+    }
+}

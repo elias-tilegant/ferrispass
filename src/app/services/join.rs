@@ -338,4 +338,4 @@ impl JoinService {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
