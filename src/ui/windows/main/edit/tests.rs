@@ -1,5 +1,6 @@
 //! The editor in the window, driven as a person does.
 
+mod answers;
 mod fields;
 mod kinds;
 mod leaving;
@@ -16,6 +17,7 @@ use super::*;
 use crate::app::Overlay;
 use crate::app::editor::FormField;
 use crate::keepass::{KeePassRepository, VaultDocument};
+use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::windows::main::tests::{App, consultant, folder, new, open, open_locked, vault};
 
 /// A private vault: an account with a code, one without a password and a
@@ -94,6 +96,12 @@ impl App {
 
     fn asks_to_save(&self, cx: &mut TestAppContext) -> bool {
         self.view.read_with(cx, |view, _| view.asks_to_save())
+    }
+
+    /// Presses `keys` once somebody can have read what the bar asks.
+    fn answers(&self, cx: &mut TestAppContext, keys: &str) {
+        self.wait(cx, QUESTION_RESTS);
+        self.keys(cx, keys);
     }
 
     /// Opens an entry in the editor, by its key.

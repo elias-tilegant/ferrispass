@@ -22,14 +22,17 @@ The window decides nothing a second time. A word that stands in the form and in 
 | `lists.rs` | Everything that opens: kinds, places, the rule for a password, choices, the menu of a field |
 | `save.rs` | Save, its answers, and what the page does after it |
 | `leave.rs` | The ways out |
+| `answer.rs` | The one way in for the verbs of the bar and for a value from elsewhere |
 | `dates.rs` | A date as the language writes it |
 
 ## What it promises
 
 - **Nothing typed is gone without an answer.** Another entry, an arrow in the list, a place, a new entry, the lock, another vault, closing the window, Quit and the restart for an update all ask "Save first?" when something would be lost, and go where the person wanted to once it is answered. What lies over the form closes for the question. The lock that comes by itself asks nobody, as before.
-- **An answer is one that was given to the question.** When a save finds that a field was changed elsewhere or that the entry was deleted, a press in the first 300 ms after it answers nothing. A held Return goes on by one field, and a held Escape does nothing.
+- **An answer is one that was given to the question.** Every verb of the bar, and those beside a value from elsewhere, go through one place (`answer.rs`). It takes a press only when what it answers had been on the screen for 300 ms before, and never the second half of a double click. So a double click on "Cancel" asks and does not discard, and a press that was on its way when a save failed does nothing.
+- **Whoever goes on editing does not leave.** Any change of the form takes the question on leaving back, and so does opening a list. "Move to Trash" in the menu bar never means "Discard": only Command-Backspace does, while the bar asks and nobody is typing.
+- **A key that is held only moves.** It goes on through a list, through the fields and through a text. It picks, closes, rolls, saves and answers nothing.
 - **What an input shows is not what is saved.** Only typing goes from an input into the form. A value somebody only looked at stays as it is, down to its last blank.
-- **A secret is in an input only while somebody is in that field.** Before that the field shows dots that say nothing about its length. Typing over them replaces the secret, and Command-Z brings it back. Copy and Cut do nothing there, also while its eye is open.
+- **A secret is in an input only while somebody is in that field.** Before that the field shows dots that say nothing about its length. Typing over them replaces the secret, and Command-Z brings it back. Copy and Cut do nothing there, also while its eye is open. Under the open list of the rule stands the password it has just made, and never the one that was there.
 - **Whatever two keys make is a letter like any other.** An accent on a German keyboard waits for the next key. Over a hidden password it replaces it, under a dot from the first key on, and one that waits in vain counts when the cursor leaves or with Command-S.
 - **The form does not move under the hands.** Its lines are laid out anew when the cursor leaves a field or after a press, never while somebody types.
 - **Every key the drawings name works.** Return goes to the next field and never saves. Command-S saves, also from the question. A Save that cannot be goes to the field that is missing or wrong.

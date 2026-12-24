@@ -54,7 +54,7 @@ impl<T: PartialEq> Drawn<T> {
     }
 
     /// Whether a press that began at `at` means `now`, what is there by now.
-    fn is_meant(&self, now: Option<&T>, at: Instant) -> bool {
+    pub fn is_meant(&self, now: Option<&T>, at: Instant) -> bool {
         now.is_some()
             && self.what.as_ref() == now
             && self.counts_from.is_some_and(|from| at >= from)

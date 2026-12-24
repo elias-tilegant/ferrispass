@@ -8,9 +8,9 @@ use gpui_component::input::InputState;
 use zeroize::Zeroizing;
 
 use super::boxes::{Body, FieldBox};
-use super::draw::{Form, does, with};
+use super::draw::{Form, does, moves, with};
 use super::lists::{Open, OwnVerb, ROLES, rule_row};
-use super::{Key, MainView, Shown, dates};
+use super::{Answer, Key, MainView, Shown, dates};
 use crate::app::editor::{
     AfterRoll, EditKind, FormField, Remark, Slot, month_text, rolled_text, rule_kinds, size_text,
     typed_text,
@@ -398,7 +398,7 @@ impl Form<'_> {
             .on_open(with(self.this, move |main, at, window, cx| {
                 main.open_picks(&opens, at, window, cx);
             }))
-            .on_move(with(self.this, |main, to, _, cx| {
+            .on_move(moves(self.this, |main, to, _, cx| {
                 main.move_in_picks(to, cx);
             }));
         // A field that is typed in keeps its own focus, and the chevron has
@@ -502,7 +502,11 @@ impl Form<'_> {
             return field.empty(state, secret_input(state));
         }
         let is_password = *key == EntryField::Password.into();
-        let rule = is_password && matches!(editor.open, Some(Open::Rule(_)));
+        // Under the list of the rule stands what it has just made, and nothing
+        // that was there before.
+        let rule = is_password
+            && matches!(editor.open, Some(Open::Rule(_)))
+            && editor.session.rolled().is_some();
         if !shows && !rule {
             let clears = key.clone();
             let field = field.waits(state, secret_input(state));
@@ -557,7 +561,7 @@ impl Form<'_> {
                 RuleList::start(rule_row(kind), sap_gui),
                 with(self.this, MainView::open_rule),
             )
-            .on_move(with(self.this, |main, to, _, cx| {
+            .on_move(moves(self.this, |main, to, _, cx| {
                 main.move_in_rule(to, cx);
             }))
     }
@@ -683,14 +687,13 @@ impl Form<'_> {
         let field = question.field.clone();
         let at = editor.questions.iter().position(|asked| asked == question);
         let id = at.unwrap_or_default();
-        let taken = field.clone();
         let words = if question.theirs.is_none() && matches!(field, EntryField::Extra(_)) {
             tr!("editor.changed.remove_field")
         } else {
             tr!("editor.changed.take_other")
         };
         let take = QuietVerb::new(("edit-take", id), words)
-            .on_click(self.click(move |main, window, cx| main.take_the_other(&taken, window, cx)));
+            .on_click(self.answers(Answer::TakeOther(field.clone())));
         let label = editor.label(&FormField::from(&field));
         let text = question.theirs.as_ref().map(|theirs| match field {
             EntryField::Folder => {
@@ -729,9 +732,7 @@ impl Form<'_> {
                 } else {
                     other
                 };
-                other.on_eye(self.click(move |main, window, cx| {
-                    main.toggle_the_other(&field, window, cx);
-                }))
+                other.on_eye(self.answers(Answer::SeeOther(field)))
             }
         }
     }

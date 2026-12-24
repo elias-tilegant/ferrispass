@@ -173,7 +173,6 @@ impl Editor {
         self.session.roll_password(self.rule);
         self.rolled_last = true;
         self.replaced = None;
-        self.asks = None;
     }
 }
 
@@ -190,6 +189,8 @@ impl MainView {
         };
         window.focus(focus, cx);
         editor.open = Some(open);
+        // Who looks for another folder does not leave either.
+        editor.asks = None;
         self.draw_page(cx);
     }
 
@@ -714,7 +715,6 @@ impl MainView {
             return;
         };
         editor.session.set_valid_until(None);
-        editor.touched = true;
         window.focus(&editor.focus.die, cx);
         self.form_changed(window, cx);
     }
@@ -800,11 +800,11 @@ impl MainView {
                         }
                         Err(trouble) => Some(trouble.text().into()),
                     };
-                    main.form_changed(window, cx);
-                    if let Some(editor) = &mut main.editor {
-                        editor.refused = trouble;
-                    }
-                    main.draw_page(cx);
+                    // It was chosen a while ago, so this answers nothing that
+                    // is asked by now.
+                    editor.touched |= trouble.is_none();
+                    editor.refused = trouble;
+                    main.lay_out_form(window, cx);
                 });
             }
         })

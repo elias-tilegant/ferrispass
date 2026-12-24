@@ -31,12 +31,10 @@ impl MainView {
         then(self, window, cx);
     }
 
-    /// Escape, and "Cancel" in the bar: back to the page.
-    pub(in crate::ui::windows::main) fn leave_editor(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Escape, and "Cancel" in the bar: back to the page. So does "Close"
+    /// after a save that failed: the changes stay in the open vault, and the
+    /// page says that they are not in the file.
+    pub(super) fn leave_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_then(Self::back_to_reading, window, cx);
     }
 
@@ -86,11 +84,7 @@ impl MainView {
     }
 
     /// "Keep editing": the cursor goes back to where it was, or to the name.
-    pub(in crate::ui::windows::main) fn keep_editing(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn keep_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = &mut self.editor else {
             return;
         };
@@ -100,11 +94,7 @@ impl MainView {
     }
 
     /// "Discard": form and vault are as the file is, and the editor closes.
-    pub(in crate::ui::windows::main) fn discard_changes(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn discard_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = &mut self.editor else {
             return;
         };
@@ -137,12 +127,6 @@ impl MainView {
         if let Some(words) = words {
             self.say(words, cx);
         }
-    }
-
-    /// "Close" after a failed save: the changes stay in the open vault, and
-    /// the page says that they are not in the file.
-    pub(super) fn close_unsaved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_then(Self::back_to_reading, window, cx);
     }
 
     /// The gate for what takes the vault from the screen, whether it comes

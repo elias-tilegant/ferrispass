@@ -18,6 +18,7 @@ use crate::keepass::EntryField;
 use crate::launch::sap::KEY_HOST;
 use crate::platform::key_repeat;
 use crate::tr;
+use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::widgets::secret_input::SecretInput;
 
 /// The room a field keeps from the edges of the entry when it is brought into
@@ -290,6 +291,8 @@ impl Editor {
                 // Another secret took the place of the one that was typed.
                 field.put("", window, cx);
                 field.has_text = false;
+                let key = &self.boxes[at].key;
+                self.replaced = self.replaced.take().filter(|(known, _)| known != key);
             }
         }
     }
@@ -355,7 +358,7 @@ impl Editor {
                 return;
             }
             if !self.boxes[at].has_text {
-                self.replaced = Some((key.clone(), self.text(&key)));
+                self.replaces(&key);
             }
             self.boxes[at].has_text = !text.is_empty();
         }
@@ -382,9 +385,7 @@ impl Editor {
             Key::Field(FormField::Port) => self.show_again(FormField::Address, window, cx),
             _ => {}
         }
-        self.touched = true;
-        self.refused = None;
-        self.asks = None;
+        self.is_changed_by_hand();
         self.rolled_last = false;
         if key == EntryField::Password.into() {
             self.before_roll = None;
@@ -396,6 +397,14 @@ impl Editor {
             .into_iter()
             .filter(|judged| *judged != key || self.is_wrong(judged))
             .collect();
+    }
+
+    /// Somebody begins to replace the secret in `key`. The first one of all is
+    /// the one that comes back, whatever they try in its place.
+    fn replaces(&mut self, key: &Key) {
+        if self.replaced.as_ref().is_none_or(|(known, _)| known != key) {
+            self.replaced = Some((key.clone(), self.text(key)));
+        }
     }
 
     /// Puts what the form has for `field` into its input, if that is not there
@@ -732,6 +741,20 @@ impl MainView {
             editor.say_in_gray(narrow, window, cx);
         }
         editor.mask(window, cx);
+        let (asked, now) = (editor.asked(), cx.background_executor().now());
+        editor.bar_shown.shows(Some(asked), QUESTION_RESTS, now);
+    }
+
+    /// Whether the keyboard is in something that a space is typed into.
+    pub(super) fn types_here(&self, window: &Window, cx: &App) -> bool {
+        self.editor.as_ref().is_some_and(|editor| {
+            let search = editor.folder_search.read(cx).focus_handle(cx);
+            let boxes = editor.boxes.iter();
+            search.is_focused(window)
+                || boxes
+                    .filter(|field| !matches!(field.body, Body::Pick(_)))
+                    .any(|field| field.focus_handle(cx).is_focused(window))
+        })
     }
 
     pub(super) fn toggle_eye(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
@@ -758,12 +781,13 @@ impl MainView {
         let Some(editor) = &mut self.editor else {
             return;
         };
-        editor.replaced = Some((key.clone(), editor.text(key)));
+        editor.replaces(key);
         editor.write(key, "");
-        editor.touched = true;
+        editor.is_changed_by_hand();
         editor.rolled_last = false;
-        editor.asks = None;
-        editor.before_roll = None;
+        if *key == EntryField::Password.into() {
+            editor.before_roll = None;
+        }
         self.draw_page(cx);
     }
 
@@ -803,7 +827,7 @@ impl MainView {
     /// ⌘Z in a secret that somebody has begun to replace. The input takes
     /// back what was typed, and with the last of it the secret is there again
     /// as it was.
-    pub(super) fn undone_in_a_secret(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn undone_in_a_secret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = &mut self.editor else {
             return;
         };
@@ -818,6 +842,8 @@ impl MainView {
             editor.write(&key, &was);
             if let Some(field) = editor.at_mut(&key) {
                 field.has_text = false;
+                // The input forgets what was tried before this.
+                field.put("", window, cx);
             }
             self.draw_page(cx);
         }

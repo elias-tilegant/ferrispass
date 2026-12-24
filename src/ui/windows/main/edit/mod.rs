@@ -19,6 +19,7 @@
 //!    then gets where they wanted to go ([`MainView::leave_then`]). A lock
 //!    that comes by itself asks nobody.
 
+mod answer;
 mod boxes;
 mod dates;
 mod draw;
@@ -28,16 +29,16 @@ mod lists;
 mod save;
 
 use std::cell::Cell;
-use std::time::Instant;
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, ScrollHandle, SharedString, Subscription, Task,
-    Window,
+    AppContext as _, Context, Entity, FocusHandle, Focusable as _, ScrollHandle, SharedString,
+    Subscription, Task, Window,
 };
 use gpui_component::input::InputState;
 use zeroize::Zeroizing;
 
 use super::MainView;
+use super::on_screen::Drawn;
 use crate::app::EditorState;
 use crate::app::editor::{EditKind, EditSession, FormField, Slot};
 use crate::app::read::SnapshotId;
@@ -46,8 +47,11 @@ use crate::domain::FaviconImage;
 use crate::i18n::current_language;
 use crate::keepass::password_rule::PasswordRule;
 use crate::keepass::{Deleted, EntryField, FieldQuestion};
+use crate::platform::key_repeat;
 use crate::ui::ds::components::main_window::{HangRoom, TileLetter};
 use crate::ui::vm::main::{EntryKey, ListKind};
+pub(super) use answer::Answer;
+use answer::Asked;
 use boxes::FieldBox;
 use leave::Then;
 use lists::Open;
@@ -134,9 +138,9 @@ pub(super) struct Editor {
     questions: Vec<FieldQuestion>,
     /// The entry was deleted while it was edited.
     deleted: Option<Deleted>,
-    /// From when on a press answers one of these three. One that was on its
-    /// way when the question came up does not.
-    answers_from: Option<Instant>,
+    times_asked: usize,
+    /// What the bar of the last frame was about (`answer.rs`).
+    bar_shown: Drawn<Asked>,
     /// Why nothing was saved, for what the model calls an error.
     refused: Option<SharedString>,
     /// Something was changed since the last save.
@@ -236,7 +240,8 @@ impl Editor {
             asks: None,
             questions: Vec::new(),
             deleted: None,
-            answers_from: None,
+            times_asked: 0,
+            bar_shown: Drawn::default(),
             refused: None,
             touched: false,
             room: HangRoom::default(),
@@ -348,6 +353,14 @@ impl Editor {
             changes.push(date);
         }
         changes
+    }
+
+    /// Every change that somebody makes comes by here. Who goes on editing
+    /// does not leave, so the question on leaving is over.
+    fn is_changed_by_hand(&mut self) {
+        self.touched = true;
+        self.refused = None;
+        self.asks = None;
     }
 
     /// Whether closing the editor now would lose something. What was saved
@@ -501,13 +514,24 @@ impl MainView {
         settings.read(cx).get().password_rules.get(kind)
     }
 
-    /// The form changed by something else than typing.
+    /// Somebody changed the form with something else than a letter.
     fn form_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(editor) = &mut self.editor {
-            editor.touched = true;
-            editor.refused = None;
+            editor.is_changed_by_hand();
         }
         self.lay_out_form(window, cx);
+        self.keep_the_keyboard(window, cx);
+    }
+
+    /// The question is gone, and "Keep editing" with it. If the keyboard was
+    /// there it goes back to the form.
+    fn keep_the_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editor) = &mut self.editor
+            && editor.asks.is_none()
+            && editor.focus.keep.is_focused(window)
+        {
+            editor.go_to_the_last(window, cx);
+        }
     }
 
     /// Lays the form out and brings the inputs in line with it.
@@ -560,16 +584,27 @@ impl MainView {
 
     /// ⌘Z. A throw of the die comes back at once. What was typed is the
     /// input's to take back, and a secret that was replaced is there again
-    /// once nothing of the new one is left.
+    /// once nothing of the new one is left. In a search it is about what was
+    /// typed there.
     pub(super) fn undo_in_the_editor(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.undo_roll(window, cx) {
+        let searches = self.editor.as_ref().is_some_and(|editor| {
+            let search = editor.folder_search.read(cx).focus_handle(cx);
+            search.is_focused(window)
+        });
+        if searches || self.search_has_focus(window, cx) {
+            return false;
+        }
+        // One that is held goes on through the letters and not through this.
+        if !key_repeat::is_a_repeat() && self.undo_roll(window, cx) {
             return true;
         }
-        cx.defer_in(window, |main, _, cx| main.undone_in_a_secret(cx));
+        cx.defer_in(window, |main, window, cx| {
+            main.undone_in_a_secret(window, cx);
+        });
         false
     }
 

@@ -6,7 +6,6 @@ use crate::app::kinds::{KEY_CVV, KEY_HOLDER, KEY_NUMBER, KEY_PIN, KEY_SSID};
 use crate::keepass::password_rule::RuleKind;
 use crate::ui::ds::components::main_window::KindPick;
 use crate::ui::vm::main::FieldId;
-use crate::ui::vm::question::QUESTION_RESTS;
 
 const NUMBER: &str = "0000111122223333";
 

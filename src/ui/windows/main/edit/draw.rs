@@ -10,16 +10,18 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, ElementId, InteractiveElement as _,
     IntoElement as _, KeyDownEvent, ParentElement as _, Pixels, SharedString, Styled as _,
-    WeakEntity, Window, canvas, div,
+    WeakEntity, Window, canvas, div, prelude::FluentBuilder as _,
 };
 use zeroize::Zeroizing;
 
 use super::lists::Open;
-use super::{Editor, Key, MainView, Picture, dates};
+use super::{Answer, Editor, Key, MainView, Picture, dates};
+use crate::app::actions::{MAIN_QUESTION_CONTEXT, MainDiscard};
 use crate::app::editor::{EditKind, FormField};
 use crate::app::kinds::{KEY_ROLE, KEY_SID, SapRole, Sid};
 use crate::i18n::current_language;
 use crate::keepass::{Deleted, EntryField, FieldQuestion};
+use crate::platform::key_repeat;
 use crate::ui::ds::components::main_window::{
     AddLine, EditBar, EditField, EditLine, EditNote, EditSays, EditTitle, EntryColumn, EntryShape,
     EntryTile, Fact, Facts, KindChoice, KindWords, PlaceChoice, PlaceList, PlaceWord, QuietVerb,
@@ -43,26 +45,40 @@ pub(super) struct Form<'a> {
     pub cx: &'a App,
 }
 
-/// A handler of a part that hands out a value.
+/// A handler of a part that moves the mark in a list to a row, also while the
+/// key for it is held.
+pub(super) fn moves(
+    this: &WeakEntity<MainView>,
+    run: impl Fn(&mut MainView, usize, &mut Window, &mut Context<MainView>) + 'static,
+) -> impl Fn(usize, &mut Window, &mut App) + 'static {
+    let this = this.clone();
+    move |to, window, cx| {
+        let _ = this.update(cx, |main, cx| run(main, to, window, cx));
+    }
+}
+
+/// A handler of a part that hands out a value. This and [`does`] are the way in
+/// for every key that a part takes itself, and one that is held does nothing
+/// here: it went down for what was there before.
 pub(super) fn with<T: 'static>(
     this: &WeakEntity<MainView>,
     run: impl Fn(&mut MainView, T, &mut Window, &mut Context<MainView>) + 'static,
 ) -> impl Fn(T, &mut Window, &mut App) + 'static {
     let this = this.clone();
     move |value, window, cx| {
-        let _ = this.update(cx, |main, cx| run(main, value, window, cx));
+        if !key_repeat::is_a_repeat() {
+            let _ = this.update(cx, |main, cx| run(main, value, window, cx));
+        }
     }
 }
 
-/// A handler of a part that hands out nothing.
+/// A handler of a part that hands out nothing. See [`with`].
 pub(super) fn does(
     this: &WeakEntity<MainView>,
     run: impl Fn(&mut MainView, &mut Window, &mut Context<MainView>) + 'static,
 ) -> impl Fn(&mut Window, &mut App) + 'static {
-    let this = this.clone();
-    move |window, cx| {
-        let _ = this.update(cx, |main, cx| run(main, window, cx));
-    }
+    let run = with(this, move |main, (), window, cx| run(main, window, cx));
+    move |window, cx| run((), window, cx)
 }
 
 impl MainView {
@@ -150,6 +166,13 @@ impl Form<'_> {
         })
     }
 
+    /// A verb that answers what the bar or a line under it asks.
+    pub fn answers(&self, answer: Answer) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        on(self.this, move |main, click: &ClickEvent, window, cx| {
+            main.answer(answer.clone(), Some(click), window, cx);
+        })
+    }
+
     pub fn is_changed(&self, field: &FormField) -> bool {
         !self.editor.session.is_new() && self.changes.contains(field)
     }
@@ -214,19 +237,33 @@ impl Form<'_> {
                 }
             },
         );
-        let new_folder = with(self.this, |main, (), window, cx| {
-            main.new_folder(window, cx);
+        let new_folder = does(self.this, MainView::new_folder);
+        let discard = does(self.this, |main, window, cx| {
+            main.answer(Answer::Discard, None, window, cx);
         });
         let in_places = matches!(editor.open, Some(Open::Places { .. }));
+        let types = self.this.clone();
         div()
             .id("form")
             .size_full()
+            .when(editor.asks.is_some(), |this| {
+                this.key_context(MAIN_QUESTION_CONTEXT)
+                    .on_action(move |_: &MainDiscard, window, cx| discard(window, cx))
+            })
+            // Space took a row of a list, and the word that opened it has the
+            // keyboard again. The repeats would be a press of that word.
+            .capture_key_down(move |press: &KeyDownEvent, window, cx| {
+                let is_text = types.read_with(cx, |main, cx| main.types_here(window, cx));
+                if press.is_held && press.keystroke.key == "space" && !is_text.unwrap_or_default() {
+                    cx.stop_propagation();
+                }
+            })
             .on_key_down(move |press: &KeyDownEvent, window, cx| {
                 let keys = &press.keystroke;
                 let named = keys.modifiers.platform && keys.modifiers.shift && keys.key == "n";
-                if named && in_places && !press.is_held {
+                if named && in_places {
                     cx.stop_propagation();
-                    new_folder((), window, cx);
+                    new_folder(window, cx);
                 }
             })
             .child(column.child(brings))
@@ -246,7 +283,7 @@ impl Form<'_> {
         let button = SaveButton::new("edit-save", words)
             .short(tr!("main.edit.save"))
             .focus_handle(editor.focus.save.clone())
-            .on_click(self.click(MainView::save_entry));
+            .on_click(self.answers(Answer::Save));
         match editor.calm() {
             Some(calm) => button.calm(calm.text()),
             None => button,
@@ -258,7 +295,7 @@ impl Form<'_> {
         let shape = self.shape;
         let discard = || {
             QuietVerb::new("edit-discard", tr!("main.edit.discard"))
-                .on_click(self.click(MainView::discard_changes))
+                .on_click(self.answers(Answer::Discard))
         };
         if editor.asks.is_some() {
             return EditBar::asks(
@@ -269,7 +306,7 @@ impl Form<'_> {
                 QuietVerb::new("edit-keep", tr!("main.edit.keep_editing"))
                     .short(tr!("main.edit.keep_editing_short"))
                     .focus_handle(editor.focus.keep.clone())
-                    .on_click(self.click(MainView::keep_editing)),
+                    .on_click(self.answers(Answer::Keep)),
                 self.save_button(),
             );
         }
@@ -287,12 +324,12 @@ impl Form<'_> {
         };
         if editor.trouble().is_some() {
             let close = QuietVerb::new("edit-close", tr!("main.edit.close"))
-                .on_click(self.click(MainView::close_unsaved));
+                .on_click(self.answers(Answer::Close));
             let save = self.save_button();
             return EditBar::failed("edit-bar", shape, count, short, discard(), close, save);
         }
         let cancel = QuietVerb::new("edit-cancel", tr!("main.edit.cancel"))
-            .on_click(self.click(MainView::leave_editor));
+            .on_click(self.answers(Answer::Leave));
         EditBar::new("edit-bar", shape, count, short, cancel, self.save_button())
     }
 
@@ -394,7 +431,7 @@ impl Form<'_> {
             .list_focus(editor.focus.kind_list.clone())
             .on_pick(with(self.this, MainView::pick_kind))
             .on_open(with(self.this, MainView::open_kinds))
-            .on_move(with(self.this, |main, to, _, cx| {
+            .on_move(moves(self.this, |main, to, _, cx| {
                 main.move_in_kinds(to, cx);
             }));
         if !editor.session.is_new() {
@@ -424,7 +461,7 @@ impl Form<'_> {
                     main.close_list(true, window, cx);
                 }
             }))
-            .on_move(with(self.this, MainView::move_in_places));
+            .on_move(moves(self.this, MainView::move_in_places));
         let field = FormField::from(EntryField::Folder);
         if self.is_changed(&field) {
             word = word.on_undo(self.takes_back(field));

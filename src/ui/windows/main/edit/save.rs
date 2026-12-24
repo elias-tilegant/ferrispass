@@ -142,7 +142,6 @@ impl Editor {
     fn forget_the_questions(&mut self) {
         self.questions.clear();
         self.deleted = None;
-        self.answers_from = None;
         self.other_shown = None;
     }
 }
@@ -150,13 +149,8 @@ impl Editor {
 impl MainView {
     /// ⌘S, and "Save" in the bar. When it cannot save it goes to the field
     /// that is missing or wrong.
-    pub(in crate::ui::windows::main) fn save_entry(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn save_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_list(false, window, cx);
-        let now = cx.background_executor().now();
         let Some(editor) = &mut self.editor else {
             return;
         };
@@ -169,10 +163,6 @@ impl MainView {
                 editor.go_to(&key, window, cx);
             }
             self.draw_page(cx);
-            return;
-        }
-        // The press was on its way when the question came up.
-        if editor.answers_from.is_some_and(|from| now < from) {
             return;
         }
         for question in std::mem::take(&mut editor.questions) {
@@ -216,11 +206,10 @@ impl MainView {
     }
 
     /// The line over the fields asks something. It is at the top, and the next
-    /// save is the answer, though not one that was pressed already.
+    /// save is the answer.
     fn show_what_is_asked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let now = cx.background_executor().now();
         if let Some(editor) = &mut self.editor {
-            editor.answers_from = Some(now + QUESTION_RESTS);
+            editor.times_asked += 1;
             editor.scroll.set_offset(gpui::Point::default());
             window.focus(&editor.focus.save, cx);
         }

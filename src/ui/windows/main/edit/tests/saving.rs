@@ -5,7 +5,6 @@ use gpui::VisualTestContext;
 use super::*;
 use crate::app::EditorState;
 use crate::app::actions::EditEntry;
-use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::windows::panel::tests::launches;
 
 /// The form closes once the file has it, and the page shows the entry.
@@ -46,7 +45,8 @@ fn a_save_that_cannot_be_goes_to_the_reason(cx: &mut TestAppContext) {
     app.keys(cx, "cmd-s");
     assert!(app.cursor_is_in(cx, EntryField::Title));
     assert!(app.is_editing(cx));
-    app.keys(cx, "cmd-backspace escape cmd-backspace");
+    app.keys(cx, "cmd-backspace escape");
+    app.answers(cx, "cmd-backspace");
     assert!(!app.is_editing(cx));
 
     app.edit_entry(cx, "Mailbox");
@@ -61,7 +61,8 @@ fn a_save_that_cannot_be_goes_to_the_reason(cx: &mut TestAppContext) {
     assert_eq!(app.input(cx, EntryField::Expires), "soon");
     assert_eq!(app.titles(cx), ["Alarm", "Mailbox", "Savings"]);
 
-    app.keys(cx, "escape cmd-backspace");
+    app.keys(cx, "escape");
+    app.answers(cx, "cmd-backspace");
     app.edit_entry(cx, "Mailbox");
     app.keys(cx, "cmd-s");
     assert!(app.is_editing(cx), "there is nothing to save");
@@ -85,14 +86,14 @@ fn a_failed_save_keeps_the_form(cx: &mut TestAppContext) {
     assert!(app.is_focused(cx, save), "the next try is one key away");
 
     // "Close" leaves the change in the open vault, and does not ask.
-    app.with(cx, |view, window, cx| view.close_unsaved(window, cx));
+    app.answers(cx, "escape");
     assert!(!app.is_editing(cx));
     assert_eq!(app.titles(cx), ["Alarm", "MailboxX", "Savings"]);
 
     app.edit_entry(cx, "Alarm");
     app.typed(cx, "Y");
     app.keys(cx, "cmd-s");
-    app.with(cx, |view, window, cx| view.discard_changes(window, cx));
+    app.leave_the_editor(cx);
     assert!(!app.is_editing(cx));
     assert_eq!(app.titles(cx), ["Alarm", "MailboxX", "Savings"]);
 }
@@ -105,7 +106,7 @@ fn a_failed_save_leaves_the_cursor_to_who_types_on(cx: &mut TestAppContext) {
     app.edit_entry(cx, "Mailbox");
     app.typed(cx, "X");
     app.with(cx, |view, window, cx| {
-        view.save_entry(window, cx);
+        view.answer(Answer::Save, None, window, cx);
         view.editor.as_mut().expect("open").touched = true;
     });
     assert!(app.form(cx, Editor::failure).is_some());
@@ -120,17 +121,17 @@ fn what_is_not_in_the_file_is_still_a_change(cx: &mut TestAppContext) {
     app.edit_entry(cx, "Mailbox");
     app.typed(cx, "X");
     app.keys(cx, "cmd-s");
-    app.with(cx, |view, window, cx| view.close_unsaved(window, cx));
+    app.answers(cx, "escape");
     app.edit_entry(cx, "MailboxX");
     assert_eq!(app.form(cx, |form| form.changes().len()), 1);
     assert!(
         app.form(cx, Editor::failure).is_some(),
         "it says so at once"
     );
-    app.keys(cx, "escape");
+    app.answers(cx, "escape");
     assert!(!app.is_editing(cx), "nothing was typed here");
     app.edit_entry(cx, "MailboxX");
-    app.with(cx, |view, window, cx| view.discard_changes(window, cx));
+    app.leave_the_editor(cx);
     assert_eq!(app.titles(cx), ["Alarm", "Mailbox", "Savings"]);
 }
 
@@ -152,7 +153,8 @@ fn a_change_from_elsewhere_is_asked_about(cx: &mut TestAppContext) {
         app.wait(cx, QUESTION_RESTS);
         if takes_it {
             app.with(cx, |view, window, cx| {
-                view.take_the_other(&EntryField::Username, window, cx);
+                let other = Answer::TakeOther(EntryField::Username);
+                view.answer(other, None, window, cx);
             });
             assert_eq!(app.value(cx, EntryField::Username), "elsewhere");
         } else {

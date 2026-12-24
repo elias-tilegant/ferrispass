@@ -33,6 +33,7 @@ use crate::keepass::repository::snapshot_from_database;
 use crate::keepass::{FAVORITE_TAG, VaultDocument};
 use crate::platform::key_repeat;
 use crate::ui::vm::main::FieldId;
+use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::windows::panel::tests::{apps, launches};
 
 /// The folder does not exist, so nothing is ever written there.
@@ -439,7 +440,11 @@ impl App {
 
     /// Closes the editor, whatever is in it.
     pub fn leave_the_editor(&self, cx: &mut TestAppContext) {
-        self.with(cx, |view, window, cx| view.discard_changes(window, cx));
+        // What the bar asks has to have been there for a moment.
+        self.wait(cx, QUESTION_RESTS);
+        self.with(cx, |view, window, cx| {
+            view.answer(edit::Answer::Discard, None, window, cx);
+        });
         assert!(!self.is_editing(cx));
     }
 

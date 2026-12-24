@@ -6,7 +6,6 @@ use gpui::Task;
 
 use super::*;
 use crate::app::editor::Addition;
-use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::windows::main::edit::lists::OwnVerb;
 
 impl App {

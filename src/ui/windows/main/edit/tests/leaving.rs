@@ -73,7 +73,7 @@ fn another_vault_waits_for_the_answer(cx: &mut TestAppContext) {
         app.dispatch(cx, command);
         assert!(app.asks_to_save(cx), "{}", command.name());
         assert_eq!(app.overlay(cx), Overlay::None);
-        app.with(cx, |view, window, cx| view.keep_editing(window, cx));
+        app.answers(cx, "escape");
         assert!(app.is_editing(cx) && !app.asks_to_save(cx));
     }
 }
@@ -193,13 +193,14 @@ fn whoever_leaves_is_asked_and_gets_there(cx: &mut TestAppContext) {
             assert!(app.focus_of(cx, |focus| &focus.keep), "{name}");
             assert!(app.is_open(cx), "{name}");
             assert_eq!(app.overlay(cx), Overlay::None, "{name}");
+            app.wait(cx, QUESTION_RESTS);
             app.tap(cx, back);
             assert!(app.is_editing(cx) && !app.asks_to_save(cx), "{name}");
             assert!(app.cursor_is_in(cx, EntryField::Title), "{name}");
             assert_eq!(app.value(cx, EntryField::Title), "MailboxX", "{name}");
         }
         way(&app, cx);
-        app.keys(cx, "cmd-backspace");
+        app.answers(cx, "cmd-backspace");
         assert!(there(&app, cx), "{name} gets there");
         if app.is_open(cx) {
             assert_eq!(app.titles(cx), ["Alarm", "Mailbox", "Savings"], "{name}");
@@ -217,7 +218,7 @@ fn saving_on_the_way_out_gets_there_as_well(cx: &mut TestAppContext) {
     let key = app.id(cx, "Alarm");
     app.with(cx, |view, window, cx| view.pick(&key, window, cx));
     assert!(app.asks_to_save(cx));
-    app.keys(cx, "cmd-s");
+    app.answers(cx, "cmd-s");
     assert!(!app.is_editing(cx));
     assert_eq!(app.shown(cx), Some(key));
     assert_eq!(saved.titles(), ["Alarm", "MailboxX", "Savings"]);
@@ -226,7 +227,7 @@ fn saving_on_the_way_out_gets_there_as_well(cx: &mut TestAppContext) {
     app.typed(cx, "Y");
     app.keys(cx, "cmd-l");
     assert!(app.is_open(cx));
-    app.keys(cx, "cmd-s");
+    app.answers(cx, "cmd-s");
     assert!(!app.is_open(cx), "it locks after the save");
     assert_eq!(saved.titles(), ["AlarmY", "MailboxX", "Savings"]);
 }
@@ -238,7 +239,7 @@ fn a_failed_save_on_the_way_out_goes_nowhere(cx: &mut TestAppContext) {
     app.edit_entry(cx, "Mailbox");
     app.typed(cx, "X");
     app.keys(cx, "cmd-l");
-    app.keys(cx, "cmd-s");
+    app.answers(cx, "cmd-s");
     assert!(app.is_open(cx) && app.is_editing(cx) && !app.asks_to_save(cx));
     assert!(app.form(cx, Editor::failure).is_some());
 }
@@ -252,7 +253,7 @@ fn closing_the_window_asks(cx: &mut TestAppContext) {
     app.typed(cx, "X");
     app.keys(cx, "cmd-w");
     assert!(app.is_open(cx) && app.asks_to_save(cx));
-    app.keys(cx, "escape");
+    app.answers(cx, "escape");
     assert_eq!(app.value(cx, EntryField::Title), "MailboxX");
 }
 
@@ -265,7 +266,7 @@ fn quitting_waits_for_the_answer(cx: &mut TestAppContext) {
     assert!(!cx.update(actions::quit_from_anywhere));
     cx.run_until_parked();
     assert!(app.asks_to_save(cx));
-    app.keys(cx, "escape");
+    app.answers(cx, "escape");
     assert_eq!(app.value(cx, EntryField::Title), "MailboxX");
 
     // What lies over the question goes, or nobody could answer it.
@@ -300,7 +301,7 @@ fn a_dialog_over_the_form_asks_nothing(cx: &mut TestAppContext) {
         assert!(app.asks_to_save(cx), "{keys}");
         assert_eq!(app.overlay(cx), Overlay::None, "{keys}");
         assert!(app.is_open(cx), "{keys}");
-        app.keys(cx, "escape");
+        app.answers(cx, "escape");
     }
 }
 

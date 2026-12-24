@@ -11,7 +11,6 @@ use crate::app::editor::Addition;
 use crate::app::kinds::{KEY_CVV, KEY_HOLDER, KEY_NUMBER, KEY_PIN, KEY_SSID};
 use crate::ui::ds::components::main_window::KindPick;
 use crate::ui::vm::main::EntryKey;
-use crate::ui::vm::question::QUESTION_RESTS;
 
 const RUNS: u64 = 9;
 const STEPS: usize = 60;
@@ -143,7 +142,7 @@ impl Run {
         if self.app.asks_to_save(cx) {
             let key = self.dice.of(&["escape", "cmd-backspace", "cmd-s", "enter"]);
             self.done.push(format!("the answer {key}"));
-            self.app.keys(cx, key);
+            self.app.answers(cx, key);
             return match key {
                 "cmd-backspace" => May::Discard,
                 "cmd-s" => May::Save,

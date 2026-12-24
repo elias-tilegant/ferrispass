@@ -29,6 +29,11 @@ pub const MAIN_CONTEXT: &str = "MainWindow";
 /// itself, so the window binds them one level further in, as the panel does.
 const MAIN_FIELD_CONTEXT: &str = "MainWindow > Input";
 
+/// The form of an entry while it asks whether to save first. Only then
+/// Cmd+Backspace means "Discard", and in a field it goes on deleting to the
+/// start of the line.
+pub const MAIN_QUESTION_CONTEXT: &str = "MainQuestion";
+
 /// The keys that open the panel's action list. The bar shows them on the
 /// button that does the same.
 pub const PANEL_ACTIONS_KEYS: &str = "cmd-k";
@@ -174,6 +179,8 @@ actions!(
         MainShowPassword,
         /// Take an entry back out of the trash, right after it went there.
         MainUndo,
+        /// "Discard", while the editor asks whether to save first.
+        MainDiscard,
         MainToggleStar,
         MainToggleSidebar,
         /// Cmd+C in the search field: the text selected in it, or else the
@@ -647,6 +654,7 @@ pub fn bind_main_window_keys(cx: &mut App) {
         KeyBinding::new("escape", MainEscape, Some(MAIN_CONTEXT)),
         KeyBinding::new("cmd-y", MainShowPassword, Some(MAIN_CONTEXT)),
         KeyBinding::new("cmd-z", MainUndo, Some(MAIN_CONTEXT)),
+        KeyBinding::new("cmd-backspace", MainDiscard, Some(MAIN_QUESTION_CONTEXT)),
         // Duplicating an entry keeps its place in the menus.
         KeyBinding::new("cmd-d", MainToggleStar, Some(MAIN_CONTEXT)),
         KeyBinding::new("cmd-r", SyncNow, Some(MAIN_CONTEXT)),

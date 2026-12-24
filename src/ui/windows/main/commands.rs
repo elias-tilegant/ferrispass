@@ -29,7 +29,7 @@ use gpui::{
 
 use gpui_component::input;
 
-use super::{MainView, menu::OpenMenu};
+use super::{MainView, edit::Answer, menu::OpenMenu};
 use crate::app::actions::{
     APP_CONTEXT, CopyCode, CopyPassword, CopyUrl, CopyUsername, CopyUsernameFormerKey, DeleteEntry,
     DuplicateEntry, EditEntry, FocusSearch, GeneratePassword, MAIN_CONTEXT, MainCopyInField,
@@ -132,11 +132,7 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
         Then::Done
     });
     let root = on(root, view, |main, _: &DeleteEntry, window, cx| {
-        if main.asks_to_save() {
-            main.discard_changes(window, cx);
-        } else {
-            main.delete_by_key(window, cx);
-        }
+        main.delete_by_key(window, cx);
         Then::Done
     });
     let root = on(root, view, |main, _: &MainUndo, window, cx| {
@@ -196,7 +192,7 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
         if !main.is_editing() {
             return Then::GoesOn;
         }
-        main.save_entry(window, cx);
+        main.answer(Answer::Save, None, window, cx);
         Then::Done
     });
 
@@ -347,8 +343,9 @@ impl MainView {
 
     /// Escape takes back one thing at a time.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Then {
-        // One that is held would answer the question it has just asked.
-        if self.is_editing() && key_repeat::is_a_repeat() {
+        // One that is held would answer the question it has just asked, or
+        // clear the search once the editor is closed.
+        if key_repeat::is_a_repeat() {
             return Then::Done;
         }
         let step = esc(EscState {
@@ -368,7 +365,9 @@ impl MainView {
             EscStep::StopWaiting => self.stop_waiting(cx),
             EscStep::ClosePopover if self.list_is_open() => self.close_list(true, window, cx),
             EscStep::ClosePopover => self.close_menu(window, cx),
-            EscStep::AnswerNo if self.is_editing() => self.keep_editing(window, cx),
+            EscStep::AnswerNo if self.is_editing() => {
+                self.answer(Answer::Keep, None, window, cx);
+            }
             EscStep::AnswerNo => {
                 self.deleting = None;
                 self.vm.answer_no();
@@ -380,7 +379,9 @@ impl MainView {
                 self.take_focus(window, cx);
             }
             EscStep::GoToList => self.take_focus(window, cx),
-            EscStep::LeaveEditor | EscStep::AskToSave => self.leave_editor(window, cx),
+            EscStep::LeaveEditor | EscStep::AskToSave => {
+                self.answer(Answer::Leave, None, window, cx);
+            }
             EscStep::Nothing => {}
         }
         Then::Done
