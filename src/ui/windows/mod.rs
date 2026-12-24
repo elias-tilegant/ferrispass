@@ -4,6 +4,7 @@
 
 pub(crate) mod input;
 pub mod main;
+pub mod news;
 pub mod panel;
 mod press;
 pub mod settings;

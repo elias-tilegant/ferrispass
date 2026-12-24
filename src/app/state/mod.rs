@@ -303,6 +303,8 @@ pub struct AppState {
     /// The entry the new main window was asked to show and has not shown yet.
     /// It goes with the vault, like the choice above.
     show_request: Option<String>,
+    /// The page about a version that the main window is asked for.
+    asked_news: Option<crate::news::About>,
     /// The production systems somebody has said yes to since their vault was
     /// unlocked, in either window. It goes with the lock.
     confirmed: Confirmed,
@@ -778,6 +780,7 @@ impl Default for AppState {
             vault: VaultStatus::default(),
             explicit_selection: None,
             show_request: None,
+            asked_news: None,
             confirmed: Confirmed::default(),
             active_vault_session_id: None,
             auto_type_cancellation: CancellationToken::new(),
@@ -1244,6 +1247,8 @@ pub enum Overlay {
     /// Release notes for the version that was just installed. Universal like
     /// Settings so it can appear on first launch before any vault is open.
     WhatsNew { info: UpdateInfo },
+    /// The page about a version, while no vault shows that it could be in.
+    News(crate::news::About),
     /// "About FerrisPass" modal - version, tagline, repo link. Universal
     /// like Settings so it's reachable from any vault state.
     About,

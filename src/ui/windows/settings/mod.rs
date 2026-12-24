@@ -72,7 +72,8 @@ use crate::ui::ds::components::main_window::WindowGround;
 use crate::ui::ds::components::settings::{NoteSign, OptionPage, RowNote};
 use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
 use crate::ui::ds::typography::u;
-use crate::ui::vm::settings::{self as vm, Choice, Note, Page, Tone, touch_id, vault as vault_vm};
+pub use crate::ui::vm::settings::Page;
+use crate::ui::vm::settings::{self as vm, Choice, Note, Tone, touch_id, vault as vault_vm};
 use crate::ui::windows::main::{buttons_at, moves_the_window, new_main_window, titlebar};
 use crate::ui::windows::{input, start};
 

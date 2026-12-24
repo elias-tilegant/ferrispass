@@ -1,0 +1,696 @@
+//! The page about a version in the place of the list and the entry, and the
+//! line in the sidebar that leads to it.
+
+use super::*;
+use crate::app::actions::OpenWhatsNew;
+use crate::app::time::wall_clock_for_test;
+use crate::keepass::SaveTrouble;
+use crate::news::{About, Act, Found, RUNS, ThingId};
+use crate::ui::vm::main::Zone;
+use crate::ui::windows::news::{Does, NewsPane};
+use crate::ui::windows::panel;
+use crate::update::{Trouble, UpdateStatus, fake};
+
+/// The window after an update from 0.9.
+fn updated(cx: &mut TestAppContext) -> App {
+    RUNS.set(Some((1, 0, 0)));
+    fake::reset();
+    let app = open(cx, consultant());
+    app.state.update(cx, |state, cx| {
+        state.pretend_an_update_from(Found::Nothing { used_before: true });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    app
+}
+
+fn offer(version: &str) -> About {
+    About::Update(Box::new(fake::info(version)))
+}
+
+impl App {
+    fn news_pane(&self, cx: &mut TestAppContext) -> Option<Entity<NewsPane>> {
+        self.view
+            .read_with(cx, |view, _| Some(view.whats_new.as_ref()?.pane.clone()))
+    }
+
+    fn shows_news(&self, cx: &mut TestAppContext) -> bool {
+        let shows = self.news_pane(cx).is_some();
+        assert_eq!(self.at(cx, "fp-news").is_some(), shows, "and it is drawn");
+        let entry = self.at(cx, "fp-entry-title").is_some();
+        assert!(!(shows && entry), "in the place of the entry");
+        shows
+    }
+
+    fn line(&self, cx: &mut TestAppContext) -> Option<String> {
+        self.view.read_with(cx, |view, _| {
+            let line = view.vm.sidebar().expect("the sidebar").news.as_ref()?;
+            Some(line.words().to_string())
+        })
+    }
+
+    fn update_is(&self, cx: &mut TestAppContext, status: UpdateStatus) {
+        self.state
+            .update(cx, |state, cx| state.pretend_the_update_is(status, cx));
+        cx.run_until_parked();
+    }
+
+    fn ask(&self, cx: &mut TestAppContext, about: About) {
+        self.state
+            .update(cx, |state, cx| state.ask_for_news(about, cx));
+        cx.run_until_parked();
+    }
+
+    fn news_title(&self, cx: &mut TestAppContext) -> String {
+        let pane = self.news_pane(cx).expect("the page");
+        pane.read_with(cx, |pane, _| pane.words().title.to_string())
+    }
+
+    fn news_have_the_keys(&self, cx: &mut TestAppContext) -> bool {
+        let pane = self.news_pane(cx).expect("the page");
+        self.with(cx, |_, window, cx| pane.read(cx).title().is_focused(window))
+    }
+}
+
+// --------------------------------------------------- there and back again --
+
+/// The line opens the page and is the chosen place then. "Back" shows what was
+/// there before, and the line does not come again.
+#[gpui::test]
+fn the_line_opens_the_page_and_back_leads_back(cx: &mut TestAppContext) {
+    let app = updated(cx);
+    let key = app.pick(cx, "NHQ 100");
+    assert_eq!(app.line(cx).as_deref(), Some("New in version 1.0"));
+    assert!(app.at(cx, "fp-hint-hide").is_some());
+
+    app.click_on(cx, "fp-hint-line");
+    assert!(app.shows_news(cx));
+    assert!(app.news_have_the_keys(cx));
+    assert_eq!(app.news_title(cx), "New in version 1.0");
+    assert!(app.at(cx, "fp-hint-line").is_some(), "its place");
+    assert_eq!(app.at(cx, "fp-hint-hide"), None, "with nothing to hide");
+    app.click_on(cx, "fp-hint-line");
+    assert!(app.shows_news(cx), "a press there does nothing");
+
+    app.keys(cx, "escape");
+    assert!(!app.shows_news(cx));
+    assert_eq!(app.shown(cx), Some(key), "the entry is there again");
+    assert!(app.list_has_the_keys(cx));
+    assert_eq!(app.line(cx), None);
+    assert_eq!(app.at(cx, "fp-hint-line"), None);
+}
+
+/// It has the room of the list and of the entry, and stands in the middle.
+#[gpui::test]
+fn the_page_stands_in_the_middle(cx: &mut TestAppContext) {
+    let app = updated(cx);
+    app.dispatch(cx, &OpenWhatsNew);
+    for width in [900., 1280., 1900.] {
+        app.see(cx).simulate_resize(gpui::size(px(width), px(700.)));
+        cx.run_until_parked();
+        let mut place = |part| app.at(cx, part).expect("a part of the page");
+        let (pane, body) = (place("fp-news-pane"), place("fp-news-body"));
+        let (left, right) = (body.left() - pane.left(), pane.right() - body.right());
+        assert!(
+            (left - right).abs() < px(1.),
+            "{width}: {left:?}, {right:?}"
+        );
+        assert!(body.size.width > px(580.), "{width}: {:?}", body.size.width);
+    }
+}
+
+/// "What's New" in the menu always shows something. Without a line no place in
+/// the sidebar is the chosen one.
+#[gpui::test]
+fn the_menu_opens_it_at_any_time(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    assert_eq!(app.line(cx), None);
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(app.shows_news(cx));
+    assert_eq!(app.line(cx), None);
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(app.shows_news(cx), "and again it is the same page");
+    app.click_on(cx, "fp-news-back");
+    assert!(!app.shows_news(cx));
+}
+
+/// The search is a place somebody was at as well. It is as it was.
+#[gpui::test]
+fn back_gives_the_search_back(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.keys(cx, "cmd-f");
+    app.keys(cx, "n h q");
+    let found = app.shown(cx);
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(app.shows_news(cx));
+    app.keys(cx, "escape");
+    let (query, has_keys) = app.with(cx, |view, window, cx| {
+        (
+            view.vm.query().to_string(),
+            view.search_has_focus(window, cx),
+        )
+    });
+    assert_eq!(query, "nhq");
+    assert!(has_keys);
+    assert_eq!(app.shown(cx), found);
+}
+
+/// Whatever leads to something in the vault closes the page.
+#[gpui::test]
+fn a_way_into_the_vault_closes_it(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let id = app.id(cx, "NHP 100");
+    let trash = app.place_row(cx, Zone::Foot, "Trash");
+    type Way<'a> = &'a dyn Fn(&mut TestAppContext);
+    let ways: [Way<'_>; 5] = [
+        // A place, and the search.
+        &|cx| app.click(cx, trash),
+        &|cx| app.keys(cx, "cmd-f"),
+        &|cx| {
+            app.with(cx, |view, window, cx| view.open_security(window, cx));
+        },
+        // A link that leads to an entry.
+        &|cx| {
+            app.state.update(cx, |state, cx| {
+                state.select_entry(id.as_str(), cx);
+            });
+            cx.run_until_parked();
+        },
+        // Words in the head of the list.
+        &|cx| {
+            app.with(cx, |view, _, cx| view.say("It did not work", cx));
+        },
+    ];
+    for (number, way) in ways.into_iter().enumerate() {
+        app.dispatch(cx, &OpenWhatsNew);
+        assert!(app.shows_news(cx), "way {number}");
+        way(cx);
+        assert!(!app.shows_news(cx), "way {number}");
+    }
+}
+
+/// The lock takes the page with it, and so does another vault. The line has
+/// been read then.
+#[gpui::test]
+fn a_lock_closes_it(cx: &mut TestAppContext) {
+    let app = updated(cx);
+    app.click_on(cx, "fp-hint-line");
+    app.lock(cx);
+    assert_eq!(app.news_pane(cx), None);
+    assert_eq!(app.overlay(cx), Overlay::None);
+    app.unlock(cx, "Work", consultant());
+    assert!(!app.shows_news(cx));
+    assert_eq!(app.line(cx), None);
+
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(app.shows_news(cx));
+    app.unlock(cx, "Other", consultant());
+    assert!(!app.shows_news(cx));
+}
+
+// ------------------------------------------------------- the entry behind --
+
+/// An entry is still selected behind the page, and no key means it.
+#[gpui::test]
+fn no_key_means_the_entry_behind_the_page(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.lock_screen_is_gone(cx);
+    let key = app.pick(cx, "NHQ 100");
+    app.dispatch(cx, &OpenWhatsNew);
+    let pressed = [
+        "cmd-c",
+        "cmd-shift-c",
+        "alt-cmd-c",
+        "cmd-shift-l",
+        "cmd-shift-u",
+        "cmd-e",
+        "cmd-d",
+        "cmd-y",
+        "cmd-backspace",
+        "cmd-shift-t",
+        "enter",
+        "ctrl-enter",
+        "x",
+    ];
+    for (number, keys) in pressed.into_iter().enumerate() {
+        app.keys(cx, keys);
+        assert!(app.shows_news(cx), "press {number}");
+        assert!(app.copied().is_none(), "press {number}");
+        assert_eq!(app.overlay(cx), Overlay::None, "press {number}");
+        assert_eq!(app.in_trash(cx, &key), Some(false), "press {number}");
+        assert!(!app.asks(cx), "press {number}");
+    }
+    assert_eq!(launches().len(), 0);
+    app.keys(cx, "escape");
+    assert_eq!(app.shown(cx), Some(key));
+    app.keys(cx, "cmd-c");
+    assert_eq!(app.copied().as_deref(), Some("NWEISS_TEST"));
+}
+
+/// ⌘Z takes back what the head of the list says, and that is not there.
+#[gpui::test]
+fn nothing_is_taken_back_behind_the_page(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.lock_screen_is_gone(cx);
+    let key = app.pick(cx, "NHQ 100");
+    app.keys(cx, "cmd-backspace");
+    assert_eq!(app.in_trash(cx, &key), Some(true));
+    app.dispatch(cx, &OpenWhatsNew);
+    app.keys(cx, "cmd-z");
+    assert_eq!(app.in_trash(cx, &key), Some(true));
+    app.keys(cx, "escape cmd-z");
+    assert_eq!(app.in_trash(cx, &key), Some(false));
+}
+
+/// A password that shows, a question and an open menu end with the page. A
+/// question that is asked again is asked where somebody sees it.
+#[gpui::test]
+fn what_was_open_is_closed_first(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.lock_screen_is_gone(cx);
+    app.pick(cx, "NHP 100");
+    app.keys(cx, "cmd-y");
+    let shows = |cx: &mut TestAppContext| {
+        app.view
+            .read_with(cx, |view, _| view.vm.next_end().is_some())
+    };
+    assert!(shows(cx));
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(!shows(cx), "nothing of it comes back with the entry");
+    app.keys(cx, "escape enter");
+    assert!(app.asks(cx), "a production system");
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(!app.asks(cx));
+    app.keys(cx, "enter");
+    assert!(app.shows_news(cx));
+    assert_eq!(launches().len(), 0);
+}
+
+/// A new entry from here goes where one without a folder goes. The folder and
+/// the search behind the page are nothing somebody sees.
+#[gpui::test]
+fn a_new_entry_knows_nothing_of_what_is_behind(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.lock_screen_is_gone(cx);
+    app.keys(cx, "cmd-f");
+    app.keys(cx, "z z z");
+    app.dispatch(cx, &OpenWhatsNew);
+    let begins = app.with(cx, |view, window, cx| view.of_a_new_entry(window, cx));
+    let (title, folder) = begins.expect("a new entry");
+    assert_eq!((title.as_ref(), folder), ("", None));
+    app.keys(cx, "cmd-n");
+    assert_eq!(app.overlay(cx), Overlay::AddEntry);
+    app.keys(cx, "escape");
+    assert!(app.shows_news(cx), "the page waits under the editor");
+    assert!(app.news_have_the_keys(cx));
+}
+
+// ------------------------------------------------------------- the line --
+
+/// After × nobody has to look for the keyboard, and the line stays away.
+#[gpui::test]
+fn the_cross_takes_the_line_away(cx: &mut TestAppContext) {
+    let app = updated(cx);
+    app.click_on(cx, "fp-hint-hide");
+    assert_eq!(app.line(cx), None);
+    assert!(!app.shows_news(cx), "it opened nothing");
+    assert!(app.list_has_the_keys(cx));
+}
+
+/// Pressed with a key, the row below the line has the keyboard then.
+#[gpui::test]
+fn after_the_cross_the_keyboard_is_on_the_row_below(cx: &mut TestAppContext) {
+    let app = updated(cx);
+    app.with(cx, |view, window, cx| {
+        let by_key = ClickEvent::Keyboard(gpui::KeyboardClickEvent::default());
+        view.hide_the_line(&by_key, window, cx);
+    });
+    assert_eq!(app.line(cx), None);
+    let foot = Zone::Foot as usize;
+    let has_keys = app.with(cx, |view, window, _| {
+        view.zone_focus[foot].is_focused(window)
+    });
+    assert!(has_keys, "the row under it has the keyboard");
+}
+
+/// One line at a time. While somebody reads the page nothing takes the place
+/// of its line, not even an update.
+#[gpui::test]
+fn an_update_waits_until_the_page_is_read(cx: &mut TestAppContext) {
+    let app = updated(cx);
+    app.click_on(cx, "fp-hint-line");
+    app.update_is(cx, UpdateStatus::Available(fake::info("1.0.1")));
+    assert_eq!(app.line(cx).as_deref(), Some("New in version 1.0"));
+    assert_eq!(app.news_title(cx), "New in version 1.0", "nor of the page");
+    app.keys(cx, "escape");
+    assert_eq!(app.line(cx).as_deref(), Some("Install version 1.0.1"));
+}
+
+// ------------------------------------------------------------ an update --
+
+/// The page goes with the update: the button, the download, the restart. Its
+/// line is the chosen place, and no button that installs.
+#[gpui::test]
+fn the_page_about_an_update_follows_it(cx: &mut TestAppContext) {
+    RUNS.set(Some((1, 0, 0)));
+    fake::reset();
+    let app = open(cx, consultant());
+    let info = fake::info("1.0.1");
+    app.update_is(cx, UpdateStatus::Available(info.clone()));
+    app.ask(cx, offer("1.0.1"));
+    assert_eq!(app.news_title(cx), "Version 1.0.1 is here");
+    assert_eq!(app.line(cx).as_deref(), Some("Version 1.0.1 is here"));
+    app.click_on(cx, "fp-hint-line");
+    assert_eq!(fake::installed().len(), 0, "the line does not install");
+
+    app.update_is(
+        cx,
+        UpdateStatus::Downloading {
+            info: info.clone(),
+            progress: 0.4,
+        },
+    );
+    assert!(app.at(cx, "fp-news-loads").is_some());
+    app.update_is(cx, UpdateStatus::ReadyToRestart(info.clone()));
+    assert_eq!(app.at(cx, "fp-news-loads"), None);
+    assert!(app.at(cx, "fp-main-action").is_some());
+    let failed = UpdateStatus::InstallFailed {
+        info,
+        trouble: Trouble::NotReached,
+        reason: String::new(),
+        release_changed: false,
+    };
+    app.update_is(cx, failed);
+    assert_eq!(app.line(cx).as_deref(), Some("Update not installed"));
+
+    // GitHub has withdrawn it.
+    app.update_is(cx, UpdateStatus::Idle);
+    assert!(!app.shows_news(cx));
+    assert_eq!(app.line(cx), None);
+}
+
+/// Return installs what the page shows, once, wherever the keyboard is on it
+/// that is no button. A Return that is held down since before does nothing.
+#[gpui::test]
+fn return_installs_the_update(cx: &mut TestAppContext) {
+    RUNS.set(Some((1, 0, 0)));
+    fake::reset();
+    let app = open(cx, consultant());
+    app.update_is(cx, UpdateStatus::Available(fake::info("1.0.1")));
+    app.ask(cx, offer("1.0.1"));
+    app.repeat(cx, "enter", 2);
+    assert_eq!(fake::installed().len(), 0);
+    app.down(cx, "enter");
+    assert_eq!(fake::installed().len(), 1);
+    app.up(cx, "enter");
+
+    // After it could not be installed the button is a calm one, and Return is
+    // not its key.
+    assert!(app.shows_news(cx));
+    app.tap(cx, "enter");
+    assert_eq!(fake::installed().len(), 1);
+    fake::next_install(Ok(()));
+    app.click_on(cx, "fp-main-action");
+    assert_eq!(fake::installed().len(), 2);
+    app.wait(cx, Duration::from_secs(1));
+    // The restart locks everything, so it is no matter of a key either.
+    app.tap(cx, "enter");
+    assert!(app.is_open(cx));
+}
+
+/// A press means the version whose words were on the page when it was drawn.
+/// Another one came just before it.
+#[gpui::test]
+fn a_press_means_the_version_that_was_shown(cx: &mut TestAppContext) {
+    RUNS.set(Some((1, 0, 0)));
+    fake::reset();
+    let app = open(cx, consultant());
+    app.update_is(cx, UpdateStatus::Available(fake::info("1.0.1")));
+    app.ask(cx, offer("1.0.1"));
+    let pane = app.news_pane(cx).expect("the page");
+    app.with(cx, |view, window, cx| {
+        let newer = UpdateStatus::Available(fake::info("1.0.2"));
+        view.state
+            .update(cx, |state, cx| state.pretend_the_update_is(newer, cx));
+        let install = Does::Act(Act::Install);
+        pane.update(cx, |pane, cx| {
+            pane.press(install, Some("1.0.1"), window, cx)
+        });
+    });
+    assert_eq!(fake::installed().len(), 0);
+    assert_eq!(app.news_title(cx), "Version 1.0.2 is here");
+    // The page knows the newer one, and the last frame had the other words.
+    app.with(cx, |_, window, cx| {
+        let install = Does::Act(Act::Install);
+        pane.update(cx, |pane, cx| {
+            pane.press(install, Some("1.0.1"), window, cx)
+        });
+    });
+    assert_eq!(fake::installed().len(), 0);
+    app.tap(cx, "enter");
+    let installed = fake::installed();
+    assert_eq!(installed.len(), 1);
+    assert_eq!(installed[0].version, "1.0.2");
+}
+
+// ------------------------------------------------------ what it leads to --
+
+#[gpui::test]
+fn the_two_things_lead_where_they_say(cx: &mut TestAppContext) {
+    let app = updated(cx);
+    app.dispatch(cx, &OpenWhatsNew);
+    app.with(cx, |view, window, cx| {
+        let pane = view.whats_new.as_ref().expect("the page").pane.clone();
+        let quick = Does::Try(ThingId::QuickAccess);
+        pane.update(cx, |pane, cx| pane.press(quick, None, window, cx));
+    });
+    assert!(cx.update(|cx| panel::is_open(cx)), "over the window");
+    assert!(app.news_pane(cx).is_some(), "and the page stays");
+    cx.update(panel::close);
+    cx.run_until_parked();
+
+    app.with(cx, |view, window, cx| {
+        let pane = view.whats_new.as_ref().expect("the page").pane.clone();
+        let security = Does::Try(ThingId::Security);
+        pane.update(cx, |pane, cx| pane.press(security, None, window, cx));
+    });
+    assert!(!app.shows_news(cx));
+    let apart = app.view.read_with(cx, |view, _| view.vm.apart().is_some());
+    assert!(apart, "on Security");
+}
+
+/// The one address of the page is the list of the versions, in the browser.
+#[gpui::test]
+fn every_version_is_on_the_web(cx: &mut TestAppContext) {
+    let app = updated(cx);
+    app.dispatch(cx, &OpenWhatsNew);
+    assert_eq!(cx.opened_url(), None);
+    app.with(cx, |view, window, cx| {
+        let pane = view.whats_new.as_ref().expect("the page").pane.clone();
+        pane.update(cx, |pane, cx| {
+            pane.press(Does::AllVersions, None, window, cx)
+        });
+    });
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://github.com/elias-tilegant/ferrispass/releases")
+    );
+}
+
+/// The arrow keys go from version to version and unfold them, one at a time.
+/// Everywhere else they scroll.
+#[gpui::test]
+fn the_arrow_keys_mean_the_versions_or_the_page(cx: &mut TestAppContext) {
+    let app = updated(cx);
+    app.dispatch(cx, &OpenWhatsNew);
+    let pane = app.news_pane(cx).expect("the page");
+    let state = |cx: &mut TestAppContext| pane.read_with(cx, |pane, _| pane.at_now());
+    assert_eq!(state(cx), (px(0.), None));
+    app.keys(cx, "down");
+    assert!(state(cx).0 > px(0.));
+    app.keys(cx, "up");
+    assert_eq!(state(cx).0, px(0.));
+    app.keys(cx, "pagedown");
+    let page = state(cx).0;
+    app.keys(cx, "end");
+    assert!(state(cx).0 > page);
+    app.keys(cx, "home");
+    assert_eq!(state(cx).0, px(0.));
+
+    app.with(cx, |_, window, cx| {
+        let first = pane.read(cx).first_version();
+        window.focus(&first, cx);
+    });
+    app.keys(cx, "right");
+    let first = state(cx).1;
+    assert!(first.is_some());
+    app.keys(cx, "right");
+    assert_eq!(state(cx).1, first, "it is unfolded already");
+    app.keys(cx, "down right");
+    let second = state(cx).1;
+    assert!(second.is_some() && second != first, "one at a time");
+    app.keys(cx, "left");
+    assert_eq!(state(cx).1, None);
+
+    // What unfolds at the end of the page comes into the window.
+    app.keys(cx, "end down down down right");
+    assert!(state(cx).1.is_some());
+    let texts = app.at(cx, "fp-older-texts").expect("what it says");
+    let page = app.at(cx, "fp-news").expect("the page");
+    assert!(texts.bottom() <= page.bottom(), "{texts:?} in {page:?}");
+    app.keys(cx, "left");
+    app.keys(cx, "up up up right");
+    assert_eq!(state(cx).1, first, "the first one is the last stop");
+    app.keys(cx, "escape");
+    assert!(!app.shows_news(cx));
+}
+
+/// Settings and the menu ask for it from outside the window, also while
+/// another program is in front.
+#[gpui::test]
+fn it_can_be_asked_for_from_outside(cx: &mut TestAppContext) {
+    let app = updated(cx);
+    app.see(cx).deactivate_window();
+    cx.update(|cx| crate::ui::windows::news::show(About::Running, cx));
+    cx.run_until_parked();
+    assert!(app.shows_news(cx));
+    assert!(app.news_have_the_keys(cx));
+
+    // An update takes the place of the page, and the keyboard its way back.
+    app.update_is(cx, UpdateStatus::Available(fake::info("1.0.1")));
+    cx.update(|cx| crate::ui::windows::news::show(offer("1.0.1"), cx));
+    cx.run_until_parked();
+    assert_eq!(app.news_title(cx), "Version 1.0.1 is here");
+    app.keys(cx, "escape");
+    assert!(!app.shows_news(cx), "there are not two of them");
+    assert!(app.list_has_the_keys(cx));
+}
+
+/// A FerrisPass that stays open for days takes the line away as well, the
+/// next time somebody looks.
+#[gpui::test]
+fn a_line_nobody_wants_goes_after_a_week(cx: &mut TestAppContext) {
+    wall_clock_for_test::reset();
+    let app = updated(cx);
+    wall_clock_for_test::move_forward(Duration::from_secs(8 * 24 * 60 * 60));
+    app.see(cx).deactivate_window();
+    assert!(app.line(cx).is_some(), "not under the pointer");
+    let window = app.window;
+    window
+        .update(cx, |_, window, _| window.activate_window())
+        .expect("the window");
+    cx.run_until_parked();
+    assert_eq!(app.line(cx), None);
+    wall_clock_for_test::reset();
+}
+
+// ---------------------------------------------------- what is in the way --
+
+/// Nothing goes for the page: a draft in the editor, a decision, a sign-in.
+#[gpui::test]
+fn nothing_is_lost_for_the_page(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.lock_screen_is_gone(cx);
+    for overlay in [Overlay::NotSaved, Overlay::Connect, Overlay::Conflict] {
+        app.state
+            .update(cx, |state, cx| state.open_overlay(overlay.clone(), cx));
+        cx.run_until_parked();
+        app.dispatch(cx, &OpenWhatsNew);
+        assert_eq!(app.overlay(cx), overlay);
+        assert_eq!(app.news_pane(cx), None);
+        app.close_dialog(cx);
+    }
+    app.keys(cx, "cmd-n");
+    app.keys(cx, "a b c");
+    for _ in 0..3 {
+        app.dispatch(cx, &OpenWhatsNew);
+        assert_eq!(app.overlay(cx), Overlay::AddEntry, "however often");
+        assert_eq!(app.news_pane(cx), None);
+    }
+}
+
+/// A dialog that only offers something makes room.
+#[gpui::test]
+fn a_dialog_without_anything_in_it_makes_room(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.lock_screen_is_gone(cx);
+    for overlay in [Overlay::VaultSwitcher, Overlay::AddVault, Overlay::About] {
+        app.state
+            .update(cx, |state, cx| state.open_overlay(overlay, cx));
+        cx.run_until_parked();
+        app.dispatch(cx, &OpenWhatsNew);
+        assert_eq!(app.overlay(cx), Overlay::None);
+        assert!(app.shows_news(cx));
+        assert!(app.news_have_the_keys(cx));
+        app.keys(cx, "escape");
+    }
+    app.keys(cx, "cmd-n");
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(app.shows_news(cx), "an editor with nothing in it as well");
+}
+
+/// A failed save is said in the head of the list. While the page is there the
+/// foot of the sidebar says it.
+#[gpui::test]
+fn a_failed_save_is_still_said(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.view.read_with(cx, |view, cx| {
+        assert!(!view.says_what_failed(cx));
+    });
+    app.state.update(cx, |state, cx| {
+        state.fail_save_for_test(SaveTrouble::NoRoom);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let says =
+        |cx: &mut TestAppContext| app.view.read_with(cx, |view, cx| view.says_what_failed(cx));
+    assert!(says(cx));
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(app.shows_news(cx));
+    assert!(!says(cx), "so the foot of the sidebar does");
+}
+
+// ---------------------------------------------------------- while locked --
+
+/// The dialog of the old window opens by itself after an update. Here the line
+/// says it.
+#[gpui::test]
+fn the_old_dialog_does_not_open_by_itself(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.state.update(cx, |state, cx| {
+        let info = fake::info("1.0.0");
+        state.open_overlay(Overlay::WhatsNew { info }, cx);
+    });
+    app.window
+        .update(cx, |_, window, cx| {
+            crate::app::with_shared_shell(cx, |shell, cx| shell.use_new_main_view(window, cx))
+        })
+        .expect("the window");
+    assert_eq!(app.overlay(cx), Overlay::None);
+}
+
+/// The menu shows the page over the lock screen, "Back" leads back there, and
+/// a vault that opens meanwhile gets the page beside its sidebar.
+#[gpui::test]
+fn it_shows_while_everything_is_locked(cx: &mut TestAppContext) {
+    RUNS.set(Some((1, 0, 0)));
+    let app = open_locked(cx);
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(matches!(app.overlay(cx), Overlay::News(About::Running)));
+    assert!(app.at(cx, "fp-news").is_some());
+    app.keys(cx, "escape");
+    assert_eq!(app.overlay(cx), Overlay::None);
+    assert_eq!(app.at(cx, "fp-news"), None);
+
+    app.dispatch(cx, &OpenWhatsNew);
+    app.click_on(cx, "fp-news-back");
+    assert_eq!(app.overlay(cx), Overlay::None);
+
+    app.dispatch(cx, &OpenWhatsNew);
+    app.unlock(cx, "Work", consultant());
+    assert_eq!(app.overlay(cx), Overlay::None);
+    assert!(app.shows_news(cx));
+    app.lock(cx);
+    assert_eq!(app.overlay(cx), Overlay::None, "locked, and no page");
+    assert_eq!(app.news_pane(cx), None);
+}

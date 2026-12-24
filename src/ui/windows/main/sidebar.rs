@@ -22,6 +22,7 @@ use crate::app::actions::{
 };
 use crate::app::read::VaultStanding;
 use crate::app::{Overlay, SyncQuestion};
+use crate::news::About;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::Chest;
@@ -34,6 +35,7 @@ use crate::ui::vm::main::{
     Adds, EndSign, Place, SidebarGroup, SidebarItem, SidebarRow, SidebarVm, Subject, SyncState,
     UpdateHint, Zone,
 };
+use crate::ui::vm::news::NewsLine;
 use crate::ui::vm::save::InTheBar;
 
 pub(super) struct SidebarPane {
@@ -316,7 +318,7 @@ fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx:
     }
     let mut drawn = PlaceRow::new(id, row.name.clone())
         .depth(row.indent)
-        .current(row.current)
+        .current(row.current && !main.shows_news())
         .on_open(on(this, {
             let item = row.item.clone();
             move |main, click, window, cx| main.open_row(&item, click, window, cx)
@@ -360,8 +362,32 @@ fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx:
     }
 }
 
+/// The line about FerrisPass itself. While its page is open it is the place
+/// somebody is at, and nothing to press.
+fn news_line(line: &NewsLine, this: &WeakEntity<MainView>) -> HintLine {
+    let id = "main-news";
+    match line {
+        NewsLine::Update(update) => update_line(update),
+        NewsLine::OfferIsOpen(words) => HintLine::new(id, words.clone()).current(true),
+        NewsLine::Greeting {
+            words,
+            is_open: true,
+        } => HintLine::new(id, words.clone()).installed().current(true),
+        NewsLine::Greeting { words, .. } => HintLine::new(id, words.clone())
+            .installed()
+            .explains(tr!("news.line.opens"))
+            .hide(
+                Tool::new("main-news-hide", FpIcon::Close, tr!("news.line.hide"))
+                    .on_click(on(this, MainView::hide_the_line)),
+            )
+            .on_click(on(this, |main, _: &ClickEvent, window, cx| {
+                main.open_news(About::Running, window, cx);
+            })),
+    }
+}
+
 /// The line about a new version, with what a press on it does.
-fn hint_line(update: &UpdateHint) -> HintLine {
+fn update_line(update: &UpdateHint) -> HintLine {
     let line = HintLine::new("main-update", update.words());
     let line = match update.explains() {
         Some(sentence) => line.explains(sentence),
@@ -589,8 +615,8 @@ impl Render for SidebarPane {
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(MainToggleSidebar), cx)),
             );
         }
-        if let Some(update) = &vm.update {
-            bar = bar.hint(hint_line(update));
+        if let Some(line) = &vm.news {
+            bar = bar.hint(news_line(line, &this));
         }
         let said = vm.sync == SyncState::NotSaved && main.says_what_failed(cx);
         if let Some(words) = vm.sync_text.as_ref().filter(|_| !said) {

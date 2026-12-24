@@ -291,15 +291,17 @@ impl MainView {
     /// Whether the keyboard is where a letter starts a search: in the list,
     /// or nowhere but in the window itself.
     fn keys_are_free(&self, window: &Window) -> bool {
-        self.list_focus.is_focused(window) || self.host.focus.is_focused(window)
+        !self.shows_news()
+            && (self.list_focus.is_focused(window) || self.host.focus.is_focused(window))
     }
 
     /// Whether the arrow keys and Return mean the list, and not a button or a
     /// zone of the sidebar the focus is on.
     pub(super) fn keys_mean_the_list(&self, window: &Window, cx: &gpui::App) -> bool {
-        self.keys_are_free(window)
-            || self.search_has_focus(window, cx)
-            || window.focused(cx).is_none()
+        !self.shows_news()
+            && (self.keys_are_free(window)
+                || self.search_has_focus(window, cx)
+                || window.focused(cx).is_none())
     }
 
     fn step(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) -> Then {
@@ -385,6 +387,11 @@ impl MainView {
             return Then::Done;
         }
         if self.carrying.is_some() && cx.stop_active_drag(window) {
+            return Then::Done;
+        }
+        let lies_over = self.menu.is_some() || self.naming.is_some() || self.security.is_open(cx);
+        if self.shows_news() && !lies_over {
+            self.close_news(window, cx);
             return Then::Done;
         }
         let step = esc(EscState {
@@ -486,7 +493,8 @@ impl MainView {
     /// What a new entry begins with: what was searched for without a match,
     /// and the folder the keyboard is on in the sidebar, or else the one that
     /// is shown. One that has just got its name is that folder too. `None`
-    /// under a dialog, and while nobody can have read which one it is.
+    /// under a dialog, and while nobody can have read which one it is. Behind
+    /// the page about a version nobody sees what is shown.
     pub(super) fn of_a_new_entry(
         &mut self,
         window: &mut Window,
@@ -505,12 +513,14 @@ impl MainView {
             TheKeys::Nothing => return None,
         };
         let title = match self.vm.page() {
-            Some(Page::NoMatch(page)) => page.query.clone(),
+            Some(Page::NoMatch(page)) if !self.shows_news() => page.query.clone(),
             _ => SharedString::default(),
         };
         let shown = match self.vm.place() {
             // "Security" shows no folder, whichever was open before.
-            Place::Group(folder) if self.vm.apart().is_none() => Some(folder.clone()),
+            Place::Group(folder) if self.vm.apart().is_none() && !self.shows_news() => {
+                Some(folder.clone())
+            }
             _ => None,
         };
         Some((title, folder.map(|id| id.to_string()).or(shown)))

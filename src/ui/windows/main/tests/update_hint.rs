@@ -23,8 +23,8 @@ fn a_new_version_takes_one_line_over_the_foot(cx: &mut TestAppContext) {
             .update(cx, |state, cx| state.pretend_the_update_is(status, cx));
         cx.run_until_parked();
         app.view.read_with(cx, |view, _| {
-            let update = &view.vm.sidebar().expect("the sidebar").update;
-            update.as_ref().map(|update| update.words().to_string())
+            let line = &view.vm.sidebar().expect("the sidebar").news;
+            line.as_ref().map(|line| line.words().to_string())
         })
     };
     let before = trash(cx);
@@ -47,7 +47,7 @@ fn a_new_version_takes_one_line_over_the_foot(cx: &mut TestAppContext) {
         ..info()
     };
     let words = becomes(cx, UpdateStatus::Available(secure));
-    assert_eq!(words.as_deref(), Some("Install security update 1.1"));
+    assert_eq!(words.as_deref(), Some("Install security update"));
     let line = hint(cx).expect("the line");
     assert!(line.bottom() < before.y);
     assert_eq!(trash(cx), before, "the foot does not move");
@@ -81,9 +81,9 @@ fn a_version_that_was_not_installed_leads_to_the_settings(cx: &mut TestAppContex
     });
     cx.run_until_parked();
     app.view.read_with(cx, |view, _| {
-        let update = &view.vm.sidebar().expect("the sidebar").update;
-        let words = update.as_ref().map(|update| update.words().to_string());
-        assert_eq!(words.as_deref(), Some("Version 1.1 not installed"));
+        let line = &view.vm.sidebar().expect("the sidebar").news;
+        let words = line.as_ref().map(|line| line.words().to_string());
+        assert_eq!(words.as_deref(), Some("Update not installed"));
     });
     let line = app.at(cx, "fp-hint-line").expect("the line");
     app.click(cx, line.center());

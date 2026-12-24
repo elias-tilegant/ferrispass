@@ -317,10 +317,10 @@ fn earlier(words: &Release, reader: &Reader<'_>) -> Earlier {
         label: Some(thing.name),
         text: thing.text,
     });
-    let rows = rows(&one, reader).into_iter().map(|row| Text {
-        label: Some(row.label),
-        text: row.text,
-    });
+    // A thing is worth nothing without its name. The others are whole sentences.
+    let rows = rows(&one, reader)
+        .into_iter()
+        .map(|row| Text::alone(row.text));
     Earlier {
         version: words.version.clone(),
         date: words.date.map(|day| day.0),

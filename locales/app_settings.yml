@@ -194,7 +194,7 @@ app_settings:
     # Not there before the first bytes, nor when GitHub does not say how much
     # it is.
     percent:
-      en: "%{percent} %"
+      en: "%{percent}%"
       de: "%{percent} %"
     loading_about:
       en: You can keep working.

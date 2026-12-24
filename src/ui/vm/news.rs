@@ -63,11 +63,15 @@ pub struct Notice {
     pub to_do: Option<SharedString>,
 }
 
+/// Something that works differently, such as what a shortcut does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Changed {
-    /// As a key binding, such as `cmd-shift-c`.
-    pub keys: Option<SharedString>,
+    /// One sign for each key, in the order macOS writes them. Without any the
+    /// sentence stands alone.
+    pub keys: Vec<SharedString>,
     pub text: SharedString,
+    /// The keys by their names and the sentence, for VoiceOver.
+    pub says: SharedString,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,14 +122,7 @@ impl NewsPage {
             }
             Head::Bare => (None, None),
         };
-        let changed: Vec<_> = page
-            .changed
-            .into_iter()
-            .map(|change| Changed {
-                keys: change.keys.map(Into::into),
-                text: change.text.into(),
-            })
-            .collect();
+        let changed: Vec<_> = page.changed.into_iter().map(Changed::of).collect();
         Self {
             sentence,
             ferris,
@@ -249,6 +246,38 @@ fn to_do(sentences: &[String]) -> Option<Row> {
     })
 }
 
+impl Changed {
+    fn of(change: news::Change) -> Self {
+        let binding = change.keys.unwrap_or_default();
+        let mut parts: Vec<&str> = binding.split('-').collect();
+        let last = parts.pop().unwrap_or_default().to_uppercase();
+        let held = [
+            ("ctrl", "⌃", "Control"),
+            ("alt", "⌥", "Option"),
+            ("shift", "⇧", "Shift"),
+            ("cmd", "⌘", "Command"),
+        ]
+        .into_iter()
+        .filter(|(held, ..)| parts.contains(held));
+        let (signs, names): (Vec<_>, Vec<_>) = held
+            .map(|(_, sign, name)| (sign, name))
+            .chain((!last.is_empty()).then_some((&*last, &*last)))
+            .unzip();
+        Self {
+            keys: signs
+                .iter()
+                .map(|sign| SharedString::from(sign.to_string()))
+                .collect(),
+            says: [&*names.join(" "), &*change.text]
+                .join(" ")
+                .trim()
+                .to_owned()
+                .into(),
+            text: change.text.into(),
+        }
+    }
+}
+
 impl Thing {
     fn of(thing: news::BigThing) -> Self {
         let button = thing.id.filter(|_| thing.has_button).map(|id| match id {
@@ -337,7 +366,7 @@ impl NewsLine {
         };
         if let Some((info, offer)) = offered.and_then(|shown| Offer::of(status, shown)) {
             let words = match offer {
-                Offer::Failed(_) => tr!("news.not_installed"),
+                Offer::Failed(_) => tr!("main.update.failed"),
                 offer => NewsPage::head_of(&offer, &shown_text(&info.version)).title,
             };
             return Some(Self::OfferIsOpen(words));
@@ -349,6 +378,13 @@ impl NewsLine {
         }
         let update = UpdateHint::of(status).map(Self::Update);
         update.or_else(|| is_greeted.then(|| greets(false)))
+    }
+
+    pub fn words(&self) -> SharedString {
+        match self {
+            Self::Update(update) => update.words(),
+            Self::OfferIsOpen(words) | Self::Greeting { words, .. } => words.clone(),
+        }
     }
 }
 

@@ -152,10 +152,11 @@ main:
     install:
       en: Install version %{version}
       de: Version %{version} installieren
-    # The signed manifest says that it closes a security hole.
+    # The signed manifest says that it closes a security hole. With the number
+    # of the version the line would be too long for the sidebar.
     secure:
-      en: Install security update %{version}
-      de: Sicherheitsupdate %{version} installieren
+      en: Install security update
+      de: Sicherheitsupdate laden
     loads:
       en: Downloading version %{version}
       de: Version %{version} wird geladen
@@ -163,8 +164,8 @@ main:
       en: Restart for version %{version}
       de: Neustart für Version %{version}
     failed:
-      en: Version %{version} not installed
-      de: Version %{version} nicht installiert
+      en: Update not installed
+      de: Update nicht installiert
     # What the restart brings with it.
     locks:
       en: This locks your vaults.

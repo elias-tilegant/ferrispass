@@ -73,8 +73,10 @@ fn who_comes_from_0_9_reads_what_is_true_for_everybody() {
     assert_eq!(page.to_do, None, "it stands there once");
     let (label, changed) = page.changed.as_ref().expect("three keys");
     assert_eq!(label, "Jetzt anders");
-    let keys: Vec<_> = changed.iter().filter_map(|it| it.keys.as_deref()).collect();
-    assert_eq!(keys, ["cmd-c", "cmd-shift-c", "cmd-d"]);
+    let keys: Vec<_> = changed.iter().map(|it| it.keys.concat()).collect();
+    assert_eq!(keys, ["⌘C", "⇧⌘C", "⌘D"]);
+    assert_eq!(changed[1].keys.len(), 3, "each on a cap of its own");
+    assert_eq!(changed[1].says, "Shift Command C kopiert das Passwort.");
     assert_eq!(changed.len(), 3, "nobody has read of groups in German");
     let names: Vec<_> = page
         .things
@@ -109,8 +111,8 @@ fn who_comes_from_0_9_reads_what_is_true_for_everybody() {
     let (_, changed) = english.changed.as_ref().expect("four lines");
     let last = changed.last().expect("the last one");
     assert_eq!(
-        (&last.keys, last.text.as_ref()),
-        (&None, "Groups are called folders now.")
+        (last.keys.len(), last.says.as_ref()),
+        (0, "Groups are called folders now.")
     );
 }
 
@@ -214,6 +216,7 @@ fn who_skipped_versions_reads_all_of_them() {
     assert_eq!(versions(&page), ["1.0", "0.9.6", "0.9.5", "0.9.4"]);
     let texts = &page.earlier[0].texts;
     assert!(texts[0].starts_with("Schnellzugriff: Hol dir ein Passwort"));
+    assert!(texts[2].starts_with("Änderst du denselben Tresor"));
 
     // Who starts with it reads what FerrisPass can do instead.
     let first = german("1.0.3", Before::None);

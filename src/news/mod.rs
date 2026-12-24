@@ -24,7 +24,7 @@ use std::path::Path;
 use semver::Version;
 
 pub use greeting::{Found, Greeting, Record};
-pub use offer::{Act, Offer, percent};
+pub use offer::{About, Act, Offer, percent};
 pub use page::{
     Before, BigThing, Brings, Change, Earlier, Head, Line, Notice, Page, Reader, Text, VaultFacts,
     brings, closes_a_hole, page,
@@ -57,8 +57,20 @@ pub fn look_back() -> Greeting {
     Greeting::start(found, &running, has_words)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The version the tests of this thread run in, instead of the one of the
+    /// package.
+    pub(crate) static RUNS: std::cell::Cell<Option<(u64, u64, u64)>> =
+        const { std::cell::Cell::new(None) };
+}
+
 /// The version of this app.
 pub fn running() -> Version {
+    #[cfg(test)]
+    if let Some((major, minor, patch)) = RUNS.get() {
+        return Version::new(major, minor, patch);
+    }
     // Cargo does not build a crate with any other.
     Version::parse(crate::app::APP_VERSION).unwrap_or(Version::new(0, 0, 0))
 }

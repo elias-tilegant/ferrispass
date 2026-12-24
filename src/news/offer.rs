@@ -6,6 +6,15 @@
 
 use crate::update::{Trouble, UpdateInfo, UpdateStatus};
 
+/// Which version the page is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum About {
+    /// The one that runs.
+    Running,
+    /// One that is not installed, as it was when somebody asked for the page.
+    Update(Box<UpdateInfo>),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Offer {
     /// It is there, and nothing has happened yet.

@@ -7,7 +7,7 @@ use super::*;
 use crate::app::kinds::{self, EntryKind};
 use crate::i18n::Language;
 use crate::keepass::history_cap;
-use crate::news::{self, Greeting, Reader, VaultFacts};
+use crate::news::{self, About, Greeting, Reader, VaultFacts};
 
 impl AppState {
     /// The line for the version that runs, and what is known of the one
@@ -61,6 +61,30 @@ impl AppState {
         news::write_down(&mut self.greeting);
     }
 
+    /// Asks the main window for the page, from outside of it.
+    pub fn ask_for_news(&mut self, about: About, cx: &mut Context<Self>) {
+        self.asked_news = Some(about);
+        cx.notify();
+    }
+
+    /// The page somebody has asked for, once.
+    pub fn take_asked_news(&mut self) -> Option<About> {
+        self.asked_news.take()
+    }
+
+    /// The open vaults, the one in the main window first.
+    pub fn open_vault_ids(&self) -> Vec<OpenVaultId> {
+        self.open_documents().iter().map(|(id, ..)| *id).collect()
+    }
+
+    /// The vault an emergency sheet is printed for: the one in the main window
+    /// if it has a master password, or else the first that has one.
+    pub fn vault_for_an_emergency_sheet(&self) -> Option<PathBuf> {
+        let mut open = self.open_documents().into_iter();
+        let (_, path, _) = open.find(|(_, _, document)| document.has_password())?;
+        Some(path.to_owned())
+    }
+
     /// What the open vaults say about the rows that are not for everybody. It
     /// goes through their entries, so not for every frame.
     pub fn vault_facts(&self) -> Vec<VaultFacts> {
@@ -109,6 +133,9 @@ impl AppState {
     pub(crate) fn pretend_an_update_from(&mut self, found: news::Found) {
         self.greeting = Greeting::start(found, &news::running(), true);
         news::write_down(&mut self.greeting);
+        if self.has_any_unlocked() {
+            self.greet();
+        }
     }
 }
 
@@ -279,6 +306,48 @@ mod tests {
         assert_eq!(facts, [VaultFacts::default(), everything]);
         state.read_with(cx, |state, _| {
             assert_eq!(*state.greeting().before(), Before::None);
+        });
+    }
+
+    /// Who asks for the page gets it once.
+    #[gpui::test]
+    fn a_wish_for_the_page_is_granted_once(cx: &mut TestAppContext) {
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            assert_eq!(state.take_asked_news(), None);
+            state.ask_for_news(About::Running, cx);
+            state.ask_for_news(About::Update(Box::new(fake::info("99.0.0"))), cx);
+            let last = state.take_asked_news();
+            assert!(
+                matches!(last, Some(About::Update(_))),
+                "the last one counts"
+            );
+            assert_eq!(state.take_asked_news(), None);
+        });
+    }
+
+    /// The sheet is for a master password, so a vault that opens with a key
+    /// file alone has none. The vault in the window comes first.
+    #[gpui::test]
+    fn the_sheet_is_for_a_vault_with_a_master_password(cx: &mut TestAppContext) {
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            assert_eq!(state.vault_for_an_emergency_sheet(), None);
+            assert_eq!(state.open_vault_ids(), []);
+            let [first, key_file, last] =
+                ["/tmp/first.kdbx", "/tmp/key.kdbx", "/tmp/last.kdbx"].map(PathBuf::from);
+            state.open_for_test(key_file.clone(), vault("", |_| {}));
+            assert_eq!(state.vault_for_an_emergency_sheet(), None);
+            for path in [&first, &last] {
+                state.park_active();
+                state.open_for_test(path.clone(), vault("test", |_| {}));
+                let sheet = state.vault_for_an_emergency_sheet();
+                assert_eq!(sheet.as_ref(), Some(path), "the one in the window");
+            }
+            assert_eq!(state.open_vault_ids().len(), 3);
+            assert!(state.switch_to_unlocked(&key_file, cx));
+            let sheet = state.vault_for_an_emergency_sheet();
+            assert!(sheet == Some(first) || sheet == Some(last));
         });
     }
 }

@@ -7,10 +7,15 @@ news:
   title:
     en: New in version %{version}
     de: Neu in Version %{version}
-  # The line in the sidebar while the page about a failed update is open.
-  not_installed:
-    en: Update not installed
-    de: Update nicht installiert
+
+  # The line itself. VoiceOver reads what a press does, and the × beside it.
+  line:
+    opens:
+      en: Opens a page
+      de: Öffnet eine Seite
+    hide:
+      en: Hide this line
+      de: Zeile ausblenden
 
   # Under the title.
   under:
@@ -41,6 +46,14 @@ news:
       other:
         en: Closes %{count} security holes
         de: Schließt %{count} Sicherheitslücken
+    # What VoiceOver reads instead of the sign: a shield with a check, or the
+    # sign for attention.
+    is_closed:
+      en: Security hole closed
+      de: Sicherheitslücke geschlossen
+    is_open:
+      en: Security hole still open
+      de: Sicherheitslücke noch offen
 
   # In front of the rows.
   label:
@@ -103,3 +116,8 @@ news:
     easy_to_guess:
       en: easy to guess
       de: leicht zu erraten
+
+  # The page was asked for while a dialog with something in it is open.
+  close_this_first:
+    en: Close this first.
+    de: Schließ das hier zuerst.

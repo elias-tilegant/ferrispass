@@ -32,9 +32,14 @@ An installed app leaves out what it cannot read, and a row with a condition it d
 
 - One sentence for each thing, two at most, in the present. It is about the person and not about the code.
 - It holds for everybody who reads it. If it does not, the row gets a condition or goes.
+- The `text` of a row is understood without its `label`: the list of earlier updates shows it alone.
 - What works differently is never put among what is new. A new word for an old thing is said.
 - A version that repairs a loss is not a small one, even if it repairs three lines. It gets a `sentence` that says so, and a `to_do`.
 - If somebody has to update other Macs too, that is a `to_do`. "Versions before 1.0.1", not "older versions": the reader has to be able to check which one the other Mac has.
 - About a security hole: what could happen, and what could not. "Security improvements" is not a sentence.
 - A place in the app is named only if one can go there.
 - No customers, no company and no team, unless a condition says that the vault has them.
+
+## Before 1.0
+
+The rows "Saving" and "Versions" in `1.0.0.json` describe work on other branches. If one of them is not in 1.0, its row goes.

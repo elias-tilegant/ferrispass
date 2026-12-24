@@ -60,6 +60,7 @@ mod switch;
 #[cfg(test)]
 pub(crate) mod tests;
 mod title;
+mod whats_new;
 
 pub use commands::commands;
 pub use switch::new_main_window;
@@ -225,6 +226,8 @@ pub struct MainView {
     rows_pane: Entity<RowsPane>,
     page_pane: Entity<entry::PagePane>,
     security: security::Kept,
+    /// The page about a version, while it is open.
+    whats_new: Option<whats_new::Opened>,
 
     _flash: Option<Task<()>>,
     _ends: Option<Task<()>>,
@@ -377,6 +380,7 @@ impl MainView {
             rows_pane,
             page_pane,
             security,
+            whats_new: None,
             _flash: None,
             _ends: None,
             _told_ends: None,
@@ -419,6 +423,9 @@ impl MainView {
             self.close_menu(window, cx);
             self.security.close(window, cx);
         }
+        if asked.is_some() || picked {
+            self.leave_news(cx);
+        }
         if let Some(id) = &asked {
             self.vm
                 .show_entry(self.state.read(cx), &Self::surroundings(), id);
@@ -451,6 +458,7 @@ impl MainView {
     fn forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vm.refresh(self.state.read(cx), &Self::surroundings());
         self.close_menu(window, cx);
+        self.leave_news(cx);
         // The card has the name of an entry on it.
         cx.stop_active_drag(window);
         if self.carrying.take().is_some() {
@@ -509,6 +517,7 @@ impl MainView {
             list_pane,
             rows_pane,
             page_pane,
+            whats_new: _,
             _flash: flash,
             _ends: ends,
             _told_ends: told_ends,
@@ -540,6 +549,7 @@ impl MainView {
     fn window_came_or_went(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if window.is_window_active() {
             self.assistive = voiceover_running();
+            self.state.update(cx, |state, _| state.greeting_ages());
             // The day may be another one by now, and the evening.
             self.catch_up(window, cx);
         } else {
@@ -590,6 +600,9 @@ impl MainView {
     /// what the model says at its start: the model has often moved by then.
     /// A question that was about another entry goes here.
     fn bring_up_to_date(&mut self, by_hand: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.whats_new.as_ref();
+        self.vm
+            .offers(open.and_then(|open| open.pane.read(cx).offered().cloned()));
         let refreshed = self.vm.refresh(self.state.read(cx), &Self::surroundings());
         let now = Settled {
             page: self.shown().cloned(),
@@ -747,8 +760,9 @@ impl MainView {
     }
 
     /// Says in the head of the list what could not be done. The text names
-    /// no value.
+    /// no value. A page in the place of the list makes room for it.
     fn say(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.leave_news(cx);
         self.news = Some(words.into());
         self.draw_head(cx);
     }
@@ -813,6 +827,7 @@ impl MainView {
     /// Shows another vault for its own sake, or the lock screen of one that is
     /// locked. Whoever does that is done with "Security".
     fn open_vault(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_news(cx);
         self.vm.switches_the_vault();
         self.open_vault_at(path, window, cx);
     }
@@ -840,6 +855,7 @@ impl MainView {
 
     fn go_to(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(window, cx);
+        self.leave_news(cx);
         self.vm.go_to(place);
         self.acted(window, cx);
         self.search_follows(window, cx);
@@ -848,6 +864,7 @@ impl MainView {
 
     /// Picks an entry of the list: a click on its row, or a link to it.
     fn pick(&mut self, key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_news(cx);
         self.vm.pick(key);
         self.acted(window, cx);
         self.show_its_vault(window, cx);
@@ -856,6 +873,7 @@ impl MainView {
     /// Shows an entry of a link: in the list when it is in there, or else
     /// among all of them.
     fn show_entry(&mut self, key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_news(cx);
         self.vm
             .show_entry(self.state.read(cx), &Self::surroundings(), key.as_str());
         self.acted(window, cx);
@@ -964,13 +982,16 @@ impl MainView {
             && self.vm.list().and_then(|list| list.keys().next()) == Some(key)
     }
 
+    /// A page in the place of the list has it in its title.
     fn focus_list(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let focus = if self.starts() {
-            &self.start_focus
+        let focus = if let Some(open) = &self.whats_new {
+            open.pane.read(cx).title()
+        } else if self.starts() {
+            self.start_focus.clone()
         } else {
-            &self.list_focus
+            self.list_focus.clone()
         };
-        window.focus(focus, cx);
+        window.focus(&focus, cx);
     }
 
     /// How `click` began: when its key or button went down, and over what.
@@ -989,6 +1010,9 @@ impl MainView {
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_shown() && !self.starts() {
             self.close_menu(window, cx);
+            if self.leave_news(cx).is_some() {
+                self.settle(window, cx);
+            }
             self.search
                 .update(cx, |search, cx| search.focus(window, cx));
         }
@@ -1125,8 +1149,11 @@ impl Render for MainView {
         self.menu_is_drawn(cx);
         self.undo_is_there_without_a_list(cx);
         let full = StyleRefinement::default().size_full();
-        let mut ground = WindowGround::new(pane(&self.page_pane, full.clone(), window));
-        if !self.starts() {
+        let mut ground = WindowGround::new(match &self.whats_new {
+            Some(open) => pane(&open.pane, full.clone(), window),
+            None => pane(&self.page_pane, full.clone(), window),
+        });
+        if !self.starts() && !self.shows_news() {
             // The head has a second line only while it has something to say.
             let grouped = self.vm.list().is_none_or(ListVm::is_grouped);
             let head = ListZone::HEIGHT + ListHead::height(self.says(cx).is_some(), grouped);

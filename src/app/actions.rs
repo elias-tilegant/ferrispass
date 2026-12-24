@@ -641,6 +641,11 @@ pub fn init(cx: &mut App) {
     if crate::ui::windows::main::new_main_window() {
         bind_main_window_keys(cx);
         bind_settings_keys(cx);
+        // The main window does it itself. This is for when another one is in
+        // front, or none.
+        cx.on_action(|_: &OpenWhatsNew, cx: &mut App| {
+            crate::ui::windows::news::show(crate::news::About::Running, cx);
+        });
     }
 
     install_app_menus(cx);
@@ -761,6 +766,7 @@ pub fn bind_main_window_keys(cx: &mut App) {
         KeyBinding::new("cmd-c", MainCopyInField, Some(MAIN_FIELD_CONTEXT)),
     ]);
     crate::ui::ds::components::security::bind_keys(cx);
+    crate::ui::windows::news::bind_keys(cx);
 }
 
 /// The keys of the settings window, and what opens it from the one of the

@@ -185,6 +185,9 @@ pub(super) struct Noticed {
 
 impl MainView {
     pub(super) fn the_entry(&self) -> Option<TheEntry> {
+        if self.shows_news() {
+            return None;
+        }
         let (key, in_trash, starred) = match self.vm.page()? {
             Page::Entry(page) => (&page.key, page.in_trash, page.starred),
             Page::Folder(page) => (&page.key, page.in_trash, false),
@@ -217,7 +220,7 @@ impl MainView {
 
     /// A question has its answers where that button is.
     pub(super) fn the_advice(&self) -> Option<TheAdvice> {
-        if self.vm.asks() || self.deleting.is_some() {
+        if self.vm.asks() || self.deleting.is_some() || self.shows_news() {
             return None;
         }
         Some(TheAdvice {
@@ -226,8 +229,11 @@ impl MainView {
         })
     }
 
-    /// What ⌘Z takes back.
+    /// What ⌘Z takes back. The head of the list says it.
     pub(super) fn the_undo(&self, cx: &App) -> Option<Step> {
+        if self.shows_news() {
+            return None;
+        }
         let now = cx.background_executor().now();
         self.vm.undo_step(now).cloned()
     }

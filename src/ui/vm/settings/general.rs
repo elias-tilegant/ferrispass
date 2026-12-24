@@ -27,7 +27,7 @@ use crate::app::settings::{ListDensity, TextSize, ThemeChoice};
 use crate::app::time::wall_clock;
 use crate::app::{APP_VERSION, AppState};
 use crate::i18n::fmt;
-use crate::news::shown_text;
+use crate::news::{self, shown_text};
 use crate::platform::login_item::LoginItem;
 use crate::tr;
 use crate::update::{LastLook, Trouble, UpdateStatus};
@@ -315,12 +315,10 @@ fn updates(status: &UpdateStatus, look: Option<&LastLook>, now: &DateTime<Local>
                 version = shown_text(&info.version)
             );
             row.about.text = tr!("app_settings.updates.found_about", version = running());
-            if !info.notes.trim().is_empty() {
-                row.buttons.push((
-                    UpdateAction::WhatsNew,
-                    tr!("app_settings.updates.whats_new"),
-                ));
-            }
+            row.buttons.push((
+                UpdateAction::WhatsNew,
+                tr!("app_settings.updates.whats_new"),
+            ));
             row.buttons
                 .push((UpdateAction::Install, tr!("app_settings.updates.install")));
         }
@@ -374,7 +372,7 @@ pub(crate) fn what_went_wrong(trouble: &Trouble) -> SharedString {
 }
 
 fn running() -> String {
-    shown_text(APP_VERSION)
+    news::shown(&news::running())
 }
 
 pub fn choose_theme(theme: ThemeChoice, cx: &mut App) {
@@ -524,8 +522,9 @@ mod tests {
             actions(&found),
             [UpdateAction::WhatsNew, UpdateAction::Install]
         );
+        // Its page shows the version also when it says nothing about itself.
         let silent = row(UpdateStatus::Available(info("99.1.0", " \n")), None);
-        assert_eq!(actions(&silent), [UpdateAction::Install]);
+        assert_eq!(actions(&silent), actions(&found));
 
         let loading = |progress| {
             let info = info("99.1.0", "");
@@ -533,8 +532,8 @@ mod tests {
         };
         assert_eq!(loading(0.0).doing, None);
         assert_eq!(loading(0.0).progress, None);
-        assert_eq!(loading(0.429).doing.unwrap(), "42 %");
-        assert_eq!(loading(0.999).doing.unwrap(), "99 %");
+        assert_eq!(loading(0.429).doing.unwrap(), "42%");
+        assert_eq!(loading(0.999).doing.unwrap(), "99%");
         assert_eq!(loading(1.5).progress, Some(1.0));
         assert!(loading(0.5).buttons.is_empty());
 

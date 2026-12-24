@@ -137,7 +137,10 @@ impl Render for AppShell {
         let in_new_view = new_view.is_some();
         let body = match new_view {
             Some(view) => view.into_any_element(),
-            None => AppShell::render_body(self, window, cx),
+            None => match self.news_on_the_window(window, cx) {
+                Some(page) => page,
+                None => AppShell::render_body(self, window, cx),
+            },
         };
         // Over the vault, which is drawn and takes clicks and keys below it.
         let leaving = self.leaving.as_ref().map(|leaving| {

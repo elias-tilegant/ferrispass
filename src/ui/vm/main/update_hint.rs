@@ -43,10 +43,10 @@ impl UpdateHint {
     pub fn words(&self) -> SharedString {
         match self {
             Self::Install(version) => tr!("main.update.install", version = version),
-            Self::Secure(version) => tr!("main.update.secure", version = version),
+            Self::Secure(_) => tr!("main.update.secure"),
             Self::Loads(version) => tr!("main.update.loads", version = version),
             Self::Restart(version) => tr!("main.update.restart", version = version),
-            Self::Failed(version) => tr!("main.update.failed", version = version),
+            Self::Failed(_) => tr!("main.update.failed"),
         }
     }
 
@@ -54,7 +54,9 @@ impl UpdateHint {
     pub fn explains(&self) -> Option<SharedString> {
         match self {
             Self::Restart(_) => Some(tr!("main.update.locks")),
-            Self::Install(_) | Self::Secure(_) | Self::Loads(_) | Self::Failed(_) => None,
+            Self::Secure(version) => Some(tr!("main.update.install", version = version)),
+            Self::Failed(version) => Some(tr!("app_settings.updates.failed", version = version)),
+            Self::Install(_) | Self::Loads(_) => None,
         }
     }
 }
