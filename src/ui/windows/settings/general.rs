@@ -1,6 +1,6 @@
 //! General: the look, opening at login, updates, and the command for Terminal.
 
-use gpui::{App, Context, ParentElement as _, Styled as _, Window, div};
+use gpui::{App, Context, ElementId, ParentElement as _, Styled as _, Window, div};
 
 use super::{SettingsView, show_in_the_main_window, sorted, takes, words};
 use crate::app::actions::RestartToUpdate;
@@ -31,7 +31,8 @@ pub(super) fn switch_row(
     flip: impl Fn(bool, &mut App) + 'static,
 ) -> OptionRow {
     let (about, notes) = sorted(id, std::slice::from_ref(&switch.about));
-    let toggle = Toggle::new((id, 0usize), switch.on).on_flip(move |on, _, cx| flip(on, cx));
+    let toggle = Toggle::new((ElementId::from(id), "switch"), switch.on)
+        .on_flip(move |on, _, cx| flip(on, cx));
     let row = OptionRow::new(id, switch.name.clone())
         .about(about)
         .control(toggle);
@@ -126,8 +127,8 @@ impl SettingsView {
         if let Some(doing) = updates.doing {
             row = row.doing(doing);
         }
-        for (at, (action, label)) in updates.buttons.into_iter().enumerate() {
-            let verb = QuietVerb::new(("update", at), label).on_click(
+        for (action, label) in updates.buttons {
+            let verb = QuietVerb::new(("update", action as usize), label).on_click(
                 cx.listener(move |view, _, window, cx| view.run_update(action, window, cx)),
             );
             row = match action {

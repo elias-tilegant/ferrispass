@@ -77,7 +77,7 @@ impl AppState {
     /// Whether a vault is being connected that is not the one at `target`, as
     /// far as anybody knows. Ending the sync of `target` ends every connection
     /// on its way, so whoever started this one finishes or cancels it first.
-    pub(super) fn connects_another(&self, target: &Path) -> bool {
+    pub fn connects_another(&self, target: &Path) -> bool {
         let is_written = matches!(
             self.connect_flow,
             Some(ConnectFlow::Downloading | ConnectFlow::ICloudTransferring { .. })

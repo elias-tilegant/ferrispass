@@ -1,6 +1,9 @@
 //! The settings window as the app shows it: beside the main window, with
 //! vaults that are nowhere on the disk, driven by keys.
 
+mod passwords;
+mod presses;
+
 use std::sync::Arc;
 
 use ::keepass::Database;
@@ -41,6 +44,7 @@ fn bench(cx: &mut TestAppContext) -> Bench {
     crate::autotype::hotkey::fake::reset();
     crate::autotype::typer::fake::take_typed();
     crate::platform::activation::fake::reset();
+    crate::platform::minimized::fake::put(None);
     crate::platform::status_item::fake::reset();
     login_item::fake::reset();
     crate::app::services::system_state::fake::reset();
@@ -287,8 +291,21 @@ fn it_is_as_large_as_its_text(cx: &mut TestAppContext) {
     });
     said(cx);
     cx.run_until_parked();
-    assert_eq!(bounds(cx), size_for(TEXT_SIZE_LARGE));
+    assert_eq!(bounds(cx), size_for(TEXT_SIZE_LARGE, None));
     assert_eq!(bounds(cx), size(px(924.), px(762.)));
+}
+
+/// Nobody can make it smaller, so on a small display it takes what is there.
+#[test]
+fn it_is_no_larger_than_the_display() {
+    let small = size(px(1024.), px(603.));
+    let whole = size_for(TEXT_SIZE_LARGE, None);
+    assert_eq!(
+        size_for(TEXT_SIZE_LARGE, Some(small)),
+        size(whole.width, small.height)
+    );
+    let large = size(px(1920.), px(1055.));
+    assert_eq!(size_for(TEXT_SIZE_LARGE, Some(large)), whole);
 }
 
 // ------------------------------------------------------------ the pages --
@@ -392,9 +409,13 @@ fn a_question_folds_and_gives_the_focus_back(cx: &mut TestAppContext) {
     app.open(cx, vault("Work"));
     let remove = Stop::Act(vault_vm::Act::Remove);
     press_on(cx, &remove);
-    assert_eq!(step(cx), Some(Step::Remove));
+    assert_eq!(step(cx), Some(Step::Remove(path("Work"))));
     press(cx, "enter");
-    assert_eq!(step(cx), Some(Step::Remove), "Return is no answer");
+    assert_eq!(
+        step(cx),
+        Some(Step::Remove(path("Work"))),
+        "Return is no answer"
+    );
     press(cx, "escape");
     assert_eq!(step(cx), None);
     assert!(has_focus(cx, &remove));
@@ -437,7 +458,7 @@ fn a_question_goes_with_its_reason(cx: &mut TestAppContext) {
     });
     app.open(cx, vault("Work"));
     press_on(cx, &Stop::Act(vault_vm::Act::Disconnect));
-    assert_eq!(step(cx), Some(Step::Disconnect));
+    assert_eq!(step(cx), Some(Step::Disconnect(path("Work"))));
     cx.update(|cx| {
         crate::app::services::lock::lock_all(crate::app::services::lock::LockReason::Menu, cx);
     });
@@ -486,7 +507,7 @@ fn a_new_master_password_is_checked_in_its_row(cx: &mut TestAppContext) {
     app.open(cx, vault("Work"));
     let change = Stop::Act(vault_vm::Act::ChangePassword);
     press_on(cx, &change);
-    assert_eq!(step(cx), Some(Step::NewPassword));
+    assert_eq!(step(cx), Some(Step::NewPassword(path("Work"))));
     for typed in ["not this one", GOOD, GOOD] {
         let nothing_wrong = with(cx, |view, _, _| view.wrong.is_none());
         assert!(nothing_wrong, "sent before all of it was there");
@@ -764,11 +785,15 @@ fn the_buttons_of_a_vault_do_something(cx: &mut TestAppContext) {
     app.unlock(cx, "Work");
     app.unlock(cx, "Home");
     app.open(cx, vault("Work"));
-    with(cx, |view, window, cx| view.run(Act::ShowFile, window, cx));
+    with(cx, |view, window, cx| {
+        view.run(Act::ShowFile, &path("Work"), window, cx)
+    });
     assert_eq!(finder::shown::take(), [path("Work")]);
 
     // The way to a sync begins in the main window, with this vault in it.
-    with(cx, |view, window, cx| view.run(Act::SetUpSync, window, cx));
+    with(cx, |view, window, cx| {
+        view.run(Act::SetUpSync, &path("Work"), window, cx)
+    });
     assert!(app.main_is_in_front(cx));
     let shown = |cx: &mut TestAppContext| {
         app.state

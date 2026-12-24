@@ -21,15 +21,20 @@
 //!    nothing and locks nothing.
 //! 3. One thing is unfolded at a time, in the row it is about. Escape folds
 //!    it and gives the focus back to what unfolded it, and never closes the
-//!    window. Another page, a lock and the end of its row fold it as well.
+//!    window. Another page, a lock and the end of its row fold it as well. An
+//!    answer counts only while that very question is asked.
 //! 4. What is typed into a password field is taken once, when it is sent, and
-//!    wiped when the field goes. While such a field has the keyboard, macOS
-//!    keeps the keys from other programs, or the page says that it does not.
+//!    wiped when the field goes: also when the window is minimized and when
+//!    somebody uses another row. Behind another window it is covered and
+//!    stays, since that may be where somebody looks it up. While such a field
+//!    has the keyboard, macOS keeps the keys from other programs, or the page
+//!    says that it does not.
 //! 5. The facts about a vault come from files, so they are read when
 //!    something has changed and not for every frame.
 //! 6. What goes on in the main window, such as unlocking or a sign-in, shows
 //!    it first. An entry there that is not saved holds it up, as everywhere.
 //! 7. Input here counts for the lock like input in the main window.
+//! 8. A key that is held down acts once.
 
 mod general;
 mod locking;
@@ -43,12 +48,13 @@ mod vault;
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Global,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
-    ScrollHandle, SharedString, Size, Styled as _, Subscription, WeakEntity, Window, WindowBounds,
-    WindowOptions, div, point, px, size,
+    AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Global,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
+    PlatformDisplay, Render, ScrollHandle, SharedString, Size, Styled as _, Subscription,
+    WeakEntity, Window, WindowBounds, WindowOptions, WindowVisibility, div, point, px, size,
 };
 use gpui_component::input::Enter;
 use gpui_component::{ActiveTheme as _, Root};
@@ -56,7 +62,8 @@ use gpui_component::{ActiveTheme as _, Root};
 use crate::app::actions::{LockVault, SETTINGS_CONTEXT, SettingsSelect};
 use crate::app::services::settings::{SettingsEvent, SettingsStore};
 use crate::app::services::{menubar, shortcuts};
-use crate::app::{AppState, VaultStatus};
+use crate::app::{AppState, RemovalRefused, VaultStatus};
+use crate::platform::minimized;
 use crate::tr;
 use crate::ui::AppShell;
 use crate::ui::ds::ActiveTokens as _;
@@ -131,9 +138,10 @@ pub fn open(place: Option<Place>, cx: &mut App) {
             return;
         };
         let text_size = cx.ds().text_size;
+        let size = size_for(text_size, room(cx.primary_display()));
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(size_for(text_size), cx)),
-            titlebar: Some(titlebar(tr!("action.settings.label"), text_size)),
+            window_bounds: Some(WindowBounds::centered(size, cx)),
+            titlebar: Some(titlebar(title(), text_size)),
             is_resizable: false,
             ..WindowOptions::default()
         };
@@ -157,6 +165,11 @@ pub fn open(place: Option<Place>, cx: &mut App) {
     });
 }
 
+/// What the window is called, which macOS shows in the menu "Window".
+fn title() -> SharedString {
+    tr!("action.settings.label")
+}
+
 /// ⌘W: closes the window if it is the one in front, and returns whether it
 /// was. Nothing is locked.
 pub(crate) fn close_in_front(cx: &mut App) -> bool {
@@ -168,7 +181,13 @@ pub(crate) fn close_in_front(cx: &mut App) -> bool {
 
 /// ⌘M.
 pub(crate) fn minimize_in_front(cx: &mut App) -> bool {
-    in_front(cx, |window, _| window.minimize_window())
+    in_front(cx, |window, cx| {
+        let view = cx.try_global::<SettingsWindow>();
+        if let Some(view) = view.map(|open| open.view.clone()) {
+            let _ = view.update(cx, |view, cx| view.put_passwords_away(window, cx));
+        }
+        minimized::minimize(window);
+    })
 }
 
 /// Runs `f` with the window if it is the one in front. Not from inside it.
@@ -197,10 +216,18 @@ fn let_go(window: &mut Window, cx: &mut App) {
 }
 
 /// The size of the window at `text_size`, on whole points. All in it is laid
-/// out in the same proportion, so there is the same room for the words.
-fn size_for(text_size: f32) -> Size<Pixels> {
+/// out in the same proportion, so there is the same room for the words. It is
+/// no larger than `room`, since nobody could make it smaller by hand; a page
+/// that is higher scrolls.
+fn size_for(text_size: f32, room: Option<Size<Pixels>>) -> Size<Pixels> {
     let scale = text_size / TEXT_SIZE_STANDARD;
-    size(px((SIZE.0 * scale).ceil()), px((SIZE.1 * scale).ceil()))
+    let whole = size(px((SIZE.0 * scale).ceil()), px((SIZE.1 * scale).ceil()));
+    room.map_or(whole, |room| whole.min(&room))
+}
+
+/// What `display` has beside the menu bar and the Dock.
+fn room(display: Option<Rc<dyn PlatformDisplay>>) -> Option<Size<Pixels>> {
+    display.map(|display| display.visible_bounds().size)
 }
 
 /// The settings.
@@ -226,7 +253,7 @@ pub struct SettingsView {
     fields: Fields,
     wrong: Option<Wrong>,
     /// Why the last press did not do what it says, under its row.
-    refused: Option<(Stop, SharedString)>,
+    refused: Option<Refused>,
     /// The settings did not reach the disk.
     not_saved: bool,
 
@@ -248,6 +275,45 @@ enum Stop {
     Order,
 }
 
+/// Why the last press did not do what it says. It is said for as long as it is
+/// so.
+enum Refused {
+    /// The password for the vault is still in the keychain.
+    TouchIdOff(PathBuf),
+    /// Another vault is being connected.
+    Disconnect(PathBuf),
+    Remove(PathBuf, RemovalRefused),
+}
+
+impl Refused {
+    /// What was pressed.
+    fn stop(&self) -> Stop {
+        match self {
+            Self::TouchIdOff(vault) => Stop::TouchId(vault.clone()),
+            Self::Disconnect(_) => Stop::Act(vault_vm::Act::Disconnect),
+            Self::Remove(..) => Stop::Act(vault_vm::Act::Remove),
+        }
+    }
+
+    fn words(&self) -> SharedString {
+        match self {
+            Self::TouchIdOff(_) => touch_id::not_turned_off(),
+            Self::Disconnect(_) => vault_vm::another_connects(),
+            Self::Remove(_, why) => vault_vm::not_removed(*why),
+        }
+    }
+
+    fn is_still_so(&self, state: &AppState) -> bool {
+        match self {
+            Self::TouchIdOff(vault) | Self::Remove(vault, RemovalRefused::TouchIdStays) => {
+                state.uses_touch_id(vault)
+            }
+            Self::Disconnect(vault) => state.connects_another(vault),
+            Self::Remove(vault, why) => state.what_holds_up_removal(vault) == Some(*why),
+        }
+    }
+}
+
 impl SettingsView {
     fn new(
         state: Entity<AppState>,
@@ -257,22 +323,33 @@ impl SettingsView {
     ) -> Self {
         let settings = SettingsStore::handle(cx);
         let (fields, typing) = Fields::new(window, cx);
-        let mut subscriptions = vm::watch(&state, window, cx);
+        let mut subscriptions = vm::watch(&state, Self::look_again, window, cx);
         subscriptions.extend(typing);
         subscriptions.extend([
-            cx.observe_in(&state, window, |view, _, window, cx| {
-                view.look_again(window, cx);
-            }),
             cx.subscribe_in(&settings, window, |view, _, event, window, cx| {
                 view.not_saved = matches!(event, SettingsEvent::NotSaved { .. });
+                if let SettingsEvent::Changed { before } = event {
+                    view.follow_the_order(&before.auto_type_sequence, window, cx);
+                }
                 view.look_again(window, cx);
             }),
             cx.observe_window_activation(window, |view, window, cx| {
                 view.guard_the_keys(window, cx);
                 if window.is_window_active() {
                     view.look_again(window, cx);
+                } else {
+                    view.fields.cover(window, cx);
                 }
             }),
+            // The yellow button. ⌘M comes through `minimize_in_front`.
+            cx.observe_window_visibility(window, |view, visibility, window, cx| {
+                if visibility == WindowVisibility::Hidden && minimized::is_minimized(&title()) {
+                    view.put_passwords_away(window, cx);
+                }
+            }),
+            // A button can go while it has the keyboard. The keys of the
+            // window would have nobody then.
+            cx.on_focus_lost(window, |view, window, cx| window.focus(&view.focus, cx)),
             AppShell::count_key_presses(window, cx),
         ]);
         let view = Self {
@@ -304,6 +381,8 @@ impl SettingsView {
     fn look_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vault = None;
         self.touch_id = None;
+        let state = self.state.read(cx);
+        self.refused.take_if(|refused| !refused.is_still_so(state));
         cx.notify();
         if !self.places(cx).contains(&self.place) {
             self.go_to(Place::App(Page::General), window, cx);
@@ -340,6 +419,7 @@ impl SettingsView {
         self.leave(window, cx);
         self.place = place;
         self.vault = None;
+        self.touch_id = None;
         self.scroll.set_offset(point(px(0.), px(0.)));
         // What had it may be on the page that went.
         window.focus(&self.places_focus, cx);
@@ -359,6 +439,7 @@ impl SettingsView {
         self.write_order(cx);
         self.fold(window, cx);
         self.refused = None;
+        self.away = None;
         match &self.place {
             Place::App(Page::Quick) => shortcuts::page_closed(cx),
             Place::App(_) => {}
@@ -399,8 +480,8 @@ impl SettingsView {
 
     /// What went wrong with the last press of `stop`.
     fn refusal(&self, stop: &Stop) -> Option<RowNote> {
-        let (refused, words) = self.refused.as_ref()?;
-        (refused == stop).then(|| RowNote::new("refused", NoteSign::Bad, words.clone()))
+        let refused = self.refused.as_ref()?;
+        (refused.stop() == *stop).then(|| RowNote::new("refused", NoteSign::Bad, refused.words()))
     }
 
     /// The window takes the size of a new text size, and the buttons of macOS
@@ -410,8 +491,8 @@ impl SettingsView {
         if std::mem::replace(&mut self.fits, text_size) == text_size {
             return;
         }
-        window.defer(cx, move |window, _| {
-            window.resize(size_for(text_size));
+        window.defer(cx, move |window, cx| {
+            window.resize(size_for(text_size, room(window.display(cx))));
             window.set_traffic_light_position(buttons_at(true, text_size));
         });
     }
@@ -421,7 +502,12 @@ impl SettingsView {
         let not_saved = self
             .not_saved
             .then(|| RowNote::new("not-saved", NoteSign::Bad, tr!("app_settings.not_saved")));
-        OptionPage::new("settings-page", title, &self.scroll).note(not_saved)
+        // A press that begins on one page does not end on another.
+        let id = match &self.place {
+            Place::App(page) => ("page", *page as usize).into(),
+            Place::Vault(vault) => ElementId::from(Arc::<Path>::from(vault.as_path())),
+        };
+        OptionPage::new(id, title, &self.scroll).note(not_saved)
     }
 }
 
@@ -451,10 +537,20 @@ impl Render for SettingsView {
             // A field has used up its Return. Passed on, it would count as typed
             // and take away what the field has just said about it.
             .on_action(|_: &Enter, _, _| {})
+            // A Return that has been answered may have moved the focus. Held,
+            // it would press what has it now (rule 8).
+            .capture_key_down(|press, _, cx| {
+                if press.is_held && press.keystroke.key == "enter" {
+                    cx.stop_propagation();
+                }
+            })
             .on_key_down(cx.listener(|view, press: &KeyDownEvent, window, cx| {
                 let key = &press.keystroke;
                 if key.key == "escape" && !key.modifiers.modified() && view.step.is_some() {
                     cx.stop_propagation();
+                    if press.is_held {
+                        return;
+                    }
                     match view.step {
                         Some(Step::Order { .. }) => view.leave_order(window, cx),
                         _ => view.back(window, cx),
@@ -483,12 +579,19 @@ fn show_in_the_main_window(cx: &mut App, then: impl FnOnce(&mut App) + 'static) 
     });
 }
 
-/// The same with the vault at `path` in it, unlocked or on its lock screen.
+/// The same with the vault at `path` in it, and `then` if it is unlocked. A
+/// locked one shows its lock screen, and that is all: it can have been locked
+/// since somebody pressed the button.
 fn with_the_vault_shown(path: &Path, cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
     let path = path.to_path_buf();
     show_in_the_main_window(cx, move |cx| {
-        crate::app::with_shared_state(cx, |state, cx| state.request_password(path, cx));
-        then(cx);
+        let is_open = crate::app::with_shared_state(cx, |state, cx| {
+            state.request_password(path.clone(), cx);
+            matches!(state.vault_status(), VaultStatus::Open { path: open, .. } if *open == path)
+        });
+        if is_open == Some(true) {
+            then(cx);
+        }
     });
 }
 

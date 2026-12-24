@@ -1,6 +1,9 @@
 //! The pages: those of the app, then one for each vault.
 
-use gpui::{App, Context, Styled as _};
+use std::path::Path;
+use std::sync::Arc;
+
+use gpui::{App, Context, ElementId, Styled as _};
 
 use super::{Place, SettingsView};
 use crate::app::read::VaultStanding;
@@ -24,7 +27,7 @@ impl SettingsView {
 
     pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> Sidebar {
         let colors = cx.ds().colors;
-        let row = |id: (&'static str, usize), name, place: Place| {
+        let row = |id: ElementId, name, place: Place| {
             PlaceRow::new(id, name)
                 .current(self.place == place)
                 .on_open(cx.listener(move |view, _, window, cx| {
@@ -38,20 +41,21 @@ impl SettingsView {
                 Page::Quick => FpIcon::Keyboard,
             };
             let id = ("settings-page", page as usize);
-            row(id, page.title(), Place::App(page)).glyph(icon)
+            row(id.into(), page.title(), Place::App(page)).glyph(icon)
         });
         let state = self.state.read(cx);
-        let vaults = state.known_vaults().into_iter().enumerate();
+        let vaults = state.known_vaults().into_iter();
         let vaults: Vec<PlaceRow> = vaults
-            .map(|(at, vault)| {
+            .map(|vault| {
                 let name = state.name_in_the_list(&vault.path);
+                let id = ElementId::from(Arc::<Path>::from(vault.path.as_path()));
                 let place = Place::Vault(vault.path);
                 let ink = if self.place == place {
                     colors.ground_selected_glyph
                 } else {
                     colors.ground_text_secondary
                 };
-                let row = row(("settings-vault", at), name, place).vault(VaultMark::own());
+                let row = row(id, name, place).vault(VaultMark::own());
                 if vault.standing != VaultStanding::Locked {
                     return row;
                 }

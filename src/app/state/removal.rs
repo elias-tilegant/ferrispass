@@ -101,11 +101,8 @@ impl AppState {
         target: &Path,
         cx: &mut Context<Self>,
     ) -> Result<(), RemovalRefused> {
-        if let Some(unsaved) = self.unsaved_in(target) {
-            return Err(unsaved);
-        }
-        if self.connects_another(target) {
-            return Err(RemovalRefused::AnotherConnects);
+        if let Some(why) = self.what_holds_up_removal(target) {
+            return Err(why);
         }
         let used_touch_id = self.uses_touch_id(target);
         if !self.forget_enrollment(target) {
@@ -167,6 +164,14 @@ impl AppState {
         })
         .detach();
         Ok(())
+    }
+
+    /// Why [`Self::remove_vault`] would not even begin right now.
+    pub fn what_holds_up_removal(&self, target: &Path) -> Option<RemovalRefused> {
+        self.unsaved_in(target).or_else(|| {
+            self.connects_another(target)
+                .then_some(RemovalRefused::AnotherConnects)
+        })
     }
 
     /// The name of the vault at `target`, with its folder if another one in the

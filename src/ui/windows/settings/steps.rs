@@ -14,7 +14,9 @@ use gpui::{
 use gpui_component::input::{InputContentType, InputEvent, InputState};
 use zeroize::Zeroizing;
 
-use super::{SettingsView, Stop};
+use super::{Place, Refused, SettingsView, Stop};
+use crate::app::services::shortcuts;
+use crate::platform::key_repeat;
 use crate::platform::secure_input::{self, HoldError, SecureInputGuard};
 use crate::tr;
 use crate::ui::ds::components::Button;
@@ -22,8 +24,8 @@ use crate::ui::ds::components::settings::{AskField, NoteSign, RowNote, RowText, 
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 use crate::ui::vm::settings::new_password::Field;
-use crate::ui::vm::settings::touch_id;
 use crate::ui::vm::settings::vault::Act;
+use crate::ui::vm::settings::{Page, quick, touch_id};
 use crate::ui::widgets::SecretInput;
 
 /// How far the eye of a password field goes towards the edge, in points. The
@@ -34,10 +36,12 @@ const EYE: f32 = 18.;
 pub(super) enum Step {
     /// The master password, to turn Touch ID on for the vault at a path.
     TouchId(PathBuf),
-    NewPassword,
-    Disconnect,
-    Remove,
-    Cost,
+    /// Those on the page of a vault. An answer is about the vault at the
+    /// path, whatever the window shows by then.
+    NewPassword(PathBuf),
+    Disconnect(PathBuf),
+    Remove(PathBuf),
+    Cost(PathBuf),
     /// The orders to choose from, with the field for an own one or without.
     Order {
         own: bool,
@@ -49,12 +53,17 @@ impl Step {
     pub fn stop(&self) -> Stop {
         match self {
             Self::TouchId(vault) => Stop::TouchId(vault.clone()),
-            Self::NewPassword => Stop::Act(Act::ChangePassword),
-            Self::Disconnect => Stop::Act(Act::Disconnect),
-            Self::Remove => Stop::Act(Act::Remove),
-            Self::Cost => Stop::Act(Act::LookAtCost),
+            Self::NewPassword(_) => Stop::Act(Act::ChangePassword),
+            Self::Disconnect(_) => Stop::Act(Act::Disconnect),
+            Self::Remove(_) => Stop::Act(Act::Remove),
+            Self::Cost(_) => Stop::Act(Act::LookAtCost),
             Self::Order { .. } => Stop::Order,
         }
+    }
+
+    /// It has fields for a master password.
+    fn asks_for_a_password(&self) -> bool {
+        matches!(self, Self::TouchId(_) | Self::NewPassword(_))
     }
 }
 
@@ -122,6 +131,13 @@ impl Fields {
         input.focus_handle(cx).is_focused(window)
     }
 
+    /// Nobody can read what somebody had made visible.
+    pub fn cover(&self, window: &mut Window, cx: &mut App) {
+        for input in &self.passwords {
+            input.update(cx, |input, cx| input.set_masked(true, window, cx));
+        }
+    }
+
     fn wipe(&mut self, window: &mut Window, cx: &mut App) {
         for input in &self.passwords {
             input.update(cx, |input, cx| {
@@ -140,16 +156,20 @@ impl SettingsView {
     pub(super) fn unfold(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         self.fold(window, cx);
         self.refused = None;
-        match &step {
-            Step::TouchId(_) | Step::NewPassword => self
-                .fields
-                .password(Field::Current)
-                .update(cx, |input, cx| input.focus(window, cx)),
-            Step::Disconnect | Step::Remove | Step::Cost | Step::Order { .. } => {
-                window.focus(&self.asks, cx);
-            }
-        }
+        // A field that listens for a shortcut is unfolded too, in a way, and
+        // takes every key.
+        shortcuts::cancel(cx);
+        let types = step.asks_for_a_password();
         self.step = Some(step);
+        if types {
+            let field = self.fields.password(Field::Current);
+            field.update(cx, |input, cx| input.focus(window, cx));
+            // The field of another vault may have had the focus, and then
+            // nothing says that it has it.
+            self.guard_the_keys(window, cx);
+        } else {
+            window.focus(&self.asks, cx);
+        }
         cx.notify();
     }
 
@@ -171,14 +191,55 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Takes an answer to `step`, and returns whether that is what is asked.
+    /// A press can come after the question has gone and before the window is
+    /// drawn again: the second one of a double click, or one on a page that
+    /// has just changed. It answers nothing then.
+    pub(super) fn is_answered(
+        &mut self,
+        step: &Step,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let asks = self.step.as_ref() == Some(step);
+        if asks {
+            self.back(window, cx);
+        }
+        asks
+    }
+
+    /// Somebody does something else on the page or minimizes the window, so
+    /// they are done with a password field that is still there (rule 4).
+    pub(super) fn put_passwords_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.step.as_ref().is_some_and(Step::asks_for_a_password) {
+            let typed = self.types_a_password(window, cx);
+            self.fold(window, cx);
+            if typed {
+                window.focus(&self.focus, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    /// `run`, for a control in another row than the password fields.
+    pub(super) fn elsewhere<T>(
+        &self,
+        cx: &Context<Self>,
+        run: impl Fn(T, &mut Window, &mut App) + 'static,
+    ) -> impl Fn(T, &mut Window, &mut App) + 'static {
+        let this = cx.weak_entity();
+        move |what, window, cx| {
+            let _ = this.update(cx, |view, cx| view.put_passwords_away(window, cx));
+            run(what, window, cx);
+        }
+    }
+
     /// Whether what `step` is about is still so.
     pub(super) fn can_unfold(&mut self, step: &Step, cx: &mut Context<Self>) -> bool {
         match step {
-            Step::TouchId(vault) => {
-                let facts = self.touch_id(cx);
-                let mut vaults = facts.vaults.iter();
-                vaults.any(|known| known.path == *vault && known.open && !known.on)
-            }
+            Step::TouchId(vault) => self
+                .touch_id_switch(vault, cx)
+                .is_some_and(|switch| switch.enabled && !switch.on),
             step => self.is_there(&step.stop(), cx),
         }
     }
@@ -186,18 +247,28 @@ impl SettingsView {
     /// Whether the page that is shown has `stop` on it.
     pub(super) fn is_there(&mut self, stop: &Stop, cx: &mut Context<Self>) -> bool {
         match stop {
-            Stop::TouchId(vault) => {
-                let facts = self.touch_id(cx);
-                facts.vaults.iter().any(|known| known.path == *vault)
-            }
+            Stop::TouchId(vault) => self.touch_id_switch(vault, cx).is_some(),
             Stop::Act(act) => self
                 .vault(cx)
                 .is_some_and(|facts| facts.page().rows().any(|row| row.acts.contains(act))),
             Stop::Order => {
-                let page = crate::ui::vm::settings::quick::Facts::read(cx).page();
-                page.order.is_some()
+                self.place == Place::App(Page::Quick)
+                    && quick::Facts::read(cx).page().order.is_some()
             }
         }
+    }
+
+    /// The switch of `vault`, if its page is shown and has one.
+    fn touch_id_switch(
+        &mut self,
+        vault: &Path,
+        cx: &mut Context<Self>,
+    ) -> Option<touch_id::Switch> {
+        if self.place != Place::App(Page::Locking) {
+            return None;
+        }
+        let switches = self.touch_id(cx).group()?.switches;
+        switches.into_iter().find(|switch| switch.path == vault)
     }
 
     // ------------------------------------------------- the password fields --
@@ -211,6 +282,8 @@ impl SettingsView {
     ) {
         match event {
             InputEvent::Change => self.typed(cx),
+            // One that is held sends once.
+            InputEvent::PressEnter { .. } if key_repeat::is_a_repeat() => {}
             InputEvent::PressEnter { .. } => self.send(window, cx),
             InputEvent::Focus | InputEvent::Blur => self.guard_the_keys(window, cx),
         }
@@ -226,24 +299,30 @@ impl SettingsView {
     /// Keeps the keys from other programs for as long as one of the password
     /// fields has them.
     pub(super) fn guard_the_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let asks = matches!(self.step, Some(Step::TouchId(_) | Step::NewPassword));
-        let types = asks
-            && window.is_window_active()
-            && [Field::Current, Field::New, Field::Again]
-                .into_iter()
-                .any(|field| self.fields.has_focus(field, window, cx));
+        let asks = self.step.as_ref().is_some_and(Step::asks_for_a_password);
+        let types = asks && window.is_window_active() && self.types_a_password(window, cx);
         if !types {
             self.fields.guard = None;
             self.fields.unguarded = false;
         } else if self.fields.guard.is_none() {
             match secure_input::hold(cx) {
-                Ok(guard) => self.fields.guard = Some(guard),
+                Ok(guard) => {
+                    self.fields.guard = Some(guard);
+                    self.fields.unguarded = false;
+                }
                 // There is nothing of the kind here, and the log said so.
                 Err(HoldError::Unsupported) => {}
                 Err(_) => self.fields.unguarded = true,
             }
         }
         cx.notify();
+    }
+
+    /// Whether one of the password fields has the keyboard.
+    fn types_a_password(&self, window: &Window, cx: &App) -> bool {
+        [Field::Current, Field::New, Field::Again]
+            .into_iter()
+            .any(|field| self.fields.has_focus(field, window, cx))
     }
 
     /// Nothing happened, and why. What was typed stays, selected, so that the
@@ -301,7 +380,7 @@ impl SettingsView {
     pub(super) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.step.clone() {
             Some(Step::TouchId(vault)) => self.turn_on_touch_id(&vault, window, cx),
-            Some(Step::NewPassword) => self.change_password(window, cx),
+            Some(Step::NewPassword(vault)) => self.change_password(&vault, window, cx),
             _ => {}
         }
     }
@@ -319,13 +398,11 @@ impl SettingsView {
             self.unfold(Step::TouchId(vault.to_path_buf()), window, cx);
             return;
         }
+        self.put_passwords_away(window, cx);
         let gone = self
             .state
             .update(cx, |state, cx| state.forget_biometric(vault, cx));
-        self.refused = (!gone).then(|| {
-            let stop = Stop::TouchId(vault.to_path_buf());
-            (stop, touch_id::not_turned_off())
-        });
+        self.refused = (!gone).then(|| Refused::TouchIdOff(vault.to_path_buf()));
         cx.notify();
     }
 

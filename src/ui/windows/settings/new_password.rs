@@ -1,8 +1,10 @@
 //! The step that gives a vault another master password.
 
+use std::path::Path;
+
 use gpui::{Context, IntoElement, ParentElement as _, Styled as _, Window, div};
 
-use super::{Place, SettingsView};
+use super::SettingsView;
 use crate::keepass::master_password::judge_master_password;
 use crate::platform::person;
 use crate::tr;
@@ -67,10 +69,12 @@ impl SettingsView {
         )
     }
 
-    pub(super) fn change_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Place::Vault(vault) = self.place.clone() else {
-            return;
-        };
+    pub(super) fn change_password(
+        &mut self,
+        vault: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Return goes from one field to the next until all have something.
         for (_, field) in FIELDS {
             if self.fields.typed(field, cx).is_empty() {
@@ -89,7 +93,7 @@ impl SettingsView {
         let names = person::names();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         let begun = self.state.update(cx, |state, cx| {
-            state.change_master_password(&vault, &current, new, &names, judge_master_password, cx)
+            state.change_master_password(vault, &current, new, &names, judge_master_password, cx)
         });
         match begun {
             Ok(()) => self.back(window, cx),

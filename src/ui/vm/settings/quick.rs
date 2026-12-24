@@ -424,6 +424,11 @@ fn what_is_wrong(text: &str) -> Option<SharedString> {
     }
 }
 
+/// Whether `order` is none of the four that come with FerrisPass.
+pub fn is_own(order: &str) -> bool {
+    OrderChoice::of(order) == OrderChoice::Own
+}
+
 /// What is typed one after the other, also for the field while somebody
 /// writes in it. Empty when FerrisPass cannot read it.
 pub fn order_parts(text: &str) -> Vec<SharedString> {

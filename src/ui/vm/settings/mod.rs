@@ -246,11 +246,12 @@ fn change(cx: &mut App, change: impl FnOnce(&mut AppSettings)) {
     SettingsStore::handle(cx).update(cx, |settings, cx| settings.update(change, cx));
 }
 
-/// Draws `V` again whenever a page could show something else, and asks macOS
+/// Runs `look` whenever a page could show something else, and asks macOS
 /// again when `window` comes back to the front. For as long as the
 /// subscriptions live.
 pub fn watch<V: 'static>(
     state: &Entity<AppState>,
+    look: fn(&mut V, &mut Window, &mut Context<V>),
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> Vec<Subscription> {
@@ -261,10 +262,20 @@ pub fn watch<V: 'static>(
     let settings = SettingsStore::handle(cx);
     vec![
         following,
-        cx.observe(state, |_, _, cx| cx.notify()),
-        cx.observe(&system, |_, _, cx| cx.notify()),
-        cx.observe(&command, |_, _, cx| cx.notify()),
-        cx.observe(&fields, |_, _, cx| cx.notify()),
-        cx.observe(&settings, |_, _, cx| cx.notify()),
+        cx.observe_in(state, window, move |view, _, window, cx| {
+            look(view, window, cx)
+        }),
+        cx.observe_in(&system, window, move |view, _, window, cx| {
+            look(view, window, cx)
+        }),
+        cx.observe_in(&command, window, move |view, _, window, cx| {
+            look(view, window, cx)
+        }),
+        cx.observe_in(&fields, window, move |view, _, window, cx| {
+            look(view, window, cx)
+        }),
+        cx.observe_in(&settings, window, move |view, _, window, cx| {
+            look(view, window, cx)
+        }),
     ]
 }

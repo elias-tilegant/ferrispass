@@ -1,7 +1,10 @@
 //! Locking and copying: Touch ID for each vault, when FerrisPass locks, and
 //! how long what it copied stays.
 
-use gpui::{App, Context, ParentElement as _, SharedString, Styled as _, Window, div};
+use std::path::Path;
+use std::sync::Arc;
+
+use gpui::{App, Context, ElementId, ParentElement as _, SharedString, Styled as _, Window, div};
 
 use super::steps::Step;
 use super::{SettingsView, Stop, takes, words};
@@ -43,60 +46,66 @@ fn sentence<W: Copy>(
 fn delay_row(
     id: &'static str,
     delay: &Delay,
-    choose: impl Fn(Option<u64>, &mut App) + Clone + 'static,
+    choose: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> OptionRow {
-    let pick = || {
-        let (times, chosen) = words(&delay.times);
-        Pick::new((id, 0usize), times, chosen)
-            .name(delay.label.clone())
-            .on_choose(takes(&delay.times, choose.clone()))
-    };
+    let (times, chosen) = words(&delay.times);
+    let pick = Pick::new((ElementId::from(id), "time"), times, chosen)
+        .name(delay.label.clone())
+        .on_choose(choose);
     if let [Part::Text(name), Part::Button(..)] = &delay.sentence[..] {
         return OptionRow::new(id, name.clone())
             .about(delay.about.clone())
-            .control(pick());
+            .control(pick);
     }
-    let (says, drawn) = sentence(&delay.sentence, |()| pick());
+    let mut pick = Some(pick);
+    let (says, drawn) = sentence(&delay.sentence, |()| {
+        pick.take().expect("one time in the sentence")
+    });
     OptionRow::sentence(id, says, drawn).about(delay.about.clone())
 }
 
-fn lock_row(lock: &Lock) -> OptionRow {
-    let (says, drawn) = sentence(&lock.sentence, |word| match word {
-        LockWord::Time => {
-            let (times, chosen) = words(&lock.times);
-            Pick::new("lock-time", times, chosen)
-                .name(lock.time_label.clone())
-                .on_choose(takes(&lock.times, locking::choose_lock_time))
-        }
-        LockWord::Place => {
-            let (places, chosen) = words(&lock.places);
-            Pick::new("lock-place", places, chosen)
-                .name(lock.place_label.clone())
-                .on_choose(takes(&lock.places, locking::choose_lock_place))
-        }
-    });
-    let at_once = RowText::new("lock-at-once", lock.at_once.clone());
-    OptionRow::sentence("lock", says, drawn)
-        .about(lock.about.clone())
-        .under(div().pt(u(dimension::SPACE_6)).child(at_once))
-}
-
 impl SettingsView {
+    fn lock_row(&self, lock: &Lock, cx: &Context<Self>) -> OptionRow {
+        let (says, drawn) = sentence(&lock.sentence, |word| match word {
+            LockWord::Time => {
+                let (times, chosen) = words(&lock.times);
+                let choose = takes(&lock.times, locking::choose_lock_time);
+                Pick::new("lock-time", times, chosen)
+                    .name(lock.time_label.clone())
+                    .on_choose(self.elsewhere(cx, choose))
+            }
+            LockWord::Place => {
+                let (places, chosen) = words(&lock.places);
+                let choose = takes(&lock.places, locking::choose_lock_place);
+                Pick::new("lock-place", places, chosen)
+                    .name(lock.place_label.clone())
+                    .on_choose(self.elsewhere(cx, choose))
+            }
+        });
+        let at_once = RowText::new("lock-at-once", lock.at_once.clone());
+        OptionRow::sentence("lock", says, drawn)
+            .about(lock.about.clone())
+            .under(div().pt(u(dimension::SPACE_6)).child(at_once))
+    }
+
     pub(super) fn locking(&mut self, window: &mut Window, cx: &mut Context<Self>) -> OptionPage {
         let page = Facts::read(&self.state, cx).page();
         let touch_id = self.touch_id(cx).group();
         let touch_id = touch_id.map(|group| self.touch_id_group(group, window, cx));
-        let lock = OptionGroup::new("lock-group", Group::Lock.head()).row(lock_row(&page.lock));
+        let lock =
+            OptionGroup::new("lock-group", Group::Lock.head()).row(self.lock_row(&page.lock, cx));
+        let choose = takes(&page.copying.times, locking::choose_copying);
         let copying = OptionGroup::new("copying-group", Group::Copying.head()).row(delay_row(
             "copying",
             &page.copying,
-            locking::choose_copying,
+            self.elsewhere(cx, choose),
         ));
         let launch_file = page.launch_file.map(|delay| {
+            let choose = takes(&delay.times, locking::choose_launch_file);
             OptionGroup::new("launch-file-group", Group::SapGui.head()).row(delay_row(
                 "launch-file",
                 &delay,
-                locking::choose_launch_file,
+                self.elsewhere(cx, choose),
             ))
         });
         [touch_id, Some(lock), Some(copying), launch_file]
@@ -115,7 +124,10 @@ impl SettingsView {
         for (at, vault) in group.switches.iter().enumerate() {
             let stop = Stop::TouchId(vault.path.clone());
             let focus = self.stop(stop.clone(), cx);
-            let mut row = OptionRow::new(("touch-id", at), vault.name.clone())
+            // From the vault and not from its place in the list: a press that
+            // begins on one never ends on another.
+            let id = ElementId::from(Arc::<Path>::from(vault.path.as_path()));
+            let mut row = OptionRow::new((id.clone(), "row"), vault.name.clone())
                 .sign(RowSign::Vault(VaultMark::own()));
             if at > 0 {
                 row = row.close();
@@ -132,7 +144,7 @@ impl SettingsView {
                 );
                 continue;
             }
-            let mut toggle = Toggle::new(("touch-id-switch", at), vault.on)
+            let mut toggle = Toggle::new((id, "touch-id"), vault.on)
                 .name(vault.label.clone())
                 .focus_handle(focus);
             if vault.enabled {
@@ -169,10 +181,11 @@ impl SettingsView {
             Some(option) => drawn.row(
                 OptionRow::new("mac-password", option.name)
                     .about(option.about)
-                    .control(
-                        Toggle::new("mac-password-switch", option.on)
-                            .on_flip(|on, _, cx| touch_id::set_mac_password(on, cx)),
-                    ),
+                    .control(Toggle::new("mac-password-switch", option.on).on_flip(
+                        self.elsewhere(cx, |on, _, cx| {
+                            touch_id::set_mac_password(on, cx);
+                        }),
+                    )),
             ),
             None => drawn,
         }

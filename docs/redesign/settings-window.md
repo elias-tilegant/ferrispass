@@ -15,7 +15,7 @@ The settings are a window of their own: 800 by 660 points, the pages on the left
 - An option applies at once, in the main window too. ⌘W closes the settings, asks nothing and locks nothing.
 - ⌘1 to ⌘9 go to the pages from the top. ⌘L locks, as in the main window.
 - Theme, text size and the density of the list are drawn as they are chosen, in every window that is open.
-- With large text the window is larger in the same proportion, so there is the same room for the words.
+- With large text the window is larger in the same proportion, so there is the same room for the words. It is never larger than the room between the menu bar and the Dock. A page that is higher than the window scrolls.
 - Unlocking, a sign-in and a new connection happen in the main window. The settings bring it forward. An entry there that is not saved holds that up, and the main window says so.
 - Keys, clicks and scrolling here count for the auto-lock like those in the main window.
 - A change that did not reach the disk is said on every page until one did.
@@ -24,6 +24,11 @@ The settings are a window of their own: 800 by 660 points, the pages on the left
 
 A password, a question and the list of orders unfold in the row they are about, one at a time. Escape folds them and gives the keyboard back to the button that opened them. It never closes the window. Another page, a lock, and the end of what the row is about fold them too.
 
+- An answer counts for the vault that was asked about, and only while that question is on the page. The second click of a double click, or a press on a page that has just changed, does nothing.
+- A key that is held down acts once. Escape that says why an order is refused doesn't go on and throw it away, and the Return that turns Touch ID on doesn't turn it off again.
+- A press belongs to the button it began on. When "Check now" becomes "Restart now" under a finger that is down, nothing is pressed.
+- An order that is changed in another place shows in the open field. Nobody writes an old one back by leaving it.
+- Why something was refused stays under its row for as long as it is so.
 - Return answers no question. Somebody has to go to an answer first, by Tab or with the pointer.
 - The question whether to accept a slower unlock has two answers that both change something. The one that leaves everything as it is stands out.
 - A row that grows stays in view.
@@ -31,7 +36,7 @@ A password, a question and the list of orders unfold in the row they are about, 
 
 ## Passwords
 
-The fields for a master password belong to the window, so there is one place where they are wiped, and every way out of a step goes through it. While one of them has the keyboard and the window is in front, macOS keeps the keys from other programs. If macOS refuses that, the page says so.
+The fields for a master password belong to the window, so there is one place where they are wiped, and every way out of a step goes through it. Using another row and minimizing the window are ways out too. Behind another window the password stays, because somebody may be looking it up there, but what was made visible is covered at once. While one of them has the keyboard and the window is in front, macOS keeps the keys from other programs. If macOS refuses that, the page says so.
 
 A wrong password stays in its field, selected, so the next key begins anew. The new master password is judged as in the first start. One that is easy to guess is refused, with the reason and with what helps.
 
@@ -53,4 +58,6 @@ FerrisPass doesn't know whether there is an emergency sheet with the old passwor
 7. "Show in Finder" for the file of the vault and for the key file.
 8. Reduce Motion: what unfolds is there at once.
 9. Change a master password and print the emergency sheet from its row: the dialog comes up on the settings window, also when it is cancelled and opened again, and does nothing when the button is pressed twice.
-9. The list in its compact setting, with both text sizes.
+10. The list in its compact setting, with both text sizes.
+11. Type a master password, show it with the eye, and go to another app: it is covered when you come back. Minimize the window with ⌘M and with the yellow button: the field is gone when it comes back.
+12. Hold Return on the right master password for Touch ID: the switch stays on.

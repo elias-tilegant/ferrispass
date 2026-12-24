@@ -1,6 +1,6 @@
 //! Quick Access: what opens it, and what FerrisPass types into other windows.
 
-use gpui::{Context, ParentElement as _, SharedString, Styled as _, Window, div};
+use gpui::{Context, ElementId, ParentElement as _, SharedString, Styled as _, Window, div};
 use gpui_component::FocusableExt as _;
 use gpui_component::input::Input;
 
@@ -8,6 +8,7 @@ use super::general::switch_row;
 use super::steps::Step;
 use super::{SettingsView, Stop, sorted, words};
 use crate::app::services::hotkeys::Shortcut;
+use crate::app::services::settings::SettingsStore;
 use crate::app::services::{shortcuts, system_state};
 use crate::tr;
 use crate::ui::ds::components::main_window::QuietVerb;
@@ -29,14 +30,15 @@ fn shortcut_row(which: Shortcut, id: &'static str, row: ShortcutRow) -> OptionRo
         Shows::Listening(words) => RecorderShows::Listening(words),
         Shows::Nothing(words) => RecorderShows::Nothing(words),
     };
-    let mut field =
-        Recorder::new((id, 0usize), shows, row.label).on_record(move |_, window, cx| {
+    let mut field = Recorder::new((ElementId::from(id), "keys"), shows, row.label).on_record(
+        move |_, window, cx| {
             if listens {
                 shortcuts::cancel(cx);
             } else {
                 shortcuts::listen(which, window, cx);
             }
-        });
+        },
+    );
     if let Some(name) = row.remove {
         field = field.on_remove(name, |_, _, cx| shortcuts::remove_quick_access(cx));
     }
@@ -155,10 +157,7 @@ impl SettingsView {
         let Some(order) = Facts::read(cx).page().order else {
             return;
         };
-        let own = order
-            .choices
-            .iter()
-            .any(|choice| choice.chosen && choice.value == OrderChoice::Own);
+        let own = quick::is_own(&order.text);
         self.unfold(Step::Order { own }, window, cx);
         self.fields.order.update(cx, |input, cx| {
             input.set_value(order.text, window, cx);
@@ -195,6 +194,35 @@ impl SettingsView {
         self.write_order(cx);
         if was_told || self.wrong.is_none() {
             self.back(window, cx);
+        }
+    }
+
+    /// The order was `before` and is another one now. If it was not written
+    /// here, the field and the choices follow it. What stood there would be
+    /// written over it otherwise.
+    pub(super) fn follow_the_order(
+        &mut self,
+        before: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Step::Order { own: was_own }) = self.step else {
+            return;
+        };
+        let settings = SettingsStore::handle(cx);
+        let now = settings.read(cx).get().auto_type_sequence.clone();
+        let shown = self.fields.order.read(cx).value();
+        if now == before || shown.trim() == now {
+            return;
+        }
+        let own = quick::is_own(&now);
+        self.step = Some(Step::Order { own });
+        self.wrong = None;
+        self.fields
+            .order
+            .update(cx, |input, cx| input.set_value(now, window, cx));
+        if was_own && !own && self.fields.order_has_focus(window, cx) {
+            window.focus(&self.asks, cx);
         }
     }
 
