@@ -187,9 +187,12 @@ forbid = [
     '(?i)\bopen[\s\S]*\bvaults?\b',
     '(?i)\bopen with (Touch ID|your Mac password|Mac password)\b',
 ]
-# The menu of the menu bar item says how many vaults are open. That is a state
-# and not something to do with a vault.
-allow_keys = ["action.open_vault_file.*", "menubar.status.open.*"]
+# The menu of the menu bar item says how many vaults are open, and the settings
+# say what keeps them open. That is a state and not something to do with a vault.
+allow_keys = [
+    "action.open_vault_file.*", "menubar.status.open.*",
+    "app_settings.locking.*_about",
+]
 
 # ----------------------------------------------------------------- scoped --
 

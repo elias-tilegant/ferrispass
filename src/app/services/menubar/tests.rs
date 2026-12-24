@@ -704,3 +704,58 @@ fn lock_everything_adds_nothing_to_an_overdue_lock(cx: &mut TestAppContext) {
         assert_eq!(SHOWS.get(), usize::from(save_fails));
     }
 }
+
+/// Off the menu bar at once and back at once, with the image and the menu of
+/// that moment.
+#[gpui::test]
+fn the_settings_take_the_item_off_the_menu_bar(cx: &mut TestAppContext) {
+    use crate::app::services::settings::{change_in_memory, keep_in_memory};
+
+    cx.update(keep_in_memory);
+    let app = open_app(cx, &[entry("Work")]);
+    fake::enable();
+    // macOS remembers what an earlier run did. The settings decide.
+    fake::hide_as_macos_remembers();
+    cx.update(|cx| install(app.state.clone(), cx));
+    cx.run_until_parked();
+    assert!(fake::is_visible());
+
+    let show = |on: bool, cx: &mut TestAppContext| {
+        cx.update(|cx| change_in_memory(cx, |settings| settings.menu_bar_item = on));
+        cx.run_until_parked();
+    };
+    show(false, cx);
+    assert!(!fake::is_visible());
+    click(cx);
+    assert!(!opened(cx), "a click on an item that is not there");
+    cx.update(|cx| lock::lock_all(LockReason::Menu, cx));
+    cx.run_until_parked();
+    show(true, cx);
+    assert!(fake::is_visible());
+    assert!(
+        matches!(
+            fake::steps()
+                .iter()
+                .rfind(|step| matches!(step, Step::SetImage { .. })),
+            Some(Step::SetImage { locked: true, .. })
+        ),
+        "the item came back with the image from before the lock"
+    );
+    assert!(!fake::misuse());
+}
+
+/// The hint says the item may be behind the notch. One that is switched off
+/// is nowhere.
+#[gpui::test]
+fn an_item_that_is_off_is_not_behind_the_notch(cx: &mut TestAppContext) {
+    use crate::app::services::hotkeys;
+    use crate::app::services::settings::{change_in_memory, keep_in_memory};
+
+    cx.update(keep_in_memory);
+    let _app = setup(cx);
+    fake::set_item_screen_has_notch(true);
+    cx.update(hotkeys::follow_the_settings);
+    assert!(cx.update(notch_hint_due));
+    cx.update(|cx| change_in_memory(cx, |settings| settings.menu_bar_item = false));
+    assert!(!cx.update(notch_hint_due));
+}

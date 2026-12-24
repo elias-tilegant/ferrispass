@@ -78,6 +78,12 @@ impl SettingsStore {
         }
     }
 
+    /// The settings for somebody who can only read the app. `None` before
+    /// anything has called [`Self::handle`], which the start of the app does.
+    pub fn shared(cx: &App) -> Option<&AppSettings> {
+        Some(cx.try_global::<SharedSettings>()?.0.read(cx).get())
+    }
+
     pub fn get(&self) -> &AppSettings {
         &self.value
     }
@@ -86,6 +92,10 @@ impl SettingsStore {
     /// that fails, [`SettingsEvent::NotSaved`] says why.
     pub fn update(&mut self, change: impl FnOnce(&mut AppSettings), cx: &mut Context<Self>) {
         if !self.change(change, cx) {
+            return;
+        }
+        #[cfg(test)]
+        if cx.has_global::<MemoryOnly>() {
             return;
         }
         self.not_the_users = false;
@@ -177,6 +187,25 @@ impl SettingsStore {
             .unwrap_or_else(PoisonError::into_inner) = Some(self.value.clone());
     }
 }
+
+/// From here on the settings of this test are the defaults and never reach
+/// the file, which tests that run side by side share.
+#[cfg(test)]
+pub(crate) fn keep_in_memory(cx: &mut App) {
+    let store = cx.new(|_| SettingsStore {
+        value: AppSettings::default(),
+        not_the_users: false,
+        unwritten: Arc::default(),
+    });
+    cx.set_global(SharedSettings(store));
+    cx.set_global(MemoryOnly);
+}
+
+#[cfg(test)]
+struct MemoryOnly;
+
+#[cfg(test)]
+impl Global for MemoryOnly {}
 
 /// Changes the settings in memory and writes nothing, for tests: those that
 /// run side by side share the file.

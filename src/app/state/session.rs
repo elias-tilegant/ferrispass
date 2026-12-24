@@ -47,6 +47,7 @@ impl AppState {
         state.recents = recents.entries;
         state.made_here = MadeHere::load();
         state.whats_new_info = whats_new_info;
+        state.last_update_look = crate::update::load_last_look();
         state.biometric = crate::biometric::default_store();
         state.biometric_registry = crate::biometric::registry::load_or_default();
         state

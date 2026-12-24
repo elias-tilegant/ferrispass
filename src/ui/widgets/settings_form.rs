@@ -121,7 +121,7 @@ pub fn option_group(items: Vec<SegmentItem>) -> AnyElement {
 /// tab gets the same visual grouping the Sync tab already has.
 pub fn section_card(
     title: &'static str,
-    description: &'static str,
+    description: impl Into<SharedString>,
     body: impl IntoElement,
 ) -> AnyElement {
     v_flex()
@@ -145,7 +145,7 @@ pub fn section_card(
                     div()
                         .text_xs()
                         .text_color(palette::text_muted())
-                        .child(description),
+                        .child(description.into()),
                 ),
         )
         .child(body.into_any_element())

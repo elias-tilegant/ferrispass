@@ -7,6 +7,8 @@
 
 pub mod activation;
 pub mod key_repeat;
+pub mod keyboard;
+pub mod login_item;
 #[cfg(target_os = "macos")]
 pub mod paper;
 pub mod person;

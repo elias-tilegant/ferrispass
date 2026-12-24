@@ -37,7 +37,10 @@ pub fn update_chip(status: &UpdateStatus, cx: &mut Context<AppShell>) -> Option<
                 ChipTone::Blue,
                 Some(UpdateAction::Restart),
             ),
-            UpdateStatus::Idle | UpdateStatus::Checking | UpdateStatus::Failed(_) => return None,
+            UpdateStatus::Idle
+            | UpdateStatus::Checking
+            | UpdateStatus::LookFailed { .. }
+            | UpdateStatus::InstallFailed { .. } => return None,
         };
 
     let (bg, border, fg) = match tone {

@@ -3124,7 +3124,7 @@ fn the_panel_never_activates_the_app() {
     );
 }
 
-use crate::app::services::{hotkeys, menubar};
+use crate::app::services::menubar;
 use crate::platform::status_item::fake as item;
 
 thread_local! {
@@ -3167,7 +3167,9 @@ pub(super) fn quick_key(cx: &mut TestAppContext) {
     use crate::autotype::hotkey::{fake, parse_combo};
     PAINT.take();
     fake::send(global_hotkey::GlobalHotKeyEvent {
-        id: parse_combo(hotkeys::QUICK_ACCESS_HOTKEY).unwrap().id(),
+        id: parse_combo(crate::app::shortcuts::QUICK_ACCESS_DEFAULT)
+            .unwrap()
+            .id(),
         state: global_hotkey::HotKeyState::Pressed,
     });
     cx.executor().advance_clock(Duration::from_millis(40));
@@ -3262,7 +3264,7 @@ fn the_hint_waits_while_the_shortcut_is_off(cx: &mut TestAppContext) {
     assert!(!cx.update(menubar::notch_hint_due));
     assert!(!shown(cx));
     assert_eq!(item::visibility_reads(), 0);
-    crate::autotype::hotkey::fake::refuse(hotkeys::QUICK_ACCESS_HOTKEY);
+    crate::autotype::hotkey::fake::refuse(crate::app::shortcuts::QUICK_ACCESS_DEFAULT);
     cx.update(|cx| {
         crate::app::with_shared_shell(cx, |shell, cx| {
             shell.update_settings(|s| s.quick_access_hotkey_enabled = true, cx);

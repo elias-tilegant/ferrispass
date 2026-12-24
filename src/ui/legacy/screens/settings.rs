@@ -11,6 +11,7 @@ use gpui_component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex, v_f
 
 use crate::app::actions::{DownloadFavicons, InstallUpdate, OpenWhatsNew, RestartToUpdate};
 use crate::app::settings::ThemeChoice;
+use crate::app::shortcuts::Combo;
 use crate::app::{AppSettings, FaviconDownloadStatus, VaultStatus};
 use crate::ui::app_shell::{AppShell, SettingsTab};
 use crate::ui::icons::AppIcon;
@@ -785,8 +786,8 @@ fn auto_type_tab_body(shell: &AppShell, cx: &mut Context<AppShell>) -> impl Into
         .child(auto_type_permission_section(trusted, cx))
 }
 
-/// The switch for ⌃⌥⌘P. The shortcut itself is fixed; the panel it opens
-/// searches the open vault from any app.
+/// The switch for the quick access shortcut. The panel it opens searches the
+/// open vault from any app.
 fn quick_access_section(
     settings: &AppSettings,
     error: Option<String>,
@@ -811,9 +812,11 @@ fn quick_access_section(
                 .child(format!("Shortcut registration failed: {err}")),
         )
     });
+    let keys = Combo::from_setting(&settings.quick_access_hotkey)
+        .map_or_else(|| settings.quick_access_hotkey.clone().into(), Combo::text);
     section_card(
         "Quick Access",
-        "Open Quick Access with ⌃⌥⌘P from any app.",
+        format!("Open Quick Access with {keys} from any app."),
         body,
     )
 }
@@ -990,20 +993,6 @@ fn updates_section(
 ) -> impl IntoElement {
     let auto_check = settings.auto_update_check_enabled;
 
-    // Status line - concise plain text below the chips. Cycles through
-    // checking → available → idle/failed depending on what `start_update_check`
-    // last produced.
-    let status_label: SharedString = match update_status {
-        UpdateStatus::Idle => "You're on the latest version.".into(),
-        UpdateStatus::Checking => "Checking for updates…".into(),
-        UpdateStatus::Available(info) => {
-            SharedString::from(format!("Update available: FerrisPass {}", info.version))
-        }
-        UpdateStatus::Downloading { .. } => "Downloading update…".into(),
-        UpdateStatus::ReadyToRestart(_) => "Update installed. Restart FerrisPass to apply.".into(),
-        UpdateStatus::Failed(msg) => SharedString::from(format!("Update check failed: {msg}")),
-    };
-
     // Real toggle switch - same affordance as Auto-Type On/Off.
     let toggle = setting_switch(
         "auto-update-toggle",
@@ -1023,7 +1012,7 @@ fn updates_section(
                 .flex_1()
                 .text_xs()
                 .text_color(palette::text_muted())
-                .child("Automatically check on launch (once per day)."),
+                .child("Automatically check on launch."),
         )
         .child(toggle);
 
@@ -1031,7 +1020,7 @@ fn updates_section(
         "auto-update-check-now",
         "Check now",
         ActionKind::Secondary,
-        true,
+        !update_status.is_unresolved(),
         cx.listener(|shell: &mut AppShell, _: &ClickEvent, _, cx| {
             shell.state().clone().update(cx, |state, cx| {
                 state.start_update_check(cx);
@@ -1083,16 +1072,33 @@ fn updates_section(
         div()
             .text_xs()
             .text_color(palette::text_muted())
-            .child(status_label),
+            .child(update_status_label(update_status)),
     );
 
     section_card(
         "Updates",
-        "FerrisPass checks GitHub for new releases on launch (rate-limited \
-         to once per day). Update bundles are verified against an embedded \
-         Ed25519 public key before install.",
+        "FerrisPass can check GitHub for new releases each time it starts. \
+         Update bundles are verified against an embedded Ed25519 public key \
+         before install.",
         body,
     )
+}
+
+/// The line below the buttons.
+fn update_status_label(status: &UpdateStatus) -> SharedString {
+    match status {
+        UpdateStatus::Idle => "You're on the latest version.".into(),
+        UpdateStatus::Checking => "Checking for updates…".into(),
+        UpdateStatus::Available(info) => {
+            format!("Update available: FerrisPass {}", info.version).into()
+        }
+        UpdateStatus::Downloading { .. } => "Downloading update…".into(),
+        UpdateStatus::ReadyToRestart(_) => "Update installed. Restart FerrisPass to apply.".into(),
+        UpdateStatus::LookFailed { reason, .. } => format!("Update check failed: {reason}").into(),
+        UpdateStatus::InstallFailed { reason, .. } => {
+            format!("Update install failed: {reason}").into()
+        }
+    }
 }
 
 fn format_auto_lock_label(secs: Option<u64>) -> SharedString {
@@ -1130,6 +1136,31 @@ fn format_auto_sync_label(secs: Option<u64>) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::update::{Trouble, UpdateInfo};
+
+    #[test]
+    fn a_failed_install_is_not_called_a_failed_check() {
+        let look = UpdateStatus::LookFailed {
+            trouble: Trouble::NotReached,
+            reason: "no answer".into(),
+        };
+        assert_eq!(update_status_label(&look), "Update check failed: no answer");
+        let install = UpdateStatus::InstallFailed {
+            info: UpdateInfo {
+                version: "99.1.0".into(),
+                notes: String::new(),
+                pub_date: None,
+                candidate_id: None,
+            },
+            trouble: Trouble::NotReached,
+            reason: "no answer".into(),
+            release_changed: false,
+        };
+        assert_eq!(
+            update_status_label(&install),
+            "Update install failed: no answer"
+        );
+    }
 
     #[test]
     fn the_mac_idle_row_offers_off_5_15_and_30_minutes() {

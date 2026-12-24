@@ -41,9 +41,10 @@ pub(super) fn install(target: &Path, bytes: Vec<u8>) -> Result<(), UpdateError> 
         .components()
         .any(|component| component.as_os_str() == "AppTranslocation")
     {
-        return Err(install_error(
+        return Err(UpdateError::WrongPlace(
             "FerrisPass is running from a macOS security quarantine location. \
-             Move FerrisPass.app to /Applications and start it from there, then update again.",
+             Move FerrisPass.app to /Applications and start it from there, then update again."
+                .into(),
         ));
     }
 
@@ -52,9 +53,10 @@ pub(super) fn install(target: &Path, bytes: Vec<u8>) -> Result<(), UpdateError> 
     // would fail with a bare "Read-only file system", which names the symptom
     // and not the remedy.
     if parent_is_read_only(&target) {
-        return Err(install_error(
+        return Err(UpdateError::WrongPlace(
             "FerrisPass is running from a read-only location, such as its disk image. \
-             Drag FerrisPass.app to /Applications and start it from there, then update again.",
+             Drag FerrisPass.app to /Applications and start it from there, then update again."
+                .into(),
         ));
     }
 
@@ -102,9 +104,13 @@ pub(super) fn install(target: &Path, bytes: Vec<u8>) -> Result<(), UpdateError> 
             Ok(())
         }
         Err(failure) => {
-            if !failure.preserve_staging {
-                let _ = fs::remove_dir_all(&staging_root);
+            if failure.preserve_staging {
+                return Err(UpdateError::Unresolved {
+                    kept: staged_bundle,
+                    detail: failure.message,
+                });
             }
+            let _ = fs::remove_dir_all(&staging_root);
             Err(install_error(failure.message))
         }
     }
