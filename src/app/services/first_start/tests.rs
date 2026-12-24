@@ -15,7 +15,7 @@ use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::start::flow::{FileTrouble, ToCopy};
 use crate::app::start::home;
 use crate::app::start::join::{Join, Page};
-use crate::app::{VaultStatus, share_state_for_test};
+use crate::app::{Overlay, VaultStatus, share_state_for_test};
 use crate::keepass::KeePassRepository;
 use crate::keepass::create::CreateError;
 use crate::ui::windows::panel::tests::open_app_without_a_window;
@@ -425,6 +425,7 @@ fn start_a_download_that_fails(app: &Bench, name: &str, cx: &mut TestAppContext)
     app.act(cx, |service, cx| service.take_file(remote.clone(), cx));
     assert_eq!(app.step(cx), Step::Unlock);
     app.state.update(cx, |state, cx| {
+        state.open_overlay(Overlay::Connect, cx);
         state.connect_icloud_existing(remote, copy, cx)
     });
 }

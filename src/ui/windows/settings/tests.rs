@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use ::keepass::Database;
 use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui_component::WindowExt as _;
 
 use super::*;
 use crate::app::actions;
@@ -914,15 +915,17 @@ fn a_first_copy_is_of_the_vault_it_was_chosen_for(cx: &mut TestAppContext) {
     assert_eq!(overlay(cx), crate::app::Overlay::None);
     cx.simulate_new_path_selection(|_| Some("/nowhere/Work.kdbx".into()));
     cx.run_until_parked();
-    // There is no file behind these vaults, so nothing comes of it.
-    let tried = |name, cx: &mut TestAppContext| {
+    // There is no file behind these vaults, so nothing comes of it. The dialog
+    // is gone, so the main window says it another way.
+    let notices = |_, window: &mut Window, cx: &mut App| window.notifications(cx).len();
+    assert_eq!(app.main.update(cx, notices).expect("the main window"), 1);
+    for name in ["Home", "Work"] {
         app.state.update(cx, |state, cx| {
             assert!(state.switch_to_unlocked(&path(name), cx));
-            matches!(state.sync_status(), SyncStatus::Failed(_))
-        })
-    };
-    assert!(!tried("Home", cx));
-    assert!(tried("Work", cx));
+            let status = state.sync_status();
+            assert!(matches!(status, SyncStatus::Disconnected), "{status:?}");
+        });
+    }
 }
 
 /// "Unlock …" shows the lock screen of the main window for this vault.

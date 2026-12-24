@@ -662,12 +662,9 @@ fn an_offer_to_connect_goes_with_its_vault() {
         fresh_open(&mut state, first.clone(), "pw-a");
         state.overlay = Overlay::Connect;
         state.connect_flow = step;
-        state.sync_status = SyncStatus::Connecting;
         state.park_active();
         assert_eq!(state.overlay == Overlay::None, goes, "{said}");
-        let connects = matches!(state.parked[&first].sync_status, SyncStatus::Connecting);
-        assert_eq!(connects, !goes, "{said}");
-        assert!(!goes || state.connect_flow.is_none(), "{said}");
+        assert_eq!(state.connect_flow.is_none(), goes, "{said}");
     }
 }
 
@@ -690,10 +687,13 @@ fn a_connection_given_up_is_over_in_its_vault() {
         state.park_active();
         fresh_open(&mut state, PathBuf::from("/tmp/second.kdbx"), "pw-b");
         state.unwind_connect_flow();
-        assert!(matches!(
-            state.parked[&first].sync_status,
-            SyncStatus::Disconnected
-        ));
+        let status = &state.parked[&first].sync_status;
+        let is_as_before = match status {
+            SyncStatus::Reconnect { .. } => signs_in,
+            SyncStatus::Disconnected => !signs_in,
+            _ => false,
+        };
+        assert!(is_as_before, "{status:?}");
     }
 }
 
