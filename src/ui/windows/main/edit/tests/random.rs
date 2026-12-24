@@ -11,6 +11,7 @@ use super::*;
 use crate::app::EditorState;
 use crate::app::editor::Addition;
 use crate::app::kinds::{KEY_CVV, KEY_HOLDER, KEY_NUMBER, KEY_PIN, KEY_SSID};
+use crate::keepass::EntryDraft;
 use crate::ui::ds::components::main_window::KindPick;
 use crate::ui::vm::main::EntryKey;
 
@@ -49,11 +50,13 @@ const FIELDS: [EntryField; 5] = [
 const OWN_LINES: [&str; 5] = [KEY_NUMBER, KEY_CVV, KEY_PIN, KEY_HOLDER, KEY_SSID];
 
 /// What a step may do to the vault.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum May {
     Nothing,
     Save,
     Discard,
+    /// Another copy of the vault brought other notes for this entry.
+    Sync(String),
 }
 
 struct Run {
@@ -63,7 +66,16 @@ struct Run {
     in_file: BTreeMap<String, Look>,
     done: Vec<String>,
     dialog: bool,
+    /// The form as it was opened, and whether a sync came since.
+    opened: Look,
+    synced: bool,
+    /// One for each run: it is dated later than what is saved here after it,
+    /// and another one would put it back.
+    sync_is_left: bool,
 }
+
+/// The place of the notes in [`Look`].
+const NOTES: usize = 4;
 
 impl Run {
     /// Every entry of the open vault that is not in the trash.
@@ -130,7 +142,55 @@ impl Run {
             .read_with(cx, |view, cx| view.has_unsaved_entry(cx))
     }
 
+    /// A sync can come at any time, also under a dialog or a question.
+    fn a_sync_comes(&mut self, cx: &mut TestAppContext) -> May {
+        let ids: Vec<_> = self.in_file.keys().cloned().collect();
+        let id = self.dice.of(&ids);
+        let notes = format!("elsewhere {}", self.done.len());
+        self.done.push(format!("a sync brings {id}"));
+        let theirs = |fields: &mut EntryDraft| fields.notes = notes.clone();
+        self.app.state.update(cx, |state, cx| {
+            state.pretend_a_sync_came(&id, theirs, cx);
+        });
+        cx.run_until_parked();
+        let look = self.in_file.get_mut(&id).expect("an entry of the file");
+        look[NOTES] = notes;
+        May::Sync(id)
+    }
+
+    /// Nobody has pressed anything, so the form is as it was. What it had in
+    /// the vault and the sync took out again is a change of the form.
+    fn after_a_sync(
+        &self,
+        id: &str,
+        look: Option<Look>,
+        before: &BTreeMap<String, Look>,
+        cx: &mut TestAppContext,
+    ) {
+        let done = &self.done;
+        let Some(look) = look.filter(|_| self.app.is_editing(cx)) else {
+            return;
+        };
+        assert_eq!(self.form_look(cx), look, "the form changed: {done:?}");
+        let entry = self.app.form(cx, |form| form.entry.clone());
+        if entry.is_none_or(|entry| entry.as_str() != id) {
+            return;
+        }
+        let (had, has) = (&before[id], &self.in_file[id]);
+        let is_out = |at: &usize| look[*at] == had[*at] && had[*at] != has[*at];
+        if (0..look.len())
+            .filter(|at| *at != NOTES)
+            .any(|at| is_out(&at))
+        {
+            assert!(self.would_lose(cx), "nobody would be asked: {done:?}");
+        }
+    }
+
     fn step(&mut self, cx: &mut TestAppContext) -> May {
+        if self.sync_is_left && self.dice.below(24) == 0 {
+            self.sync_is_left = false;
+            return self.a_sync_comes(cx);
+        }
         if self.dialog {
             self.done.push("the dialog closes".into());
             self.app.close_dialog(cx);
@@ -155,6 +215,7 @@ impl Run {
                     .with(cx, |view, window, cx| view.edit_shown(window, cx));
             }
             assert!(self.app.is_editing(cx), "{:?}", self.done);
+            (self.opened, self.synced) = (self.form_look(cx), false);
             return May::Nothing;
         }
         if self.app.asks_to_save(cx) {
@@ -320,6 +381,9 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
         in_file: BTreeMap::new(),
         done: Vec::new(),
         dialog: false,
+        opened: Look::new(),
+        synced: false,
+        sync_is_left: true,
     };
     for number in 0..RUNS {
         let mut document = family();
@@ -336,6 +400,7 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
         run.dice = Dice(number);
+        run.sync_is_left = true;
         run.done = vec![format!("run {number}")];
         run.in_file = run.stored(cx);
         for _ in 0..STEPS {
@@ -349,10 +414,34 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
             let after = run.stored(cx);
             let done = &run.done;
             if !run.app.is_editing(cx) {
-                assert!(!could_lose || may != May::Nothing, "it is lost: {done:?}");
+                let is_over = match &may {
+                    May::Nothing => false,
+                    May::Save | May::Discard => true,
+                    // A failed save is over once the vault has what is in the
+                    // form anyway.
+                    May::Sync(_) => {
+                        let entry = entry.iter().flatten().next();
+                        let stored = entry.and_then(|entry| after.get(entry.as_str()));
+                        let is_there = |stored: &Look, look: &Look| {
+                            (0..look.len()).all(|at| {
+                                stored[at] == look[at] || at == NOTES && look[at] == run.opened[at]
+                            })
+                        };
+                        let both = stored.zip(look.as_ref());
+                        half.is_empty() && both.is_some_and(|(a, b)| is_there(a, b))
+                    }
+                };
+                assert!(!could_lose || is_over, "it is lost: {done:?}");
             }
             match may {
                 May::Nothing => assert!(after == before, "the vault changed: {done:?}"),
+                May::Sync(id) => {
+                    let mut wanted = before.clone();
+                    wanted.insert(id.clone(), run.in_file[&id].clone());
+                    assert!(after == wanted, "it is not what came: {done:?}");
+                    run.after_a_sync(&id, look, &before, cx);
+                    run.synced = true;
+                }
                 // This entry is as in the file, and the others stay.
                 May::Discard => {
                     let mut wanted = before;
@@ -368,16 +457,23 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                 May::Save if after != before => {
                     saves += 1;
                     let look = look.expect("a form");
-                    let changed: Vec<_> = after
+                    let mut changed = after
                         .iter()
-                        .filter(|(id, look)| before.get(*id) != Some(look))
-                        .map(|(_, look)| look.clone())
-                        .collect();
+                        .filter(|(id, look)| before.get(*id) != Some(look));
+                    let (id, saved) = changed.next().expect("it changed");
+                    assert!(changed.next().is_none(), "another entry: {done:?}");
+                    // What nobody touched stays as a sync has brought it.
+                    let is_kept = |at: usize| {
+                        let old = before.get(id).map(|old| &old[at]);
+                        run.synced && look[at] == run.opened[at] && old == Some(&saved[at])
+                    };
                     if half.is_empty() {
-                        assert!(changed == [look], "not what was in the form: {done:?}");
+                        let is_right = |at| saved[at] == look[at] || is_kept(at);
+                        let all = (0..look.len()).all(is_right);
+                        assert!(all, "not what was in the form: {done:?}");
                     }
                     for at in half.iter().flatten() {
-                        assert!(changed[0][*at].contains('^'), "half a letter: {done:?}");
+                        assert!(saved[*at].contains('^'), "half a letter: {done:?}");
                     }
                 }
                 May::Save => {}
