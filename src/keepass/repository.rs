@@ -4,9 +4,13 @@ use crate::{
 };
 use chrono::{NaiveDateTime, Utc};
 use gpui::{Image, ImageFormat};
+use image::{AnimationDecoder as _, codecs::gif::GifDecoder};
 use keepass::{
     Database, DatabaseKey,
-    db::{DatabaseOpenError, EntryId, EntryRef, GroupId, GroupRef, fields},
+    db::{
+        CustomIconId, CustomIconRef, DatabaseOpenError, EntryId, EntryRef, GroupId, GroupRef,
+        fields,
+    },
 };
 
 /// The six KeePass-standard string fields. Anything stored on `Entry.fields`
@@ -21,10 +25,10 @@ pub(crate) const STANDARD_FIELDS: &[&str] = &[
     fields::OTP,
 ];
 use std::{
-    collections::hash_map::DefaultHasher,
+    collections::{HashMap, hash_map::DefaultHasher},
     fs::{self, File},
     hash::{Hash, Hasher},
-    io::Read,
+    io::{Cursor, Read},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -170,14 +174,15 @@ fn read_database_bytes(path: &Path) -> Result<Vec<u8>, DatabaseOpenError> {
 pub(crate) fn snapshot_from_database(database: &Database) -> VaultSnapshot {
     let root = database.root();
     let recycle_bin_id = database.recycle_bin().map(|g| g.id().to_string());
-    let context = SnapshotContext {
+    let mut context = SnapshotContext {
         now: Utc::now().naive_utc(),
         recycle_bin_id: recycle_bin_id.as_deref(),
+        icons: Icons::default(),
     };
     let mut snap = VaultSnapshot::new(group_from_ref(
         &root,
         &mut Vec::new(),
-        &context,
+        &mut context,
         Inherited {
             // KeePass semantics: the root inherits "enabled" unless set.
             auto_type: true,
@@ -188,12 +193,12 @@ pub(crate) fn snapshot_from_database(database: &Database) -> VaultSnapshot {
     snap
 }
 
-/// The two values that stay fixed for one snapshot traversal. Passing them as
-/// a pair keeps `group_from_ref` at four arguments while the inherited state
-/// grows.
+/// What one snapshot traversal has in common. Passing it as one keeps
+/// `group_from_ref` at four arguments while the inherited state grows.
 struct SnapshotContext<'a> {
     now: NaiveDateTime,
     recycle_bin_id: Option<&'a str>,
+    icons: Icons,
 }
 
 /// State a group hands down to its children. Both fields are inherited, and
@@ -227,7 +232,7 @@ pub(crate) fn find_entry_id(database: &Database, id_string: &str) -> Option<Entr
 fn group_from_ref(
     group: &GroupRef<'_>,
     parent_path: &mut Vec<String>,
-    context: &SnapshotContext<'_>,
+    context: &mut SnapshotContext<'_>,
     inherited: Inherited,
 ) -> VaultGroup {
     let name = non_empty(&group.name, "Root");
@@ -260,7 +265,7 @@ fn group_from_ref(
 
     let mut entries = group
         .entries()
-        .map(|entry| entry_from_ref(&entry, parent_path, context.now, in_bin, auto_type))
+        .map(|entry| entry_from_ref(&entry, parent_path, context, in_bin, auto_type))
         .collect::<Vec<_>>();
     entries.sort_by_key(|entry| entry.title.to_lowercase());
 
@@ -273,7 +278,7 @@ fn group_from_ref(
     // ids fall through to `None` and the sidebar uses its default.
     let icon = group
         .custom_icon()
-        .and_then(|custom| favicon_image_from_bytes(&custom.data));
+        .and_then(|custom| context.icons.image(&custom));
     VaultGroup {
         id: group_id_str,
         name,
@@ -288,7 +293,7 @@ fn group_from_ref(
 fn entry_from_ref(
     entry: &EntryRef<'_>,
     group_path: &[String],
-    now: NaiveDateTime,
+    context: &mut SnapshotContext<'_>,
     in_recycle_bin: bool,
     group_auto_type: bool,
 ) -> VaultEntry {
@@ -306,7 +311,7 @@ fn entry_from_ref(
     let updated = entry
         .times
         .last_modification
-        .map(|stamp| relative_time(now, stamp));
+        .map(|stamp| relative_time(context.now, stamp));
 
     let hash = stable_hash(&title);
 
@@ -325,7 +330,7 @@ fn entry_from_ref(
     };
     let mut favicon = synthesize_favicon(&title, &url, hash);
     if let Some(custom) = entry.custom_icon()
-        && let Some(image) = favicon_image_from_bytes(&custom.data)
+        && let Some(image) = context.icons.image(&custom)
     {
         favicon.image = Some(image);
     }
@@ -409,14 +414,45 @@ fn synthesize_favicon(title: &str, url: &str, hash: u64) -> Favicon {
     }
 }
 
+/// The custom icons of one snapshot, each made once however many entries and
+/// groups show it.
+struct Icons {
+    made: HashMap<CustomIconId, Option<FaviconImage>>,
+    /// How much all of them together may still take when they are drawn.
+    pixels: u64,
+}
+
+impl Default for Icons {
+    fn default() -> Self {
+        Icons {
+            made: HashMap::new(),
+            // 512 MB, or 2,000 icons of 256 by 256. Most are smaller.
+            pixels: 128 * 1024 * 1024,
+        }
+    }
+}
+
+impl Icons {
+    fn image(&mut self, icon: &CustomIconRef<'_>) -> Option<FaviconImage> {
+        let pixels = &mut self.pixels;
+        let made = self.made.entry(icon.id()).or_insert_with(|| {
+            let (image, takes) = favicon_image_from_bytes(&icon.data)?;
+            *pixels = pixels.checked_sub(takes)?;
+            Some(image)
+        });
+        made.clone()
+    }
+}
+
 /// Sniff a custom-icon blob's format from its leading magic bytes and decode
 /// it eagerly into a renderable `gpui::Image`. KeePass stores the bytes
 /// verbatim - clients put PNG, JPEG, ICO, etc. in there with no metadata -
 /// so we sniff once at DB-load time and cache the `Arc<Image>`; later
 /// renders just bump the refcount. Returns `None` when the buffer is empty,
-/// the format can't be identified or the decoder would panic on it (the
-/// renderer falls back to the synthesized letter favicon).
-fn favicon_image_from_bytes(bytes: &[u8]) -> Option<FaviconImage> {
+/// the format can't be identified, the image is no icon by its size or the
+/// decoder would panic on it (the renderer falls back to the synthesized
+/// letter favicon). With the image comes how many pixels it takes to draw it.
+pub(super) fn favicon_image_from_bytes(bytes: &[u8]) -> Option<(FaviconImage, u64)> {
     let format = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
         ImageFormat::Png
     } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
@@ -436,10 +472,80 @@ fn favicon_image_from_bytes(bytes: &[u8]) -> Option<FaviconImage> {
     if matches!(format, ImageFormat::Png | ImageFormat::Ico) && has_broken_palette(bytes) {
         return None;
     }
-    Some(FaviconImage(Arc::new(Image::from_bytes(
-        format,
-        bytes.to_vec(),
-    ))))
+    let pixels = pixels_of(format, bytes)?;
+    let image = Image::from_bytes(format, bytes.to_vec());
+    Some((FaviconImage(Arc::new(image)), pixels))
+}
+
+/// How many pixels an image has, or `None` for one that is far too large for
+/// an icon. A few kilobytes can hold an image that takes gigabytes, and the
+/// graphics card ends the program over one with more than 16384 on a side.
+fn pixels_of(format: ImageFormat, bytes: &[u8]) -> Option<u64> {
+    const LONGEST_SIDE: u32 = 4096;
+    let format = match format {
+        ImageFormat::Png => image::ImageFormat::Png,
+        ImageFormat::Jpeg => image::ImageFormat::Jpeg,
+        ImageFormat::Gif => image::ImageFormat::Gif,
+        ImageFormat::Webp => image::ImageFormat::WebP,
+        ImageFormat::Bmp => image::ImageFormat::Bmp,
+        ImageFormat::Ico => image::ImageFormat::Ico,
+        _ => return None,
+    };
+    let (width, height) = image::ImageReader::with_format(Cursor::new(bytes), format)
+        .into_dimensions()
+        .ok()?;
+    if width.max(height) > LONGEST_SIDE {
+        return None;
+    }
+    let pixels = u64::from(width) * u64::from(height);
+    match format {
+        image::ImageFormat::Gif => pixels_of_gif(pixels, bytes),
+        _ => Some(pixels),
+    }
+}
+
+/// How many pixels all frames of a GIF have together. GPUI makes each of them
+/// at the full size and keeps them all. At one that is broken it never stops:
+/// it asks for the next and gets the same one again.
+fn pixels_of_gif(frame: u64, bytes: &[u8]) -> Option<u64> {
+    // 256 frames of 128 by 128.
+    const MOST_PIXELS: u64 = 4 * 1024 * 1024;
+    let pixels = frame.checked_mul(gif_frames(bytes))?;
+    let small = pixels <= MOST_PIXELS;
+    let mut frames = GifDecoder::new(Cursor::new(bytes)).ok()?.into_frames();
+    (small && frames.all(|frame| frame.is_ok())).then_some(pixels)
+}
+
+/// How many frames a GIF has, by its blocks alone.
+fn gif_frames(bytes: &[u8]) -> u64 {
+    fn palette(flags: u8) -> usize {
+        if flags & 0x80 == 0 {
+            0
+        } else {
+            3 << ((flags & 7) + 1)
+        }
+    }
+    let mut frames = 0;
+    let mut at = 13 + bytes.get(10).map_or(0, |flags| palette(*flags));
+    loop {
+        at += match bytes.get(at) {
+            // An extension, and what kind.
+            Some(0x21) => 2,
+            // A frame: its place, its own palette and the size of its codes.
+            Some(0x2c) => {
+                frames += 1;
+                11 + bytes.get(at + 9).map_or(0, |flags| palette(*flags))
+            }
+            _ => return frames,
+        };
+        // Blocks with their length in front, to the one that has none.
+        while let Some(length) = bytes.get(at) {
+            at += 1 + usize::from(*length);
+            if *length == 0 {
+                break;
+            }
+        }
+    }
 }
 
 /// Whether a PNG in `bytes` has a palette that is not a list of whole colors
@@ -530,15 +636,17 @@ mod tests {
         ));
     }
 
-    /// A PNG of 9 by 7 pixels with a palette of `palette` bytes. The
-    /// checksums are right for 4 of them, which the decoder panics on.
+    /// A PNG of 9 by 7 pixels with a palette of `palette` bytes, all with the
+    /// right checksums.
     fn png_with_palette(palette: u8) -> Vec<u8> {
         let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
         png.extend(b"\0\0\0\x0dIHDR\0\0\0\x09\0\0\0\x07\x02\x03\0\0\x01\xd0\xf2\xbf\x65");
         png.extend([0, 0, 0, palette]);
-        png.extend(b"PLTE");
-        png.extend(std::iter::repeat_n(90, palette.into()));
-        png.extend(b"\xba\xd2\xe7\xee");
+        let palette = [&b"PLTE"[..], &vec![90; palette.into()]].concat();
+        let mut checksum = flate2::Crc::new();
+        checksum.update(&palette);
+        png.extend(palette);
+        png.extend(checksum.sum().to_be_bytes());
         png.extend(b"\0\0\0\x15IDAT\x78\x9c\xdd\xc0\x01\x09\0\0\0\x80\x20\xfc\x7f\xba\x1f\xc9");
         png.extend(b"\x43\x4f\x4c\0\xc9\xb9\x06\x1f\x75\0\0\0\0IEND\xae\x42\x60\x82");
         png
@@ -572,6 +680,80 @@ mod tests {
                 "{length} in an ICO"
             );
         }
+    }
+
+    /// A GIF of this many pixels a side. Each frame changes one of them.
+    fn gif(side: u16, frames: usize) -> Vec<u8> {
+        let mut gif = b"GIF89a".to_vec();
+        gif.extend([side.to_le_bytes(), side.to_le_bytes()].concat());
+        gif.extend(b"\x80\0\0\0\0\0\xff\xff\xff");
+        for _ in 0..frames {
+            gif.extend(b"\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0");
+        }
+        gif.push(b';');
+        gif
+    }
+
+    /// The first bytes of a BMP, which say how large it is.
+    fn bmp(width: u32, height: u32) -> Vec<u8> {
+        let mut bmp = b"BM\0\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0".to_vec();
+        bmp.extend([width.to_le_bytes(), height.to_le_bytes()].concat());
+        bmp.extend(b"\x01\0\x18\0");
+        bmp.extend([0; 24]);
+        bmp
+    }
+
+    /// The graphics card ends the app over an image with too many pixels on a
+    /// side, and a few bytes can say that there are gigabytes of them.
+    #[test]
+    fn an_image_that_is_too_large_for_an_icon_is_never_decoded() {
+        let pixels = |bytes: &[u8]| favicon_image_from_bytes(bytes).map(|(_, pixels)| pixels);
+        assert_eq!(pixels(&bmp(4096, 4096)), Some(4096 * 4096));
+        assert_eq!(pixels(&bmp(4097, 1)), None);
+        assert_eq!(pixels(&bmp(1, 4097)), None);
+
+        assert_eq!(pixels(&gif(1024, 4)), Some(4 * 1024 * 1024));
+        assert_eq!(pixels(&gif(1024, 5)), None);
+    }
+
+    /// GPUI asks for the next frame after a broken one, and gets the same one
+    /// again without an end.
+    #[test]
+    fn a_gif_with_a_broken_frame_is_never_decoded() {
+        let whole = gif(16, 3);
+        assert!(favicon_image_from_bytes(&whole).is_some());
+        assert!(favicon_image_from_bytes(&whole[..whole.len() - 5]).is_none());
+    }
+
+    #[test]
+    fn an_icon_is_made_once_and_all_of_them_have_a_limit() {
+        let mut db = Database::new();
+        for number in 0..10 {
+            let mut root = db.root_mut();
+            let mut entry = root.add_entry();
+            entry.set_unprotected(fields::TITLE, number.to_string());
+            let icon = entry.set_icon_custom_new(bmp(4096, 4096)).id();
+            let mut other = root.add_entry();
+            other.set_unprotected(fields::TITLE, number.to_string());
+            other.set_icon_custom(icon).expect("the icon is there");
+        }
+
+        let snapshot = snapshot_from_database(&db);
+        let mut shown = 0;
+        for pair in snapshot.root.entries.chunks(2) {
+            let [one, other] = pair else {
+                panic!("two entries for each icon");
+            };
+            match (&one.favicon.image, &other.favicon.image) {
+                (Some(one), Some(other)) => {
+                    assert!(Arc::ptr_eq(&one.0, &other.0));
+                    shown += 1;
+                }
+                (None, None) => {}
+                _ => panic!("the same icon is there and is not"),
+            }
+        }
+        assert_eq!(shown, 8, "each has 16 million pixels");
     }
 
     /// Adds a titled entry. The entry borrow ends when this returns, so the

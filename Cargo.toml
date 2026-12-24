@@ -50,6 +50,9 @@ gpui = { package = "gpui-pre", version = "=0.3.8" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.8", features = ["font-kit"] }
 gpui-component = "=0.7.1"
 gpui-kit-assets = "=0.7.1"
+# Only to read how large a custom icon is before GPUI draws it, with the
+# version and the formats GPUI has anyway.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "webp"] }
 rust-embed = "8"
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
