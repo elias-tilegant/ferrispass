@@ -303,12 +303,21 @@ impl Change {
         self.is_some().then(|| tr!("main.edit.changed"))
     }
 
-    /// `name` with the word that it changed, for an input: the Kit's has no
-    /// place for a description.
-    pub fn named(&self, name: SharedString) -> SharedString {
-        match self.description() {
-            Some(changed) => format!("{name}, {changed}").into(),
+    /// `name` with the words that it changed and that it is wrong, for an
+    /// input: the Kit's has no place for a description.
+    pub fn named(&self, name: SharedString, wrong: bool) -> SharedString {
+        match self.says(wrong) {
+            Some(says) => format!("{name}, {says}").into(),
             None => name,
+        }
+    }
+
+    /// The same without the name.
+    pub fn says(&self, wrong: bool) -> Option<SharedString> {
+        let wrong = wrong.then(|| tr!("a11y.wrong"));
+        match (self.description(), wrong) {
+            (Some(changed), Some(wrong)) => Some(format!("{changed}, {wrong}").into()),
+            (changed, wrong) => changed.or(wrong),
         }
     }
 }
@@ -617,7 +626,8 @@ impl RenderOnce for EditField {
         };
         let focused = focus.as_ref().is_some_and(|focus| focus.is_focused(window));
         let undo = self.change.tool(&self.id, &self.name);
-        let name = self.change.named(self.name);
+        let name = self.change.named(self.name, self.wrong);
+        let uncopied = self.uncopied;
         let input = match self.content {
             Content::Text(state) => {
                 // What stands in an empty name is no name yet.
@@ -638,10 +648,6 @@ impl RenderOnce for EditField {
                         input.context_menu(|_, _, _| protected_context_menu().into())
                     });
                 let input = div()
-                    .when(self.uncopied, |this| {
-                        this.capture_action(|_: &input::Copy, _, cx| cx.stop_propagation())
-                            .capture_action(|_: &input::Cut, _, cx| cx.stop_propagation())
-                    })
                     .relative()
                     .text_style(style)
                     .child(input)
@@ -657,6 +663,9 @@ impl RenderOnce for EditField {
                     })
                     .p_0()
                     .text_style(style)
+                    .when(uncopied, |input| {
+                        input.context_menu(|_, _, _| protected_context_menu().into())
+                    })
                     // A page of text needs more air than a remark.
                     .when(self.look == FieldLook::Alone, |input| {
                         input.line_height(u(PAGE_LINE))
@@ -682,7 +691,16 @@ impl RenderOnce for EditField {
         sized(frame(framed, cx), self.width)
             // The input itself is only as high as its lines.
             .when_some(focus, |this, focus| keep_press(this, focus).cursor_text())
-            .child(div().flex_1().min_w(px(0.)).child(input))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .when(uncopied, |this| {
+                        this.capture_action(|_: &input::Copy, _, cx| cx.stop_propagation())
+                            .capture_action(|_: &input::Cut, _, cx| cx.stop_propagation())
+                    })
+                    .child(input),
+            )
             .children(ends(&self.id, undo, self.ends).map(|ends| {
                 // The tools are higher than the first line they stand beside.
                 let up = if several { -dimension::SPACE_4 } else { 0. };
@@ -712,6 +730,7 @@ pub struct HiddenField {
     dots: usize,
     /// The dots stand closer than elsewhere.
     close: bool,
+    wrong: bool,
     ringed: bool,
     width: Option<f32>,
     change: Change,
@@ -731,6 +750,7 @@ impl HiddenField {
             label,
             dots: DOTS,
             close: false,
+            wrong: false,
             ringed: false,
             width: None,
             change: Change::None,
@@ -782,6 +802,12 @@ impl HiddenField {
     /// See [`EditField::end`].
     pub(super) fn end(mut self, end: impl IntoElement) -> Self {
         self.ends.push(end.into_any_element());
+        self
+    }
+
+    /// See [`EditField::wrong`].
+    pub fn wrong(mut self, wrong: bool) -> Self {
+        self.wrong = wrong;
         self
     }
 
@@ -846,7 +872,7 @@ impl RenderOnce for HiddenField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
         let name = SharedString::from(format!("{}, {}", self.label, tr!("a11y.hidden")));
-        let name = self.change.named(name);
+        let name = self.change.named(name, self.wrong);
         let focus = self.input.as_ref().map(|(state, _)| state.focus_handle(cx));
         // A field shows where the letters go, however the focus got there.
         let focused = focus.as_ref().is_some_and(|focus| focus.is_focused(window)) || self.ringed;
@@ -907,6 +933,7 @@ impl RenderOnce for HiddenField {
         };
         let framed = Framed {
             focused,
+            wrong: self.wrong,
             ..Framed::default()
         };
         sized(frame(framed, cx), self.width)
@@ -1557,7 +1584,8 @@ impl RenderOnce for EditNote {
             .child(
                 div()
                     .flex()
-                    .flex_none()
+                    .flex_wrap()
+                    .max_w_full()
                     .pt(u(dimension::SPACE_2))
                     .children(self.offers),
             )
@@ -2135,8 +2163,10 @@ mod tests {
                 ("Access", ""),
             ]
         );
-        assert_eq!(Change::Added.named("User".into()), "User, changed");
-        assert_eq!(Change::None.named("User".into()), "User");
+        assert_eq!(Change::Added.named("User".into(), false), "User, changed");
+        let both = Change::Added.named("User".into(), true);
+        assert_eq!(both, "User, changed, not right yet");
+        assert_eq!(Change::None.named("User".into(), false), "User");
 
         let cx = probe::window(cx, fields);
         let arrow = cx.debug_bounds("fp-tool").expect("the arrow of the role");
@@ -2373,6 +2403,59 @@ mod tests {
             lines.insert((f32::from(label.size.height) / 16.).round() as u8);
         }
         assert_eq!(lines.len(), 2, "{lines:?}");
+    }
+
+    /// What a line offers goes on below where a small entry has no room beside.
+    #[gpui::test]
+    fn the_offers_are_never_pushed_out(cx: &mut TestAppContext) {
+        for width in [455., 230.] {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(15.));
+                let offer = |id: &'static str, words: &'static str| {
+                    QuietVerb::new(id, words).on_click(|_, _, _| {})
+                };
+                let note = EditNote::new("note", "Abgelaufen seit 12.06.2026.").offers([
+                    offer("date", "Neues Ablaufdatum"),
+                    offer("none", "Läuft nicht mehr ab"),
+                ]);
+                div()
+                    .debug_selector(|| "whole".into())
+                    .w(px(width))
+                    .child(note)
+                    .into_any_element()
+            });
+            let whole = cx.debug_bounds("whole").expect("the room");
+            let last = cx.debug_bounds("fp-quiet-verb").expect("the last offer");
+            assert!(last.right() <= whole.right() + px(1.), "{last:?}");
+            assert!(last.bottom() <= whole.bottom() + px(1.), "{last:?}");
+        }
+    }
+
+    /// Nothing is copied or cut out of a secret of several lines either.
+    #[gpui::test]
+    fn a_text_of_several_lines_keeps_its_secret(cx: &mut TestAppContext) {
+        const TEXT: &str = "first\nsecond";
+        for uncopied in [true, false] {
+            let kept: Kept<TextareaState> = Rc::default();
+            let made = kept.clone();
+            let cx = probe::window(cx, move |window, cx| {
+                let mut state = made.borrow_mut();
+                let state = state.get_or_insert_with(|| {
+                    let state = cx.new(|cx| TextareaState::new(window, cx));
+                    state.update(cx, |state, cx| state.set_value(TEXT, window, cx));
+                    state
+                });
+                let field = EditField::area("text", "Key", state);
+                if uncopied { field.uncopied() } else { field }.into_any_element()
+            });
+            let state = kept.borrow().clone().expect("the input");
+            cx.update(|window, cx| window.focus(&state.focus_handle(cx), cx));
+            cx.simulate_keystrokes("cmd-a cmd-c cmd-x");
+            let copied = cx.read_from_clipboard().and_then(|copied| copied.text());
+            assert_eq!(copied.is_none(), uncopied);
+            let left = cx.update(|_, cx| state.read(cx).value().to_string());
+            assert_eq!(left == TEXT, uncopied);
+        }
     }
 
     /// A sentence that is as wide as the field over it has one line: GPUI

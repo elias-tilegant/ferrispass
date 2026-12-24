@@ -84,11 +84,19 @@ impl RenderOnce for EditTitle {
         let tile = self.tile.large(shape);
         if shape.stacked() {
             // As in the reading view, the tile stands beside the texts.
-            return div().flex().w_full().gap(u(14.)).child(tile).child(texts);
+            return div()
+                .flex()
+                .w_full()
+                .gap(u(BESIDE_TILE))
+                .child(tile)
+                .child(texts);
         }
         edit_line(shape, Some(div().child(tile)), 0., texts, cx)
     }
 }
+
+/// What is between the tile and the texts where the tile stands beside them.
+pub(super) const BESIDE_TILE: f32 = 14.;
 
 /// How the sentence about the whole entry is meant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -257,13 +265,17 @@ const SPACE: f32 = 3.5;
 
 impl EditSays {
     /// The sentence with the names of fields in it, each name a button.
-    fn with_names(&self, window: &mut Window, cx: &mut App) -> Div {
+    fn with_names(&self, style: TextStyle, window: &mut Window, cx: &mut App) -> Div {
         let colors = cx.ds().colors;
-        let line = u(TextStyle::Callout.line_height());
+        let line = u(style.line_height());
         let pieces: Vec<AnyElement> = pieces(&self.parts)
             .into_iter()
             .map(|piece| match piece {
-                Piece::Word(word) => div().flex_none().h(line).child(word).into_any_element(),
+                Piece::Word(word) => div()
+                    .max_w_full()
+                    .min_h(line)
+                    .child(word)
+                    .into_any_element(),
                 Piece::Field(at, tail) => {
                     let Part::Field {
                         name,
@@ -279,7 +291,8 @@ impl EditSays {
                     let word = div()
                         .debug_selector(move || format!("fp-says-field-{at}"))
                         .relative()
-                        .h(line)
+                        .min_w(px(0.))
+                        .min_h(line)
                         .rounded(px(dimension::RADIUS_XS))
                         .hover(move |style| style.bg(over))
                         .font_weight(MEDIUM)
@@ -294,7 +307,8 @@ impl EditSays {
                         }));
                     div()
                         .flex()
-                        .flex_none()
+                        .max_w_full()
+                        .items_end()
                         .child(word)
                         .child(tail)
                         .into_any_element()
@@ -338,7 +352,7 @@ impl RenderOnce for EditSays {
                 .child(glyph(icon, IconSize::Standard16).text_color(color))
         });
         let shown = if names {
-            Some(self.with_names(window, cx))
+            Some(self.with_names(style, window, cx))
         } else {
             says.clone().map(|words| wrapped(words).min_w(px(0.)))
         };
@@ -470,6 +484,36 @@ mod tests {
             cx.simulate_click(word.center(), Modifiers::default());
         }
         assert_eq!(*pressed.borrow(), [1, 3, 5]);
+    }
+
+    /// An own field may have a long name. It goes on in the next line, and the
+    /// lines are as high as the text is set.
+    #[gpui::test]
+    fn a_long_name_goes_on_below(cx: &mut TestAppContext) {
+        const LONG: &str = "Zugangsdaten für den Fernwartungszugang der Heizungsanlage";
+        let cx = probe::window(cx, |window, _| {
+            window.set_rem_size(px(15.));
+            let says = says(EntryShape::of(EntryStep::Stacked))
+                .elsewhere("Auch anderswo geändert: ")
+                .field(LONG, LONG, |_, _, _| {})
+                .words(", ")
+                .field("Passwort", "Passwort", |_, _, _| {})
+                .words(".");
+            div()
+                .debug_selector(|| "whole".into())
+                .w(px(300.))
+                .child(says)
+                .into_any_element()
+        });
+        let whole = cx.debug_bounds("whole").expect("the room");
+        let [long, next] =
+            ["fp-says-field-1", "fp-says-field-3"].map(|name| cx.debug_bounds(name).expect(name));
+        let line =
+            cx.update(|window, _| u(TextStyle::Body.line_height()).to_pixels(window.rem_size()));
+        assert!(long.right() <= whole.right(), "{long:?} in {whole:?}");
+        assert!(long.size.height >= line * 2. - px(0.5), "{long:?}");
+        assert!(next.size.height >= line - px(0.5), "{next:?}");
+        assert!(!long.intersects(&next));
     }
 
     /// The pieces that are drawn and the sentence that is read say the same,

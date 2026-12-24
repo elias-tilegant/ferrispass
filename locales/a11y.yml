@@ -12,6 +12,11 @@ a11y:
   hidden:
     en: hidden
     de: verborgen
+  # After the name of a field whose value cannot be saved like this. What is
+  # wrong stands under it.
+  wrong:
+    en: not right yet
+    de: noch nicht richtig
   # The name of the ring next to a one-time code. The seconds are rounded
   # up to a multiple of five, so the name changes at most every five seconds.
   one_time_code_expires:
