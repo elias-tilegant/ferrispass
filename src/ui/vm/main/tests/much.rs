@@ -186,6 +186,40 @@ fn an_entry_with_many_tags_has_all_of_them() {
     assert_eq!((words.len(), left_out), (MOST_ROWS, 3));
 }
 
+/// The page says why there is nothing to open, and names no host.
+#[test]
+fn an_address_nobody_can_read_whole_does_not_open_and_the_page_says_why() {
+    let long = format!("https://bank.example/{}", "a".repeat(10_000));
+    let too_long = "Address: Too long to open";
+    let broken = "Address: Does not open, because there is a tab or a line break in it";
+    for (url, why) in [
+        ("https://bank.example/x", None),
+        ("https://bank.example/x\n", None),
+        (long.as_str(), Some(too_long)),
+        ("https://bank.example\t@evil.example/x", Some(broken)),
+        ("https://bank.example\n.evil.example/x", Some(broken)),
+    ] {
+        let mut window = open(vault(|root| {
+            new("Bank").login("nora").url(url).add(root);
+        }));
+        window.pick("Bank");
+        let says: Vec<String> = why.into_iter().map(String::from).collect();
+        assert_eq!(left_out(&window), says);
+        let page = window.entry();
+        let address = page
+            .fields
+            .iter()
+            .find(|field| field.id == FieldId::Address);
+        let does = page.action.as_ref().map(|action| action.does);
+        if why.is_some() {
+            assert!(matches!(address.expect("a line").value, FieldValue::Secret));
+            assert_eq!(does, Some(Does::CopyPassword));
+        } else {
+            assert_eq!(does, Some(Does::OpenWebsite));
+        }
+    }
+}
+
 /// Each group of customers has a head and buttons of its own in the sidebar,
 /// all of which are drawn.
 #[test]

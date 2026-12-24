@@ -26,6 +26,7 @@ mod tests;
 use gpui::SharedString;
 use url::{ParseError, Url};
 
+use crate::domain::web_address;
 use crate::tr;
 
 /// A command's stable name, `<area>.<verb>`: `entry.copy_password`,
@@ -203,18 +204,19 @@ pub enum UrlKind {
     /// main window.
     Web,
     /// Anything else: `ftp:`, `javascript:`, `file:` and other schemes, and
-    /// text that is no address. It can be copied but is never opened. URL
-    /// rules read `localhost:8080` as the scheme `localhost`, so a host and
-    /// port without `https://` lands here as well.
+    /// text that is no address or cannot be read whole. It can be copied but
+    /// is never opened. URL rules read `localhost:8080` as the scheme
+    /// `localhost`, so a host and port without `https://` lands here as well.
     Other,
 }
 
 impl UrlKind {
     pub fn of(url: &str) -> UrlKind {
-        let url = url.trim();
-        if url.is_empty() {
-            return UrlKind::Empty;
-        }
+        let url = match web_address::read(url) {
+            Ok("") => return UrlKind::Empty,
+            Ok(url) => url,
+            Err(_) => return UrlKind::Other,
+        };
         let parsed = match Url::parse(url) {
             Err(ParseError::RelativeUrlWithoutBase) => Url::parse(&format!("https://{url}")),
             parsed => parsed,

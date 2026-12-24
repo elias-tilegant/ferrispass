@@ -3,7 +3,9 @@ use gpui::{
     IntoElement as _, MouseButton, MouseDownEvent, ParentElement as _, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Sizable as _, h_flex, input::Input, menu::ContextMenuExt as _, v_flex};
+use gpui_component::{
+    Sizable as _, WindowExt as _, h_flex, input::Input, menu::ContextMenuExt as _, v_flex,
+};
 
 use zeroize::Zeroizing;
 
@@ -2118,8 +2120,11 @@ fn entry_detail_fields(
             value_or_dash(&entry.url),
             false,
             !entry.url.is_empty(),
-            cx.listener(move |_: &mut AppShell, _: &ClickEvent, _, cx| {
-                cx.open_url(&ensure_scheme(&entry_for_url.url));
+            cx.listener(move |_: &mut AppShell, _: &ClickEvent, window, cx| {
+                match ensure_scheme(&entry_for_url.url) {
+                    Some(url) => cx.open_url(&url),
+                    None => window.push_notification(crate::tr!("quick.error.website_failed"), cx),
+                }
             }),
         ));
 
@@ -2696,8 +2701,9 @@ fn label_widget(text: &'static str) -> AnyElement {
 /// they are meant to be. Other schemes (`mailto:`, `ftp:`,
 /// …) get rewritten - KeePass URL fields almost always hold web URLs,
 /// and the user can always add the scheme explicitly if needed.
-fn ensure_scheme(url: &str) -> String {
-    crate::domain::web_address::to_open(url.trim())
+/// `None` for an address that nobody can read whole.
+fn ensure_scheme(url: &str) -> Option<String> {
+    crate::domain::web_address::to_open(url)
 }
 
 fn value_or_dash(value: &str) -> String {
@@ -2955,6 +2961,20 @@ impl Render for EntryDragPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_opens_as_it_reads_or_not_at_all() {
+        let opens = |url: &str| ensure_scheme(url);
+        for (url, opened) in [
+            ("github.com/login ", "https://github.com/login"),
+            ("http://nas.example", "http://nas.example"),
+            ("https:\\\\nas.example\\x", "https://nas.example/x"),
+        ] {
+            assert_eq!(opens(url).as_deref(), Some(opened));
+        }
+        assert_eq!(opens("https://bank.example\t@evil.example"), None);
+        assert_eq!(opens(&format!("bank.example/{}", "a".repeat(10_000))), None);
+    }
 
     /// Every row of it is drawn in every frame.
     #[test]

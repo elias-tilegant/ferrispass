@@ -827,6 +827,13 @@ fn open_url_needs_http_or_https() {
         ("mailto:it@example.com", UrlKind::Other),
         ("http://", UrlKind::Other),
         ("not an address", UrlKind::Other),
+        // A browser goes to the host behind the `@`.
+        ("https://bank.example\t@evil.example", UrlKind::Other),
+        (
+            &format!("https://bank.example/{}", "a".repeat(10_000)),
+            UrlKind::Other,
+        ),
+        ("https://example.com\n", UrlKind::Web),
         ("", UrlKind::Empty),
         ("   ", UrlKind::Empty),
     ] {

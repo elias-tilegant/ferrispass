@@ -1,5 +1,8 @@
-//! What a browser makes of an http or https address, whichever way somebody
-//! typed the slashes in it.
+//! Which part of an address can be read, and what a browser makes of one with
+//! http or https, whichever way somebody typed the slashes in it.
+//!
+//! The host an address shows and the one it opens come from the same text, and
+//! from all of it ([`read`]).
 //!
 //! A browser reads a backslash as a slash there, and takes any number of them
 //! behind the scheme for two. So `https:\\portal.example` leads to the website
@@ -10,6 +13,47 @@
 //! backslash belongs to the login, and `CORP\nora` need not be an address.
 
 use std::borrow::Cow;
+
+use super::whole;
+
+/// Why nobody can say for certain where an address leads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unreadable {
+    /// It goes on after what the app looks at. An `@` there would make
+    /// something else the host.
+    TooLong,
+    /// There is a tab or a line break in it. A browser leaves it out, and on
+    /// the screen what is in front of it looks like the end.
+    Broken,
+}
+
+/// The whole of `address`, without what is around it and shows nothing. An
+/// address that this refuses is not opened, and its host is not shown.
+pub(crate) fn read(address: &str) -> Result<&str, Unreadable> {
+    let address = whole(address).ok_or(Unreadable::TooLong)?;
+    let address = address.trim_matches(is_unseen);
+    if address.contains(['\t', '\n', '\r']) {
+        return Err(Unreadable::Broken);
+    }
+    Ok(address)
+}
+
+/// White space, control characters and the marks that take no room. A browser
+/// opens an address with some of them in it as if they were not there, and
+/// nobody sees why it should read differently here.
+pub(crate) fn is_unseen(c: char) -> bool {
+    c.is_whitespace()
+        || c.is_control()
+        || matches!(
+            c,
+            '\u{ad}'
+                | '\u{61c}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{feff}'
+        )
+}
 
 /// The scheme of an http or https address with its colon, and what is behind
 /// the slashes after it.
@@ -54,12 +98,13 @@ pub(crate) fn as_browsers_read_it(address: &str) -> Cow<'_, str> {
 }
 
 /// What the browser gets for `address`: one without http or https in front
-/// opens as https.
-pub(crate) fn to_open(address: &str) -> String {
-    match parts(address) {
+/// opens as https. `None` for one that nobody can read whole.
+pub(crate) fn to_open(address: &str) -> Option<String> {
+    let address = read(address).ok()?;
+    Some(match parts(address) {
         Some(_) => as_browsers_read_it(address).into_owned(),
         None => format!("https://{address}"),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -87,7 +132,8 @@ mod tests {
             let path = read.split(['?', '#']).next().unwrap_or_default();
             prop_assert!(!path.contains('\\'), "{} of {}", read, typed);
             prop_assert_eq!(as_browsers_read_it(&read), read.clone());
-            prop_assert_eq!(to_open(&typed), read);
+            let opened = to_open(&typed);
+            prop_assert_eq!(opened.as_deref(), Some(read.trim_end()));
         }
 
         #[test]
@@ -98,7 +144,7 @@ mod tests {
             let typed = format!("{start}{rest}");
             prop_assert_eq!(as_browsers_read_it(&typed), typed.as_str());
             prop_assert_eq!(with_two_slashes(&typed), typed.as_str());
-            prop_assert_eq!(to_open(&typed), format!("https://{typed}"));
+            prop_assert_eq!(to_open(&typed), Some(format!("https://{typed}")));
         }
     }
 }

@@ -120,8 +120,7 @@ use crate::launch::{
 };
 use crate::ui::ds::components::{
     ActionKey, Actions, BarNotice, BarStatus, GivesWay, ListSelection, ResultsDrawn, RowInView,
-    RowParts, Shortcut, ThreadState, is_unseen, move_selection, select_by_number, start_of_address,
-    without_password,
+    RowParts, Shortcut, ThreadState, move_selection, select_by_number, without_password,
 };
 use crate::ui::shown::{joined, line};
 use crate::ui::vm::question::Question;
@@ -218,9 +217,11 @@ impl Hit {
         for text in [&mut shown.title, &mut shown.username] {
             *text = line(text);
         }
-        // It can end with the start of a password. What the row says of it is
-        // whether a browser opens it, and the host that one goes to.
-        shown.url = start_of_address(&entry.url);
+        // It can hold a password. What the row says of it is whether a browser
+        // opens it, and the host that one goes to. So it is all of it or
+        // nothing.
+        let url = web_address::read(&entry.url).unwrap_or_default();
+        shown.url = url.to_string();
         let whole = kinds::classify(entry, None);
         let production = kind.is_production() || whole.is_production();
         if production && let EntryKind::Sap(sap) = &mut kind {
@@ -257,7 +258,7 @@ impl Hit {
             production,
             role,
             note,
-            url: UrlKind::of(&shown.url),
+            url: UrlKind::of(&entry.url),
             has_username: !shown.username.trim().is_empty(),
             has_password: shown.has_password,
             has_otp: shown.has_otp,
@@ -1896,9 +1897,9 @@ pub fn vault_name(path: &Path) -> SharedString {
 /// an address without a scheme as https, the way the main window opens it.
 /// Anything else, `javascript:` and `file:` among them, is `None`. It has the
 /// slashes in it that [`without_password`] shows, not those somebody typed.
+/// So is an address that nobody can read whole.
 pub fn web_url(url: &str) -> Option<String> {
-    let url = url.trim_matches(is_unseen);
-    (UrlKind::of(url) == UrlKind::Web).then(|| web_address::to_open(url))
+    web_address::to_open(url).filter(|_| UrlKind::of(url) == UrlKind::Web)
 }
 
 #[cfg(test)]
@@ -1925,7 +1926,8 @@ mod tests {
         for text in shown.into_iter().map(|text| text.as_ref()).chain(folder) {
             assert!(text.len() < 1_100, "{} bytes", text.len());
         }
-        assert!(hit.address.starts_with("https://example.com/"));
+        // Behind the start there can be another host.
+        assert_eq!((&*hit.address, &*hit.host), ("\u{2026}", ""));
         assert!(hit.title.starts_with('\u{e4}') && hit.title.ends_with('\u{2026}'));
     }
 
@@ -2006,11 +2008,10 @@ mod tests {
     }
 
     proptest::proptest! {
-        /// Of a long address the row reads the start, which can hold the start
-        /// of a password. Whatever stands in front of the cut, its host is the
-        /// one the whole address leads to, or none.
+        /// The host on the row and in the preview is the one of the address
+        /// the browser gets, or none. Nothing of a password shows.
         #[test]
-        fn a_cut_address_leads_nowhere_else(
+        fn a_row_names_the_host_that_opens(
             blanks in proptest::prop_oneof![3 => 0..3_usize, 1 => 9_900..10_010_usize],
             scheme in proptest::sample::select(vec![
                 "", "https://", "http:///", "//", "\\\\", "HTTPS:\\", "https:\\\\", "smb://", "https:",
@@ -2018,21 +2019,27 @@ mod tests {
             ]),
             user in "[a-d.\\\\]{0,8}",
             password in proptest::collection::vec(
-                proptest::sample::select(vec!["q", "7", "20", "/", "\\", "@", ":", "?", "#", "%", "[", " "]),
+                proptest::sample::select(vec!["q", "7", "20", "/", "\\", "@", ":", "?", "#", "%", "[", " ", "\t", "\n"]),
                 0..8,
             ),
-            filler in proptest::sample::select(vec![0_usize, 9_990, 12_000]),
+            colon in proptest::sample::select(vec![":", "", ".example", ":443\t"]),
+            filler in proptest::sample::select(vec![("", 0_usize), ("y", 9_990), ("a", 12_000), ("\t", 10_000)]),
         ) {
             let password = password.concat();
             let url = format!(
-                "{}{scheme}{user}:{password}{}@host.example/x",
+                "{}{scheme}{user}{colon}{password}{}@host.example/x",
                 " ".repeat(blanks),
-                "y".repeat(filler),
+                filler.0.repeat(filler.1),
             );
             let entry = VaultEntry { url: url.clone(), ..VaultEntry::default() };
             let hit = Hit::new(&entry, 0, false, &"Vault".into());
-            let is_right = hit.host.is_empty() || browsed(&url).as_deref() == Some(&*hit.host);
+            let opens = browsed(&url);
+            let is_right = hit.host.is_empty() || opens.as_deref() == Some(&*hit.host);
             proptest::prop_assert!(is_right, "{:?} of {}", hit.host, url);
+            proptest::prop_assert_eq!(hit.url == UrlKind::Web, opens.is_some(), "{}", url);
+            if opens.is_some() && !hit.address.ends_with('\u{2026}') {
+                proptest::prop_assert_eq!(browsed(&hit.address), opens, "{}", url);
+            }
             // Behind an `@` it is the host, whoever meant it as a password, and
             // so it is behind `ab://`.
             let is_a_scheme = scheme.is_empty()
@@ -2040,7 +2047,10 @@ mod tests {
                 && user.starts_with(char::is_alphabetic)
                 && !user.contains('\\');
             for text in texts(&hit) {
-                let is_hidden = password.contains('@') || is_a_scheme || !text.contains('q');
+                let is_hidden = password.contains('@')
+                    || is_a_scheme
+                    || !colon.starts_with(':')
+                    || !text.contains('q');
                 proptest::prop_assert!(is_hidden, "{} of {}", text, url);
             }
         }
@@ -2153,6 +2163,39 @@ mod tests {
         ] {
             assert_eq!(web_url(refused), None, "{refused:?} would open");
         }
+    }
+
+    /// Behind what a row can look at there may be an `@`, and then the host is
+    /// what follows it. A tab or a line break is nothing to a browser, and on
+    /// the screen it reads as the end of the address.
+    #[test]
+    fn an_address_nobody_can_read_whole_has_no_host_and_does_not_open() {
+        let far = |sign: &str| sign.repeat(10_000);
+        for url in [
+            format!("https://bank.example.{}@evil.example/x", far("a")),
+            format!("https://bank.example:443{}@evil.example/x", far("\t")),
+            format!("https://bank.example:443{}@evil.example/x", far("\n")),
+            format!("https://bank.example/{}", far("a")),
+            format!("{}https://bank.example", far(" ")),
+            "https://bank.example\t@evil.example/x".into(),
+            "https://bank.example\r\n@evil.example/x".into(),
+            "https://bank.example\n.evil.example/x".into(),
+            "bank.example\t.evil.example/x".into(),
+        ] {
+            let entry = VaultEntry {
+                url: url.clone(),
+                ..VaultEntry::default()
+            };
+            let hit = Hit::new(&entry, 0, false, &"Vault".into());
+            let start: String = url.trim_start().chars().take(40).collect();
+            assert_eq!((&*hit.host, &*hit.address), ("", "\u{2026}"), "{start:?}");
+            assert_eq!(hit.url, UrlKind::Other, "{start:?}");
+            assert_eq!(web_url(&url), None, "{start:?}");
+        }
+        // Around an address they come from copying it.
+        let copied = "\thttps://bank.example/x\r\n";
+        assert_eq!(web_url(copied).as_deref(), Some("https://bank.example/x"));
+        assert_eq!(shown_address(copied), "https://bank.example/x");
     }
 
     /// Whoever types backslashes means the slashes, and a browser reads them

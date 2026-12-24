@@ -13,8 +13,7 @@ use url::Url;
 use crate::app::kinds::{self, KEY_LINE, KEY_ROLE, KEY_SID};
 use crate::app::search::rank::identifier_view;
 use crate::app::search::{start_of, whole};
-use crate::domain::web_address::with_two_slashes;
-use crate::domain::{CustomField, VaultEntry};
+use crate::domain::{CustomField, VaultEntry, web_address};
 use crate::launch::sap::{KEY_CLIENT, KEY_EXPERT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER};
 use crate::ui::shown::paragraphs;
 use crate::ui::vm::panel::{NAME_MAX, display_untrusted};
@@ -88,13 +87,11 @@ pub(super) fn notes(text: &str) -> Option<SharedString> {
 /// nobody's screen.
 ///
 /// `None` when there is no address, and when nobody can tell for certain
-/// which part of it is the host. The page then says that there is an address
-/// and hides it like a password.
+/// which part of it is the host, as in one that cannot be read whole
+/// ([`web_address::read`]). The page then says that there is an address and
+/// hides it like a password.
 pub(super) fn address(url: &str) -> Option<SharedString> {
-    if url.len() > LOOKED_AT {
-        return None;
-    }
-    let url = &*with_two_slashes(url.trim());
+    let url = &*web_address::with_two_slashes(web_address::read(url).ok()?);
     if url.is_empty() || is_a_seed(url) {
         return None;
     }
@@ -740,12 +737,26 @@ mod tests {
         assert!(holds_a_secret("Ort", &words));
         assert!(holds_a_secret(&words, "Raum 417"));
         assert!(holds_a_secret(KEY_HOST, &words), "a field of a system too");
-        let path = "of/".repeat(40_000);
+    }
+
+    /// What nobody has looked at can be another host, and so can what is
+    /// behind a tab.
+    #[test]
+    fn an_address_nobody_can_read_whole_is_not_shown() {
+        let path = "of/".repeat(4_000);
         assert_eq!(address(&format!("https://nas.example/{path}")), None);
         assert_eq!(
-            address(&format!("https://nas.example/{}", &path[..90_000])).as_deref(),
+            address(&format!("https://nas.example/{}", &path[..9_000])).as_deref(),
             Some("nas.example")
         );
+        for url in [
+            "https://nas.example\t.evil.example/",
+            "https://nas.example/of\n/",
+            "nas.example\r\n.evil.example",
+        ] {
+            assert_eq!(address(url), None, "{url:?}");
+        }
+        assert_eq!(address("nas.example\n").as_deref(), Some("nas.example"));
     }
 
     /// A value of one sign over and over takes as long as any other of its
@@ -812,10 +823,16 @@ mod tests {
                 "", "https://", "http:\\\\", "HTTPS:\\/", "https:/", "https:", "https:\\\\\\", "smb://", "\\\\",
             ]),
             rest in "[a-c.:@/\\\\?#0-3]{0,12}",
+            more in proptest::sample::select(vec!["", "", "\t@b.c", "\n.c", "long"]),
         ) {
-            let url = format!("{scheme}{rest}");
+            let more = more.replace("long", &"/a".repeat(5_000));
+            let url = format!("{scheme}{rest}{more}");
             let opens = crate::ui::vm::panel::web_url(&url).and_then(|url| Url::parse(&url).ok());
-            if let (Some(shown), Some(opens)) = (address(&url), opens) {
+            let shown = address(&url);
+            // In front of an address a tab is left out.
+            let is_whole = more.is_empty() || scheme.is_empty() && rest.is_empty();
+            proptest::prop_assert!(is_whole || shown.is_none() && opens.is_none());
+            if let (Some(shown), Some(opens)) = (shown, opens) {
                 let port = opens.port().map(|port| format!(":{port}")).unwrap_or_default();
                 let host = format!("{}{port}", opens.host_str().unwrap_or_default());
                 proptest::prop_assert_eq!(shown.as_ref(), host.as_str(), "{}", url);

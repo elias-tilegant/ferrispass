@@ -600,6 +600,13 @@ main:
     more_systems:
       en: More systems
       de: Weitere Systeme
+    # An address with more than 10,000 characters.
+    address_too_long:
+      en: Too long to open
+      de: Zu lang zum Öffnen
+    address_broken:
+      en: Does not open, because there is a tab or a line break in it
+      de: Lässt sich nicht öffnen, weil ein Tabulator oder ein Zeilenumbruch darin steht
     not_shown:
       one:
         en: "%{count} is not shown here"

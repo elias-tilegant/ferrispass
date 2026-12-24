@@ -21,12 +21,12 @@ The rules for new code that reads a vault:
 | the value of an extra field with a certain name | `field` and `said` in the same file. The kinds, the question before a production system and the launch all use them. A sign-in that read more than the question would go where nobody was asked about, so `Logon::read` refuses a value that goes on |
 | a search with every key | `VaultDocument::search_texts`, which the document keeps until something in it changes |
 | many entries by their ids | `AppState::entries_by_key`; `entry_in` goes through the vault for each |
-| what the main window shows of an entry | the functions in `src/ui/vm/main/names.rs`. A value or an address of more than 100,000 bytes is hidden there like a password, because only the whole of it says that it is no secret |
+| what the main window shows of an entry | the functions in `src/ui/vm/main/names.rs`. A value of more than 100,000 bytes and an address of more than 10,000 are hidden there like a password, because only the whole of it says that it is no secret |
 | the name of a field, a folder, a tag or an entry | `names::some_name` and a word for when it gives nothing, such as "Untitled field". Lines, places, chips and buttons in `src/ui/ds/components` panic without a name, also in the release build |
 | saying that a text is exactly another one | `whole` in `src/domain/looked_at.rs`: a text or a field that was cut is never the same as anything |
 | an address on the screen | `without_password` in `src/ui/ds/components/field_card.rs` |
 | an address the browser opens | `web_url` in `src/ui/vm/panel.rs`. The slashes in it come from `src/domain/web_address.rs`, as they do on the screen, so that both are the same address |
-| what kind of address it is, and its host | `start_of_address` in the same file. It is not for the screen: with the end of the host in it, it has the password too |
+| what kind of address it is, and its host | `read` in `src/domain/web_address.rs` first. It refuses an address that is too long, or that has a tab or a line break in it. The host would come from one part of it and the browser would go by another, so such an address has no host on the screen and is not opened |
 | a secret that shows | `line_of_a_secret` in `src/ui/shown.rs`, which leaves no copy behind |
 | sorting by title | `sort_by_cached_key` with `search::by_title` |
 | an icon from a vault | `src/custom_icon.rs`, which draws every icon again as a small picture |
@@ -34,7 +34,7 @@ The rules for new code that reads a vault:
 | why a file did not open, for the window | `UnlockFailure` |
 | why a save did not work | `SaveTrouble` and the sentences in `src/ui/vm/save.rs` |
 
-An address is cut before a password in it is taken out, because it can be long. When the start that is kept ends where a password could stand, nothing after the scheme is shown.
+An address is read whole or not at all. What follows the last `@` in front of the path is its host, so the start of one can name another host than the one that opens, or be the start of a password.
 
 ## What changed on the way into the redesign
 

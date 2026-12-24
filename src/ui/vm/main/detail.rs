@@ -24,6 +24,7 @@ use super::landscape::{self, System, SystemRole};
 use super::rows::{Expiry, expiry};
 use super::{EntryKey, names, words};
 use crate::app::kinds::{KEY_REMOTE_CLIENT, Sid};
+use crate::domain::web_address::{self, Unreadable};
 use crate::domain::{CustomField, FaviconImage, VaultEntry, field, said};
 use crate::i18n::fmt;
 use crate::keepass::SaveTrouble;
@@ -781,7 +782,8 @@ fn fields(
     // A remote access has its address among the facts, unless nobody can tell
     // where the login in it ends. Then it is there and hidden, on any page.
     let address = names::address(&whole.url);
-    if !whole.url.trim().is_empty() && (entry.kind != ListKind::Remote || address.is_none()) {
+    let is_there = web_address::read(&whole.url) != Ok("");
+    if is_there && (entry.kind != ListKind::Remote || address.is_none()) {
         let opens = opens_as_website(whole);
         fields.push(FieldVm::new(
             FieldId::Address,
@@ -837,10 +839,18 @@ fn fields(
     fields
 }
 
-/// How many fields and systems the page does not show.
+/// How many fields and systems the page does not show, and why it neither
+/// shows nor opens an address.
 fn left_out(kind: ListKind, whole: &VaultEntry, line: Option<&LineVm>) -> Vec<Fact> {
     let stops = line.into_iter().flat_map(|line| &line.stops);
-    [
+    let address = web_address::read(&whole.url).err().map(|why| {
+        let why = match why {
+            Unreadable::TooLong => tr!("main.facts.address_too_long"),
+            Unreadable::Broken => tr!("main.facts.address_broken"),
+        };
+        Fact::text(tr!("main.field.address"), why)
+    });
+    let counted = [
         (
             tr!("main.facts.more_fields"),
             whole.custom_fields.len() - gone_through(kind, whole).count(),
@@ -852,8 +862,8 @@ fn left_out(kind: ListKind, whole: &VaultEntry, line: Option<&LineVm>) -> Vec<Fa
     ]
     .into_iter()
     .filter(|(_, count)| *count > 0)
-    .map(|(label, count)| Fact::text(label, tp!("main.facts.not_shown", count)))
-    .collect()
+    .map(|(label, count)| Fact::text(label, tp!("main.facts.not_shown", count)));
+    address.into_iter().chain(counted).collect()
 }
 
 /// The system line of an SAP system, or the systems a remote access leads

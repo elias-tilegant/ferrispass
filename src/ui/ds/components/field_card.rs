@@ -46,8 +46,7 @@ use super::keycap::{keys_text, parse_keys};
 use super::otp::{MASKED_CODE, announced_seconds, ring_canvas, seconds_color, seconds_text};
 use super::secret_field::{MASK, copy_glyph};
 use super::{AccessibilityId, CopyState, OtpSize};
-use crate::app::search::{start_of, whole};
-use crate::domain::web_address::{as_browsers_read_it, with_two_slashes};
+use crate::domain::web_address::{as_browsers_read_it, is_unseen, read, with_two_slashes};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::{ColorSet, dimension};
@@ -253,38 +252,15 @@ const LEFT_OUT: &str = "\u{2026}";
 /// `smb://CORP\nora:geheim@files.example`, and someone who types a domain in
 /// front of the user name means the same in any address.
 ///
-/// Of a very long address it is the start ([`start_of_address`]). What is cut
-/// off may hold one more `@`, so the start is read as if one came next.
+/// Of an address that nobody can read whole ([`read`]) nothing is shown: what
+/// looks like its host may be a part of the login.
 pub fn without_password(address: &str) -> String {
-    let start = start_of_address(address);
-    if whole(address).is_some() {
-        return as_browsers_read_it(&without_password_in(&start)).into_owned();
-    }
-    let shown = without_password_in(&format!("{start}@"));
-    let shown = shown.strip_suffix(LEFT_OUT).unwrap_or(&shown);
-    let shown = shown.strip_suffix('@').unwrap_or(shown);
-    format!("{}{LEFT_OUT}", as_browsers_read_it(shown))
-}
-
-/// As much of an address as says what kind of address it is and which host it
-/// leads to. It can hold a password, so it is not for the screen:
-/// [`without_password`] is.
-///
-/// When what is looked at ends in front of the end of the host, it is the
-/// scheme alone. The rest would read as the host, and it can be the start of a
-/// password.
-pub(crate) fn start_of_address(address: &str) -> String {
-    let start = with_two_slashes(start_of(address).trim_start_matches(is_unseen)).into_owned();
-    if whole(address).is_some() {
-        return start;
-    }
-    let scheme = scheme_length(&start);
-    let host = scheme + slashes(&start[scheme..]);
-    let browsed = opens_in_a_browser(&start[..scheme]);
-    if start[host..].contains(|c| ends_the_host(c, browsed)) {
-        start
-    } else {
-        start[..host].to_string()
+    match read(address) {
+        Ok(address) => {
+            let shown = without_password_in(&with_two_slashes(address));
+            as_browsers_read_it(&shown).into_owned()
+        }
+        Err(_) => LEFT_OUT.to_string(),
     }
 }
 
@@ -338,23 +314,6 @@ fn without_password_in(address: &str) -> String {
 fn slashes(text: &str) -> usize {
     let host = text.trim_start_matches(|c| matches!(c, '/' | '\\') || is_unseen(c));
     text.len() - host.len()
-}
-
-/// White space, control characters and the marks that take no room. A browser
-/// opens an address with some of them in it as if they were not there, and
-/// nobody sees why it should read differently here.
-pub(crate) fn is_unseen(c: char) -> bool {
-    c.is_whitespace()
-        || c.is_control()
-        || matches!(
-            c,
-            '\u{ad}'
-                | '\u{61c}'
-                | '\u{200b}'..='\u{200f}'
-                | '\u{202a}'..='\u{202e}'
-                | '\u{2060}'..='\u{206f}'
-                | '\u{feff}'
-        )
 }
 
 /// Whether `c` ends the host of an address, one that opens in a browser when
@@ -850,19 +809,14 @@ mod tests {
                 "{address:?}"
             );
 
-            // Only the start of a long one is looked at.
-            let long = format!("{space}https://ida:a@secret{}", ".x".repeat(10_000));
-            assert_eq!(start_of_address(&long), "https://");
-            assert_eq!(without_password(&long), "https://\u{2026}");
-            let path = format!(
-                "{space}https://ida:geheim@host.example/{}",
-                "x".repeat(10_000)
-            );
-            assert!(start_of_address(&path).starts_with("https://ida:geheim@host.example/x"));
-            assert_eq!(without_password(&path), "https://ida@host.example\u{2026}");
-            let far = format!("{}https://ida:geheim@host.example", space.repeat(10_000));
-            assert_eq!(start_of_address(&far), "");
-            assert_eq!(without_password(&far), "\u{2026}");
+            // Of one that is too long nobody can say what its host is.
+            for long in [
+                format!("{space}https://ida:a@secret{}", ".x".repeat(10_000)),
+                format!("{space}https://host.example/{}", "x".repeat(10_000)),
+                format!("{}https://ida:geheim@host.example", space.repeat(10_000)),
+            ] {
+                assert_eq!(without_password(&long), "\u{2026}");
+            }
         }
     }
 
