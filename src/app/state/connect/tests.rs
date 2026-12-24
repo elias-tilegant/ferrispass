@@ -281,6 +281,56 @@ fn a_first_copy_does_not_end_another_connection(cx: &mut TestAppContext) {
     }
 }
 
+/// The dialogs for the two files stay open for as long as somebody likes. By
+/// the time a place comes out of them that cannot be, something else can be
+/// under way, and that goes on.
+#[gpui::test]
+fn a_place_that_cannot_be_ends_no_other_connection(cx: &mut TestAppContext) {
+    let drive = tempfile::tempdir().expect("a folder");
+    fake_drive::add(drive.path());
+    let places = [path("Mine"), drive.path().join("New.kdbx")];
+    let others = [
+        (
+            Overlay::Connect,
+            ConnectFlow::Authorizing,
+            Some(sign_in(path("Other"))),
+        ),
+        (
+            Overlay::Connect,
+            ConnectFlow::ICloudTransferring {
+                message: String::new(),
+                publishes: true,
+            },
+            None,
+        ),
+        (Overlay::None, ConnectFlow::Downloading, None),
+    ];
+    for place in places {
+        for (overlay, step, target) in others.clone() {
+            mine_behind_another(cx).update(cx, |state, cx| {
+                state.overlay = overlay.clone();
+                state.connect_flow = Some(step.clone());
+                state.reconnect_target = target;
+                let operation = state.connect_operations.advance();
+                state.connect_icloud_existing("/nowhere/New.kdbx".into(), place.clone(), cx);
+                assert!(state.connect_operations.is_current(operation));
+                let stays = format!("{:?}", Some(step));
+                assert_eq!(format!("{:?}", state.connect_flow), stays);
+                assert_eq!(state.overlay, overlay);
+                assert_ne!(notice(state), "", "and it is said");
+            });
+        }
+        // The page that asked for the place says it itself.
+        mine_behind_another(cx).update(cx, |state, cx| {
+            state.overlay = Overlay::Connect;
+            state.connect_flow = Some(ConnectFlow::ICloudActions);
+            state.connect_icloud_existing("/nowhere/New.kdbx".into(), place.clone(), cx);
+            assert!(matches!(state.connect_flow, Some(ConnectFlow::Failed(_))));
+            assert_eq!(notice(state), "");
+        });
+    }
+}
+
 /// A vault in iCloud Drive gets no copy there, and the dialog of another one
 /// does not say so.
 #[gpui::test]

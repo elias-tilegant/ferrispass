@@ -166,6 +166,17 @@ impl AppState {
         }
     }
 
+    /// The same for what is known before anything has begun. The dialog for a
+    /// file stays open for as long as somebody likes. If something else is being
+    /// connected by then, that goes on.
+    fn cannot_connect(&mut self, why: String) {
+        if matches!(self.connect_flow, None | Some(ConnectFlow::ICloudActions)) {
+            self.connecting_failed(why);
+        } else {
+            self.leave_pending_notice(why);
+        }
+    }
+
     fn say_what_stayed(
         &mut self,
         deleted: gpui::Task<Option<String>>,
@@ -673,7 +684,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if self.is_unlocked_path(&local_path) {
-            self.connecting_failed("That local vault is already open.".into());
+            self.cannot_connect("That local vault is already open.".into());
             cx.notify();
             return;
         }
@@ -681,7 +692,7 @@ impl AppState {
             .parent()
             .is_some_and(crate::sync::icloud::is_icloud_item)
         {
-            self.connecting_failed(
+            self.cannot_connect(
                 "Choose a local destination outside iCloud Drive; FerrisPass keeps a separate working copy."
                     .into(),
             );
@@ -764,7 +775,7 @@ impl AppState {
         }
         if crate::sync::icloud::is_icloud_item(&local_path) {
             let vault = self.name_in_the_list(&local_path);
-            self.connecting_failed(
+            self.cannot_connect(
                 crate::tr!("vault_settings.connect.already_there", vault = vault).into(),
             );
             cx.notify();
