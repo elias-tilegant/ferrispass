@@ -635,6 +635,68 @@ fn a_binding_for_a_parked_vault_never_lands_on_the_active_one() {
     assert!(matches!(state.overlay, Overlay::None));
 }
 
+/// The first pages of the connect dialog offer something for the vault in
+/// front. When another window brings another vault there, they would mean that
+/// one, so they go. Later on the dialog knows its vault, or brings a new one.
+#[test]
+fn an_offer_to_connect_goes_with_its_vault() {
+    let steps = [
+        (None, true),
+        (Some(ConnectFlow::PickProvider), true),
+        (Some(ConnectFlow::ICloudActions), true),
+        (Some(ConnectFlow::Authorizing), false),
+        (Some(ConnectFlow::Downloading), false),
+        (
+            Some(ConnectFlow::ICloudTransferring {
+                message: String::new(),
+                publishes: true,
+            }),
+            false,
+        ),
+        (Some(ConnectFlow::Failed(String::new())), false),
+    ];
+    for (step, goes) in steps {
+        let said = format!("{step:?}");
+        let mut state = AppState::default();
+        let first = PathBuf::from("/tmp/first.kdbx");
+        fresh_open(&mut state, first.clone(), "pw-a");
+        state.overlay = Overlay::Connect;
+        state.connect_flow = step;
+        state.sync_status = SyncStatus::Connecting;
+        state.park_active();
+        assert_eq!(state.overlay == Overlay::None, goes, "{said}");
+        let connects = matches!(state.parked[&first].sync_status, SyncStatus::Connecting);
+        assert_eq!(connects, !goes, "{said}");
+        assert!(!goes || state.connect_flow.is_none(), "{said}");
+    }
+}
+
+/// Whoever gives up a new sign-in or a first copy gives it up for its vault,
+/// also if another one is in front by now.
+#[test]
+fn a_connection_given_up_is_over_in_its_vault() {
+    for signs_in in [true, false] {
+        let mut state = AppState::default();
+        let first = PathBuf::from("/tmp/first.kdbx");
+        fresh_open(&mut state, first.clone(), "pw-a");
+        if signs_in {
+            let binding = fake_binding_for("a@example.invalid", first.clone(), "item-a");
+            state.reconnect_target = Some(binding.config);
+        } else {
+            let operation = state.connect_operations.advance();
+            state.connecting = Some((first.clone(), operation));
+        }
+        state.sync_status = SyncStatus::Connecting;
+        state.park_active();
+        fresh_open(&mut state, PathBuf::from("/tmp/second.kdbx"), "pw-b");
+        state.unwind_connect_flow();
+        assert!(matches!(
+            state.parked[&first].sync_status,
+            SyncStatus::Disconnected
+        ));
+    }
+}
+
 /// Publishing writes the file but runs no revision check, so the vault is
 /// connected, not verified-in-sync. Claiming "Synced just now" hid a
 /// pending upload behind a green pill.

@@ -223,15 +223,15 @@ impl AppState {
         // A reconnect that's abandoned (Cancel / Esc / overlay switch) must
         // not leave its target armed - otherwise the next plain Connect's
         // token would rebind this vault instead of opening the picker.
-        self.reconnect_target = None;
-        if matches!(
-            self.sync_status,
-            SyncStatus::Connecting | SyncStatus::Failed(_)
-        ) {
-            self.sync_status = match &self.sync {
-                Some(_) => SyncStatus::Idle,
-                None => SyncStatus::Disconnected,
-            };
+        let signs_in = self.reconnect_target.take().map(|it| it.local_path);
+        let connects = self.connecting.as_ref().map(|(vault, _)| vault);
+        end_connecting(&mut self.sync_status, self.sync.is_some());
+        // The vault it was for can be behind another one by now, and nothing
+        // else would ever take "Connecting" from it.
+        if let Some(vault) = signs_in.as_ref().or(connects)
+            && let Some(parked) = self.parked.get_mut(vault)
+        {
+            end_connecting(&mut parked.sync_status, parked.sync.is_some());
         }
     }
 
@@ -380,5 +380,16 @@ impl AppState {
     /// parked vaults are still decrypted in memory.
     pub fn has_any_unlocked(&self) -> bool {
         matches!(self.vault, VaultStatus::Open { .. }) || !self.parked.is_empty()
+    }
+}
+
+/// What the connect dialog had pushed onto the status of a vault goes with it.
+fn end_connecting(status: &mut SyncStatus, is_bound: bool) {
+    if matches!(status, SyncStatus::Connecting | SyncStatus::Failed(_)) {
+        *status = if is_bound {
+            SyncStatus::Idle
+        } else {
+            SyncStatus::Disconnected
+        };
     }
 }

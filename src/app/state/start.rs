@@ -120,6 +120,7 @@ impl AppState {
         let copy = crate::app::start::make::free_name(copies, &file);
         // The download fails without it, and says so.
         let _ = std::fs::create_dir_all(copies);
+        self.drop_file_conflict();
         self.overlay = Overlay::Connect;
         self.connect_icloud_existing(file, copy.clone(), cx);
         copy

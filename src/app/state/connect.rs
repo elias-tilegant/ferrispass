@@ -310,15 +310,6 @@ impl AppState {
         matches!(self.vault, VaultStatus::Open { .. }) && self.sync.is_none()
     }
 
-    pub fn active_vault_file_name(&self) -> Option<String> {
-        match &self.vault {
-            VaultStatus::Open { path, .. } => path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned()),
-            _ => None,
-        }
-    }
-
     /// Background polling loop. Runs until token received, code expired,
     /// auth declined, or the user cancels (we observe `connect_flow`
     /// transitioning out of `SigningIn` between iterations).
@@ -678,19 +669,23 @@ impl AppState {
         .detach();
     }
 
-    /// Copy the currently-open local vault to a new iCloud Drive location
-    /// while retaining the local file as the canonical working copy.
-    pub fn publish_active_to_icloud(&mut self, remote_path: PathBuf, cx: &mut Context<Self>) {
-        let (local_path, session) = match (&self.vault, self.active_vault_session_id) {
-            (VaultStatus::Open { path, .. }, Some(vault)) if self.sync.is_none() => (
-                path.clone(),
-                SyncSession {
-                    vault,
-                    binding: self.sync_binding_generation_for(path),
-                },
-            ),
-            _ => return,
+    /// Copy the unlocked local vault at `local_path` to a new iCloud Drive
+    /// location while retaining the local file as the canonical working copy.
+    ///
+    /// It need not be in front any more: while somebody chooses the place,
+    /// another window can bring another vault there.
+    pub fn publish_to_icloud(
+        &mut self,
+        local_path: PathBuf,
+        remote_path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sync_session_for(&local_path) else {
+            return;
         };
+        if self.has_sync_binding_for(&local_path) {
+            return;
+        }
         if crate::sync::icloud::is_icloud_item(&local_path) {
             self.connect_flow = Some(ConnectFlow::Failed(
                 "The open vault already lives in iCloud Drive. Open it through the iCloud provider and choose a separate local working copy."
@@ -732,7 +727,7 @@ impl AppState {
         .detach();
     }
 
-    /// Completion half of `publish_active_to_icloud`, kept out of the spawn
+    /// Completion half of `publish_to_icloud`, kept out of the spawn
     /// closure so a test can run the real callback body against a state where
     /// the user switched vaults meanwhile.
     ///
