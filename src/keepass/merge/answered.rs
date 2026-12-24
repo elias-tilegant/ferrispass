@@ -248,21 +248,30 @@ impl Answered {
     }
 
     /// What was answered here in one way and there in the other, and neither
-    /// side has heard of that.
-    pub(super) fn opposed_to(&self, other: &Self) -> Vec<Choice> {
-        let given = |side: &Self| -> BTreeSet<Choice> {
-            side.all().filter_map(|answer| answer.content).collect()
+    /// side has heard of that. The times are those of the two versions that
+    /// have come out of it.
+    pub(super) fn opposed_to(&self, other: &Self) -> Vec<[i64; 2]> {
+        let given = |side: &Self| -> BTreeMap<Choice, i64> {
+            let every = side.given.iter().flat_map(|(at, answers)| {
+                let choices = answers.iter().filter_map(|answer| answer.content);
+                choices.map(|choice| (choice, *at))
+            });
+            every.collect()
         };
         let [here, there] = [given(self), given(other)];
-        let mut unheard = here.difference(&there).copied().collect::<Vec<_>>();
-        unheard.retain(|choice| {
+        let unheard = here
+            .iter()
+            .filter(|(choice, _)| !there.contains_key(choice));
+        let opposed = unheard.filter_map(|(choice, at)| {
             let opposite = Choice {
                 took: choice.against,
                 against: choice.took,
             };
-            *choice != opposite && there.contains(&opposite) && !here.contains(&opposite)
+            let is_unheard = *choice != opposite && !here.contains_key(&opposite);
+            let other_at = there.get(&opposite).filter(|_| is_unheard)?;
+            Some([*at, *other_at])
         });
-        unheard
+        opposed.collect()
     }
 
     fn moves(&self, time: i64) -> impl Iterator<Item = &Choice> {

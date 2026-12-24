@@ -290,6 +290,26 @@ fn an_answer_counts_although_its_version_has_another_time_now() {
     }
 }
 
+/// Two answers of one second have made two versions of one time. When the next
+/// question is answered in two ways, that time says nothing about what it was.
+#[test]
+fn two_answers_to_what_two_answers_of_one_second_have_made_are_asked_about() {
+    let (mut ours, mut theirs, id) = two_passwords(Some(1));
+    for (db, minute, pin) in [(&mut ours, 5, "1234"), (&mut theirs, 6, "5678")] {
+        change(db, id, minute, |entry| entry.set_protected("PIN", pin));
+    }
+    let [mut one, two] =
+        [Side::Local, Side::Remote].map(|side| answered_at(6, &ours, &theirs, side));
+    set(&mut one, id, 9, fields::PASSWORD, "newer");
+    let here = answered_at(20, &one, &two, Side::Local);
+    let there = answered_at(30, &one, &two, Side::Remote);
+    for (here, there) in [(&here, &there), (&there, &here)] {
+        let question = asked(here, there, &NOBODY_KNOWS());
+        let both = [What::Password, What::Own("PIN".into())];
+        assert_eq!(whats(&question), both);
+    }
+}
+
 /// The vault keeps no versions, so an answer is known by its time only. Somebody
 /// who has not heard of it changes the password in the same second.
 #[test]

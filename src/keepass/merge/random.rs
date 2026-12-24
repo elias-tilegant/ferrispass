@@ -202,6 +202,9 @@ struct World {
     held: HashMap<(EntryId, Option<NaiveDateTime>), [String; 3]>,
     /// The entries that had two versions of one time, wherever they were.
     had_two_of_one_second: HashSet<EntryId>,
+    /// The entries that had a time nobody believes, or were put together when
+    /// the time of the last exchange was one.
+    are_wrongly_dated: BTreeSet<Uuid>,
     /// Entries that lay in the trash of one Mac when another one had deleted
     /// them for good. They go without a question.
     gone_from_the_trash: HashSet<EntryId>,
@@ -298,6 +301,7 @@ impl World {
             excused: RefCell::default(),
             held: HashMap::new(),
             had_two_of_one_second: HashSet::new(),
+            are_wrongly_dated: BTreeSet::new(),
             gone_from_the_trash: HashSet::new(),
             is_resting: false,
             is_restless: false,
@@ -680,8 +684,27 @@ impl World {
         is_one
     }
 
-    fn is_a_wrong_clock(&self) -> bool {
-        self.is_rare(Rare::WrongClock, self.setup.clocks == Clocks::ADayAhead)
+    fn is_a_wrong_clock(&self, id: Uuid) -> bool {
+        self.is_rare(Rare::WrongClock, self.are_wrongly_dated.contains(&id))
+    }
+
+    /// Before two copies are put together.
+    fn note_wrong_times(&mut self, dbs: [&Database; 2], together: Option<NaiveDateTime>) {
+        let believed = self.now + super::MAX_CLOCK_SKEW;
+        let is_wrong = |time: Option<NaiveDateTime>| time.is_some_and(|time| time > believed);
+        for db in dbs {
+            let entries = db.iter_all_entries().filter(|entry| {
+                is_wrong(together)
+                    || super::common::line_of(entry).iter().any(|version| {
+                        let times = &version.times;
+                        is_wrong(times.last_modification) || is_wrong(times.location_changed)
+                    })
+            });
+            let deleted = db.deleted_objects.iter().filter(|(_, at)| is_wrong(**at));
+            self.are_wrongly_dated
+                .extend(entries.map(|entry| entry.id().uuid()));
+            self.are_wrongly_dated.extend(deleted.map(|(id, _)| *id));
+        }
     }
 
     /// Whether the times of two changes say something wrong.
@@ -691,7 +714,12 @@ impl World {
             let entry = self.events[*change].entry;
             self.is_of_one_second(*change) || self.had_two_of_one_second.contains(&entry)
         });
-        self.is_a_wrong_clock() || self.is_rare(Rare::OneSecond, is_one_second)
+        let mut every = heads.into_iter().flatten();
+        let is_wrong = every.any(|change| {
+            let id = self.events[*change].entry.uuid();
+            self.are_wrongly_dated.contains(&id)
+        });
+        self.is_rare(Rare::WrongClock, is_wrong) || self.is_rare(Rare::OneSecond, is_one_second)
     }
 
     /// What the versions cannot tell about these two.
@@ -881,7 +909,6 @@ impl World {
         let story = || self.story();
         let is_judged = !by_0_9_5 && !self.setup.with_0_9_5;
         let keeps_all = self.setup.limit < 0;
-        let is_a_day_ahead = self.setup.clocks == Clocks::ADayAhead;
         // A change can be older than the last exchange and arrive after it.
         let is_misled = self.setup.knows_together && self.setup.has_a_cloud && !keeps_all;
         let mut secrets = secrets_of(merged);
@@ -937,7 +964,10 @@ impl World {
                         assert!(
                             !was_asked
                                 || !keeps_all
-                                || self.is_rare(Rare::AskedByWrongClock, is_a_day_ahead)
+                                || self.is_rare(
+                                    Rare::AskedByWrongClock,
+                                    self.are_wrongly_dated.contains(&id.uuid()),
+                                )
                                 || self.is_hidden([mac, other], [here, there])
                                 || self.is_rare(Rare::InBetween, true),
                             "needless: {}",
@@ -1002,6 +1032,7 @@ impl World {
             let every = db.iter_all_entries();
             self.note_the_times(every.flat_map(|entry| times_of(&entry)).collect());
         }
+        self.note_wrong_times([&local, &remote], known.together);
         if self.is_told {
             self.tell_versions(&local, &remote);
         }
@@ -1073,7 +1104,12 @@ impl World {
                     self.log.push("what came out and what was there".into());
                     self.tell_versions(here, there);
                 }
-                let mut again_asked = again.questions().iter();
+                let mut again_asked = again.questions().iter().filter(|question| {
+                    let (Thing::Entry(id) | Thing::Folder(id)) = question.thing else {
+                        return true;
+                    };
+                    !self.is_a_wrong_clock(id)
+                });
                 // With a full list the version of one side can go. Then the
                 // question has said so.
                 let said_so = |question: &Question| {
@@ -1086,7 +1122,7 @@ impl World {
                     })
                 };
                 assert!(
-                    again_asked.all(said_so) || self.is_a_wrong_clock(),
+                    again_asked.all(said_so),
                     "{:?} is asked again\n{}",
                     again.questions(),
                     self.story()
@@ -1283,7 +1319,7 @@ impl World {
         assert!(
             self.is_short_of_versions()
                 || (self.setup.with_0_9_5 && self.setup.clocks == Clocks::ADayAhead)
-                || self.is_a_wrong_clock(),
+                || self.is_rare(Rare::WrongClock, !self.are_wrongly_dated.is_empty()),
             "they never come to rest\n{}",
             self.story()
         );
@@ -1371,7 +1407,7 @@ impl World {
                     assert!(is_fine, "{value:?} of {id:?} is lost\n{}", story());
                 }
                 Happened::Restored if !self.setup.with_0_9_5 => {
-                    let is_fine = db.entry(id).is_some() || self.is_a_wrong_clock();
+                    let is_fine = db.entry(id).is_some() || self.is_a_wrong_clock(id.uuid());
                     assert!(is_fine, "{id:?} was taken back\n{}", story());
                 }
                 _ => {}

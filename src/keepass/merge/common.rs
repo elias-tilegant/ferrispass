@@ -406,14 +406,13 @@ impl<'l> Lines<'l, '_> {
     /// one's too. For everything else what they hold has to do then.
     pub(super) fn about(&mut self, part: Part<&'l str>, is_secret: bool) -> Option<Story<'l>> {
         let [ours, theirs] = &mut self.0;
-        // Two people have answered one question in two ways.
+        // Two people have answered one question in two ways. What has come out
+        // of it says whether it was about this part. The versions they had to
+        // choose from do not: two of them can have one time.
         let opposed = ours.answered.opposed_to(&theirs.answered);
-        let mut is_about_it = |choice: Choice| {
-            let [took, against] = [choice.took, choice.against].map(|time| {
-                let held = ours.held_then(time, part);
-                held.or_else(|| theirs.held_then(time, part))
-            });
-            took.is_none() || against.is_none() || took != against
+        let mut is_about_it = |[here, there]: [i64; 2]| {
+            let made = [ours.held_then(here, part), theirs.held_then(there, part)];
+            made.contains(&None) || made[0] != made[1]
         };
         if is_secret && opposed.into_iter().any(&mut is_about_it) {
             return None;
