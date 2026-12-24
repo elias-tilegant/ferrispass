@@ -304,7 +304,7 @@ impl MainView {
 
     fn step(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) -> Then {
         if self.menu.is_some() {
-            self.move_in_menu(delta, cx);
+            self.move_in_menu(delta, window, cx);
             return Then::Done;
         }
         if !self.keys_mean_the_list(window, cx) {
@@ -317,7 +317,7 @@ impl MainView {
 
     fn step_to_end(&mut self, last: bool, window: &mut Window, cx: &mut Context<Self>) -> Then {
         if self.menu.is_some() {
-            self.move_to_end_of_menu(last, cx);
+            self.move_to_end_of_menu(last, window, cx);
             return Then::Done;
         }
         if !self.keys_mean_the_list(window, cx) {

@@ -5,21 +5,29 @@
 //! characters and the marks that turn the writing direction. That function
 //! also cuts at 60 characters, which is right for the name of a vault in one
 //! line and wrong for a note. The functions here clean with it and cut where
-//! this window has to, or not at all.
+//! this window has to.
 
 use gpui::SharedString;
-use url::Url;
 
-use crate::app::kinds::{KEY_LINE, KEY_ROLE, KEY_SID};
-use crate::domain::{CustomField, VaultEntry};
+use crate::app::kinds::{self, KEY_LINE, KEY_ROLE, KEY_SID};
+use crate::app::search::rank::identifier_view;
+use crate::app::search::{start_of, whole};
+use crate::domain::{CustomField, VaultEntry, web_address};
 use crate::launch::sap::{KEY_CLIENT, KEY_EXPERT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER};
-use crate::ui::vm::panel::{NAME_MAX, display_untrusted, shown_fields};
+use crate::ui::shown::paragraphs;
+use crate::ui::vm::panel::{NAME_MAX, display_untrusted};
 
 /// The most characters of a title, a user or a host this window holds. The
 /// view cuts to the width it has and VoiceOver reads the whole name, so this
 /// is no matter of looks: it only keeps a name of a million characters out
 /// of every row.
 const LONGEST: usize = 200;
+
+/// The most of a value or an address this window looks at, in bytes. A longer
+/// one is hidden like a password. The checks below read a value many times,
+/// for every entry and with every change of the vault, and nobody wrote so
+/// much by hand; but only the whole of a value says that it is no secret.
+const LOOKED_AT: usize = 100_000;
 
 /// `text` cleaned and whole.
 pub(super) fn cleaned(text: &str) -> String {
@@ -38,12 +46,14 @@ pub(super) fn cleaned(text: &str) -> String {
     out
 }
 
-/// A name for one place in the window, without spaces around it.
+/// A name for one place in the window, without spaces around it. Of a very
+/// long text it reads only the start.
 pub(super) fn name(text: &str) -> SharedString {
-    let shown = cleaned(text);
+    let shown = cleaned(start_of(text));
     let shown = shown.trim();
     match shown.char_indices().nth(LONGEST) {
-        None => shown.to_string().into(),
+        None if whole(text).is_some() => shown.to_string().into(),
+        None => format!("{shown}\u{2026}").into(),
         Some((end, _)) => format!("{}\u{2026}", shown[..end].trim_end()).into(),
     }
 }
@@ -54,11 +64,12 @@ pub(super) fn some_name(text: &str) -> Option<SharedString> {
     (!shown.is_empty()).then_some(shown)
 }
 
-/// A note, cleaned line by line and never cut. The line breaks stay, a tab
-/// becomes a space, and empty lines at both ends go. `None` for a note that
-/// says nothing.
+/// A note, cleaned line by line. The line breaks stay, a tab becomes a space,
+/// and empty lines at both ends go. `None` for a note that says nothing. Only
+/// one that nobody has written is cut ([`paragraphs`]); the vault keeps the
+/// whole.
 pub(super) fn notes(text: &str) -> Option<SharedString> {
-    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let text = paragraphs(text).replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<String> = text
         .split('\n')
         .map(|line| cleaned(&line.replace('\t', " ")).trim_end().to_string())
@@ -75,10 +86,11 @@ pub(super) fn notes(text: &str) -> Option<SharedString> {
 /// nobody's screen.
 ///
 /// `None` when there is no address, and when nobody can tell for certain
-/// which part of it is the host. The page then says that there is an address
-/// and hides it like a password.
+/// which part of it is the host, as in one that cannot be read whole
+/// ([`web_address::read`]). The page then says that there is an address and
+/// hides it like a password.
 pub(super) fn address(url: &str) -> Option<SharedString> {
-    let url = url.trim();
+    let url = &*web_address::with_two_slashes(web_address::read(url).ok()?);
     if url.is_empty() || is_a_seed(url) {
         return None;
     }
@@ -95,11 +107,7 @@ pub(super) fn address(url: &str) -> Option<SharedString> {
     if url[end..].contains('@') && !only_names_a_profile(&url[start..end], &url[end..]) {
         return None;
     }
-    let parsed = match Url::parse(url) {
-        Err(url::ParseError::RelativeUrlWithoutBase) => Url::parse(&format!("https://{url}")),
-        parsed => parsed,
-    }
-    .ok()?;
+    let parsed = web_address::parsed(url)?;
     let Some(host) = parsed.host_str() else {
         // `sap.example:8000/start` reads like the scheme `sap.example`. The
         // number is a port or a PIN, so only what is before it is shown.
@@ -173,16 +181,20 @@ fn authority(text: &str) -> (usize, usize) {
 
 // ---------------------------------------------- secrets nobody marked --
 
-/// What the window shows of an entry: `shown_fields`, and of the fields
-/// somebody added only those that hold no secret. An SAP system without a
-/// protected password in its host reads the same as one whose host is
-/// protected.
+/// What the window reads of an entry to say what it is: the copy the search
+/// makes for that ([`identifier_view`]), without the fields that hold a secret.
+/// An SAP system without a protected password in its host reads the same as one
+/// whose host is protected.
 pub(super) fn shown(entry: &VaultEntry) -> VaultEntry {
-    let mut shown = shown_fields(entry);
-    shown
-        .custom_fields
-        .retain(|field| !holds_a_secret(&field.key, &field.value));
-    shown
+    let holds_none = |field: &&CustomField| !holds_a_secret(&field.key, &field.value);
+    VaultEntry {
+        // The whole of a value says whether it holds one, not its start.
+        custom_fields: kinds::unprotected_fields(entry)
+            .filter(holds_none)
+            .cloned()
+            .collect(),
+        ..identifier_view(entry)
+    }
 }
 
 /// Whether a field somebody added has to stay hidden although the vault does
@@ -193,7 +205,9 @@ pub(super) fn shown(entry: &VaultEntry) -> VaultEntry {
 /// the eye still shows it and a copy still takes it; a password that was
 /// shown cannot be taken back.
 pub(super) fn holds_a_secret(key: &str, value: &str) -> bool {
-    !is_read_for_sap(key) && names_a_secret(key)
+    key.len() > LOOKED_AT
+        || value.len() > LOOKED_AT
+        || !is_read_for_sap(key) && names_a_secret(key)
         || !is_plain(value)
             && (is_a_seed(value)
                 || carries_a_login(value)
@@ -202,6 +216,12 @@ pub(super) fn holds_a_secret(key: &str, value: &str) -> bool {
                 || names_its_secret(value)
                 || is_a_command_with_a_password(value)
                 || is_a_route_with_a_password(value))
+}
+
+/// Whether nothing is in `text`. A text that is too long to look at has
+/// something in it, if only blanks.
+pub(super) fn is_blank(text: &str) -> bool {
+    text.len() <= LOOKED_AT && text.trim().is_empty()
 }
 
 /// Whether a field somebody added is hidden: because the vault says so, or
@@ -455,8 +475,9 @@ fn carries_a_token(text: &str) -> bool {
             .split(['/', '\\', '?', '#', '&', ';', ',', ':', '='])
             .collect();
         let said = |(at, _): (usize, &str)| {
-            let value = tail[at + 1..].split(['&', ';', '#']).next();
-            value.is_some_and(|value| !value.is_empty()) && is_name(name_before(&tail, at))
+            let value = tail[at + 1..].chars().next();
+            value.is_some_and(|sign| !['&', ';', '#'].contains(&sign))
+                && is_name(name_before(&tail, at))
         };
         parts
             .iter()
@@ -604,10 +625,12 @@ fn is_a_uuid(word: &str) -> bool {
 /// Whether a text names a secret and says it: `password=secret`,
 /// `Password: secret`, `key=...&step=30`, or a private key.
 fn names_its_secret(text: &str) -> bool {
+    // Something is said after every sign but the ones at the end.
+    let said = text.trim_end();
     text.to_lowercase().contains("private key")
-        || text.match_indices(['=', ':']).any(|(at, _)| {
-            !text[at + 1..].trim().is_empty() && names_a_secret(name_before(text, at))
-        })
+        || said
+            .match_indices(['=', ':'])
+            .any(|(at, _)| at + 1 < said.len() && names_a_secret(name_before(text, at)))
 }
 
 /// The name in front of the sign at `at`: "Password" of `Password = secret`.
@@ -652,7 +675,7 @@ fn is_a_route_with_a_password(text: &str) -> bool {
 
 /// The scheme of an address, `ssh` or `https`, in lower case.
 pub(super) fn scheme(url: &str) -> Option<String> {
-    let (scheme, _) = url.trim().split_once("://")?;
+    let (scheme, _) = start_of(url).trim().split_once("://")?;
     Some(scheme.to_ascii_lowercase())
 }
 
@@ -669,6 +692,94 @@ mod tests {
         assert!(name(&long).ends_with('\u{2026}'));
         let fits = "ü".repeat(LONGEST);
         assert_eq!(name(&fits), fits, "a long name stays whole");
+    }
+
+    /// A small file can hold a text of a hundred million letters. Every name is
+    /// read again with every change of the vault.
+    #[test]
+    fn of_a_very_long_text_only_the_start_is_read() {
+        let blanks = " ".repeat(20_000);
+        assert_eq!(name(&format!("NHP{blanks}100")), "NHP\u{2026}");
+        assert_eq!(name(&format!("{blanks}NHP")), "\u{2026}");
+        let line = "Wartung sonntags. ";
+        let note = notes(&line.repeat(1_000_000)).expect("a note");
+        assert!(note.starts_with(line) && note.ends_with('\u{2026}'));
+        assert!(note.len() < 101_000, "{} bytes", note.len());
+    }
+
+    /// Somebody copied the address with what stood before it.
+    #[test]
+    fn a_password_behind_a_space_never_shows() {
+        for sign in [
+            " ", "\t", "\n", "\u{a0}", "\u{200b}", "\u{feff}", "\u{7}", "\u{2066}",
+        ] {
+            for front in [sign.to_string(), sign.repeat(12_000)] {
+                for address_of in [
+                    "https://ida:geheim@nas.example/x",
+                    "//ida:geheim@nas.example",
+                ] {
+                    let shown = address(&format!("{front}{address_of}"));
+                    let shown = shown.unwrap_or_default();
+                    assert!(
+                        ["", "nas.example"].contains(&&*shown),
+                        "{sign:?}: {shown:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Whether a value is a secret nobody can say of a part of it, so one that
+    /// is too long to look at is hidden.
+    #[test]
+    fn what_is_too_long_to_look_at_is_hidden() {
+        let words = "Raum 417 ".repeat(20_000);
+        assert!(!holds_a_secret("Ort", &words[..90_000]));
+        assert!(holds_a_secret("Ort", &words));
+        assert!(holds_a_secret(&words, "Raum 417"));
+        assert!(holds_a_secret(KEY_HOST, &words), "a field of a system too");
+    }
+
+    /// What nobody has looked at can be another host, and so can what is
+    /// behind a tab.
+    #[test]
+    fn an_address_nobody_can_read_whole_is_not_shown() {
+        let path = "of/".repeat(4_000);
+        assert_eq!(address(&format!("https://nas.example/{path}")), None);
+        assert_eq!(
+            address(&format!("https://nas.example/{}", &path[..9_000])).as_deref(),
+            Some("nas.example")
+        );
+        for url in [
+            "https://nas.example\t.evil.example/",
+            "https://nas.example/of\n/",
+            "nas.example\r\n.evil.example",
+        ] {
+            assert_eq!(address(url), None, "{url:?}");
+        }
+        assert_eq!(address("nas.example\n").as_deref(), Some("nas.example"));
+    }
+
+    /// Ten times the signs take ten times as long, and not a hundred times: the
+    /// text is gone through once, not once for each sign in it.
+    #[test]
+    fn many_signs_that_could_name_a_secret_take_no_time() {
+        for sign in ["=", "a=", ":", " =", "/x=y"] {
+            let best_of_five = |length: usize| {
+                let many = sign.repeat(length / sign.len());
+                let value = format!("{}{}", &many[..length / 2], " ".repeat(length / 2));
+                let address = format!("https://nas.example/?{many}");
+                let ask = || {
+                    let start = std::time::Instant::now();
+                    holds_a_secret("Ort", &value);
+                    holds_a_secret("Ort", &address);
+                    start.elapsed()
+                };
+                (0..5).map(|_| ask()).min().expect("five rounds")
+            };
+            let (long, longer) = (best_of_five(9_000), best_of_five(90_000));
+            assert!(longer < 40 * long, "{sign}: {longer:?} after {long:?}");
+        }
     }
 
     #[test]
@@ -704,8 +815,37 @@ mod tests {
             // The number may be a PIN and no port.
             ("sap.example:8000/start?pw=geheim", "sap.example"),
             ("nora:4711", "nora"),
+            ("https:\\\\portal.example\\team", "portal.example"),
+            ("https:\\\\nora:geheim@host.example\\x", "host.example"),
         ] {
             assert_eq!(address(url).as_deref(), Some(shown), "{url}");
+        }
+    }
+
+    proptest::proptest! {
+        /// The page names the host the browser goes to, whichever way
+        /// somebody typed the slashes.
+        #[test]
+        fn a_website_opens_at_the_host_the_page_shows(
+            scheme in proptest::sample::select(vec![
+                "", "https://", "http:\\\\", "HTTPS:\\/", "https:/", "https:", "https:\\\\\\", "smb://", "\\\\",
+            ]),
+            rest in "[a-c.:@/\\\\?#0-3]{0,12}",
+            more in proptest::sample::select(vec!["", "", "\t@b.c", "\n.c", "long"]),
+        ) {
+            let more = more.replace("long", &"/a".repeat(5_000));
+            let url = format!("{scheme}{rest}{more}");
+            let opens = crate::ui::vm::panel::web_url(&url);
+            let shown = address(&url);
+            // In front of an address a tab is left out.
+            let is_whole = more.is_empty() || scheme.is_empty() && rest.is_empty();
+            proptest::prop_assert!(is_whole || shown.is_none() && opens.is_none());
+            if let (Some(shown), Some(opens)) = (shown, opens) {
+                proptest::prop_assert!(web_address::tests::host_by_the_rfc(&opens).is_some());
+                let authority = opens.split(['/', '?', '#']).nth(2).unwrap_or_default();
+                let host = authority.rsplit('@').next().unwrap_or_default();
+                proptest::prop_assert_eq!(&*shown, host, "{}", url);
+            }
         }
     }
 

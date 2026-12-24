@@ -64,7 +64,7 @@ fn every_live_selection_hides_deleted_entries() {
         LibrarySelection::AllItems,
         LibrarySelection::Favorites,
         LibrarySelection::TotpEnabled,
-        LibrarySelection::Tag("Work".to_string()),
+        LibrarySelection::Tag("Work".into()),
     ] {
         assert_eq!(
             ids(&selection),

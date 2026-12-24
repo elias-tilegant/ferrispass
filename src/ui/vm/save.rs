@@ -80,6 +80,15 @@ pub fn not_saved(trouble: SaveTrouble, locked: bool) -> NotSaved {
             tr!("save.why.file_too_large", limit = "250 MB"),
             tr!("save.next.file_too_large"),
         ),
+        SaveTrouble::TooMuch => (tr!("save.why.too_much"), tr!("save.next.too_much")),
+        SaveTrouble::FileTooMuch => (
+            tr!("save.why.file_too_much"),
+            tr!("save.next.file_too_much"),
+        ),
+        SaveTrouble::FileTooDeep => (
+            tr!("save.why.file_too_deep"),
+            tr!("save.next.file_too_deep"),
+        ),
         SaveTrouble::FileTooCostly => (
             tr!("save.why.file_too_costly"),
             tr!("save.next.file_too_costly"),
@@ -119,7 +128,10 @@ fn in_short(trouble: SaveTrouble) -> SharedString {
         SaveTrouble::NoVault => tr!("save.short.no_vault"),
         SaveTrouble::CostQuestion => tr!("save.short.cost_question"),
         SaveTrouble::TooLarge => tr!("save.short.too_large"),
+        SaveTrouble::TooMuch => tr!("save.short.too_much"),
         SaveTrouble::FileTooLarge => tr!("save.short.file_too_large"),
+        SaveTrouble::FileTooMuch => tr!("save.short.file_too_much"),
+        SaveTrouble::FileTooDeep => tr!("save.short.file_too_deep"),
         SaveTrouble::FileTooCostly => tr!("save.short.file_too_costly"),
         SaveTrouble::SecondName => tr!("save.short.second_name"),
         SaveTrouble::OldFormat => tr!("save.short.old_format"),
@@ -194,7 +206,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::keepass::Remedy;
 
-    pub(crate) const ALL: [SaveTrouble; 17] = [
+    pub(crate) const ALL: [SaveTrouble; 20] = [
         SaveTrouble::NoRoom,
         SaveTrouble::InUse,
         SaveTrouble::Unconfirmed,
@@ -208,7 +220,10 @@ pub(crate) mod tests {
         SaveTrouble::NoVault,
         SaveTrouble::CostQuestion,
         SaveTrouble::TooLarge,
+        SaveTrouble::TooMuch,
         SaveTrouble::FileTooLarge,
+        SaveTrouble::FileTooMuch,
+        SaveTrouble::FileTooDeep,
         SaveTrouble::FileTooCostly,
         SaveTrouble::SecondName,
         SaveTrouble::OldFormat,
@@ -244,6 +259,7 @@ pub(crate) mod tests {
                 tr!("save.next.other_key"),
                 tr!("save.next.cost_question"),
                 tr!("save.next.too_large"),
+                tr!("save.next.too_much"),
             ]
             .contains(&not_saved(trouble, false).next);
             let locked = not_saved(trouble, true);

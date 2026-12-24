@@ -277,6 +277,24 @@ fn entries_with_one_password_stand_next_to_each_other() {
     assert_eq!(order, [0, 3, 1, 2]);
 }
 
+/// Entries with one password are sorted by the title of the first of them. That
+/// title can be long, and there can be tens of thousands of entries, so it
+/// must not be there once for each of them.
+#[test]
+fn a_long_title_is_sorted_by_once() {
+    let mut entries: Vec<VaultEntry> = (0..1_000)
+        .map(|number| entry(&number.to_string(), "me", ""))
+        .collect();
+    // It comes before the others, so the set is named after it.
+    entries[0].title = "!".to_string() + &"\u{c4}".repeat(1_500_000);
+    let all: Vec<Checked> = entries.iter().map(|one| checked(one, "pw")).collect();
+    let start = std::time::Instant::now();
+    let found = check(&all, &now());
+    let taken = start.elapsed();
+    assert_eq!(found.shown.len(), 1_000);
+    assert!(taken.as_millis() < 1_000, "{taken:?}");
+}
+
 /// The password of an entry with a hidden notice is still the password of
 /// another login.
 #[test]

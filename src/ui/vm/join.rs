@@ -22,7 +22,7 @@ use crate::sync::auth;
 use crate::sync::graph::DriveItemHit;
 use crate::sync::link::Keeper;
 use crate::sync::shared_vault::{Account, RemotePlace, Stop, place_of};
-use crate::ui::vm::panel::{display_untrusted, vault_name};
+use crate::ui::vm::panel::{display_untrusted, vault_name, web_url};
 use crate::{tp, tr};
 
 /// What stands below the field with the link.
@@ -143,8 +143,11 @@ fn minutes_left(code: &Code, now: SystemTime) -> Option<usize> {
     (left > 0).then(|| left.div_ceil(60) as usize)
 }
 
-/// `https://microsoft.com/devicelogin` without what nobody types.
+/// `https://microsoft.com/devicelogin` as the browser opens it, without what
+/// nobody types.
 fn page_name(address: &str) -> SharedString {
+    let opens = web_url(address);
+    let address = opens.as_deref().unwrap_or(address);
     let name = address.strip_prefix("https://").unwrap_or(address);
     display_untrusted(name.strip_prefix("www.").unwrap_or(name))
 }

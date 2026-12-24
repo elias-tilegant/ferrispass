@@ -312,7 +312,7 @@ impl ListPane {
 }
 
 impl Render for ListPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
         {
             self.drawn += 1;
@@ -380,13 +380,15 @@ impl Render for ListPane {
             .child(zone)
             .children(head)
             .children(results)
-            .children(hanging(main, MenuKind::Kinds, &this, cx).map(|menu| {
-                div()
-                    .absolute()
-                    .top(u(under_the_pick))
-                    .right(px(dimension::SPACE_8))
-                    .child(menu)
-            }))
+            .children(
+                hanging(main, MenuKind::Kinds, &this, window, cx).map(|menu| {
+                    div()
+                        .absolute()
+                        .top(u(under_the_pick))
+                        .right(px(dimension::SPACE_8))
+                        .child(menu)
+                }),
+            )
     }
 }
 

@@ -99,7 +99,7 @@ pub use custom_icon::CustomIcon;
 pub use ferris::{
     BreathPhase, Ferris, FerrisMoment, FirstStar, Holds, LOCK_SCREEN_WIDTH, Ride, WakeUp,
 };
-pub use field_card::FieldCard;
+pub use field_card::{FieldCard, without_password};
 pub use fitted_text::{FittedText, GivesWay};
 pub use otp::{OtpRing, OtpSize};
 pub use result_list::{ListSelection, ResultList, ResultsDrawn, move_selection, select_by_number};

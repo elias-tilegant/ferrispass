@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct VaultSnapshot {
     pub root: VaultGroup,
@@ -7,6 +9,10 @@ pub struct VaultSnapshot {
     /// Trash sidebar to surface deleted entries and by the detail panel to
     /// branch the action footer (Restore / Delete forever vs. Edit / Delete).
     pub recycle_bin_id: Option<String>,
+    /// Every tag the live entries carry, alphabetical. Kept here because the
+    /// sidebar shows them in every frame, and to collect them it takes all
+    /// tags of all entries.
+    pub tags: Vec<TagRow>,
 }
 
 impl std::fmt::Debug for VaultSnapshot {
@@ -88,7 +94,10 @@ pub struct VaultEntry {
     pub starred: bool,
     pub favicon: Favicon,
     pub strength: Strength,
-    pub group_path: Vec<String>,
+    /// The names of the groups the entry is in, from the outermost to its own.
+    /// All entries of a group share one list, and the lists share the names: a
+    /// copy for each entry would make gigabytes out of one long name.
+    pub group_path: Arc<[Arc<str>]>,
     /// `true` when this entry sits inside the Recycle Bin group. Lets the UI
     /// swap the action footer (Restore + Delete forever) without having to
     /// re-walk the group tree per render.
@@ -142,7 +151,8 @@ impl std::fmt::Debug for VaultEntry {
 pub struct TagRow {
     /// Lowercased spelling. Selection and the row's element id use this, so
     /// neither moves when a differently-cased spelling appears or leaves.
-    pub key: String,
+    /// Shared, because the row hands it to its click handler in every frame.
+    pub key: Arc<str>,
     /// What to show. Follows the vault's own spelling and may change.
     pub label: String,
     /// How many live entries carry this tag, counted once per entry.
@@ -297,6 +307,7 @@ impl VaultSnapshot {
         Self {
             entry_count: root.entry_count(),
             group_count: root.group_count(),
+            tags: root.live_tags(),
             root,
             recycle_bin_id: None,
         }
@@ -355,53 +366,6 @@ impl VaultSnapshot {
             .into_iter()
             .filter(|entry| entry.tags.iter().any(|t| t.eq_ignore_ascii_case(tag)))
             .collect()
-    }
-
-    /// Every tag the live entries actually carry, with how many use it,
-    /// alphabetical. Excludes the `Favorite` marker, which the star and the
-    /// Favorites view already represent.
-    ///
-    /// The sidebar used to render a hard-coded "Personal" and "Work"
-    /// regardless of the vault, so clicking either in a vault that had never
-    /// heard of them produced an empty list with no explanation.
-    ///
-    /// Grouped case-insensitively to match `entries_with_tag`: with
-    /// case-sensitive rows, "Work" and "work" appeared as two entries whose
-    /// counts were each too low, and clicking either one selected both sets.
-    ///
-    /// Each row carries the lowercase key it was grouped by, which is what
-    /// selection and the row's identity use, and a label to display. The
-    /// label is the alphabetically first spelling in the vault and can
-    /// therefore change as entries come and go; the key it is shown under
-    /// cannot, so a selected tag stays selected.
-    ///
-    /// Counts are of entries, not of occurrences. An entry tagged both "Work"
-    /// and "work" is one entry, and the count has to agree with what
-    /// selecting the row lists.
-    pub fn tags(&self) -> Vec<TagRow> {
-        let mut rows: std::collections::BTreeMap<String, TagRow> =
-            std::collections::BTreeMap::new();
-        for entry in self.live_entries() {
-            let mut counted: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-            for tag in &entry.tags {
-                if tag.eq_ignore_ascii_case(crate::keepass::FAVORITE_TAG) {
-                    continue;
-                }
-                let key = tag.to_lowercase();
-                let row = rows.entry(key.clone()).or_insert_with(|| TagRow {
-                    key,
-                    label: tag.clone(),
-                    entry_count: 0,
-                });
-                if tag < &row.label {
-                    row.label = tag.clone();
-                }
-                if counted.insert(tag.to_lowercase()) {
-                    row.entry_count += 1;
-                }
-            }
-        }
-        rows.into_values().collect()
     }
 
     /// Entries that have a TOTP secret configured. Drives the sidebar's
@@ -520,6 +484,53 @@ impl VaultGroup {
         entries
     }
 
+    /// Every tag the live entries actually carry, with how many use it,
+    /// alphabetical. Excludes the `Favorite` marker, which the star and the
+    /// Favorites view already represent.
+    ///
+    /// The sidebar used to render a hard-coded "Personal" and "Work"
+    /// regardless of the vault, so clicking either in a vault that had never
+    /// heard of them produced an empty list with no explanation.
+    ///
+    /// Grouped case-insensitively to match `entries_with_tag`: with
+    /// case-sensitive rows, "Work" and "work" appeared as two entries whose
+    /// counts were each too low, and clicking either one selected both sets.
+    ///
+    /// Each row carries the lowercase key it was grouped by, which is what
+    /// selection and the row's identity use, and a label to display. The
+    /// label is the alphabetically first spelling in the vault and can
+    /// therefore change as entries come and go; the key it is shown under
+    /// cannot, so a selected tag stays selected.
+    ///
+    /// Counts are of entries, not of occurrences. An entry tagged both "Work"
+    /// and "work" is one entry, and the count has to agree with what
+    /// selecting the row lists.
+    fn live_tags(&self) -> Vec<TagRow> {
+        let mut rows: std::collections::BTreeMap<Arc<str>, TagRow> =
+            std::collections::BTreeMap::new();
+        for entry in self.live_entries_recursive() {
+            let mut counted = std::collections::BTreeSet::new();
+            for tag in &entry.tags {
+                if tag.eq_ignore_ascii_case(crate::keepass::FAVORITE_TAG) {
+                    continue;
+                }
+                let key: Arc<str> = tag.to_lowercase().into();
+                let row = rows.entry(Arc::clone(&key)).or_insert_with(|| TagRow {
+                    key: Arc::clone(&key),
+                    label: tag.clone(),
+                    entry_count: 0,
+                });
+                if tag < &row.label {
+                    row.label = tag.clone();
+                }
+                if counted.insert(key) {
+                    row.entry_count += 1;
+                }
+            }
+        }
+        rows.into_values().collect()
+    }
+
     /// Every entry below this group that is not in the Recycle Bin.
     pub fn live_entries_recursive(&self) -> Vec<&VaultEntry> {
         let mut entries = Vec::new();
@@ -584,7 +595,7 @@ impl VaultEntry {
             starred: false,
             favicon: Favicon::default(),
             strength: Strength::default(),
-            group_path: Vec::new(),
+            group_path: Arc::default(),
             in_recycle_bin: false,
             auto_type_enabled: true,
             auto_type_windows: Vec::new(),
@@ -623,7 +634,7 @@ mod tests {
         let snapshot = VaultSnapshot::new(root);
 
         assert_eq!(
-            snapshot.tags(),
+            snapshot.tags,
             vec![TagRow {
                 key: "work".into(),
                 label: "Work".into(),
@@ -655,7 +666,7 @@ mod tests {
         let snapshot = VaultSnapshot::new(root);
 
         assert_eq!(
-            snapshot.tags(),
+            snapshot.tags,
             vec![TagRow {
                 key: "work".into(),
                 label: "WoRk".into(),
@@ -686,7 +697,7 @@ mod tests {
         };
         let snapshot = VaultSnapshot::new(root);
 
-        let rows = snapshot.tags();
+        let rows = &snapshot.tags;
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].entry_count, 2);
         assert_eq!(
@@ -709,7 +720,7 @@ mod tests {
             entries: vec![upper.clone()],
             ..VaultGroup::default()
         };
-        let before = VaultSnapshot::new(root).tags();
+        let before = VaultSnapshot::new(root).tags;
 
         let mut lower = entry("b", "Payroll");
         lower.tags = vec!["Work".into()];
@@ -722,7 +733,7 @@ mod tests {
             entries: vec![upper, lower, earlier],
             ..VaultGroup::default()
         };
-        let after = VaultSnapshot::new(root).tags();
+        let after = VaultSnapshot::new(root).tags;
 
         assert_eq!(before[0].key, after[0].key, "the identity does not move");
         assert_eq!(before[0].label, "Work");

@@ -214,7 +214,7 @@ pub(super) fn never() -> String {
 }
 
 /// Where the folders of the vault begin.
-pub(super) fn top_level() -> String {
+pub fn top_level() -> String {
     tr!("save.two_versions.value.top_level").to_string()
 }
 
@@ -226,18 +226,22 @@ pub(super) fn no_folder() -> String {
     tr!("save.two_versions.value.no_folder").to_string()
 }
 
-/// Folders one inside the other, the outermost first. That one is the vault
-/// itself and often has no name, so it is no step of its own then.
-pub fn place(folders: &[String]) -> String {
-    let steps: Vec<String> = folders
-        .iter()
+/// The names of folders one inside the other, the outermost first. That one is
+/// the vault itself and often has no name, so it is no step of its own then.
+pub fn steps<'a>(folders: impl Iterator<Item = &'a str>) -> Vec<Cow<'a, str>> {
+    folders
         .enumerate()
-        .filter_map(|(depth, name)| match (depth, name.as_str()) {
+        .filter_map(|(depth, name)| match (depth, name) {
             (0, "") => None,
-            (_, "") => Some(unnamed_folder()),
-            (_, name) => Some(name.to_string()),
+            (_, "") => Some(unnamed_folder().into()),
+            (_, name) => Some(name.into()),
         })
-        .collect();
+        .collect()
+}
+
+/// Folders one inside the other in one text, with all of their names.
+pub(super) fn place(folders: &[String]) -> String {
+    let steps = steps(folders.iter().map(String::as_str));
     match steps.is_empty() {
         true => top_level(),
         false => steps.join(" > "),

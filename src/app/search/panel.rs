@@ -15,6 +15,7 @@
 //! customers, say. [`twins`] counts them for every row, so the bar can
 //! say so for whichever row is selected.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use chrono::{DateTime, Local};
@@ -28,8 +29,8 @@ use crate::domain::{VaultEntry, VaultSnapshot};
 /// Pure: it reads the snapshot and the times of last use, and nothing else.
 pub fn rank_for_panel<'a>(
     snapshot: &'a VaultSnapshot,
-    query: &'a str,
-    last_used: &'a HashMap<String, DateTime<Local>>,
+    query: &str,
+    last_used: &HashMap<String, DateTime<Local>>,
 ) -> Vec<Ranked<'a>> {
     if !query.trim().is_empty() {
         return rank(RankInput::new(snapshot, query, last_used));
@@ -42,7 +43,7 @@ pub fn rank_for_panel<'a>(
     };
 
     let mut favorites: Vec<&VaultEntry> = live.iter().copied().filter(|e| e.starred).collect();
-    favorites.sort_by(|a, b| by_title(a, b));
+    favorites.sort_by_cached_key(|&entry| by_title(entry));
 
     let mut recent: Vec<&VaultEntry> = live
         .iter()
@@ -50,19 +51,14 @@ pub fn rank_for_panel<'a>(
         .filter(|entry| !entry.starred && last_used.contains_key(&entry.id))
         .collect();
     // The most recent first; the title settles two uses at the same moment.
-    recent.sort_by(|a, b| {
-        last_used
-            .get(&b.id)
-            .cmp(&last_used.get(&a.id))
-            .then_with(|| by_title(a, b))
-    });
+    recent.sort_by_cached_key(|&entry| (Reverse(last_used.get(&entry.id)), by_title(entry)));
 
     let mut rest: Vec<&VaultEntry> = live
         .iter()
         .copied()
         .filter(|entry| !entry.starred && !last_used.contains_key(&entry.id))
         .collect();
-    rest.sort_by(|a, b| by_title(a, b));
+    rest.sort_by_cached_key(|&entry| by_title(entry));
 
     favorites
         .into_iter()
@@ -194,14 +190,14 @@ mod tests {
         assert!(!rank_for_panel(&snapshot, "nh", &last_used).is_empty());
     }
 
-    /// The quick access panel works out on its own which rows the query
-    /// names exactly (`ui::vm::panel::names_exactly`): it gets the rows
-    /// without their tiers, and this module is out of its reach. For
-    /// titles, SAP systems named in the title or in the fields, a system
-    /// named in a protected field, and queries in other case and spacing, it
-    /// agrees with the tier the search gives every row it lists.
+    /// The quick access panel gets its rows without their tiers and asks
+    /// [`names_exactly`] about each. For titles, SAP systems named in the
+    /// title or in the fields, a system named in a protected field, and
+    /// queries in other case and spacing, that agrees with the tier the
+    /// search gives every row it lists.
     #[test]
     fn names_exactly_as_the_search_does() {
+        use crate::app::search::rank::names_exactly;
         use crate::domain::CustomField;
         let field = |key: &str, value: &str, protected: bool| CustomField {
             key: key.to_string(),
@@ -276,7 +272,7 @@ mod tests {
                 compared += 1;
                 found_exact += usize::from(exact);
                 let entry = snapshot.find_entry(&id).expect("a listed entry");
-                if crate::ui::vm::panel::names_exactly(entry, query) != exact {
+                if names_exactly(entry, query) != exact {
                     differ.push(format!("{query:?} and {id}: the search says {exact}"));
                 }
             }

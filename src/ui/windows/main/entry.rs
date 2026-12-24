@@ -4,6 +4,7 @@
 //! view and never the list. A secret is read from the vault for the frame it
 //! is drawn in, and nothing here keeps it.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui::{
@@ -30,6 +31,7 @@ use crate::ui::ds::components::main_window::{
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
+use crate::ui::vm;
 use crate::ui::vm::main::{
     DetailVm, Does, EntryKey, FieldId, FieldValue, FieldVm, LineVm, ListKind, Notice, Page,
     ProductionQuestion, SystemRole,
@@ -212,6 +214,7 @@ impl On<'_> {
                 self.main,
                 MenuKind::Entry,
                 self.this,
+                window,
                 cx,
             ),
         ]
@@ -516,10 +519,8 @@ impl On<'_> {
         }
     }
 
-    fn facts(&self) -> Option<Facts> {
-        let facts: Vec<_> = self
-            .page
-            .facts
+    fn fact_lines(&self, id: &'static str, facts: &[vm::main::Fact]) -> Option<Facts> {
+        let facts: Vec<_> = facts
             .iter()
             .map(|fact| {
                 if fact.identifier {
@@ -529,7 +530,7 @@ impl On<'_> {
                 }
             })
             .collect();
-        (!facts.is_empty()).then(|| Facts::new("main-facts", self.shape, facts))
+        (!facts.is_empty()).then(|| Facts::new(id, self.shape, facts))
     }
 
     /// When the entry was changed. How many versions came before is said and
@@ -683,12 +684,15 @@ impl PagePane {
         }
         let ids: Vec<FieldId> = page.fields.iter().map(|field| field.id.clone()).collect();
         // What another entry had, or this one before a change, is no stop any
-        // more, and nothing gives the keyboard to a line that is gone.
-        self.lines.retain(|(id, _)| ids.contains(id));
+        // more, and nothing gives the keyboard to a line that is gone. No two
+        // lines share a stop, which would hold the keyboard on its way back: a
+        // vault has each field of an entry once.
+        let mut before: HashMap<FieldId, FocusHandle> = self.lines.drain(..).collect();
         for id in &ids {
-            if self.line_focus(id).is_none() {
-                self.lines.push((id.clone(), cx.focus_handle()));
-            }
+            let focus = before
+                .entry(id.clone())
+                .or_insert_with(|| cx.focus_handle());
+            self.lines.push((id.clone(), focus.clone()));
         }
         let code = code_at(page);
         // Nothing counts down for a seed nobody can read, or under a dialog.
@@ -713,7 +717,7 @@ impl PagePane {
         let fields = (0..ids.len()).filter_map(|at| match &ticking {
             Some(line) if code == Some(at) => Some(line.clone().into_any_element()),
             _ => Some(
-                on.field(at, self.line_focus(&ids[at]), cx)?
+                on.field(at, Some(&self.lines[at].1), cx)?
                     .into_any_element(),
             ),
         });
@@ -744,7 +748,8 @@ impl PagePane {
             .children(before)
             .children(fields)
             .children(page.line.as_ref().map(|line| on.system_line(line)))
-            .children(on.facts())
+            .children(on.fact_lines("main-left-out", &page.left_out))
+            .children(on.fact_lines("main-facts", &page.facts))
             .children(after)
             .children(on.changed());
         let mut column = EntryColumn::new(

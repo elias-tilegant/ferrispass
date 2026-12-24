@@ -302,6 +302,42 @@ fn an_entry_that_is_gone_leads_to_the_overview() {
     assert!(!window.titles().contains(&"Ticketportal"));
 }
 
+/// The page knows an entry of another vault by its place among all entries. A
+/// vault that loses some, or that is closed, moves the ones behind it, and the
+/// places have to be new ones before the list asks for them.
+#[test]
+fn a_vault_that_is_not_shown_can_lose_entries_and_be_closed() {
+    let mut two = two_vaults();
+    two.window.go_to_security();
+    let all = ["NHP 100", "Portal", "Shop", "Ticketportal"];
+    let titles = |window: &Window| {
+        let mut titles: Vec<String> = window.titles().iter().map(ToString::to_string).collect();
+        titles.sort_unstable();
+        titles
+    };
+    assert_eq!(titles(&two.window), all);
+
+    let gone = ["NHP 100", "Ticketportal"].map(|title| two.window.listed(title));
+    two.window.state.show_for_test(two.first);
+    for key in gone {
+        two.window
+            .change(|document| document.delete_entry_permanent(key.as_str()))
+            .expect("deleted");
+    }
+    two.window.state.show_for_test(two.second);
+    two.window.refresh();
+    assert_eq!(titles(&two.window), ["Portal", "Shop"]);
+
+    two.window.state.close_for_test(two.first);
+    two.window.refresh();
+    assert_eq!(two.window.vm.apart(), Some(Apart::Security));
+    assert_eq!(
+        titles(&two.window),
+        [""; 0],
+        "its password is in no other vault"
+    );
+}
+
 #[test]
 fn a_search_goes_through_the_vault_and_comes_back() {
     let mut window = two_vaults().window;
