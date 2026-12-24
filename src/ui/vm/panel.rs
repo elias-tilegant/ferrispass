@@ -1982,15 +1982,19 @@ pub const NAME_MAX: usize = 60;
 /// turn the writing direction, and cut after [`NAME_MAX`] characters. The
 /// open panel and the locked panel both show names through it.
 pub fn display_untrusted(text: &str) -> SharedString {
-    let mut shown: String = text
-        .chars()
-        .filter(|c| !c.is_control() && !turns_direction(*c))
-        .collect();
+    let mut shown = as_it_reads(text);
     if shown.chars().count() > NAME_MAX {
         shown = shown.chars().take(NAME_MAX).collect();
         shown.push('\u{2026}');
     }
     shown.into()
+}
+
+/// The same without the cut, for the paper: a name has to be whole there.
+pub fn as_it_reads(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control() && !turns_direction(*c))
+        .collect()
 }
 
 /// The marks that turn the writing direction around, so that a name could

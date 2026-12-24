@@ -1624,7 +1624,7 @@ const SAME_OPENING: usize = 4;
 
 /// One message in several forms, of which a page shows the one that fits. To
 /// the rule they are one text, as the two forms of a plural are.
-const FORMS: [&str; 2] = ["start.place.where", "start.ready.vault"];
+const FORMS: [&str; 2] = ["start.ready.vault", "start.where"];
 
 /// The first words of `text`, lower case, placeholders as `%`. `None` for a
 /// text too short to compare.

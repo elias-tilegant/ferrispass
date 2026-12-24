@@ -73,19 +73,29 @@ Somebody pastes a link to a file in SharePoint or OneDrive, signs in to Microsof
 
 | What stands in the way | Where it leads |
 |---|---|
-| the organization has to allow the app, or blocks codes | "Your IT can help", with a text to copy: the organization, the app ID and the permissions |
-| the account may not open the file | the account that was used, and another one to try |
+| the organization has to allow the app, or blocks codes | "The IT can help", with a text to copy: the organization, the app ID and the permissions |
+| Microsoft refuses, and nobody knows of an organization | what somebody can try: a new code, another account, asking whoever manages the account |
+| the account may not open the file, or not search for files | the account that was used, and another one to try |
 | no vault behind the link | back to the link, with what kind it has to be |
-| the code ran out | the same page with a button for a new code. The button works before that as well, and the old code counts no more |
-| Microsoft cannot be reached, or is busy | the same page, and it can be tried again |
+| a vault of the list is gone | the list, which can be asked for again |
+| the code ran out | the same page without the code and with a button for a new one. The button works before that as well, and the old code counts no more |
+| Microsoft cannot be reached, or is busy | the same page, and it can be tried again. After the sign-in that is the page that looks for the vault, so nobody signs in twice |
+
+An organization, its IT and SharePoint are named only if the link or the account has brought them, or if Microsoft asks for an administrator.
 
 "Is this the right one?" shows the name, the place, the organization, when the file was saved, and the account. Another organization is a sign and a sentence and no barrier.
 
-Whoever sends a link can choose every name in its address except the host. So "the same as your account" and "Your OneDrive" are said only when Microsoft has told which organization is the one of the account: `GET /me/drive` gives the address of its own OneDrive, and the host in it is compared. The permission for files covers that request. If the account has a license for OneDrive and nobody has opened it yet, Microsoft sets it up at this moment. For a guest, a private account, an account without a OneDrive, and if there is no answer, the page names the host and says when that is fine, and compares nothing. An organization with OneDrives in several regions has several hosts. Its files elsewhere get the same careful sentence.
+Whoever sends a link can choose every name in its address except the host. So "the same as your account" and "Your OneDrive" are said only when Microsoft has told which organization is the one of the account: `GET /me/drive` gives the address of its own OneDrive, and the host in it is compared. The permission for files covers that request. If the account has a license for OneDrive and nobody has opened it yet, Microsoft sets it up at this moment. If that is another organization, or for a guest, the page says that it is a different one. For a private account, an account without a OneDrive, and if there is no answer, it names the host and compares nothing. Each time it says when a strange host is fine. An organization with OneDrives in several regions has several hosts, and its files in another region are taken for those of a different one.
 
 The token is in memory while the pages are open, and goes with a lock. A lock also ends a sign-in that somebody is still in the browser for. Every question has a number that only goes up, so no answer from before a lock counts after it. All tests run against a server and a keychain inside the test. A test that asks any other address, or the keychain of macOS, fails.
 
 To check with a real account: what `/me/drive` says for an account at work, a private one and one without a OneDrive, a link from "Copy link" in SharePoint and in OneDrive, one from another organization as a guest, one to a private OneDrive, an organization that has not allowed the app, and whether the list finds anything for a private account.
+
+## What the pages say
+
+The sentences that depend on something come from `src/ui/vm/start.rs` and `src/ui/vm/join.rs`. Names of files, folders, sites and accounts come from outside and can say anything. They lose what turns the line around, are cut after 60 characters, and stand in quotation marks within a sentence. On the paper they are whole.
+
+The tests go through every page with every combination of facts and in both languages: no sentence that is not so, none twice, no empty line, no name without its quotation marks.
 
 ## Left to check on a Mac
 

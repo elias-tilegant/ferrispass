@@ -12,11 +12,12 @@ join:
       en: Paste the link you were given. A link to the file in SharePoint or OneDrive works as well.
       de: Füg den Link ein, den du bekommen hast. Ein Link zur Datei in SharePoint oder OneDrive passt auch.
     second_vault:
-      en: It becomes a second vault next to %{vault}.
-      de: Er wird ein zweiter Tresor neben %{vault}.
+      en: It becomes a second vault next to “%{vault}”.
+      de: Er wird ein zweiter Tresor neben „%{vault}“.
+    # What is behind it, only Microsoft knows.
     points_to:
-      en: The link points to a file in %{keeper}.
-      de: Der Link zeigt auf eine Datei in %{keeper}.
+      en: This link leads to %{keeper}.
+      de: Dieser Link führt zu %{keeper}.
     odd:
       title:
         en: FerrisPass cannot use this link.
@@ -26,11 +27,14 @@ join:
         en: There is no vault behind this link.
         de: Hinter diesem Link ist kein Tresor.
       what_helps:
-        en: It has to lead to a file in SharePoint or OneDrive. They offer “Copy link” for that.
-        de: Er muss zu einer Datei in SharePoint oder OneDrive führen. Dort gibt es dafür „Link kopieren“.
+        en: It has to lead to the file of the vault in SharePoint or OneDrive. They offer “Copy link” for that.
+        de: Er muss zur Datei des Tresors in SharePoint oder OneDrive führen. Dort gibt es dafür „Link kopieren“.
       why_not:
         en: The link does not lead to a file
         de: Der Link führt nicht zu einer Datei
+      no_vault_why_not:
+        en: The link leads to no vault
+        de: Hinter dem Link ist kein Tresor
     nothing_yet:
       en: No link has been pasted yet
       de: Noch ist kein Link eingefügt
@@ -76,8 +80,8 @@ join:
       en: Enter this code
       de: Gib diesen Code ein
     text:
-      en: Your browser shows %{page}. Microsoft asks for the code there, and then for your account.
-      de: Im Browser ist %{page} offen. Dort fragt Microsoft nach dem Code und dann nach deinem Konto.
+      en: Type it in your browser, at “%{page}”. After that, Microsoft asks for your account.
+      de: Tipp ihn im Browser auf „%{page}“ ein. Danach fragt Microsoft nach deinem Konto.
     waiting:
       en: Waiting for you to sign in...
       de: Wartet auf deine Anmeldung ...
@@ -106,22 +110,89 @@ join:
     new:
       en: Get a new code
       de: Neuen Code holen
-  # Only the IT of the organization can go on from here. The first sentence is
-  # "msg.consent_missing".
+    # In place of the first title, once it has expired.
+    over:
+      title:
+        en: Code expired
+        de: Code abgelaufen
+      text:
+        en: They are only good for a few minutes. With a new one you go on in the browser.
+        de: Codes gelten nur ein paar Minuten. Mit einem neuen geht es im Browser weiter.
+    # And after "Get a new code", until it is there.
+    on_its_way:
+      title:
+        en: A new code is on its way
+        de: Ein neuer Code kommt
+      text:
+        en: The one before no longer counts.
+        de: Der vorige zählt nicht mehr.
+  # Between the browser and the vault.
+  looking:
+    title:
+      en: You are signed in
+      de: Du bist angemeldet
+    for_the_link:
+      en: Now FerrisPass looks for the vault.
+      de: Jetzt sucht FerrisPass den Tresor.
+    for_the_list:
+      en: Now the vaults come that your account has access to.
+      de: Jetzt kommen die Tresore, auf die dein Konto Zugriff hat.
+    # Above what went wrong.
+    stopped:
+      en: Only the vault is still missing.
+      de: Nur der Tresor fehlt noch.
+    again:
+      en: Try again
+      de: Erneut versuchen
+  # Microsoft refused the sign-in. An organization and its IT are named only
+  # if the link or the account belongs to one.
   blocked:
     title:
-      en: Your IT can help
+      en: The IT can help
       de: Hier hilft die IT
+    # Without a name for it this is "msg.consent_missing".
+    has_to_allow:
+      en: The organization “%{organization}” may have to allow FerrisPass first.
+      de: Die Organisation „%{organization}“ muss FerrisPass vielleicht erst erlauben.
     or_code:
       en: Or it blocks signing in with a code.
       de: Oder sie sperrt Anmeldungen mit einem Code.
+    # For everybody else.
+    nobody:
+      title:
+        en: Microsoft said no
+        de: Microsoft hat abgelehnt
+      text:
+        en: Only the browser says why. This is what you can try.
+        de: Warum, steht nur im Browser. Das kannst du versuchen.
+      code:
+        title:
+          en: The code
+          de: Der Code
+        text:
+          en: It is only good for a few minutes. If you sign in again, you get a new one.
+          de: Er gilt nur ein paar Minuten. Meldest du dich noch mal an, bekommst du einen neuen.
+      account:
+        title:
+          en: The account
+          de: Das Konto
+        text:
+          en: It has to be the one that has access to the vault.
+          de: Es muss das sein, das auf den Tresor Zugriff hat.
+      managed:
+        title:
+          en: Somebody else
+          de: Jemand anderes
+        text:
+          en: If somebody manages your account for you, they may have to allow FerrisPass first.
+          de: Verwaltet jemand dein Konto für dich, muss diese Person FerrisPass vielleicht erst erlauben.
     letter:
       title:
-        en: Text for your IT
+        en: Text for the IT
         de: Text für die IT
       text:
-        en: I would like to use a KeePass vault in %{keeper} with FerrisPass. Please approve the app for our organization and allow signing in with a device code.
-        de: Ich möchte mit FerrisPass auf einen KeePass-Tresor in %{keeper} zugreifen. Bitte gebt die App für unsere Organisation frei und erlaubt die Anmeldung mit einem Gerätecode.
+        en: I would like to use a KeePass vault with FerrisPass. Please approve the app for the organization and allow signing in with a device code.
+        de: Ich möchte mit FerrisPass einen KeePass-Tresor benutzen. Bitte gebt die App für die Organisation frei und erlaubt die Anmeldung mit einem Gerätecode.
       app:
         en: App ID
         de: App-ID
@@ -132,7 +203,7 @@ join:
         en: Copy text
         de: Text kopieren
     then:
-      en: Once your IT has agreed, sign in here again.
+      en: Once the IT has agreed, sign in here again.
       de: Hat die IT zugestimmt, meldest du dich hier noch einmal an.
     sign_in_again:
       en: Sign in again
@@ -143,11 +214,15 @@ join:
       de: Hier fehlt dir der Zugriff
     # Without the name of a site. With one it is "msg.no_access_read".
     file:
-      en: This account may not open the file. Ask the person who invited you to share it with you.
-      de: Dieses Konto darf die Datei nicht öffnen. Bitte die Person, die dich eingeladen hat, sie für dich freizugeben.
+      en: This account may not open the file. Ask its owner to share it with you.
+      de: Dieses Konto darf die Datei nicht öffnen. Bitte die Person, der sie gehört, sie für dich freizugeben.
+    # Without a link, when the account may not even look for files.
+    search:
+      en: Searching for files is not allowed for this account. It can still work with a link to the file.
+      de: Dieses Konto darf nicht nach Dateien suchen. Mit einem Link zur Datei kann es trotzdem gehen.
     other_account:
-      en: The invitation may be for a different one.
-      de: Vielleicht gilt die Einladung für ein anderes.
+      en: Maybe another account of yours has access.
+      de: Vielleicht hat ein anderes Konto von dir Zugriff.
     again:
       en: Try again
       de: Noch mal versuchen
@@ -159,21 +234,21 @@ join:
       en: Which vault?
       de: Welcher Tresor?
     text:
-      en: "KeePass files your account has access to: %{account}"
-      de: "KeePass-Dateien, auf die dein Konto Zugriff hat: %{account}"
+      en: "These are the KeePass files that\n“%{account}” has access to."
+      de: "Das sind die KeePass-Dateien, auf die\n„%{account}“ Zugriff hat."
     search:
       en: Search
       de: Suchen
     nothing_fits:
-      en: No vault with this name
-      de: Kein Tresor mit diesem Namen
+      en: No matching vault
+      de: Kein passender Tresor
     none:
       title:
         en: No vault found
         de: Kein Tresor gefunden
       text:
-        en: "Microsoft finds no KeePass file your account has access to: %{account}"
-        de: "Microsoft findet keine KeePass-Datei, auf die dein Konto Zugriff hat: %{account}"
+        en: "Microsoft finds no KeePass file that\n“%{account}” has access to."
+        de: "Microsoft findet keine KeePass-Datei, auf die\n„%{account}“ Zugriff hat."
       link:
         title:
           en: With a link
@@ -222,14 +297,18 @@ join:
     private_hint:
       en: It is in a private OneDrive. If you are not sure whose it is, ask first.
       de: Er liegt in einem privaten OneDrive. Bist du nicht sicher, wessen es ist, frag kurz nach.
+    unknown_hint:
+      en: Microsoft does not say whose it is. If you are not sure, ask first.
+      de: Microsoft sagt nicht, wem er gehört. Bist du nicht sicher, frag kurz nach.
     saved:
       en: Last saved
-      de: Gespeichert
+      de: Zuletzt gespeichert
     account:
       en: Your account
       de: Dein Konto
+    # Also below the place of a new vault in iCloud Drive.
     copy_kept:
-      en: An encrypted copy is kept on this Mac, so that you can get at everything offline.
+      en: An encrypted copy will be kept on this Mac, so that you can get at everything offline.
       de: Eine verschlüsselte Kopie kommt auf diesen Mac, damit du auch offline an alles herankommst.
     take:
       en: Use this one
@@ -248,9 +327,6 @@ join:
     own_one_drive:
       en: Your OneDrive
       de: Dein OneDrive
-    either:
-      en: SharePoint or OneDrive
-      de: SharePoint oder OneDrive
   when:
     today:
       en: today at %{time}
@@ -258,10 +334,10 @@ join:
     yesterday:
       en: yesterday at %{time}
       de: gestern um %{time}
-  # On the lock screen of the vault.
+  # On the lock screen of the vault. It can be somebody's own as well.
   its_password:
-    en: It has a master password of its own. You get it from the person who shares it with you.
-    de: Er hat ein eigenes Master-Passwort. Du bekommst es von der Person, die ihn mit dir teilt.
+    en: "It has a master password of its own, not the one for Microsoft.\nIf somebody shares it with you, ask them for it."
+    de: "Er hat ein eigenes Master-Passwort, nicht das von Microsoft.\nTeilt ihn jemand mit dir, frag dort danach."
   trouble:
     offline:
       en: Microsoft cannot be reached. Check your connection and try again.
@@ -269,6 +345,11 @@ join:
     busy:
       en: Microsoft is busy right now. Wait a minute and try again.
       de: Microsoft hat gerade viel zu tun. Warte eine Minute und versuch es noch einmal.
+    # A vault of the list.
+    gone:
+      en: This vault is no longer there.
+      de: Diesen Tresor gibt es dort nicht mehr.
+    # Microsoft, the disk or something else.
     unknown:
-      en: Microsoft did not answer the way it should. Try again.
-      de: Microsoft hat nicht so geantwortet wie erwartet. Versuch es noch einmal.
+      en: That did not work. Try again.
+      de: Das hat nicht geklappt. Versuch es noch einmal.

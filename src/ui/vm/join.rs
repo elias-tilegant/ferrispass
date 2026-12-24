@@ -7,6 +7,8 @@
 //!   request went to, not the one in the text of a mail.
 //! - Another organization is no error. Suppliers, customers and families
 //!   share this way, so there is a sign and a sentence and no barrier.
+//! - An organization, its IT and SharePoint are named only if the link or the
+//!   account has brought them. Most people have none of the three.
 
 use std::path::Path;
 use std::time::SystemTime;
@@ -14,7 +16,7 @@ use std::time::SystemTime;
 use chrono::{DateTime, Local};
 use gpui::SharedString;
 
-use crate::app::start::join::{Code, Join};
+use crate::app::start::join::{Code, Join, Page, Refusal};
 use crate::i18n::fmt;
 use crate::sync::auth;
 use crate::sync::graph::DriveItemHit;
@@ -63,6 +65,7 @@ pub fn link_page(join: &Join) -> LinkPage {
     LinkPage {
         why_not: match (join.link(), join.typed().trim()) {
             (Some(_), _) if !join.link_is_odd() => None,
+            (Some(_), _) => Some(tr!("join.link.odd.no_vault_why_not")),
             (_, "") => Some(tr!("join.link.nothing_yet")),
             _ => Some(tr!("join.link.odd.why_not")),
         },
@@ -77,50 +80,60 @@ fn keeper_name(keeper: Keeper) -> SharedString {
     }
 }
 
-/// Where the vault is, as far as that is known before the sign-in.
-fn kept_in(join: &Join) -> SharedString {
-    match join.link() {
-        Some(link) if !join.is_without_link() => keeper_name(link.keeper()),
-        _ => tr!("join.place.either"),
-    }
-}
-
 /// The sentence of the page before the browser.
 pub fn sign_in_text(join: &Join) -> SharedString {
-    if join.is_without_link() {
-        tr!("join.sign_in.without_link")
-    } else {
-        tr!("join.sign_in.text", keeper = kept_in(join))
+    match join.link_in_use() {
+        Some(link) => tr!("join.sign_in.text", keeper = keeper_name(link.keeper())),
+        None => tr!("join.sign_in.without_link"),
     }
 }
 
 /// The page with the code.
 #[derive(Clone, PartialEq, Eq)]
 pub struct CodePage {
-    /// Empty while a new one is on its way.
-    pub code: SharedString,
+    pub title: SharedString,
     pub text: SharedString,
-    /// How long the code is good for, or that it no longer is. In the second
-    /// case the button is "Get a new code".
-    pub valid: SharedString,
-    pub has_expired: bool,
+    pub code: CodeIs,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum CodeIs {
+    /// Somebody types it in the browser, and FerrisPass waits for that.
+    Good {
+        letters: SharedString,
+        /// How long it is good for.
+        valid: SharedString,
+    },
+    /// Microsoft was asked for a new one.
+    OnItsWay,
+    /// The button is "Get a new code".
+    Over,
 }
 
 pub fn code_page(join: &Join, now: SystemTime) -> Option<CodePage> {
     let code = join.code()?;
+    if !code.is_there() {
+        return Some(CodePage {
+            title: tr!("join.code.on_its_way.title"),
+            text: tr!("join.code.on_its_way.text"),
+            code: CodeIs::OnItsWay,
+        });
+    }
     let left = minutes_left(code, now).filter(|_| join.trouble() != Some(Stop::CodeExpired));
-    // Nobody has to type anything while a new one is on its way, nor once
-    // Microsoft has let them in.
-    let is_needed = code.is_there() && join.account().is_none();
-    Some(CodePage {
-        code: code.code.clone().into(),
-        text: tr!("join.code.text", page = page_name(&code.address)),
-        valid: match left {
-            _ if !is_needed => SharedString::default(),
-            Some(minutes) => tp!("join.code.valid", minutes),
-            None => tr!("join.code.expired"),
+    Some(match left {
+        Some(minutes) => CodePage {
+            title: tr!("join.code.title"),
+            text: tr!("join.code.text", page = page_name(&code.address)),
+            code: CodeIs::Good {
+                letters: code.code.clone().into(),
+                valid: tp!("join.code.valid", minutes),
+            },
         },
-        has_expired: is_needed && left.is_none(),
+        None => CodePage {
+            title: tr!("join.code.over.title"),
+            text: tr!("join.code.over.text"),
+            code: CodeIs::Over,
+        },
     })
 }
 
@@ -136,27 +149,96 @@ fn page_name(address: &str) -> SharedString {
     display_untrusted(name.strip_prefix("www.").unwrap_or(name))
 }
 
-/// The page where only the IT can help.
+/// After the sign-in, while Microsoft looks for the vault.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BlockedPage {
+pub struct LookingPage {
     pub text: SharedString,
-    /// What is asked of the IT, and the lines below it.
-    pub letter: SharedString,
-    pub facts: Vec<(SharedString, SharedString)>,
+    /// Why there is no answer. Then the button is "Try once more", and before
+    /// that there is nothing to press.
+    pub trouble: Option<SharedString>,
 }
 
-impl BlockedPage {
-    /// All of it, for a mail.
-    pub fn to_copy(&self) -> String {
-        let facts = (self.facts.iter()).map(|(name, fact)| format!("{name}: {fact}\n"));
-        format!("{}\n\n{}", self.letter, facts.collect::<String>())
+pub fn looking_page(join: &Join) -> LookingPage {
+    let has_link = join.link_in_use().is_some();
+    LookingPage {
+        text: match (join.trouble(), has_link) {
+            (Some(_), _) => tr!("join.looking.stopped"),
+            (None, true) => tr!("join.looking.for_the_link"),
+            (None, false) => tr!("join.looking.for_the_list"),
+        },
+        trouble: join.trouble().map(trouble),
     }
 }
 
+/// The page for a sign-in that Microsoft refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockedPage {
+    pub title: SharedString,
+    pub text: SharedString,
+    pub way: WayOn,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WayOn {
+    /// There is an organization, and somebody there can change it.
+    Ask(Letter),
+    /// Nobody knows of one. What a person can try, line by line.
+    Try(Vec<(SharedString, SharedString)>),
+}
+
+/// What is asked of the IT, and the lines below it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Letter {
+    pub text: SharedString,
+    pub facts: Vec<(SharedString, SharedString)>,
+}
+
+impl Letter {
+    /// All of it, for a mail.
+    pub fn to_copy(&self) -> String {
+        let facts = (self.facts.iter()).map(|(name, fact)| format!("{name}: {fact}\n"));
+        format!("{}\n\n{}", self.text, facts.collect::<String>())
+    }
+}
+
+/// The organization of the vault, or else the one of the account.
+fn organization(join: &Join) -> Option<SharedString> {
+    let of_the_link = join.link_in_use().and_then(|link| link.organization());
+    let of_the_account = || {
+        let one_drive = join.account()?.one_drive.as_ref()?;
+        Some(one_drive.organization.clone())
+    };
+    let host = of_the_link.or_else(of_the_account)?;
+    Some(display_untrusted(&host))
+}
+
 pub fn blocked_page(join: &Join) -> BlockedPage {
-    let organization = (join.link().filter(|_| !join.is_without_link()))
-        .and_then(|link| link.organization())
-        .map(|host| (tr!("join.found.organization"), host.into()));
+    let organization = organization(join);
+    let is_managed = join.refusal() == Some(Refusal::ForTheAdministrator);
+    if organization.is_none() && !is_managed {
+        return BlockedPage {
+            title: tr!("join.blocked.nobody.title"),
+            text: tr!("join.blocked.nobody.text"),
+            way: WayOn::Try(vec![
+                (
+                    tr!("join.blocked.nobody.code.title"),
+                    tr!("join.blocked.nobody.code.text"),
+                ),
+                (
+                    tr!("join.blocked.nobody.account.title"),
+                    tr!("join.blocked.nobody.account.text"),
+                ),
+                (
+                    tr!("join.blocked.nobody.managed.title"),
+                    tr!("join.blocked.nobody.managed.text"),
+                ),
+            ]),
+        };
+    }
+    let has_to_allow = match &organization {
+        Some(host) => tr!("join.blocked.has_to_allow", organization = host),
+        None => tr!("msg.consent_missing"),
+    };
     let app = (
         tr!("join.blocked.letter.app"),
         SharedString::from(auth::client_id()),
@@ -165,27 +247,40 @@ pub fn blocked_page(join: &Join) -> BlockedPage {
         tr!("join.blocked.letter.permissions"),
         SharedString::from(auth::SCOPE.replace(' ', ", ")),
     );
+    let organization = organization.map(|host| (tr!("join.found.organization"), host));
     BlockedPage {
-        text: format!(
-            "{} {}",
-            tr!("msg.consent_missing"),
-            tr!("join.blocked.or_code")
-        )
-        .into(),
-        letter: tr!("join.blocked.letter.text", keeper = kept_in(join)),
-        facts: (organization.into_iter())
-            .chain([app, permissions])
-            .collect(),
+        title: tr!("join.blocked.title"),
+        text: format!("{has_to_allow} {}", tr!("join.blocked.or_code")).into(),
+        way: WayOn::Ask(Letter {
+            text: tr!("join.blocked.letter.text"),
+            facts: (organization.into_iter())
+                .chain([app, permissions])
+                .collect(),
+        }),
     }
 }
 
-/// The sentence for an account that may not open the file. The account itself
-/// is a row of the page.
-pub fn no_access_text(join: &Join) -> SharedString {
-    match join.link().and_then(|link| link.site()) {
-        Some(site) => tr!("msg.no_access_read", site = display_untrusted(&site)),
-        None => tr!("join.no_access.file"),
-    }
+/// The page for an account that may not do what somebody wants.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoAccessPage {
+    pub text: SharedString,
+    pub account: SharedString,
+    /// Only the one of the link.
+    pub organization: Option<SharedString>,
+}
+
+pub fn no_access_page(join: &Join) -> Option<NoAccessPage> {
+    let link = join.link_in_use();
+    Some(NoAccessPage {
+        text: match (join.refusal(), link.and_then(|link| link.site())) {
+            (Some(Refusal::ToSearch), _) => tr!("join.no_access.search"),
+            (_, Some(site)) => tr!("msg.no_access_read", site = display_untrusted(&site)),
+            _ => tr!("join.no_access.file"),
+        },
+        account: display_untrusted(&join.account()?.address),
+        organization: (link.and_then(|link| link.organization()))
+            .map(|host| display_untrusted(&host)),
+    })
 }
 
 /// "Is this the right one?"
@@ -193,7 +288,8 @@ pub fn no_access_text(join: &Join) -> SharedString {
 pub struct FoundPage {
     pub vault: SharedString,
     pub file: SharedString,
-    pub place: SharedString,
+    /// `None` if its address does not say.
+    pub place: Option<SharedString>,
     pub organization: Option<Organization>,
     /// Below the rows, with the sign for attention.
     pub hint: Option<SharedString>,
@@ -214,9 +310,12 @@ pub fn found_page(join: &Join, now: DateTime<Local>) -> Option<FoundPage> {
     let (file, account) = (join.file()?, join.account()?);
     let place = place_of(file);
     let is_own = place.is_at_the_organization_of(account);
-    let organization = place.organization.clone().map(|address| Organization {
-        address: address.into(),
-        compared: match (is_own, account.is_guest) {
+    // A guest is at home somewhere else, and an account with a OneDrive at an
+    // organization at that one. Of any other nobody knows.
+    let knows_its_own = account.is_guest || account.one_drive.is_some();
+    let organization = place.organization.as_ref().map(|host| Organization {
+        address: display_untrusted(host),
+        compared: match (is_own, knows_its_own) {
             (true, _) => Some(tr!("join.found.own")),
             (false, true) => Some(tr!("join.found.not_own")),
             (false, false) => None,
@@ -224,17 +323,34 @@ pub fn found_page(join: &Join, now: DateTime<Local>) -> Option<FoundPage> {
         is_own,
     });
     Some(FoundPage {
-        vault: vault_name(Path::new(&file.name)),
+        vault: name_of(file),
         file: display_untrusted(&file.name),
         place: place_name(&place, account),
-        hint: match (is_own, place.is_private) {
-            (true, _) => None,
-            (_, true) => Some(tr!("join.found.private_hint")),
-            (_, false) => Some(tr!("join.found.not_own_hint")),
+        hint: match (&place.organization, place.is_private) {
+            _ if is_own => None,
+            (Some(_), _) => Some(tr!("join.found.not_own_hint")),
+            (None, true) => Some(tr!("join.found.private_hint")),
+            (None, false) => Some(tr!("join.found.unknown_hint")),
         },
         organization,
         saved: saved(file, now),
-        account: account.address.clone().into(),
+        account: display_untrusted(&account.address),
+    })
+}
+
+/// The name of the vault, or of the file if nothing of the other is left.
+fn name_of(file: &DriveItemHit) -> SharedString {
+    Some(vault_name(Path::new(&file.name)))
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| display_untrusted(&file.name))
+}
+
+/// Above the list, and where it is empty: whose vaults these are.
+pub fn list_text(join: &Join) -> Option<SharedString> {
+    let account = display_untrusted(&join.account()?.address);
+    Some(match join.page() {
+        Page::Nothing => tr!("join.which.none.text", account = account),
+        _ => tr!("join.which.text", account = account),
     })
 }
 
@@ -242,7 +358,7 @@ pub fn found_page(join: &Join, now: DateTime<Local>) -> Option<FoundPage> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub vault: SharedString,
-    pub place: SharedString,
+    pub place: Option<SharedString>,
     pub saved: Option<SharedString>,
     pub chosen: bool,
 }
@@ -253,7 +369,7 @@ pub fn rows(join: &Join, now: DateTime<Local>) -> Vec<Row> {
     };
     (join.choices().into_iter().enumerate())
         .map(|(n, file)| Row {
-            vault: vault_name(Path::new(&file.name)),
+            vault: name_of(file),
             place: place_in_the_list(&place_of(file), account),
             saved: saved(file, now),
             chosen: n == join.chosen(),
@@ -261,33 +377,45 @@ pub fn rows(join: &Join, now: DateTime<Local>) -> Vec<Row> {
         .collect()
 }
 
+/// What a line of the list says about `file`, for the search.
+pub fn in_the_list(file: &DriveItemHit, account: &Account) -> String {
+    let place = place_in_the_list(&place_of(file), account);
+    format!("{} {}", name_of(file), place.unwrap_or_default())
+}
+
 /// The list has no line for the organization. So the place begins with it,
 /// unless it is known to be the one of the account.
-fn place_in_the_list(place: &RemotePlace, account: &Account) -> SharedString {
-    let name = place_name(place, account);
-    match &place.organization {
-        Some(host) if !place.is_at_the_organization_of(account) => match &*name {
-            "" => host.clone().into(),
-            name => format!("{host}, {name}").into(),
-        },
-        _ => name,
-    }
+fn place_in_the_list(place: &RemotePlace, account: &Account) -> Option<SharedString> {
+    let host = (place.organization.as_ref())
+        .filter(|_| !place.is_at_the_organization_of(account))
+        .map(|host| display_untrusted(host));
+    one_after_the_other(host.into_iter().chain(place_name(place, account)))
 }
 
 /// "Consulting, Documents". SharePoint calls its first library by a name that
 /// depends on the language it was made in, and shows another one.
-fn place_name(place: &RemotePlace, account: &Account) -> SharedString {
-    if place.is_one_drive_of(account) {
-        return tr!("join.place.own_one_drive");
-    }
+fn place_name(place: &RemotePlace, account: &Account) -> Option<SharedString> {
+    const LIBRARIES: [&str; 3] = ["Shared Documents", "Freigegebene Dokumente", "Documents"];
+    let is_library = |name: &String| LIBRARIES.contains(&name.as_str());
+    let is_own = place.is_one_drive_of(account);
     let is_one_drive = place.is_private || place.one_drive.is_some();
-    let first = is_one_drive.then(|| keeper_name(Keeper::OneDrive));
-    let names = place.names.iter().map(|name| match name.as_str() {
-        "Shared Documents" | "Freigegebene Dokumente" | "Documents" => tr!("join.place.documents"),
+    let first = match (is_own, is_one_drive) {
+        (true, _) => Some(tr!("join.place.own_one_drive")),
+        (false, true) => Some(keeper_name(Keeper::OneDrive)),
+        (false, false) => None,
+    };
+    // Whoever opens their own OneDrive is in that library already.
+    let skipped = usize::from(is_own && place.names.first().is_some_and(is_library));
+    let names = place.names[skipped..].iter().map(|name| match name {
+        name if is_library(name) => tr!("join.place.documents"),
         name => display_untrusted(name),
     });
-    let all: Vec<SharedString> = first.into_iter().chain(names).collect();
-    all.join(", ").into()
+    one_after_the_other(first.into_iter().chain(names))
+}
+
+fn one_after_the_other(names: impl Iterator<Item = SharedString>) -> Option<SharedString> {
+    let names: Vec<SharedString> = names.filter(|name| !name.trim().is_empty()).collect();
+    (!names.is_empty()).then(|| names.join(", ").into())
 }
 
 /// When the file was saved, next to `now`.
@@ -309,7 +437,9 @@ pub fn trouble(stop: Stop) -> SharedString {
         Stop::Offline => tr!("join.trouble.offline"),
         Stop::Busy => tr!("join.trouble.busy"),
         Stop::CodeExpired => tr!("join.code.expired"),
-        Stop::Blocked | Stop::NoAccess | Stop::NoVault | Stop::Declined | Stop::Other => {
+        // Of the list. Another link has a page for that.
+        Stop::NoVault => tr!("join.trouble.gone"),
+        Stop::Blocked | Stop::NoAccess | Stop::Declined | Stop::Other => {
             tr!("join.trouble.unknown")
         }
     }

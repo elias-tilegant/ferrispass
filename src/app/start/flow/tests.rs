@@ -295,14 +295,37 @@ fn another_kind_of_file_is_named_and_changes_nothing() {
 
 #[test]
 fn a_file_that_does_not_come_out_of_icloud_can_be_chosen_again() {
+    let in_icloud = start().folders().icloud_drive().join("Alt.kdbx");
+    for (file, from_icloud) in [(in_icloud, true), ("/Volumes/STICK/Alt.kdbx".into(), false)] {
+        let mut start = start();
+        start.existing_file();
+        start.take_file(&file);
+        assert!(!start.not_fetched(), "this page says it itself");
+        assert_eq!(start.step(), Step::Open);
+        let trouble = FileTrouble::NotFetched { from_icloud };
+        assert_eq!(start.file_trouble(), Some(&trouble));
+        assert!(start.take_file(&file));
+        assert_eq!(start.file_trouble(), None);
+    }
+    let mut start = with_a_link();
+    assert!(start.not_fetched(), "the pages of the shared vault have to");
+    assert_eq!((start.step(), start.file_trouble()), (Step::Join, None));
+}
+
+#[test]
+fn back_from_a_shared_vault_is_where_somebody_came_from() {
     let mut start = start();
+    start.join();
+    start.back();
+    assert_eq!(start.step(), Step::Welcome);
     start.existing_file();
-    start.take_file(Path::new("/drive/Alt.kdbx"));
-    start.not_fetched();
-    assert_eq!(start.step(), Step::Open);
-    assert_eq!(start.file_trouble(), Some(&FileTrouble::NotFetched));
-    assert!(start.take_file(Path::new("/drive/Alt.kdbx")));
-    assert_eq!(start.file_trouble(), None);
+    start.not_here();
+    start.join();
+    start.joined(Path::new("/a/shared.kdbx"));
+    for step in [Step::Join, Step::Elsewhere, Step::Open, Step::Welcome] {
+        assert!(start.back());
+        assert_eq!(start.step(), step);
+    }
 }
 
 /// Everything a window can ask for.
@@ -519,7 +542,10 @@ fn act(start: &mut FirstStart, world: &mut World, action: Do) {
             return;
         }
         Do::Unlocked => return start.unlocked(CONTENTS),
-        Do::NotFetched => return start.not_fetched(),
+        Do::NotFetched => {
+            start.not_fetched();
+            return;
+        }
         Do::Join => return start.join(),
         Do::Joined => return start.joined(Path::new("/a/shared.kdbx")),
         Do::ReadyDone => return start.ready_done(),
@@ -606,6 +632,22 @@ proptest! {
             prop_assert_eq!(start.chosen().is_some(), step == Step::Unlock);
             let shared = start.chosen() == Some(Path::new("/a/shared.kdbx"));
             prop_assert_eq!(start.is_joining(), step == Step::Join || shared);
+
+            // Before there is a vault, back leads out of everything.
+            if matches!(step, Step::Open | Step::Elsewhere | Step::Join | Step::Unlock) {
+                let mut left = 0;
+                let mut out = FirstStart {
+                    step,
+                    shared: start.shared,
+                    joins_from_elsewhere: start.joins_from_elsewhere,
+                    ..self::start()
+                };
+                while out.back() {
+                    left += 1;
+                    prop_assert!(left <= 4);
+                }
+                prop_assert_eq!(out.step(), Step::Welcome);
+            }
         }
 
         // There is a way on from wherever this ended.

@@ -8,11 +8,13 @@ use gpui::TestAppContext;
 
 use super::super::emergency_sheet::system::{PRINTED, answer_the_dialog};
 use super::super::incoming;
+use super::super::join::tests::{LINK, microsoft};
 use super::*;
 use crate::app::actions::main_window;
 use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::start::flow::{FileTrouble, ToCopy};
 use crate::app::start::home;
+use crate::app::start::join::{Join, Page};
 use crate::app::{VaultStatus, share_state_for_test};
 use crate::keepass::KeePassRepository;
 use crate::keepass::create::CreateError;
@@ -330,7 +332,10 @@ fn a_file_from_the_finder_waits_for_the_new_vault(cx: &mut TestAppContext) {
     app.up_to_the_button("Davor", cx);
     app.act(cx, FirstStartService::check);
     assert!(app.flow(cx, FirstStart::is_making));
-    cx.update(|cx| incoming::open(other.clone(), cx));
+    // A picture that comes after it is no reason to forget the vault.
+    for file in [other.clone(), home().join("Katze.jpg")] {
+        cx.update(|cx| incoming::open(file, cx));
+    }
     assert!(!has_main_window(cx));
     cx.run_until_parked();
 
@@ -415,7 +420,10 @@ fn an_older_download_does_not_get_in_the_way(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(app.step(cx), Step::Open);
     let trouble = app.flow(cx, |flow| flow.file_trouble().cloned());
-    assert_eq!(trouble, Some(FileTrouble::NotFetched));
+    assert_eq!(
+        trouble,
+        Some(FileTrouble::NotFetched { from_icloud: false })
+    );
 }
 
 #[gpui::test]
@@ -558,7 +566,10 @@ fn a_file_that_is_gone_after_a_lock_is_chosen_again(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(app.step(cx), Step::Open);
     let trouble = app.flow(cx, |flow| flow.file_trouble().cloned());
-    assert_eq!(trouble, Some(FileTrouble::NotFetched));
+    assert_eq!(
+        trouble,
+        Some(FileTrouble::NotFetched { from_icloud: false })
+    );
 }
 
 #[gpui::test]
@@ -611,4 +622,68 @@ fn the_pages_of_a_shared_vault_live_as_long_as_they_are_needed(cx: &mut TestAppC
     assert!(app.act(cx, FirstStartService::back));
     assert_eq!(app.step(cx), Step::Welcome);
     assert!(app.act(cx, |service, _| service.joining()).is_none());
+}
+
+/// On the page that asks whether this is the right vault, or on its lock
+/// screen.
+fn with_a_shared_vault(app: &Bench, cx: &mut TestAppContext) -> Entity<JoinService> {
+    let join = app.act(cx, FirstStartService::join).unwrap();
+    join.update(cx, |join, cx| {
+        join.act(cx, |join| {
+            join.type_link(LINK);
+            join.link_done()
+        });
+        join.act(cx, Join::sign_in);
+    });
+    for _ in 0..4 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(5));
+    }
+    cx.run_until_parked();
+    join
+}
+
+#[gpui::test]
+fn a_window_closed_while_a_shared_vault_comes_leaves_nothing(cx: &mut TestAppContext) {
+    let _keychain = crate::sync::tokens::fake::empty();
+    let _microsoft = microsoft("Zugemacht", 200);
+    let app = bench(cx);
+    let join = with_a_shared_vault(&app, cx);
+    join.update(cx, |join, cx| {
+        assert_eq!(join.join().page(), Page::Found);
+        assert!(join.act(cx, Join::take));
+    });
+    assert!(app.watched(cx), "it holds the sign-in");
+    drop(join);
+    let Bench { state, service, .. } = app;
+    drop(service);
+    cx.update(end);
+    cx.run_until_parked();
+    state.read_with(cx, |state, _| {
+        assert!(!state.has_anything_to_lock(), "the sign-in is gone");
+        assert!(state.pending_unlock_path().is_none() && state.recents().is_empty());
+        assert!(state.connect_flow().is_none());
+    });
+    assert!(!file("Zugemacht").exists());
+}
+
+#[gpui::test]
+fn a_shared_vault_that_is_gone_after_a_lock_says_so(cx: &mut TestAppContext) {
+    let copy = old_vault("Geteilt und weg");
+    let app = bench(cx);
+    let join = app.act(cx, FirstStartService::join).unwrap();
+    app.state
+        .update(cx, |state, cx| state.request_password(copy.clone(), cx));
+    join.update(cx, |_, cx| cx.emit(Joined(copy.clone())));
+    cx.run_until_parked();
+    assert_eq!(app.step(cx), Step::Unlock);
+    fs::remove_file(copy).unwrap();
+    cx.update(|cx| lock_all(LockReason::Session, cx));
+    cx.run_until_parked();
+    assert_eq!(app.step(cx), Step::Join);
+    join.read_with(cx, |join, _| {
+        assert_eq!(join.join().page(), Page::Link);
+        assert_eq!(join.join().trouble(), Some(Stop::Other));
+    });
 }
