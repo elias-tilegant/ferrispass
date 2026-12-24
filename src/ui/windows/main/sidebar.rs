@@ -90,7 +90,8 @@ impl SidebarPane {
         self.scroll.offset().y
     }
 
-    #[cfg(test)]
+    /// Where the folders and the vaults show. What is scrolled out of it lies
+    /// behind the places above and below.
     pub fn scroll_area(&self) -> Bounds<Pixels> {
         self.scroll.bounds()
     }
@@ -129,8 +130,8 @@ impl SidebarPane {
     /// Whether the pointer is so `near` one of the ends of the places that they
     /// scroll, and whether they go down then. They end somewhere.
     pub fn scrolls_by(&self, window: &Window, near: f32) -> Option<bool> {
-        let (places, at) = (self.scroll.bounds(), window.mouse_position());
-        if !(places.left()..places.right()).contains(&at.x) {
+        let (places, at) = (self.scroll_area(), window.mouse_position());
+        if !places.contains(&at) {
             return None;
         }
         let gone = -self.scroll.offset().y;
@@ -559,7 +560,7 @@ impl Render for SidebarPane {
         around
             .child(bar)
             .on_drag_move::<Carried>(on(&this, |main, _, window, cx| {
-                main.carries_over_the_places(window, cx);
+                main.goes_on_with_it(window, cx);
             }))
     }
 }

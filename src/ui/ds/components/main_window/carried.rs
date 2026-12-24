@@ -57,8 +57,9 @@ impl Carried {
         &self.entry
     }
 
-    /// Whether it was taken anywhere. A press that only slipped was not.
-    pub(super) fn is_on_its_way(&self) -> bool {
+    /// Whether it was taken anywhere. A press that only slipped was not, so
+    /// no place takes what was not on its way.
+    pub fn is_on_its_way(&self) -> bool {
         self.on_its_way.get()
     }
 }
@@ -82,14 +83,25 @@ impl CarriedCard {
             began,
         }
     }
+
+    /// The button went down at `at`. GPUI tells of a drag once the pointer has
+    /// moved, which in one quick move is the whole way.
+    pub fn began_at(&mut self, at: Point<Pixels>, window: &Window) {
+        self.began = at;
+        self.goes_on(window);
+    }
+
+    /// The pointer has moved. It may be let go before the card is drawn.
+    pub fn goes_on(&self, window: &Window) {
+        if (window.mouse_position() - self.began).magnitude() > SLIPS {
+            self.carried.on_its_way.set(true);
+        }
+    }
 }
 
 impl Render for CarriedCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let went = (window.mouse_position() - self.began).magnitude();
-        if went > SLIPS {
-            self.carried.on_its_way.set(true);
-        }
+        self.goes_on(window);
         let colors = cx.ds().colors;
         let surface = colors.bg_elevated.hsla;
         div()

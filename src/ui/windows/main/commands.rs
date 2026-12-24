@@ -182,7 +182,7 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
     // on the same element, so nothing goes on to it that is not the entry's.
     let root = on_the_keys::<EditEntry>(root, view, |main, keys, window, cx| {
         match keys {
-            TheKeys::Entry => return main.hand_over(window, cx),
+            TheKeys::Entry => return main.edit_by_key(window, cx),
             TheKeys::Folder(folder) => main.begin_rename(&folder, window, cx),
             TheKeys::Place | TheKeys::Nothing => {}
         }
@@ -421,14 +421,27 @@ impl MainView {
         if !self.means_the_entry(now, window, cx) {
             return None;
         }
-        let says = match self.vm.page()? {
-            Page::Entry(page) if !page.in_trash => return Some(page.key.clone()),
-            Page::Entry(_) => tr!("main.action.restore_first"),
-            Page::Folder(page) if page.in_trash => tr!("main.folder.restore_first"),
-            _ => return None,
-        };
-        self.say(says, cx);
+        let page = self.vm.page().and_then(Page::entry)?;
+        if !page.in_trash {
+            return Some(page.key.clone());
+        }
+        self.say(tr!("main.action.restore_first"), cx);
         None
+    }
+
+    /// ⌘E on the page. A folder in the trash has a name to edit too, once it
+    /// is back.
+    fn edit_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Then {
+        let now = cx.background_executor().now();
+        if !self.means_the_entry(now, window, cx) {
+            return Then::Done;
+        }
+        let folder = self.vm.page().and_then(Page::folder);
+        if folder.is_some_and(|folder| folder.in_trash) {
+            self.say(tr!("main.folder.restore_first"), cx);
+            return Then::Done;
+        }
+        self.hand_over(window, cx)
     }
 
     /// Whether ⌘Z takes back what went to the trash or to another folder, and

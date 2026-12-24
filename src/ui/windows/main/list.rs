@@ -155,12 +155,16 @@ impl MainView {
         let head = &list.head;
         let open = self.menu_is_open(MenuKind::Kinds);
         let other = head.more.iter().find(|choice| choice.chosen);
-        let pick = |label| {
-            QuietVerb::new("main-pick-kind", label)
+        let pick = |label: &SharedString| {
+            let verb = QuietVerb::new("main-pick-kind", label.clone())
                 .opens(open)
                 .on_click(on(this, |main, click, window, cx| {
                     main.toggle_menu(MenuKind::Kinds, click, window, cx);
-                }))
+                }));
+            match short(label) {
+                Some(few) => verb.always_short(few),
+                None => verb,
+            }
         };
         if head.searching {
             let kinds = head.kinds.iter().enumerate().map(|(at, kind)| {
@@ -172,14 +176,14 @@ impl MainView {
                         main.back_to_the_list(click, window, cx);
                     }))
             });
-            let rest = other.map_or_else(|| tr!("main.group.rest"), |tag| short(&tag.word));
-            let heads = ListHead::kinds("main-list-head", kinds, pick(rest));
+            let rest = other.map_or_else(|| tr!("main.group.rest"), |tag| tag.word.clone());
+            let heads = ListHead::kinds("main-list-head", kinds, pick(&rest));
             return Some(heads.offers_more(!head.more.is_empty()));
         }
         let named = ListHead::new("main-list-head", head.name.clone()).count(head.count);
         let chosen = other.or_else(|| head.kinds.iter().find(|kind| kind.chosen));
         Some(match chosen {
-            Some(choice) => named.pick(pick(short(&choice.word))),
+            Some(choice) => named.pick(pick(&choice.word)),
             None => named,
         })
     }
@@ -797,15 +801,15 @@ pub(super) fn tile(
     tile.production(production)
 }
 
-/// The word of a choice as the head of the list has room for it. The menu has
-/// the whole one.
-fn short(word: &SharedString) -> SharedString {
+/// The word of a choice where the head of the list has no room for all of it.
+/// The menu has the whole one.
+fn short(word: &SharedString) -> Option<SharedString> {
     const ROOM: usize = 18;
     if word.chars().count() <= ROOM {
-        return word.clone();
+        return None;
     }
     let kept: String = word.chars().take(ROOM - 1).collect();
-    format!("{}…", kept.trim_end()).into()
+    Some(format!("{}…", kept.trim_end()).into())
 }
 
 #[cfg(test)]
@@ -820,6 +824,14 @@ mod tests {
 
     /// The head that sticks is the one whose group is under the edge, and
     /// none until the name of the first head has come to its place.
+    /// A word that fits stays as it is, and needs no tooltip then.
+    #[test]
+    fn only_a_long_word_is_cut() {
+        assert_eq!(short(&"With one-time code".into()), None);
+        let cut = short(&"#a-tag-that-has-no-room-there".into());
+        assert_eq!(cut.as_deref(), Some("#a-tag-that-has-n…"));
+    }
+
     #[test]
     fn the_head_of_the_group_under_the_edge_sticks() {
         let measured = Measured::of(&items(3), 13.);

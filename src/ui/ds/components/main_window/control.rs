@@ -502,6 +502,13 @@ impl QuietVerb {
         self
     }
 
+    /// The same words wherever it stands. The label is there for VoiceOver and
+    /// in the tooltip.
+    pub fn always_short(mut self, words: impl Into<SharedString>) -> Self {
+        self.narrow = true;
+        self.short(words)
+    }
+
     /// The verb as it stands in an entry of `shape`: with the short words
     /// where the entry is narrow, and in a field with its glyph alone. Every
     /// part of the entry sets it for the verbs it is given.
@@ -738,6 +745,13 @@ mod tests {
                 .into_any_element()
         });
         assert_eq!(heard::names(&said), ["Discard the changes"]);
+
+        let said = heard::of(cx, |_, _| {
+            QuietVerb::new("pick", "#a-tag-that-has-no-room-there")
+                .always_short("#a-tag-that-has…")
+                .into_any_element()
+        });
+        assert_eq!(heard::names(&said), ["#a-tag-that-has-no-room-there"]);
     }
 
     /// The controls are reached with Tab, have the ring of a button outside

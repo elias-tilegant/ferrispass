@@ -69,9 +69,9 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, DispatchPhase, Entity, FocusHandle,
-    Focusable as _, InteractiveElement as _, IntoElement, MouseDownEvent, MouseUpEvent,
-    ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, StyleRefinement,
-    Styled as _, Subscription, Task, WeakEntity, Window, canvas, div, px,
+    Focusable as _, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
+    StyleRefinement, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 
@@ -165,11 +165,12 @@ pub struct MainView {
     /// How the last press of a key and the last one of the mouse began, and
     /// which menu was open then.
     presses: Presses<menu::MenuKind>,
-    /// Tab was the last key.
-    tab_was_last: bool,
-    /// Tab led to the list, and nothing was selected in it. Its first row has
-    /// the ring then, until the keyboard goes on or something is selected.
-    tab_came_to_the_list: bool,
+    /// Tab or Escape was the last key.
+    led_by_a_key: bool,
+    /// One of them led to the list, and nothing was selected in it. Its first
+    /// row has the ring then, until the keyboard goes on or something is
+    /// selected.
+    keys_came_to_the_list: bool,
 
     clock: Entity<CopyClock>,
     copied: Option<Copied>,
@@ -193,6 +194,8 @@ pub struct MainView {
     /// While somebody drags an entry to another place.
     carrying: Option<drag::Carrying>,
     mouse_is_down: bool,
+    /// Where its left button went down last.
+    pressed_at: Option<Point<Pixels>>,
     /// What could not be done, in the head of the list.
     news: Option<SharedString>,
     /// Something was typed into the search since an entry went to the trash,
@@ -293,7 +296,8 @@ impl MainView {
                     let now = cx.background_executor().now();
                     let _ = pressed.update(cx, |view, _| {
                         view.presses.key_down(now);
-                        view.tab_was_last = event.keystroke.key == "tab";
+                        let key = event.keystroke.key.as_str();
+                        view.led_by_a_key = matches!(key, "tab" | "escape");
                     });
                 }
             }),
@@ -302,12 +306,12 @@ impl MainView {
             cx.on_focus_out(&searching, window, |view, _, _, cx| view.draw_rows(cx)),
             cx.on_focus_in(&list_focus, window, |view, window, cx| {
                 view.draw_rows(cx);
-                if view.tab_was_last && window.last_input_was_keyboard() {
-                    cx.defer_in(window, |view, _, cx| view.tab_came_to_the_list(cx));
+                if view.led_by_a_key && window.last_input_was_keyboard() {
+                    cx.defer_in(window, |view, _, cx| view.keys_came_to_the_list(cx));
                 }
             }),
             cx.on_focus_out(&list_focus, window, |view, _, _, cx| {
-                view.tab_came_to_the_list = false;
+                view.keys_came_to_the_list = false;
                 view.draw_rows(cx);
             }),
             // Tab goes on to something else, and the keys mean that then.
@@ -339,8 +343,8 @@ impl MainView {
             row_menu: None,
             shown_menu: Drawn::default(),
             presses: Presses::default(),
-            tab_was_last: false,
-            tab_came_to_the_list: false,
+            led_by_a_key: false,
+            keys_came_to_the_list: false,
             clock,
             copied: None,
             face: Face::Nothing,
@@ -352,6 +356,7 @@ impl MainView {
             naming: None,
             carrying: None,
             mouse_is_down: false,
+            pressed_at: None,
             news: None,
             typed_since_deleting: false,
             settled: Settled::default(),
@@ -430,10 +435,15 @@ impl MainView {
     fn forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vm.refresh(self.state.read(cx), &Self::surroundings());
         self.close_menu(window, cx);
+        // The card has the name of an entry on it.
+        cx.stop_active_drag(window);
         if self.carrying.take().is_some() {
-            // The card has the name of an entry on it.
-            cx.stop_active_drag(window);
             self.vm.fold_back();
+        }
+        if let Some(field) = &self.naming {
+            field
+                .input
+                .update(cx, |input, cx| input.set_value("", window, cx));
         }
         // Every field has its name here, so that a new one does not compile
         // until somebody says whether it is about the vault.
@@ -454,8 +464,8 @@ impl MainView {
             row_menu,
             shown_menu,
             presses,
-            tab_was_last: _,
-            tab_came_to_the_list,
+            led_by_a_key,
+            keys_came_to_the_list,
             clock: _,
             copied,
             face,
@@ -466,7 +476,8 @@ impl MainView {
             deleting,
             naming,
             carrying: _,
-            mouse_is_down: _,
+            mouse_is_down,
+            pressed_at,
             news,
             typed_since_deleting,
             settled,
@@ -485,11 +496,12 @@ impl MainView {
             _rest: rest,
             _subscriptions: _,
         } = self;
-        (*cursors, *presses) = Default::default();
+        (*cursors, *presses, *mouse_is_down, *pressed_at) = Default::default();
         (*menu, *row_menu, *shown_menu) = Default::default();
         (*copied, *face, *own_copies, *waiting) = Default::default();
         (*told, *first_star, *deleting, *news) = Default::default();
-        (*naming, *tab_came_to_the_list, *typed_since_deleting) = Default::default();
+        (*naming, *typed_since_deleting) = Default::default();
+        (*led_by_a_key, *keys_came_to_the_list) = Default::default();
         (*settled, *noticed, *rested) = (Settled::default(), Noticed::default(), true);
         (*flash, *ends, *told_ends, *rest) = Default::default();
         search.update(cx, |search, cx| search.set_value("", window, cx));
@@ -562,6 +574,7 @@ impl MainView {
         self.heads_follow(window, cx);
         let before = std::mem::replace(&mut self.settled, now);
         let moved = before.selected != self.settled.selected;
+        self.keys_came_to_the_list &= self.settled.selected.is_none();
         if before.page != self.settled.page {
             // The menu was about it as well.
             if self.menu_is_open(menu::MenuKind::Entry) || self.has_its_menu(&Subject::Shown) {
@@ -610,6 +623,7 @@ impl MainView {
             page,
         } = refreshed;
         if sidebar {
+            self.rests_on_nothing();
             self.draw_sidebar(cx);
         }
         if list || moved {
@@ -893,9 +907,9 @@ impl MainView {
     /// Gives the keyboard to the list, or to the one button of a new vault.
     /// Without a selected row the first one shows where the keyboard is, and
     /// that is what an arrow key selects.
-    fn tab_came_to_the_list(&mut self, cx: &mut Context<Self>) {
+    fn keys_came_to_the_list(&mut self, cx: &mut Context<Self>) {
         if self.vm.selected().is_none() {
-            self.tab_came_to_the_list = true;
+            self.keys_came_to_the_list = true;
             self.rows_pane.update(cx, |rows, _| rows.begin_again());
             self.draw_rows(cx);
         }
@@ -903,7 +917,7 @@ impl MainView {
 
     /// Whether `key` is the row that has the ring without being selected.
     fn rings(&self, key: &EntryKey, window: &Window) -> bool {
-        self.tab_came_to_the_list
+        self.keys_came_to_the_list
             && self.vm.selected().is_none()
             && self.list_focus.is_focused(window)
             && window.last_input_was_keyboard()
@@ -1040,6 +1054,9 @@ fn hears_the_mouse(view: WeakEntity<MainView>) -> impl IntoElement {
                 if phase == DispatchPhase::Capture {
                     let _ = pressed.update(cx, |main, cx| {
                         main.mouse_is_down = true;
+                        if press.button == MouseButton::Left {
+                            main.pressed_at = Some(press.position);
+                        }
                         let open = main.menu.map(|menu| menu.kind);
                         main.presses
                             .mouse_down(press, cx.background_executor().now(), open);

@@ -302,8 +302,8 @@ fn a_failed_save_is_said_where_no_entry_is_shown(cx: &mut TestAppContext) {
 }
 
 /// The keyboard in a list without a selected row shows on the first one, and
-/// only when Tab led there. An arrow key selects that row. The list has no
-/// ring around itself.
+/// only when Tab or Escape led there. An arrow key selects that row. The list
+/// has no ring around itself.
 #[gpui::test]
 fn tab_rings_the_first_row_and_not_the_list(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
@@ -333,7 +333,26 @@ fn tab_rings_the_first_row_and_not_the_list(cx: &mut TestAppContext) {
     );
     assert_eq!(app.shown(cx), None, "nothing is selected yet");
     app.keys(cx, "down");
-    assert_eq!(app.shown(cx), Some(first));
+    assert_eq!(app.shown(cx), Some(first.clone()));
+
+    // What was selected is gone, and nobody came with Tab since.
+    app.with(cx, |view, window, cx| {
+        view.vm.pick_nothing();
+        view.settle(window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(ring(cx), None, "that was another time");
+
+    app.keys(cx, "cmd-f");
+    app.keys(cx, "escape");
+    assert!(app.with(cx, |view, window, _| view.list_focus.is_focused(window)));
+    assert_eq!(app.shown(cx), None);
+    let row = ring(cx).expect("Escape led there as well");
+    assert!(row.contains(&app.row_of(cx, &first)));
+    app.lock(cx);
+    app.unlock(cx, "Work", consultant());
+    app.lock_screen_is_gone(cx);
+    assert_eq!(ring(cx), None, "a vault that opens is calm");
 }
 
 /// The page says why the last save failed and has the button for another try.

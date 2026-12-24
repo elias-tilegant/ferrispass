@@ -330,3 +330,157 @@ fn a_drop_never_goes_to_a_folder_nobody_has_seen(cx: &mut TestAppContext) {
         assert_eq!(app.inside(cx, &key).as_deref(), Some(there), "{gone}");
     }
 }
+
+/// The mouse can be quicker than the window draws. The card shows, and what
+/// was let go goes where it was let go.
+#[gpui::test]
+fn one_quick_move_is_a_drag_as_well(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    app.lock_screen_is_gone(cx);
+    let key = app.id(cx, "Mailbox");
+    let (row, work) = (app.row_of(cx, &key), app.place_of(cx, "Work"));
+    app.press(cx, row);
+    app.carry(cx, work);
+    assert!(app.at(cx, "fp-carried").is_some(), "the card");
+    app.let_go(cx, work);
+    assert_eq!(app.inside(cx, &key).as_deref(), Some("Work"));
+}
+
+/// What the head of the list said before a drop is over with it, wherever it
+/// went. The press on the row has brought the keyboard to the list, and there
+/// it stays.
+#[gpui::test]
+fn a_drop_is_the_news(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    let key = app.id(cx, "Mailbox");
+    let work = app.place_of(cx, "Work");
+    let trash = app.place_row(cx, Zone::Foot, "Trash");
+    for to in [work, trash] {
+        let row = app.row_of(cx, &key);
+        app.keys(cx, "cmd-f");
+        app.with(cx, |view, _, cx| view.say("Something", cx));
+        app.lock_screen_is_gone(cx);
+        app.press(cx, row);
+        app.carry(cx, row + point(px(-20.), px(4.)));
+        app.carry(cx, to);
+        app.let_go(cx, to);
+        assert!(app.with(cx, |view, window, _| view.list_focus.is_focused(window)));
+        assert!(app.offers(cx).is_some());
+        assert_eq!(app.view.read_with(cx, |view, _| view.news.clone()), None);
+    }
+    assert_eq!(app.in_trash(cx, &key), Some(true));
+}
+
+/// ⌘Z of a move, seen from the folder the entry was put in: it leaves the
+/// list, and the page goes on with the next one there.
+#[gpui::test]
+fn taking_a_move_back_stays_in_the_folder(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    let (key, wiki) = (app.id(cx, "Mailbox"), app.id(cx, "Wiki"));
+    let work = app.place_of(cx, "Work");
+    app.drag(cx, &key, work);
+    app.go_to_folder(cx, "Work");
+    let place = app.view.read_with(cx, |view, _| view.vm.place().clone());
+    app.pick(cx, "Mailbox");
+    app.keys(cx, "cmd-z");
+    assert_eq!(app.inside(cx, &key).as_deref(), Some("the vault"));
+    app.view.read_with(cx, |view, _| {
+        assert_eq!(*view.vm.place(), place);
+        assert_eq!(view.shown(), Some(&wiki));
+    });
+}
+
+/// A folder unfolds when the pointer rests on it, and not when it was there
+/// before and comes back, or when the rows move under it.
+#[gpui::test]
+fn a_folder_unfolds_only_where_the_pointer_rests(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            new("Mailbox").login("nora", "pw").add(root);
+            for name in ["Archive", "Bank", "Club"] {
+                folder(root, name, |group| {
+                    group.is_expanded = false;
+                    folder(group, &format!("In {name}"), |_| {});
+                });
+            }
+        }),
+    );
+    let key = app.id(cx, "Mailbox");
+    let (row, bank) = (app.row_of(cx, &key), app.place_of(cx, "Bank"));
+    let all = app.place_row(cx, Zone::Top, "All entries");
+    let rows = |cx: &mut TestAppContext| {
+        app.view
+            .read_with(cx, |view, _| view.rows_of(Zone::Middle).count())
+    };
+    let folded = rows(cx);
+    let rests = |cx: &mut TestAppContext, millis| app.wait(cx, Duration::from_millis(millis));
+    app.press(cx, row);
+    app.carry(cx, row + point(px(-20.), px(4.)));
+    app.carry(cx, bank);
+    rests(cx, 400);
+    app.carry(cx, all);
+    rests(cx, 100);
+    app.carry(cx, bank);
+    rests(cx, 400);
+    assert_eq!(rows(cx), folded, "it has only just come back");
+    rests(cx, 300);
+    assert_eq!(rows(cx), folded + 1);
+
+    app.keys(cx, "escape");
+    app.let_go(cx, bank);
+    assert_eq!(rows(cx), folded);
+    app.press(cx, row);
+    app.carry(cx, row + point(px(-20.), px(4.)));
+    app.carry(cx, bank);
+    rests(cx, 300);
+    app.the_sync_takes(cx, "Archive");
+    rests(cx, 400);
+    assert_eq!(rows(cx), folded - 1, "another folder is there now");
+    app.keys(cx, "escape");
+    app.let_go(cx, bank);
+}
+
+/// Over the trash and over the places above, the folders between them stay
+/// where they are, and none that is scrolled out behind them unfolds.
+#[gpui::test]
+fn only_the_folders_scroll_and_unfold(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            new("Mailbox").login("nora", "pw").add(root);
+            for at in 0..60 {
+                folder(root, &format!("Folder {at:02}"), |group| {
+                    group.is_expanded = false;
+                    folder(group, &format!("Inner {at:02}"), |_| {});
+                });
+            }
+        }),
+    );
+    let key = app.id(cx, "Mailbox");
+    let row = app.row_of(cx, &key);
+    let trash = app.place_row(cx, Zone::Foot, "Trash");
+    let above = app.place_row(cx, Zone::Top, "Recently used");
+    app.view.update(cx, |view, cx| {
+        view.sidebar_pane.read(cx).scroll_a_bit(400.);
+        view.draw_all(cx);
+    });
+    cx.run_until_parked();
+    let stands = |cx: &mut TestAppContext| {
+        app.view.read_with(cx, |view, cx| {
+            let gone = f32::from(-view.sidebar_pane.read(cx).scrolled());
+            (gone, view.rows_of(Zone::Middle).count())
+        })
+    };
+    let before = stands(cx);
+    assert!(before.0 > 300.);
+    app.press(cx, row);
+    app.carry(cx, row + point(px(-20.), px(4.)));
+    for over in [trash, above] {
+        app.carry(cx, over);
+        app.wait(cx, Duration::from_millis(700));
+        assert_eq!(stands(cx), before);
+    }
+    app.keys(cx, "escape");
+    app.let_go(cx, above);
+}
