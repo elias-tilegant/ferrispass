@@ -8,7 +8,9 @@
 //! The first and the last step cannot be checked, so they never get a check
 //! mark. The password of the vault gets one when the file says that it was
 //! changed after that day, and the passwords of the entries when every single
-//! one is new. An entry the vault knows too little about is not new. In a
+//! one is new. Neither gets it before the file has the last changes: whoever
+//! left can still open the file as it is. An entry the vault knows too little
+//! about is not new. In a
 //! vault that keeps no earlier versions that is every one that changed, and
 //! the third step says so, since it can never get its check mark there.
 
@@ -18,12 +20,14 @@ use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Utc};
 use gpui::SharedString;
 
 use super::panel::{display_untrusted, vault_name};
+use super::save::not_saved;
 use super::security::{Around, Notice};
 use crate::app::health::leaving::Standing;
 use crate::app::kinds::{EntryKind, SapRole, classify};
-use crate::app::{AppState, EntryInVault, OpenVaultId};
+use crate::app::{AppState, EntryInVault, FileState, OpenVaultId};
 use crate::domain::VaultEntry;
 use crate::i18n::{self, fmt};
+use crate::keepass::SaveTrouble;
 use crate::{tp, tr};
 
 /// What the app can do about the steps today. A button it cannot keep its
@@ -226,13 +230,17 @@ fn page<Tz: TimeZone>(
         // The day itself does not count: that person may have been there.
         day.is_some_and(|day| passwords.master_key_is_new(day, &zone))
     });
+    let not_yet = NotYet::of(state, vault);
     Some(AfterLeaveVm {
         vault,
         name: vault_name(passwords.path),
         entries,
         line: match day {
             None => tr!("after_leave.count.no_day"),
-            Some(_) => counts.in_words(),
+            Some(_) => match not_yet {
+                Some(not_yet) if counts.all_new() => not_yet.in_short(),
+                _ => counts.in_words(),
+            },
         },
         back: tr!("after_leave.back"),
         groups: groups
@@ -270,8 +278,9 @@ fn page<Tz: TimeZone>(
             team_password(
                 changed.map(|at| in_words(local_day(at))),
                 abilities.change_team_password,
+                not_yet,
             ),
-            entries_step(&counts, since.as_deref(), passwords.keeps_versions),
+            entries_step(&counts, since.as_deref(), passwords.keeps_versions, not_yet),
             step(
                 4,
                 tr!("after_leave.step.versions.title"),
@@ -279,6 +288,41 @@ fn page<Tz: TimeZone>(
             ),
         ],
     })
+}
+
+/// Why what was changed does not count yet: it is not in the file.
+#[derive(Clone, Copy)]
+enum NotYet {
+    Saving,
+    NotSaved(SaveTrouble),
+}
+
+impl NotYet {
+    /// `None` when the file has everything.
+    fn of(state: &AppState, vault: OpenVaultId) -> Option<Self> {
+        match state.file_state(vault)? {
+            FileState::Written => None,
+            FileState::Writing => Some(Self::Saving),
+            FileState::Failed(trouble) => Some(Self::NotSaved(trouble)),
+        }
+    }
+
+    /// As the page "Security" says it above its list.
+    fn in_short(self) -> SharedString {
+        match self {
+            Self::Saving => tr!("security.head.saving"),
+            Self::NotSaved(_) => tr!("security.head.not_saved"),
+        }
+    }
+
+    /// Under a step. What becomes of a save that failed stands in a line of
+    /// its own on the page.
+    fn why(self) -> SharedString {
+        match self {
+            Self::Saving => self.in_short(),
+            Self::NotSaved(trouble) => not_saved(trouble, false).said,
+        }
+    }
 }
 
 struct Counts {
@@ -329,15 +373,16 @@ fn step(number: usize, title: SharedString, why: SharedString) -> Step {
 
 /// `changed` is the day on which the password of the vault was changed, when
 /// that was after the last day.
-fn team_password(changed: Option<String>, can_change: bool) -> Step {
-    let done = changed.is_some();
-    let why = match changed {
-        Some(day) => tr!("after_leave.step.team_password.done", day = day),
-        None => tr!("after_leave.step.team_password.why"),
+fn team_password(changed: Option<String>, can_change: bool, not_yet: Option<NotYet>) -> Step {
+    let is_new = changed.is_some();
+    let why = match (changed, not_yet) {
+        (Some(_), Some(not_yet)) => not_yet.why(),
+        (Some(day), None) => tr!("after_leave.step.team_password.done", day = day),
+        (None, _) => tr!("after_leave.step.team_password.why"),
     };
     Step {
-        done,
-        verb: (can_change && !done).then(|| {
+        done: is_new && not_yet.is_none(),
+        verb: (can_change && !is_new).then(|| {
             let word = tr!("after_leave.step.team_password.change");
             (word, StepAction::ChangeTeamPassword)
         }),
@@ -346,7 +391,12 @@ fn team_password(changed: Option<String>, can_change: bool) -> Step {
 }
 
 /// `since` is the last day in words, `None` while none is chosen.
-fn entries_step(counts: &Counts, since: Option<&str>, keeps_versions: bool) -> Step {
+fn entries_step(
+    counts: &Counts,
+    since: Option<&str>,
+    keeps_versions: bool,
+    not_yet: Option<NotYet>,
+) -> Step {
     let (new, all) = (counts.new, counts.all());
     // How many are new says something only where there are some and the vault
     // can show it.
@@ -358,9 +408,10 @@ fn entries_step(counts: &Counts, since: Option<&str>, keeps_versions: bool) -> S
             let group = tr!("after_leave.group.unknown");
             tr!("after_leave.step.entries.no_versions", group = group)
         }
-        Some(since) if counts.all_new() => {
-            tp!("after_leave.step.entries.done", all, day = since)
-        }
+        Some(since) if counts.all_new() => match not_yet {
+            Some(not_yet) => not_yet.why(),
+            None => tp!("after_leave.step.entries.done", all, day = since),
+        },
         Some(_) => tp!("after_leave.step.entries.progress", new, all = all),
     };
     let progress = (is_counted && !counts.all_new()).then(|| Progress {
@@ -369,7 +420,7 @@ fn entries_step(counts: &Counts, since: Option<&str>, keeps_versions: bool) -> S
         spoken: tr!("after_leave.step.entries.bar", new = new, all = all),
     });
     Step {
-        done: is_counted && counts.all_new(),
+        done: is_counted && counts.all_new() && not_yet.is_none(),
         progress,
         ..step(3, tr!("after_leave.step.entries.title"), why)
     }
