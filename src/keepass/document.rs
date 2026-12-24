@@ -131,16 +131,22 @@ pub struct VaultDocument {
     copy_has_its_own_key: bool,
     /// Whether there is a password in the key, or a key file alone.
     has_password: bool,
-    /// Monotonic mutation counter. Every mutator funnels through
-    /// `refresh_snapshot`, which bumps it. The sync merge flow snapshots
-    /// this alongside the database clone it diffs against and compares it
-    /// again when the merged result is ready to install - a mismatch means
-    /// the user edited the document mid-merge, and installing the merged
-    /// copy would silently discard that edit.
+    /// The number of the state the document is in. Every mutator funnels
+    /// through `refresh_snapshot`, which gives it a new one. The sync merge
+    /// flow snapshots this alongside the database clone it diffs against and
+    /// compares it again when the merged result is ready to install - a
+    /// mismatch means the user edited the document mid-merge, and installing
+    /// the merged copy would silently discard that edit.
+    ///
+    /// Two states never have the same number. An edit that is given up can
+    /// bring back a state there was before, and that has its number again, so
+    /// a number that is lower does not say that a state is older.
     generation: u64,
     /// How strong the passwords are, as far as the page "Security" has asked.
     strengths: Strengths,
-    /// The newest `generation` that is in the file.
+    /// The highest number there has been.
+    last_generation: u64,
+    /// The number of the state that is in the file.
     in_file: u64,
     /// See [`Self::has_open_step`].
     open_steps: HashMap<String, OpenSince>,
@@ -317,6 +323,7 @@ impl VaultDocument {
             has_password: true,
             generation: 0,
             strengths: Strengths::default(),
+            last_generation: 0,
             in_file: 0,
             open_steps: HashMap::new(),
             unsaved: HashMap::new(),
@@ -352,6 +359,7 @@ impl VaultDocument {
             has_password: true,
             generation: 0,
             strengths: Strengths::default(),
+            last_generation: 0,
             in_file: 0,
             open_steps: HashMap::new(),
             unsaved: HashMap::new(),
@@ -1342,7 +1350,8 @@ impl VaultDocument {
         }
         self.follow_the_entries();
         self.database.is_seen();
-        self.generation = self.generation.wrapping_add(1);
+        self.generation = self.next_generation();
+        self.last_generation = self.generation;
         self.snapshot = Arc::new(snapshot_with_icons(&self.database, &mut self.icons));
     }
 }

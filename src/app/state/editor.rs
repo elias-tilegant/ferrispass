@@ -25,8 +25,9 @@ pub enum EditorSave {
     Deleted(Deleted),
     /// Nothing was done: this has to be put right first.
     Unready(Unready),
-    /// Nothing was done: the last save of this editor is on its way into the
-    /// file, and nobody knows yet whether it gets there.
+    /// Nothing was done: the last save of the entry is on its way into the
+    /// file, from this editor or another one, and nobody knows yet whether it
+    /// gets there.
     StillSaving,
     /// Nothing was done: another vault is on screen, or none.
     OtherVault,
@@ -35,7 +36,8 @@ pub enum EditorSave {
 /// What came of [`AppState::discard_editor`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditorDiscard {
-    /// Form and vault are as the file is.
+    /// Form and vault are as the file is, but for what another editor has
+    /// saved and the file lacks.
     Done,
     /// So they are, but for the folder: the one the entry was in is gone, so
     /// the entry stays in the one the editor put it into. The sentence says
@@ -226,6 +228,21 @@ impl AppState {
         }
     }
 
+    /// Whether a save is running while the entry has an edit that the file
+    /// lacks, whoever has made it. If something was saved on top of it now, or
+    /// took it back, the file could get it all the same.
+    fn is_being_saved(&self, editor: &mut EditSession) -> bool {
+        if self.editor_state(editor) == EditorState::OnItsWay {
+            return true;
+        }
+        let vault = editor.vault();
+        let path = self.path_for_vault_session(vault);
+        let document = path.and_then(|path| self.document_for_session(&path, vault));
+        let entry = document.zip(editor.entry_id());
+        self.save_queue_contains_session(vault)
+            && entry.is_some_and(|(document, entry_id)| document.has_unsaved_edit(entry_id))
+    }
+
     /// Whether closing this editor loses nothing: the open vault has everything
     /// that is in the form, in the file or not.
     pub fn vault_has_all_of(&self, editor: &EditSession) -> bool {
@@ -254,7 +271,7 @@ impl AppState {
         if self.active_vault_session_id != Some(editor.vault()) {
             return Ok(EditorSave::OtherVault);
         }
-        if self.editor_state(editor) == EditorState::OnItsWay {
+        if self.is_being_saved(editor) {
             return Ok(EditorSave::StillSaving);
         }
         if let Some(unready) = editor.unready() {
@@ -297,6 +314,8 @@ impl AppState {
         if self.active_vault_session_id != Some(editor.vault()) {
             return Ok(EditorDiscard::OtherVault);
         }
+        // The edit of another editor stays as it is, whatever becomes of its
+        // save, and this one shows it from then on.
         if self.editor_state(editor) == EditorState::OnItsWay {
             editor.forget_the_rule();
             editor.show_what_is_in_the_vault();
@@ -348,8 +367,8 @@ impl AppState {
             || self.save_queue_contains_session(session)
         {
             // Earlier versions were cleared away. A save that is running has
-            // them still.
-            if generation != before && !document.is_in_file() {
+            // them still, whatever the file had before it.
+            if generation != before {
                 self.save_async(cx);
             }
             return;

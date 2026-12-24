@@ -4,15 +4,17 @@
 //! such a number can be another one after a merge, and what it stood for can
 //! be gone.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use keepass::db::{EntryId, Value};
+use keepass::db::{AttachmentId, EntryId, EntryRef, Value};
 use zeroize::Zeroizing;
 
 use super::VaultDocument;
+use super::editing::Unsaved;
 use crate::keepass::limits::MAX_NEW_FILE_BYTES;
 
 #[cfg(test)]
@@ -200,20 +202,65 @@ pub(super) fn sort(files: &mut [EntryFile]) {
     files.sort_by(|one, other| one.name.cmp(&other.name));
 }
 
+/// Contents somebody holds already. A file is large, and all the versions of an
+/// entry can have the same one, so what is equal is in memory once.
+#[derive(Default)]
+pub(super) struct Contents(Vec<Arc<Zeroizing<Vec<u8>>>>);
+
+impl Contents {
+    pub(super) fn of<'a>(files: impl Iterator<Item = &'a EntryFile>) -> Self {
+        let mut contents = Self::default();
+        for file in files {
+            let is_there = contents.0.iter().any(|it| Arc::ptr_eq(it, &file.contents));
+            if !is_there {
+                contents.0.push(Arc::clone(&file.contents));
+            }
+        }
+        contents
+    }
+
+    /// The files of an entry or of an earlier version. `numbers` is what has
+    /// been read from this database so far: in another one, or after a change,
+    /// the same number can be another file.
+    pub(super) fn files_of(
+        &mut self,
+        entry: &EntryRef<'_>,
+        numbers: &mut HashMap<AttachmentId, Arc<Zeroizing<Vec<u8>>>>,
+    ) -> Vec<EntryFile> {
+        let files = entry.named_attachments().map(|(name, attachment)| {
+            let contents = numbers.entry(attachment.id()).or_insert_with(|| {
+                let read = attachment.data.get();
+                if let Some(known) = self.0.iter().find(|it| it.as_slice() == read.as_slice()) {
+                    return Arc::clone(known);
+                }
+                let contents = Arc::new(Zeroizing::new(read.clone()));
+                self.0.push(Arc::clone(&contents));
+                contents
+            });
+            EntryFile {
+                name: name.to_string(),
+                contents: Arc::clone(contents),
+            }
+        });
+        let mut files: Vec<EntryFile> = files.collect();
+        sort(&mut files);
+        files
+    }
+}
+
 impl VaultDocument {
     /// The files an entry has, whatever their size.
     pub(super) fn held_files(&self, entry_id: EntryId) -> Vec<EntryFile> {
         let Some(entry) = self.database.entry(entry_id) else {
             return Vec::new();
         };
-        let mut files: Vec<EntryFile> = entry
-            .named_attachments()
-            .map(|(name, attachment)| EntryFile {
-                name: name.to_string(),
-                contents: Arc::new(Zeroizing::new(attachment.data.get().clone())),
-            })
-            .collect();
-        sort(&mut files);
-        files
+        let mut contents = self.contents_of(&entry_id.to_string());
+        contents.files_of(&entry, &mut HashMap::new())
+    }
+
+    /// What an unsaved edit of the entry holds of its files.
+    pub(super) fn contents_of(&self, entry_id: &str) -> Contents {
+        let edit = self.unsaved.get(entry_id);
+        Contents::of(edit.into_iter().flat_map(Unsaved::files))
     }
 }
