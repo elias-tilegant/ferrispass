@@ -3479,7 +3479,8 @@ mod tests {
         let entry = doc
             .create_entry(&root, &EntryDraft::default())
             .expect("entry");
-        let steps: [(&str, fn(&mut VaultDocument, &str, &str)); 6] = [
+        type Step = (&'static str, fn(&mut VaultDocument, &str, &str));
+        let steps: [Step; 6] = [
             ("move folder", |doc, id, to| doc.move_group(id, to).unwrap()),
             ("delete folder", |doc, id, _| doc.delete_group(id).unwrap()),
             ("restore folder", |doc, id, _| {

@@ -1,6 +1,6 @@
 //! Puts a question together from what the merge cannot decide.
 
-use std::hash::{BuildHasher as _, Hasher as _, RandomState};
+use std::hash::{BuildHasher as _, RandomState};
 use std::sync::OnceLock;
 
 use keepass::db::{
@@ -31,9 +31,7 @@ const DOTS: &str = "••••••••••••";
 /// nobody can test a guess against it.
 fn mark(of: impl std::hash::Hash) -> u64 {
     static SEED: OnceLock<RandomState> = OnceLock::new();
-    let mut hasher = SEED.get_or_init(RandomState::new).build_hasher();
-    of.hash(&mut hasher);
-    hasher.finish()
+    SEED.get_or_init(RandomState::new).hash_one(of)
 }
 
 fn text(value: &str) -> Shown {
@@ -464,7 +462,8 @@ pub(super) fn about_folder(
         let above = group.parent().map(|above| above.id());
         above.map_or_else(Vec::new, |above| way_to(group.database(), above))
     };
-    let rows: [(What, fn(&GroupRef<'_>) -> Shown); 9] = [
+    type Row = (What, fn(&GroupRef<'_>) -> Shown);
+    let rows: [Row; 9] = [
         (What::Name, |folder| text(&folder.name)),
         (What::Notes, |folder| {
             text(folder.notes.as_deref().unwrap_or_default())
@@ -575,7 +574,8 @@ pub(super) fn setting_of(field: &MetaField) -> Setting {
 pub(super) fn about_setting(sides: [&Database; 2], field: &MetaField, is_open: bool) -> Question {
     let setting = setting_of(field);
     let times = sides.map(|db| told(super::meta_clock(db, field)));
-    let rows: Vec<(What, fn(&Database) -> Shown)> = match field {
+    type Row = (What, fn(&Database) -> Shown);
+    let rows: Vec<Row> = match field {
         MetaField::Name => vec![(What::Name, |db| {
             text(db.meta.database_name.as_deref().unwrap_or_default())
         })],

@@ -252,7 +252,7 @@ fn a_hidden_field_comes_back_hidden() {
     let known = Known::default();
     let question = asked(&ours, &theirs, &known);
     let code = What::Own("Code".into());
-    assert_eq!(whats(&question), [code.clone()]);
+    assert_eq!(whats(&question), std::slice::from_ref(&code));
     assert!(question.settled.iter().all(|(what, _)| *what != code));
     for (here, there, side) in [
         (&ours, &theirs, Side::Remote),
@@ -497,7 +497,8 @@ fn the_common_version_is_found_in_histories_of_any_kind() {
         db.meta.history_max_items = Some(10);
     };
     let untouched = |_: &mut Database| {};
-    let ways: [(&str, &dyn Fn(&mut Database)); 3] = [
+    type Way<'a> = (&'a str, &'a dyn Fn(&mut Database));
+    let ways: [Way<'_>; 3] = [
         ("reversed", &reversed),
         ("trimmed", &trimmed),
         ("as it is", &untouched),
