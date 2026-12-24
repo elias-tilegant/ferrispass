@@ -501,7 +501,13 @@ impl AppState {
             .filter(|_| self.overlay == Overlay::FileConflict)
     }
 
-    /// Whether the question about the file of this vault is on the screen.
+    /// Whether the question about the file at `path` is on the screen.
+    pub fn asks_about_the_file(&self, path: &Path) -> bool {
+        let vault = self.vault_session_id_for(path);
+        vault.is_some_and(|vault| self.asks_about(vault))
+    }
+
+    /// The same for this vault.
     pub(super) fn asks_about(&self, vault: VaultSessionId) -> bool {
         self.file_conflict().is_some_and(|it| it.vault == vault)
     }

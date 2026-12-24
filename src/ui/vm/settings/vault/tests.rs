@@ -52,6 +52,7 @@ fn private() -> Facts {
         key_file_is_there: false,
         password_change: None,
         unsaved_behind_the_lock: false,
+        asks_elsewhere: false,
         stored: StoredForVault::default(),
         touch_id_is_outdated: false,
         sensor: true,

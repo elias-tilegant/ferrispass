@@ -4,7 +4,9 @@
 use ::keepass::db::fields;
 
 use super::*;
-use crate::app::Overlay;
+use crate::app::{Overlay, PasswordChange};
+use crate::keepass::KeePassRepository;
+use crate::keepass::merge::Side;
 
 const OF_THE_ENTRY: &str = "SENTINEL-ENTRY";
 
@@ -72,6 +74,77 @@ impl Bench {
         self.state
             .update(cx, |state, _| state.document_for_test().generation())
     }
+}
+
+/// A new master password while another program has changed the same entry. The
+/// question is in the main window, and may be hidden behind this one, so the
+/// page says where it is.
+#[gpui::test]
+fn a_question_behind_the_settings_is_spoken_of(cx: &mut TestAppContext) {
+    const NEW: &str = "harbour quilt seven lantern";
+    let app = both(cx);
+    let folder = tempfile::tempdir().expect("a folder for the vault");
+    let file = folder.path().join("Harbor.kdbx");
+    let write = |database: &Database| {
+        let mut bytes = Vec::new();
+        let key = ::keepass::DatabaseKey::new().with_password(PASSWORD);
+        database.save(&mut bytes, key).expect("the bytes");
+        std::fs::write(&file, bytes).expect("the file");
+    };
+    let mut theirs = Database::with_config(::keepass::config::DatabaseConfig {
+        kdf_config: ::keepass::config::KdfConfig::Aes { rounds: 1_000 },
+        ..Default::default()
+    });
+    theirs
+        .root_mut()
+        .add_entry()
+        .set_unprotected(fields::TITLE, "Mailbox");
+    write(&theirs);
+    let document = KeePassRepository::open_with_password(&file, PASSWORD).expect("it opens");
+    let id = theirs.iter_all_entries().next().expect("the entry").id();
+    let at = app.state.update(cx, |state, cx| {
+        state.park_for_test();
+        state.remember_for_test(file.clone());
+        state.open_for_test(file.clone(), document);
+        cx.notify();
+        let document = state.document_for_test();
+        document
+            .change_entry(&id.to_string(), |draft| draft.username = "ours".into())
+            .expect("changed");
+        let entry = document.database().entry(id).expect("the entry");
+        entry.times.last_modification
+    });
+    let mut entry = theirs.entry_mut(id).expect("the entry");
+    crate::keepass::archive(&mut entry);
+    entry.set_unprotected(fields::USERNAME, "theirs");
+    entry.times.last_modification = at;
+    write(&theirs);
+
+    app.open(cx, Place::Vault(file.clone()));
+    let new = zeroize::Zeroizing::new(NEW.to_string());
+    let judge = |_: &str, _: &[&str]| Ok::<_, ()>(());
+    let begun = app.state.update(cx, |state, cx| {
+        state.change_master_password(&file, PASSWORD, new, &[], judge, cx)
+    });
+    begun.expect("it begins");
+    cx.run_until_parked();
+    assert_eq!(app.overlay(cx), Overlay::FileConflict);
+    let asks = tr!("vault_settings.new_password.asks");
+    assert!(says(cx, &asks) && !says(cx, &tr!("vault_settings.new_password.saving")));
+
+    app.state.update(cx, |state, cx| {
+        state.set_all_conflict_picks(Side::Local, cx);
+        state.apply_file_conflict(cx);
+    });
+    cx.run_until_parked();
+    let change = app
+        .state
+        .read_with(cx, |state, _| state.password_change(&file));
+    assert!(
+        matches!(change, Some(PasswordChange::Done { .. })),
+        "{change:?}"
+    );
+    assert!(says(cx, &tr!("vault_settings.new_password.done")) && !says(cx, &asks));
 }
 
 /// ⌘L with the settings in front is about everything: what is typed there,

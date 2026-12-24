@@ -82,6 +82,9 @@ pub struct Now {
     pub locked: bool,
     /// It is, and changes to it that are not in its file wait there.
     pub unsaved_behind_the_lock: bool,
+    /// The main window asks about the file of the vault, and the change waits
+    /// for the answer.
+    pub asks_elsewhere: bool,
     pub touch_id: bool,
     pub touch_id_is_outdated: bool,
     /// Without a sensor Touch ID can only be turned off.
@@ -94,6 +97,10 @@ pub struct Now {
 /// copy it says only what is still so.
 pub fn outcome(change: PasswordChange, now: &Now) -> Note {
     let touch_id = match change {
+        // The question may be behind this window.
+        PasswordChange::Running if now.asks_elsewhere => {
+            return Note::of(Tone::Attention, tr!("vault_settings.new_password.asks"));
+        }
         PasswordChange::Running => {
             return Note::plain(tr!("vault_settings.new_password.saving"));
         }
@@ -273,6 +280,24 @@ mod tests {
             failed,
             Note::bad("Not saved. The disk is full. The password has not changed.".into())
         );
+    }
+
+    /// While the main window asks which version stays, nothing is being saved.
+    #[test]
+    fn a_change_that_waits_for_an_answer_says_where() {
+        let running = |asks_elsewhere| {
+            let now = Now {
+                asks_elsewhere,
+                ..Now::default()
+            };
+            outcome(PasswordChange::Running, &now)
+        };
+        let saving = running(false);
+        assert_eq!(saving.tone, Tone::Plain);
+        assert_eq!(saving.text, "Saving the new master password…");
+        let asks = running(true);
+        assert_eq!(asks.tone, Tone::Attention);
+        assert!(asks.text.starts_with("In the main window"), "{asks:?}");
     }
 
     /// Where trying again is not enough, a change that failed says what to do,

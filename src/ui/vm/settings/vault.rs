@@ -64,6 +64,8 @@ pub struct Facts {
     pub password_change: Option<PasswordChange>,
     /// It is locked with changes that are not in its file.
     pub unsaved_behind_the_lock: bool,
+    /// The main window asks about its file.
+    pub asks_elsewhere: bool,
     pub stored: StoredForVault,
     /// Touch ID still has the master password from before the last change.
     pub touch_id_is_outdated: bool,
@@ -333,6 +335,7 @@ impl Facts {
             open,
             password_change: state.password_change(path),
             unsaved_behind_the_lock: state.holds_unsaved_changes_of(path),
+            asks_elsewhere: state.asks_about_the_file(path),
             touch_id_is_outdated: state.touch_id_is_outdated(path),
             sensor: touch_id::has_sensor(state),
             place,
@@ -489,6 +492,7 @@ impl Facts {
         let now = Now {
             locked: self.open.is_none(),
             unsaved_behind_the_lock: self.unsaved_behind_the_lock,
+            asks_elsewhere: self.asks_elsewhere,
             touch_id: self.stored.touch_id,
             touch_id_is_outdated: self.touch_id_is_outdated,
             sensor: self.sensor,

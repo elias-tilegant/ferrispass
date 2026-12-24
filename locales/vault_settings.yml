@@ -112,6 +112,11 @@ vault_settings:
     saving:
       en: Saving the new master password…
       de: Das neue Master-Passwort wird gesichert …
+    # The question about a changed file is in the main window, maybe behind
+    # the settings.
+    asks:
+      en: In the main window FerrisPass asks which version stays. The new password waits for the answer.
+      de: Im Hauptfenster fragt FerrisPass, welche Fassung bleibt. Das neue Passwort wartet auf die Antwort.
     done:
       en: The new master password is active now.
       de: Ab jetzt gilt das neue Master-Passwort.
