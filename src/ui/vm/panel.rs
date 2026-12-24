@@ -1920,6 +1920,35 @@ mod tests {
         assert!(hit.title.starts_with('\u{e4}') && hit.title.ends_with('\u{2026}'));
     }
 
+    /// Hundreds of signs nobody sees in front of a name take no room from it,
+    /// and alone they are no name.
+    #[test]
+    fn what_nobody_sees_takes_no_room_in_a_row() {
+        let unseen = "\u{200b}".repeat(500);
+        let name = |name: &str| format!("{unseen}{name}");
+        let field = |key: &str, value: String| CustomField {
+            key: key.into(),
+            value,
+            protected: false,
+        };
+        let entry = VaultEntry {
+            title: name("Finance"),
+            username: name(""),
+            group_path: ["Root".into(), name("Work").into()].into(),
+            custom_fields: vec![
+                field("SAP_SID", "NHP".into()),
+                field("SAP_HOST", name("nhp.example")),
+                field("SAP_USER", name("N.WEISS")),
+            ],
+            ..VaultEntry::default()
+        };
+        let hit = Hit::new(&entry, 0, false, &"Vault".into());
+        assert_eq!((&*hit.title, &*hit.host), ("Finance", "nhp.example"));
+        assert_eq!(hit.folder.last().map(String::as_str), Some("Work"));
+        assert!(hit.parts.accessible_name().contains(", N.WEISS,"));
+        assert!(!hit.has_username && hit.user.is_empty());
+    }
+
     /// Every text of a row and of the preview beside it.
     fn texts(hit: &Hit) -> Vec<String> {
         let mut texts: Vec<String> = [&hit.title, &hit.user, &hit.about, &hit.address, &hit.host]

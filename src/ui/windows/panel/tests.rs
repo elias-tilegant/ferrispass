@@ -1159,7 +1159,8 @@ fn a_row_names_nobody_else_as_the_one_who_signs_in(cx: &mut TestAppContext) {
     }
 }
 
-/// Rows look the same also where a sign nobody sees makes the difference.
+/// Rows look the same also where a sign nobody sees makes the difference. In a
+/// folder it tells nothing apart, so there the host does.
 #[gpui::test]
 fn rows_that_look_the_same_say_their_folder(cx: &mut TestAppContext) {
     let app = open_app(
@@ -1167,17 +1168,31 @@ fn rows_that_look_the_same_say_their_folder(cx: &mut TestAppContext) {
         &[
             entry("Radio").user("nora").in_folder(&["Home"]),
             entry("Ra\u{200b}dio").user("nora").in_folder(&["Work"]),
+            entry("Fax")
+                .user("emil")
+                .url("https://one.example")
+                .in_folder(&["Work"]),
+            entry("Fax")
+                .user("emil")
+                .url("https://two.example")
+                .in_folder(&["Wo\u{200b}rk"]),
         ],
     );
     let panel = app.open_panel(cx);
-    type_into(cx, panel, "nora");
-    let names: Vec<_> = app.vm(cx).read_with(cx, |vm, _| {
-        let hits = vm.results().iter();
-        hits.map(|hit| hit.parts.accessible_name()).collect()
-    });
-    assert_eq!(names.len(), 2);
-    for folder in ["Home", "Work"] {
-        assert!(names.iter().any(|name| name.contains(folder)), "{folder}");
+    for (user, told_by) in [
+        ("nora", ["Home", "Work"]),
+        ("emil", ["one.example", "two.example"]),
+    ] {
+        type_into(cx, panel, user);
+        let names: Vec<_> = app.vm(cx).read_with(cx, |vm, _| {
+            let hits = vm.results().iter();
+            hits.map(|hit| hit.parts.accessible_name()).collect()
+        });
+        assert_eq!(names.len(), 2);
+        for word in told_by {
+            assert!(names.iter().any(|name| name.contains(word)), "{word}");
+        }
+        keys(cx, panel, "escape");
     }
 }
 
