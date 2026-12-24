@@ -334,6 +334,7 @@ impl MainView {
                 page.shown_entry.waits_again(now);
                 page.shown_buttons.waits_again(now);
                 page.shown_advice.waits_again(now);
+                page.shown_versions.waits_again(now);
             });
         }
     }

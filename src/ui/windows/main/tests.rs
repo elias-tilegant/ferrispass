@@ -27,6 +27,7 @@ mod switcher;
 mod trash;
 mod unseen;
 mod update_hint;
+mod versions;
 mod whats_new;
 
 use std::path::PathBuf;

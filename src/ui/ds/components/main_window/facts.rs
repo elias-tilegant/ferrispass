@@ -357,6 +357,8 @@ mod tests {
                     shape,
                     [
                         Fact::new("Language", "DE"),
+                        // On the screen its end is missing.
+                        Fact::new("Number of the household insurance with bicycles", "7"),
                         Fact::new("Changed", "today").verb(QuietVerb::new("old", "Versions")),
                     ],
                 ))
@@ -373,6 +375,7 @@ mod tests {
             labels,
             [
                 "Language, DE",
+                "Number of the household insurance with bicycles, 7",
                 "Changed, today",
                 "Notes, One.\nTwo.",
                 "Three."

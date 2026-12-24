@@ -4,8 +4,8 @@
 //!
 //! Short overview:
 //!
-//! - Auth: device-code flow against `login.microsoftonline.com/common`,
-//!   refresh tokens persisted to the macOS Keychain.
+//! - Auth: device-code flow against `login.microsoftonline.com`, refresh
+//!   tokens persisted to the macOS Keychain, one for each account (`sign_in`).
 //! - Storage: each synced vault has a `SyncConfig` JSON file under the app's
 //!   support dir, keyed by the SHA-256 of the canonical local path.
 //! - Save flow: `AppState::save_async`'s success branch chains an upload
@@ -27,6 +27,7 @@ pub mod lock;
 pub mod provider;
 pub mod service;
 pub mod shared_vault;
+pub mod sign_in;
 #[cfg(test)]
 pub(crate) mod test_cloud;
 pub mod tokens;

@@ -25,7 +25,8 @@ use rand::{Rng as _, RngCore as _, SeedableRng as _, rngs::StdRng, seq::IndexedR
 use super::merge::{Resolutions, Side, apply_picks, diff};
 use super::repository::{parse_database_bytes, snapshot_from_database};
 use super::{
-    DecodedDatabase, EditOutcome, EntryDraft, KeePassRepository, SaveAbortHandle, VaultDocument,
+    BroughtBack, DecodedDatabase, EditOutcome, EntryDraft, KeePassRepository, SaveAbortHandle,
+    VaultDocument,
 };
 use crate::app::editor::{EditKind, FormField};
 use crate::app::start::flow::Contents;
@@ -646,6 +647,11 @@ fn use_vault(document: &mut VaultDocument, rng: &mut StdRng) {
         if let Some(icon) = &entry.favicon.image {
             draw(icon);
         }
+        let versions = document.versions(&entry.id, 100);
+        for version in versions.expect("an entry of the vault").list {
+            let whole = document.version(&entry.id, version.number);
+            whole.expect("a version of the list");
+        }
     }
 
     let entries: Vec<String> = snapshot
@@ -660,8 +666,12 @@ fn use_vault(document: &mut VaultDocument, rng: &mut StdRng) {
         .collect();
     let group = groups.choose(rng).expect("the first group");
     if let Some(entry) = entries.choose(rng) {
-        let _ = match rng.random_range(0..7) {
+        let _ = match rng.random_range(0..8) {
             0 => document.toggle_starred(entry).map(drop),
+            7 => {
+                bring_a_version_back(document, entry, rng);
+                Ok(())
+            }
             5 => document.duplicate_entry(entry, " copy").map(drop),
             1 => document.move_entry(entry, group),
             2 => document.delete_entry(entry),
@@ -680,6 +690,18 @@ fn use_vault(document: &mut VaultDocument, rng: &mut StdRng) {
         2 => document.restore_group(group),
         _ => document.create_group(group, "New").map(drop),
     };
+}
+
+/// Bring one of the earlier versions of an entry back, if it has any.
+fn bring_a_version_back(document: &mut VaultDocument, entry: &str, rng: &mut StdRng) {
+    let versions = document.versions(entry, 0).expect("an entry of the vault");
+    if versions.count == 0 {
+        return;
+    }
+    let number = rng.random_range(0..versions.count);
+    let came = document.bring_back(entry, number, versions.seen, rng.random());
+    let came = came.expect("an entry of the vault");
+    assert_ne!(came, BroughtBack::Changed, "nothing has changed it");
 }
 
 /// Save an edit of an entry that was changed elsewhere since the editor opened.

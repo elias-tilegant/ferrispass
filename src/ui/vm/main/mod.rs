@@ -41,12 +41,14 @@ mod folders;
 mod index;
 pub mod landscape;
 mod menu;
+mod named;
 mod names;
 mod pages;
 mod rows;
 mod rules;
 mod sidebar;
 mod update_hint;
+mod versions;
 mod words;
 
 #[cfg(test)]
@@ -73,6 +75,10 @@ pub use sidebar::{
     vaults_by_name,
 };
 pub use update_hint::UpdateHint;
+pub use versions::{
+    BringsBack, NowLine, OneVersion, Shows, TheVersions, VersionLine, VersionList, VersionsPage,
+    WayBack,
+};
 
 /// A place of the window: everything, the favorites, a folder. The same type
 /// the old window has.
@@ -242,6 +248,7 @@ struct PageKey {
     typing: bool,
     unsaved: Option<Unsaved>,
     question: bool,
+    versions: Option<versions::Shown>,
     several_vaults: bool,
     /// Only while no entry is shown.
     used: Option<u64>,
@@ -310,6 +317,8 @@ pub struct MainWindowVm {
     reveal: Option<Reveal>,
     undo: Option<Undo>,
     question: Option<Question<Asked>>,
+    /// The earlier versions of the entry, while they are open.
+    versions: Option<versions::Versions>,
     /// The production systems somebody said yes to, here or in quick access,
     /// until the vault locks.
     confirmed: Confirmed,
@@ -343,6 +352,7 @@ impl Default for MainWindowVm {
             reveal: None,
             undo: None,
             question: None,
+            versions: None,
             confirmed: Confirmed::default(),
             said_evening: None,
             care: Care::default(),
@@ -423,6 +433,7 @@ impl MainWindowVm {
         }
         // It was about what the screen showed, which is another list now.
         self.question = None;
+        self.close_versions();
         self.place = place;
         self.query.clear();
         self.filter = None;
@@ -502,6 +513,8 @@ impl MainWindowVm {
             how: How::Picked,
             in_trash,
         }));
+        // Its row leads to the entry, also from one of its versions.
+        self.close_versions();
     }
 
     /// ↑ (`-1`) or ↓ (`1`) through the rows, past the heads. It stops at both
@@ -737,6 +750,9 @@ impl MainWindowVm {
         {
             question.question_drawn(now);
         }
+        if let Some(question) = self.version_question() {
+            question.question_drawn(now);
+        }
     }
 
     /// The page is scrolled past the question. No press answers it until it
@@ -745,16 +761,21 @@ impl MainWindowVm {
         if let Some(question) = &mut self.question {
             question.out_of_sight();
         }
+        if let Some(question) = self.version_question() {
+            question.out_of_sight();
+        }
     }
 
-    /// Whether the page asks about a production system.
+    /// Whether the page asks about a production system, or about a version
+    /// that cannot come back without a loss.
     pub fn asks(&self) -> bool {
-        self.question.is_some()
+        self.question.is_some() || self.asks_about_a_version()
     }
 
-    /// "Cancel", or Esc: does not sign in.
+    /// "Cancel", or Esc: does not sign in, and brings nothing back.
     pub fn answer_no(&mut self) {
         self.question = None;
+        self.ask_about_no_version();
     }
 
     /// Where the window says that a value of `copied` was copied.
@@ -794,7 +815,12 @@ impl MainWindowVm {
         {
             until = until.max(running.until);
         }
-        self.reveal = Some(Reveal { key, field, until });
+        self.reveal = Some(Reveal {
+            key,
+            field,
+            version: None,
+            until,
+        });
         true
     }
 
@@ -1315,6 +1341,7 @@ impl MainWindowVm {
         };
         if !same {
             self.reveal = None;
+            self.versions = None;
         }
         if self.choice != choice {
             self.question = None;
@@ -1350,6 +1377,7 @@ impl MainWindowVm {
         if over {
             self.question = None;
         }
+        self.follow_versions(index, vault);
         let chosen = self.choice.as_ref().map(|choice| &choice.key);
         let entry = chosen.and_then(|key| index.get(key));
         let folder = chosen
@@ -1366,13 +1394,14 @@ impl MainWindowVm {
             key.says_evening && key.evening == evening && key.list.place == self.place
         });
         let says_evening = evening.is_some() && (still_says || self.said_evening != evening);
-        let key = PageKey {
+        let mut key = PageKey {
             list: list_key,
             choice: self.choice.clone(),
             sap_gui: around.sap_gui,
             typing: around.typing,
             unsaved,
             question: self.question.is_some(),
+            versions: self.versions.as_ref().map(versions::Versions::shown),
             several_vaults: vaults.len() > 1,
             used: idle.then(|| vault.use_mark()),
             vaults: if idle { vaults } else { Vec::new() },
@@ -1406,6 +1435,10 @@ impl MainWindowVm {
         if matches!(page, Page::NothingSelected(_)) && says_evening {
             self.said_evening = evening;
         }
+        if self.asks_about_a_version() && !page.asks_about_a_version() {
+            self.ask_about_no_version();
+            key.versions = self.versions.as_ref().map(versions::Versions::shown);
+        }
         self.builds.page += 1;
         self.page = Some((key, page));
         true
@@ -1433,6 +1466,7 @@ impl MainWindowVm {
                 code_period: vault
                     .code_period(entry.key.as_str())
                     .filter(|_| whole.has_otp),
+                files: vault.file_names(entry.key.as_str()),
             },
         );
         if self
@@ -1442,6 +1476,10 @@ impl MainWindowVm {
         {
             let by_return = self.apart().is_none();
             detail::ask(&mut page, entry, whole, key.several_vaults, by_return);
+        }
+        let versions = self.versions.as_ref();
+        if versions.is_some_and(|versions| versions.key == entry.key) {
+            return self.versions_page(index, vault, entry, page, around);
         }
         Some(Page::Entry(Box::new(page)))
     }

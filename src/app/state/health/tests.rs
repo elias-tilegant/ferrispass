@@ -123,6 +123,7 @@ fn config(path: &Path, provider: SyncProvider) -> SyncConfig {
     SyncConfig {
         schema_version: 2,
         provider,
+        account_id: None,
         account_email: "someone@example.com".into(),
         tenant: None,
         site_id: "site".into(),

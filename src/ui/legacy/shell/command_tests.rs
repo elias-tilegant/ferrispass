@@ -104,6 +104,11 @@ fn no_command_acts_on_an_entry_under_a_dialog(cx: &mut TestAppContext) {
         assert_eq!(entries(&app, cx), before, "{name}");
         let overlay = app.overlay(cx);
         assert!(!matches!(overlay, Overlay::EditEntry { .. }), "{name}");
+        if name == "OpenWhatsNew" {
+            // The dialog made room for its page. That hides the entry too, and
+            // the commands after it are to meet the dialog alone.
+            app.keys(cx, "escape");
+        }
         ran.insert(name.to_string());
     }
     for name in [

@@ -139,7 +139,7 @@ The model does hold names, users, addresses and notes in memory. `refresh` drops
 
 `VaultDocument::versions` lists the earlier versions of an entry, newest first and without a value. The place in the list decides, as everywhere, and not the time: the last one is what the last change replaced. [architecture.md](../architecture.md#order-of-the-earlier-versions) says why.
 
-`version_secret` reads the password of one, for a button. `AppState::version_secret` wants the state of the vault the list was read in and answers nothing once the vault has changed: an edit puts a new version on top, and the same number would be another password.
+`version_secret` reads a value of one, for a button. `AppState::version_secret` wants the state of the vault the list was read in and answers nothing once the vault has changed: an edit puts a new version on top, and the same number would be another password. The list, the page of one version and the way to bring it back are in [earlier-versions.md](earlier-versions.md).
 
 ## Built once per change
 
