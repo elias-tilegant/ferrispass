@@ -789,6 +789,41 @@ fn a_change_whose_vault_is_gone_has_an_end(cx: &mut TestAppContext) {
     app.is_settled(&file, "asked", cx);
 }
 
+/// The change failed because another program has given the file another key.
+/// The page of the locked vault sends people to that one, but not while
+/// changes wait behind the lock: they come back with the key from before.
+#[gpui::test]
+fn the_page_names_no_key_that_does_not_fit(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    for (unsaved, ends) in [
+        (
+            false,
+            "Unlock the vault with the password or key file it has now.",
+        ),
+        (
+            true,
+            "Unlock the vault to see your changes, or discard them.",
+        ),
+    ] {
+        let file = app.open(&format!("{unsaved}.kdbx"), cx);
+        file.write(&bytes_of(&file.saved(), "another"));
+        if unsaved {
+            app.start_edit(file.bank, "ours", cx);
+            cx.run_until_parked();
+        }
+        app.start_change(&file, cx);
+        cx.run_until_parked();
+        app.state.update(cx, |state, cx| {
+            assert_eq!(state.lock_vault(cx), !unsaved);
+            assert_eq!(state.held_key(&file.path).is_some(), unsaved);
+        });
+        let page = cx.update(|cx| Facts::read(&file.path, &app.state, cx).page());
+        let said = page.unlock.expect("it is locked").result;
+        let said = said.expect("it says what became of the change");
+        assert!(said.ends_with(ends), "{said}");
+    }
+}
+
 /// The change begins while a save or a merge of the vault runs, and then
 /// another session of the file asks for a save. The change comes after that
 /// and is not forgotten, also if the first save fails or a lock comes.
