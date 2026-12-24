@@ -97,8 +97,6 @@ pub(super) struct FieldBox {
     /// The input of a secret has had something in it since somebody went in.
     has_text: bool,
     put: Put,
-    /// Whether the input was empty when it was last heard of.
-    is_empty: bool,
     /// Where the caret was when its field was last brought into view.
     caret: usize,
     /// Where the field was drawn last.
@@ -125,12 +123,7 @@ impl FieldBox {
                 let events = cx.subscribe_in(&state, window, move |main, _, event, window, cx| {
                     main.box_told(id, event, window, cx);
                 });
-                // The first half of a letter is in the input, and nothing is
-                // said about it. The dots go for it all the same.
-                let fills = cx.observe(&state, move |main, state, cx| {
-                    main.box_is_empty(id, state.read(cx).value().is_empty(), cx);
-                });
-                (Body::Line(state), vec![events, fills])
+                (Body::Line(state), vec![events])
             }
             Sort::Area(rows) => {
                 let state = cx.new(|cx| TextareaState::new(window, cx).auto_grow(rows, ROWS_MOST));
@@ -163,7 +156,6 @@ impl FieldBox {
             secret,
             has_text: false,
             put: Put::default(),
-            is_empty: true,
             caret: 0,
             seen: Rc::default(),
             _events: events,
@@ -841,16 +833,6 @@ impl MainView {
         {
             editor.last = Some(field.key.clone());
             editor.bring.set(Some(id));
-            self.draw_page(cx);
-        }
-    }
-
-    fn box_is_empty(&mut self, id: usize, is_empty: bool, cx: &mut Context<Self>) {
-        let editor = self.editor.as_mut();
-        let field = editor.and_then(|editor| editor.boxes.iter_mut().find(|field| field.id == id));
-        if let Some(field) = field
-            && std::mem::replace(&mut field.is_empty, is_empty) != is_empty
-        {
             self.draw_page(cx);
         }
     }

@@ -13,9 +13,9 @@ use std::rc::Rc;
 
 use gpui::{
     App, ClickEvent, Div, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, accesskit::Live, canvas,
-    div, fill, linear_color_stop, linear_gradient, px,
+    KeyDownEvent, ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, accesskit::Live, canvas, div, fill,
+    linear_color_stop, linear_gradient, px,
 };
 use gpui_component::FocusableExt as _;
 use gpui_component::input::{Enter, Escape, Input, InputState, MoveDown, MoveUp};
@@ -507,9 +507,6 @@ impl Tree {
             })
             .on_mouse_down_out(move |_, window, cx| only_closes(&away, window, cx))
             .capture_any_mouse_down(own_presses)
-            // The keyboard stays in the search, wherever in the list somebody
-            // presses.
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .child(find)
             .child(
                 div()
@@ -869,10 +866,12 @@ mod tests {
         };
         cx.update(|window, cx| window.focus(&state.focus_handle(cx), cx));
         let list = cx.debug_bounds("fp-drop-list").expect("the list");
-        for by in [px(3.), px(16.)] {
-            let at = gpui::point(list.left() + by, list.top() + px(16.));
+        let top = list.top() + px(16.);
+        let bottom = list.bottom() - px(3.);
+        for (by, y) in [(3., top), (16., top), (3., bottom), (100., bottom)] {
+            let at = gpui::point(list.left() + px(by), y);
             cx.simulate_click(at, Modifiers::default());
-            assert!(inside(cx), "{by:?}");
+            assert!(inside(cx), "{by:?} {y:?}");
         }
         cx.simulate_keystrokes("escape");
         assert_eq!(did.borrow().opens, [false]);
