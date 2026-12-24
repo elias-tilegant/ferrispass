@@ -5,7 +5,7 @@
 //! or 24-hour setting. Unit tests get a fixed formatter instead, so what they
 //! expect does not depend on the Mac they run on.
 
-use chrono::{DateTime, TimeZone};
+use chrono::{DateTime, NaiveDate, TimeZone};
 
 use super::Language;
 
@@ -39,6 +39,47 @@ pub fn date<Tz: TimeZone>(at: &DateTime<Tz>) -> String {
 /// Date and time, both short: "28.10.26, 13:40" or "10/28/26, 1:40 PM".
 pub fn date_time<Tz: TimeZone>(at: &DateTime<Tz>) -> String {
     format(at, Style::DateTime)
+}
+
+/// A day in the middle of a sentence: "30. November" or "November 30".
+pub fn day(day: NaiveDate) -> String {
+    format_day(day, "MMMMd")
+}
+
+/// The same with its year: "30. November 2026" or "November 30, 2026".
+pub fn day_and_year(day: NaiveDate) -> String {
+    format_day(day, "yMMMMd")
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+fn format_day(day: NaiveDate, parts: &str) -> String {
+    system_day(day, parts)
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn format_day(day: NaiveDate, parts: &str) -> String {
+    let pattern = if parts.starts_with('y') {
+        "%Y-%m-%d"
+    } else {
+        "%m-%d"
+    };
+    day.format(pattern).to_string()
+}
+
+/// `parts` names what the text has in it. The order and what stands in
+/// between are the user's region.
+#[cfg(target_os = "macos")]
+fn system_day(day: NaiveDate, parts: &str) -> String {
+    use objc2_foundation::{NSDate, NSDateFormatter, NSString, NSTimeZone};
+
+    // A day has no time zone. Midnight in the one zone, written in the same
+    // one, is that day on every Mac.
+    let at = day.and_time(chrono::NaiveTime::MIN).and_utc().timestamp();
+    let formatter = NSDateFormatter::new();
+    formatter.setTimeZone(Some(&NSTimeZone::timeZoneForSecondsFromGMT(0)));
+    formatter.setLocalizedDateFormatFromTemplate(&NSString::from_str(parts));
+    let date = NSDate::dateWithTimeIntervalSince1970(at as f64);
+    formatter.stringFromDate(&date).to_string()
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -129,6 +170,18 @@ mod tests {
         // The same instant in another zone reads the same.
         let berlin = at.with_timezone(&chrono::FixedOffset::east_opt(3600).unwrap());
         assert_eq!(date_time(&berlin), "2026-10-28 13:40");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_system_writes_a_day_with_and_without_its_year() {
+        let day = NaiveDate::from_ymd_opt(2026, 11, 30).expect("a day");
+        let short = system_day(day, "MMMMd");
+        let long = system_day(day, "yMMMMd");
+        assert!(!short.trim().is_empty());
+        assert!(long.chars().count() > short.chars().count(), "{long}");
+        assert_eq!(super::day(day), "11-30");
+        assert_eq!(super::day_and_year(day), "2026-11-30");
     }
 
     #[cfg(target_os = "macos")]

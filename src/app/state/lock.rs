@@ -68,6 +68,7 @@ impl AppState {
 
         self.rotate_auto_type_context();
         self.discard_deferred_armed = false;
+        self.health = health::Health::default();
         self.deferred_lock_since = Some(std::time::Instant::now());
         let previous_vault = std::mem::replace(&mut self.vault, VaultStatus::LockedPendingSave);
         let mut candidates = Vec::with_capacity(self.parked.len() + 1);
@@ -93,7 +94,8 @@ impl AppState {
             candidates.push((path, session_id, document, save_status));
         }
 
-        for (path, session_id, document, save_status) in candidates {
+        for (path, session_id, mut document, save_status) in candidates {
+            document.forget_strengths();
             if self.unpersisted_vault_sessions.contains(&session_id)
                 || self.save_queue_contains_session(session_id)
             {
@@ -142,6 +144,7 @@ impl AppState {
         debug_assert!(!self.has_unpersisted_save_work());
         self.rotate_auto_type_context();
         self.discard_deferred_armed = false;
+        self.health = health::Health::default();
         // Nothing is waiting for an answer once there is nothing to answer
         // about: the next unlock starts from whatever the file says then.
         self.deferred_conflicts.clear();
