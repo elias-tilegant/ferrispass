@@ -73,8 +73,8 @@ pub struct FirstStartService {
     flow: FirstStart,
     state: Entity<AppState>,
     last_page: Rc<dyn LastPage>,
-    /// The vault behind the chosen file. For one in iCloud Drive this is the
-    /// copy on this Mac.
+    /// The vault behind the chosen file, or behind the one that was made. For
+    /// one in iCloud Drive this is the copy on this Mac.
     opened: Option<PathBuf>,
     /// A file that was opened in the Finder while the new vault is made.
     waiting: Option<PathBuf>,
@@ -255,6 +255,7 @@ impl FirstStartService {
             let answer = made.as_ref().map(|_| ()).map_err(|why| *why);
             let (stays_unlocked, waiting) = service
                 .update(cx, |service, cx| {
+                    service.opened = made.as_ref().ok().map(|made| made.file.clone());
                     let unlocked = service.act(cx, |flow| flow.made(&chosen, answer));
                     (unlocked, service.waiting.take())
                 })
@@ -490,13 +491,11 @@ impl FirstStartService {
         shown.is_some() && shown.as_deref() != self.vault_here()
     }
 
-    /// The file behind the vault at the end. For one in iCloud Drive that was
-    /// there before, this is the copy on this Mac.
+    /// The file behind the vault at the end. For one in iCloud Drive this is
+    /// the copy on this Mac.
     fn vault_here(&self) -> Option<&Path> {
-        match self.flow.vault()? {
-            Vault::New { file } => Some(file),
-            Vault::Existing { file, .. } => Some(self.opened.as_deref().unwrap_or(file)),
-        }
+        let vault = self.flow.vault()?;
+        Some(self.opened.as_deref().unwrap_or(vault.file()))
     }
 
     /// Whether the vault at the end is locked. A lock can come at any time,

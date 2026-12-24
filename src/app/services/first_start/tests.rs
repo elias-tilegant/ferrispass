@@ -18,6 +18,7 @@ use crate::app::start::join::{Join, Page};
 use crate::app::{VaultStatus, share_state_for_test};
 use crate::keepass::KeePassRepository;
 use crate::keepass::create::CreateError;
+use crate::sync::icloud::fake_drive;
 use crate::ui::windows::panel::tests::open_app_without_a_window;
 
 /// The settings, as far as the last page knows them.
@@ -303,6 +304,52 @@ fn a_vault_that_was_made_behind_a_lock_is_known_and_locked(cx: &mut TestAppConte
     app.act(cx, FirstStartService::finish);
     app.state.read_with(cx, |state, _| {
         assert_eq!(state.pending_unlock_path(), Some(file("Dahinter")));
+    });
+}
+
+/// FerrisPass works with the copy on this Mac. The file in iCloud Drive would
+/// be a second vault, and two Macs would write over each other in it.
+#[gpui::test]
+fn a_new_vault_in_icloud_drive_goes_on_with_its_copy(cx: &mut TestAppContext) {
+    let drive = home().join("Wolke der Probe");
+    fs::create_dir_all(&drive).unwrap();
+    fake_drive::add(&drive);
+    let app = bench(cx);
+    app.act(cx, |service, cx| {
+        service.act(cx, FirstStart::new_vault);
+        service.folder_chosen(drive.clone(), cx);
+    });
+    app.up_to_the_button("In der Wolke", cx);
+    app.act(cx, FirstStartService::check);
+    cx.run_until_parked();
+    assert_eq!(app.flow(cx, FirstStart::failure), None);
+    app.act(cx, |service, cx| service.act(cx, FirstStart::sheet_done));
+    assert!(drive.join("In der Wolke.kdbx").exists());
+    let copy = file("In der Wolke");
+    let known = |cx: &mut TestAppContext| {
+        app.state.read_with(cx, |state, _| {
+            let recents = state.recents().iter();
+            recents.map(|vault| vault.path.clone()).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(known(cx), [copy.clone()]);
+    let is_locked = |cx: &mut TestAppContext| {
+        app.service
+            .read_with(cx, |service, cx| service.is_locked(cx))
+    };
+    assert!(
+        app.is_open(cx) && !is_locked(cx),
+        "the page says it is locked"
+    );
+    app.act(cx, FirstStartService::finish);
+    assert!(app.is_open(cx), "it asked for a password");
+    assert_eq!(known(cx), [copy.clone()]);
+
+    cx.update(|cx| lock_all(LockReason::Session, cx));
+    cx.run_until_parked();
+    assert!(is_locked(cx));
+    app.state.read_with(cx, |state, _| {
+        assert_eq!(state.pending_unlock_path(), Some(copy));
     });
 }
 
