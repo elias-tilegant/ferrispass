@@ -5,7 +5,13 @@
 use super::*;
 use crate::app::editor::Addition;
 use crate::ui::vm::main::Place;
+use crate::ui::vm::panel::display_untrusted;
 use crate::ui::windows::main::tests::blank_names::{BLANK, nameless};
+
+/// Whether there is something to read without the marks nobody sees.
+fn can_be_read(name: &str) -> bool {
+    !display_untrusted(name).trim().is_empty()
+}
 
 impl App {
     /// Whatever the form shows or says is gone has a name.
@@ -15,14 +21,17 @@ impl App {
             let shown = editor.lines.iter().flatten().map(|it| &it.slot.field);
             let gone = editor.changes();
             for field in shown.chain(&gone) {
-                assert!(!editor.label(field).trim().is_empty(), "{blank:?}");
+                assert!(can_be_read(&editor.label(field)), "{blank:?}");
             }
+            // One that came in elsewhere and was never in this form.
+            let unknown = EntryField::Extra(blank.into()).into();
+            assert!(can_be_read(&editor.label(&unknown)), "{blank:?}");
             let folders = view.folders(cx).expect("an open vault").folders;
             let names = folders.iter().filter_map(|it| view.folder_name(&it.id, cx));
             names.collect::<Vec<_>>()
         });
         assert!(!folders.is_empty());
-        assert!(folders.iter().all(|name| !name.trim().is_empty()));
+        assert!(folders.iter().all(|name| can_be_read(name)), "{blank:?}");
     }
 
     /// Goes through everything in the form that names something.
