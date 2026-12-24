@@ -8,6 +8,9 @@ use crate::domain::{VaultGroup, VaultSnapshot};
 use crate::keepass::document::{EntryDraft, VaultDocument};
 use crate::keepass::history;
 
+mod answers;
+mod commands;
+
 fn at(minute: i64) -> NaiveDateTime {
     static START: std::sync::OnceLock<NaiveDateTime> = std::sync::OnceLock::new();
     *START.get_or_init(|| Times::now() - TimeDelta::days(3)) + TimeDelta::minutes(minute)
@@ -55,6 +58,8 @@ fn change(db: &mut Database, id: EntryId, minute: i64, change: impl FnOnce(&mut 
     change(&mut entry);
     entry.times.last_modification = Some(at(minute));
 }
+
+const FAR_AHEAD: i64 = 400 * 24 * 60;
 
 fn set(db: &mut Database, id: EntryId, minute: i64, field: &str, value: &str) {
     change(db, id, minute, |entry| {
@@ -467,14 +472,52 @@ fn without_a_common_version_two_new_passwords_are_asked_about() {
     // It says so too: without earlier versions the other one is gone.
     assert_eq!(question.other_stays, Both::default());
 
-    // Only one of them is newer than that, or nobody knows: by time.
-    assert_eq!(compare(&ours, &theirs, &known(6)).questions(), []);
-    let merged = without_a_word(&ours, &theirs, id);
+    // Only one of them is newer than that.
+    let report = compare(&ours, &theirs, &known(6));
+    assert_eq!(report.questions(), []);
+    let merged = apply(&ours, &theirs, &Answers::default(), &report).expect("the merge");
     assert_eq!(value(&merged, id, fields::PASSWORD), "theirs");
+    // Nobody knows.
+    let question = asked(&ours, &theirs, &Known::default());
+    assert_eq!(whats(&question), [What::Password]);
     // And no question about what is no secret.
     set(&mut ours, id, 7, fields::PASSWORD, "theirs");
     set(&mut ours, id, 7, fields::NOTES, "a note");
     assert_eq!(compare(&ours, &theirs, &known(2)).questions(), []);
+}
+
+/// A vault that was synced before the time of the last exchange was kept, or a
+/// file that was there already. What the versions tell is not asked about, and
+/// everything else once.
+#[test]
+fn the_first_exchange_asks_only_what_the_versions_do_not_tell() {
+    let (base, id) = vault();
+    let mut changed = base.clone();
+    set(&mut changed, id, 5, fields::PASSWORD, "changed");
+    let merged = without_a_word(&base, &changed, id);
+    assert_eq!(value(&merged, id, fields::PASSWORD), "changed");
+
+    let (mut base, id) = vault();
+    base.meta.history_max_items = Some(0);
+    let mut changed = base.clone();
+    set(&mut changed, id, 5, fields::PASSWORD, "changed");
+    let nothing = Known::default();
+    for side in [Side::Local, Side::Remote] {
+        let question = asked(&base, &changed, &nothing);
+        assert_eq!(whats(&question), [What::Password]);
+        let merged = answered(&base, &changed, &nothing, side);
+        // The time can be gone the next time as well.
+        for before in [&base, &changed] {
+            let again = without_a_word(&merged, before, id);
+            let password = value(&again, id, fields::PASSWORD);
+            assert_eq!(password, value(&merged, id, fields::PASSWORD));
+        }
+        // And what somebody changes afterwards is no question either.
+        let mut later = merged.clone();
+        set(&mut later, id, 60, fields::PASSWORD, "later");
+        let again = without_a_word(&merged, &later, id);
+        assert_eq!(value(&again, id, fields::PASSWORD), "later");
+    }
 }
 
 #[test]
@@ -874,10 +917,10 @@ fn a_question_about_a_deletion_stays_open() {
     assert!(asked(&ours, &gone, &known).deleted.is_some());
 }
 
-/// The clock that made the last move here is behind. An earlier version has a
-/// later move than the one there, so this side has gone on from it.
+/// Moved there by a clock that is far ahead, and changed after that. So the
+/// time is among the earlier versions too. Nobody has known of the move here.
 #[test]
-fn a_later_move_among_the_earlier_versions_counts() {
+fn a_move_with_a_time_far_ahead_is_asked_about() {
     let (mut base, id) = vault();
     let [one, two, three] = [(); 3].map(|()| {
         let folder = base.root_mut().add_group().id();
@@ -886,12 +929,19 @@ fn a_later_move_among_the_earlier_versions_counts() {
         it.times.location_changed = Some(at(0));
         folder
     });
-    let (mut ours, mut theirs) = (base.clone(), base);
-    relocate(&mut ours, id, 20, one);
-    relocate(&mut ours, id, 3, two);
-    relocate(&mut theirs, id, 10, three);
+    let (mut ours, mut theirs) = (base.clone(), base.clone());
+    relocate(&mut ours, id, 10, one);
+    relocate(&mut theirs, id, FAR_AHEAD, two);
+    set(&mut theirs, id, FAR_AHEAD + 1, fields::NOTES, "a note");
+    let question = asked(&ours, &theirs, &Known::default());
+    assert_eq!(whats(&question), [What::Folder]);
+    // But whoever knows of a move can say where it belongs, by any clock.
+    relocate(&mut ours, id, 3, three);
+    set(&mut ours, id, 4, fields::NOTES, "another note");
+    let mut theirs = base;
+    relocate(&mut theirs, id, 10, one);
     let merged = without_a_word(&ours, &theirs, id);
-    assert_eq!(merged.entry(id).expect("it").parent().id(), two);
+    assert_eq!(merged.entry(id).expect("it").parent().id(), three);
 }
 
 /// Thrown away here, moved there, and nothing says which was last.

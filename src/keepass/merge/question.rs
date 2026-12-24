@@ -3,18 +3,20 @@
 //! Data only. Nothing here knows how it is drawn, no text is in a language,
 //! and nothing prints what a vault holds.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
-use std::sync::Arc;
+use std::hash::{BuildHasher as _, Hash, RandomState};
+use std::sync::{Arc, OnceLock};
 
 use chrono::NaiveDateTime;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use super::parts::Part;
 use super::{ConflictReport, Side};
 
 /// What the caller knows and the two files do not say.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Known {
     /// When this copy and the other one were last the same, by the clock of
     /// this Mac. Used where the versions say nothing: no common version is
@@ -24,6 +26,86 @@ pub struct Known {
     /// when a time would settle them by now, until both sides hold the same
     /// or one side knows the other.
     pub open: HashSet<Thing>,
+    /// What these questions were about, as long as the app remembers it. It
+    /// is not written down: a field can have a name that says something.
+    pub(super) asked: HashMap<Thing, Asked>,
+    /// What somebody has moved on this Mac while its folder was asked about,
+    /// with the folder it had on the other side then.
+    pub(super) moved: HashMap<Thing, u64>,
+}
+
+/// Numbers only. What it holds are ids and names of fields.
+impl fmt::Debug for Known {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Known")
+            .field("together", &self.together)
+            .field("open", &self.open.len())
+            .field("moved", &self.moved.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// What one question was about.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct Asked {
+    pub content: bool,
+    /// Of an entry, the parts of its content.
+    pub parts: Vec<Part<String>>,
+    pub place: bool,
+}
+
+impl Known {
+    /// What is written down: when both were the same, and the ids of what was
+    /// asked about and not answered.
+    pub fn new(together: Option<NaiveDateTime>, open: impl IntoIterator<Item = Thing>) -> Self {
+        Self {
+            together,
+            open: open.into_iter().collect(),
+            ..Self::default()
+        }
+    }
+
+    /// Hold on to what is asked now, for the next time the two copies are
+    /// compared. What a command changes in the meantime does not become part
+    /// of a question, and does not take anything out of it.
+    pub fn keep(&mut self, report: &ConflictReport) {
+        let questions = report.questions().iter();
+        self.asked = questions
+            .map(|question| {
+                let asked = Asked {
+                    content: question.content.is_some(),
+                    parts: question.parts.clone(),
+                    place: question.place.is_some(),
+                };
+                (question.thing.clone(), asked)
+            })
+            .collect();
+        self.open = self.asked.keys().cloned().collect();
+    }
+
+    /// Somebody has moved on this Mac what this question asks a folder for.
+    /// That is the answer "here" to this part of it, whatever the clocks say,
+    /// until the other side puts it into another folder.
+    pub fn moved_here(&mut self, question: &Question) {
+        if question.place.is_some() {
+            let there = question.marks.folder(Side::Remote);
+            self.moved.insert(question.thing.clone(), there);
+        }
+    }
+
+    /// Whether it is open where something belongs. If only the id is left of
+    /// the question, it was about the folder `unless` something else differs.
+    pub(super) fn is_place_open(&self, thing: &Thing, unless: bool) -> bool {
+        let asked = self.asked.get(thing);
+        asked.map_or(!unless && self.open.contains(thing), |asked| asked.place)
+    }
+
+    /// Whether a move on this Mac has said where it belongs, with the folder
+    /// it is in on the other side.
+    pub(super) fn is_place_answered(&self, thing: &Thing, there: Option<Uuid>) -> bool {
+        self.moved.get(thing) == there.map(mark).as_ref()
+    }
 }
 
 /// What a question is about.
@@ -147,9 +229,58 @@ pub struct Question {
     /// Whether the version of a side stays among the earlier ones if the other
     /// side is taken.
     pub other_stays: Both<bool>,
-    /// What each side holds, as a number that says nothing outside of this
-    /// run of the program.
-    pub(super) marks: Both<u64>,
+    /// Of an entry, the parts of its content that are asked about.
+    pub(super) parts: Vec<Part<String>>,
+    pub(super) marks: Marks,
+}
+
+/// What each side holds, one by one, as numbers that say nothing outside of
+/// this run of the program.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct Marks {
+    sides: [BTreeMap<u64, u64>; 2],
+    /// Which of them the answer is about.
+    asked: BTreeSet<u64>,
+}
+
+/// A number for what one side holds. It is another one in every run, so
+/// nobody can test a guess against it.
+pub(super) fn mark(of: impl Hash) -> u64 {
+    static SEED: OnceLock<RandomState> = OnceLock::new();
+    SEED.get_or_init(RandomState::new).hash_one(of)
+}
+
+impl Marks {
+    pub(super) fn note(&mut self, side: Side, what: impl Hash, held: impl Hash) {
+        let at = usize::from(side == Side::Remote);
+        self.sides[at].insert(mark(what), mark(held));
+    }
+
+    pub(super) fn ask(&mut self, what: impl Hash) {
+        self.asked.insert(mark(what));
+    }
+
+    /// The folder something is in on one side.
+    fn folder(&self, side: Side) -> u64 {
+        let held = &self.sides[usize::from(side == Side::Remote)];
+        held.get(&mark(What::Folder)).copied().unwrap_or_default()
+    }
+
+    /// Only what is asked now or was asked then. A star, another icon or
+    /// another folder is no reason to ask again, if nobody asks about it.
+    fn changed_since(&self, earlier: &Self) -> Both<bool> {
+        let differs = |side: usize| {
+            let mut asked = self.asked.union(&earlier.asked);
+            asked.any(|what| self.sides[side].get(what) != earlier.sides[side].get(what))
+        };
+        let changed = [0, 1].map(differs);
+        // More is asked than before, although both hold what they held: a time
+        // says less by now. The answer was not about that.
+        if changed == [false; 2] && !self.asked.is_subset(&earlier.asked) {
+            return Both::of([true; 2]);
+        }
+        Both::of(changed)
+    }
 }
 
 /// For counts and for groups in a list.
@@ -177,10 +308,7 @@ impl Question {
     /// Which side is another one now than it was in this earlier question
     /// about the same thing. An answer to that one still counts if neither is.
     pub fn changed_since(&self, earlier: &Self) -> Both<bool> {
-        Both {
-            here: self.marks.here != earlier.marks.here,
-            there: self.marks.there != earlier.marks.there,
-        }
+        self.marks.changed_since(&earlier.marks)
     }
 }
 
@@ -266,7 +394,7 @@ pub enum What {
 }
 
 /// A value, ready to be drawn. The words come from whoever draws it.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub enum Shown {
     NotSet,
     Text(Text),
@@ -341,6 +469,12 @@ impl Text {
 
     pub fn reveal(&self) -> &str {
         &self.value
+    }
+}
+
+impl Hash for Text {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (self.reveal(), self.hidden).hash(state);
     }
 }
 

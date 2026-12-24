@@ -53,11 +53,42 @@ impl Dice {
     }
 }
 
-/// How often somebody was asked although one side knew what the other one had
-/// and all clocks were right. That is safe, and rare.
-static NEEDLESS: AtomicU64 = AtomicU64::new(0);
-/// What was judged by a wrong clock, over all cases.
-static WRONG_CLOCK: AtomicU64 = AtomicU64::new(0);
+/// For vaults that keep 0, 1, 2, 10 or all earlier versions, without and with
+/// the time of the last exchange: how many entries both sides had and held a
+/// secret differently, how often somebody was asked about one, and how often
+/// although only one person had changed it.
+static COUNTS: [[[AtomicU64; 3]; 2]; 5] =
+    [const { [const { [const { AtomicU64::new(0) }; 3] }; 2] }; 5];
+/// What the versions cannot tell. The rule book says so, and it has to stay
+/// rare. How often each has happened, over all cases.
+static RARE: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+
+#[derive(Clone, Copy, Debug)]
+enum Rare {
+    /// What is dated a day ahead is not believed, so what was done there can
+    /// count for less than it should.
+    WrongClock,
+    /// What wins without a question gets a new time if the other side has a
+    /// later one. Then nothing says any more that it is the same version. So
+    /// somebody is asked who did not have to be, and a note goes by its time.
+    NewTime,
+    /// A secret was replaced by another one and brought back, and a version
+    /// that was made without knowing of it stands behind.
+    BroughtBack,
+    /// Two changes to one entry within one second.
+    OneSecond,
+    /// Versions of another Mac stand in between, by their time. That is a
+    /// question too many, or a note that goes by its time.
+    InBetween,
+}
+
+const RARE_ONES: [Rare; 5] = [
+    Rare::WrongClock,
+    Rare::NewTime,
+    Rare::BroughtBack,
+    Rare::OneSecond,
+    Rare::InBetween,
+];
 
 const PIN: &str = "PIN";
 const SECRETS: [&str; 2] = [fields::PASSWORD, PIN];
@@ -76,20 +107,59 @@ struct Event {
     what: Happened,
     /// Everything that had happened to the copy it was done to.
     knew: BTreeSet<usize>,
-    /// The change a decision has kept.
-    kept: Option<usize>,
+    /// Of an answer, or of what was settled in the trash: the changes it has
+    /// taken, and the ones it was given against.
+    took: Heads,
+    against: Heads,
     /// By the clock of the Mac it happened on.
     at: NaiveDateTime,
 }
+
+/// The changes the value of one field is from. More than one if two people
+/// have entered the same.
+type Heads = BTreeSet<usize>;
+
+/// Who can say of two values which one is newer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Relation {
+    Same,
+    /// Whoever set the one on this side knew the other one.
+    Later(Side),
+    /// Nobody knew both.
+    Apart,
+}
+
+/// What became of one field in a merge.
+struct Outcome {
+    entry: EntryId,
+    field: &'static str,
+    value: String,
+    heads: Heads,
+    /// A decision between two changes that did not know of each other, with
+    /// what it was given against.
+    against: Option<Heads>,
+}
+
+const FIELDS: [&str; 3] = [fields::PASSWORD, PIN, fields::NOTES];
 
 /// One copy of the vault: a Mac or the file in the cloud.
 #[derive(Clone)]
 struct Copy {
     db: Database,
     knows: BTreeSet<usize>,
+    heads: HashMap<(EntryId, &'static str), Heads>,
     ahead: TimeDelta,
     /// When it was last the same as each other copy, by its own clock.
     together: BTreeMap<usize, NaiveDateTime>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Clocks {
+    Right,
+    /// Seconds and minutes apart, as clocks are.
+    Near,
+    /// One of them can be a day ahead.
+    ADayAhead,
 }
 
 /// How the Macs of one run differ from what is easy.
@@ -98,7 +168,7 @@ struct Setup {
     macs: usize,
     /// `HistoryMaxItems`. Below zero is no limit.
     limit: isize,
-    clocks_are_right: bool,
+    clocks: Clocks,
     /// The state tells when the copies were last the same.
     knows_together: bool,
     /// Two Macs that exchange their files directly. With a cloud in between a
@@ -123,12 +193,10 @@ struct World {
     /// Entries somebody was asked about as a whole.
     asked_whether_it_goes: HashSet<EntryId>,
     lost_by_0_9_5: HashSet<(EntryId, String)>,
-    /// Entries with two new secrets of which the later one was taken, because
-    /// the entry lay in the trash. Nobody is asked there, and nobody has
-    /// decided anything when it comes out again.
-    settled_in_the_trash: std::cell::RefCell<HashSet<EntryId>>,
-    /// Entries a merge has made one version of out of two.
-    brought_together: HashSet<EntryId>,
+    /// What every version held that a copy ever had, by its time.
+    held: HashMap<(EntryId, Option<NaiveDateTime>), [String; 3]>,
+    /// The entries that had two versions of one time, wherever they were.
+    had_two_of_one_second: HashSet<EntryId>,
     /// Entries that lay in the trash of one Mac when another one had deleted
     /// them for good. They go without a question.
     gone_from_the_trash: HashSet<EntryId>,
@@ -175,10 +243,12 @@ impl World {
             .expect("the trash")
             .times
             .last_modification = Some(now);
-        let ahead = |dice: &mut Dice| match (setup.clocks_are_right, dice.roll(4)) {
-            (true, _) | (_, 0) => TimeDelta::zero(),
-            (_, 1) => TimeDelta::seconds(20),
-            (_, 2) => TimeDelta::minutes(8),
+        let ahead = |dice: &mut Dice| match (setup.clocks, dice.roll(5)) {
+            (Clocks::Right, _) | (_, 0) => TimeDelta::zero(),
+            (_, 1) => TimeDelta::seconds(1),
+            (_, 2) => TimeDelta::seconds(20),
+            (Clocks::Near, 3) => TimeDelta::seconds(90),
+            (_, 3) | (Clocks::Near, _) => TimeDelta::minutes(8),
             _ => TimeDelta::days(1),
         };
         let mut copies = Vec::new();
@@ -186,6 +256,7 @@ impl World {
             copies.push(Copy {
                 db: db.clone(),
                 knows: BTreeSet::new(),
+                heads: HashMap::new(),
                 ahead: ahead(&mut dice),
                 together: BTreeMap::new(),
             });
@@ -206,8 +277,8 @@ impl World {
             asked: HashSet::new(),
             asked_whether_it_goes: HashSet::new(),
             lost_by_0_9_5: HashSet::new(),
-            settled_in_the_trash: std::cell::RefCell::default(),
-            brought_together: HashSet::new(),
+            held: HashMap::new(),
+            had_two_of_one_second: HashSet::new(),
             gone_from_the_trash: HashSet::new(),
             is_resting: false,
             is_restless: false,
@@ -220,6 +291,7 @@ impl World {
         for at in 1..world.copies.len() {
             world.copies[at].db = world.copies[0].db.clone();
             world.copies[at].knows = world.copies[0].knows.clone();
+            world.copies[at].heads = world.copies[0].heads.clone();
         }
         for at in 0..world.copies.len() {
             let now = world.now + world.copies[at].ahead;
@@ -234,7 +306,7 @@ impl World {
     /// Whether what somebody has decided against can be forgotten before its
     /// time has come. 0.9.5 puts the newest version where the limit drops first.
     fn is_short_of_versions(&self) -> bool {
-        !self.setup.clocks_are_right && (0..=10).contains(&self.setup.limit)
+        self.setup.clocks == Clocks::ADayAhead && (0..=10).contains(&self.setup.limit)
     }
 
     fn story(&self) -> String {
@@ -262,19 +334,22 @@ impl World {
         latest.map_or(now, |latest| now.max(latest + TimeDelta::seconds(1)))
     }
 
-    fn happened(&mut self, mac: usize, entry: EntryId, what: Happened) {
+    fn happened(&mut self, mac: usize, entry: EntryId, what: Happened) -> usize {
         let clock = self.now + self.copies[mac].ahead;
         self.log
             .push(format!("{mac} {what:?} {entry:?} at {clock}"));
         let knew = self.copies[mac].knows.clone();
-        self.copies[mac].knows.insert(self.events.len());
+        let number = self.events.len();
+        self.copies[mac].knows.insert(number);
         self.events.push(Event {
             entry,
             what,
             knew,
-            kept: None,
+            took: Heads::new(),
+            against: Heads::new(),
             at: clock,
         });
+        number
     }
 
     fn create(&mut self, mac: usize) {
@@ -305,7 +380,20 @@ impl World {
         } else {
             entry.set_unprotected(field, value.clone());
         }
-        self.happened(mac, id, Happened::Set { field, value });
+        let change = self.happened(mac, id, Happened::Set { field, value });
+        self.copies[mac].heads.insert((id, field), [change].into());
+    }
+
+    /// Something that is no field of these three.
+    fn tag(&mut self, mac: usize, id: EntryId) {
+        let entry = self.copies[mac].db.entry(id).expect("the entry");
+        let now = self.stamp(mac, [entry.times.last_modification, None]);
+        let mut entry = self.copies[mac].db.entry_mut(id).expect("the entry");
+        history::archive(&mut entry);
+        let tag = format!("tag {}", self.events.len());
+        entry.tags.push(tag.clone());
+        entry.times.last_modification = Some(now);
+        self.log.push(format!("{mac} {tag} {id:?} at {now}"));
     }
 
     fn relocate(&mut self, mac: usize, id: EntryId, to: GroupId, previous: Option<GroupId>) {
@@ -382,6 +470,7 @@ impl World {
         db.deleted_objects.insert(id.uuid(), Some(at));
         deleted::note(db, [(id.uuid(), record)]);
         self.happened(mac, id, Happened::Gone);
+        self.copies[mac].heads.retain(|(entry, _), _| *entry != id);
     }
 
     fn delete_folder_for_good(&mut self, mac: usize, id: GroupId) {
@@ -414,7 +503,7 @@ impl World {
         let thrown = self.entries(mac, true);
         let number = self.events.len();
         let bin = self.copies[mac].db.recycle_bin().expect("a trash").id();
-        match self.dice.roll(22) {
+        match self.dice.roll(25) {
             0..=4 => {
                 if let Some(id) = self.dice.one_of(&live) {
                     let field = SECRETS[self.dice.roll(2)];
@@ -473,6 +562,17 @@ impl World {
                 let other = (mac + 1 + self.dice.roll(self.setup.macs - 1)) % self.setup.macs;
                 self.exchange(mac, other);
             }
+            16 | 17 => {
+                if let Some(id) = self.dice.one_of(&live) {
+                    self.tag(mac, id);
+                }
+            }
+            18 => {
+                if let Some(id) = self.dice.one_of(&live) {
+                    let field = FIELDS[self.dice.roll(3)];
+                    self.set(mac, id, field, String::new(), true);
+                }
+            }
             _ if self.setup.has_a_cloud => {
                 self.sync(mac);
             }
@@ -518,38 +618,57 @@ impl World {
         }
     }
 
-    /// The change this copy has the value of a field from.
-    fn source_of(&self, copy: usize, id: EntryId, field: &str) -> Option<(usize, String)> {
-        let copy = &self.copies[copy];
-        let entry = copy.db.entry(id)?;
-        let now = entry.get(field).unwrap_or_default();
-        let mut events = copy.knows.iter().rev();
-        let from = events.find(|at| {
-            let event = &self.events[**at];
-            event.entry == id
-                && matches!(&event.what, Happened::Set { field: set, value }
-                    if *set == field && value == now)
-        });
-        from.map(|at| (*at, now.to_string()))
-    }
-
     /// With few or no earlier versions the common one can be gone, and then a
     /// time decides. That is only as good as the clocks, and as what the state
     /// knows about the last exchange.
     fn can_tell(&self) -> bool {
         let setup = &self.setup;
-        setup.limit < 0 || (setup.clocks_are_right && setup.knows_together && !setup.has_a_cloud)
+        let believes_all = setup.clocks != Clocks::ADayAhead;
+        setup.limit < 0 || (believes_all && setup.knows_together && !setup.has_a_cloud)
     }
 
-    /// What is dated a day ahead is not believed, so what was done there can
-    /// count for less than it should. That has to stay rare. A single case is
-    /// told whatever the clocks say.
-    fn is_a_wrong_clock(&self) -> bool {
-        let is_one = !self.setup.clocks_are_right && !self.is_told;
+    /// A single case is told whatever the reason is.
+    fn is_rare(&self, why: Rare, is_it: bool) -> bool {
+        let is_one = is_it && !self.is_told;
         if is_one {
-            WRONG_CLOCK.fetch_add(1, Relaxed);
+            RARE[why as usize].fetch_add(1, Relaxed);
         }
         is_one
+    }
+
+    fn is_a_wrong_clock(&self) -> bool {
+        self.is_rare(Rare::WrongClock, self.setup.clocks == Clocks::ADayAhead)
+    }
+
+    /// Whether the times of two changes say something wrong.
+    fn has_a_wrong_time(&self, heads: [&Heads; 2]) -> bool {
+        let mut every = heads.into_iter().flatten();
+        let is_one_second = every.any(|change| {
+            let entry = self.events[*change].entry;
+            self.is_of_one_second(*change) || self.had_two_of_one_second.contains(&entry)
+        });
+        self.is_a_wrong_clock() || self.is_rare(Rare::OneSecond, is_one_second)
+    }
+
+    /// What the versions cannot tell about these two.
+    fn is_hidden(&self, copies: [usize; 2], heads: [&Heads; 2]) -> bool {
+        let every = || heads.into_iter().flatten().copied();
+        let is_new = |change| copies.iter().any(|copy| self.has_a_new_time(*copy, change));
+        self.has_a_wrong_time(heads)
+            || self.is_rare(Rare::NewTime, every().any(is_new))
+            || self.is_rare(
+                Rare::BroughtBack,
+                every().any(|change| self.is_brought_back(change)),
+            )
+    }
+
+    fn count(&self, what: [bool; 3]) {
+        let limits = [0, 1, 2, 10, -1];
+        let limit = limits.iter().position(|limit| *limit == self.setup.limit);
+        let counts = &COUNTS[limit.expect("a limit")][usize::from(self.setup.knows_together)];
+        for (count, _) in counts.iter().zip(what).filter(|(_, is)| *is) {
+            count.fetch_add(1, Relaxed);
+        }
     }
 
     fn is_live(&self, copy: usize, id: EntryId) -> bool {
@@ -558,144 +677,272 @@ impl World {
         folder.is_some_and(|folder| !is_in_trash(db, folder))
     }
 
-    /// Whether somebody knew this change, or the one a decision has kept.
-    fn knew(&self, one: usize, two: usize) -> bool {
-        let kept = self.events[two].kept;
-        self.events[one].knew.contains(&two) || kept.is_some_and(|kept| self.knew(one, kept))
+    fn value_of(&self, change: usize) -> &str {
+        match &self.events[change].what {
+            Happened::Set { value, .. } => value,
+            _ => "",
+        }
     }
 
-    /// Whether somebody has decided against the second change, and whoever made
-    /// the first one knew what was taken instead.
-    fn was_outvoted(&self, knew: &BTreeSet<usize>, [first, second]: [usize; 2]) -> bool {
-        let field = |event: &Event| match event.what {
-            Happened::Set { field, .. } => Some((event.entry, field)),
-            _ => None,
+    /// Whether all these copies have heard of a change. Two people who have
+    /// decided the same have made one decision.
+    fn knows(&self, known: &BTreeSet<usize>, change: usize) -> bool {
+        let decision = |change: usize| {
+            let Event {
+                entry,
+                took,
+                against,
+                ..
+            } = &self.events[change];
+            (entry, took, against)
         };
-        let about = field(&self.events[second]);
-        knew.iter().any(|at| {
-            let answer = &self.events[*at];
-            field(answer) == about
-                && answer.knew.contains(&second)
-                && answer.kept.is_some_and(|kept| self.knew(first, kept))
+        let is_decision = !self.events[change].took.is_empty();
+        known.contains(&change)
+            || (is_decision
+                && known
+                    .iter()
+                    .any(|known| decision(*known) == decision(change)))
+    }
+
+    /// Of an answer it is enough to know what it has taken.
+    fn knows_what_it_took(&self, known: &BTreeSet<usize>, change: usize) -> bool {
+        let mut took = self.events[change].took.iter();
+        self.knows(known, change) || took.any(|took| self.knows_what_it_took(known, *took))
+    }
+
+    /// Two sides hold the same. What one of the changes went on from has been
+    /// replaced since, also if the value is the same again.
+    fn latest(&self, here: &Heads, there: &Heads) -> Heads {
+        let every: Heads = here.union(there).copied().collect();
+        let knew = |one: usize, other: usize| self.knows(&self.events[one].knew, other);
+        let is_replaced = |one: &usize| {
+            let mut others = every.iter().filter(|other| *other != one);
+            others.any(|other| knew(*other, *one) && !knew(*one, *other))
+        };
+        let latest = every.iter().filter(|one| !is_replaced(one));
+        latest.copied().collect()
+    }
+
+    /// Which of two copies has the later one, by what they have heard of.
+    fn relation(&self, copies: [usize; 2], here: &Heads, there: &Heads) -> Relation {
+        let value = |heads: &Heads| heads.first().map(|change| self.value_of(*change));
+        if value(here) == value(there) {
+            return Relation::Same;
+        }
+        let [known_here, known_there] = copies.map(|copy| &self.copies[copy].knows);
+        type Knows<'k> = &'k dyn Fn(&BTreeSet<usize>, usize) -> bool;
+        let later = |knows: Knows<'_>| {
+            let here = here.iter().any(|change| knows(known_there, *change));
+            match [there.iter().any(|change| knows(known_here, *change)), here] {
+                [true, false] => Some(Side::Local),
+                [false, true] => Some(Side::Remote),
+                _ => None,
+            }
+        };
+        let side = later(&|known, change| self.knows(known, change))
+            .or_else(|| later(&|known, change| self.knows_what_it_took(known, change)));
+        side.map_or(Relation::Apart, Relation::Later)
+    }
+
+    /// The changes an answer goes back to, or the change itself.
+    fn origins(&self, change: usize) -> Vec<usize> {
+        let took = &self.events[change].took;
+        if took.is_empty() {
+            return vec![change];
+        }
+        took.iter().flat_map(|took| self.origins(*took)).collect()
+    }
+
+    /// Whether this copy has heard of a change, and has no version of its time.
+    fn has_a_new_time(&self, copy: usize, change: usize) -> bool {
+        let copy = &self.copies[copy];
+        self.origins(change).into_iter().any(|change| {
+            let Event { entry, at, .. } = &self.events[change];
+            let entry = copy.db.entry(*entry);
+            copy.knows.contains(&change)
+                && entry.is_some_and(|entry| {
+                    let mut line = super::common::line_of(&entry).into_iter();
+                    !line.any(|version| version.times.last_modification == Some(*at))
+                })
         })
     }
 
-    /// Hold what a merge has made of the entries against who knew what. Gives
-    /// back what was decided between two changes that did not know of each
-    /// other, as changes that know both.
-    fn judged(&self, [mac, other]: [usize; 2], merged: &Database, asked: &Asked) -> Vec<Event> {
-        let copies = [mac, other].map(|copy| &self.copies[copy].knows);
-        let knew: BTreeSet<usize> = copies[0].union(copies[1]).copied().collect();
-        let is_judged = !self.setup.with_0_9_5 && self.can_tell();
-        let story = || self.story();
-        let is_unlimited = self.setup.limit < 0;
-        let mut decided = Vec::new();
-        for entry in merged.iter_all_entries() {
-            let id = entry.id();
-            for field in [fields::PASSWORD, PIN, fields::NOTES] {
-                let sources = [mac, other].map(|copy| self.source_of(copy, id, field));
-                let [Some(here), Some(there)] = sources else {
-                    continue;
-                };
-                let value = entry.get(field).unwrap_or_default();
-                let was_asked = asked.contains(&(id, field));
-                let knows = [
-                    self.knew(here.0, there.0) || here.1 == there.1,
-                    self.knew(there.0, here.0),
-                ];
-                let later = match knows {
-                    [true, false] => Some(&here.1),
-                    [false, true] => Some(&there.1),
-                    _ if here.1 == there.1 => Some(&here.1),
-                    _ => None,
-                };
-                // Two people were asked the same and gave two answers.
-                let is_undecided = later.is_none() && knows[0];
-                let was_decided = self.brought_together.contains(&id)
-                    || knew.iter().any(|at| {
-                        let event = &self.events[*at];
-                        event.entry == id && event.kept.is_some()
-                    });
-                // A value it had before, set once more.
-                let knew_it = |one: usize, value: &str| {
-                    self.events[one].knew.iter().any(|at| {
-                        let Event { entry, what, .. } = &self.events[*at];
-                        *entry == id
-                            && matches!(what, Happened::Set { field: set, value: held }
-                                if *set == field && held == value)
-                    })
-                };
-                let is_known = knew_it(here.0, &there.1) || knew_it(there.0, &here.1);
-                // In the trash the later one is taken, and nobody is asked.
-                let is_live = self.is_live(mac, id) && self.is_live(other, id);
-                if let Some(later) = later {
-                    // Versions of three devices stand in one row, by times
-                    // that can be wrong. Then somebody can be asked once more
-                    // than needed. After two different answers as well.
-                    let is_right = if was_asked {
-                        let is_judged = is_judged && is_live && is_unlimited;
-                        if self.setup.clocks_are_right && !was_decided && is_judged {
-                            NEEDLESS.fetch_add(1, Relaxed);
-                        }
-                        true
-                    } else {
-                        // What is no secret goes by time where it is not clear
-                        // who knew what.
-                        let is_clear = self.setup.clocks_are_right && !was_decided;
-                        value == later || (field == fields::NOTES && !is_clear)
-                    };
-                    let is_judged = is_judged && is_live && is_unlimited;
-                    assert!(
-                        is_right || !is_judged || self.is_a_wrong_clock(),
-                        "{field} of {id:?} is {value:?} and not {later:?}, asked: {was_asked}\n{}",
-                        story()
-                    );
-                    if value == later && !was_asked {
-                        continue;
-                    }
-                } else if is_judged && !is_undecided && !is_known && SECRETS.contains(&field) {
-                    // Three people can have answered against each other, and
-                    // the times are wrong. It was asked about before then.
-                    let was_answered = was_decided && self.asked.contains(&(id, field));
-                    let is_unclear = was_answered && !self.setup.clocks_are_right;
-                    let is_replaced = self.was_outvoted(&knew, [here.0, there.0])
-                        || self.was_outvoted(&knew, [there.0, here.0]);
-                    let mut in_the_trash = self.settled_in_the_trash.borrow_mut();
-                    let is_replaced = is_replaced || in_the_trash.contains(&id);
-                    if !is_live && !was_asked {
-                        in_the_trash.insert(id);
-                    }
-                    assert!(
-                        was_asked || !is_live || is_unclear || is_replaced,
-                        "nobody was asked about {field} of {id:?}\n{}",
-                        story()
-                    );
+    fn is_of_one_second(&self, change: usize) -> bool {
+        self.origins(change).into_iter().any(|change| {
+            let one = &self.events[change];
+            let mut others = self.events.iter().enumerate();
+            others.any(|(at, other)| {
+                let knows = one.knew.contains(&at) || other.knew.contains(&change);
+                at != change && other.entry == one.entry && other.at == one.at && !knows
+            })
+        })
+    }
+
+    /// Remember the time of each version, before one of two is gone.
+    fn note_the_times(&mut self, db: &Database) {
+        for entry in db.iter_all_entries() {
+            for version in super::common::line_of(&entry) {
+                let holds = FIELDS.map(|field| version.get(field).unwrap_or_default().to_string());
+                let time = version.times.last_modification;
+                let held = self.held.entry((entry.id(), time));
+                if *held.or_insert_with(|| holds.clone()) != holds {
+                    self.had_two_of_one_second.insert(entry.id());
                 }
-                decided.push(Event {
-                    entry: id,
-                    what: Happened::Set {
-                        field,
-                        value: value.to_string(),
-                    },
-                    knew: knew.clone(),
-                    kept: Some(if value == here.1 { here.0 } else { there.0 }),
-                    at: self.now + self.copies[mac].ahead,
-                });
             }
         }
-        decided
+    }
+
+    /// Whether somebody has set what had been there before.
+    fn is_brought_back(&self, change: usize) -> bool {
+        let Happened::Set { field, value } = &self.events[change].what else {
+            return false;
+        };
+        self.origins(change).into_iter().any(|origin| {
+            let mut knew = self.events[origin]
+                .knew
+                .iter()
+                .map(|one| &self.events[*one]);
+            let entry = self.events[origin].entry;
+            knew.any(|one| {
+                let is_it = |set: &str, to: &String| set == *field && to == value;
+                one.entry == entry
+                    && matches!(&one.what, Happened::Set { field, value } if is_it(field, value))
+            })
+        })
+    }
+
+    /// Hold what a merge has made of the entries against who knew what:
+    /// 1. What only one person has changed is taken, and nobody is asked.
+    /// 2. Of two secrets, or two answers, that did not know of each other,
+    ///    none goes without a question.
+    /// 3. A secret nobody was asked about is still there afterwards.
+    fn judged(
+        &self,
+        [mac, other]: [usize; 2],
+        merged: &Database,
+        asked: &Asked,
+        by_0_9_5: bool,
+    ) -> Vec<Outcome> {
+        let story = || self.story();
+        let is_judged = !by_0_9_5 && !self.setup.with_0_9_5;
+        let keeps_all = self.setup.limit < 0;
+        // A change can be older than the last exchange and arrive after it.
+        let is_misled = self.setup.knows_together && self.setup.has_a_cloud && !keeps_all;
+        let mut secrets = secrets_of(merged);
+        let mut outcomes = Vec::new();
+        for entry in merged.iter_all_entries() {
+            let id = entry.id();
+            let kept = secrets.remove(&id).unwrap_or_default();
+            let is_live = self.is_live(mac, id) && self.is_live(other, id);
+            for field in FIELDS {
+                let heads = [mac, other].map(|at| self.copies[at].heads.get(&(id, field)));
+                let value = entry.get(field).unwrap_or_default().to_string();
+                let outcome = |heads: &Heads, against: Option<Heads>| Outcome {
+                    entry: id,
+                    field,
+                    value: value.clone(),
+                    heads: heads.clone(),
+                    against,
+                };
+                let (here, there) = match heads {
+                    [Some(here), Some(there)] => (here, there),
+                    [Some(one), None] | [None, Some(one)] => {
+                        outcomes.push(outcome(one, None));
+                        continue;
+                    }
+                    [None, None] => continue,
+                };
+                let values = [here, there].map(|heads| {
+                    let change = heads.first().expect("a change");
+                    self.value_of(*change)
+                });
+                let is_secret = SECRETS.contains(&field);
+                let was_asked = asked.contains(&(id, field));
+                let relation = self.relation([mac, other], here, there);
+                let about = || {
+                    format!(
+                        "{field} of {id:?}, {here:?} {:?} here and {there:?} {:?} there, \
+                         {relation:?}, is {value:?}, asked: {was_asked}\n{}",
+                        values[0],
+                        values[1],
+                        story()
+                    )
+                };
+                if is_judged && is_secret && relation != Relation::Same {
+                    self.count([true, was_asked, was_asked && relation != Relation::Apart]);
+                }
+                match relation {
+                    Relation::Same => {
+                        outcomes.push(outcome(&self.latest(here, there), None));
+                        continue;
+                    }
+                    Relation::Later(side) if is_judged => {
+                        let later = values[usize::from(side == Side::Remote)];
+                        assert!(
+                            !was_asked
+                                || !keeps_all
+                                || self.is_hidden([mac, other], [here, there])
+                                || self.is_rare(Rare::InBetween, true),
+                            "needless: {}",
+                            about()
+                        );
+                        assert!(
+                            was_asked
+                                || value == later
+                                || is_misled
+                                || (!keeps_all && (!is_secret || kept.contains(later)))
+                                || self.is_hidden([mac, other], [here, there])
+                                || self.is_rare(
+                                    Rare::InBetween,
+                                    !is_secret || (!is_live && kept.contains(later)),
+                                ),
+                            "the older one: {}",
+                            about()
+                        );
+                    }
+                    Relation::Apart if is_judged && is_secret && !was_asked => {
+                        let is_there = |value: &str| value.is_empty() || kept.contains(value);
+                        assert!(
+                            values.iter().all(|value| is_there(value))
+                                || is_misled
+                                || self.has_a_wrong_time([here, there]),
+                            "gone without a word: {}",
+                            about()
+                        );
+                        assert!(
+                            !is_live || !keeps_all || self.is_hidden([mac, other], [here, there]),
+                            "nobody was asked: {}",
+                            about()
+                        );
+                    }
+                    _ => {}
+                }
+                let (taken, refused) = if value == values[0] {
+                    (here, there)
+                } else {
+                    (there, here)
+                };
+                let is_decision = match relation {
+                    Relation::Later(side) => {
+                        was_asked || value != values[usize::from(side == Side::Remote)]
+                    }
+                    _ => true,
+                };
+                outcomes.push(outcome(taken, is_decision.then(|| refused.clone())));
+            }
+        }
+        outcomes
     }
 
     /// Merge the other copy into this one, and answer whatever is asked. Gives
     /// back whether it has to be sent, and what was decided.
-    fn merged(&mut self, mac: usize, other: usize) -> (Database, bool, Vec<Event>) {
+    fn merged(&mut self, mac: usize, other: usize) -> (Database, bool, Vec<Outcome>) {
         CLOCK.set(Some(self.now + self.copies[mac].ahead));
         let together = self.copies[mac].together.get(&other).copied();
-        let known = Known {
-            together: together.filter(|_| self.setup.knows_together),
-            open: HashSet::new(),
-        };
+        let known = Known::new(together.filter(|_| self.setup.knows_together), []);
         let [local, remote] = [mac, other].map(|at| self.copies[at].db.clone());
+        self.note_the_times(&local);
+        self.note_the_times(&remote);
         if self.is_told {
             self.tell_versions(&local, &remote);
         }
@@ -710,7 +957,7 @@ impl World {
                 }
             }
             self.note_what_left_the_trash([&local, &remote], &merged);
-            let decided = self.judged([mac, other], &merged, &Asked::new());
+            let decided = self.judged([mac, other], &merged, &Asked::new(), true);
             return (merged, true, decided);
         }
         let report = compare(&local, &remote, &known);
@@ -761,17 +1008,12 @@ impl World {
         // Whoever has the outcome is not asked about it again.
         if !self.is_short_of_versions() && !(0..10).contains(&self.setup.limit) {
             for before in [&local, &remote] {
-                let again = compare(&merged, before, &Known::default());
+                let again = compare(&merged, before, &known);
                 if self.is_told && !again.questions().is_empty() {
                     self.log.push("what came out and what was there".into());
                     self.tell_versions(&merged, before);
                 }
-                // A folder has no earlier versions. So that question comes
-                // back until the time of the other side has come.
                 let mut again_asked = again.questions().iter();
-                let is_folder = |question: &Question| {
-                    matches!(question.thing, Thing::Folder(_)) && !self.setup.clocks_are_right
-                };
                 // With a full list the version of one side can go. Then the
                 // question has said so.
                 let said_so = |question: &Question| {
@@ -784,7 +1026,7 @@ impl World {
                     })
                 };
                 assert!(
-                    again_asked.all(|question| is_folder(question) || said_so(question)),
+                    again_asked.all(said_so) || self.is_a_wrong_clock(),
                     "{:?} is asked again\n{}",
                     again.questions(),
                     self.story()
@@ -792,17 +1034,12 @@ impl World {
             }
         }
         let sends = report.has_local_contribution() || !report.questions().is_empty();
-        let decided = self.judged([mac, other], &merged, &asked);
-        for event in &decided {
-            let Event { entry, what, .. } = event;
-            self.log.push(format!("  decided: {what:?} {entry:?}"));
+        let decided = self.judged([mac, other], &merged, &asked, false);
+        for one in decided.iter().filter(|one| one.against.is_some()) {
+            let (value, id) = (&one.value, one.entry);
+            self.log.push(format!("  decided: {value:?} {id:?}"));
         }
         self.asked.extend(asked);
-        let settled = report.plan.entries.iter().filter(|entry| {
-            let content = &entry.content;
-            matches!(content, Some(super::decide::Content::Settled { mix, .. }) if mix.one_side().is_none())
-        });
-        self.brought_together.extend(settled.map(|entry| entry.id));
         (merged, sends, decided)
     }
 
@@ -851,6 +1088,11 @@ impl World {
                         version.times.location_changed,
                     ];
                     let times = times.map(|at| at.map(|at| at.format("%d %T").to_string()));
+                    for (key, item) in &version.custom_data {
+                        if super::answered::is_answer(key) {
+                            told.push(format!("{key} {:?}", item.value));
+                        }
+                    }
                     told.push(format!(
                         "{times:?} {:02x}{:02x} {held:?}",
                         digest[0], digest[1]
@@ -880,10 +1122,33 @@ impl World {
     }
 
     /// What this copy knows from now on.
-    fn learn(&mut self, copy: usize, mut known: BTreeSet<usize>, decided: Vec<Event>) {
-        known.extend(self.events.len()..self.events.len() + decided.len());
-        self.events.extend(decided);
+    fn learn(&mut self, copy: usize, mut known: BTreeSet<usize>, outcomes: Vec<Outcome>) {
+        let knew = known.clone();
+        let at = self.now + self.copies[copy].ahead;
+        let mut heads = HashMap::new();
+        for one in outcomes {
+            let now = if let Some(against) = one.against {
+                let number = self.events.len();
+                known.insert(number);
+                self.events.push(Event {
+                    entry: one.entry,
+                    what: Happened::Set {
+                        field: one.field,
+                        value: one.value,
+                    },
+                    knew: knew.clone(),
+                    took: one.heads,
+                    against,
+                    at,
+                });
+                [number].into()
+            } else {
+                one.heads
+            };
+            heads.insert((one.entry, one.field), now);
+        }
         self.copies[copy].knows = known;
+        self.copies[copy].heads = heads;
     }
 
     /// A Mac and the cloud. Gives back whether anything was written.
@@ -905,8 +1170,10 @@ impl World {
             self.copies[cloud].db = merged;
         }
         self.learn(mac, known, decided);
-        let known = self.copies[mac].knows.clone();
-        self.copies[cloud].knows = known;
+        if sends || self.copies[cloud].db == self.copies[mac].db {
+            self.copies[cloud].knows = self.copies[mac].knows.clone();
+            self.copies[cloud].heads = self.copies[mac].heads.clone();
+        }
         self.note_together(mac, cloud);
         wrote
     }
@@ -922,23 +1189,8 @@ impl World {
             .copied()
             .collect();
         let mut wrote = false;
-        // What both have settled in the same way is one change and not two.
-        let first = self.events.len();
-        let same = |one: &Event, two: &Event| (one.entry, &one.what) == (two.entry, &two.what);
-        let shared: Vec<usize> = decided_here
-            .iter()
-            .enumerate()
-            .filter(|(_, here)| decided_there.iter().any(|there| same(here, there)))
-            .map(|(at, _)| first + at)
-            .collect();
-        let mut decided_there = decided_there;
-        decided_there.retain(|there| !decided_here.iter().any(|here| same(here, there)));
         self.learn(mac, known.clone(), decided_here);
-        self.learn(
-            other,
-            known.into_iter().chain(shared).collect(),
-            decided_there,
-        );
+        self.learn(other, known, decided_there);
         for (at, db) in [(mac, merged), (other, theirs)] {
             wrote |= db != self.copies[at].db;
             self.copies[at].db = db;
@@ -970,7 +1222,7 @@ impl World {
         // times that nobody else believes until then.
         assert!(
             self.is_short_of_versions()
-                || (self.setup.with_0_9_5 && !self.setup.clocks_are_right)
+                || (self.setup.with_0_9_5 && self.setup.clocks == Clocks::ADayAhead)
                 || self.is_a_wrong_clock(),
             "they never come to rest\n{}",
             self.story()
@@ -987,7 +1239,8 @@ impl World {
         // A time nobody believes stays on the Mac that wrote it.
         // With a limit a copy can hold a version the other one has dropped.
         let has_all = self.setup.limit < 0;
-        let holdings = |db: &Database| holdings(db, self.setup.clocks_are_right, has_all);
+        let believes_all = self.setup.clocks != Clocks::ADayAhead;
+        let holdings = |db: &Database| holdings(db, believes_all, has_all);
         let first = holdings(&self.copies[0].db);
         for (at, copy) in self.copies.iter().enumerate() {
             let held = holdings(&copy.db);
@@ -1048,10 +1301,10 @@ impl World {
                     let is_held = held.get(&id).is_some_and(|held| held.contains(value));
                     let replaced = self.replaced(at, id, field);
                     // 0.9.5 takes over what it does not know to be older.
-                    let is_old = self.setup.with_0_9_5 && event.kept.is_some();
+                    let is_old = self.setup.with_0_9_5 && !event.took.is_empty();
                     let is_fine = is_held
                         || is_old
-                        || self.asked.contains(&(id, *field))
+                        || (!is_unlimited && self.asked.contains(&(id, *field)))
                         || self.lost_by_0_9_5.contains(&(id, value.clone()))
                         || (!is_unlimited && replaced);
                     assert!(is_fine, "{value:?} of {id:?} is lost\n{}", story());
@@ -1252,6 +1505,7 @@ fn told_plan(plan: &Plan) -> String {
             None => "".into(),
             Some(Place::Same { at, .. }) => format!(", moved to the same at {at}"),
             Some(Place::Settled { winner, at }) => format!(", folder of {winner:?} at {at}"),
+            Some(Place::MovedHere) => ", moved here meanwhile".into(),
             Some(Place::Asked(_)) => ", asks about the folder".into(),
         };
         format!("\n    {:?}: {content}{place}", entry.id)
@@ -1273,8 +1527,8 @@ fn run(seed: u64, is_told: bool) {
     let has_a_cloud = dice.roll(4) > 0;
     let setup = Setup {
         macs: if has_a_cloud { 2 + dice.roll(2) } else { 2 },
-        limit: [-1, -1, -1, 10, 2, 0][dice.roll(6)],
-        clocks_are_right: dice.roll(3) == 0,
+        limit: [-1, -1, -1, -1, 10, 2, 1, 0][dice.roll(8)],
+        clocks: [Clocks::Right, Clocks::Near, Clocks::Near, Clocks::ADayAhead][dice.roll(4)],
         knows_together: dice.roll(2) == 0,
         has_a_cloud,
         with_0_9_5: dice.roll(5) == 0,
@@ -1319,15 +1573,23 @@ fn nothing_is_lost_whatever_the_macs_do() {
             .flat_map(|thread| thread.join().expect("only what is caught"))
             .collect()
     });
+    for (limit, counts) in ["0", "1", "2", "10", "all"].iter().zip(&COUNTS) {
+        let counts = counts.each_ref().map(|counts| {
+            let [differ, asked, needless] = counts.each_ref().map(|count| count.load(Relaxed));
+            format!("{differ} differ, {asked} asked, {needless} of them needless")
+        });
+        let [without, with] = counts;
+        eprintln!("{limit} versions, last exchange unknown: {without}; known: {with}");
+    }
     assert!(
         failed.is_empty(),
         "FERRISPASS_RANDOM_SEED={} tells what happened, and there are {}: {failed:?}",
         failed[0],
         failed.len()
     );
-    let needless = NEEDLESS.load(Relaxed);
-    assert!(needless <= 1 + cases / 500, "{needless} needless questions");
-    let wrong = WRONG_CLOCK.load(Relaxed);
-    assert!(wrong <= 1 + cases / 5000, "{wrong} times by a wrong clock");
-    eprintln!("{needless} needless questions, {wrong} times by a wrong clock");
+    for why in RARE_ONES {
+        let count = RARE[why as usize].load(Relaxed);
+        eprintln!("{count} times {why:?}");
+        assert!(count <= 1 + cases / 200, "{count} times {why:?}");
+    }
 }

@@ -1,18 +1,20 @@
-//! The last version of an entry that both copies of a vault had.
+//! What each copy of a vault knows of the versions the other one has.
 
 use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use chrono::{NaiveDateTime, TimeDelta};
+use chrono::NaiveDateTime;
 use keepass::db::{EntryRef, Times};
 
-use super::parts::{Part, Parts, parts};
+use super::answered::{Answered, Choice, seconds};
+use super::parts::{Held, Part, Parts, parts};
 use super::{Contents, Side};
 use crate::keepass::history;
 
 /// A time, if it tells anything. The epoch is what the merge of the library
-/// writes where one is missing.
+/// writes where one is missing, and some programs write the year 1.
 pub(super) fn told(time: Option<NaiveDateTime>) -> Option<NaiveDateTime> {
-    time.filter(|time| *time != Times::epoch())
+    time.filter(|time| *time > Times::epoch())
 }
 
 /// The versions of an entry from the oldest to the one it has now.
@@ -26,341 +28,460 @@ pub(super) fn line_of<'a>(entry: &'a EntryRef<'_>) -> Vec<EntryRef<'a>> {
 /// asks. Most questions are settled by the last two of them.
 pub(super) struct Line<'l, 'c> {
     versions: &'l [EntryRef<'l>],
+    answered: Answered,
+    times: Vec<i64>,
+    /// Where the versions of a time stand.
+    by_time: HashMap<i64, Vec<usize>>,
+    /// Versions somebody has decided about, and that are gone here, by their
+    /// time. What wins gets a new time, and is not kept under the old one. So
+    /// it stands where the answer is, or where its time puts it. Those that are
+    /// older than all there are the limit of the vault has taken away, and
+    /// others with them. They have no place.
+    gone: BTreeMap<i64, Option<usize>>,
     parts: Vec<Option<Parts<'l>>>,
     contents: &'c mut Contents,
 }
 
 impl<'l, 'c> Line<'l, 'c> {
     pub(super) fn new(versions: &'l [EntryRef<'l>], contents: &'c mut Contents) -> Self {
-        let parts = versions.iter().map(|_| None).collect();
+        let answered = Answered::of_entry(versions.last().expect("the current version"));
+        let times = versions.iter();
+        let times = times.map(|version| seconds(version.times.last_modification));
+        let times: Vec<i64> = times.collect();
+        let mut by_time: HashMap<i64, Vec<usize>> = HashMap::new();
+        for (at, time) in times.iter().enumerate().filter(|(_, time)| **time != 0) {
+            by_time.entry(*time).or_default().push(at);
+        }
+        let place = |time: i64| {
+            let place = times.iter().position(|kept| *kept > time);
+            place.filter(|at| times[..*at].iter().any(|kept| *kept != 0))
+        };
+        let gone = answered.times().into_iter();
+        let mut gone: BTreeMap<i64, Option<usize>> = gone
+            .filter(|time| by_time.get(time).map_or(0, Vec::len) < answered.made_in(*time))
+            .map(|time| (time, place(time)))
+            .collect();
+        for (at, time) in times.iter().enumerate() {
+            for choice in answered.choices(*time) {
+                if let Some(place) = gone.get_mut(&choice.took) {
+                    *place = Some(at);
+                }
+            }
+        }
         Self {
             versions,
-            parts,
+            answered,
+            times,
+            by_time,
+            gone,
+            parts: versions.iter().map(|_| None).collect(),
             contents,
         }
     }
 
-    pub(super) fn now(&self) -> usize {
+    fn now(&self) -> usize {
         self.versions.len() - 1
     }
 
-    pub(super) fn time(&self, at: usize) -> Option<NaiveDateTime> {
-        told(self.versions[at].times.last_modification)
+    /// Every version by its time, from the one of now to the oldest. Those that
+    /// are gone stand where their time puts them.
+    fn way_back(&self) -> Vec<(i64, Option<usize>)> {
+        let mut gone = self.gone.keys().rev().copied().peekable();
+        let mut every = Vec::with_capacity(self.versions.len() + self.gone.len());
+        for at in (0..self.versions.len()).rev() {
+            let time = self.times[at];
+            while at != self.now()
+                && time != 0
+                && let Some(later) = gone.next_if(|gone| *gone > time)
+            {
+                every.push((later, None));
+            }
+            every.push((time, Some(at)));
+        }
+        every.extend(gone.map(|time| (time, None)));
+        every
     }
 
-    pub(super) fn parts(&mut self, at: usize) -> &Parts<'l> {
+    fn parts(&mut self, at: usize) -> &Parts<'l> {
         let version = &self.versions[at];
         self.parts[at].get_or_insert_with(|| parts(version, self.contents))
     }
 
-    /// A move dates both, and does not change what an entry holds.
-    fn is_moved(&self, at: usize) -> bool {
-        let moved = told(self.versions[at].times.location_changed);
-        moved.is_some() && moved == self.time(at)
+    fn held(&mut self, at: usize, part: Part<&'l str>) -> Option<Held<'l>> {
+        self.parts(at).get(&part).cloned()
     }
 
-    /// Whether a person has given the version at this place its time, and not
-    /// by a move. What is settled without one is dated one second after another
-    /// version.
-    fn is_dated_by_a_person(&self, at: usize) -> bool {
-        !self.is_moved(at)
-            && self.time(at).is_some_and(|time| {
-                let just_before = Some(time - TimeDelta::seconds(1));
-                !(0..at).any(|before| self.time(before) == just_before)
-            })
-    }
-
-    /// The two versions the last answer after this place was about. The version
-    /// it made holds nothing that is not in one of them.
-    fn answered(&mut self, from: usize) -> Option<[usize; 2]> {
-        (from + 1..=self.now()).rev().find_map(|at| {
-            if !self.is_dated_by_a_person(at) {
-                return None;
+    /// The versions somebody has made the one of this time of. Those can be
+    /// answers too. One that held something else than this one does not count.
+    fn made_of(&mut self, time: i64, part: Part<&'l str>, held: &Option<Held<'l>>) -> Vec<i64> {
+        let mut times = vec![time];
+        let mut at = 0;
+        while let Some(time) = times.get(at) {
+            let choices: Vec<Choice> = self.answered.choices(*time).copied().collect();
+            for Choice { took, against } in choices {
+                for time in [took, against] {
+                    let kept = self.by_time.get(&time).cloned().unwrap_or_default();
+                    let is_from = kept.len() < self.answered.made_in(time)
+                        || kept.iter().any(|at| self.held(*at, part) == *held);
+                    if is_from && time != 0 && !times.contains(&time) {
+                        times.push(time);
+                    }
+                }
             }
-            let last = at - 1;
-            let mut rest = self.parts(at).clone();
-            let held = self.parts(last);
-            rest.retain(|part, value| *part != Part::Tags && held.get(part) != Some(value));
-            let other = if rest.is_empty() {
-                last.checked_sub(1)
-            } else {
-                (0..last).rev().find(|before| {
-                    let held = self.parts(*before);
-                    rest.iter()
-                        .all(|(part, value)| held.get(part) == Some(value))
-                })
-            };
-            Some([other?, last])
+            at += 1;
+        }
+        times.split_off(1)
+    }
+
+    /// Whether somebody has decided about this part in the version of this
+    /// time. What was taken against then held something else, or is gone.
+    fn is_decided(&mut self, time: i64, part: Part<&'l str>, held: &Option<Held<'l>>) -> bool {
+        let choices: Vec<Choice> = self.answered.choices(time).copied().collect();
+        choices.into_iter().any(|choice| {
+            let kept = self.by_time.get(&choice.against).cloned();
+            let kept = kept.unwrap_or_default();
+            kept.is_empty() || kept.iter().any(|at| self.held(*at, part) != *held)
         })
     }
 
-    /// All versions from this one on.
-    fn since(&mut self, from: usize) -> Vec<Parts<'l>> {
-        (from..=self.now())
-            .map(|at| self.parts(at).clone())
-            .collect()
-    }
-}
-
-/// Where the last common version stands in each of the two lists.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Common {
-    pub places: [usize; 2],
-    /// Found by its time as well, or by a decision against it. If it was not,
-    /// nothing says whether what stands before it was known to the other side.
-    dated: bool,
-    /// The side that holds it with a new time. An answer does that.
-    redated: Option<usize>,
-}
-
-/// Find the last version both had, among the earlier and the current ones.
-///
-/// If one side has the current version of the other among its own, that is
-/// the one. If each has replaced what the other one holds now, nothing tells.
-///
-/// Otherwise by time and content together. If both sides hold the same content
-/// once more behind that place, that one counts: an answer gives a version a
-/// new time. It has to stand behind it on both sides, and on the side with the
-/// later time nothing else must have been there in between. Somebody who went
-/// back to what an entry held before has changed it, although the other side
-/// knows that content too. Nor is it an old version both have, which stands
-/// further back in one list only because a clock was ahead.
-///
-/// Where nothing matches in time, content alone has to do. If the two lists
-/// hold the same contents in a different order then, nothing says which was
-/// last.
-pub(super) fn last_common(ours: &mut Line<'_, '_>, theirs: &mut Line<'_, '_>) -> Option<Common> {
-    let known = |places| {
-        Some(Common {
-            places,
-            dated: true,
-            redated: None,
-        })
-    };
-    match (known_to(ours, theirs), known_to(theirs, ours)) {
-        (Some(_), Some(_)) => return None,
-        (Some(there), None) => return known([ours.now(), there]),
-        (None, Some(here)) => return known([here, theirs.now()]),
-        (None, None) => {}
-    }
-    let from_here = find(ours, theirs, 0..ours.now() + 1);
-    let from_there = find(theirs, ours, 0..theirs.now() + 1).map(|[there, here]| [here, there]);
-    let dated = match (from_here, from_there) {
-        // Two lists that disagree about the order. In one of them a version
-        // stands behind another one with a later time. That is how it was
-        // made, by two clocks. The other list was put in order by time. If
-        // the times are equal, both devices have to decide it the same way.
-        (Some(one), Some(other)) if one != other => {
-            let order = |line: &Line<'_, '_>, at: [usize; 2]| (line.time(at[0]), at[0].min(at[1]));
-            let by_order = order(ours, one).cmp(&order(ours, other));
-            let order = by_order.then_with(|| {
-                let one = ours.parts(one[0]).clone();
-                one.cmp(ours.parts(other[0]))
-            });
-            Some(if order.is_le() { one } else { other })
+    /// The times a version of this time can have on the other side. Two people
+    /// who have decided the same have made one version.
+    fn times_there(&self, time: i64, other: &Self) -> Vec<i64> {
+        let mut times = other.answered.same_as(&self.answered, time);
+        if time != 0 && !times.contains(&time) {
+            times.push(time);
         }
-        (one, _) => one,
-    };
+        times
+    }
+}
 
-    let from = dated.map_or([0; 2], |places| places.map(|at| at + 1));
-    let mut same: Vec<[usize; 2]> = Vec::new();
-    for here in from[0]..=ours.now() {
-        for there in from[1]..=theirs.now() {
-            let is_same = ours.parts(here) == theirs.parts(there);
-            if is_same && !is_shared(ours, theirs, here) && !is_shared(theirs, ours, there) {
-                same.push([here, there]);
+/// Where the versions of one side stand, by their time and by what they hold
+/// in one part.
+struct Places<'l, 'o, 'c> {
+    line: &'o mut Line<'l, 'c>,
+    part: Part<&'l str>,
+    seen: HashSet<i64>,
+    last: HashMap<(i64, Option<Held<'l>>), usize>,
+}
+
+impl<'l, 'o, 'c> Places<'l, 'o, 'c> {
+    fn new(line: &'o mut Line<'l, 'c>, part: Part<&'l str>) -> Self {
+        Self {
+            line,
+            part,
+            seen: HashSet::new(),
+            last: HashMap::new(),
+        }
+    }
+
+    fn find(&mut self, time: i64, held: &Option<Held<'l>>) -> Option<usize> {
+        if self.seen.insert(time) {
+            for at in self.line.by_time.get(&time).cloned().unwrap_or_default() {
+                let held = self.line.held(at, self.part);
+                self.last.insert((time, held), at);
             }
         }
-    }
-    let last = |side: usize| {
-        same.iter()
-            .max_by_key(|places| (places[side], places[1 - side]))
-    };
-    let last = [last(0), last(1)].map(Option::<&[usize; 2]>::copied);
-    let went_back = last[0].is_some_and(|[here, there]| {
-        let had_it = |line: &mut Line<'_, '_>, at: usize| {
-            let held = line.parts(at).clone();
-            let mut before = (0..at).rev();
-            let was_different = before.any(|before| *line.parts(before) != held);
-            was_different && before.any(|before| *line.parts(before) == held)
-        };
-        match ours.time(here).cmp(&theirs.time(there)) {
-            _ if dated.is_none() => false,
-            Ordering::Greater => had_it(ours, here),
-            Ordering::Less => had_it(theirs, there),
-            Ordering::Equal => false,
-        }
-    });
-    match last {
-        [Some(one), Some(other)] if one == other && !went_back => Some(Common {
-            places: one,
-            // Behind a version found by its time everything is news.
-            dated: dated.is_some(),
-            redated: match ours.time(one[0]).cmp(&theirs.time(one[1])) {
-                _ if dated.is_none() => None,
-                Ordering::Greater => Some(0),
-                Ordering::Less => Some(1),
-                Ordering::Equal => None,
-            },
-        }),
-        _ => dated.map(|places| Common {
-            places,
-            dated: true,
-            redated: None,
-        }),
+        self.last.get(&(time, held.clone())).copied()
     }
 }
 
-/// Whether the other side has this version with its time, or the one this is a
-/// copy of. A move makes such copies.
-fn is_shared(line: &mut Line<'_, '_>, other: &mut Line<'_, '_>, mut at: usize) -> bool {
-    let held = line.parts(at).clone();
-    loop {
-        if find(line, other, at..at + 1).is_some() {
-            return true;
-        }
-        if at == 0 || *line.parts(at - 1) != held {
+/// How much of what one side holds in a part is new to the other one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum News {
+    /// The other side has the version it is from.
+    Nothing,
+    /// An answer there names that version, and the limit of the vault has taken
+    /// it away.
+    Named,
+    /// It has been decided on, and the other side has only what was taken.
+    Decided,
+    /// The other side has never had it.
+    Changed,
+}
+
+/// The side that has more news for the other one.
+fn later<T: Ord>([ours, theirs]: [T; 2]) -> Option<Side> {
+    match ours.cmp(&theirs) {
+        Ordering::Greater => Some(Side::Local),
+        Ordering::Less => Some(Side::Remote),
+        Ordering::Equal => None,
+    }
+}
+
+/// What the versions of one side tell about a part.
+struct Told<'l> {
+    news: News,
+    /// Whether what it holds is an answer the other side does not know.
+    is_decided: bool,
+    had: Option<Had<'l>>,
+}
+
+impl Told<'_> {
+    /// Whether nothing is missing in between that could say something else.
+    fn is_newer_than(&self, other: &Self) -> bool {
+        let Some(had) = &self.had else {
             return false;
+        };
+        match self.news {
+            // The other side can have had it since, and has it no more. Or it
+            // comes from an answer, and that one is gone here.
+            News::Changed => {
+                had.there.is_some() && (had.here.is_some() || other.news != News::Decided)
+            }
+            _ => true,
         }
-        at -= 1;
     }
 }
 
-/// Where the `other` side has the version this one holds now.
+/// The last version the other side has too.
+struct Had<'l> {
+    held: Option<Held<'l>>,
+    /// When it was made here, and where it stands in both lists. Nothing where
+    /// the limit of the vault has taken it away.
+    time: i64,
+    here: Option<usize>,
+    there: Option<usize>,
+}
+
+/// Go back from the version of now to the last one the other side has as well.
 ///
-/// A version somebody has decided against can stand there without its time.
-/// Up to 0.9.6 an answer took it away, and a list that is put in order by time
-/// has such a version in front. So that one is looked for everywhere, by what
-/// it holds. Only a copy without a time counts that way. If the other side has
-/// the same content with another time, somebody can have gone back to it since,
-/// and that is a change. It is one as well if this side has the copy without a
-/// time too: then it knows of that decision.
-fn known_to(line: &mut Line<'_, '_>, other: &mut Line<'_, '_>) -> Option<usize> {
-    let now = line.now();
-    if let Some([_, there]) = find(line, other, now..now + 1) {
-        return Some(there);
-    }
-    let held = line.parts(now).clone();
-    let undated = |line: &mut Line<'_, '_>| {
-        let mut earlier = (0..line.now()).rev();
-        earlier.find(|at| line.time(*at).is_none() && *line.parts(*at) == held)
+/// If it holds the same, that is what the other side knows of this one. If it
+/// holds something else, this side has gone on from there.
+///
+/// What an answer has made is new to a side that does not know the answer. But
+/// if it has the version that was taken, its own change was made to that.
+fn told_by<'l>(
+    line: &mut Line<'l, '_>,
+    other: &mut Line<'l, '_>,
+    part: Part<&'l str>,
+    is_secret: bool,
+) -> Told<'l> {
+    let now = line.held(line.now(), part);
+    let mut between: Vec<Option<Held<'l>>> = Vec::new();
+    let mut is_decided = false;
+    let found = {
+        let mut there = Places::new(other, part);
+        line.way_back().into_iter().find_map(|(time, here)| {
+            let held = here.map(|at| line.held(at, part));
+            let is_now = held.as_ref().is_none_or(|held| *held == now);
+            let found = |held: &Option<Held<'l>>, there: Option<usize>| {
+                let news = match there {
+                    _ if *held != now => News::Changed,
+                    Some(_) => News::Nothing,
+                    None => News::Named,
+                };
+                let held = held.clone();
+                let had = Had {
+                    held,
+                    time,
+                    here,
+                    there,
+                };
+                Some((news, had))
+            };
+            let wanted = held.as_ref().unwrap_or(&now);
+            let is_answer = |line: &mut Line<'l, '_>, there: &Line<'l, '_>, time| {
+                is_now
+                    && line.is_decided(time, part, &now)
+                    && !line.answered.is_meant_by(&there.answered, time)
+            };
+            let times = line.times_there(time, there.line);
+            let mut places = times.iter().filter_map(|time| there.find(*time, wanted));
+            if let Some(place) = places.next() {
+                return found(wanted, Some(place));
+            }
+            is_decided |= is_answer(line, there.line, time);
+            // One of the two sides knows only that there was one of this time.
+            for time_there in &times {
+                let [own, other] = [&line.answered, &there.line.answered];
+                if let Some(held) = &held {
+                    let place = there.line.gone.get(time_there);
+                    if let Some(place) = place.filter(|_| own.is_meant_by(other, time)) {
+                        return found(held, *place);
+                    }
+                } else if other.is_meant_by(own, *time_there) {
+                    let place = there.line.by_time.get(time_there);
+                    if let Some(place) = place.and_then(|at| at.last()).copied() {
+                        return found(&there.line.held(place, part), Some(place));
+                    }
+                }
+            }
+            let mut made_of = line.made_of(time, part, wanted).into_iter();
+            let place = made_of.find_map(|time| {
+                let place = there.find(time, wanted);
+                is_decided |= place.is_none() && is_answer(line, there.line, time);
+                let gone = there.line.gone.get(&time).copied().filter(|_| {
+                    let own = line.by_time.get(&time).cloned().unwrap_or_default();
+                    own.into_iter().any(|at| line.held(at, part) == *wanted)
+                });
+                place.map(Some).or(gone)
+            });
+            if let Some(place) = place {
+                return found(wanted, place);
+            }
+            if !is_now {
+                between.extend(held);
+            }
+            None
+        })
     };
-    if undated(line).is_some() {
-        return None;
+    let Some((mut news, had)) = found else {
+        return Told {
+            news: News::Changed,
+            is_decided,
+            had: None,
+        };
+    };
+    if is_decided {
+        news = news.max(News::Decided);
     }
-    undated(other)
+    if is_secret && news != News::Changed && came_back(other, part, &between, had.there) {
+        news = News::Changed;
+    }
+    Told {
+        news,
+        is_decided,
+        had: Some(had),
+    }
 }
 
-/// The side that has the current version of the other one among its earlier
-/// ones, with its time, if only one has.
-pub(super) fn ahead(ours: &mut Line<'_, '_>, theirs: &mut Line<'_, '_>) -> Option<Side> {
-    let (here, there) = (ours.now(), theirs.now());
-    let is_known = find(ours, theirs, here..here + 1).is_some();
-    let knows = find(theirs, ours, there..there + 1).is_some();
-    match (knows, is_known) {
-        (true, false) => Some(Side::Local),
-        (false, true) => Some(Side::Remote),
-        _ => None,
+/// Whether somebody has replaced a secret and brought it back. That is news
+/// too. What was there in between has to be new for it. If the other side has
+/// held the same up to then, it can be from a version that was made without
+/// knowing this one.
+fn came_back<'l>(
+    other: &mut Line<'l, '_>,
+    part: Part<&'l str>,
+    between: &[Option<Held<'l>>],
+    there: Option<usize>,
+) -> bool {
+    if between.is_empty() {
+        return false;
     }
+    let before = there.map_or(0..0, |there| 0..there + 1);
+    let before: BTreeSet<_> = before.map(|at| other.held(at, part)).collect();
+    between.iter().any(|held| !before.contains(held))
 }
 
-/// The last of these versions the other side has with the same time and the
-/// same content, and where it has it.
-fn find(
-    line: &mut Line<'_, '_>,
-    other: &mut Line<'_, '_>,
-    among: std::ops::Range<usize>,
+/// The last version of a side the other one has the same in, whatever their
+/// times are.
+fn last_same<'l>(
+    line: &mut Line<'l, '_>,
+    other: &mut Line<'l, '_>,
+    part: Part<&'l str>,
 ) -> Option<[usize; 2]> {
-    among.rev().find_map(|at| {
-        let time = line.time(at)?;
-        let there = (0..=other.now()).rev().find(|there| {
-            other.time(*there) == Some(time) && line.parts(at) == other.parts(*there)
-        })?;
-        Some([at, there])
+    let places = 0..=other.now();
+    let last: HashMap<_, usize> = places.map(|at| (other.held(at, part), at)).collect();
+    (0..=line.now()).rev().find_map(|at| {
+        let there = last.get(&line.held(at, part))?;
+        Some([at, *there])
     })
 }
 
-/// What each side has held since the last common version.
-pub(super) struct Since<'l> {
-    lines: [Vec<Parts<'l>>; 2],
-    places: [usize; 2],
-    dated: bool,
-    /// The versions of each side that its last answer was about.
-    weighed: [Vec<usize>; 2],
+/// What the versions of both sides tell about one part of an entry.
+pub(super) struct Story<'l> {
+    /// The side that has what is later. Nothing, if both have something the
+    /// other one does not know.
+    pub ahead: Option<Side>,
+    /// What both held when they last knew of each other.
+    pub had: Option<Held<'l>>,
 }
 
-impl<'l> Since<'l> {
-    pub(super) fn new(common: Common, mut lines: [&mut Line<'l, '_>; 2]) -> Self {
-        let Common {
-            places,
-            dated,
-            redated,
-        } = common;
-        // If only one side has gone on, nothing before the common version
-        // matters.
-        let both = [0, 1].iter().all(|side| places[*side] < lines[*side].now());
-        let is_short = dated && !both && redated.is_none();
-        let from = if is_short { places } else { [0; 2] };
-        let weighed = [0, 1].map(|side| {
-            let line = &mut *lines[side];
-            if is_short {
-                Vec::new()
-            } else if let Some(two) = line.answered(places[side]) {
-                two.to_vec()
-            } else if redated == Some(side) && line.is_dated_by_a_person(places[side]) {
-                (0..places[side]).collect()
+/// Two sides, compared.
+pub(super) struct Lines<'l, 'c>(pub [Line<'l, 'c>; 2]);
+
+impl<'l> Lines<'l, '_> {
+    /// Which side has the later one of two things they hold in a part: the one
+    /// that has more news for the other.
+    ///
+    /// Nothing about a secret, if no version of one side is one of the other
+    /// one's too. For everything else what they hold has to do then.
+    pub(super) fn about(&mut self, part: Part<&'l str>, is_secret: bool) -> Option<Story<'l>> {
+        let [ours, theirs] = &mut self.0;
+        let here = told_by(ours, theirs, part, is_secret);
+        let there = told_by(theirs, ours, part, is_secret);
+        let (Some(from_here), Some(from_there)) = (&here.had, &there.had) else {
+            return if is_secret {
+                None
             } else {
-                Vec::new()
-            }
-        });
-        let [ours, theirs] = lines;
-        Self {
-            lines: [ours.since(from[0]), theirs.since(from[1])],
-            places: [places[0] - from[0], places[1] - from[1]],
-            dated,
-            weighed,
-        }
-    }
-
-    /// What the version both had held.
-    pub(super) fn had(&self) -> &Parts<'l> {
-        &self.lines[0][self.places[0]]
-    }
-
-    /// Whether a side has changed a part it holds as before.
-    pub(super) fn touched(&self, side: usize, part: Part<&str>, is_secret: bool) -> bool {
-        self.has_refused(side, part) || (is_secret && self.went_and_came_back(side, part))
-    }
-
-    /// A secret that somebody replaced and brought back was changed. But not if
-    /// what it held in between is older than the common version, on the other
-    /// side, or here and somebody has decided against it. Then nobody has
-    /// entered it since: it is from a version that was made without knowing
-    /// the common one.
-    fn went_and_came_back(&self, side: usize, part: Part<&str>) -> bool {
-        let had = self.had().get(&part);
-        let (mut mine, mut theirs) = (&self.lines[side][..], &self.lines[1 - side][..]);
-        if self.dated {
-            mine = &mine[self.places[side]..];
-            theirs = &theirs[..self.places[1 - side]];
-        }
-        let held_by = |line: &[Parts<'_>], held| line.iter().any(|parts| parts.get(&part) == held);
-        let before = &self.lines[side][..self.places[side]];
-        let was_refused = |held| {
-            let mut weighed = self.weighed[side].iter();
-            held_by(before, held) && weighed.any(|at| self.lines[side][*at].get(&part) == held)
+                self.by_what_they_hold(part)
+            };
         };
-        mine.iter()
-            .map(|parts| parts.get(&part))
-            .any(|held| held != had && !held_by(theirs, held) && !was_refused(held))
+        if is_secret && here.is_decided && there.is_decided {
+            return None;
+        }
+        let is_one_time = |had: &Had<'l>, line: &Line<'_, '_>| {
+            let there = had.there.map(|at| line.times[at]);
+            had.here.is_some() && there == Some(had.time)
+        };
+        if here.news == there.news
+            && (from_here.here, from_here.there) != (from_there.there, from_there.here)
+            && is_one_time(from_here, theirs)
+            && is_one_time(from_there, ours)
+        {
+            // Neither knows more than the other one, by two lists that
+            // disagree about the order. In one of them a version
+            // stands behind another one with a later time. That is how it was
+            // made, by two clocks. The other list was put in order by time. If
+            // the times are equal, both devices have to decide it the same way.
+            let order = |had: &Had<'l>| (had.time, had.here.min(had.there), had.held.clone());
+            let is_first = order(from_here) <= order(from_there);
+            let had = if is_first { from_here } else { from_there }.held.clone();
+            let has_news = [ours, theirs].map(|line| line.held(line.now(), part) != had);
+            return Some(Story {
+                ahead: later(has_news),
+                had,
+            });
+        }
+        let ahead = later([here.news, there.news]);
+        let is_sure = match ahead {
+            Some(Side::Local) => here.is_newer_than(&there),
+            Some(Side::Remote) => there.is_newer_than(&here),
+            None => true,
+        };
+        if is_secret && !is_sure {
+            return None;
+        }
+        let is_one = from_here.held == from_there.held;
+        Some(Story {
+            ahead,
+            had: from_here.held.clone().filter(|_| is_one),
+        })
     }
 
-    /// Whether somebody has seen what the other side holds now, and has decided
-    /// against it.
-    fn has_refused(&self, side: usize, part: Part<&str>) -> bool {
-        let theirs = self.lines[1 - side].last();
-        let theirs = theirs.and_then(|parts| parts.get(&part));
-        let mut weighed = self.weighed[side].iter();
-        weighed.any(|at| self.lines[side][*at].get(&part) == theirs)
+    /// If the two lists have the same in a different order, nothing says which
+    /// was last.
+    fn by_what_they_hold(&mut self, part: Part<&'l str>) -> Option<Story<'l>> {
+        let [ours, theirs] = &mut self.0;
+        let from_here = last_same(ours, theirs, part)?;
+        let [there, here] = last_same(theirs, ours, part)?;
+        if from_here != [here, there] {
+            return None;
+        }
+        let had = ours.held(here, part);
+        let has_news = [ours, theirs].map(|line| line.held(line.now(), part) != had);
+        Some(Story {
+            ahead: later(has_news),
+            had,
+        })
+    }
+
+    /// The side that knows the version of the other one, if only one does.
+    /// Both hold the same.
+    pub(super) fn ahead(&mut self) -> Option<Side> {
+        let [ours, theirs] = &mut self.0;
+        let knows = |line: &mut Line<'l, '_>, other: &mut Line<'l, '_>| {
+            let now = other.now();
+            let held = other.parts(now).clone();
+            let times = other.times_there(other.times[now], line);
+            let places = times.iter().filter_map(|time| line.by_time.get(time));
+            let places: Vec<usize> = places.flatten().copied().collect();
+            places.into_iter().any(|at| *line.parts(at) == held)
+        };
+        match (knows(ours, theirs), knows(theirs, ours)) {
+            (true, false) => Some(Side::Local),
+            (false, true) => Some(Side::Remote),
+            _ => None,
+        }
     }
 }

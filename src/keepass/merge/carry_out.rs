@@ -11,13 +11,15 @@ use std::collections::HashSet;
 use chrono::NaiveDateTime;
 use keepass::db::{Database, EntryId, EntryMut, EntryRef, GroupId, Icon, Times, Value};
 
+use super::answered::{Answer, Given};
 use super::common::told;
-use super::decide::{Content, Moves, Place, Plan};
+use super::decide::{Content, FolderPlan, Moves, Place, Plan};
 use super::deleted::{self, Fate, Gone, Item, Record};
 use super::parts::{Mix, Part, is_usual, part_of_field};
 use super::question::{Answers, Thing};
 use super::{
-    ApplyError, Contents, Side, archive_the_losing_version, is_future_dated, resolution_time,
+    ApplyError, Contents, Side, archive_the_losing_version, force_group_winner, is_future_dated,
+    resolution_time,
 };
 use crate::keepass::document::{ensure_recycle_bin, group_is_within};
 use crate::keepass::history;
@@ -34,6 +36,7 @@ pub(super) fn entries(
     theirs: &mut Database,
     plan: &Plan,
     answers: &Answers,
+    given: &mut Given,
     contents: &mut [Contents; 2],
 ) -> Result<HashSet<EntryId>, ApplyError> {
     let mut done = HashSet::new();
@@ -48,16 +51,22 @@ pub(super) fn entries(
                 [ours, theirs].map(|db| told(db.entry(id).and_then(|entry| of(&entry.times))))
             };
         let place = match &entry.place {
-            Some(Place::Asked(_)) => {
-                let at = resolution_time(times(ours, theirs, |times| times.location_changed));
-                Some((answer()?, at))
+            Some(asked @ (Place::Asked(_) | Place::MovedHere)) => {
+                let side = match asked {
+                    Place::MovedHere => Side::Local,
+                    _ => answer()?,
+                };
+                let moved = times(ours, theirs, |times| times.location_changed);
+                let at = resolution_time(moved);
+                given.push((id.uuid(), at, Answer::about_folders(moved, side)));
+                Some((side, at))
             }
-            Some(Place::Settled { winner, at }) => Some((*winner, *at)),
+            Some(Place::Settled { winner, at }) => {
+                remember_the_moves([&mut *ours, &mut *theirs], id, *at);
+                Some((*winner, *at))
+            }
             Some(Place::Same { .. }) | None => None,
         };
-        if let Some((_, at)) = place {
-            remember_the_moves([&mut *ours, &mut *theirs], id, at);
-        }
         match &entry.content {
             None | Some(Content::ByTime(_)) => {}
             Some(Content::Align { to, at }) => {
@@ -69,7 +78,11 @@ pub(super) fn entries(
                 done.insert(id);
             }
             Some(Content::Asked {
-                mix, lead, parts, ..
+                mix,
+                lead,
+                parts,
+                times: versions,
+                ..
             }) => {
                 let side = answer()?;
                 let mut mix = mix.clone();
@@ -78,6 +91,7 @@ pub(super) fn entries(
                 mix.picks.sort_unstable();
                 let at = resolution_time(times(ours, theirs, |times| times.last_modification));
                 write(ours, theirs, id, (&mix, *lead), at, contents)?;
+                given.push((id.uuid(), at, Answer::about_versions(*versions, side)));
                 done.insert(id);
             }
         }
@@ -99,8 +113,8 @@ pub(super) fn entries(
 }
 
 /// A time of a move that nobody believes goes, also the one of the side that
-/// wins. It stays among the earlier versions. By that the decision is known
-/// once the time has come, and to the device that wrote it.
+/// wins. It stays among the earlier versions. By that what was settled without
+/// a person is known once the time has come, and to the device that wrote it.
 fn remember_the_moves([ours, theirs]: [&mut Database; 2], id: EntryId, at: NaiveDateTime) {
     remember_the_move([&mut *ours, &mut *theirs], id, at);
     remember_the_move([theirs, ours], id, at);
@@ -113,7 +127,7 @@ fn remember_the_move([of, other]: [&mut Database; 2], id: EntryId, at: NaiveDate
     let moves = Moves::of(&entry.as_ref());
     let is_known = other
         .entry(id)
-        .is_some_and(|other| Moves::of(&other).know(&moves));
+        .is_some_and(|other| Moves::of(&other).know(&moves, false));
     let last_move = entry.times.location_changed;
     let is_replaced = last_move != Some(at) && last_move.is_some_and(is_future_dated);
     if is_replaced && !is_known {
@@ -293,6 +307,25 @@ fn align(ours: &mut Database, theirs: &mut Database, id: EntryId, to: Side, at: 
             entry.times.last_modification = Some(at);
         }
     }
+}
+
+/// A folder both copies have in two places, or with two contents.
+pub(super) fn folder(
+    [ours, theirs]: [&mut Database; 2],
+    folder: FolderPlan,
+    asked: [bool; 2],
+    given: &mut Given,
+) -> Result<(), ApplyError> {
+    let id = folder.id.uuid();
+    let moved = [&*ours, &*theirs].map(|db| {
+        let folder = db.group(folder.id);
+        folder.and_then(|folder| folder.times.location_changed)
+    });
+    let at = force_group_winner(ours, theirs, &id.to_string(), folder.winner, asked)?;
+    if asked[1] && folder.is_an_answer {
+        given.push((id, at, Answer::about_folders(moved, folder.winner)));
+    }
+    Ok(())
 }
 
 /// A folder that stands in the same place on both sides, moved there at

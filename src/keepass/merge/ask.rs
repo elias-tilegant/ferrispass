@@ -1,8 +1,5 @@
 //! Puts a question together from what the merge cannot decide.
 
-use std::hash::{BuildHasher as _, RandomState};
-use std::sync::OnceLock;
-
 use keepass::db::{
     AutoType, CustomDataValue, Database, EntryRef, GroupId, GroupRef, MemoryProtection, Value,
     fields,
@@ -10,11 +7,11 @@ use keepass::db::{
 use uuid::Uuid;
 
 use super::common::told;
-use super::decide::{Content, EntryPlan, Place};
+use super::decide::{Content, EntryPlan, Place, other_side, stays};
 use super::deleted::{Gone, Item};
-use super::parts::{Mix, Part, parts};
+use super::parts::{Mix, Part, Parts, parts};
 use super::question::{
-    Both, Deletion, Difference, Question, Setting, Shown, Text, Thing, What, Why,
+    Both, Deletion, Difference, Marks, Question, Setting, Shown, Text, Thing, What, Why, mark,
 };
 use super::{
     Contents, DEFAULT_ENTRY_ICON, DEFAULT_GROUP_ICON, IconShown, MetaField, Side,
@@ -22,17 +19,9 @@ use super::{
 };
 use crate::autotype::sequence::{self, Token};
 use crate::keepass::document::{history_cap, history_size_cap};
-use crate::keepass::history;
 
 /// What a hidden text looks like inside of one that is shown. Always as long.
 const DOTS: &str = "••••••••••••";
-
-/// A number for what one side holds. It is another one in every run, so
-/// nobody can test a guess against it.
-fn mark(of: impl std::hash::Hash) -> u64 {
-    static SEED: OnceLock<RandomState> = OnceLock::new();
-    SEED.get_or_init(RandomState::new).hash_one(of)
-}
 
 fn text(value: &str) -> Shown {
     if value.is_empty() {
@@ -268,11 +257,27 @@ pub(super) fn about_entry(
 
     let here = parts(ours, &mut contents[0]);
     let there = parts(theirs, &mut contents[1]);
-    let marks = Both {
-        here: mark((&here, ours.parent().id().uuid())),
-        there: mark((&there, theirs.parent().id().uuid())),
-    };
     let sides = [ours, theirs];
+    let mut marks = Marks::default();
+    for (side, held, entry) in [(Side::Local, &here, ours), (Side::Remote, &there, theirs)] {
+        for (part, held) in held {
+            marks.note(side, part, held);
+        }
+        marks.note(side, What::Folder, entry.parent().id().uuid());
+    }
+    // Somebody can set a star or an icon while the question is open. It is not
+    // about them if there is anything else.
+    let is_only_looks = |part: &&Part<String>| matches!(part, Part::Tags | Part::Icon);
+    let has_more = !asked.iter().all(|part| is_only_looks(&part));
+    for part in asked
+        .iter()
+        .filter(|part| !(has_more && is_only_looks(part)))
+    {
+        marks.ask(part);
+    }
+    if place.is_some() {
+        marks.ask(What::Folder);
+    }
     let mut differences: Vec<Difference> = rows(asked.iter().cloned())
         .into_iter()
         .map(|(what, parts)| Difference {
@@ -304,6 +309,7 @@ pub(super) fn about_entry(
     if place.is_none() {
         let winner = match &plan.place {
             Some(Place::Settled { winner, .. }) => Some(*winner),
+            Some(Place::MovedHere) => Some(Side::Local),
             _ => timestamp_winner(
                 told(ours.times.location_changed),
                 told(theirs.times.location_changed),
@@ -343,10 +349,10 @@ pub(super) fn about_entry(
     }
     settled.sort_by(|one, other| one.0.cmp(&other.0));
 
-    let stays = |loser: Side, contents: &mut [Contents; 2]| {
-        let mut picks = mix.picks.iter();
-        let is_mixed = mix.tags.is_some() || picks.any(|(_, side)| *side == loser);
-        why.is_some() && history::would_stay([ours, theirs], loser, is_mixed, contents)
+    let mut stays = |loses| why.is_some() && stays(sides, loses, &mix, contents);
+    let other_stays = Both {
+        here: stays(Side::Local),
+        there: stays(Side::Remote),
     };
     Some(Question {
         thing: Thing::Entry(ours.id().uuid()),
@@ -357,12 +363,18 @@ pub(super) fn about_entry(
         deleted: None,
         differences: in_order(differences),
         settled,
-        other_stays: Both {
-            here: stays(Side::Local, contents),
-            there: stays(Side::Remote, contents),
-        },
+        other_stays,
+        parts: asked,
         marks,
     })
+}
+
+/// What an entry holds apart from its looks. Whether it goes or stays has
+/// nothing to do with a star, and nothing with the folder it is in.
+fn without_looks<'a>(entry: &'a EntryRef<'_>, contents: &mut Contents) -> Parts<'a> {
+    let mut held = parts(entry, contents);
+    held.retain(|part, _| !matches!(part, Part::Tags | Part::Icon));
+    held
 }
 
 /// The question about something one side has changed and the other one has
@@ -384,21 +396,31 @@ pub(super) fn about_deleted(
         to_trash,
         entries,
     };
-    let (name, folders, settled, deleted, held) = match gone.item {
+    // The version of the side that has it, and the deletion on the other one.
+    let mut marks = Marks::default();
+    let has_it = other_side(gone.on);
+    marks.note(gone.on, "deleted", gone.at);
+    marks.ask("deleted");
+    let (name, folders, settled, deleted) = match gone.item {
         Item::Folder(id) => {
             let folder = holder.group(id)?;
             let above = folder.parent()?.id();
-            let entries = entries_below(&folder);
+            let entries = entries_below(&folder, contents);
+            marks.note(has_it, "entries", &entries);
+            marks.ask("entries");
             (
                 folder.name.clone(),
                 way_to(holder, above),
                 Vec::new(),
                 deletion(folder.times.location_changed, entries.len()),
-                mark((above.uuid(), entries)),
             )
         }
         Item::Entry(id) => {
             let entry = holder.entry(id)?;
+            for (part, held) in without_looks(&entry, contents) {
+                marks.note(has_it, part, held);
+                marks.ask(part);
+            }
             let held = parts(&entry, contents);
             let folder = entry.parent().id();
             let mut settled = vec![(What::Folder, Shown::Folder(way_to(holder, folder)))];
@@ -414,14 +436,8 @@ pub(super) fn about_deleted(
                 way_to(holder, folder),
                 settled,
                 deletion(entry.times.last_modification, 1),
-                mark((&held, folder.uuid())),
             )
         }
-    };
-    let removed = mark(gone.at);
-    let (here, there) = match gone.on {
-        Side::Remote => (held, removed),
-        Side::Local => (removed, held),
     };
     Some(Question {
         thing: gone.thing(),
@@ -433,17 +449,20 @@ pub(super) fn about_deleted(
         differences: Vec::new(),
         settled,
         other_stays: Both::default(),
-        marks: Both { here, there },
+        parts: Vec::new(),
+        marks,
     })
 }
 
-fn entries_below(folder: &GroupRef<'_>) -> Vec<(Uuid, Option<chrono::NaiveDateTime>)> {
+/// The entries in a folder and in the ones below it, each with a number for
+/// what it holds.
+fn entries_below(folder: &GroupRef<'_>, contents: &mut Contents) -> Vec<(Uuid, u64)> {
     let entries = folder.entries();
     let mut below: Vec<_> = entries
-        .map(|entry| (entry.id().uuid(), entry.times.last_modification))
+        .map(|entry| (entry.id().uuid(), mark(without_looks(&entry, contents))))
         .collect();
     for folder in folder.groups() {
-        below.extend(entries_below(&folder));
+        below.extend(entries_below(&folder, contents));
     }
     below.sort_unstable();
     below
@@ -504,21 +523,36 @@ pub(super) fn about_folder(
     let plugin_data_differs =
         compared_custom_data(&ours.custom_data) != compared_custom_data(&theirs.custom_data);
     let (mut differences, mut settled) = (Vec::new(), Vec::new());
+    let mut marks = Marks::default();
     for (what, shown) in rows {
         let values = Both::of(sides.map(shown));
         let differs =
             values.here != values.there || (what == What::OtherPrograms && plugin_data_differs);
+        for (side, folder) in [(Side::Local, ours), (Side::Remote, theirs)] {
+            // What a page does not say: the keys behind the dots, and what is
+            // in the data of other programs.
+            let held = match what {
+                What::TypingSequence => format!("{:?}", folder.default_autotype_sequence),
+                What::OtherPrograms => format!("{:?}", compared_custom_data(&folder.custom_data)),
+                _ => String::new(),
+            };
+            marks.note(side, &what, (values.on(side), held));
+        }
+        if differs && content.is_some() {
+            marks.ask(&what);
+        }
         if differs && content.is_some() {
             differences.push(Difference { what, values });
         } else if values.here != Shown::NotSet && !differs {
             settled.push((what, values.here));
         }
     }
-    let marks = Both::of(sides.map(|folder| {
-        let shown = rows_text(folder);
-        mark((shown, folder.parent().map(|above| above.id().uuid())))
-    }));
+    for (side, folder) in [(Side::Local, ours), (Side::Remote, theirs)] {
+        let above = folder.parent().map(|above| above.id().uuid());
+        marks.note(side, What::Folder, above.unwrap_or_default());
+    }
     if place.is_some() {
+        marks.ask(What::Folder);
         differences.push(Difference {
             what: What::Folder,
             values: Both::of(sides.map(|folder| Shown::Folder(above(folder)))),
@@ -534,26 +568,9 @@ pub(super) fn about_folder(
         differences: in_order(differences),
         settled,
         other_stays: Both::default(),
+        parts: Vec::new(),
         marks,
     }
-}
-
-/// Everything a folder holds, to see whether it is still the same.
-fn rows_text(folder: &GroupRef<'_>) -> String {
-    let custom = compared_custom_data(&folder.custom_data);
-    format!(
-        "{:?}",
-        (
-            (&folder.name, &folder.notes, &folder.tags, folder.icon()),
-            (
-                &folder.default_autotype_sequence,
-                folder.enable_autotype,
-                folder.enable_searching
-            ),
-            expiry_in_force(&folder.times),
-            custom,
-        )
-    )
 }
 
 pub(super) fn setting_of(field: &MetaField) -> Setting {
@@ -619,13 +636,14 @@ pub(super) fn about_setting(sides: [&Database; 2], field: &MetaField, is_open: b
         ],
         MetaField::CustomIcon(_) | MetaField::CustomData(_) => Vec::new(),
     };
+    // An icon or a value of another program is asked about as it is.
+    let is_one_value = rows.is_empty();
     let mut differences: Vec<Difference> = rows
         .into_iter()
         .map(|(what, shown)| Difference {
             what,
             values: Both::of(sides.map(shown)),
         })
-        .filter(|one| one.values.here != one.values.there)
         .collect();
     let name = match field {
         MetaField::CustomIcon(id) => {
@@ -649,14 +667,11 @@ pub(super) fn about_setting(sides: [&Database; 2], field: &MetaField, is_open: b
         }
         _ => String::new(),
     };
+    // What a page does not say: the value another program keeps.
     let held = |db: &Database| match field {
         MetaField::CustomData(key) => {
-            let value = db
-                .meta
-                .custom_data
-                .get(key)
-                .and_then(|item| item.value.as_ref());
-            match value {
+            let item = db.meta.custom_data.get(key);
+            match item.and_then(|item| item.value.as_ref()) {
                 Some(CustomDataValue::String(text)) => mark(text),
                 Some(CustomDataValue::Binary(bytes)) => mark(bytes),
                 None => 0,
@@ -664,10 +679,16 @@ pub(super) fn about_setting(sides: [&Database; 2], field: &MetaField, is_open: b
         }
         _ => 0,
     };
-    let marks = Both {
-        here: mark((held(sides[0]), values_of(&differences, Side::Local))),
-        there: mark((held(sides[1]), values_of(&differences, Side::Remote))),
-    };
+    let mut marks = Marks::default();
+    for one in &differences {
+        for (side, db) in [(Side::Local, sides[0]), (Side::Remote, sides[1])] {
+            marks.note(side, &one.what, (one.values.on(side), held(db)));
+        }
+    }
+    differences.retain(|one| one.values.here != one.values.there || is_one_value);
+    for one in &differences {
+        marks.ask(&one.what);
+    }
     Question {
         thing: Thing::Setting(setting),
         name,
@@ -678,21 +699,9 @@ pub(super) fn about_setting(sides: [&Database; 2], field: &MetaField, is_open: b
         differences,
         settled: Vec::new(),
         other_stays: Both::default(),
+        parts: Vec::new(),
         marks,
     }
-}
-
-/// The values of one side as text, to see whether they are still the same.
-fn values_of(differences: &[Difference], side: Side) -> Vec<String> {
-    let shown = differences.iter().map(|one| match one.values.on(side) {
-        Shown::Text(text) => text.reveal().to_string(),
-        Shown::Folder(names) | Shown::Names(names) => format!("{names:?}"),
-        Shown::Number(number) | Shown::Size(number) => number.to_string(),
-        Shown::Switch(on) => on.to_string(),
-        Shown::Color(color) => format!("{color:?}"),
-        other => format!("{other:?}"),
-    });
-    shown.collect()
 }
 
 fn days(days: Option<i64>) -> Shown {

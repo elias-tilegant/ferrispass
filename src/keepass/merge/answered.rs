@@ -1,0 +1,426 @@
+//! What somebody has answered, written down next to what it is about.
+//!
+//! Times and contents do not say whether a version was decided on by a person
+//! or came from a clock that is ahead. So an answer leaves a marker in the
+//! plugin data of its entry or folder. It holds times only, and never anything
+//! an entry holds.
+//!
+//! One key for each answer, by its own time. So the answers of two devices
+//! stand next to each other, also after a merge by a version that knows
+//! nothing of them.
+//!
+//! A marker belongs to the entry and not to one of its versions. FerrisPass
+//! takes it out of the versions it archives. KeePassXC leaves it there when it
+//! brings two files together, so it is read from them as well.
+//!
+//! The file can come from somebody else. What a marker says is held against
+//! the versions themselves, and a secret that would be nowhere afterwards is
+//! asked about whatever it says.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use chrono::{DateTime, NaiveDateTime};
+use keepass::db::{CustomDataItem, CustomDataValue, Database, EntryRef, GroupRef};
+
+use super::Side;
+use super::common::told;
+
+const KEY: &str = "FerrisPass.Answer.";
+
+/// How many answers stay with one entry. KeePassXC shows a line for each.
+const MOST: usize = 5;
+
+/// How many words of a marker are read. This app writes fewer.
+const WORDS: usize = 100;
+
+pub(super) type PluginData = HashMap<String, CustomDataItem>;
+
+/// A time as the file has it, with 0 for one that says nothing.
+pub(super) fn seconds(time: Option<NaiveDateTime>) -> i64 {
+    told(time).map_or(0, |time| time.and_utc().timestamp())
+}
+
+/// One of two things was taken, and named by the time it was made at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Choice {
+    pub took: i64,
+    pub against: i64,
+}
+
+impl Choice {
+    fn between([ours, theirs]: [i64; 2], took: Side) -> Self {
+        let (took, against) = match took {
+            Side::Local => (ours, theirs),
+            Side::Remote => (theirs, ours),
+        };
+        Self { took, against }
+    }
+
+    fn names(&self, time: i64) -> bool {
+        [self.took, self.against].contains(&time)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Answer {
+    /// Two versions of an entry.
+    pub content: Option<Choice>,
+    /// Two folders, by when it was moved there.
+    pub folder: Option<Choice>,
+    /// The deletion it was kept in spite of.
+    pub kept: Option<i64>,
+    /// The deletion somebody has agreed to.
+    pub gone: Option<i64>,
+}
+
+impl Answer {
+    /// Two versions, by when they were made.
+    pub(super) fn about_versions(times: [i64; 2], took: Side) -> Self {
+        Self {
+            content: Some(Choice::between(times, took)),
+            ..Self::default()
+        }
+    }
+
+    /// Two folders, by when it was moved there.
+    pub(super) fn about_folders(moved: [Option<NaiveDateTime>; 2], took: Side) -> Self {
+        Self {
+            folder: Some(Choice::between(moved.map(seconds), took)),
+            ..Self::default()
+        }
+    }
+}
+
+/// All answers about one entry or folder, by when they were given.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Answered(BTreeMap<i64, BTreeSet<Answer>>);
+
+impl Answered {
+    pub(super) fn of_entry(entry: &EntryRef<'_>) -> Self {
+        let mut answered = Self::default();
+        answered.read(&entry.custom_data);
+        let earlier = entry.history.iter().flat_map(|list| list.get_entries());
+        for version in earlier {
+            answered.read(&version.custom_data);
+        }
+        answered.keep_the_latest();
+        answered
+    }
+
+    pub(super) fn of_folder(folder: &GroupRef<'_>) -> Self {
+        let mut answered = Self::default();
+        answered.read(&folder.custom_data);
+        answered.keep_the_latest();
+        answered
+    }
+
+    pub(super) fn add(&mut self, at: NaiveDateTime, answer: Answer) {
+        self.0.entry(seconds(Some(at))).or_default().insert(answer);
+    }
+
+    fn unite(&mut self, other: Self) {
+        for (at, answers) in other.0 {
+            self.0.entry(at).or_default().extend(answers);
+        }
+    }
+
+    fn keep_the_latest(&mut self) {
+        while self.0.len() > MOST {
+            self.0.pop_first();
+        }
+    }
+
+    fn read(&mut self, data: &PluginData) {
+        for (key, item) in data {
+            let at = key.strip_prefix(KEY).and_then(|at| at.parse().ok());
+            // Not one no calendar has. It would push the others out.
+            let is_a_time = |at: &i64| *at > 0 && DateTime::from_timestamp(*at, 0).is_some();
+            if let Some(at) = at.filter(is_a_time)
+                && let Some(CustomDataValue::String(text)) = &item.value
+            {
+                self.0.entry(at).or_default().extend(read(text));
+            }
+        }
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Answer> {
+        self.0.values().flatten()
+    }
+
+    pub(super) fn choices(&self, time: i64) -> impl Iterator<Item = &Choice> {
+        let answers = self.0.get(&time).into_iter().flatten();
+        answers.filter_map(|answer| answer.content.as_ref())
+    }
+
+    /// Every version somebody has decided about, and what came out of it. The
+    /// latest is last.
+    pub(super) fn times(&self) -> BTreeSet<i64> {
+        let about = self.0.iter().flat_map(|(at, _)| {
+            let choices = self.choices(*at);
+            choices.flat_map(|it| [*at, it.took, it.against])
+        });
+        about.filter(|time| *time != 0).collect()
+    }
+
+    /// When somebody has decided here what the `other` one says about its
+    /// version of this time.
+    pub(super) fn same_as(&self, other: &Self, time: i64) -> Vec<i64> {
+        let same = |at: &i64| {
+            let mut choices = other.choices(time);
+            choices.any(|choice| self.choices(*at).any(|own| own == choice))
+        };
+        self.0.keys().copied().filter(same).collect()
+    }
+
+    /// How many versions can have been made in this second. If somebody has
+    /// taken one of two that were made in one second, nothing says which one.
+    /// Then somebody else can have taken the other one.
+    pub(super) fn made_in(&self, time: i64) -> usize {
+        let made = |choice: &Choice| if choice.took == choice.against { 2 } else { 1 };
+        self.choices(time).map(made).sum::<usize>().max(1)
+    }
+
+    /// Whether the `other` side, if it has decided about a version of this
+    /// time, means the one that was made here. Two people can have decided two
+    /// things in one second. Then it has to know this answer, or have decided
+    /// between the two.
+    pub(super) fn is_meant_by(&self, other: &Self, time: i64) -> bool {
+        let answers = || other.all().filter_map(|answer| answer.content.as_ref());
+        let is_known =
+            |choice: &Choice| choice.took != choice.against && answers().any(|it| it == choice);
+        answers().any(|it| [it.took, it.against] == [time; 2])
+            || (self.choices(time).all(is_known) && self.made_in(time) == 1)
+    }
+
+    fn moves(&self, time: i64) -> impl Iterator<Item = &Choice> {
+        let answers = self.0.get(&time).into_iter().flatten();
+        answers.filter_map(|answer| answer.folder.as_ref())
+    }
+
+    /// Whether it was moved at this time by an answer.
+    pub(super) fn has_moved(&self, time: i64) -> bool {
+        self.moves(time).next().is_some()
+    }
+
+    /// Whether somebody has decided here about what the other side has moved
+    /// at this time, or it was that answer itself.
+    pub(super) fn knows_move(&self, other: &Self, time: i64) -> bool {
+        let mut folders = self.all().filter_map(|answer| answer.folder.as_ref());
+        // The two stand in two folders. If both were moved there in one second,
+        // two answers that sound the same are two.
+        let is_clear = |choice: &Choice| choice.took != choice.against;
+        folders.any(|choice| {
+            let mut same = other.moves(time).filter(|move_| *move_ == choice);
+            choice.names(time) || same.any(is_clear)
+        })
+    }
+
+    fn write(&self, data: &mut PluginData) {
+        data.retain(|key, _| !is_answer(key));
+        for (at, answers) in &self.0 {
+            let words: Vec<String> = answers.iter().map(write).collect();
+            let time = DateTime::from_timestamp(*at, 0);
+            let item = CustomDataItem {
+                value: Some(CustomDataValue::String(words.join(" "))),
+                last_modification_time: time.map(|time| time.naive_utc()),
+            };
+            data.insert(format!("{KEY}{at}"), item);
+        }
+    }
+}
+
+pub(in crate::keepass) fn is_answer(key: &str) -> bool {
+    key.starts_with(KEY)
+}
+
+/// Words this version does not know are left out, so that a later one can add
+/// some. What repeats begins another answer: two were given in one second.
+fn read(text: &str) -> Vec<Answer> {
+    let mut answers = vec![Answer::default()];
+    let mut name = "";
+    for word in text.split_ascii_whitespace().take(WORDS) {
+        let Ok(time) = word.parse::<i64>() else {
+            name = word;
+            continue;
+        };
+        let is_next = {
+            let last = answers.last().expect("one from the start");
+            match name {
+                "took" => last.content.is_some(),
+                "folder-took" => last.folder.is_some(),
+                "kept" => last.kept.is_some(),
+                "gone" => last.gone.is_some(),
+                _ => false,
+            }
+        };
+        if is_next {
+            answers.push(Answer::default());
+        }
+        let last = answers.last_mut().expect("one from the start");
+        let chosen = |took| Choice { took, against: 0 };
+        let add = |choice: &mut Option<Choice>| {
+            if let Some(choice) = choice {
+                choice.against = time;
+            }
+        };
+        match name {
+            "took" => last.content = Some(chosen(time)),
+            "against" => add(&mut last.content),
+            "folder-took" => last.folder = Some(chosen(time)),
+            "folder-against" => add(&mut last.folder),
+            "kept" => last.kept = Some(time),
+            "gone" => last.gone = Some(time),
+            _ => {}
+        }
+    }
+    answers.retain(|answer| *answer != Answer::default());
+    answers
+}
+
+fn write(answer: &Answer) -> String {
+    let mut words: Vec<String> = Vec::new();
+    let mut say = |name: &str, time: Option<i64>| {
+        words.extend(time.map(|time| format!("{name} {time}")));
+    };
+    for (took, against, choice) in [
+        ("took", "against", &answer.content),
+        ("folder-took", "folder-against", &answer.folder),
+    ] {
+        if let Some(choice) = choice {
+            say(took, Some(choice.took));
+            say(against, Some(choice.against));
+        }
+    }
+    say("kept", answer.kept);
+    say("gone", answer.gone);
+    words.join(" ")
+}
+
+/// What somebody has answered in this merge, by the id of what it is about.
+pub(super) type Given = Vec<(uuid::Uuid, NaiveDateTime, Answer)>;
+
+/// Give the merged vault the answers of both sides and the new ones. They
+/// stand with the entry, and in none of its earlier versions.
+pub(super) fn unite(merged: &mut Database, sides: [&Database; 2], given: Given) {
+    let mut new: HashMap<uuid::Uuid, Answered> = HashMap::new();
+    for (id, at, answer) in given {
+        new.entry(id).or_default().add(at, answer);
+    }
+    merged.foreach_entry_mut(|mut entry| {
+        let id = entry.id();
+        let of_sides = sides.map(|db| db.entry(id).map(|entry| Answered::of_entry(&entry)));
+        let mut answered = new.remove(&id.uuid()).unwrap_or_default();
+        of_sides
+            .into_iter()
+            .flatten()
+            .for_each(|other| answered.unite(other));
+        if answered.0.is_empty() {
+            return;
+        }
+        answered.keep_the_latest();
+        answered.write(&mut entry.custom_data);
+        crate::keepass::history::without_answers(&mut entry);
+    });
+    let folders: Vec<_> = merged.iter_all_groups().map(|folder| folder.id()).collect();
+    for id in folders {
+        let of_sides = sides.map(|db| db.group(id).map(|folder| Answered::of_folder(&folder)));
+        let mut answered = new.remove(&id.uuid()).unwrap_or_default();
+        of_sides
+            .into_iter()
+            .flatten()
+            .for_each(|other| answered.unite(other));
+        if answered.0.is_empty() {
+            continue;
+        }
+        answered.keep_the_latest();
+        if let Some(mut folder) = merged.group_mut(id) {
+            answered.write(&mut folder.custom_data);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(text: &str) -> CustomDataItem {
+        CustomDataItem {
+            value: Some(CustomDataValue::String(text.into())),
+            last_modification_time: None,
+        }
+    }
+
+    #[test]
+    fn an_answer_is_read_as_it_was_written() {
+        let answer = Answer {
+            content: Some(Choice {
+                took: 5,
+                against: 7,
+            }),
+            folder: Some(Choice {
+                took: -3,
+                against: 4,
+            }),
+            kept: Some(9),
+            gone: None,
+        };
+        let text = write(&answer);
+        assert_eq!(
+            text,
+            "took 5 against 7 folder-took -3 folder-against 4 kept 9"
+        );
+        assert_eq!(read(&text), [answer]);
+    }
+
+    /// Two devices, one second, one key.
+    #[test]
+    fn two_answers_of_one_second_are_both_kept() {
+        let of = |text: &str| {
+            let mut answered = Answered::default();
+            answered.read(&PluginData::from([(format!("{KEY}20"), item(text))]));
+            answered
+        };
+        let mut both = of("took 5 against 6");
+        both.unite(of("took 6 against 5"));
+        let mut data = PluginData::new();
+        both.write(&mut data);
+        let mut again = Answered::default();
+        again.read(&data);
+        assert_eq!(again.0[&20].len(), 2);
+        assert_eq!(again, both);
+    }
+
+    /// Whoever can write the file can write anything here.
+    #[test]
+    fn a_marker_somebody_has_made_up_costs_nothing() {
+        let many = format!("took 1 against {}", "2 ".repeat(1_000_000));
+        let mut data: PluginData = (0..1_000)
+            .map(|at| (format!("{KEY}{at}"), item("took 1 against 2")))
+            .collect();
+        data.insert(format!("{KEY}{}", i64::MAX), item("took 1 against 2"));
+        data.insert(format!("{KEY}5000"), item(&many));
+        data.insert(
+            format!("{KEY}{}", i64::MIN),
+            item("took 99999999999999999999"),
+        );
+        data.insert(format!("{KEY}never"), item("took 1 against 2"));
+        data.insert(format!("{KEY}7"), item("against 3 kept yes later 5 took"));
+        let mut answered = Answered::default();
+        answered.read(&data);
+        answered.keep_the_latest();
+        assert_eq!(answered.0.len(), MOST);
+        let (latest, answers) = answered.0.last_key_value().expect("an answer");
+        assert_eq!(*latest, 5000);
+        let choice = answers.first().and_then(|answer| answer.content.as_ref());
+        assert_eq!(
+            choice,
+            Some(&Choice {
+                took: 1,
+                against: 2
+            })
+        );
+        let mut written = PluginData::new();
+        answered.write(&mut written);
+        assert_eq!(written.len(), MOST);
+    }
+}

@@ -48,6 +48,7 @@ use crate::keepass::repository::{
     STANDARD_FIELDS, collect_custom_fields, find_entry_id, find_group_id,
 };
 
+pub(super) mod answered;
 mod ask;
 mod carry_out;
 mod common;
@@ -495,7 +496,9 @@ pub fn compare(local: &Database, remote: &Database, known: &Known) -> ConflictRe
     let sides = [local, remote];
     questions
         .extend(deleted.filter_map(|gone| ask::about_deleted(sides, gone, &mut judge.contents)));
-    let (group_conflicts, folders) = group_conflicts(local, remote, known).into_iter().unzip();
+    let (group_conflicts, folders) = group_conflicts(local, remote, known, &mut plan.folders)
+        .into_iter()
+        .unzip();
     questions.extend::<Vec<Question>>(folders);
     let (metadata_conflict, settings) = metadata_conflict(local, remote, known);
     questions.extend(settings);
@@ -1718,11 +1721,13 @@ pub fn apply(
     // Then what the versions of an entry decide, and what somebody has
     // answered. Later ones and one-sided additions are handled natively by
     // Database::merge.
+    let mut given = answered::Given::new();
     let settled = carry_out::entries(
         &mut merged,
         &mut source,
         &report.plan,
         answers,
+        &mut given,
         &mut contents,
     )?;
     // Groups the same way. Without this the fork ranks them by timestamp,
@@ -1730,11 +1735,21 @@ pub fn apply(
     // side's name, notes, tags or settings are gone on the next upload.
     for question in report.questions() {
         if let (Thing::Folder(id), None) = (&question.thing, &question.deleted)
-            && let Some(side) = answers.of(&question.thing)
+            && let Some(winner) = answers.of(&question.thing)
+            && let Some(id) = group_with_uuid(&merged, *id)
         {
             let asked = [question.content.is_some(), question.place.is_some()];
-            force_group_winner(&mut merged, &mut source, &id.to_string(), side, asked)?;
+            let folder = decide::FolderPlan {
+                id,
+                winner,
+                is_an_answer: true,
+            };
+            carry_out::folder([&mut merged, &mut source], folder, asked, &mut given)?;
         }
+    }
+    for folder in &report.plan.folders {
+        let asked = [false, true];
+        carry_out::folder([&mut merged, &mut source], *folder, asked, &mut given)?;
     }
     // The database's own settings, each with its own answer.
     force_metadata_winners(&mut merged, &mut source, |setting| {
@@ -1775,6 +1790,7 @@ pub fn apply(
     reunite_recycle_bins(&mut merged, [local, remote]);
 
     history::apply(&mut merged, histories);
+    answered::unite(&mut merged, [local, remote], given);
     for gone in to_trash {
         carry_out::throw_away(&mut merged, gone);
     }
@@ -2071,6 +2087,7 @@ fn group_conflicts(
     local: &Database,
     remote: &Database,
     known: &Known,
+    settled: &mut Vec<decide::FolderPlan>,
 ) -> Vec<(GroupConflict, Question)> {
     let mut conflicts: Vec<(GroupConflict, Question)> = local
         .iter_all_groups()
@@ -2079,18 +2096,43 @@ fn group_conflicts(
             // Two independent reasons, each with its own clock. Content is
             // ranked by `last_modification`, where the group sits by
             // `location_changed`, and either can tie on its own.
-            let is_open = known.open.contains(&Thing::Folder(local_group.id().uuid()));
-            let why = |of: fn(&Times) -> Option<NaiveDateTime>| {
+            let thing = Thing::Folder(local_group.id().uuid());
+            let asked = known.asked.get(&thing);
+            let is_open = known.open.contains(&thing);
+            let why = |of: fn(&Times) -> Option<NaiveDateTime>, is_open| {
                 let times = [of(&local_group.times), of(&remote_group.times)];
                 let ranked = timestamp_winner(times[0], times[1]);
                 (is_open || ranked.is_none()).then(|| Why::of(times.map(common::told), is_open))
             };
             let content = group_content_differs(&local_group, &remote_group)
-                .then(|| why(|times| times.last_modification))
+                .then(|| {
+                    let is_open = asked.map_or(is_open, |asked| asked.content);
+                    why(|times| times.last_modification, is_open)
+                })
                 .flatten();
             let moved = local_group.parent().map(|parent| parent.id())
                 != remote_group.parent().map(|parent| parent.id());
-            let place = moved.then(|| why(|times| times.location_changed)).flatten();
+            let there = remote_group.parent().map(|parent| parent.id().uuid());
+            let is_answered = moved && known.is_place_answered(&thing, there);
+            let place = if is_answered {
+                Some(Ok(decide::FolderPlan {
+                    id: local_group.id(),
+                    winner: Side::Local,
+                    is_an_answer: true,
+                }))
+            } else {
+                let is_open = known.is_place_open(&thing, false);
+                let place = || decide::place_of_folder(&local_group, &remote_group, is_open);
+                moved.then(place).flatten()
+            };
+            let place = match place {
+                Some(Ok(plan)) => {
+                    settled.push(plan);
+                    None
+                }
+                Some(Err(why)) => Some(why),
+                None => None,
+            };
             if content.is_none() && place.is_none() {
                 return None;
             }
@@ -2828,7 +2870,7 @@ fn force_group_winner(
     raw_id: &str,
     winner: Side,
     [content_is_asked, place_is_asked]: [bool; 2],
-) -> Result<(), ApplyError> {
+) -> Result<NaiveDateTime, ApplyError> {
     let group_id = find_group_id(merged, raw_id).ok_or_else(|| ApplyError::GroupMissing {
         id: raw_id.to_string(),
         side: Side::Local,
@@ -2927,7 +2969,7 @@ fn force_group_winner(
             group.times.location_changed = Some(their_move);
         }
     }
-    Ok(())
+    Ok(moved_time)
 }
 
 /// Put a recycle bin that lost the metadata merge inside the one that won.
@@ -5693,7 +5735,8 @@ mod tests {
         remote.entry_mut(id).unwrap().times.last_modification =
             Some(keepass::db::Times::now() + chrono::TimeDelta::minutes(2));
 
-        let report = diff(&local, &remote);
+        let together = keepass::db::Times::now() - chrono::TimeDelta::minutes(30);
+        let report = compare(&local, &remote, &Known::new(Some(together), []));
 
         assert!(report.conflicts.is_empty(), "no prompt for ordinary drift");
         assert_eq!(report.auto_resolved.len(), 1);

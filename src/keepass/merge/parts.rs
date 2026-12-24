@@ -12,6 +12,7 @@ use keepass::db::{AutoType, Color, CustomDataValue, EntryRef, fields};
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
+use super::common::Story;
 use super::{
     Contents, DEFAULT_ENTRY_ICON, IconShown, Side, compared_key, expiry_in_force,
     keepassxc_default_autotype,
@@ -265,14 +266,6 @@ impl<S> Mix<S> {
     }
 }
 
-/// One side of [`weigh`].
-pub(super) struct Changes<'p, 'a> {
-    pub now: &'p Parts<'a>,
-    /// Whether this side has changed a part that it holds as before. The
-    /// second one says that it is a secret.
-    pub touched: &'p dyn Fn(Part<&str>, bool) -> bool,
-}
-
 /// What comes out of [`weigh`].
 pub(super) struct Weighed<'a> {
     pub mix: Mix<&'a str>,
@@ -287,26 +280,31 @@ pub(super) fn differing<'a>(ours: &Parts<'a>, theirs: &Parts<'a>) -> Vec<Part<&'
     every.into_iter().filter(differs).collect()
 }
 
-/// Bring together what each side has made of the version both `had`.
+/// Bring together what each side has made of what the other one knew.
 ///
 /// What only one side has changed comes from that side. Where both have
-/// changed one part to two things, a secret is asked about. Everything else
-/// goes by the `later` side, and is asked about if no time tells.
+/// changed one part to two things, or have taken two things knowing the other
+/// one, a secret is asked about. Everything else goes by the `later` side, and
+/// is asked about if no time tells.
+///
+/// So does everything of which `about` tells nothing. A secret is asked about
+/// there too. But if only one side has been `changed` since the two copies were
+/// last the same, it comes from that one.
 pub(super) fn weigh<'a>(
-    had: &Parts<'_>,
-    [ours, theirs]: [Changes<'_, 'a>; 2],
-    later: Option<Side>,
-    secret: impl Fn(Part<&str>) -> bool,
+    [ours, theirs]: [&Parts<'a>; 2],
+    (later, changed): (Option<Side>, Option<Side>),
+    secret: &dyn Fn(Part<&str>) -> bool,
+    mut about: impl FnMut(Part<&'a str>, bool) -> Option<Story<'a>>,
 ) -> Weighed<'a> {
     let mut picks: Vec<(Part<&'a str>, Side)> = Vec::new();
     let mut tags = None;
     let mut asked: Vec<Part<&'a str>> = Vec::new();
-    for part in differing(ours.now, theirs.now) {
+    for part in differing(ours, theirs) {
         // Whether a field is hidden goes with the field if only one side has
         // it. It would be settled for one side while the field is asked about.
         if let Part::Hidden(key) = part {
             let field = Part::Field(key);
-            if ours.now.contains_key(&field) != theirs.now.contains_key(&field) {
+            if ours.contains_key(&field) != theirs.contains_key(&field) {
                 match picks.iter().find(|(part, _)| *part == field) {
                     Some((_, side)) => picks.push((part, *side)),
                     None => asked.push(part),
@@ -314,39 +312,53 @@ pub(super) fn weigh<'a>(
                 continue;
             }
         }
-        let [here, there] = [ours.now.get(&part), theirs.now.get(&part)];
-        let before = had.get(&part);
         let is_secret = secret(part);
-        let changed = |now: Option<&Held<'_>>, side: &Changes<'_, '_>| {
-            now != before || (side.touched)(part, is_secret)
-        };
-        let side = match [changed(here, &ours), changed(there, &theirs)] {
-            [true, false] => Some(Side::Local),
-            [false, _] => Some(Side::Remote),
-            [true, true] if part == Part::Tags => {
-                tags = Some(tags_together(before, here, there));
+        let side = match about(part, is_secret) {
+            Some(Story {
+                ahead: Some(side), ..
+            }) => Some(side),
+            Some(story) if part == Part::Tags => {
+                let had = story.had.as_ref();
+                tags = Some(tags_together(had, ours.get(&part), theirs.get(&part)));
                 continue;
             }
-            [true, true] => later.filter(|_| !is_secret),
+            Some(_) => later.filter(|_| !is_secret),
+            None => changed.or(later.filter(|_| !is_secret)),
         };
         match side {
             Some(side) => picks.push((part, side)),
             None => asked.push(part),
         }
     }
-    // A password belongs to its user name. Somebody who has to choose between
-    // two of them chooses between two ways to sign in.
-    let user = Part::Field(fields::USERNAME);
-    if asked.contains(&Part::Field(fields::PASSWORD))
-        && let Some(at) = picks.iter().position(|(part, _)| *part == user)
-    {
-        picks.remove(at);
-        asked.push(user);
-        asked.sort_unstable();
+    let mix = Mix { picks, tags };
+    Weighed { mix, asked }.with_what_belongs_to_it()
+}
+
+impl<'a> Weighed<'a> {
+    /// Ask about these parts too.
+    pub(super) fn ask(mut self, parts: &[Part<&'a str>]) -> Self {
+        self.mix.picks.retain(|(part, _)| !parts.contains(part));
+        self.asked.extend(parts);
+        self.with_what_belongs_to_it()
     }
-    Weighed {
-        mix: Mix { picks, tags },
-        asked,
+
+    /// A password belongs to its user name. Somebody who has to choose between
+    /// two of them chooses between two ways to sign in. And whether a field is
+    /// hidden goes with what it holds, or a hidden value would come out open.
+    fn with_what_belongs_to_it(mut self) -> Self {
+        let Mix { picks, .. } = &mut self.mix;
+        let has_password = self.asked.contains(&Part::Field(fields::PASSWORD));
+        let belongs = |part: &Part<&'a str>| match part {
+            Part::Field(fields::USERNAME) => has_password,
+            Part::Hidden(key) => self.asked.contains(&Part::Field(key)),
+            _ => false,
+        };
+        let every = picks.iter().map(|(part, _)| *part);
+        let with: Vec<_> = every.filter(belongs).collect();
+        picks.retain(|(part, _)| !with.contains(part));
+        self.asked.extend(with);
+        self.asked.sort_unstable();
+        self
     }
 }
 

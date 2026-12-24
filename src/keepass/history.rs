@@ -21,6 +21,7 @@ use keepass::db::{
 use sha2::{Digest as _, Sha256};
 
 use super::document::history_cap;
+use super::merge::answered::is_answer;
 use super::merge::{Contents, Side, history_version_digest};
 
 /// A history with these versions, given from the oldest to the newest.
@@ -157,6 +158,24 @@ pub(crate) fn append(entry: &mut EntryMut<'_>) {
     let mut versions = earlier.get_entries().clone();
     versions.push(Entry::clone(entry));
     entry.history = Some(history_of(versions));
+    without_answers(entry);
+}
+
+/// What somebody has answered belongs to the entry and not to one of its
+/// versions. Two copies of one version would differ in it.
+pub(super) fn without_answers(entry: &mut EntryMut<'_>) {
+    let has_one = |version: &Entry| version.custom_data.keys().any(|key| is_answer(key));
+    let Some(earlier) = entry.history.as_mut() else {
+        return;
+    };
+    if !earlier.get_entries().iter().any(has_one) {
+        return;
+    }
+    let mut versions = earlier.get_entries().clone();
+    for version in &mut versions {
+        version.custom_data.retain(|key, _| !is_answer(key));
+    }
+    entry.history = Some(history_of(versions));
 }
 
 /// Trim every entry's history to the vault's `HistoryMaxItems`. The fork's
@@ -199,9 +218,11 @@ fn keep_the_newest(entry: &mut EntryMut<'_>, contents: &mut Contents) {
 type Key = (NaiveDateTime, [u8; 32]);
 
 /// Stricter than the report about a merge, which leaves out markers and the
-/// former group: a version that differs in one of them is a version.
+/// former group: a version that differs in one of them is a version. But not
+/// one with another answer, see [`without_answers`].
 fn key(version: &EntryRef<'_>, contents: &mut Contents) -> Key {
-    let plugin_data: BTreeMap<_, _> = version.custom_data.iter().collect();
+    let plugin_data = version.custom_data.iter();
+    let plugin_data: BTreeMap<_, _> = plugin_data.filter(|(key, _)| !is_answer(key)).collect();
     let mut hasher = Sha256::new();
     hasher.update(history_version_digest(version, contents));
     hasher.update(format!(
