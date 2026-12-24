@@ -6,6 +6,7 @@ use gpui::{ClickEvent, EntityInputHandler as _};
 
 use super::*;
 use crate::app::EditorState;
+use crate::app::editor::Addition;
 use crate::keepass::EntryDraft;
 use crate::ui::ds::components::main_window::heard;
 
@@ -38,6 +39,15 @@ impl MainView {
     fn goes_to(&mut self, key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) {
         self.pick(key, window, cx);
         assert!(self.asks_to_save());
+    }
+
+    /// Leaves the form during a save and opens the entry again.
+    fn comes_back(&mut self, key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) {
+        self.answer(Answer::Leave, None, window, cx);
+        assert!(!self.is_editing());
+        let session = self.state.read(cx).open_editor(key.as_str());
+        self.begin(session.expect("the entry"), window, cx);
+        assert_eq!(self.form_state(), EditorState::OnItsWay);
     }
 
     fn save_has_the_keyboard(&self, window: &Window) -> bool {
@@ -89,10 +99,40 @@ fn discard_takes_away_what_was_typed_since(cx: &mut TestAppContext) {
         assert!(!view.asks_to_save());
         assert_eq!(view.name_is(), "MailboxX");
         assert!(view.save_has_the_keyboard(window));
+        assert!(!view.has_unsaved_entry(cx), "nothing holds up the vault");
     });
     assert_eq!(app.shown(cx), Some(alarm), "they get there");
     assert!(!app.is_editing(cx));
     assert_eq!(saved.titles(), ["Alarm", "MailboxX", "Savings"]);
+}
+
+/// The same with half a date, which only the form has. It is asked about, and
+/// gone after "Discard".
+#[gpui::test]
+fn half_a_date_is_something_to_lose(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    app.edit_entry(cx, "Mailbox");
+    app.with(cx, |view, window, cx| {
+        view.add_field(Addition::ValidUntil, window, cx);
+    });
+    let day = chrono::NaiveDate::from_ymd_opt(2031, 3, 9).expect("a day");
+    app.typed(cx, &dates::written(day, current_language()));
+    let alarm = app.id(cx, "Alarm");
+    app.with(cx, |view, window, cx| {
+        view.saves(window, cx);
+        let editor = view.editor.as_ref().expect("the form is open");
+        let date = editor.at(&EntryField::Expires.into());
+        let line = date.and_then(|field| field.line()).expect("the date");
+        line.clone().update(cx, |state, cx| {
+            state.replace_text_in_range(None, "x", window, cx);
+        });
+        view.goes_to(&alarm, window, cx);
+        view.discard_changes(window, cx);
+        let editor = view.editor.as_ref().expect("the form is open");
+        assert!(editor.odd_date.is_none() && !editor.would_lose(view.state.read(cx)));
+    });
+    assert_eq!(app.shown(cx), Some(alarm));
 }
 
 /// The save fails after that. The form is there with what was saved last and
@@ -140,6 +180,53 @@ fn a_save_that_fails_under_the_question_loses_nothing(cx: &mut TestAppContext) {
     });
 }
 
+/// A sync puts another name over the one that is saved, while somebody is asked.
+/// Then all of it is in the form alone, and the next save asks which counts.
+#[gpui::test]
+fn a_sync_under_the_question_loses_nothing(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    let mailbox = app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let alarm = app.id(cx, "Alarm");
+    app.with(cx, |view, window, cx| {
+        view.saves(window, cx);
+        view.types("Y", window, cx);
+        view.goes_to(&alarm, window, cx);
+        view.state.update(cx, |state, cx| {
+            let theirs = |fields: &mut EntryDraft| fields.title = "Post".into();
+            state.pretend_a_sync_came(mailbox.as_str(), theirs, cx);
+        });
+    });
+    let state = app.form(cx, |form| form.state);
+    assert_eq!(state, EditorState::Replaced { is_gone: false });
+    assert!(!app.asks_to_save(cx));
+    assert_eq!(app.value(cx, NAME), "MailboxXY");
+    app.with(cx, |view, window, _| {
+        assert!(view.save_has_the_keyboard(window));
+    });
+}
+
+/// The same in a form that was opened during the save.
+#[gpui::test]
+fn whoever_came_back_hears_that_the_save_failed(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    let mailbox = app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let alarm = app.id(cx, "Alarm");
+    app.with(cx, |view, window, cx| {
+        view.saves(window, cx);
+        view.comes_back(&mailbox, window, cx);
+        view.types("Y", window, cx);
+        view.goes_to(&alarm, window, cx);
+    });
+    assert!(!app.asks_to_save(cx));
+    assert!(app.form(cx, Editor::failure).is_some());
+    assert_eq!(app.value(cx, NAME), "MailboxXY");
+    app.with(cx, |view, window, _| {
+        assert!(view.save_has_the_keyboard(window));
+    });
+}
+
 /// The file has the save before anybody has answered. What was typed since is
 /// still not saved, so the question stays, and `key` does what it says.
 fn the_question_outlives_the_save(key: &str, name: &str, cx: &mut TestAppContext) {
@@ -155,6 +242,9 @@ fn the_question_outlives_the_save(key: &str, name: &str, cx: &mut TestAppContext
     });
     assert_eq!(app.form(cx, |form| form.state), EditorState::InFile);
     assert!(app.asks_to_save(cx));
+    let said = heard::in_a_frame(&mut app.see(cx));
+    let of = |words: &str| said.iter().any(|it| it.name == words || it.value == words);
+    assert!(of("Save the new changes too?") && !of("Save first?"));
     assert!(app.focus_of(cx, |focus| &focus.keep));
     app.answers(cx, key);
     assert_eq!(app.shown(cx), Some(alarm));
@@ -182,12 +272,15 @@ fn what_was_typed_and_deleted_is_not_asked_about(cx: &mut TestAppContext) {
     let alarm = app.id(cx, "Alarm");
     app.with(cx, |view, window, cx| {
         view.saves(window, cx);
-        view.types("Y", window, cx);
-        let name = view.editor.as_ref().and_then(|it| it.at(&Editor::name()));
-        let line = name.and_then(|field| field.line()).expect("the name");
-        line.clone().update(cx, |state, cx| {
-            state.set_value("MailboxX", window, cx);
-        });
+        for name in ["MailboxXY", "MailboxX"] {
+            let editor = view.editor.as_ref().expect("the form is open");
+            let line = editor.at(&Editor::name()).and_then(|field| field.line());
+            line.expect("the name").clone().update(cx, |state, cx| {
+                state.set_value(name, window, cx);
+            });
+            view.form_at_hand(window, cx);
+            assert_eq!(view.name_is(), name);
+        }
         view.pick(&alarm, window, cx);
         assert!(!view.is_editing() && !view.asks_to_save());
     });
@@ -205,11 +298,7 @@ fn a_form_that_is_opened_during_a_save_can_be_left(cx: &mut TestAppContext) {
     let alarm = app.id(cx, "Alarm");
     app.with(cx, |view, window, cx| {
         view.saves(window, cx);
-        view.answer(Answer::Leave, None, window, cx);
-        assert!(!view.is_editing());
-        let session = view.state.read(cx).open_editor(mailbox.as_str());
-        view.begin(session.expect("the entry"), window, cx);
-        assert_eq!(view.form_state(), EditorState::OnItsWay);
+        view.comes_back(&mailbox, window, cx);
         view.types("Y", window, cx);
         view.goes_to(&alarm, window, cx);
         view.discard_changes(window, cx);
@@ -261,42 +350,52 @@ fn a_save_that_runs_is_closed_and_not_canceled(cx: &mut TestAppContext) {
     assert_eq!(saved.titles(), ["Alarm", "MailboxX", "Savings"]);
 }
 
+/// Somebody leaves after a save that failed. Only `with_a_sync` that put
+/// something over a part of it is there anything to ask.
+fn leaves_after_a_failed_save(with_a_sync: bool, cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Savings");
+    let bank = app.form(cx, |form| form.session.folder().to_string());
+    app.leave_the_editor(cx);
+    let key = app.edit_entry(cx, "Mailbox");
+    app.go(cx, EntryField::Password);
+    app.typed(cx, "mine");
+    app.with(cx, |view, window, cx| {
+        let editor = view.editor.as_mut().expect("the form is open");
+        editor.session.set_folder(&bank);
+        view.form_changed(window, cx);
+    });
+    app.keys(cx, "cmd-s");
+    let state = |cx: &mut TestAppContext| app.form(cx, |form| form.state);
+    assert!(matches!(state(cx), EditorState::NotSaved(_)));
+    assert!(!app.form(cx, |form| form.touched), "nothing new was typed");
+    if with_a_sync {
+        app.state.update(cx, |state, cx| {
+            let theirs = |fields: &mut EntryDraft| {
+                fields.password = "theirs".to_string().into();
+            };
+            state.pretend_a_sync_came(key.as_str(), theirs, cx);
+        });
+        cx.run_until_parked();
+        assert!(matches!(state(cx), EditorState::NotSaved(_)));
+    }
+    app.wait(cx, QUESTION_RESTS);
+    app.with(cx, |view, window, cx| {
+        view.answer(Answer::Close, None, window, cx);
+        assert_eq!(view.asks_to_save(), with_a_sync);
+        assert_eq!(view.is_editing(), with_a_sync);
+    });
+}
+
+#[gpui::test]
+fn whoever_leaves_after_a_failed_save_is_not_asked(cx: &mut TestAppContext) {
+    leaves_after_a_failed_save(false, cx);
+}
+
 /// A save fails, and a sync puts another password over the one from here. The
 /// folder of that save still waits for the file, so the bar says "not saved"
 /// as before. "Close" asks all the same: the vault does not have everything.
 #[gpui::test]
 fn whoever_leaves_is_asked_when_a_sync_took_a_part(cx: &mut TestAppContext) {
-    let app = open(cx, family());
-    app.edit_entry(cx, "Savings");
-    let bank = app.form(cx, |form| form.session.folder().to_string());
-    app.leave_the_editor(cx);
-    for sync_comes in [false, true] {
-        let key = app.edit_entry(cx, "Mailbox");
-        app.go(cx, EntryField::Password);
-        app.typed(cx, "mine");
-        app.with(cx, |view, window, cx| {
-            let editor = view.editor.as_mut().expect("the form is open");
-            editor.session.set_folder(&bank);
-            view.form_changed(window, cx);
-        });
-        app.keys(cx, "cmd-s");
-        let state = |cx: &mut TestAppContext| app.form(cx, |form| form.state);
-        assert!(matches!(state(cx), EditorState::NotSaved(_)));
-        if sync_comes {
-            app.state.update(cx, |state, cx| {
-                let theirs = |fields: &mut EntryDraft| {
-                    fields.password = "theirs".to_string().into();
-                };
-                state.pretend_a_sync_came(key.as_str(), theirs, cx);
-            });
-            cx.run_until_parked();
-            assert!(matches!(state(cx), EditorState::NotSaved(_)));
-        }
-        app.wait(cx, QUESTION_RESTS);
-        app.with(cx, |view, window, cx| {
-            view.answer(Answer::Close, None, window, cx);
-            assert_eq!(view.asks_to_save(), sync_comes);
-            assert_eq!(view.is_editing(), sync_comes);
-        });
-    }
+    leaves_after_a_failed_save(true, cx);
 }
