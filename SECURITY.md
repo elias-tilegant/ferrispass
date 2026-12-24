@@ -102,6 +102,7 @@ The crate denies `unsafe_code`. The places below opt in, each for a system API t
 | `src/keepass/document.rs`, `publish_new_no_clobber` | `renamex_np` with `RENAME_EXCL`, which puts a new vault file in place without replacing a file that appeared in the meantime |
 | `src/keepass/document.rs`, `macos_full_sync` | `fcntl` with `F_FULLFSYNC`, so a saved vault is on the disk and not only in the drive's cache |
 | `src/sync/icloud.rs`, `platform` | resolving a stored bookmark and using the URL `NSFileCoordinator` hands to its block, for vaults in iCloud Drive; the bindings mark both `unsafe` |
+| `src/platform/front_window.rs` | for Auto-Type: Accessibility calls that read the title of the window in front and ask which app has the keyboard, each with a time limit, and one CoreGraphics call that tells whether an app has a window on the screen at all; what they return is checked for its type before it is used. See [Auto-Type and window titles](#auto-type-and-window-titles) |
 | `src/platform/system_idle.rs` | one CoreGraphics call that reads the seconds since the last input in the login session, for the auto-lock alternative |
 | `src/platform/secret_fd.rs` | for `ferrispass-cli run --secret-fd`: `fcntl` with `F_GETFD`, which only reads a descriptor's flags, to check before anything is unlocked that the one the master password was read from is open; `fcntl` with `F_DUPFD_CLOEXEC`, which moves the read end of each secret's pipe above the descriptors the program gets, and, between fork and exec, `dup2` and `close`, which put it on the descriptor the program reads and close the one the master password was read from; and, while the program runs, a signal handler, set and removed with `sigaction`, that passes SIGINT and SIGTERM on with `kill` |
 | `src/platform/status_item.rs` | the menu bar item declares and initializes an Objective-C click target and sets the target and action for the button and each menu row. AppKit cannot check that the target answers the selector. It also sets the button's accessibility value, which AppKit takes as an object of any class |
@@ -142,3 +143,66 @@ What that means, precisely:
   the keychain.
 
 The switch on the unlock screen says this in one line where you decide.
+
+### Auto-Type and window titles
+
+Auto-Type is off until you turn it on. It needs one macOS permission,
+Accessibility, and uses it for three things: sending the keystrokes, reading
+the title of the window in front when an attempt starts, and asking which app
+has the keyboard before it types. FerrisPass does not use Screen Recording and
+never asks for it. The title is compared in memory, may be shown in a
+notification, and is not stored or logged.
+
+What the hotkey (⌃⌥⌘V by default) may type:
+
+- An entry is picked only by a window association set on it (in KeePassXC or
+  KeePass), or by an app whose name is exactly the host in the entry's URL. A
+  window title alone never picks an entry, in any app. A window without a title
+  that FerrisPass can read matches no association, not even `*`.
+- In a browser nothing is picked, not even by an association that matches.
+  KeePass and KeePassXC do type there. A page chooses its own title and can
+  copy any other, so the title does not tell which site gets the password.
+  Check the address yourself, select the entry in FerrisPass and press ⌘⇧T.
+- If more than one entry matches, nothing is typed.
+- Nothing goes into a panel on top of the window. A panel can take the keyboard
+  and leave the app behind it in front, as Spotlight does, and the entry was
+  picked for that app.
+
+With ⌘⇧T you select the entry and have three seconds to click the place where it
+shall go. FerrisPass types into whatever has the keyboard then, also into a
+panel, for example the login window of an app in the menu bar.
+
+FerrisPass never types into itself. Before each step of the sequence it checks
+that the same running app is still in front and that the keyboard has not moved
+to another app, and stops if it has. If a panel closes on the way, the app
+behind it does not get the rest. The username is one step and the password is
+another.
+
+What counts as a browser: every app that macOS lists as able to open https
+addresses, any copy of it, the web apps that such a browser saved to the Dock,
+every app that names http or https addresses in its own `Info.plist`, and a list
+of known browsers. If macOS gives no list, every app counts. Some of these apps
+are more than a browser, for example a terminal that can show web pages, a video
+player or a program for virtual machines. Associations are not used in them
+either.
+
+What this does not cover:
+
+- A window title is not an identity in other apps either. Every app chooses its
+  own, and a program or a server you are connected to can set the title of a
+  terminal window. An association says "type this password into any window with
+  a title like this".
+- An app that shows web pages in a window of its own, such as a sign-in window
+  or a mail, and is not registered for https addresses, counts as an ordinary
+  app. The page may set the title there.
+- macOS cannot always say which app has the keyboard, for example when that app
+  does not answer within half a second. FerrisPass then goes by the app in front,
+  and a panel on top of it goes unnoticed.
+- With ⌘⇧T you choose the entry and the place, and FerrisPass types without
+  checking the page.
+- The check between the steps compares the app, not the window or the browser
+  tab, because sign-in pages change their title on the way. If you switch the
+  tab while FerrisPass types, the rest goes into the new tab.
+
+Nothing is typed without you pressing a key: a page or an app cannot start
+Auto-Type by changing its title.

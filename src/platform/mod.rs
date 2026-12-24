@@ -6,6 +6,7 @@
 //! `key_repeat` need none and forbid it.
 
 pub mod activation;
+pub mod front_window;
 pub mod key_repeat;
 pub mod secret_fd;
 pub mod secure_input;

@@ -4,8 +4,10 @@ on:
   push:
     # rebuild is a long-lived branch that ends in one large merge into
     # master; scanning it on the way finds problems while they are small.
-    branches: [master, main, rebuild]
-  pull_request:
+    # Pull requests are not scanned: the Rust scan holds a macOS runner for
+    # 15 to 20 minutes, and the checks in ci.yml need those runners. What a
+    # pull request brings is scanned as soon as it is merged. A branch of this
+    # repository can be scanned earlier by starting this workflow by hand.
     branches: [master, main, rebuild]
   schedule:
     # Pick up newly published queries even when the repository is unchanged.
@@ -16,6 +18,11 @@ permissions:
   actions: read
   contents: read
   security-events: write
+
+# Only the newest state of a branch is worth scanning.
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   analyze:
