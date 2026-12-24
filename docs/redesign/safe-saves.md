@@ -88,7 +88,7 @@ KeePassXC, a cloud folder or a second Mac can write the file while its vault is 
 | another password or key file | nothing is written; the text says how to get to the new password |
 | damaged, half written or no vault | nothing is written; the timer looks again, since a cloud folder may still be writing |
 | an older KeePass format | nothing is written; once KeePassXC has converted it, "Save again" merges |
-| larger than 250 MB, or a cost of unlocking beyond what FerrisPass ever gives | nothing is written; the text says what to change in the other program, and "Save again" merges |
+| larger than 250 MB, more in it than FerrisPass can hold in memory, folders nested too deep, or a cost of unlocking beyond what FerrisPass ever gives | nothing is written; the text says what to change in the other program, and "Save again" merges |
 | a cost of unlocking that nobody has allowed | nothing is written; the lock screen asks, as for any vault |
 
 How the file is encrypted is up to whoever changed it last. FerrisPass has no setting for it and keeps what the file has.
@@ -126,13 +126,13 @@ How the file is encrypted is up to whoever changed it last. FerrisPass has no se
 | another program changed the file again and again while it was merged | time |
 | the file is damaged, half written or no vault | time |
 | an older KeePass format that FerrisPass only reads | a hand |
-| another program made the file larger than 250 MB | a hand |
+| another program made the file larger than 250 MB, put more into it than fits in memory, or nested its folders too deep | a hand |
 | another program made it cost more to unlock than FerrisPass ever gives | a hand |
 | the same thing was changed here and in the file | a choice, with the vault unlocked |
 | the file has another password or key file | the same save never works |
 | the file costs more to unlock than anybody has allowed | the same save never works |
 | another file has the vault's name now, or the merge engine refuses this one | the same save never works |
-| the vault has grown larger than 250 MB | the same save never works |
+| the vault has grown larger than 250 MB, or holds more than FerrisPass could open again | the same save never works |
 
 "FerrisPass keeps trying while it is running" stands only where that can help. Elsewhere stands what to do. Where the same save never works there is no "Save again" either. Command-S still tries: the file may be the old one again. Behind the lock nobody can look up a change, delete an entry or choose, so where that is needed the screen says to unlock the vault, and "Unlock..." stands in the place of "Save again". Discarding the changes is the quiet second way.
 

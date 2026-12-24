@@ -2136,6 +2136,9 @@ pub enum SaveError {
     #[error("the vault has grown larger than FerrisPass opens")]
     TooLarge,
 
+    #[error("there is more in the vault than FerrisPass opens")]
+    TooMuch,
+
     #[error("vault storage state is unavailable")]
     StorageState,
 
@@ -2169,6 +2172,10 @@ fn encode_error(error: keepass::error::DatabaseSaveError) -> SaveError {
         // The library writes straight into the temp file, so a full disk
         // comes back through it.
         keepass::error::DatabaseSaveError::Io(source) => SaveError::WriteTemp(source),
+        // Measured before anything is written, by the limits for opening.
+        keepass::error::DatabaseSaveError::Limit(keepass::error::LimitError::TooLarge) => {
+            SaveError::TooMuch
+        }
         other => SaveError::Encode(other.to_string()),
     }
 }
@@ -2230,6 +2237,16 @@ mod tests {
             std::io::Error::from_raw_os_error(libc::ENOSPC),
         ));
         assert_eq!(broken.trouble(), crate::keepass::SaveTrouble::NoRoom);
+    }
+
+    /// The library measures what it saves by the limits for opening. Another
+    /// try would find the same vault.
+    #[test]
+    fn a_vault_with_too_much_in_it_is_not_tried_again() {
+        let error = encode_error(keepass::error::DatabaseSaveError::Limit(
+            keepass::error::LimitError::TooLarge,
+        ));
+        assert!(!error.trouble().remedy().saving_again_helps());
     }
 
     /// The library does not save what KeePass would not open, so nothing in

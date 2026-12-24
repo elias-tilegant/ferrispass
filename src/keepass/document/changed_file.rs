@@ -69,7 +69,8 @@ impl From<DatabaseOpenError> for Unmergeable {
                 | LimitExceeded::Iterations
                 | LimitExceeded::Lanes
                 | LimitExceeded::AesRounds => SaveTrouble::FileTooCostly,
-                LimitExceeded::Contents | LimitExceeded::Depth => SaveTrouble::NoVault,
+                LimitExceeded::Contents => SaveTrouble::FileTooMuch,
+                LimitExceeded::Depth => SaveTrouble::FileTooDeep,
             },
             // Also half of a file that a cloud folder is still writing.
             _ => SaveTrouble::NoVault,
@@ -167,6 +168,7 @@ impl VaultDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use keepass::error::LimitError;
 
     /// A limit says what somebody can change in the file. "Damaged" is only
     /// what nobody can read.
@@ -185,6 +187,13 @@ mod tests {
             (LimitExceeded::AesRounds, SaveTrouble::FileTooCostly),
         ] {
             assert_eq!(trouble(limit), expected, "{limit:?}");
+        }
+        for (limit, expected) in [
+            (LimitError::TooLarge, SaveTrouble::FileTooMuch),
+            (LimitError::TooDeep, SaveTrouble::FileTooDeep),
+        ] {
+            let trouble = Unmergeable::from(DatabaseOpenError::Limit(limit)).trouble;
+            assert_eq!(trouble, expected, "{limit:?}");
         }
         let damaged = Unmergeable::from(DatabaseOpenError::UnexpectedEof);
         assert_eq!(damaged.trouble, SaveTrouble::NoVault);
