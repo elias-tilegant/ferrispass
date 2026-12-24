@@ -5,6 +5,7 @@ use gpui::VisualTestContext;
 use super::*;
 use crate::app::EditorState;
 use crate::app::actions::EditEntry;
+use crate::keepass::EntryDraft;
 use crate::ui::windows::panel::tests::launches;
 
 /// The form closes once the file has it, and the page shows the entry.
@@ -98,6 +99,79 @@ fn a_failed_save_keeps_the_form(cx: &mut TestAppContext) {
     app.leave_the_editor(cx);
     assert!(!app.is_editing(cx));
     assert_eq!(app.titles(cx), ["Alarm", "MailboxX", "Savings"]);
+}
+
+/// A sync brings another name while the own one is in the open vault only. The
+/// form says so and keeps what was typed, and nobody loses it without a word.
+#[gpui::test]
+fn what_a_sync_replaced_is_a_change_again(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    let mailbox = app.id(cx, "Mailbox");
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    app.keys(cx, "cmd-s");
+    app.go(cx, EntryField::Username);
+    app.state.update(cx, |state, cx| {
+        let theirs = |fields: &mut EntryDraft| fields.title = "Post".into();
+        state.pretend_a_sync_came(mailbox.as_str(), theirs, cx);
+    });
+    cx.run_until_parked();
+    let state = app.form(cx, |form| form.state);
+    assert_eq!(state, EditorState::Replaced { is_gone: false });
+    assert!(app.form(cx, Editor::failure).is_none());
+    assert!(app.form(cx, Editor::replaced).is_some());
+    assert!(app.at(cx, "fp-edit-says-sign").is_some(), "it says so");
+    assert_eq!(app.value(cx, EntryField::Title), "MailboxX");
+    assert_eq!(app.titles(cx), ["Alarm", "Post", "Savings"]);
+    assert!(
+        app.cursor_is_in(cx, EntryField::Username),
+        "nobody is moved"
+    );
+
+    app.wait(cx, QUESTION_RESTS);
+    app.keys(cx, "escape");
+    assert!(app.asks_to_save(cx));
+    app.answers(cx, "cmd-s");
+    assert_eq!(app.form(cx, |form| form.questions.len()), 1);
+    assert!(app.form(cx, Editor::replaced).is_some());
+    app.answers(cx, "cmd-s");
+    let state = app.form(cx, |form| form.state);
+    assert!(
+        matches!(state, EditorState::NotSaved(_)),
+        "the file is as it was"
+    );
+    assert_eq!(app.titles(cx), ["Alarm", "MailboxX", "Savings"]);
+}
+
+/// Whoever types back what was there before has nothing left to save, and is
+/// told nothing any more.
+#[gpui::test]
+fn what_a_sync_replaced_can_be_typed_back(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    let mailbox = app.id(cx, "Mailbox");
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    app.keys(cx, "cmd-s");
+    app.state.update(cx, |state, cx| {
+        let theirs = |fields: &mut EntryDraft| fields.title = "Post".into();
+        state.pretend_a_sync_came(mailbox.as_str(), theirs, cx);
+    });
+    cx.run_until_parked();
+    let words = app.form(cx, Editor::replaced).expect("it says so");
+    app.with(cx, |view, _, _| {
+        let editor = view.editor.as_mut().expect("open");
+        let seen = std::mem::replace(&mut editor.state, EditorState::Replaced { is_gone: true });
+        assert_ne!(editor.replaced(), Some(words), "an entry that is gone");
+        editor.state = seen;
+    });
+    app.go(cx, EntryField::Title);
+    app.keys(cx, "cmd-a");
+    app.typed(cx, "Mailbox");
+    assert!(app.form(cx, Editor::replaced).is_none());
+    app.wait(cx, QUESTION_RESTS);
+    app.keys(cx, "escape");
+    assert!(!app.is_editing(cx), "and nothing is asked");
+    assert_eq!(app.titles(cx), ["Alarm", "Post", "Savings"]);
 }
 
 /// Who types on while the file is written is not taken out of the field when

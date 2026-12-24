@@ -855,6 +855,11 @@ main:
     folder_gone:
       en: This folder is no longer there. Choose another one.
       de: Diesen Ordner gibt es nicht mehr. Wähle einen anderen.
+    # A sync, or somebody who gave the change up elsewhere, took what was saved
+    # here out of the vault again.
+    saved_is_replaced:
+      en: "No longer saved: the vault has something else by now. What you typed is still here."
+      de: "Nicht mehr gesichert: Im Tresor steht inzwischen etwas anderes. Deine Eingabe ist noch da."
 # The question before the first sign-in to a production system since the
 # vault was unlocked. "SAP client" is a word of SAP entries. The system comes
 # with the folders it is in, "Nordhafen AG, SAP, NHP": two customers can both

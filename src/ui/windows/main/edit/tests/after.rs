@@ -11,6 +11,7 @@ use crate::app::actions::{
     LockVault, MoveEntryToGroup, OpenSettings, PerformAutoTypeForSelected, RestartToUpdate,
 };
 use crate::app::editor::Addition;
+use crate::keepass::EntryDraft;
 
 impl App {
     /// Saves, and stops while the file is being written.
@@ -53,6 +54,45 @@ fn on_its_way(cx: &mut TestAppContext) -> Saved {
 }
 
 const WITH_THE_CHANGE: [&str; 3] = ["Alarm", "MailboxX", "Savings"];
+
+/// A sync comes while the file is written. Whoever waits for the save sees at
+/// the top that it did not work out, and the next step is Save.
+#[gpui::test]
+fn a_sync_during_a_save_is_not_missed(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, consultant());
+    let app = &saved.app;
+    let small = gpui::size(gpui::px(900.), gpui::px(600.));
+    app.see(cx).simulate_resize(small);
+    let system = app.id(cx, "NHQ 100");
+    app.edit_entry(cx, "NHQ 100");
+    app.typed(cx, "X");
+    app.go(cx, EntryField::Notes);
+    app.keys(cx, "cmd-l");
+    assert!(app.asks_to_save(cx));
+    app.wait(cx, QUESTION_RESTS);
+    app.with(cx, |view, _, _| {
+        let editor = view.editor.as_ref().expect("open");
+        let end = -editor.scroll.max_offset().y;
+        editor.scroll.set_offset(gpui::point(gpui::px(0.), end));
+    });
+    let far_down = app.form(cx, |form| form.scroll.offset().y);
+    assert!(far_down < gpui::px(0.));
+    app.begins_to_save(cx);
+    app.state.update(cx, |state, cx| {
+        let theirs = |fields: &mut EntryDraft| fields.title = "Post".into();
+        state.pretend_a_sync_came(system.as_str(), theirs, cx);
+    });
+    cx.run_until_parked();
+    let state = app.form(cx, |form| form.state);
+    assert_eq!(state, EditorState::Replaced { is_gone: false });
+    assert_eq!(app.value(cx, EntryField::Title), "NHQ 100X");
+    assert!(app.is_open(cx) && !app.asks_to_save(cx), "nobody leaves");
+    assert!(app.form(cx, |form| form.saving.is_none()));
+    assert_eq!(app.form(cx, |form| form.scroll.offset().y), gpui::px(0.));
+    assert!(app.is_focused(cx, |view| {
+        view.editor.as_ref().expect("open").focus.save.clone()
+    }));
+}
 
 #[gpui::test]
 fn a_lock_by_hand_waits_for_the_file(cx: &mut TestAppContext) {

@@ -135,6 +135,20 @@ impl Editor {
         }
     }
 
+    /// What the line says when the vault does not have what was saved here any
+    /// more. Whoever types everything back has nothing left to save.
+    pub(super) fn replaced(&self) -> Option<SharedString> {
+        let EditorState::Replaced { is_gone } = self.state else {
+            return None;
+        };
+        let words = if is_gone {
+            tr!("editor.deleted.for_good")
+        } else {
+            tr!("main.edit.saved_is_replaced")
+        };
+        (!self.changes().is_empty()).then_some(words)
+    }
+
     /// Why the vault refused what is in the form.
     pub(super) fn why_not(&self, error: &MutationError) -> SharedString {
         match error {
@@ -316,7 +330,7 @@ impl MainView {
         let before = editor.state;
         editor.state = self.state.read(cx).editor_state(&mut editor.session);
         match editor.state {
-            EditorState::OnItsWay | EditorState::Replaced { .. } => {}
+            EditorState::OnItsWay => {}
             // The view hears of the lock as well and forgets everything. This
             // is for a vault that went without one.
             EditorState::Locked => self.close_editor(window, cx),
@@ -338,6 +352,20 @@ impl MainView {
                         window.focus(&editor.focus.save, cx);
                     }
                 }
+            }
+            // Only the form has it by now, as if it had never been saved. A
+            // sync comes at any time: the keyboard stays where it is, unless
+            // somebody waits for the save.
+            EditorState::Replaced { .. } => {
+                editor.saving = None;
+                if before == EditorState::OnItsWay {
+                    editor.asks = None;
+                    if !editor.touched {
+                        editor.scroll.set_offset(gpui::Point::default());
+                        window.focus(&editor.focus.save, cx);
+                    }
+                }
+                editor.touched = true;
             }
         }
     }

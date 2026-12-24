@@ -534,6 +534,9 @@ impl Form<'_> {
                 return says.elsewhere(tp!("editor.changed.open_questions", several.len()));
             }
         }
+        if let Some(words) = editor.replaced() {
+            return says.failed(words);
+        }
         let parts = session.sign_in_line().unwrap_or_default();
         parts.into_iter().fold(says, |says, part| {
             let Some(field) = part.field else {
