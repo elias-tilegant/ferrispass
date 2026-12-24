@@ -772,8 +772,19 @@ impl World {
                 let is_folder = |question: &Question| {
                     matches!(question.thing, Thing::Folder(_)) && !self.setup.clocks_are_right
                 };
+                // With a full list the version of one side can go. Then the
+                // question has said so.
+                let said_so = |question: &Question| {
+                    let mut before = report.questions().iter();
+                    before.any(|before| {
+                        let stays = before.other_stays;
+                        before.thing == question.thing
+                            && before.content.is_some()
+                            && !(stays.here && stays.there)
+                    })
+                };
                 assert!(
-                    again_asked.all(is_folder),
+                    again_asked.all(|question| is_folder(question) || said_so(question)),
                     "{:?} is asked again\n{}",
                     again.questions(),
                     self.story()
