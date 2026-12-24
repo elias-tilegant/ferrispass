@@ -19,6 +19,7 @@ mod quick_access;
 mod row_menu;
 mod secrets;
 mod security;
+mod security_by_hand;
 mod switcher;
 mod trash;
 mod unseen;

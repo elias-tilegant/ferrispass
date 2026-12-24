@@ -378,8 +378,11 @@ impl MainView {
         Then::Done
     }
 
-    /// Escape takes back one thing at a time.
+    /// Escape takes back one thing at a time. One that is held is one press.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Then {
+        if key_repeat::is_a_repeat() {
+            return Then::Done;
+        }
         if self.carrying.is_some() && cx.stop_active_drag(window) {
             return Then::Done;
         }
