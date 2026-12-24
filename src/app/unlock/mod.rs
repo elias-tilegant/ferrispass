@@ -2,6 +2,7 @@
 //! quick access panel.
 
 pub mod failure;
+pub mod held;
 pub mod locked_panel;
 pub mod touch_id;
 pub mod typed_ahead;

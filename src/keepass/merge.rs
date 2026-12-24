@@ -17,7 +17,7 @@
 //!   stores on both sides are retained safely.
 //! - Passwords are compared in cleartext (necessarily - both sides are
 //!   already decrypted) but the displayed `FieldDiff.local`/`.remote` for
-//!   the Password row is redacted to `"••• (N chars)"` so the conflict
+//!   the Password row is redacted to `"••• (N characters)"` so the conflict
 //!   screen is screen-sharing-safe.
 
 use std::{
@@ -34,12 +34,19 @@ use keepass::db::{
     fields,
 };
 
+use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::domain::CustomField;
+use crate::keepass::document::{history_cap, history_size_cap};
 use crate::keepass::repository::{
     STANDARD_FIELDS, collect_custom_fields, find_entry_id, find_group_id,
 };
+
+pub mod words;
+
+pub use words::FieldName;
+use words::Setting;
 
 /// Value snapshot of an entry at the moment of diffing - owned, no borrows
 /// of the source `Database`. Safe to keep around in UI state for as long as
@@ -145,9 +152,7 @@ pub struct FieldDiff {
     /// builds its own text for this row, as the overlay does for passwords,
     /// has to do the same or it shows one string for two different values.
     pub sides_read_alike: bool,
-    /// Owned where it has to be: a custom data key is part of the row's
-    /// identity and is not known at compile time.
-    pub label: Cow<'static, str>,
+    pub label: FieldName,
     pub local: String,
     pub remote: String,
     pub differs: bool,
@@ -157,7 +162,7 @@ impl fmt::Debug for FieldDiff {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("FieldDiff")
-            .field("label", &self.label)
+            .field("label", &self.label.in_english())
             .field("local_present", &!self.local.is_empty())
             .field("remote_present", &!self.remote.is_empty())
             .field("differs", &self.differs)
@@ -336,18 +341,6 @@ pub enum Side {
     Remote,
 }
 
-impl Side {
-    /// How a row names this side when nothing else can tell the two apart.
-    /// Deliberately free of anything derived from the value: a digest of what
-    /// the row is hiding would be an oracle against exactly that.
-    pub fn own_words(self) -> &'static str {
-        match self {
-            Self::Local => "this copy",
-            Self::Remote => "other copy",
-        }
-    }
-}
-
 /// What a conflict row is about. Entry and group ids are separate spaces, so
 /// a pick has to say which one it means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -436,7 +429,7 @@ pub fn diff(local: &Database, remote: &Database) -> ConflictReport {
                 0,
                 FieldDiff {
                     sides_read_alike: false,
-                    label: "Location".into(),
+                    label: FieldName::Location,
                     local: here,
                     remote: there,
                     differs: true,
@@ -634,7 +627,7 @@ fn expiry_equivalent(local: &Times, remote: &Times) -> bool {
 /// here does not make our database name newer than theirs.
 struct MetaDivergence {
     field: MetaField,
-    label: Cow<'static, str>,
+    label: FieldName,
     local: String,
     remote: String,
     /// The side the merge takes this from, or `None` when nothing here can
@@ -688,30 +681,30 @@ fn meta_divergences(local: &Database, remote: &Database) -> Vec<MetaDivergence> 
         }
     }
 
-    fn number<T: fmt::Display>(value: Option<T>) -> String {
-        value.map(|value| value.to_string()).unwrap_or_default()
-    }
-    fn group_name(database: &Database, id: Option<uuid::Uuid>) -> String {
-        let Some(id) = normalised_group_uuid(id) else {
-            return "None".into();
-        };
+    fn folder_name(database: &Database, id: Uuid) -> String {
         database
             .iter_all_groups()
             .find(|group| group.id().uuid() == id)
-            .map_or_else(|| id.to_string(), |group| group.name.clone())
+            .map_or_else(|| id.to_string(), |group| words::folder(&group.name, id))
     }
-    fn recycle_bin(database: &Database) -> String {
-        let state = if database.meta.recyclebin_enabled.unwrap_or(false) {
-            "On"
-        } else {
-            "Off"
-        };
-        // Two copies can each have made their own bin, and both are called
-        // "Recycle Bin". Without the id the row showed two identical cells.
-        match normalised_group_uuid(database.meta.recyclebin_uuid) {
-            Some(id) => format!("{state}, {} ({id})", group_name(database, Some(id))),
-            None => format!("{state}, no group"),
+    /// The folders the two sides name for one purpose. Two of them can share a
+    /// name, on one side or across the two: two copies that have each made
+    /// their own trash call both the same. The id is there only then.
+    fn folders(
+        (local, ours): (&Database, Option<Uuid>),
+        (remote, theirs): (&Database, Option<Uuid>),
+    ) -> [Option<String>; 2] {
+        let (ours, theirs) = (normalised_group_uuid(ours), normalised_group_uuid(theirs));
+        let here = ours.map(|id| folder_name(local, id));
+        let there = theirs.map(|id| folder_name(remote, id));
+        let shown = |name: &Option<String>| name.clone().unwrap_or_else(words::no_folder);
+        if shown(&here) != shown(&there) || ours == theirs {
+            return [here, there];
         }
+        let tagged = |name: Option<String>, id: Option<Uuid>| {
+            name.zip(id).map(|(name, id)| format!("{name} ({id})"))
+        };
+        [tagged(here, ours), tagged(there, theirs)]
     }
     // An absent block means the format's defaults, which the reader applies
     // when it parses one, so a file that omits it and a file that writes
@@ -720,17 +713,18 @@ fn meta_divergences(local: &Database, remote: &Database) -> Vec<MetaDivergence> 
         meta.memory_protection.clone().unwrap_or_default()
     }
     fn protected_fields(protection: &MemoryProtection) -> String {
-        [
-            (protection.protect_title, "Title"),
-            (protection.protect_username, "Username"),
-            (protection.protect_password, "Password"),
-            (protection.protect_url, "URL"),
-            (protection.protect_notes, "Notes"),
-        ]
-        .into_iter()
-        .filter_map(|(on, name)| on.then_some(name))
-        .collect::<Vec<_>>()
-        .join(", ")
+        let names = [
+            (protection.protect_title, FieldName::Title),
+            (protection.protect_username, FieldName::Username),
+            (protection.protect_password, FieldName::Password),
+            (protection.protect_url, FieldName::Url),
+            (protection.protect_notes, FieldName::Notes),
+        ];
+        words::list(
+            names
+                .into_iter()
+                .filter_map(|(on, name)| on.then(|| name.shown())),
+        )
     }
 
     // The rendered value is built only for a field that differs: naming a
@@ -738,7 +732,7 @@ fn meta_divergences(local: &Database, remote: &Database) -> Vec<MetaDivergence> 
     fn push(
         out: &mut Vec<MetaDivergence>,
         field: MetaField,
-        label: Cow<'static, str>,
+        label: FieldName,
         differs: bool,
         values: impl FnOnce() -> (String, String),
     ) {
@@ -750,8 +744,8 @@ fn meta_divergences(local: &Database, remote: &Database) -> Vec<MetaDivergence> 
         // that differs must not show the same text twice.
         let (local, remote) = if local == remote {
             (
-                format!("{local} (this copy)"),
-                format!("{remote} (other copy)"),
+                Side::Local.told_apart(&local),
+                Side::Remote.told_apart(&remote),
             )
         } else {
             (local, remote)
@@ -771,7 +765,7 @@ fn meta_divergences(local: &Database, remote: &Database) -> Vec<MetaDivergence> 
     push(
         &mut out,
         MetaField::Name,
-        "Database name".into(),
+        FieldName::DatabaseName,
         a.database_name != b.database_name,
         || {
             (
@@ -783,7 +777,7 @@ fn meta_divergences(local: &Database, remote: &Database) -> Vec<MetaDivergence> 
     push(
         &mut out,
         MetaField::Description,
-        "Description".into(),
+        FieldName::Description,
         a.database_description != b.database_description,
         || {
             (
@@ -795,7 +789,7 @@ fn meta_divergences(local: &Database, remote: &Database) -> Vec<MetaDivergence> 
     push(
         &mut out,
         MetaField::DefaultUsername,
-        "Default username".into(),
+        FieldName::DefaultUsername,
         a.default_username != b.default_username,
         || {
             (
@@ -811,23 +805,30 @@ fn meta_divergences(local: &Database, remote: &Database) -> Vec<MetaDivergence> 
     push(
         &mut out,
         MetaField::RecycleBin,
-        "Recycle bin".into(),
+        FieldName::RecycleBin,
         a.recyclebin_enabled.unwrap_or(false) != b.recyclebin_enabled.unwrap_or(false)
             || !group_uuids_equivalent(a.recyclebin_uuid, b.recyclebin_uuid),
-        || (recycle_bin(local), recycle_bin(remote)),
+        || {
+            let [here, there] = folders((local, a.recyclebin_uuid), (remote, b.recyclebin_uuid));
+            (
+                words::trash(a.recyclebin_enabled.unwrap_or(false), here),
+                words::trash(b.recyclebin_enabled.unwrap_or(false), there),
+            )
+        },
     );
     push(
         &mut out,
         MetaField::EntryTemplatesGroup,
-        "Entry templates group".into(),
+        FieldName::TemplatesGroup,
         !group_uuids_equivalent(a.entry_templates_group, b.entry_templates_group),
         || {
-            // Two groups can share a name, on one side or across the two.
-            named_pair(
-                group_name(local, a.entry_templates_group),
-                group_name(remote, b.entry_templates_group),
-                a.entry_templates_group,
-                b.entry_templates_group,
+            let [here, there] = folders(
+                (local, a.entry_templates_group),
+                (remote, b.entry_templates_group),
+            );
+            (
+                here.unwrap_or_else(words::no_folder),
+                there.unwrap_or_else(words::no_folder),
             )
         },
     );
@@ -835,43 +836,53 @@ fn meta_divergences(local: &Database, remote: &Database) -> Vec<MetaDivergence> 
     // leaves a limit to the format and one that writes the format's own value
     // are not asked about: KeePassXC writes both out, and comparing the raw
     // options made a round trip through it a prompt with nothing at stake.
+    let (ours, theirs) = (history_cap(local), history_cap(remote));
     push(
         &mut out,
         MetaField::Settings,
-        "History entries kept".into(),
-        crate::keepass::document::history_cap(local)
-            != crate::keepass::document::history_cap(remote),
-        || (number(a.history_max_items), number(b.history_max_items)),
-    );
-    push(
-        &mut out,
-        MetaField::Settings,
-        "History size kept".into(),
-        crate::keepass::document::history_size_cap(local)
-            != crate::keepass::document::history_size_cap(remote),
-        || (number(a.history_max_size), number(b.history_max_size)),
-    );
-    push(
-        &mut out,
-        MetaField::Settings,
-        "Colour".into(),
-        a.color != b.color,
+        FieldName::HistoryEntries,
+        ours != theirs,
         || {
             (
-                number(a.color.as_ref().map(Color::to_string)),
-                number(b.color.as_ref().map(Color::to_string)),
+                words::limit(ours, words::count),
+                words::limit(theirs, words::count),
+            )
+        },
+    );
+    let (ours, theirs) = (history_size_cap(local), history_size_cap(remote));
+    push(
+        &mut out,
+        MetaField::Settings,
+        FieldName::HistorySize,
+        ours != theirs,
+        || {
+            (
+                words::limit(ours, words::size),
+                words::limit(theirs, words::size),
             )
         },
     );
     push(
         &mut out,
         MetaField::Settings,
-        "Days of history kept".into(),
+        FieldName::Color,
+        a.color != b.color,
+        || {
+            (
+                unset_or(a.color.as_ref().map(Color::to_string).as_ref()),
+                unset_or(b.color.as_ref().map(Color::to_string).as_ref()),
+            )
+        },
+    );
+    push(
+        &mut out,
+        MetaField::Settings,
+        FieldName::HistoryDays,
         a.maintenance_history_days != b.maintenance_history_days,
         || {
             (
-                number(a.maintenance_history_days),
-                number(b.maintenance_history_days),
+                words::days(a.maintenance_history_days),
+                words::days(b.maintenance_history_days),
             )
         },
     );
@@ -881,7 +892,7 @@ fn meta_divergences(local: &Database, remote: &Database) -> Vec<MetaDivergence> 
     push(
         &mut out,
         MetaField::Settings,
-        "Protected fields".into(),
+        FieldName::ProtectedFields,
         protection(a) != protection(b),
         || {
             (
@@ -893,24 +904,24 @@ fn meta_divergences(local: &Database, remote: &Database) -> Vec<MetaDivergence> 
     push(
         &mut out,
         MetaField::Settings,
-        "Key change reminder".into(),
+        FieldName::KeyChangeReminder,
         a.master_key_change_rec != b.master_key_change_rec,
         || {
             (
-                number(a.master_key_change_rec),
-                number(b.master_key_change_rec),
+                words::days(a.master_key_change_rec),
+                words::days(b.master_key_change_rec),
             )
         },
     );
     push(
         &mut out,
         MetaField::Settings,
-        "Key change enforcement".into(),
+        FieldName::KeyChangeEnforcement,
         a.master_key_change_force != b.master_key_change_force,
         || {
             (
-                number(a.master_key_change_force),
-                number(b.master_key_change_force),
+                words::days(a.master_key_change_force),
+                words::days(b.master_key_change_force),
             )
         },
     );
@@ -930,7 +941,7 @@ fn meta_divergences(local: &Database, remote: &Database) -> Vec<MetaDivergence> 
             // The id, which the file already carries, rather than anything
             // derived from the image: a digest of vault content on screen is
             // an oracle against that content.
-            format!("Icon name ({})", ours.id()).into(),
+            FieldName::IconName(ours.id().to_string()),
             ours.name != theirs.name,
             || (unset_or(ours.name.as_ref()), unset_or(theirs.name.as_ref())),
         );
@@ -945,7 +956,7 @@ fn meta_divergences(local: &Database, remote: &Database) -> Vec<MetaDivergence> 
         push(
             &mut out,
             MetaField::CustomData(key.clone()),
-            format!("Plugin data \"{key}\"").into(),
+            FieldName::PluginDataOf(key.clone()),
             ours.map(|item| &item.value) != theirs.map(|item| &item.value),
             || (custom_data_value(ours), custom_data_value(theirs)),
         );
@@ -1006,8 +1017,8 @@ fn meta_divergences(local: &Database, remote: &Database) -> Vec<MetaDivergence> 
 fn custom_data_value(item: Option<&&CustomDataItem>) -> String {
     match item.and_then(|item| item.value.as_ref()) {
         Some(CustomDataValue::String(value)) => redact(value),
-        Some(CustomDataValue::Binary(bytes)) => format!("••• ({} bytes)", bytes.len()),
-        None => String::new(),
+        Some(CustomDataValue::Binary(bytes)) => words::hidden_bytes(bytes.len()),
+        None => words::not_set(),
     }
 }
 
@@ -1750,14 +1761,14 @@ fn previous_groups_equivalent(local: Option<GroupId>, remote: Option<GroupId>) -
     group_uuids_equivalent(local.map(|id| id.uuid()), remote.map(|id| id.uuid()))
 }
 
-fn group_uuids_equivalent(local: Option<uuid::Uuid>, remote: Option<uuid::Uuid>) -> bool {
+fn group_uuids_equivalent(local: Option<Uuid>, remote: Option<Uuid>) -> bool {
     normalised_group_uuid(local) == normalised_group_uuid(remote)
 }
 
 /// Some clients serialize "no such group" as the nil UUID, others omit the
 /// element. Both mean the same thing, in `PreviousParentGroup` and in the
 /// metadata pointers alike.
-fn normalised_group_uuid(id: Option<uuid::Uuid>) -> Option<uuid::Uuid> {
+fn normalised_group_uuid(id: Option<Uuid>) -> Option<Uuid> {
     id.filter(|id| !id.is_nil())
 }
 
@@ -1838,7 +1849,7 @@ fn preserve_auto_resolved_history(
     remote: &mut Database,
     resolved: &AutoResolved,
 ) -> Result<(), ApplyError> {
-    let entry_id = uuid::Uuid::parse_str(&resolved.id)
+    let entry_id = Uuid::parse_str(&resolved.id)
         .map(EntryId::from_uuid)
         .map_err(|_| ApplyError::EntryMissing {
             id: resolved.id.clone(),
@@ -1913,7 +1924,7 @@ fn group_conflicts(local: &Database, remote: &Database) -> Vec<GroupConflict> {
                     FieldDiff {
                         sides_read_alike: false,
                         differs: true,
-                        label: "Location".into(),
+                        label: FieldName::Location,
                         local: here,
                         remote: there,
                     },
@@ -1929,24 +1940,6 @@ fn group_conflicts(local: &Database, remote: &Database) -> Vec<GroupConflict> {
         .collect();
     conflicts.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
     conflicts
-}
-
-/// Two names that may be the same word for two different objects. The id is
-/// added only when the names alone would not tell them apart.
-fn named_pair(
-    here: String,
-    there: String,
-    ours: Option<uuid::Uuid>,
-    theirs: Option<uuid::Uuid>,
-) -> (String, String) {
-    if here != there {
-        return (here, there);
-    }
-    let tagged = |name: String, id: Option<uuid::Uuid>| match id {
-        Some(id) => format!("{name} ({id})"),
-        None => name,
-    };
-    (tagged(here, ours), tagged(there, theirs))
 }
 
 /// The two places a row is asking about, told apart.
@@ -1975,37 +1968,19 @@ fn location_pair(
 /// Where an object sits when that object is inside `id`, as a person reads
 /// it: the group's own path, then the group itself.
 fn group_location_of(db: &Database, id: GroupId) -> String {
-    let Some(group) = db.group(id) else {
-        return "Vault root".to_string();
+    let Some(group) = db.group(id).filter(|group| group.parent().is_some()) else {
+        return words::top_level();
     };
-    if group.parent().is_none() {
-        return "Vault root".to_string();
-    }
+    let mut path = group_ancestry(db, id);
     // A group can carry no name, and two of them then read the same. The row
-    // exists so a person can tell one place from another, so an id stands in.
-    let name = if group.name.is_empty() {
-        format!("Unnamed group ({})", id.uuid())
-    } else {
-        group.name.clone()
-    };
-    match group_location(db, id) {
-        path if path == "Vault root" => name,
-        path => format!("{path} > {name}"),
-    }
+    // exists so a person can tell one place from another, so an id is with it.
+    path.push(words::folder(&group.name, id.uuid()));
+    words::place(&path)
 }
 
-/// Where a group sits, as a person would read it. The root group carries no
-/// name of its own, so it reads as the vault rather than as an empty step.
+/// Where a group sits, as a person would read it.
 fn group_location(db: &Database, id: GroupId) -> String {
-    let path: Vec<String> = group_ancestry(db, id)
-        .into_iter()
-        .filter(|name| !name.is_empty())
-        .collect();
-    if path.is_empty() {
-        "Vault root".to_string()
-    } else {
-        path.join(" > ")
-    }
+    words::place(&group_ancestry(db, id))
 }
 
 /// Ancestor names from the root down, excluding the group itself. Two groups
@@ -2033,7 +2008,7 @@ fn group_field_diffs(local: &GroupRef<'_>, remote: &GroupRef<'_>) -> Vec<FieldDi
     // An unset value and an empty one are two different things, and quoting
     // is what keeps them, and a value that contains the separators, apart.
     fn optional(value: &Option<String>) -> String {
-        value.clone().unwrap_or_else(|| "(not set)".to_string())
+        unset_or(value.as_ref())
     }
     /// An Auto-Type sequence is free text and can hold a literal the user
     /// typed in, which on this screen is a credential in front of whoever is
@@ -2041,16 +2016,12 @@ fn group_field_diffs(local: &GroupRef<'_>, remote: &GroupRef<'_>) -> Vec<FieldDi
     /// the sequence does, and they hold nothing.
     fn sequence(value: &Option<String>) -> String {
         value.as_deref().map_or_else(
-            || "(not set)".to_string(),
+            words::not_set,
             crate::autotype::sequence::redact_sequence_literals,
         )
     }
     fn tri_state(value: &Option<bool>) -> String {
-        match value {
-            Some(true) => "Yes".into(),
-            Some(false) => "No".into(),
-            None => "Inherited".into(),
-        }
+        words::inherited(*value)
     }
     #[allow(clippy::ptr_arg)] // the closure is handed a &Vec by `diff_row`
     fn tags(tags: &Vec<String>) -> String {
@@ -2061,24 +2032,21 @@ fn group_field_diffs(local: &GroupRef<'_>, remote: &GroupRef<'_>) -> Vec<FieldDi
     }
     fn icon_row(group: &GroupRef<'_>) -> String {
         match group.icon() {
-            Some(Icon::BuiltIn(index)) => format!("Built-in icon {index}"),
-            // Naming the image matters: two different ones both read as
-            // "Custom image", so the row compared equal and never appeared.
-            // Two pictures can also share a name, or have none, and the row
-            // then falls back to naming the sides.
-            Some(Icon::Custom(_)) => group.custom_icon().map_or_else(
-                || "Custom image".to_string(),
-                |icon| match icon.name.as_deref() {
-                    Some(name) => format!("Custom image \"{name}\""),
-                    None => "Custom image".to_string(),
-                },
+            Some(Icon::BuiltIn(index)) => words::built_in_icon(*index),
+            // Two pictures can share a name, or have none, and the row then
+            // falls back to naming the sides.
+            Some(Icon::Custom(_)) => words::own_image(
+                group
+                    .custom_icon()
+                    .and_then(|icon| icon.name.clone())
+                    .as_deref(),
             ),
-            None => "Default icon".into(),
+            None => words::default_icon(),
         }
     }
 
     vec![
-        diff_row("Name", &local.name, &remote.name, Clone::clone),
+        diff_row(FieldName::Name, &local.name, &remote.name, Clone::clone),
         // Compared on the picture, as everywhere: one id can mean two
         // pictures until the merge separates them, and two ids one picture
         // once it has. The name is this row's alone.
@@ -2089,34 +2057,34 @@ fn group_field_diffs(local: &GroupRef<'_>, remote: &GroupRef<'_>) -> Vec<FieldDi
                 differs: !group_icons_equivalent(local, remote)
                     || ours.as_ref().map(|icon| &icon.name)
                         != theirs.as_ref().map(|icon| &icon.name),
-                label: "Icon".into(),
+                label: FieldName::Icon,
                 local: String::new(),
                 remote: String::new(),
             }
             .with_values(icon_row(local), icon_row(remote))
         },
         diff_row(
-            "Expires",
+            FieldName::Expires,
             &in_force_expiry(&local.times),
             &in_force_expiry(&remote.times),
             |at| expiry_row(*at),
         ),
-        diff_row("Notes", &local.notes, &remote.notes, optional),
-        diff_row("Tags", &local.tags, &remote.tags, tags),
+        diff_row(FieldName::Notes, &local.notes, &remote.notes, optional),
+        diff_row(FieldName::Tags, &local.tags, &remote.tags, tags),
         diff_row(
-            "Auto-Type sequence",
+            FieldName::AutoTypeSequence,
             &local.default_autotype_sequence,
             &remote.default_autotype_sequence,
             sequence,
         ),
         diff_row(
-            "Auto-Type enabled",
+            FieldName::AutoTypeEnabled,
             &local.enable_autotype,
             &remote.enable_autotype,
             tri_state,
         ),
         diff_row(
-            "Searchable",
+            FieldName::Searchable,
             &local.enable_searching,
             &remote.enable_searching,
             tri_state,
@@ -2126,7 +2094,7 @@ fn group_field_diffs(local: &GroupRef<'_>, remote: &GroupRef<'_>) -> Vec<FieldDi
         // empty list and the answer discarded the other side's keys for good:
         // a group keeps no history to recover them from.
         diff_row(
-            "Plugin data",
+            FieldName::PluginData,
             &compared_custom_data(&local.custom_data),
             &compared_custom_data(&remote.custom_data),
             |items| custom_data_summary(items),
@@ -2137,7 +2105,7 @@ fn group_field_diffs(local: &GroupRef<'_>, remote: &GroupRef<'_>) -> Vec<FieldDi
     .collect()
 }
 
-fn group_with_uuid(database: &Database, id: uuid::Uuid) -> Option<GroupId> {
+fn group_with_uuid(database: &Database, id: Uuid) -> Option<GroupId> {
     database
         .iter_all_groups()
         .map(|group| group.id())
@@ -2147,7 +2115,7 @@ fn group_with_uuid(database: &Database, id: uuid::Uuid) -> Option<GroupId> {
 /// An unset value and an empty one are two different things, and a row that
 /// renders both as nothing stops saying which one is being chosen.
 fn unset_or(value: Option<&String>) -> String {
-    value.cloned().unwrap_or_else(|| "(not set)".to_string())
+    value.cloned().unwrap_or_else(words::not_set)
 }
 
 /// An expiry date only counts while it is in force, here as everywhere.
@@ -2160,12 +2128,13 @@ fn in_force_expiry(times: &Times) -> Option<NaiveDateTime> {
 }
 
 /// To the second: that is what KDBX stores and what the comparison uses, and
-/// two dates inside one minute read alike without it.
+/// two dates inside one minute read alike without it. A vault has its times in
+/// UTC, and a person reads them as those of this Mac.
 fn expiry_row(at: Option<NaiveDateTime>) -> String {
-    at.map_or_else(
-        || "Never".to_string(),
-        |at| at.format("%Y-%m-%d %H:%M:%S").to_string(),
-    )
+    at.map_or_else(words::never, |at| {
+        let at = at.and_utc().with_timezone(&chrono::Local);
+        at.format("%Y-%m-%d %H:%M:%S").to_string()
+    })
 }
 
 /// One conflict row, decided on the values and rendered for a person.
@@ -2178,7 +2147,7 @@ fn expiry_row(at: Option<NaiveDateTime>) -> String {
 /// asks a question without showing it. Where the rendering cannot tell them
 /// apart, [`FieldDiff::with_sides_told_apart`] names the sides.
 fn diff_row<T: PartialEq>(
-    label: impl Into<Cow<'static, str>>,
+    label: FieldName,
     local: &T,
     remote: &T,
     render: impl Fn(&T) -> String,
@@ -2186,7 +2155,7 @@ fn diff_row<T: PartialEq>(
     FieldDiff {
         sides_read_alike: false,
         differs: local != remote,
-        label: label.into(),
+        label,
         local: render(local),
         remote: render(remote),
     }
@@ -2218,8 +2187,8 @@ impl FieldDiff {
             return self;
         }
         Self {
-            local: format!("{} ({})", self.local, Side::Local.own_words()),
-            remote: format!("{} ({})", self.remote, Side::Remote.own_words()),
+            local: Side::Local.told_apart(&self.local),
+            remote: Side::Remote.told_apart(&self.remote),
             sides_read_alike: true,
             ..self
         }
@@ -2233,19 +2202,15 @@ fn custom_data_summary(items: &BTreeMap<&String, &Option<CustomDataValue>>) -> S
     // Quoted, because a key or a value may contain the separators. Without
     // that, one key called `a = 1, b` reads exactly like two keys `a` and
     // `b`, and the row stops telling the two sides apart.
-    items
-        .iter()
-        .map(|(key, value)| match value {
-            None => format!("{key:?} (not set)"),
-            // Redacted, not shown: see `custom_data_value`. Two values of one
-            // size then read alike, and the row names its sides instead.
-            Some(CustomDataValue::String(value)) => format!("{key:?} = {}", redact(value)),
-            Some(CustomDataValue::Binary(bytes)) => {
-                format!("{key:?} = ••• ({} bytes)", bytes.len())
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+    words::list(items.iter().map(|(key, value)| match value {
+        None => format!("{key:?} {}", words::not_set()),
+        // Redacted, not shown: see `custom_data_value`. Two values of one
+        // size then read alike, and the row names its sides instead.
+        Some(CustomDataValue::String(value)) => format!("{key:?} = {}", redact(value)),
+        Some(CustomDataValue::Binary(bytes)) => {
+            format!("{key:?} = {}", words::hidden_bytes(bytes.len()))
+        }
+    }))
 }
 
 /// Content the user authored, as opposed to view state a client may rewrite
@@ -2771,7 +2736,7 @@ fn reunite_recycle_bins(merged: &mut Database, sides: [&Database; 2]) {
     let Some(bin) = group_with_uuid(merged, designated) else {
         return;
     };
-    let displaced: BTreeSet<uuid::Uuid> = sides
+    let displaced: BTreeSet<Uuid> = sides
         .into_iter()
         .filter_map(|side| normalised_group_uuid(side.meta.recyclebin_uuid))
         .filter(|id| *id != designated && !retired_on_purpose(sides, designated, *id))
@@ -2791,11 +2756,7 @@ fn reunite_recycle_bins(merged: &mut Database, sides: [&Database; 2]) {
 /// did not designate was retired there, perhaps as an ordinary archive full
 /// of entries the user still wants. Nesting that under the bin would delete
 /// all of them, which is the same loss in the other direction.
-fn retired_on_purpose(
-    sides: [&Database; 2],
-    designated: uuid::Uuid,
-    candidate: uuid::Uuid,
-) -> bool {
+fn retired_on_purpose(sides: [&Database; 2], designated: Uuid, candidate: Uuid) -> bool {
     sides.into_iter().any(|side| {
         normalised_group_uuid(side.meta.recyclebin_uuid) == Some(designated)
             && group_with_uuid(side, candidate).is_some()
@@ -3040,7 +3001,7 @@ fn force_manual_winner(
     raw_id: &str,
     winner: Side,
 ) -> Result<(), ApplyError> {
-    let entry_id = uuid::Uuid::parse_str(raw_id)
+    let entry_id = Uuid::parse_str(raw_id)
         .map(EntryId::from_uuid)
         .map_err(|_| ApplyError::EntryMissing {
             id: raw_id.to_string(),
@@ -3202,23 +3163,29 @@ fn entry_to_snapshot(e: &EntryRef<'_>) -> EntrySnapshot {
 
 fn field_diffs(local: &EntrySnapshot, remote: &EntrySnapshot) -> Vec<FieldDiff> {
     let mut diffs = vec![
-        entry_field_diff("Title", fields::TITLE, local, remote, false),
-        entry_field_diff("Username", fields::USERNAME, local, remote, false),
-        entry_field_diff("Password", fields::PASSWORD, local, remote, true),
-        entry_field_diff("URL", fields::URL, local, remote, false),
-        entry_field_diff("Notes", fields::NOTES, local, remote, false),
+        entry_field_diff(FieldName::Title, fields::TITLE, local, remote, false),
+        entry_field_diff(FieldName::Username, fields::USERNAME, local, remote, false),
+        entry_field_diff(FieldName::Password, fields::PASSWORD, local, remote, true),
+        entry_field_diff(FieldName::Url, fields::URL, local, remote, false),
+        entry_field_diff(FieldName::Notes, fields::NOTES, local, remote, false),
         tags_diff(&local.view.tags, &remote.view.tags),
     ];
 
     if local.fields.contains_key(fields::OTP) || remote.fields.contains_key(fields::OTP) {
-        diffs.push(entry_field_diff("OTP", fields::OTP, local, remote, true));
+        diffs.push(entry_field_diff(
+            FieldName::Otp,
+            fields::OTP,
+            local,
+            remote,
+            true,
+        ));
     }
 
     let local_additional = additional_fields(&local.fields);
     let remote_additional = additional_fields(&remote.fields);
     if !local_additional.is_empty() || !remote_additional.is_empty() {
         diffs.push(diff_row(
-            "Additional fields",
+            FieldName::AdditionalFields,
             &local_additional,
             &remote_additional,
             |fields| render_additional_fields(fields),
@@ -3229,27 +3196,30 @@ fn field_diffs(local: &EntrySnapshot, remote: &EntrySnapshot) -> Vec<FieldDiff> 
     // business, but decided on the attachments themselves: two different
     // sets of the same size read alike, and the row then vanished.
     diffs.push(diff_row(
-        "Attachments",
+        FieldName::Attachments,
         &local.attachments,
         &remote.attachments,
-        |attachments| attachment_summary(attachments.len()),
+        |attachments| words::attachments(attachments.len()),
     ));
 
     let local_protected = protected_field_names(&local.fields);
     let remote_protected = protected_field_names(&remote.fields);
     if !local_protected.is_empty() || !remote_protected.is_empty() {
         diffs.push(diff_row(
-            "Protected fields",
+            FieldName::ProtectedFields,
             &local_protected,
             &remote_protected,
-            |names| names.join(", "),
+            |names| words::list(names.iter().map(|key| words::field_in_the_file(key))),
         ));
     }
 
     if local.expiry != remote.expiry {
-        diffs.push(diff_row("Expires", &local.expiry, &remote.expiry, |at| {
-            expiry_row(*at)
-        }));
+        diffs.push(diff_row(
+            FieldName::Expires,
+            &local.expiry,
+            &remote.expiry,
+            |at| expiry_row(*at),
+        ));
     }
 
     let metadata = metadata_differences(local, remote);
@@ -3262,12 +3232,12 @@ fn field_diffs(local: &EntrySnapshot, remote: &EntrySnapshot) -> Vec<FieldDiff> 
                 .iter()
                 .map(|difference| side(difference).as_str())
                 .collect::<Vec<_>>()
-                .join(", ")
+                .join("\n")
         };
         diffs.push(
             FieldDiff {
                 sides_read_alike: false,
-                label: "Entry settings".into(),
+                label: FieldName::EntrySettings,
                 local: String::new(),
                 remote: String::new(),
                 differs: true,
@@ -3282,15 +3252,8 @@ fn field_diffs(local: &EntrySnapshot, remote: &EntrySnapshot) -> Vec<FieldDiff> 
     diffs
 }
 
-fn attachment_summary(count: usize) -> String {
-    match count {
-        1 => "1 attachment".into(),
-        count => format!("{count} attachments"),
-    }
-}
-
 fn entry_field_diff(
-    label: &'static str,
+    label: FieldName,
     key: &str,
     local: &EntrySnapshot,
     remote: &EntrySnapshot,
@@ -3300,7 +3263,7 @@ fn entry_field_diff(
     let remote_value = remote.fields.get(key);
     FieldDiff {
         sides_read_alike: false,
-        label: label.into(),
+        label,
         local: render_field(local_value, always_redact),
         remote: render_field(remote_value, always_redact),
         // `Value` equality includes both the cleartext and its protected bit.
@@ -3316,7 +3279,7 @@ fn render_field(value: Option<&Value<String>>, always_redact: bool) -> String {
     // two different things, and a row that renders both the same way stops
     // saying which one the user is choosing.
     let Some(value) = value else {
-        return "(not set)".to_string();
+        return words::not_set();
     };
     if always_redact || value.is_protected() {
         redact(value.get())
@@ -3364,46 +3327,47 @@ struct MetadataDifference {
 
 /// An entry's Auto-Type settings, with every literal taken out of the
 /// sequences. See `redact_sequence_literals`.
-fn describe_autotype(autotype: Option<&AutoType>) -> String {
-    let Some(autotype) = autotype else {
-        return "no Auto-Type".to_string();
-    };
-    let default = autotype.default_sequence.as_deref().map_or_else(
-        String::new,
-        crate::autotype::sequence::redact_sequence_literals,
-    );
-    let windows: Vec<String> = autotype
-        .associations
-        .iter()
-        .map(|association| {
-            format!(
-                "{} -> {}",
-                association.window,
-                crate::autotype::sequence::redact_sequence_literals(&association.sequence)
-            )
-        })
-        .collect();
-    format!(
-        "Auto-Type enabled {:?}, sequence {default:?}, {} windows [{}]",
-        autotype.enabled,
-        windows.len(),
-        windows.join(", ")
-    )
+fn describe_autotype(autotype: Option<&AutoType>) -> Option<String> {
+    use crate::autotype::sequence::redact_sequence_literals;
+
+    let autotype = autotype?;
+    let default = autotype.default_sequence.as_deref();
+    let windows = autotype.associations.iter().map(|association| {
+        // Quoted, like every name another program can put a separator into.
+        let window = format!("{:?}", association.window);
+        match association.sequence.as_str() {
+            "" => window,
+            sequence => format!("{window}: {}", redact_sequence_literals(sequence)),
+        }
+    });
+    let parts = std::iter::once(words::on_or_off(autotype.enabled))
+        .chain(
+            default
+                .filter(|sequence| !sequence.is_empty())
+                .map(redact_sequence_literals),
+        )
+        .chain(windows);
+    Some(words::list(parts))
 }
 
 fn metadata_differences(local: &EntrySnapshot, remote: &EntrySnapshot) -> Vec<MetadataDifference> {
-    fn describe<T: std::fmt::Debug>(label: &str, value: &Option<T>) -> String {
-        match value {
-            Some(value) => format!("{label} {value:?}"),
-            None => format!("no {label}"),
-        }
-    }
-
     let mut changed = Vec::new();
-    let mut note = |local_side: String, remote_side: String| {
+    // One line for each, and each tells the two sides apart by itself: with
+    // two settings changed, the difference in one says nothing of the other.
+    let mut note = |setting: Setting, ours: Option<String>, theirs: Option<String>| {
+        let ours = ours.unwrap_or_else(words::not_set);
+        let theirs = theirs.unwrap_or_else(words::not_set);
+        let (ours, theirs) = if ours == theirs {
+            (
+                Side::Local.told_apart(&ours),
+                Side::Remote.told_apart(&theirs),
+            )
+        } else {
+            (ours, theirs)
+        };
         changed.push(MetadataDifference {
-            local: local_side,
-            remote: remote_side,
+            local: setting.with(&ours),
+            remote: setting.with(&theirs),
         });
     };
 
@@ -3412,6 +3376,7 @@ fn metadata_differences(local: &EntrySnapshot, remote: &EntrySnapshot) -> Vec<Me
         // literal the user typed in, which is a credential on a screen whose
         // whole point is that it does not show them.
         note(
+            Setting::AutoType,
             describe_autotype(local.view.autotype.as_ref()),
             describe_autotype(remote.view.autotype.as_ref()),
         );
@@ -3423,33 +3388,45 @@ fn metadata_differences(local: &EntrySnapshot, remote: &EntrySnapshot) -> Vec<Me
     if ours != theirs {
         // Named, not counted: two different sets of the same size read alike,
         // and the user was then asked to choose between two identical cells.
-        note(custom_data_summary(&ours), custom_data_summary(&theirs));
+        note(
+            Setting::PluginData,
+            Some(custom_data_summary(&ours)),
+            Some(custom_data_summary(&theirs)),
+        );
     }
     if local.icon != remote.icon {
-        note(icon_label(&local.icon), icon_label(&remote.icon));
+        note(
+            Setting::Icon,
+            Some(icon_label(&local.icon)),
+            Some(icon_label(&remote.icon)),
+        );
     }
     if local.view.foreground_color != remote.view.foreground_color {
         note(
-            describe("text colour", &local.view.foreground_color),
-            describe("text colour", &remote.view.foreground_color),
+            Setting::TextColor,
+            local.view.foreground_color.as_ref().map(Color::to_string),
+            remote.view.foreground_color.as_ref().map(Color::to_string),
         );
     }
     if local.view.background_color != remote.view.background_color {
         note(
-            describe("background", &local.view.background_color),
-            describe("background", &remote.view.background_color),
+            Setting::Background,
+            local.view.background_color.as_ref().map(Color::to_string),
+            remote.view.background_color.as_ref().map(Color::to_string),
         );
     }
     if local.view.override_url != remote.view.override_url {
         note(
-            describe("URL override", &local.view.override_url),
-            describe("URL override", &remote.view.override_url),
+            Setting::AddressOverride,
+            local.view.override_url.as_deref().map(words::on_one_line),
+            remote.view.override_url.as_deref().map(words::on_one_line),
         );
     }
     if local.quality_check != remote.quality_check {
         note(
-            describe("quality check", &local.quality_check),
-            describe("quality check", &remote.quality_check),
+            Setting::PasswordCheck,
+            local.quality_check.map(words::yes_or_no),
+            remote.quality_check.map(words::yes_or_no),
         );
     }
     changed
@@ -3457,9 +3434,9 @@ fn metadata_differences(local: &EntrySnapshot, remote: &EntrySnapshot) -> Vec<Me
 
 fn icon_label(icon: &IconShown<'_>) -> String {
     match icon {
-        IconShown::BuiltIn(index) => format!("built-in icon {index}"),
-        IconShown::Picture(_) | IconShown::Unresolved(_) => "custom icon".to_string(),
-        IconShown::Default => "default icon".to_string(),
+        IconShown::BuiltIn(index) => words::built_in_icon(*index),
+        IconShown::Picture(_) | IconShown::Unresolved(_) => words::own_image(None),
+        IconShown::Default => words::default_icon(),
     }
 }
 
@@ -3478,7 +3455,7 @@ fn tags_diff(local: &[String], remote: &[String]) -> FieldDiff {
     }
     FieldDiff {
         sides_read_alike: false,
-        label: "Tags".into(),
+        label: FieldName::Tags,
         local: rendered(local),
         remote: rendered(remote),
         differs: local != remote,
@@ -3489,7 +3466,7 @@ fn redact(pw: &str) -> String {
     if pw.is_empty() {
         String::new()
     } else {
-        format!("••• ({} chars)", pw.chars().count())
+        words::hidden(pw.chars().count())
     }
 }
 
@@ -3826,8 +3803,8 @@ mod tests {
         assert!(pw_field.differs);
         // Redaction: local password is 23 chars, remote is 19. Both rendered
         // as the redacted string, never cleartext.
-        assert_eq!(pw_field.local, "••• (23 chars)");
-        assert_eq!(pw_field.remote, "••• (19 chars)");
+        assert_eq!(pw_field.local, "••• (23 characters)");
+        assert_eq!(pw_field.remote, "••• (19 characters)");
 
         let title_field = c.fields.iter().find(|f| f.label == "Title").unwrap();
         assert!(!title_field.differs);
@@ -5362,7 +5339,7 @@ mod tests {
             conflict
                 .fields
                 .iter()
-                .any(|field| field.label.starts_with("Icon name")
+                .any(|field| matches!(field.label, FieldName::IconName(_))
                     && field.local == "Ours"
                     && field.remote == "Theirs"),
             "and the row has to say what each side calls it: {:?}",
@@ -5814,7 +5791,7 @@ mod tests {
         let mut differing = Vec::new();
         for row in rows {
             if row.differs {
-                differing.push(row.label.to_string());
+                differing.push(row.label.in_english());
                 assert_ne!(
                     row.local, row.remote,
                     "row {:?} differs but reads the same on both sides",
@@ -6016,6 +5993,65 @@ mod tests {
             "{:?}",
             conflict.fields
         );
+
+        // A file that leaves the limit to the format still has one, and the
+        // row says which.
+        let row = conflict
+            .fields
+            .iter()
+            .find(|field| field.label == "History entries kept")
+            .expect("the row for the limit");
+        assert_eq!((&*row.local, &*row.remote), ("10", "25"));
+    }
+
+    /// The address of an entry is text from the file. A line break in it must
+    /// not look like one more setting that changed.
+    #[test]
+    fn an_address_override_stays_on_its_line() {
+        let mut local = Database::new();
+        let id = add(&mut local, "GitHub", "secret");
+        let mut remote = fork(&local);
+        let one = |db: &mut Database, address: &str| {
+            db.entry_mut(id).expect("entry").override_url = Some(address.into());
+        };
+        one(&mut local, "cmd://open\nIcon: Default icon");
+        one(&mut remote, "cmd://open");
+        let [ours, theirs] =
+            [&local, &remote].map(|db| entry_to_snapshot(&db.entry(id).expect("entry")));
+        let lines = metadata_differences(&ours, &theirs);
+        let lines: Vec<_> = lines
+            .iter()
+            .map(|line| (&*line.local, &*line.remote))
+            .collect();
+        assert_eq!(
+            lines,
+            [(
+                "Address to open instead: \"cmd://open\\nIcon: Default icon\"",
+                "Address to open instead: cmd://open"
+            )]
+        );
+    }
+
+    /// A folder can have the very words for its name that stand for none.
+    #[test]
+    fn a_folder_named_like_no_folder_is_told_apart_from_none() {
+        let mut local = Database::new();
+        add(&mut local, "GitHub", "secret");
+        let mut remote = fork(&local);
+        let mut root = local.root_mut();
+        let mut group = root.add_group();
+        group.name = words::no_folder();
+        let id = group.id().uuid();
+        local.meta.entry_templates_group = Some(id);
+        remote.meta.entry_templates_group = None;
+        let conflict = diff(&local, &remote).metadata_conflict.expect("a question");
+        let row = conflict
+            .fields
+            .iter()
+            .find(|field| field.label == "Entry templates group")
+            .expect("the row for the templates");
+        assert_eq!(row.local, format!("{} ({id})", words::no_folder()));
+        assert_eq!(row.remote, words::no_folder());
     }
 
     /// An Auto-Type sequence is free text, and people put credentials in one:
@@ -6146,8 +6182,8 @@ mod tests {
                 .fields
                 .iter()
                 .any(|field| field.label == "Plugin data"
-                    && field.local == "\"Plugin\" = ••• (4 chars)"
-                    && field.remote == "\"Plugin\" = ••• (6 chars)"),
+                    && field.local == "\"Plugin\" = ••• (4 characters)"
+                    && field.remote == "\"Plugin\" = ••• (6 characters)"),
             "the user has to see that they differ, without being shown what \
              a plugin keeps there: {:?}",
             conflict.fields
@@ -6943,7 +6979,7 @@ mod tests {
             conflict
                 .fields
                 .iter()
-                .map(|f| f.label.as_ref())
+                .map(|f| f.label.in_english())
                 .collect::<Vec<_>>(),
             vec!["Plugin data \"Browser\""],
             "only the tied key, and named so the user can tell which"
@@ -7229,6 +7265,80 @@ mod tests {
         assert_nothing_to_settle(&local, &remote);
     }
 
+    /// The settings of an entry share a row. With two of them changed, one
+    /// that reads the same on both sides was hidden behind the other.
+    #[test]
+    fn each_setting_of_an_entry_tells_the_two_sides_apart() {
+        let (mut local, id, _) = vault_with_plugin_data();
+        let mut remote = fork(&local);
+        for (db, picture, color) in [(&mut local, 1, "#102030"), (&mut remote, 2, "#405060")] {
+            let mut entry = db.entry_mut(id).unwrap();
+            entry.set_icon_custom_new(vec![0x89, b'P', b'N', b'G', picture]);
+            entry.foreground_color = Some(color.parse().unwrap());
+        }
+
+        let report = diff(&local, &remote);
+        let row = report.conflicts[0]
+            .fields
+            .iter()
+            .find(|field| field.label == "Entry settings")
+            .expect("the picture and the color differ");
+        assert_eq!(
+            row.local,
+            "Icon: Own picture · your version\nText color: #102030"
+        );
+        assert_eq!(
+            row.remote,
+            "Icon: Own picture · the other version\nText color: #405060"
+        );
+    }
+
+    /// Two copies can each have made their own trash with the same name. The
+    /// id says nothing to a person and is there only to tell those apart.
+    #[test]
+    fn the_id_of_a_trash_shows_only_where_the_names_are_the_same() {
+        let row = |ours: &str, theirs: &str| {
+            let mut local = Database::new();
+            let mut remote = fork(&local);
+            let mut ids = Vec::new();
+            for (db, name) in [(&mut local, ours), (&mut remote, theirs)] {
+                let mut root = db.root_mut();
+                let mut bin = root.add_group();
+                bin.name = name.to_string();
+                let id = bin.id().uuid();
+                db.meta.recyclebin_enabled = Some(true);
+                db.meta.recyclebin_uuid = Some(id);
+                ids.push(id.to_string());
+            }
+            let row = meta_divergences(&local, &remote)
+                .into_iter()
+                .find(|row| row.label == "Recycle bin")
+                .expect("two of them");
+            (row.local, row.remote, ids)
+        };
+
+        let (here, there, _) = row("Trash", "Recycle Bin");
+        assert_eq!(
+            (here.as_str(), there.as_str()),
+            ("On, Trash", "On, Recycle Bin")
+        );
+        let (here, there, ids) = row("Trash", "Trash");
+        assert_eq!(here, format!("On, Trash ({})", ids[0]));
+        assert_eq!(there, format!("On, Trash ({})", ids[1]));
+    }
+
+    /// The times of a vault are in UTC.
+    #[test]
+    fn an_expiry_is_shown_in_the_time_of_this_mac() {
+        use chrono::TimeZone as _;
+        let here = chrono::Local
+            .with_ymd_and_hms(2026, 12, 23, 18, 35, 7)
+            .single()
+            .expect("a time");
+        assert_eq!(expiry_row(Some(here.naive_utc())), "2026-12-23 18:35:07");
+        assert_eq!(expiry_row(None), "Never");
+    }
+
     /// Only what clients write on their own is left out. A value somebody
     /// changed or a key somebody added is still asked about on a tie and
     /// ranked otherwise, and the row names the keys that count.
@@ -7262,7 +7372,10 @@ mod tests {
             .expect("a value changed on a tied entry is asked");
         assert_eq!(
             (entry_row.local.as_str(), entry_row.remote.as_str()),
-            ("\"Plugin\" = ••• (3 chars)", "\"Plugin\" = ••• (4 chars)"),
+            (
+                "Plugin data: \"Plugin\" = ••• (3 characters)",
+                "Plugin data: \"Plugin\" = ••• (4 characters)"
+            ),
             "the generated key is not part of the question"
         );
         let group_row = report
@@ -7277,7 +7390,10 @@ mod tests {
             .expect("and on a tied group");
         assert_eq!(
             (group_row.local.as_str(), group_row.remote.as_str()),
-            ("\"Plugin\" = ••• (7 chars)", "\"Plugin\" = ••• (4 chars)"),
+            (
+                "\"Plugin\" = ••• (7 characters)",
+                "\"Plugin\" = ••• (4 characters)"
+            ),
         );
 
         let mut remote = fork(&local);

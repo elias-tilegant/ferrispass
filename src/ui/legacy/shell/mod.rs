@@ -151,6 +151,8 @@ pub struct AppShell {
     /// GPUI has nothing to walk and `cmd-f`-style key bindings never fire when
     /// the user hasn't clicked into a specific input yet.
     focus_handle: FocusHandle,
+    /// The focus while the sheet about a failed save is open.
+    save_advice_focus: FocusHandle,
     /// Held debounce task for the search input. Replacing it cancels the prior task
     /// (GPUI cancels tasks on drop unless `.detach()`-ed), so only the latest
     /// keystroke gets to fire the actual filter rebuild.
@@ -600,6 +602,7 @@ impl AppShell {
             gen_classes: crate::keepass::password_gen::CharClasses::default(),
             entry_list_scroll: VirtualListScrollHandle::new(),
             focus_handle,
+            save_advice_focus: cx.focus_handle(),
             search_debounce: None,
             pending_perma_delete: None,
             pending_group_delete: None,
@@ -666,6 +669,10 @@ impl AppShell {
             .update(cx, |state, _| state.take_pending_notice());
         if let Some(message) = notice {
             Self::notify_error(window, message, cx);
+        }
+        let merged = self.state.update(cx, |state, _| state.take_merged_files());
+        for vault in merged {
+            window.push_notification(crate::tr!("save.merged", vault = vault), cx);
         }
     }
 
@@ -755,6 +762,8 @@ mod appearance_tests;
 #[cfg(test)]
 mod biometric_tests;
 #[cfg(test)]
+mod changed_file_tests;
+#[cfg(test)]
 mod characterization_tests;
 #[cfg(test)]
 mod clipboard_tests;
@@ -766,5 +775,7 @@ mod focus_tests;
 mod lock_screen_tests;
 #[cfg(test)]
 mod lock_tests;
+#[cfg(test)]
+mod not_saved_tests;
 #[cfg(test)]
 mod secure_input_tests;

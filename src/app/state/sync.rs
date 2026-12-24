@@ -1,8 +1,9 @@
 //! Syncing: manual and automatic runs, remote conflicts, and committing a
 //! merge.
 
+use super::changed_file::all_picks;
+use super::merge_save::{MergeSave, MergeSaved, save_merge};
 use super::*;
-use crate::keepass::SaveTrouble;
 
 impl AppState {
     /// Push the active vault's local file to SharePoint. Used as the
@@ -270,7 +271,12 @@ impl AppState {
         // be jarring.
         let activity = self.sync_activity_for(target);
         let busy = activity == Some(SyncActivity::Busy);
-        if busy || matches!(self.overlay, Overlay::Conflict | Overlay::Connect) {
+        if busy
+            || matches!(
+                self.overlay,
+                Overlay::Conflict | Overlay::FileConflict | Overlay::Connect
+            )
+        {
             return;
         }
         // One auto-sync request per vault at a time. A stalled Graph call
@@ -551,6 +557,13 @@ impl AppState {
         match parsed {
             Ok(remote_db) => {
                 self.remote_kdf_confirmations.remove(target);
+                if self.asks_about(session.vault) {
+                    // The picks belong to the vault as it is, so the cloud
+                    // waits. The save after the answer pushes, and meets what
+                    // was read here once more.
+                    self.apply_sync_status_for_session(target, session, SyncStatus::Waiting, cx);
+                    return;
+                }
                 let report = crate::keepass::merge::diff(&local_db, &remote_db);
 
                 let editing = matches!(
@@ -702,18 +715,22 @@ impl AppState {
         side: Side,
         cx: &mut Context<Self>,
     ) {
-        let SyncStatus::Conflict(state) = &mut self.sync_status else {
+        let picks = if let Some(conflict) = self.file_conflict_mut() {
+            &mut conflict.picks
+        } else if let SyncStatus::Conflict(state) = &mut self.sync_status {
+            &mut state.picks
+        } else {
             return;
         };
         match kind {
             ConflictKind::Entry => {
-                state.picks.entries.insert(id.to_string(), side);
+                picks.entries.insert(id.to_string(), side);
             }
             ConflictKind::Group => {
-                state.picks.groups.insert(id.to_string(), side);
+                picks.groups.insert(id.to_string(), side);
             }
             // One per merge, so the id is ignored.
-            ConflictKind::Metadata => state.picks.metadata = Some(side),
+            ConflictKind::Metadata => picks.metadata = Some(side),
         }
         cx.notify();
     }
@@ -721,23 +738,22 @@ impl AppState {
     /// Set every pick to the same side. Called by the Conflict overlay's
     /// "All local" / "All remote" bulk buttons. Idempotent.
     pub fn set_all_conflict_picks(&mut self, side: Side, cx: &mut Context<Self>) {
-        let SyncStatus::Conflict(state) = &mut self.sync_status else {
+        if let Some(conflict) = self.file_conflict_mut() {
+            conflict.picks = all_picks(&conflict.report, side);
+        } else if let SyncStatus::Conflict(state) = &mut self.sync_status {
+            state.picks = all_picks(&state.report, side);
+        } else {
             return;
-        };
-        for conflict in &state.report.conflicts {
-            state.picks.entries.insert(conflict.id.clone(), side);
-        }
-        for conflict in &state.report.group_conflicts {
-            state.picks.groups.insert(conflict.id.clone(), side);
-        }
-        if state.report.metadata_conflict.is_some() {
-            state.picks.metadata = Some(side);
         }
         cx.notify();
     }
 
     /// Finalise the conflict: build the merged DB from picks, save it
     /// locally, force-upload to SharePoint, dismiss the overlay.
+    ///
+    /// The vault has the answer before it is written, as with
+    /// [`Self::apply_file_conflict`]: an edit in the meantime comes on top of
+    /// it, and the sync after that edit finds nothing left to ask.
     ///
     /// Concurrency note: we send `If-Match: conflict.remote_etag` so a
     /// third device that wrote during the user's resolution surfaces as a
@@ -749,7 +765,7 @@ impl AppState {
             VaultStatus::Open { path, .. } => path.clone(),
             _ => return,
         };
-        let (merge_result, remote_etag, base_generation, history_entries, session) =
+        let (merge_result, remote_etag, mut base_generation, mut history_entries, session) =
             match &self.sync_status {
                 SyncStatus::Conflict(state) => (
                     crate::keepass::merge::apply_picks(
@@ -769,7 +785,7 @@ impl AppState {
                 ),
                 _ => return,
             };
-        if !self.sync_session_is_current(&target, session) {
+        if !self.sync_session_is_current(&target, session) || !self.has_sync_binding_for(&target) {
             return;
         }
         let merged = match merge_result {
@@ -785,6 +801,22 @@ impl AppState {
                 return;
             }
         };
+
+        // An answer counts only for the vault it was given for. If that has
+        // changed since, `commit_merged_for` saves it and asks again.
+        if let Some(document) = self.document_for_session(&target, session.vault)
+            && document.generation() == base_generation
+        {
+            // New icons show as none for as long as the save takes, which
+            // decodes them in the background and puts them in place.
+            let answered = DecodedDatabase::of_known(merged.clone(), document.known_icons());
+            self.replace_database_for_session(&target, session.vault, answered, cx);
+            if let Some(answered) = self.document_generation_for_session(&target, session.vault) {
+                base_generation = answered;
+            }
+            let entries = std::mem::take(&mut history_entries);
+            self.append_sync_history_for(&target, entries);
+        }
 
         // User-driven resolution - the "Synced · N merged" badge is reserved
         // for git-style silent merges where the user got no overlay at all.
@@ -820,7 +852,8 @@ impl AppState {
     /// merge. They're appended to the target vault's history only after
     /// the local save + reload succeeds (phase 1) - so a save failure
     /// can't leave phantom rows referencing changes that never
-    /// actually committed.
+    /// actually committed. A merge the user settled has none left here: the
+    /// vault took it, and its rows, when they did.
     ///
     /// `base_generation` is the document's mutation generation at the time
     /// `merged` was computed. The UI stays fully interactive while the
@@ -868,6 +901,16 @@ impl AppState {
             self.request_save_for_session(local_path, session.vault, true, cx);
             return;
         }
+        let merge = MergeSave {
+            target: local_path.clone(),
+            vault: session.vault,
+            base_generation,
+            sync_after: true,
+            // Nothing else brings the other side back before the next sync.
+            // One that was settled by hand is in the vault already, and gets
+            // its icons here.
+            keep_if_unsaved: true,
+        };
         let merged_for_document = merged.clone();
         let Some(document) = self.document_for_session(target, session.vault) else {
             return;
@@ -896,34 +939,21 @@ impl AppState {
         // on the pre-merge in-memory state while the already-merged bytes
         // sat on disk - the next ordinary save would clobber the merge
         // with stale data.
-        //
-        // The icons the merge brought in are decoded here as well, which can
-        // take seconds. That comes before the save, so that nothing holds up
-        // installing the merged file once it is published. "Discard changes
-        // and lock" stops the decoding before the next icon. The save is not
-        // started then, so both copies of the merged database and the key go
-        // at once.
         let save_path = local_path.clone();
         let local_save_task = cx.background_spawn(async move {
-            match DecodedDatabase::with_abort(merged_for_document, known_icons, &abort) {
-                Some(merged) => (payload.save_to_with_abort(&save_path, &abort), Some(merged)),
-                None => (Err(crate::keepass::SaveError::Aborted), None),
-            }
+            save_merge(
+                payload,
+                &save_path,
+                merged_for_document,
+                known_icons,
+                &abort,
+            )
         });
 
         let callback_path = local_path;
 
         cx.spawn(async move |this, cx| {
-            // Wrapped in an Option so the inner FnOnce can `.take()` it
-            // on the success branch without forcing the whole closure to
-            // `move` (which would also consume `callback_path`, still
-            // needed by phase 2 below).
-            let mut history_slot = Some(history_entries);
-            let (saved, merged) = local_save_task.await;
-            let (save_receipt, save_error) = match saved {
-                Ok(receipt) => (Some(receipt), None),
-                Err(error) => (None, Some((error.trouble(), error.to_string()))),
-            };
+            let (result, merged) = local_save_task.await;
             let published_bytes = this
                 .update(cx, |state, cx| {
                     // Release the per-path save slot taken above; pick up
@@ -934,134 +964,78 @@ impl AppState {
                         state.saves_in_flight.insert(callback_path.clone(), queued);
                         return None;
                     }
-                    let Some(receipt) = save_receipt.as_ref() else {
-                        let (trouble, error) = save_error.unwrap_or_else(|| {
-                            let error = "merge save failed before publication";
-                            (SaveTrouble::Other, error.to_string())
-                        });
-                        // There is none when its decoding was aborted.
-                        let installed = merged.is_some_and(|merged| {
-                            state.install_unsaved_merge(
+                    let ended = state.finish_merge_save(merge, merged, result, cx);
+                    let (installed, receipt) = match ended {
+                        MergeSaved::NotSaved { message, installed } => {
+                            if installed {
+                                state.append_sync_history_for(&callback_path, history_entries);
+                            }
+                            state.apply_sync_status_for_session(
                                 &callback_path,
                                 session,
-                                base_generation,
-                                merged,
+                                SyncStatus::Failed(message),
                                 cx,
-                            )
-                        });
-                        if installed && let Some(entries) = history_slot.take() {
-                            state.append_sync_history_for(&callback_path, entries);
+                            );
+                            if let Some(pending_session) = queued.pending_session {
+                                state.request_save_for_session(
+                                    callback_path.clone(),
+                                    pending_session,
+                                    true,
+                                    cx,
+                                );
+                            }
+                            return None;
                         }
-                        state.save_failed(
-                            &callback_path,
-                            session.vault,
-                            trouble,
-                            true,
-                            error.clone(),
-                            cx,
-                        );
-                        state.apply_sync_status_for_session(
-                            &callback_path,
-                            session,
-                            SyncStatus::Failed(error),
-                            cx,
-                        );
-                        if let Some(pending_session) = queued.pending_session {
+                        // The user edited this vault while the merged bytes
+                        // were being encrypted + written (the UI stays
+                        // interactive during the ~500 ms background save), or
+                        // locked it outright. Installing the merged document
+                        // would silently discard those edits - and phase 2
+                        // would publish a remote state that lacks them. Abort:
+                        // the save scheduled here writes the *latest* in-memory
+                        // state back over the merged file on disk, and its
+                        // chained sync re-runs the 412 → diff → merge cycle
+                        // against that state, so neither side loses changes.
+                        MergeSaved::Overtaken => {
                             state.request_save_for_session(
                                 callback_path.clone(),
-                                pending_session,
+                                session.vault,
                                 true,
                                 cx,
                             );
+                            if let Some(pending_session) = queued.pending_session
+                                && pending_session != session.vault
+                            {
+                                state.request_save_for_session(
+                                    callback_path.clone(),
+                                    pending_session,
+                                    true,
+                                    cx,
+                                );
+                            }
+                            return None;
                         }
-                        return None;
+                        MergeSaved::Unconfirmed { message, installed } => {
+                            if installed {
+                                state.append_sync_history_for(&callback_path, history_entries);
+                            }
+                            state.apply_sync_status_for_session(
+                                &callback_path,
+                                session,
+                                SyncStatus::Failed(message),
+                                cx,
+                            );
+                            (installed, None)
+                        }
+                        MergeSaved::InTheFile { receipt, installed } => {
+                            if installed {
+                                state.append_sync_history_for(&callback_path, history_entries);
+                            }
+                            (installed, Some(receipt))
+                        }
                     };
-                    // The user edited this vault while the merged bytes
-                    // were being encrypted + written (the UI stays
-                    // interactive during the ~500 ms background save), or
-                    // locked it outright. Installing the merged document
-                    // would silently discard those edits - and phase 2
-                    // would publish a remote state that lacks them. Abort:
-                    // the save scheduled here writes the *latest* in-memory
-                    // state back over the merged file on disk, and its
-                    // chained sync re-runs the 412 → diff → merge cycle
-                    // against that state, so neither side loses changes.
-                    if state.document_generation_for_session(&callback_path, session.vault)
-                        != Some(base_generation)
-                    {
-                        // What failed before is over all the same. The save
-                        // that follows is no repeat of it, and nobody may
-                        // quit over it.
-                        if receipt.is_durable() && state.save_worked(session.vault) {
-                            cx.notify();
-                        }
-                        state.request_save_for_session(
-                            callback_path.clone(),
-                            session.vault,
-                            true,
-                            cx,
-                        );
-                        if let Some(pending_session) = queued.pending_session
-                            && pending_session != session.vault
-                        {
-                            state.request_save_for_session(
-                                callback_path.clone(),
-                                pending_session,
-                                true,
-                                cx,
-                            );
-                        }
-                        return None;
-                    }
-                    let installed = merged.is_some_and(|merged| {
-                        state.replace_database_for_session(
-                            &callback_path,
-                            session.vault,
-                            merged,
-                            cx,
-                        )
-                    });
-                    if installed && let Some(entries) = history_slot.take() {
-                        state.append_sync_history_for(&callback_path, entries);
-                    }
 
-                    let durable = receipt.is_durable();
-                    if let Some(error) = receipt.durability_error() {
-                        let message =
-                            format!("Merge was written, but directory sync failed: {error}");
-                        // As it is with the merge in it, which is what the
-                        // file has.
-                        let generation = installed
-                            .then(|| {
-                                state.document_generation_for_session(&callback_path, session.vault)
-                            })
-                            .flatten();
-                        state.save_unconfirmed(
-                            &callback_path,
-                            session.vault,
-                            generation,
-                            true,
-                            message.clone(),
-                            cx,
-                        );
-                        state.apply_sync_status_for_session(
-                            &callback_path,
-                            session,
-                            SyncStatus::Failed(message),
-                            cx,
-                        );
-                    } else if installed {
-                        if state.save_worked(session.vault) {
-                            cx.notify();
-                        }
-                        state.apply_save_status_for_session(
-                            &callback_path,
-                            session.vault,
-                            SaveStatus::Saved,
-                            cx,
-                        );
-                    }
-
+                    let durable = receipt.is_some();
                     if installed && durable && queued.pending_session != Some(session.vault) {
                         state.mark_vault_session_persisted(session.vault);
                     }
@@ -1080,7 +1054,7 @@ impl AppState {
                         return None;
                     }
 
-                    (installed && durable).then(|| receipt.bytes())
+                    receipt.filter(|_| installed).map(|receipt| receipt.bytes())
                 })
                 .ok()
                 .flatten();

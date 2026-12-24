@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, Hsla, InteractiveElement as _,
-    IntoElement as _, MouseButton, MouseDownEvent, ParentElement as _, Render, SharedString,
+    IntoElement as _, MouseButton, MouseDownEvent, ParentElement as _, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Sizable as _, h_flex, input::Input, menu::ContextMenuExt as _, v_flex};
@@ -18,10 +18,12 @@ use crate::app::{
     },
 };
 use crate::domain::{FaviconImage, VaultEntry, VaultGroup, VaultSnapshot};
-use crate::keepass::{OtpDisplay, Remedy, SaveTrouble};
+use crate::keepass::{OtpDisplay, SaveTrouble};
 use crate::tr;
 use crate::ui::app_shell::AppShell;
+use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::CustomIcon;
+use crate::ui::ds::typography::u;
 use crate::ui::icons::AppIcon;
 use crate::ui::palette;
 use crate::ui::vm;
@@ -110,6 +112,7 @@ fn sidebar(
                 .map(Into::into)
                 .unwrap_or_else(|| "Needs attention".into()),
         ),
+        SyncTone::Waiting => (palette::text_muted(), crate::tr!("save.sync_waiting")),
         SyncTone::Neutral => (
             palette::text_muted(),
             if summary.is_open {
@@ -869,6 +872,7 @@ fn workspace(
             let ways_out = LockedWaysOut {
                 save_again: (trouble.is_some() && state.saving_again_can_help())
                     .then(|| matches!(state.save_status(), SaveStatus::Failed(_))),
+                unlock: state.has_to_be_unlocked_to_save(),
                 discard: state
                     .deferred_discard_is_offered()
                     .then(|| state.can_discard_deferred_saves()),
@@ -2735,7 +2739,10 @@ struct LockedWaysOut {
     /// "Save again", unless that can't help, and whether it can be pressed. It
     /// can't while a try is running.
     save_again: Option<bool>,
-    /// The same for giving the changes up.
+    /// Instead of it, the way back to a vault that needs somebody to look at
+    /// it.
+    unlock: bool,
+    /// "Discard changes and lock", as for "Save again".
     discard: Option<bool>,
     discard_armed: bool,
     is_publishing: bool,
@@ -2793,10 +2800,23 @@ fn locked_pending_panel(
                 }),
             ))
         })
+        .when(ways_out.unlock, |this| {
+            this.child(toolbar_button(
+                "locked-unlock-unsaved",
+                tr!("save.unlock"),
+                Some(AppIcon::Unlock),
+                true,
+                true,
+                cx.listener(|shell: &mut AppShell, _: &ClickEvent, _, cx| {
+                    shell
+                        .state()
+                        .update(cx, |state, cx| state.unlock_unsaved_vault(cx));
+                }),
+            ))
+        })
         // Escape hatch: when every remaining save has failed for good
         // (volume unmounted, disk full), retry alone would wedge the app -
-        // unlock is refused and quit is vetoed while saves are pending. Where
-        // no save can ever work it is the way out, and the main button.
+        // quit is vetoed while saves are pending.
         .when_some(ways_out.discard, |this, enabled| {
             if ways_out.discard_armed {
                 this.child(confirm_discard(enabled, cx))
@@ -2805,7 +2825,7 @@ fn locked_pending_panel(
                     "locked-discard-arm",
                     "Discard changes and lock…",
                     None,
-                    ways_out.save_again.is_none(),
+                    ways_out.save_again.is_none() && !ways_out.unlock,
                     enabled,
                     cx.listener(|shell: &mut AppShell, _: &ClickEvent, _, cx| {
                         shell.state().update(cx, |state, cx| {
@@ -2913,6 +2933,8 @@ fn status_bar(
         .font_family("JetBrains Mono")
         .child(
             h_flex()
+                .debug_selector(|| "status-lock".to_string())
+                .flex_shrink_0()
                 .gap_1()
                 .items_center()
                 // The dot was unconditionally green, so a locked vault read
@@ -2932,7 +2954,9 @@ fn status_bar(
                     "Locked"
                 }),
         )
-        .child(div().flex_shrink_0().child(format!(
+        // In a narrow window this gives way before the reason why the vault is
+        // not saved does.
+        .child(div().min_w_0().truncate().child(format!(
             "{} · {}",
             plural(summary.entries, "entry", "entries"),
             plural(summary.groups, "group", "groups")
@@ -2948,10 +2972,10 @@ fn status_bar(
 ///   matches the in-memory state. Distinguishing them would just be noise.
 /// * **Saving** → muted dot + "Saving…". Auto-save runs in the background, so
 ///   this state is usually visible only for the ~500 ms Argon2 KDF window.
-/// * **Failed** → red dot + what went wrong + what happens next, cut off where
-///   the window ends and in full on hover, and a "Save again" chip, which
-///   re-fires the same `SaveVault` action that `cmd-s` triggers. Where the
-///   same save can never work there is no chip.
+/// * **Failed** → red dot + the reason in a few words, never cut off, and a
+///   button that opens the sheet with the rest. With two versions of the same
+///   thing it leads to the question about them, by the same `SaveVault` action
+///   that `cmd-s` triggers. Behind the lock the screen above says all of it.
 fn save_status_pill(
     status: &SaveStatus,
     trouble: Option<SaveTrouble>,
@@ -2979,56 +3003,59 @@ fn save_status_pill(
                 SaveTrouble::Other => format!("{} ({msg})", text.in_full()).into(),
                 _ => text.in_full(),
             };
+            let button = (!locked).then(|| status_bar_help(vm::save::InTheBar::of(trouble), cx));
             h_flex()
-                .min_w_0()
+                .flex_shrink_0()
                 .gap_2()
                 .items_center()
                 .child(
                     h_flex()
                         .id("status-save-failed")
-                        .min_w_0()
+                        .debug_selector(|| "status-save-failed".to_string())
+                        .role(Role::Label)
+                        .aria_value(text.in_short.clone())
                         .gap_1()
                         .items_center()
                         .labelled(in_full)
-                        .child(div().flex_shrink_0().child(dot(palette::red(), 6.0)))
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_color(palette::red())
-                                .child(text.said),
-                        )
-                        .child(div().min_w_0().truncate().child(text.next)),
+                        .child(dot(palette::red(), 6.0))
+                        .child(div().text_color(palette::red()).child(text.in_short)),
                 )
-                .when(trouble.remedy() != Remedy::NoSave, |this| {
-                    this.child(
-                        div()
-                            .id("status-save-retry")
-                            .flex_shrink_0()
-                            .h(px(18.))
-                            .px(px(8.))
-                            .rounded(px(4.))
-                            .border_1()
-                            .border_color(palette::border_strong())
-                            .bg(palette::panel())
-                            .text_color(palette::text())
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .hover_press(palette::border())
-                            .child(tr!("save.again"))
-                            .on_click(cx.listener(
-                                |_: &mut AppShell, _: &ClickEvent, window, cx| {
-                                    window.dispatch_action(
-                                        Box::new(crate::app::actions::SaveVault),
-                                        cx,
-                                    );
-                                },
-                            )),
-                    )
-                })
+                .children(button)
                 .into_any_element()
         }
     }
+}
+
+/// The button next to the reason why the vault is not saved. It is lower than
+/// any button of the design system, because the bar is.
+fn status_bar_help(help: vm::save::InTheBar, cx: &mut Context<AppShell>) -> gpui::AnyElement {
+    let focus = cx.ds().colors.focus_ring.hsla;
+    gpui_base::Button::new("status-save-help")
+        .accessibility_label(help.label())
+        .debug_selector(|| "status-save-help".to_string())
+        .flex_shrink_0()
+        .h(u(18.))
+        .px(px(8.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(palette::border_strong())
+        .focus_visible(move |this| this.border_2().border_color(focus))
+        .bg(palette::panel())
+        .text_color(palette::text())
+        .flex()
+        .items_center()
+        .justify_center()
+        .hover_press(palette::border())
+        .child(help.label())
+        .on_click(cx.listener(
+            move |shell: &mut AppShell, _: &ClickEvent, window, cx| match help {
+                vm::save::InTheBar::WhatToDo => shell.show_save_advice(window, cx),
+                vm::save::InTheBar::Choose => {
+                    window.dispatch_action(Box::new(SaveVault), cx);
+                }
+            },
+        ))
+        .into_any_element()
 }
 
 // ============================================================

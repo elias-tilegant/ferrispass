@@ -25,6 +25,13 @@ pub enum UnlockFailure {
     WrongPassword { key_file: bool },
     /// Touch ID gave the saved password, and it no longer fits.
     SavedPassword,
+    /// The password fits the file, but the vault waits in memory with unsaved
+    /// changes and another password.
+    OnlyTheFile,
+    /// The key fits the vault that waited in memory, and its changes went into
+    /// the file while the key was checked. It is no longer in memory, and the
+    /// same key opens the file now.
+    SavedMeanwhile,
     /// The key file could not be read, or is none.
     KeyFile,
     /// The vault's file is not where it was.

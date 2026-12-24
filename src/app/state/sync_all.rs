@@ -118,6 +118,7 @@ impl AppState {
         match vault.status {
             SyncStatus::Reconnect { .. } => Some(Wait::SignIn),
             SyncStatus::Conflict(_) => Some(Wait::Conflict),
+            SyncStatus::Waiting => Some(Wait::PutOff),
             // The cost comes first. Until it is allowed, nobody can look at
             // what the cloud copy has.
             SyncStatus::Failed(_) if self.remote_kdf_confirmations.contains_key(vault.path) => {
@@ -165,7 +166,8 @@ enum Wait {
     Cost,
     /// The conflict screen is open.
     Conflict,
-    /// A conflict that came up while nobody could be asked.
+    /// A conflict that came up while nobody could be asked, or a merge that
+    /// waits until the vault can be saved.
     PutOff,
 }
 
@@ -545,6 +547,27 @@ mod tests {
                 // A new sync would have withdrawn the question.
                 assert!(state.remote_kdf_confirmation_for_active().is_some());
             }
+        });
+    }
+
+    /// A merge that waits until the vault can be saved is no trouble of the
+    /// sync: the menu says that it waits, and "Sync now" brings the window up.
+    #[gpui::test]
+    fn a_sync_that_waits_for_the_vault_is_no_failure(cx: &mut TestAppContext) {
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            open(state, "one");
+            state.sync_for_test(&path("one"), SyncStatus::Waiting, cx);
+            // With this the timer and the button in the window try again.
+            // `Inactive` would send the button to the settings.
+            assert!(matches!(state.sync_activity(), SyncActivity::Failed));
+            assert_eq!(state.sync_overview().trouble, Some(SyncTrouble::Waits));
+            let summary = state.summary();
+            assert_eq!(summary.sync_tone, SyncTone::Waiting);
+            let word = crate::tr!("save.sync_waiting").to_string();
+            assert_eq!(summary.synced_at, Some(word));
+            assert_eq!(state.sync_every_vault_now(cx), SyncNeeds::Window);
+            assert!(matches!(status_of(state, "one"), SyncStatus::Syncing));
         });
     }
 

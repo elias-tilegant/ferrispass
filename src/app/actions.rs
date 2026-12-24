@@ -187,6 +187,16 @@ pub(crate) fn main_window(cx: &App) -> Option<AnyWindowHandle> {
     cx.try_global::<MainWindow>().map(|main| main.0)
 }
 
+/// Whether anybody can see the main window. Closing it only hides it, and a
+/// vault can be unlocked from the quick access panel then. Not from inside an
+/// update of that window, where the answer is no.
+pub(crate) fn main_window_is_visible(cx: &mut App) -> bool {
+    main_window(cx).is_some_and(|main| {
+        main.update(cx, |_root, window, _cx| window.is_visible())
+            .unwrap_or(false)
+    })
+}
+
 /// Shows `message` in `window`, the main window when one is in hand, or else
 /// in the main window. Without a main window the message is dropped.
 fn notify_main_window(window: Option<&mut Window>, message: impl Into<SharedString>, cx: &mut App) {

@@ -22,6 +22,7 @@ use crate::app::actions::{OpenConnect, OpenReconnect};
 use crate::app::time::relative_time_label;
 use crate::app::{SyncBinding, SyncChangeKind, SyncHistoryEntry, SyncStatus};
 use crate::keepass::limits::KdfCost;
+use crate::tr;
 use crate::ui::app_shell::AppShell;
 use crate::ui::icons::AppIcon;
 use crate::ui::palette;
@@ -77,6 +78,7 @@ enum SyncStatusKind {
     Synced,
     Syncing,
     Failed,
+    Waiting,
     Conflict,
     Connecting,
     Restoring,
@@ -91,6 +93,7 @@ impl SyncStatusView {
             SyncStatus::Synced { .. } => SyncStatusKind::Synced,
             SyncStatus::Syncing => SyncStatusKind::Syncing,
             SyncStatus::Failed(_) => SyncStatusKind::Failed,
+            SyncStatus::Waiting => SyncStatusKind::Waiting,
             SyncStatus::Conflict(_) => SyncStatusKind::Conflict,
             SyncStatus::Connecting => SyncStatusKind::Connecting,
             SyncStatus::Restoring => SyncStatusKind::Restoring,
@@ -116,6 +119,7 @@ impl SyncStatusView {
             // classifies the error where the type is still available, so this
             // does not have to guess from the text.
             SyncStatus::Failed(message) => message.clone(),
+            SyncStatus::Waiting => tr!("save.sync_waits").to_string(),
             SyncStatus::Syncing => "Syncing now…".into(),
             SyncStatus::Connecting => "Connecting…".into(),
             SyncStatus::Conflict(_) => "Awaiting conflict resolution".into(),
@@ -133,18 +137,20 @@ impl SyncStatusView {
         }
     }
 
-    fn chip(&self) -> (&'static str, ChipTone) {
-        match self.kind {
+    fn chip(&self) -> (SharedString, ChipTone) {
+        let (word, tone) = match self.kind {
             SyncStatusKind::Idle => ("Idle", ChipTone::Gray),
             SyncStatusKind::Synced => ("Synced", ChipTone::Green),
             SyncStatusKind::Syncing => ("Syncing", ChipTone::Blue),
             SyncStatusKind::Failed => ("Failed", ChipTone::Orange),
+            SyncStatusKind::Waiting => return (tr!("save.sync_waiting"), ChipTone::Gray),
             SyncStatusKind::Conflict => ("Conflict", ChipTone::Orange),
             SyncStatusKind::Connecting | SyncStatusKind::Restoring => {
                 ("Connecting", ChipTone::Blue)
             }
             SyncStatusKind::Disconnected | SyncStatusKind::Reconnect => ("Off", ChipTone::Gray),
-        }
+        };
+        (word.into(), tone)
     }
 }
 
@@ -939,6 +945,18 @@ mod tests {
             sync_tab_mode(false, &SyncStatusView::of(&SyncStatus::Disconnected)),
             SyncTabMode::Disconnected
         );
+    }
+
+    /// A sync that waits until the vault is saved is no failure, and says what
+    /// it waits for.
+    #[test]
+    fn a_sync_that_waits_does_not_look_failed() {
+        let view = SyncStatusView::of(&SyncStatus::Waiting);
+        assert_eq!(view.summary, tr!("save.sync_waits"));
+        assert_eq!(view.detail, None, "nothing went wrong");
+        assert_eq!(view.chip().0, tr!("save.sync_waiting"));
+        assert!(matches!(view.chip().1, ChipTone::Gray));
+        assert_eq!(sync_tab_mode(true, &view), SyncTabMode::Connected);
     }
 
     #[test]
