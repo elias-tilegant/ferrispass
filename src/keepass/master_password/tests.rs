@@ -51,7 +51,7 @@ fn what_programs_try_first_is_refused_with_its_reason() {
         ("vexler", OneWord),
         ("Mai", OneWord),
         ("Mai26", WordWithYear),
-        ("titan kram verlag", Short),
+        ("kies palme verlag", Short),
         ("dragon", OnLists),
         ("password", OnLists),
         ("24.12.1990", Date),
@@ -66,8 +66,8 @@ fn what_programs_try_first_is_refused_with_its_reason() {
         ("abcdefghijk", Rows),
         ("tuba tuba tuba tuba", Rows),
         ("k7#Q", Short),
-        ("Ofen Kurve", Short),
-        ("ofen kurve lachs", Short),
+        ("Wand Kurve", Short),
+        ("wand kurve lachs", Short),
         ("Mia2019Tom!", CommonWords),
         ("Mia Vexler 1985!", CommonWords),
         ("vexler familie zuhause 99", CommonWords),
@@ -87,8 +87,8 @@ fn a_few_words_that_do_not_belong_together_are_enough() {
     for password in [
         "regen tuba blechdach sieben",
         "rain tuba tin seven",
-        "Ofen-Kurve-Lachs-Fahne",
-        "abend ader affe ahorn",
+        "Wand-Kurve-Lachs-Zoll",
+        "abend kies ahorn zoll",
         // What the page tells somebody to do with Sommer2026.
         "Sommer2026 regen tuba",
         "Sommer2026 regen tuba lachs",
@@ -146,7 +146,7 @@ fn a_name_on_our_lists_is_still_a_name() {
         let judged = judge_master_password(password, &about);
         assert_eq!(judged, Err(TooEasy::CommonWords), "{password}");
         // With two words that nobody expects it is a good one.
-        let more = format!("{password} ofen kurve lachs");
+        let more = format!("{password} wand kurve lachs");
         assert_eq!(judge_master_password(&more, &about), Ok(()), "{more}");
     }
 }
@@ -186,6 +186,31 @@ fn one_of<'a>(all: &[&'a str], roll: &mut StdRng) -> &'a str {
     all[roll.random_range(0..all.len())]
 }
 
+/// A password that was put together, and what is known about its owner.
+struct Made {
+    password: String,
+    about: Vec<&'static str>,
+}
+
+/// Judges them on several cores: a build for tests takes its time for each.
+fn let_in_and_refused(made: Vec<Made>) -> (Vec<String>, Vec<String>) {
+    let gets_in = |one: &Made| is_let_in(&one.password, &one.about);
+    let judge = |part: &[Made]| part.iter().map(gets_in).collect::<Vec<_>>();
+    let judged = std::thread::scope(|scope| {
+        let parts = made.chunks(made.len().div_ceil(6));
+        let running: Vec<_> = parts.map(|part| scope.spawn(move || judge(part))).collect();
+        let done = running.into_iter().map(|part| part.join().expect("judged"));
+        done.flatten().collect::<Vec<_>>()
+    });
+    assert_eq!(judged.len(), made.len());
+    let (mut let_in, mut refused) = (Vec::new(), Vec::new());
+    for (one, gets_in) in made.into_iter().zip(judged) {
+        let list = if gets_in { &mut let_in } else { &mut refused };
+        list.push(one.password);
+    }
+    (let_in, refused)
+}
+
 /// Single examples only show that somebody has thought of them. These are put
 /// together the way people do it, some hundred of each kind.
 #[test]
@@ -222,42 +247,41 @@ fn what_people_make_of_names_and_years_is_refused() {
         "name, letter by letter",
     ] {
         let mut roll = StdRng::seed_from_u64(7);
-        let mut let_in = Vec::new();
+        let mut made = Vec::new();
         for _ in 0..300 {
             let (first, last) = (one_of(FIRST, &mut roll), one_of(LAST, &mut roll));
             let between = one_of(BETWEEN, &mut roll);
             let year = roll.random_range(1950..2027).to_string();
-            let owner = format!("{first} {last}");
+            let owner = vec![first, last];
             let mut dress = |word| dressed_up(word, &mut roll);
             let (parts, about) = match kind {
-                "name, name, year" => (vec![dress(first), dress(last), year], &*owner),
+                "name, name, year" => (vec![dress(first), dress(last), year], owner),
                 "name, name, word, year" => {
                     let word = one_of(WORD, &mut roll);
                     let mut dress = |word| dressed_up(word, &mut roll);
-                    (vec![dress(first), dress(last), dress(word), year], &*owner)
+                    (vec![dress(first), dress(last), dress(word), year], owner)
                 }
                 "two first names, year" => {
                     let other = one_of(FIRST, &mut roll);
                     let mut dress = |word| dressed_up(word, &mut roll);
-                    (vec![dress(first), dress(other), year], "")
+                    (vec![dress(first), dress(other), year], vec![])
                 }
                 "word, digits, year" => {
                     let word = one_of(WORD, &mut roll);
                     let times = roll.random_range(3..8);
                     let digits = roll.random_range(0..10).to_string().repeat(times);
-                    (vec![dressed_up(word, &mut roll), digits, year], "")
+                    (vec![dressed_up(word, &mut roll), digits, year], vec![])
                 }
                 _ => {
                     let letters = format!("{first}{last}");
-                    (letters.chars().map(String::from).collect(), &*owner)
+                    (letters.chars().map(String::from).collect(), owner)
                 }
             };
             let end = one_of(END, &mut roll);
             let password = format!("{}{end}", parts.join(between));
-            if is_let_in(&password, &[about]) {
-                let_in.push(password);
-            }
+            made.push(Made { password, about });
         }
+        let (let_in, _) = let_in_and_refused(made);
         assert!(let_in.is_empty(), "{kind}: {let_in:?}");
     }
 }
@@ -266,29 +290,22 @@ fn what_people_make_of_names_and_years_is_refused() {
 #[test]
 fn random_signs_and_four_words_are_let_in() {
     let mut roll = StdRng::seed_from_u64(7);
-    let about = ["Mark King", "Home"];
+    let made = |password| Made {
+        password,
+        about: vec!["Mark King", "Home"],
+    };
     for (signs, most) in [(11, 50), (12, 25), (13, 5), (14, 1)] {
-        let mut refused = Vec::new();
-        for _ in 0..300 {
-            let mut one = || char::from(roll.random_range(b'!'..=b'~'));
-            let password: String = (0..signs).map(|_| one()).collect();
-            if !is_let_in(&password, &about) {
-                refused.push(password);
-            }
-        }
+        let mut one = || char::from(roll.random_range(b'!'..=b'~'));
+        let passwords = (0..300).map(|_| made((0..signs).map(|_| one()).collect()));
+        let (_, refused) = let_in_and_refused(passwords.collect());
         assert!(refused.len() <= most, "{signs} signs: {refused:?}");
     }
     for language in [WordLanguage::German, WordLanguage::English] {
         let list: Vec<&str> = language.list().lines().collect();
         for between in [" ", "", ":"] {
-            let mut refused = Vec::new();
-            for _ in 0..100 {
-                let words: Vec<&str> = (0..4).map(|_| one_of(&list, &mut roll)).collect();
-                let password = words.join(between);
-                if !is_let_in(&password, &about) {
-                    refused.push(password);
-                }
-            }
+            let mut four = || -> Vec<&str> { (0..4).map(|_| one_of(&list, &mut roll)).collect() };
+            let passwords = (0..100).map(|_| made(four().join(between)));
+            let (_, refused) = let_in_and_refused(passwords.collect());
             assert!(refused.len() <= 5, "four words: {refused:?}");
         }
     }
@@ -312,6 +329,17 @@ fn a_name_that_is_dressed_up_is_still_a_name() {
         ("Mu\u{308}ller-Ko\u{308}nig", vec!["Müller König"]),
         ("Müller-König", vec!["Mu\u{308}ller Ko\u{308}nig"]),
         ("Muller Celik 1985", vec!["Müller Çelik"]),
+        ("Goettfert1998", vec!["Göttfert"]),
+        ("Goettfert1998", vec!["Go\u{308}ttfert"]),
+        ("Weisshaeupl1998", vec!["Weißhäupl"]),
+        // One sign for a letter in a long word.
+        ("Donnersta6-1985!", vec![]),
+        ("Donnersta9-1985!", vec![]),
+        ("Passwoer+er-1998", vec![]),
+        ("Schmet2erling1998", vec!["Schmetzerling"]),
+        ("I(hliebedi(h-1985!", vec![]),
+        ("I<hliebedi<h-1985!", vec![]),
+        ("Dachm€ister1998", vec!["Dachmeister"]),
         // Nobody's name, but each of them is on every list.
         ("jenniferjessicajohnson1985!", vec![]),
         ("!jenniferjohnson:1985!", vec![]),
@@ -322,6 +350,59 @@ fn a_name_that_is_dressed_up_is_still_a_name() {
         let judged = judge_master_password(password, &about);
         assert!(judged.is_err(), "{password}");
     }
+}
+
+/// Long, but nobody has to try much for it.
+#[test]
+fn what_follows_by_itself_does_not_count() {
+    for password in [
+        // One after the other, also backwards and with something in between.
+        "einszweidreivier",
+        "fünf-vier-drei-zwei-eins",
+        "MontagDienstagMittwochDonnerstagFreitag",
+        "Januar Februar Maerz April",
+        "Acht_Sieben_Sechs_Fuenf_Vier_Drei1",
+        "1qay, 2wsx, 3edc, 4rfv, 5tgb, 6zhn",
+        "MondayTuesdayWednesdayThursday",
+        "1qay2wsx3edc4rfv5tgb6zhn",
+        "qazwsxedcrfvtgbyhn",
+        "!\"§$%&/()=?",
+        // The same once more.
+        "Geheimnis1998Geheimnis1998Geheimnis1998",
+        "Sommer1Sommer2Sommer3",
+        "Passwort1!Passwort2!Passwort3!",
+        // In groups.
+        "Pa ss wo rt 1998",
+        "Fa-mi-li-e!Mia",
+        // Phone numbers.
+        "01764829315",
+        "0151-98853548",
+    ] {
+        assert!(judge(password).is_err(), "{password}");
+    }
+}
+
+/// By chance there is a word in random signs if digits stand for letters, and a
+/// row in what becomes of them.
+#[test]
+fn random_signs_are_no_words_and_no_rows() {
+    for password in [
+        "b<84I#eD[}q",
+        "_gmn=48(3>T",
+        "efV/&LYQ|33",
+        "@$13*}B)9h=",
+        "{QR5mmBG`AV",
+        "#~'zWC.Qh1J",
+        "pANytd$\\@t'",
+    ] {
+        assert_eq!(judge(password), Ok(()), "{password}");
+    }
+    // Three different signs only, but in no order.
+    let mut roll = StdRng::seed_from_u64(7);
+    let signs: String = (0..40)
+        .map(|_| one_of(&["!", "?", "*"], &mut roll))
+        .collect();
+    assert_eq!(judge(&signs), Ok(()), "{signs}");
 }
 
 /// A few letters in the middle of random signs are no word that somebody
@@ -345,6 +426,9 @@ fn a_word_by_chance_does_no_harm() {
 /// Somebody pastes a whole file. The page judges with each key press.
 #[test]
 fn a_long_text_is_judged_at_its_beginning() {
+    let marks = "\u{301}".repeat(100_000);
+    assert_eq!(beginning(&marks).chars().count(), LOOKED_AT * 8);
+
     let start = std::time::Instant::now();
     let long = "a1b2".repeat(250_000);
     assert_eq!(judge(&long), Err(TooEasy::Rows));
@@ -352,6 +436,10 @@ fn a_long_text_is_judged_at_its_beginning() {
     assert_eq!(judge(&words), Ok(()));
     // One letter that is two in small letters.
     assert!(judge(&"İ".repeat(LOOKED_AT + 1)).is_err());
+    assert!(judge("İpasswort").is_err());
+    // Marks without letters, and more of them than letters.
+    assert!(judge(&"\u{301}\u{327}".repeat(2_000_000)).is_err());
+    assert!(judge(&format!("a{}", "\u{301}\u{327}".repeat(2_000_000))).is_err());
     assert!(start.elapsed().as_secs() < 5);
 }
 
@@ -359,6 +447,8 @@ fn a_long_text_is_judged_at_its_beginning() {
 fn each_word_is_known_by_its_first_place() {
     let known = known_words(&["Mark King", "Zuhause"]);
     assert_eq!(known[..3], ["Mark", "King", "Zuhause"]);
+    // Also one whose marks are characters of their own.
+    assert_eq!(known_words(&["Go\u{308}ttfert"])[0], "Go\u{308}ttfert");
     let words = known.iter().filter(|word| !word.is_empty());
     let mut seen = BTreeSet::new();
     for word in words {
@@ -376,9 +466,9 @@ fn signs_between_letters_that_make_no_word_count() {
     }
     // Between words they are the first thing to try.
     for password in [
-        "ofen_kurve-lachs",
-        "ofen.kurve.lachs",
-        "Ofen / Kurve, Lachs",
+        "wand_kurve-lachs",
+        "wand.kurve.lachs",
+        "Wand / Kurve, Lachs",
     ] {
         assert_eq!(judge(password), Err(TooEasy::Short), "{password}");
     }
@@ -391,6 +481,12 @@ proptest! {
     #[test]
     fn random_signs_are_good(password in "[!-~]{16,24}") {
         prop_assert_eq!(judge(&password), Ok(()));
+    }
+
+    /// Nothing that somebody can type ends the app.
+    #[test]
+    fn every_text_gets_an_answer(password in "\\PC{0,40}", name in "\\PC{0,12}") {
+        let _ = judge_master_password(&password, &[&name]);
     }
 
     /// Random signs that are cut into groups are as good as in one piece.
