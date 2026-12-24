@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Local};
 use gpui::{App, Entity, SharedString};
 
-use super::{name_of, say, set};
+use super::{say, set};
 use crate::app::services::settings::SettingsStore;
 use crate::app::{
     AppState, FaviconDownloadStatus, OpenVault, SignInAfterwards, StoredForVault, SyncFailure,
@@ -258,7 +258,7 @@ impl Facts {
         let open = state.open_vault(path);
         Self {
             path: path.into(),
-            name: name_of(path, state),
+            name: state.name_in_the_list(path),
             folder: folder_of(path),
             file_is_there: path.exists(),
             in_icloud: crate::sync::icloud::is_icloud_item(path),
@@ -271,9 +271,12 @@ impl Facts {
             sign_in: match state.sign_in_after_disconnect(path) {
                 SignInAfterwards::NotUsed | SignInAfterwards::Unknown => SignIn::Unsaid,
                 SignInAfterwards::Deleted => SignIn::Deleted,
-                SignInAfterwards::NeededBy(vaults) => {
-                    SignIn::NeededBy(vaults.iter().map(|path| name_of(path, state)).collect())
-                }
+                SignInAfterwards::NeededBy(vaults) => SignIn::NeededBy(
+                    vaults
+                        .iter()
+                        .map(|path| state.name_in_the_list(path))
+                        .collect(),
+                ),
             },
             often,
             synced_vaults: synced.len(),
@@ -587,10 +590,21 @@ impl Facts {
 
 /// Why a vault was not removed.
 pub fn not_removed(why: crate::app::RemovalRefused) -> SharedString {
+    use crate::app::RemovalRefused;
     match why {
-        crate::app::RemovalRefused::Unsaved => tr!("vault_settings.remove.unsaved"),
-        crate::app::RemovalRefused::TouchIdStays => tr!("vault_settings.remove.touch_id_stays"),
+        RemovalRefused::Unsaved => tr!("vault_settings.remove.unsaved"),
+        RemovalRefused::StillSaving => tr!("vault_settings.remove.still_saving"),
+        RemovalRefused::UnsavedBehindTheLock => {
+            tr!("vault_settings.remove.unsaved_behind_the_lock")
+        }
+        RemovalRefused::AnotherConnects => another_connects(),
+        RemovalRefused::TouchIdStays => tr!("vault_settings.remove.touch_id_stays"),
     }
+}
+
+/// `AppState::disconnect_sync_for` said no, and nothing has changed.
+pub fn another_connects() -> SharedString {
+    tr!("vault_settings.another_connects")
 }
 
 /// From now on, for every synced vault.

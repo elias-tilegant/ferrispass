@@ -593,6 +593,12 @@ fn a_binding_for_a_parked_vault_never_lands_on_the_active_one() {
         "item-b",
     ));
 
+    // Its screen is still open over the vault that came to the front.
+    state.connect_flow = Some(ConnectFlow::ICloudTransferring {
+        message: String::new(),
+    });
+    state.overlay = Overlay::Connect;
+
     // The production callback body, not the routing helper it calls: a
     // regression that writes `state.sync` directly has to fail here.
     state.apply_icloud_publish_result(
@@ -621,6 +627,8 @@ fn a_binding_for_a_parked_vault_never_lands_on_the_active_one() {
         Some("item-b"),
         "the vault on screen keeps its own remote file"
     );
+    assert!(state.connect_flow.is_none(), "it is over");
+    assert!(matches!(state.overlay, Overlay::None));
 }
 
 /// Publishing writes the file but runs no revision check, so the vault is

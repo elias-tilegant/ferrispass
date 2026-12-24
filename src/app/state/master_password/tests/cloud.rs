@@ -492,8 +492,10 @@ fn an_answer_of_a_former_copy_ends_no_key(cx: &mut TestAppContext) {
     let before = app.state.read_with(cx, |state, _| {
         state.sync_session_for(&file.path).expect("unlocked")
     });
-    app.state
+    let ended = app
+        .state
         .update(cx, |state, cx| state.disconnect_sync_for(&file.path, cx));
+    assert!(ended.is_ok());
     cx.run_until_parked();
     let cloud = bind_to(&app, &file, cx);
     cloud.go_online(false);
@@ -526,8 +528,10 @@ fn the_old_password_ends_with_the_sync(cx: &mut TestAppContext) {
     bind(&app, &file, cx);
     app.change(&file, cx);
     assert_eq!(former_keys(&app, &file, cx), 1);
-    app.state
+    let ended = app
+        .state
         .update(cx, |state, cx| state.disconnect_sync_for(&file.path, cx));
+    assert!(ended.is_ok());
     cx.run_until_parked();
     assert_eq!(former_keys(&app, &file, cx), 0);
 }

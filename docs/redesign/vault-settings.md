@@ -14,7 +14,7 @@ What the page of a vault and the Touch ID rows in the new settings need from the
 - The file notes the time of the change (`MasterKeyChanged`).
 - The key file stays what it was. The unlock screen suggests the key file next to the vault, so a vault that lost its own would be refused there with the right password. That has to change first.
 
-**Synced vaults.** The copy in the cloud has the old password until the next upload. If another device writes to it before that, the merge opens it with the former key, which stays in memory until the cloud has a file with the new one, the sync ends or a lock comes. Each key has a number, and what is sent takes the number of its key along, so an edit during the upload does not keep the old key any longer. Another device then finds a copy it cannot open. Its sync asks (`SyncQuestion::OtherPassword`) instead of failing, and goes on once the password was changed there to the same one, or the vault was unlocked with the new one.
+**Synced vaults.** The copy in the cloud has the old password until the next upload. If another device writes to it before that, the merge opens it with the former key, which stays in memory until the cloud has a file with the new one, the sync ends or a lock comes. Each key has a number. It is kept with the file that was written with the key, under the same lock, and what is sent takes it along. So neither an edit during the upload nor a sync during the change leaves the vault in doubt about which key the copy has. Another device then finds a copy it cannot open. Its sync asks (`SyncQuestion::OtherPassword`) instead of failing, and goes on once the password was changed there to the same one, or the vault was unlocked with the new one.
 
 `judge` is a parameter with the signature of `judge_master_password` in the first start: the password, and the names somebody would try first. The state adds the name of the vault to them.
 
@@ -24,8 +24,9 @@ What the page of a vault and the Touch ID rows in the new settings need from the
 |---|---|
 | `turn_on_touch_id` | checks the password against the unlocked vault and stores it. When no vault had Touch ID before, "With the Mac password as well" goes off, from the lock screen too |
 | `forget_biometric` | deletes the item, or returns `false` and Touch ID stays on |
-| `stored_for`, `remove_vault` | says what there is; the keychain goes first, and if it fails nothing else happens. The sync settings and the place in the list follow. A vault with something unsaved is not removed |
+| `stored_for`, `remove_vault` | says what there is; the keychain goes first, and if it fails nothing else happens. The sync settings and the place in the list follow, also those of a connection that was being written when the vault was locked. If they stay, so does the vault, and a notice says so. A vault with something unsaved is not removed |
 | `sign_in_after_disconnect`, `disconnect_sync_for` | says whether the Microsoft sign-in goes or which vaults still need it |
+| both `remove_vault` and `disconnect_sync_for` | are refused while another vault is being connected, because ending a sync ends every connection on its way. The answer asks to finish or cancel that first |
 | `sync_question`, `accept_cost`, `put_off_cost` | the question about the cost of unlocking, with the settings of both sides. The sync rests while it stands, also after "Do not accept" |
 | `open_vault` | everything the page asks about an unlocked vault, in front or behind another one |
 

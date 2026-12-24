@@ -36,6 +36,9 @@ impl AppState {
         self.deferred_conflicts.remove(target);
         self.remote_merges_in_flight.remove(target);
         self.last_synced.remove(target);
+        // The sign-in of a vault that was connected and not unlocked yet.
+        self.pending_sync
+            .take_if(|pending| pending.local_path == target);
         let generation = self
             .sync_binding_generations
             .entry(target.to_path_buf())

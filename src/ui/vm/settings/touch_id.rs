@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 use gpui::{App, Entity, SharedString};
 
-use super::{name_of, say, set};
+use super::{say, set};
 use crate::app::services::settings::SettingsStore;
 use crate::app::{AppState, TouchIdRefused};
 use crate::tr;
@@ -85,7 +85,7 @@ impl Facts {
                 .iter()
                 .map(|recent| VaultFacts {
                     path: recent.path.clone(),
-                    name: name_of(&recent.path, state),
+                    name: state.name_in_the_list(&recent.path),
                     on: state.uses_touch_id(&recent.path),
                     open: state.is_unlocked_path(&recent.path),
                 })

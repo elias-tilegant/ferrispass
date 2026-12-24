@@ -19,11 +19,23 @@ pub struct StoredForVault {
 /// Why a vault was not removed. Nothing has changed then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RemovalRefused {
-    /// It is unlocked, and something in it is not in its file yet.
+    /// Something in it is not in its file: a form is open on it, or a save has
+    /// failed.
     Unsaved,
+    /// A save of it runs or waits for its turn.
+    StillSaving,
+    /// It is locked, and its last changes did not get into its file. The lock
+    /// screen has the ways out.
+    UnsavedBehindTheLock,
+    /// Another vault is being connected.
+    AnotherConnects,
     /// macOS did not delete the master password from the login keychain.
     TouchIdStays,
 }
+
+/// Another vault is being connected, and ending a sync would end that too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnotherConnects;
 
 /// What becomes of the Microsoft sign-in when a vault is no longer synced.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,48 +101,40 @@ impl AppState {
         target: &Path,
         cx: &mut Context<Self>,
     ) -> Result<(), RemovalRefused> {
-        if self.has_something_unsaved(target) {
-            return Err(RemovalRefused::Unsaved);
+        if let Some(unsaved) = self.unsaved_in(target) {
+            return Err(unsaved);
         }
+        if self.connects_another(target) {
+            return Err(RemovalRefused::AnotherConnects);
+        }
+        let used_touch_id = self.uses_touch_id(target);
         if !self.forget_enrollment(target) {
             return Err(RemovalRefused::TouchIdStays);
         }
-        let syncs = self.stored_for(target).sync;
-        // One without a sync may be about to get one. Otherwise there is
-        // nothing to end, and a connection of another vault goes on.
-        let may_connect = self.is_active_vault(target) || self.has_cloud_copy(target);
-        let sync_data_is_gone = (syncs || may_connect).then(|| self.end_sync_of(target, cx));
+        // Also for one without a sync that anybody knows of: it can have been
+        // locked while its connection was being written.
+        let sync_data_is_gone = self.end_sync_of(target, cx);
         self.close_vault(target);
         self.password_changes.remove(target);
         cx.notify();
-        let Some(sync_data_is_gone) = sync_data_is_gone else {
-            self.remove_recent(target, cx);
-            return Ok(());
-        };
-        if !syncs {
-            // It looks for what a connection may have left a moment ago.
-            // Nobody knows of a sync here, so nobody waits for it.
-            sync_data_is_gone.detach();
-            self.remove_recent(target, cx);
-            return Ok(());
-        }
         let target = target.to_path_buf();
         cx.spawn(async move |this, cx| {
             let failure = sync_data_is_gone.await;
             let _ = this.update(cx, |state, cx| {
-                // Unlocked again meanwhile: somebody wants to keep it.
-                if state.vault_session_id_for(&target).is_some() {
-                    return;
-                }
-                if failure.is_none() {
+                if failure.is_some() {
+                    let vault = state.name_in_the_list(&target);
+                    let stays = crate::tr!("vault_settings.remove.sync_stays", vault = vault);
+                    let notice = if used_touch_id {
+                        let off = crate::tr!("vault_settings.remove.touch_id_is_off");
+                        format!("{stays} {off}")
+                    } else {
+                        stays.into()
+                    };
+                    state.leave_pending_notice(notice);
+                } else if state.vault_session_id_for(&target).is_none() {
+                    // Unlocked again meanwhile, it stays: somebody wants it.
                     state.remove_recent(&target, cx);
-                    return;
                 }
-                let vault = crate::ui::vm::panel::vault_name(&target);
-                state.leave_pending_notice(crate::tr!(
-                    "vault_settings.remove.sync_stays",
-                    vault = vault
-                ));
                 cx.notify();
             });
         })
@@ -138,15 +142,25 @@ impl AppState {
         Ok(())
     }
 
-    /// Whether closing the vault would lose something: a save that waits or
-    /// runs, or a form that is open on it.
-    fn has_something_unsaved(&self, target: &Path) -> bool {
-        let session = self.vault_session_id_for(target);
-        let waits = session.is_some_and(|session| {
-            self.unpersisted_vault_sessions.contains(&session)
-                || self.save_queue_contains_session(session)
-        });
+    /// The name of the vault at `target`, with its folder if another one in the
+    /// list has the same name.
+    pub fn name_in_the_list(&self, target: &Path) -> gpui::SharedString {
+        let listed = self.recents.iter().map(|recent| recent.path.as_path());
+        crate::ui::vm::lock::shown_name(target, listed)
+    }
+
+    /// What closing the vault would lose, if anything: a form that is open on
+    /// it, or a save that waits, runs or has failed.
+    fn unsaved_in(&self, target: &Path) -> Option<RemovalRefused> {
+        let is_written = self.saves_in_flight.contains_key(target);
         let mut behind_the_lock = self.deferred_lock_sessions.values();
+        if behind_the_lock.any(|session| session.path == target) {
+            return Some(if is_written {
+                RemovalRefused::StillSaving
+            } else {
+                RemovalRefused::UnsavedBehindTheLock
+            });
+        }
         let edited = self.is_active_vault(target)
             && matches!(
                 self.overlay,
@@ -155,7 +169,16 @@ impl AppState {
                     | Overlay::AddGroup { .. }
                     | Overlay::RenameGroup { .. }
             );
-        waits || edited || behind_the_lock.any(|session| session.path == target)
+        if edited {
+            return Some(RemovalRefused::Unsaved);
+        }
+        let session = self.vault_session_id_for(target)?;
+        if self.save_queue_contains_session(session) {
+            Some(RemovalRefused::StillSaving)
+        } else {
+            let waits = self.unpersisted_vault_sessions.contains(&session);
+            waits.then_some(RemovalRefused::Unsaved)
+        }
     }
 
     /// Takes one vault out of memory. Another unlocked one comes to the front

@@ -297,14 +297,32 @@ vault_settings:
     unsaved:
       en: Something in it is not saved yet. Save it first.
       de: Darin ist noch etwas nicht gesichert. Sichere es zuerst.
+    still_saving:
+      en: The vault is being saved right now. Try again in a moment.
+      de: Der Tresor wird gerade gesichert. Versuch es gleich noch einmal.
+    unsaved_behind_the_lock:
+      en: Its last changes are not saved yet. In the main window you can try again or discard them.
+      de: Seine letzten Änderungen sind noch nicht gesichert. Im Hauptfenster kannst du es noch einmal versuchen oder sie verwerfen.
     touch_id_stays:
       en: Its master password could not be deleted from your login keychain, so the vault is still here. Try again.
       de: Sein Master-Passwort ließ sich nicht aus deinem Anmelde-Schlüsselbund löschen, darum steht der Tresor noch hier. Versuch es noch einmal.
-    # A notice. The vault was closed, and its Touch ID is off.
+    # A notice. The vault was closed by then.
     sync_stays:
       en: “%{vault}” is still in the list. Its sync settings could not be deleted. Try again.
       de: „%{vault}“ steht noch in der Liste. Die Angaben zum Abgleich ließen sich nicht löschen. Versuch es noch einmal.
+    # After it, if it was on.
+    touch_id_is_off:
+      en: Touch ID is already off for it.
+      de: Touch ID ist dafür schon aus.
+  # Neither removing nor disconnecting goes on beside that.
+  another_connects:
+    en: A vault is being connected right now. Finish or cancel that first.
+    de: Gerade wird ein Tresor verbunden. Schließ das erst ab oder brich es ab.
   disconnect:
+    # A notice, afterwards. The vault still says that it is synced.
+    data_stays:
+      en: “%{vault}” is not fully disconnected. Its sync settings could not be deleted. Try again.
+      de: „%{vault}“ ist noch nicht ganz getrennt. Die Angaben zum Abgleich ließen sich nicht löschen. Versuch es noch einmal.
     do_it:
       en: Disconnect
       de: Trennen
