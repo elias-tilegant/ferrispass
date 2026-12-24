@@ -36,17 +36,22 @@ pub(super) struct SidebarPane {
     heads: Vec<(SharedString, FocusHandle)>,
     /// Where the row or the head is that the keyboard is on.
     at_the_keys: Measured,
+    /// The plus over the vaults: its stop for Tab, and where it is.
+    pub new_vault: FocusHandle,
+    pub new_vault_at: Measured,
     #[cfg(test)]
     pub drawn: usize,
 }
 
 impl SidebarPane {
-    pub fn new(main: WeakEntity<MainView>) -> Self {
+    pub fn new(main: WeakEntity<MainView>, cx: &App) -> Self {
         Self {
             main,
             scroll: ScrollHandle::new(),
             heads: Vec::new(),
             at_the_keys: Measured::default(),
+            new_vault: cx.focus_handle(),
+            new_vault_at: Measured::default(),
             #[cfg(test)]
             drawn: 0,
         }
@@ -129,6 +134,7 @@ fn subject(item: &SidebarItem) -> Option<Subject> {
     match item {
         SidebarItem::Place(Place::Group(id)) => Some(Subject::Folder(id.clone().into())),
         SidebarItem::Head(Some(Adds::Folder(Some(id)))) => Some(Subject::Folder(id.clone())),
+        SidebarItem::Head(Some(Adds::Vault)) => Some(Subject::NewVault),
         SidebarItem::Vault { path, .. } => Some(Subject::Vault(path.clone())),
         _ => None,
     }
@@ -340,6 +346,21 @@ fn zone_head(
                 head = head.on_menu(opens_menu(this, about));
             }
             head.adds(plus)
+        }
+        SidebarItem::Head(Some(Adds::Vault)) => {
+            let plus = Tool::new(
+                "main-new-vault",
+                FpIcon::Plus,
+                tr!("main.sidebar.add_vault"),
+            )
+            .expanded(main.has_its_menu(&Subject::NewVault))
+            .focus_handle(pane.new_vault.clone())
+            .on_click(on(this, |main, click: &ClickEvent, window, cx| {
+                main.menu_of_a_new_vault(click, window, cx);
+            }));
+            head.on_menu(opens_menu(this, Subject::NewVault))
+                .adds(plus)
+                .adds_measured(&pane.new_vault_at)
         }
         _ => head,
     }

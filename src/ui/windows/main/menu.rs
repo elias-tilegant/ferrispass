@@ -20,7 +20,8 @@ use gpui::{
 use super::commands::Then;
 use super::{MainView, on};
 use crate::app::actions::{
-    DuplicateEntry, EditEntry, LockVault, MoveEntryToGroup, PerformAutoTypeForSelected, SyncNow,
+    AddSharePointVault, DuplicateEntry, EditEntry, LockVault, MoveEntryToGroup, OpenVault,
+    PerformAutoTypeForSelected, SyncNow,
 };
 use crate::app::registry::CommandId;
 use crate::platform::key_repeat;
@@ -195,6 +196,7 @@ impl MainView {
             return;
         }
         let stays = self.in_the_sidebar(window)
+            || self.sidebar_pane.read(cx).new_vault.is_focused(window)
             || self
                 .sidebar_pane
                 .read(cx)
@@ -213,6 +215,24 @@ impl MainView {
         window.focus(&self.menu_focus, cx);
         self.menu_changed(MenuKind::Row, cx);
         self.draw_sidebar(cx);
+    }
+
+    /// The plus over the vaults was pressed. Its menu hangs below it.
+    pub(super) fn menu_of_a_new_vault(
+        &mut self,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The press that ends in this click has closed the menu.
+        if self.began(click, cx).over == Some(MenuKind::Row) {
+            return;
+        }
+        let plus = self.sidebar_pane.read(cx).new_vault_at.get();
+        let hangs = plus.map_or_else(|| click.position(), |plus| plus.bottom_left());
+        // With the mouse nothing is marked before it moves.
+        let first = matches!(click, ClickEvent::Keyboard(_)).then_some(0);
+        self.open_row_menu(Subject::NewVault, hangs, first, window, cx);
     }
 
     /// ⌃Return, which is macOS's key for the menu of the right mouse button:
@@ -353,6 +373,13 @@ impl MainView {
                 CommandId::FOLDER_NEW => self.begin_folder(Some(folder.clone()), window, cx),
                 CommandId::FOLDER_RENAME => self.begin_rename(folder, window, cx),
                 CommandId::FOLDER_TO_TRASH => self.delete_folder(folder, window, cx),
+                _ => {}
+            },
+            Subject::NewVault => match id {
+                CommandId::VAULT_OPEN_FILE => window.dispatch_action(Box::new(OpenVault), cx),
+                CommandId::VAULT_ADD_SHAREPOINT => {
+                    window.dispatch_action(Box::new(AddSharePointVault), cx);
+                }
                 _ => {}
             },
             Subject::Vault(path) => match id {

@@ -734,6 +734,7 @@ fn brought_into_view(
 pub struct ZoneHead {
     name: SharedString,
     adds: Option<Tool>,
+    adds_at: Option<Measured>,
     on_menu: Option<MenuHandler>,
     measured: Option<Measured>,
     naming: Option<(SharedString, Entity<InputState>)>,
@@ -744,6 +745,7 @@ impl ZoneHead {
         Self {
             name: name.into(),
             adds: None,
+            adds_at: None,
             on_menu: None,
             measured: None,
             naming: None,
@@ -770,6 +772,12 @@ impl ZoneHead {
     /// head. It is a stop for Tab of its own.
     pub fn adds(mut self, tool: Tool) -> Self {
         self.adds = Some(tool);
+        self
+    }
+
+    /// Writes into `at` where the tool that adds a row is drawn.
+    pub fn adds_measured(mut self, at: &Measured) -> Self {
+        self.adds_at = Some(at.clone());
         self
     }
 
@@ -907,6 +915,7 @@ fn drawn_head(index: usize, head: ZoneHead, window: &Window, cx: &App) -> Div {
                 .absolute()
                 .right(u(ADDS_EDGE))
                 .top(u(middle - dimension::HEIGHT_CONTROL_SM / 2.))
+                .children(head.adds_at.map(measure))
                 .child(tool.in_field().on(Underlay::Ground))
         }))
 }

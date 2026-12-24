@@ -1,6 +1,7 @@
 //! The new main window as the app shows it: the shell with a test vault, the
 //! view in the place of the old list, driven by keys and by the mouse.
 
+mod add_vault;
 mod commands;
 mod drag;
 mod drawing;

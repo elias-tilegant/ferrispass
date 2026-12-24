@@ -307,8 +307,7 @@ fn the_mouse_begins_a_folder_in_the_sidebar(cx: &mut TestAppContext) {
     assert!(!list_is_on(cx), "the keys are in the name, not in the list");
     app.keys(cx, "o n e enter");
     assert!(app.folder(cx, "one").is_some());
-    assert!(app.at(cx, "fp-place-adds").is_some(), "the button");
-    app.click_on(cx, "fp-place-adds");
+    app.click_on(cx, "fp-place-adds-0");
     app.keys(cx, "t w o enter");
     assert!(app.folder(cx, "two").is_some());
 }

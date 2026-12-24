@@ -416,7 +416,8 @@ impl Tool {
         let (button, ringed) = self.press.make(body, window, cx);
         let button = button
             .active(|style| style.opacity(PRESSED_OPACITY))
-            .tooltip(tip(whole))
+            // Over its own menu it would only be in the way.
+            .when(self.expanded != Some(true), |this| this.tooltip(tip(whole)))
             .when_some(keys, |this, keys| this.aria_keyshortcuts(keys))
             .when_some(self.toggled, |this, on| {
                 this.aria_toggled(if on {
@@ -680,7 +681,10 @@ impl QuietVerb {
                 .when(!busy, |this| {
                     this.active(|style| style.opacity(PRESSED_OPACITY))
                 })
-                .when_some(whole, |this, whole| this.tooltip(tip(whole)))
+                .when_some(
+                    whole.filter(|_| self.expanded != Some(true)),
+                    |this, whole| this.tooltip(tip(whole)),
+                )
                 .when_some(keys, |this, keys| this.aria_keyshortcuts(keys))
                 .when_some(self.expanded, |this, open| this.aria_expanded(open)),
         )
@@ -815,6 +819,20 @@ mod tests {
             }
             let tip = heard::tooltip_at(cx, verb.center());
             assert_eq!(tip.is_some(), tips, "{what}");
+        }
+    }
+
+    /// What opens a menu says nothing over it while it is open.
+    #[gpui::test]
+    fn an_open_menu_has_no_tooltip_over_it(cx: &mut TestAppContext) {
+        for open in [false, true] {
+            let cx = probe::window(cx, move |_, _| {
+                let more = Tool::new("more", FpIcon::More, "More").expanded(open);
+                div().flex().child(more).into_any_element()
+            });
+            let more = cx.debug_bounds("fp-tool").expect("the button");
+            let tip = heard::tooltip_at(cx, more.center());
+            assert_eq!(tip.is_some(), !open);
         }
     }
 

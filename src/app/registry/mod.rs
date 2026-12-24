@@ -69,6 +69,9 @@ pub enum Surface {
     FolderMenu,
     /// The menu of a vault in the sidebar.
     VaultMenu,
+    /// What adds a vault: under the plus at the head of the vaults, and at
+    /// the foot of the switcher.
+    AddVaultMenu,
 }
 
 impl Surface {

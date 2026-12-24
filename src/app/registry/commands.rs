@@ -31,6 +31,8 @@ impl CommandId {
     pub const VAULT_SHOW: CommandId = CommandId("vault.show_vault");
     pub const VAULT_UNLOCK: CommandId = CommandId("vault.unlock");
     pub const VAULT_SYNC: CommandId = CommandId("vault.sync_vault");
+    pub const VAULT_OPEN_FILE: CommandId = CommandId("vault.open_vault_file");
+    pub const VAULT_ADD_SHAREPOINT: CommandId = CommandId("vault.add_sharepoint");
     pub const APP_NEW_ENTRY: CommandId = CommandId("app.new_entry");
     pub const APP_GENERATE_PASSWORD: CommandId = CommandId("app.generate_password");
     pub const APP_QUICK_ACCESS: CommandId = CommandId("app.quick_access");
@@ -317,6 +319,27 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         surfaces: &[Surface::VaultMenu],
         target: TargetKind::Vault,
         enabled: unlocked,
+        touches_secret: false,
+    },
+    // The ways to a vault that is not in the list of vaults.
+    CommandSpec {
+        id: CommandId::VAULT_OPEN_FILE,
+        label_key: "action.open_vault_file.label",
+        label: || tr!("action.open_vault_file.label"),
+        keys: &[],
+        surfaces: &[Surface::AddVaultMenu],
+        target: TargetKind::None,
+        enabled: always,
+        touches_secret: false,
+    },
+    CommandSpec {
+        id: CommandId::VAULT_ADD_SHAREPOINT,
+        label_key: "action.add_sharepoint.label",
+        label: || tr!("action.add_sharepoint.label"),
+        keys: &[],
+        surfaces: &[Surface::AddVaultMenu],
+        target: TargetKind::None,
+        enabled: always,
         touches_secret: false,
     },
     // The menu bar item's menu lists the commands it offers in this order.

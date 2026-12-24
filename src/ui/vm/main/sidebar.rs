@@ -343,7 +343,7 @@ pub(super) fn build(
     }
 
     let mut shown = SharedString::default();
-    rows.push(head(tr!("main.place.vaults"), None));
+    rows.push(head(tr!("main.place.vaults"), Some(Adds::Vault)));
     for (vault, name) in named(vaults) {
         if vault.standing == VaultStanding::Shown {
             shown = name.clone();

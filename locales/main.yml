@@ -135,6 +135,10 @@ main:
     lock_all:
       en: Lock everything
       de: Alles sperren
+    # The plus at the head of the vaults, and the menu it opens.
+    add_vault:
+      en: Add vault
+      de: Tresor hinzufügen
   sync:
     up_to_date:
       en: Up to date, %{time}

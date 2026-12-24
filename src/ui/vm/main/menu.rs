@@ -20,6 +20,7 @@ use crate::app::registry::{
     command, for_surface, label_for,
 };
 use crate::launch::sap::KEY_USER;
+use crate::tr;
 
 /// What the menu of a row is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +30,8 @@ pub enum Subject {
     /// A folder of the sidebar.
     Folder(SharedString),
     Vault(PathBuf),
+    /// A vault that is not in the list yet.
+    NewVault,
 }
 
 /// A command in a menu.
@@ -135,6 +138,7 @@ impl MainWindowVm {
                 }
                 rows
             }
+            Subject::NewVault => self.offered(Surface::AddVaultMenu, None),
         }
     }
 
@@ -148,6 +152,7 @@ impl MainWindowVm {
             },
             Subject::Folder(folder) => self.folder_name(folder),
             Subject::Vault(path) => self.vault_row(path).map(|(name, _)| name.clone()),
+            Subject::NewVault => Some(tr!("main.sidebar.add_vault")),
         }
     }
 
