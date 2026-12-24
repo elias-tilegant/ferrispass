@@ -21,6 +21,7 @@ use zeroize::Zeroizing;
 use super::unsaved::versions;
 use super::*;
 use crate::domain::{CustomField, VaultGroup, VaultSnapshot};
+use crate::keepass::document::clock::{self, stopped::Clock};
 use crate::keepass::document::{DecodedDatabase, EntryField, EntryFile, find_group_id};
 use crate::keepass::merge::{self, Resolutions, Side};
 
@@ -135,6 +136,14 @@ struct World {
     syncs: bool,
     /// Whether no version is ever dropped because there are too many.
     is_roomy: bool,
+    clock: Clock,
+    /// Whether more happens than seconds go by. Then changes are given the
+    /// same time, or an earlier one than the change before.
+    is_fast: bool,
+    /// Whether the last version in the list is the oldest one by its time too,
+    /// so that a full list gives that one up. A merge dates the side that has
+    /// lost far back.
+    is_in_order: bool,
     editors: [Option<Editor>; 2],
     /// The entry everything happens to.
     entry: Option<String>,
@@ -166,13 +175,21 @@ struct World {
     /// full list has older ones in its place, so that is left out.
     some_are_missing: bool,
     /// More changes in a row than seconds have gone by make versions of one
-    /// time. If two say the same as well, either can be the one.
+    /// time. If two say the same as well, either can be the one. A merge can
+    /// leave a version twice.
     has_twins: bool,
     /// The entries that had as many versions as there is room for.
     were_full: BTreeSet<String>,
     /// The entries that have an open step in the file.
     steps_in_file: BTreeSet<String>,
     done: Vec<String>,
+}
+
+/// Forgets no version, so that it knows all that the entry has ever had.
+fn without_limit(mut document: VaultDocument) -> VaultDocument {
+    document.database.meta.history_max_items = Some(1000);
+    document.refresh_snapshot();
+    document
 }
 
 fn document(database: Database) -> VaultDocument {
@@ -202,14 +219,14 @@ fn text_of(draft: &EntryDraft, field: &EntryField) -> Option<String> {
 fn passwords(document: &VaultDocument, entry: &str) -> Vec<String> {
     let id = document.entry_id(entry).expect("the entry");
     let entry = document.database.entry(id).expect("the entry");
-    let earlier = entry.history.iter().flat_map(|it| it.get_entries());
+    let earlier = versions(&entry.history);
     let password = |entry: &Entry| entry.get_password().unwrap_or_default().to_string();
     earlier.map(password).collect()
 }
 
 /// Every text an entry has or had.
 fn texts(entry: &Entry) -> impl Iterator<Item = String> {
-    let earlier = entry.history.iter().flat_map(|it| it.get_entries());
+    let earlier = versions(&entry.history);
     let all = std::iter::once(entry).chain(earlier);
     all.flat_map(|entry| entry.fields.values().map(|value| value.get().clone()))
 }
@@ -331,6 +348,8 @@ fn have_twins(versions: &[(Written, Times)]) -> bool {
 impl World {
     fn new(run: u64) -> Self {
         let is_roomy = run % 4 < 2;
+        let (is_fast, syncs) = (run.is_multiple_of(3), run % 2 == 1);
+        let clock = Clock::stop();
         let mut vault = document(Database::new());
         if is_roomy {
             vault.database.meta.history_max_items = Some(1000);
@@ -348,7 +367,7 @@ impl World {
             .expect("it goes into the Trash");
         vault.note_in_file(vault.generation());
         let copy = || document(vault.database.clone());
-        let (plain, file, remote) = (copy(), copy(), copy());
+        let (plain, file, remote) = (without_limit(copy()), copy(), copy());
         let editing = vault.edit_entry(&entry).expect("the entry");
         Self {
             dice: Dice(run),
@@ -360,8 +379,11 @@ impl World {
             saved: all_texts(&vault.database),
             vault,
             folders,
-            syncs: run % 2 == 1,
+            syncs,
             is_roomy,
+            clock,
+            is_fast,
+            is_in_order: !is_fast && !syncs,
             values: 0,
             typed: Vec::new(),
             never_saved: Vec::new(),
@@ -377,6 +399,18 @@ impl World {
             were_full: BTreeSet::new(),
             steps_in_file: BTreeSet::new(),
             done: Vec::new(),
+        }
+    }
+
+    /// Between two steps, and if it is fast, sometimes in the middle of one.
+    fn time_goes_by(&mut self, is_between_steps: bool) {
+        if self.is_fast {
+            let seconds = i64::from(self.dice.one_in(8));
+            self.clock.goes_on(seconds);
+        } else if is_between_steps {
+            // As much as a change can be ahead of the clock. More, and a merge
+            // would not believe the times at the end of a run.
+            self.clock.goes_on(5);
         }
     }
 
@@ -430,6 +464,7 @@ impl World {
         if self.vault.generation() == generation {
             return;
         }
+        self.time_goes_by(false);
         change(&mut self.plain, &entry);
         self.since.push((Rc::new(change), entry.clone()));
         if self.vault.entry_id(&entry).is_none() {
@@ -578,7 +613,9 @@ impl World {
             .times
             .last_modification
             .max(ours.times.last_modification);
-        let later = latest.map(|time| time + chrono::TimeDelta::hours(1));
+        self.clock.goes_on(5);
+        let latest = latest.max(Some(clock::now()));
+        let later = latest.map(|time| time + chrono::TimeDelta::seconds(1));
         theirs.times.last_modification = later;
         self.versions_can_lack = true;
         self.elsewhere("their later change wins", move |vault, entry| {
@@ -613,7 +650,9 @@ impl World {
         }
         self.versions_can_lack = true;
         self.elsewhere("it comes back", move |vault, _| {
-            let copy = DecodedDatabase::new(copy.clone(), vault.known_icons());
+            let mut copy = copy.clone();
+            copy.meta.history_max_items = vault.database.meta.history_max_items;
+            let copy = DecodedDatabase::new(copy, vault.known_icons());
             vault.replace_database(copy);
         });
     }
@@ -974,22 +1013,22 @@ impl World {
                     looks.map(Look::without_times).collect()
                 }
             };
-            let (now, mut expected) = (seen(&self.vault), seen(&self.plain));
+            let (now, expected) = (seen(&self.vault), seen(&self.plain));
+            let now = &now[1..];
             if self.some_are_missing {
-                let is_right = !self.is_roomy || self.has_twins || are_among(&now[1..], &expected);
+                let is_right = !self.is_roomy || self.has_twins || are_among(now, &expected);
                 assert!(is_right, "versions of files");
                 return;
             }
-            if !self.is_roomy && self.has_twins {
-                // The list may have lost one of two that are the same.
+            if !self.is_roomy && !self.is_in_order {
+                assert!(self.has_twins || are_among(now, &expected), "its versions");
                 return;
             }
-            expected.truncate(limit);
-            if !self.is_roomy && now.len() == limit {
-                expected.truncate(limit - 1);
+            if !self.were_full.contains(&entry) {
+                let count = expected.len().min(limit);
+                assert_eq!(now.len(), count, "the number of versions");
             }
-            assert_eq!(now.len() - 1, expected.len(), "the number of versions");
-            for (at, (now, expected)) in now[1..].iter().zip(&expected).enumerate() {
+            for (at, (now, expected)) in now.iter().zip(&expected).enumerate() {
                 let mut differs = now.differs_in(expected);
                 if self.has_twins {
                     differs.retain(|part| !["picture", "icon"].contains(part));
@@ -1057,7 +1096,8 @@ impl World {
         let versions = passwords(&self.vault, entry);
         let is_full = !self.is_roomy && versions.len() >= 10;
         let was_there = passwords(&self.plain, entry).contains(&password) && !is_full;
-        if plain.password() == password || was_there {
+        let is_last = plain.password() == password && (!is_full || self.is_in_order);
+        if is_last || was_there {
             assert!(versions.contains(&password), "{password}: {versions:?}");
         }
     }
@@ -1083,7 +1123,7 @@ impl World {
         let stays: BTreeSet<String> = match edit.and_then(|edit| edit.without.as_ref()) {
             Some(without) => {
                 let now = without.written.fields.values().map(|it| it.get().clone());
-                let earlier = without.history.iter().flat_map(|it| it.get_entries());
+                let earlier = versions(&without.history);
                 now.chain(earlier.flat_map(|it| texts(it).collect::<Vec<_>>()))
                     .collect()
             }
@@ -1189,8 +1229,11 @@ impl World {
             .retain(|password| !saved.contains(password));
         self.file = document(database.clone());
         self.remote = document(database.clone());
-        self.plain = document(database);
+        self.plain = without_limit(document(database));
         for (change, entry) in &self.since {
+            if !self.is_fast {
+                self.clock.goes_on(1);
+            }
             change(&mut self.plain, entry);
         }
         self.is_synced = false;
@@ -1199,6 +1242,7 @@ impl World {
             self.were_full.clear();
             self.versions_can_lack = false;
             self.some_are_missing = false;
+            self.has_twins = false;
             self.folders_were_moved = false;
         }
         let entry = self.entry.clone().unwrap_or_default();
@@ -1270,15 +1314,15 @@ impl World {
             let edits = vault.unsaved.values();
             let without = edits.filter_map(|edit| edit.without.clone());
             self.has_twins |= held.chain(without).any(|held| {
-                let earlier = held.history.iter().flat_map(|it| it.get_entries());
+                let earlier = versions(&held.history);
                 let earlier = earlier.map(|it| (Written::of(it), it.times.clone()));
                 let mut versions: Vec<_> = earlier.collect();
                 versions.push((held.written.clone(), held.times.clone()));
                 have_twins(&versions)
             });
         }
+        assert!(!self.is_in_order || !self.has_twins, "two of one second");
         let was_full = &self.were_full;
-        let limit = if self.is_roomy { 1000 } else { 10 };
         for entry in self.vault.database.iter_all_entries() {
             let id = entry.id().to_string();
             let now = self.vault.held(&id).expect("it is there");
@@ -1300,20 +1344,25 @@ impl World {
                 continue;
             }
             let earlier = |held: &Held| -> Vec<Vec<String>> {
-                let versions = held.history.iter().flat_map(|it| it.get_entries());
+                let versions = versions(&held.history);
                 let texts = versions.map(|version| {
                     let texts = texts(version).filter(|text| !text.is_empty());
                     let mut texts: Vec<_> = texts.chain(version.tags.iter().cloned()).collect();
                     texts.sort();
                     texts
                 });
-                texts.take(limit).collect()
+                texts.collect()
             };
             // A full list gives up its oldest ones for those of the edit. They
             // can't come back once another entry has gone for good.
             let is_full = !self.is_roomy && was_full.contains(&id);
             let (now, plain) = (earlier(without), earlier(plain));
-            let is_short = is_full && plain.starts_with(&now);
+            let is_short = is_full
+                && if self.is_in_order {
+                    plain.starts_with(&now)
+                } else {
+                    are_among(&now, &plain)
+                };
             let files = |vault: &VaultDocument| {
                 let looks = looks(vault, &id).into_iter().skip(1);
                 looks.map(|look| look.files).collect::<Vec<_>>()
@@ -1404,6 +1453,7 @@ fn whatever_happens_nothing_is_lost_and_nothing_is_made_up() {
         let mut world = World::new(run);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             for _ in 0..STEPS {
+                world.time_goes_by(true);
                 let who = world.dice.below(2);
                 match world.dice.below(16) {
                     0..=3 => world.something_elsewhere(),

@@ -16,6 +16,7 @@ use std::{
 use thiserror::Error;
 use zeroize::Zeroizing;
 
+mod clock;
 mod editing;
 mod entry_edit;
 mod files;
@@ -895,7 +896,7 @@ impl VaultDocument {
             .ok_or(MutationError::GroupNotFound)?;
         let mut new_group = parent.add_group();
         new_group.name = name.to_string();
-        new_group.times.last_modification = Some(keepass::db::Times::now());
+        new_group.times.last_modification = Some(clock::now());
         let id = new_group.id().to_string();
         self.refresh_snapshot();
         Ok(id)
@@ -1085,7 +1086,7 @@ impl VaultDocument {
         if let Some(id) = self.database.recycle_bin().map(|group| group.id()) {
             if self.database.meta.recyclebin_enabled != Some(true) {
                 self.database.meta.recyclebin_enabled = Some(true);
-                self.database.meta.recyclebin_changed = Some(keepass::db::Times::now());
+                self.database.meta.recyclebin_changed = Some(clock::now());
             }
             return id;
         }
@@ -1095,7 +1096,7 @@ impl VaultDocument {
         let id = bin.id();
         self.database.meta.recyclebin_enabled = Some(true);
         self.database.meta.recyclebin_uuid = Some(id.uuid());
-        self.database.meta.recyclebin_changed = Some(keepass::db::Times::now());
+        self.database.meta.recyclebin_changed = Some(clock::now());
         id
     }
 
@@ -1287,7 +1288,7 @@ where
         entry.set_protected(fields::OTP, draft.otp.trim().to_string());
     }
     apply_custom_fields(entry, &draft.custom_fields);
-    entry.times.last_modification = Some(keepass::db::Times::now());
+    entry.times.last_modification = Some(clock::now());
 }
 
 /// Write the extra fields of a new entry. Empty keys are skipped - the editor
@@ -1345,7 +1346,7 @@ pub(crate) fn group_is_within(
 const MAX_TIMESTAMP_LEAD: chrono::TimeDelta = chrono::TimeDelta::seconds(5);
 
 fn next_change_time(previous: Option<chrono::NaiveDateTime>) -> chrono::NaiveDateTime {
-    let now = keepass::db::Times::now();
+    let now = clock::now();
     match previous {
         Some(previous) if now <= previous => previous
             .checked_add_signed(chrono::Duration::seconds(1))
