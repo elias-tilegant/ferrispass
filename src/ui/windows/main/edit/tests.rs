@@ -6,6 +6,7 @@ mod blank_names;
 mod changed_file;
 mod covered;
 mod during;
+mod every_field;
 mod failed;
 mod fields;
 mod focus;
