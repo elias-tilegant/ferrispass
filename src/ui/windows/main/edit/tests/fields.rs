@@ -6,6 +6,7 @@ use gpui::Task;
 
 use super::*;
 use crate::app::editor::Addition;
+use crate::ui::ds::components::main_window::heard;
 use crate::ui::windows::main::edit::lists::OwnVerb;
 
 impl App {
@@ -251,6 +252,38 @@ fn a_new_field_needs_a_name(cx: &mut TestAppContext) {
     app.keys(cx, "cmd-s");
     assert_eq!(app.own(cx), [("Color".into(), "blue".into(), false)]);
     assert!(app.form(cx, |form| form.judged.is_empty()));
+}
+
+/// A field that the file has without a name is marked like one from here, once
+/// the cursor was in its value. That is no reason not to save something else.
+#[gpui::test]
+fn a_field_from_the_file_needs_a_name_as_well(cx: &mut TestAppContext) {
+    let odd = vault(|root| {
+        new("Alarm").add(root);
+        new("Odd").field("", "4711").add(root);
+    });
+    let app = open(cx, odd);
+    app.pick(cx, "Alarm");
+    let odd = app.id(cx, "Odd");
+    app.with(cx, |view, window, cx| {
+        let session = view.state.read(cx).open_editor(odd.as_str());
+        view.begin(session.expect("the entry"), window, cx);
+    });
+    let says = |cx: &mut TestAppContext| {
+        let said = heard::in_a_frame(&mut app.see(cx));
+        said.iter()
+            .any(|it| it.texts().contains(&"This field needs a name."))
+    };
+    assert!(!says(cx), "nobody was there yet");
+    let number = app.form(cx, |form| form.own[0].number);
+    app.go(cx, Key::OwnValue(number));
+    assert!(!says(cx));
+    app.go(cx, EntryField::Title);
+    assert!(says(cx));
+    app.typed(cx, "X");
+    assert!(app.form(cx, |form| form.calm().is_none()));
+    app.keys(cx, "cmd-s");
+    assert_eq!(app.titles(cx), ["Alarm", "OddX"]);
 }
 
 /// A date is written as the language does it.
