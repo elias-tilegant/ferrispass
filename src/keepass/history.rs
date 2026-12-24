@@ -24,20 +24,13 @@ use super::document::history_cap;
 use super::merge::{Contents, history_version_digest};
 
 /// A history with these versions, given from the oldest to the newest.
-fn history_of(versions: Vec<Entry>) -> History {
+pub(crate) fn history_of(versions: Vec<Entry>) -> History {
     let mut history = History::default();
     // `add_entry` puts a version at the front.
     for version in versions.into_iter().rev() {
         history.add_entry(version);
     }
     history
-}
-
-/// The earlier versions of an entry from the one the last change replaced to
-/// the oldest, for a list somebody reads.
-pub(crate) fn newest_first(entry: &Entry) -> impl Iterator<Item = &Entry> {
-    let history = entry.history.iter();
-    history.flat_map(|history| history.get_entries().iter().rev())
 }
 
 /// Take an entry out of the database and leave the record that it was deleted.
@@ -125,6 +118,67 @@ pub(crate) fn append(entry: &mut EntryMut<'_>) {
     entry.history = Some(history_of(versions));
 }
 
+/// The place of the earlier version with this number, counted from the newest.
+pub(crate) fn place_of(entry: &Entry, number: usize) -> Option<usize> {
+    let held = entry.history.as_ref()?.get_entries().len();
+    held.checked_sub(number)?.checked_sub(1)
+}
+
+/// Archive what an entry holds now, before it gets back what its earlier
+/// version `number` holds. In a history that is full that version makes room,
+/// and not the oldest: the entry holds the same from then on, so nothing is
+/// gone.
+pub(crate) fn archive_before_bringing_back(entry: &mut EntryMut<'_>, number: usize) {
+    let at = place_of(entry, number);
+    append(entry);
+    let cap = history_cap(entry.as_ref().database());
+    let earlier = entry.history.take().unwrap_or_default();
+    let mut versions = earlier.get_entries().clone();
+    if let Some(at) = at.filter(|_| cap.is_some_and(|cap| versions.len() > cap)) {
+        versions.remove(at);
+    }
+    entry.history = Some(history_of(versions));
+    keep_the_newest(entry, &mut Contents::default());
+}
+
+/// What [`archive_before_bringing_back`] lets go of because of the limit of
+/// the vault: whether what the entry holds now, and how many of the other
+/// versions. A second copy of a version is no loss.
+pub(crate) fn lost_by_bringing_back(entry: &EntryRef<'_>, number: usize) -> (bool, usize) {
+    let Some(cap) = history_cap(entry.database()) else {
+        return (false, 0);
+    };
+    let loses_now = cap == 0;
+    let held = entry.history.as_ref().map_or(0, |h| h.get_entries().len());
+    // The one that is brought back goes, and what the entry holds comes.
+    let over = held.saturating_sub(cap);
+    if over == 0 {
+        return (loses_now, 0);
+    }
+    let mut contents = Contents::default();
+    let mut others = keys(entry, &mut contents);
+    if let Some(at) = place_of(entry, number) {
+        others.remove(at);
+    }
+    others.push(key(entry, &mut contents));
+    let copies = others.len() - others.iter().collect::<HashSet<_>>().len();
+    let older = over.saturating_sub(copies + usize::from(loses_now));
+    (loses_now, older)
+}
+
+/// What tells an entry with all its earlier versions from the same one after
+/// any change. Not from one in another folder.
+pub(crate) fn fingerprint(entry: &EntryRef<'_>) -> [u8; 32] {
+    let mut contents = Contents::default();
+    let mut hasher = Sha256::new();
+    let now = key(entry, &mut contents);
+    for (time, held) in std::iter::once(now).chain(keys(entry, &mut contents)) {
+        hasher.update(time.and_utc().timestamp().to_le_bytes());
+        hasher.update(held);
+    }
+    hasher.finalize().into()
+}
+
 /// Trim every entry's history to the vault's `HistoryMaxItems`. The fork's
 /// merge does not, so repeated merges would grow the vault without bound -
 /// until the 250 MB save limit refuses to write it at all.
@@ -187,6 +241,16 @@ pub(crate) fn hold_the_same(
     [here, there]: &mut [Contents; 2],
 ) -> bool {
     key(one, here).1 == key(other, there).1
+}
+
+/// A digest of what the entry holds now and of each of its earlier versions,
+/// whenever they were made.
+#[cfg(test)]
+pub(crate) fn digests(entry: &EntryRef<'_>) -> Vec<[u8; 32]> {
+    let mut contents = Contents::default();
+    let now = key(entry, &mut contents);
+    let all = std::iter::once(now).chain(keys(entry, &mut contents));
+    all.map(|(_, held)| held).collect()
 }
 
 fn keys(entry: &EntryRef<'_>, contents: &mut Contents) -> Vec<Key> {
