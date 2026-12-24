@@ -492,9 +492,11 @@ pub fn compare(local: &Database, remote: &Database, known: &Known) -> ConflictRe
         .collect();
     plan.gone = deleted::gone(local, remote, known);
     let deleted = plan.gone.iter().filter(|gone| gone.is_asked());
+    let to_trash = has_a_trash_afterwards(local, remote, known);
     let sides = [local, remote];
-    questions
-        .extend(deleted.filter_map(|gone| ask::about_deleted(sides, gone, &mut judge.contents)));
+    questions.extend(
+        deleted.filter_map(|gone| ask::about_deleted(sides, gone, to_trash, &mut judge.contents)),
+    );
     let (group_conflicts, folders) = group_conflicts(local, remote, known, &mut plan.folders)
         .into_iter()
         .unzip();
@@ -1122,6 +1124,25 @@ fn custom_data_value(item: Option<&&CustomDataItem>) -> String {
     }
 }
 
+/// Whether the merged vault is going to have a trash. If that is asked too, it
+/// is as if not: what goes can be deleted for good then.
+fn has_a_trash_afterwards(local: &Database, remote: &Database, known: &Known) -> bool {
+    let [here, there] = [local, remote].map(|db| db.meta.recyclebin_enabled != Some(false));
+    if here == there {
+        return here;
+    }
+    let times = [local, remote].map(|db| db.meta.recyclebin_changed);
+    let is_open = known
+        .open
+        .contains(&Thing::Setting(question::Setting::Trash));
+    let winner = recycle_bin_winner(local, remote, timestamp_winner(times[0], times[1]));
+    match winner.filter(|_| !is_open) {
+        Some(Side::Local) => here,
+        Some(Side::Remote) => there,
+        None => false,
+    }
+}
+
 /// The bin decision, unless following it would quietly change what the user
 /// sees.
 ///
@@ -1188,12 +1209,14 @@ pub(crate) const GENERATED_CUSTOM_DATA: [&str; 2] = ["KPXC_RANDOM_SLUG", "_LAST_
 /// something is or which entries a person marked as favourites. They all
 /// start with `FerrisPass.`, exactly and case-sensitively.
 ///
-/// This version writes one kind, what is known of a deletion (see `deleted`),
-/// and reads no other. A difference there is never something its user did.
+/// This version writes three kinds: what was known of a deletion (see
+/// `deleted`), what somebody has answered, and what has stayed in the trash
+/// (see `answered`). A difference there is never something its user did.
 /// Compared, it became a question about values nobody using this version can
 /// judge, and whichever copy won took its markers along and dropped the
 /// other's. So markers take part in no comparison (see `compared_key`), and a
-/// merge keeps them from both copies (see `carry_markers`).
+/// merge keeps them from both copies (see `carry_markers` and
+/// `answered::unite`).
 fn is_ferrispass_marker(key: &str) -> bool {
     key.starts_with("FerrisPass.")
 }
@@ -1635,7 +1658,7 @@ fn is_future_dated(at: NaiveDateTime) -> bool {
 /// copy with 2099, so the attacker won every later comparison anyway and the
 /// user's next genuine edit looked older than the thing it replaced. A
 /// timestamp we already refused as evidence must not become our own.
-fn resolution_time(candidates: [Option<NaiveDateTime>; 2]) -> NaiveDateTime {
+fn resolution_time(candidates: impl IntoIterator<Item = Option<NaiveDateTime>>) -> NaiveDateTime {
     let now = now();
     let believable_max = candidates
         .into_iter()
@@ -1716,11 +1739,11 @@ pub fn apply(
 
     // What one side has deleted and the other one has changed first: the rest
     // is about what both have.
-    let to_trash = carry_out::gone(&mut merged, &mut source, &report.plan, answers)?;
+    let mut given = answered::Given::new();
+    let to_trash = carry_out::gone(&mut merged, &mut source, &report.plan, answers, &mut given)?;
     // Then what the versions of an entry decide, and what somebody has
     // answered. Later ones and one-sided additions are handled natively by
     // Database::merge.
-    let mut given = answered::Given::new();
     let settled = carry_out::entries(
         &mut merged,
         &mut source,
@@ -1785,11 +1808,16 @@ pub fn apply(
     }
 
     carry_markers(&mut merged, local, remote);
-    deleted::unite(&mut merged, [local, remote], &report.plan.gone);
+    deleted::keep_the_latest(&mut merged);
     reunite_recycle_bins(&mut merged, [local, remote]);
 
     history::apply(&mut merged, histories);
-    answered::unite(&mut merged, [local, remote], given);
+    let stayed = report
+        .plan
+        .gone
+        .iter()
+        .filter_map(deleted::Gone::has_stayed);
+    answered::unite(&mut merged, [local, remote], given, stayed);
     for gone in to_trash {
         carry_out::throw_away(&mut merged, gone);
     }

@@ -263,3 +263,55 @@ fn an_answer_about_a_folder_holds_as_well() {
         }
     }
 }
+
+/// Two people have answered one question in two ways. One of them has got the
+/// same content from another device since, with the time it was given there. An
+/// earlier answer has that time, and everybody knows it.
+#[test]
+fn an_answer_counts_although_its_version_has_another_time_now() {
+    let (ours, theirs, id) = two_passwords(Some(0));
+    let mut third = theirs.clone();
+    set(&mut third, id, 7, fields::PASSWORD, "third");
+    // The same answer to the first question, given twice.
+    let [first, again] = [20, 60].map(|at| answered_at(at, &ours, &theirs, Side::Local));
+    let one = answered_at(50, &third, &first, Side::Local);
+    let two = answered_at(55, &first, &third, Side::Local);
+    let two = without_a_word(&two, &again, id);
+    let time = |db: &Database| db.entry(id).expect("it").times.last_modification;
+    assert_eq!(time(&two), time(&again));
+    is_asked_about_its_password(&one, &two, id, "two answers");
+    // Not by the time of the last exchange either.
+    for minute in [52, 57, 58, 65] {
+        let known = Known::new(Some(at(minute)), []);
+        for (here, there) in [(&one, &two), (&two, &one)] {
+            let report = compare(here, there, &known);
+            assert_eq!(report.questions().len(), 1, "{minute}");
+        }
+    }
+}
+
+/// The vault keeps no versions, so an answer is known by its time only. Somebody
+/// who has not heard of it changes the password in the same second.
+#[test]
+fn a_change_in_the_second_of_an_answer_is_not_that_answer() {
+    let (ours, theirs, id) = two_passwords(Some(0));
+    let mut decided = answered_at(20, &ours, &theirs, Side::Local);
+    let that_second = decided.entry(id).expect("it").times.last_modification;
+    let root = decided.root().id();
+    relocate(&mut decided, id, 21, root);
+    let mut changed = theirs;
+    set(&mut changed, id, 20, fields::PASSWORD, "new");
+    let mut entry = changed.entry_mut(id).expect("it");
+    entry.times.last_modification = that_second;
+    let question = asked(&decided, &changed, &NOBODY_KNOWS());
+    assert_eq!(whats(&question), [What::Password]);
+    // Nothing says which of the two of that second was meant. So the other
+    // device can be asked once more, and then it is settled.
+    for side in [Side::Local, Side::Remote] {
+        let merged = answered_at(40, &decided, &changed, side);
+        let last = answered_at(50, &changed, &merged, Side::Remote);
+        assert_eq!(diff(&merged, &last).questions(), []);
+        let password = |db| value(db, id, fields::PASSWORD);
+        assert_eq!(password(&last), password(&merged));
+    }
+}

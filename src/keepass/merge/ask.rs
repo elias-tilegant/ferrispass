@@ -1,14 +1,14 @@
 //! Puts a question together from what the merge cannot decide.
 
 use keepass::db::{
-    AutoType, CustomDataValue, Database, EntryRef, GroupId, GroupRef, MemoryProtection, Value,
-    fields,
+    AutoType, CustomDataValue, Database, EntryRef, GroupId, GroupRef, MemoryProtection, Times,
+    Value, fields,
 };
 use uuid::Uuid;
 
 use super::common::told;
 use super::decide::{Content, EntryPlan, Place, other_side, stays};
-use super::deleted::{Gone, Item};
+use super::deleted::{Fate, Gone, Item};
 use super::parts::{Mix, Part, Parts, parts};
 use super::question::{
     Both, Deletion, Difference, Marks, Question, Setting, Shown, Text, Thing, What, Why, mark,
@@ -382,17 +382,28 @@ fn without_looks<'a>(entry: &'a EntryRef<'_>, contents: &mut Contents) -> Parts<
 pub(super) fn about_deleted(
     [local, remote]: [&Database; 2],
     gone: &Gone,
+    to_trash: bool,
     contents: &mut [Contents; 2],
 ) -> Option<Question> {
+    let Fate::Asked(news) = gone.fate else {
+        return None;
+    };
     let (holder, contents) = match gone.on {
         Side::Remote => (local, &mut contents[0]),
         Side::Local => (remote, &mut contents[1]),
     };
-    let to_trash = holder.meta.recyclebin_enabled != Some(false);
-    let deletion = |changed, entries| Deletion {
+    let deletion = |times: &Times, entries| Deletion {
         on: gone.on,
         at: Some(gone.at),
-        changed: told(changed),
+        is_changed: news.version,
+        is_moved: news.place,
+        changed: told(
+            if news.version || matches!(gone.item, Item::Entry(_)) && !news.place {
+                times.last_modification
+            } else {
+                times.location_changed
+            },
+        ),
         to_trash,
         entries,
     };
@@ -412,7 +423,7 @@ pub(super) fn about_deleted(
                 folder.name.clone(),
                 way_to(holder, above),
                 Vec::new(),
-                deletion(folder.times.location_changed, entries.len()),
+                deletion(&folder.times, entries.len()),
             )
         }
         Item::Entry(id) => {
@@ -435,7 +446,7 @@ pub(super) fn about_deleted(
                 entry.get(fields::TITLE).unwrap_or_default().to_string(),
                 way_to(holder, folder),
                 settled,
-                deletion(entry.times.last_modification, 1),
+                deletion(&entry.times, 1),
             )
         }
     };

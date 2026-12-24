@@ -191,16 +191,22 @@ impl Which {
     }
 }
 
-/// Changed or taken out of the trash on one side, deleted for good on the
-/// other.
+/// Changed or moved on one side, deleted for good on the other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Deletion {
     /// The side that has deleted it. Taking that side puts it into the trash.
     pub on: Side,
     pub at: Option<NaiveDateTime>,
-    /// When the other side has changed it.
+    /// What is in it is new to whoever has deleted it.
+    pub is_changed: bool,
+    /// It lies in another folder now, and whoever has deleted it did not know.
+    /// If neither is set, somebody has decided to keep it, or it was asked
+    /// about before.
+    pub is_moved: bool,
+    /// When the other side has changed it, or moved it if that is all.
     pub changed: Option<NaiveDateTime>,
-    /// `false` in a vault whose trash is switched off. There it is deleted.
+    /// `false` if the vault is not going to have a trash. Then it is deleted
+    /// for good.
     pub to_trash: bool,
     /// How many entries the answer is about: those in a folder, or one.
     pub entries: usize,

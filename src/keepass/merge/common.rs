@@ -111,6 +111,14 @@ impl<'l, 'c> Line<'l, 'c> {
         self.parts(at).get(&part).cloned()
     }
 
+    /// What the version of this time holds in a part, if there is one.
+    fn held_then(&mut self, time: i64, part: Part<&'l str>) -> Option<Option<Held<'l>>> {
+        match self.by_time.get(&time)?.as_slice() {
+            [at] => Some(self.held(*at, part)),
+            _ => None,
+        }
+    }
+
     /// The versions somebody has made the one of this time of. Those can be
     /// answers too. One that held something else than this one does not count.
     fn made_of(&mut self, time: i64, part: Part<&'l str>, held: &Option<Held<'l>>) -> Vec<i64> {
@@ -398,6 +406,18 @@ impl<'l> Lines<'l, '_> {
     /// one's too. For everything else what they hold has to do then.
     pub(super) fn about(&mut self, part: Part<&'l str>, is_secret: bool) -> Option<Story<'l>> {
         let [ours, theirs] = &mut self.0;
+        // Two people have answered one question in two ways.
+        let opposed = ours.answered.opposed_to(&theirs.answered);
+        let mut is_about_it = |choice: Choice| {
+            let [took, against] = [choice.took, choice.against].map(|time| {
+                let held = ours.held_then(time, part);
+                held.or_else(|| theirs.held_then(time, part))
+            });
+            took.is_none() || against.is_none() || took != against
+        };
+        if is_secret && opposed.into_iter().any(&mut is_about_it) {
+            return None;
+        }
         let here = told_by(ours, theirs, part, is_secret);
         let there = told_by(theirs, ours, part, is_secret);
         let (Some(from_here), Some(from_there)) = (&here.had, &there.had) else {

@@ -42,7 +42,7 @@ impl VaultDocument {
             return Err(MutationError::GroupNotInRecycleBin);
         }
         let mut gone = Gone::new();
-        note_what_goes(&group, &mut gone);
+        note_what_goes(&group, &mut gone, false);
         self.database
             .group_mut(group_id)
             .ok_or(MutationError::GroupNotFound)?
@@ -59,18 +59,23 @@ impl VaultDocument {
 
 /// Each time is later than the last change of what it is about. A merge that
 /// found the deletion older would bring the entry back.
-fn note_what_goes(group: &GroupRef<'_>, gone: &mut Gone) {
+fn note_what_goes(group: &GroupRef<'_>, gone: &mut Gone, is_along: bool) {
     let after = |times: &keepass::db::Times| {
         next_change_time([times.last_modification, times.location_changed])
     };
     let at = after(&group.times);
-    gone.push((group.id().uuid(), at, Record::of_folder(group, at)));
+    let mut record = Record::of_folder(group, at);
+    if is_along {
+        record = record.with_its_folder();
+    }
+    gone.push((group.id().uuid(), at, record));
     gone.extend(group.entries().map(|entry| {
         let at = after(&entry.times);
-        (entry.id().uuid(), at, Record::of_entry(&entry, at))
+        let record = Record::of_entry(&entry, at).with_its_folder();
+        (entry.id().uuid(), at, record)
     }));
     for folder in group.groups() {
-        note_what_goes(&folder, gone);
+        note_what_goes(&folder, gone, true);
     }
 }
 

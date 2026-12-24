@@ -13,7 +13,7 @@ use keepass::db::{EntryId, EntryRef, GroupId, GroupRef, Times};
 
 use super::answered::{Answered, seconds};
 use super::common::{Line, Lines, line_of, told};
-use super::deleted::Gone;
+use super::deleted::{Fate, Gone};
 use super::parts::{Mix, Part, Weighed, differing, is_secret, parts, weigh};
 use super::question::{Known, Reason, Thing, Why};
 use super::{
@@ -198,6 +198,7 @@ impl Judge<'_> {
             is_secret(part, &every)
         };
         let changed = self.changed(times);
+        let changed = changed.filter(|side| self.was_shared(other_side(*side), &versions));
         let [our_contents, their_contents] = &mut self.contents;
         let mut lines = Lines([
             Line::new(&versions[0], our_contents),
@@ -294,6 +295,37 @@ impl Judge<'_> {
         (theirs? < together - MAX_CLOCK_SKEW).then_some(Side::Local)
     }
 
+    /// Whether this side can be as it was at the last exchange, as its time
+    /// says. Then the other one had the same, and still has it if anything is
+    /// left from before that. The clock that dated the exchange can have been
+    /// ahead, and a device that was offline then can have sent something since.
+    fn was_shared(&mut self, side: Side, versions: &[Vec<EntryRef<'_>>; 2]) -> bool {
+        let (this, other) = match side {
+            Side::Local => (0, 1),
+            Side::Remote => (1, 0),
+        };
+        let [Some(now), Some(other_now)] = [this, other].map(|side| versions[side].last()) else {
+            return true;
+        };
+        let answered = [now, other_now].map(Answered::of_entry);
+        if !answered[1].knows_all_of(&answered[0]) {
+            return false;
+        }
+        let together = self.known.together;
+        let is_from_before = |version: &EntryRef<'_>| {
+            let changed = told(version.times.last_modification);
+            changed.is_some() && changed < together
+        };
+        if !versions[other].iter().any(is_from_before) {
+            return true;
+        }
+        let holds = parts(now, &mut self.contents[this]);
+        let contents = &mut self.contents[other];
+        versions[other]
+            .iter()
+            .any(|version| parts(version, contents) == holds)
+    }
+
     /// Both hold the same with two times. The library takes the later one. If
     /// one side knows the version of the other, its own time counts, or a
     /// decision could look like the version from before it.
@@ -335,7 +367,11 @@ pub(super) fn stays<S>(
     contents: &mut [Contents; 2],
 ) -> bool {
     let mut picks = mix.picks.iter();
-    let is_mixed = mix.tags.is_some() || picks.any(|(_, side)| *side == loses);
+    // A move that nobody believes stays as a version of its own as well.
+    let moved = entries.map(|entry| entry.times.location_changed);
+    let is_mixed = mix.tags.is_some()
+        || picks.any(|(_, side)| *side == loses)
+        || moved.into_iter().flatten().any(is_future_dated);
     history::would_stay(entries, loses, is_mixed, contents)
 }
 
@@ -408,6 +444,12 @@ impl Moves {
             earlier: Vec::new(),
             answered: Answered::of_folder(folder),
         }
+    }
+
+    /// Whether one of two people was asked about a deletion and has kept it,
+    /// and the other one has agreed to it.
+    fn is_against(&self, other: &Self) -> bool {
+        self.answered.is_against(&other.answered) || other.answered.is_against(&self.answered)
     }
 
     /// Whether somebody has answered here about the last move of the other
@@ -506,6 +548,11 @@ fn place(
     }
     let later = timestamp_winner(times[0], times[1]);
     let [here, there] = [ours, theirs].map(Moves::of);
+    if here.is_against(&there) {
+        // Also if one of the two is in the trash. Nothing would be lost, but
+        // two people have said opposite things.
+        return Some(Place::Asked(Why::of(times, false)));
+    }
     let (known, is_open) = Moves::ahead([&here, &there], is_open);
     let winner = match known.or(later) {
         Some(winner) if known.is_some() || !is_open || is_live != [true; 2] => winner,
@@ -543,6 +590,9 @@ pub(super) fn place_of_folder(
 ) -> Option<Result<FolderPlan, Why>> {
     let times = [ours, theirs].map(|folder| told(folder.times.location_changed));
     let [here, there] = [ours, theirs].map(Moves::of_folder);
+    if here.is_against(&there) {
+        return Some(Err(Why::of(times, false)));
+    }
     let (known, is_open) = Moves::ahead([&here, &there], is_open);
     if let Some(winner) = known {
         let plan = FolderPlan {
@@ -604,6 +654,9 @@ impl Plan {
                 .folders
                 .iter()
                 .any(|folder| folder.winner == Side::Local)
-            || self.gone.iter().any(|gone| gone.on == Side::Remote)
+            || self
+                .gone
+                .iter()
+                .any(|gone| gone.on == Side::Remote && gone.fate != Fate::Goes)
     }
 }

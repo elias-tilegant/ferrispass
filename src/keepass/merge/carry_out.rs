@@ -6,10 +6,11 @@
 //! attachments and pictures mean what they say, and another device that still
 //! has one of them recognizes it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDateTime;
 use keepass::db::{Database, EntryId, EntryMut, EntryRef, GroupId, Icon, Times, Value};
+use uuid::Uuid;
 
 use super::answered::{Answer, Given};
 use super::common::told;
@@ -361,6 +362,7 @@ pub(super) fn gone<'p>(
     theirs: &mut Database,
     plan: &'p Plan,
     answers: &Answers,
+    given: &mut Given,
 ) -> Result<Vec<&'p Gone>, ApplyError> {
     let mut to_trash = Vec::new();
     for gone in &plan.gone {
@@ -370,6 +372,9 @@ pub(super) fn gone<'p>(
         }
         let goes = gone.is_asked() && answered(gone, answers)? == gone.on;
         deleted::keep([&mut *ours, &mut *theirs], gone, gone.is_asked() && !goes);
+        if gone.is_asked() {
+            gone.answer(goes, given);
+        }
         if goes {
             to_trash.push(gone);
         }
@@ -385,27 +390,37 @@ fn answered(gone: &Gone, answers: &Answers) -> Result<Side, ApplyError> {
 /// Somebody has decided that it goes. Into the trash, so that they can take it
 /// back. A vault without a trash deletes for good.
 pub(super) fn throw_away(merged: &mut Database, gone: &Gone) {
+    if merged.meta.recyclebin_enabled == Some(false) {
+        let mut deletion = Deletion {
+            merged,
+            deletions: gone.items().map(|(item, at)| (item.uuid(), at)).collect(),
+            records: Vec::new(),
+        };
+        match gone.item {
+            Item::Entry(id) => deletion.entry(id, false),
+            Item::Folder(id) => deletion.folder(id, false),
+        }
+        let records = std::mem::take(&mut deletion.records);
+        deleted::note(merged, records);
+        return;
+    }
     match gone.item {
         Item::Entry(id) => throw_entry_away(merged, id, gone.at),
         Item::Folder(id) => throw_folder_away(merged, id, gone.at),
     }
 }
 
-/// `gone_at` is when the other side has deleted it. What happens now is later.
-fn throw_folder_away(merged: &mut Database, id: GroupId, gone_at: NaiveDateTime) {
+/// Later than every time it has, and than its deletion on the other side.
+fn after(times: &Times, deletion: Option<NaiveDateTime>) -> NaiveDateTime {
+    resolution_time([times.last_modification, times.location_changed, deletion])
+}
+
+fn throw_folder_away(merged: &mut Database, id: GroupId, deletion: NaiveDateTime) {
     let Some(folder) = merged.group(id) else {
         return;
     };
-    let times = [
-        folder.times.last_modification,
-        folder.times.location_changed,
-    ];
     let above = folder.parent().map(|above| above.id());
-    let at = resolution_time([times[0].max(times[1]), Some(gone_at)]);
-    if merged.meta.recyclebin_enabled == Some(false) {
-        delete_all_in(merged, id, at);
-        return;
-    }
+    let at = after(&folder.times, Some(deletion));
     let bin = ensure_recycle_bin(merged);
     if group_is_within(merged, id, bin) || group_is_within(merged, bin, id) {
         return;
@@ -419,17 +434,12 @@ fn throw_folder_away(merged: &mut Database, id: GroupId, gone_at: NaiveDateTime)
     }
 }
 
-fn throw_entry_away(merged: &mut Database, id: EntryId, gone_at: NaiveDateTime) {
+fn throw_entry_away(merged: &mut Database, id: EntryId, deletion: NaiveDateTime) {
     let Some(entry) = merged.entry(id) else {
         return;
     };
     let above = entry.parent().id();
-    let times = [entry.times.last_modification, entry.times.location_changed];
-    let at = resolution_time([times[0].max(times[1]), Some(gone_at)]);
-    if merged.meta.recyclebin_enabled == Some(false) {
-        delete_entry(merged, id, at);
-        return;
-    }
+    let at = after(&entry.times, Some(deletion));
     let bin = ensure_recycle_bin(merged);
     if group_is_within(merged, above, bin) {
         return;
@@ -444,34 +454,57 @@ fn throw_entry_away(merged: &mut Database, id: EntryId, gone_at: NaiveDateTime) 
     }
 }
 
-fn delete_entry(merged: &mut Database, id: EntryId, at: NaiveDateTime) {
-    let Some(entry) = merged.entry(id) else {
-        return;
-    };
-    let record = Record::of_entry(&entry, at);
-    if let Some(entry) = merged.entry_mut(id) {
-        history::delete(entry);
-    }
-    merged.deleted_objects.insert(id.uuid(), Some(at));
-    deleted::note(merged, [(id.uuid(), record)]);
+/// Deletes for good, and writes down what was known then.
+struct Deletion<'m> {
+    merged: &'m mut Database,
+    /// When the other side has deleted these.
+    deletions: HashMap<Uuid, NaiveDateTime>,
+    records: Vec<(Uuid, Record)>,
 }
 
-fn delete_all_in(merged: &mut Database, id: GroupId, at: NaiveDateTime) {
-    let Some(folder) = merged.group(id) else {
-        return;
-    };
-    let entries: Vec<EntryId> = folder.entries().map(|entry| entry.id()).collect();
-    let folders: Vec<GroupId> = folder.groups().map(|folder| folder.id()).collect();
-    let record = Record::of_folder(&folder, at);
-    for entry in entries {
-        delete_entry(merged, entry, at);
+impl Deletion<'_> {
+    fn entry(&mut self, id: EntryId, is_along: bool) {
+        let Some(entry) = self.merged.entry(id) else {
+            return;
+        };
+        let deletion = self.deletions.get(&id.uuid()).copied();
+        let at = after(&entry.times, deletion);
+        let record = Record::of_entry(&entry, at);
+        if let Some(entry) = self.merged.entry_mut(id) {
+            history::delete(entry);
+        }
+        self.note(id.uuid(), at, record, is_along);
     }
-    for folder in folders {
-        delete_all_in(merged, folder, at);
+
+    fn folder(&mut self, id: GroupId, is_along: bool) {
+        let Some(folder) = self.merged.group(id) else {
+            return;
+        };
+        let entries: Vec<EntryId> = folder.entries().map(|entry| entry.id()).collect();
+        let folders: Vec<GroupId> = folder.groups().map(|folder| folder.id()).collect();
+        let deletion = self.deletions.get(&id.uuid()).copied();
+        let at = after(&folder.times, deletion);
+        let record = Record::of_folder(&folder, at);
+        for entry in entries {
+            self.entry(entry, true);
+        }
+        for folder in folders {
+            self.folder(folder, true);
+        }
+        if let Some(folder) = self.merged.group_mut(id) {
+            folder.remove();
+        }
+        self.note(id.uuid(), at, record, is_along);
     }
-    if let Some(folder) = merged.group_mut(id) {
-        folder.remove();
+
+    fn note(&mut self, id: Uuid, at: NaiveDateTime, mut record: Record, is_along: bool) {
+        if is_along {
+            record = record.with_its_folder();
+        }
+        if let Some(deletion) = self.deletions.get(&id) {
+            record = record.as_the_answer_to(*deletion);
+        }
+        self.merged.deleted_objects.insert(id, Some(at));
+        self.records.push((id, record));
     }
-    merged.deleted_objects.insert(id.uuid(), Some(at));
-    deleted::note(merged, [(id.uuid(), record)]);
 }
