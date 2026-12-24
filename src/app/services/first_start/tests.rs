@@ -77,6 +77,19 @@ fn bench_with(settings: Settings, cx: &mut TestAppContext) -> Bench {
 }
 
 impl Bench {
+    /// The dialog needs a window to be on, and that one in front.
+    fn print(&self, cx: &mut TestAppContext) {
+        let window = match cx.update(|cx| cx.windows()).first() {
+            Some(window) => *window,
+            None => cx.add_empty_window().update(|window, _| {
+                window.activate_window();
+                window.window_handle()
+            }),
+        };
+        cx.run_until_parked();
+        self.act(cx, |service, cx| service.print_sheet(window, cx));
+    }
+
     fn act<R>(
         &self,
         cx: &mut TestAppContext,
@@ -150,9 +163,10 @@ fn from_nothing_to_an_unlocked_vault_and_a_sheet(cx: &mut TestAppContext) {
             .read_with(cx, |state, _| state.may_offer_touch_id(&file("Neu")))
     );
 
-    app.act(cx, FirstStartService::print_sheet);
+    app.print(cx);
     cx.run_until_parked();
-    assert_eq!(PRINTED.take(), ["Emergency sheet Neu"]);
+    let on = cx.update(|cx| cx.windows()[0]);
+    assert_eq!(PRINTED.take(), [("Emergency sheet Neu".to_owned(), on)]);
     answer_the_dialog(true);
     cx.run_until_parked();
     assert!(app.flow(cx, FirstStart::has_sheet));
@@ -209,10 +223,10 @@ fn one_dialog_at_a_time_and_only_paper_counts(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     for prints in [false, true] {
-        app.act(cx, FirstStartService::print_sheet);
-        app.act(cx, FirstStartService::print_sheet);
+        app.print(cx);
+        app.print(cx);
         cx.run_until_parked();
-        app.act(cx, FirstStartService::print_sheet);
+        app.print(cx);
         cx.run_until_parked();
         assert_eq!(PRINTED.take().len(), 1);
         assert!(!app.flow(cx, FirstStart::has_sheet), "it is only open");
@@ -368,6 +382,19 @@ fn without_a_new_vault_the_page_says_why_and_no_file_comes(cx: &mut TestAppConte
     assert_eq!(app.step(cx), Step::Place);
     assert!(app.flow(cx, |flow| flow.failure().is_some()));
     assert!(app.act(cx, |service, _| service.waiting.is_none()));
+}
+
+/// Whoever went on wants no print dialog over the next page.
+#[gpui::test]
+fn a_print_dialog_is_for_the_page_with_the_sheet(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.up_to_the_button("Schon weiter", cx);
+    app.act(cx, FirstStartService::check);
+    cx.run_until_parked();
+    app.print(cx);
+    app.act(cx, |service, cx| service.act(cx, FirstStart::sheet_done));
+    cx.run_until_parked();
+    assert!(PRINTED.take().is_empty());
 }
 
 /// The main window must not come up over the first pages.

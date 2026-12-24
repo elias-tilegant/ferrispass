@@ -236,6 +236,19 @@ fn there_is_one_window(cx: &mut TestAppContext) {
     assert_eq!((cx.windows().len(), handle(cx)), (2, first));
 }
 
+/// The titles of what a print dialog came up for since the last look. Each
+/// has to be on this window.
+fn printed(cx: &mut TestAppContext) -> Vec<String> {
+    let here = handle(cx);
+    let printed = PRINTED.take().into_iter();
+    printed
+        .map(|(title, on)| {
+            assert_eq!(on, here);
+            title
+        })
+        .collect()
+}
+
 /// Rule 2: ⌘W and the red button close it, and it alone. The next ⌘W is about
 /// the main window again, and that one locks.
 #[gpui::test]
@@ -608,7 +621,7 @@ fn a_new_password_wants_a_new_sheet(cx: &mut TestAppContext) {
     assert!(says(cx, &old));
     assert!(PRINTED.take().is_empty(), "nobody has asked for one");
     press_on(cx, &print);
-    assert_eq!(PRINTED.take(), ["Emergency sheet Work"]);
+    assert_eq!(printed(cx), ["Emergency sheet Work"]);
     answer_the_dialog(true);
     cx.run_until_parked();
     // It has been said once the page is left. The sheet stays, also when the
@@ -622,7 +635,54 @@ fn a_new_password_wants_a_new_sheet(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     press_on(cx, &print);
-    assert_eq!(PRINTED.take(), ["Emergency sheet Work"]);
+    assert_eq!(printed(cx), ["Emergency sheet Work"]);
+}
+
+/// The dialog comes up a moment later. By then the page can be another one, the
+/// window behind another one or in the Dock, or everything locked.
+#[gpui::test]
+fn a_print_dialog_comes_up_only_where_it_is_wanted(cx: &mut TestAppContext) {
+    type Between = fn(&mut SettingsView, &mut Window, &mut Context<SettingsView>);
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    let print_and = |between: Between, cx: &mut TestAppContext| {
+        app.unlock(cx, "Work");
+        app.open(cx, vault("Work"));
+        with(cx, |view, window, cx| {
+            view.run(vault_vm::Act::PrintSheet, &path("Work"), window, cx);
+            between(view, window, cx);
+        });
+        let printed = printed(cx).len();
+        assert_eq!(with(cx, |view, _, _| view.prints), printed == 1);
+        printed
+    };
+    let ways: [(&str, Between); 2] = [
+        ("another page", |view, window, cx| {
+            view.go_to(Place::App(Page::General), window, cx);
+        }),
+        ("a lock", |_, _, cx| {
+            cx.defer(|cx| lock::lock_all(lock::LockReason::Idle, cx));
+        }),
+    ];
+    for (what, between) in ways {
+        assert_eq!(print_and(between, cx), 0, "{what}");
+    }
+    let front = |_, window: &mut Window, _: &mut App| window.activate_window();
+    app.main.update(cx, front).expect("the main window");
+    cx.run_until_parked();
+    with(cx, |view, window, cx| {
+        view.run(vault_vm::Act::PrintSheet, &path("Work"), window, cx);
+    });
+    assert_eq!(printed(cx).len(), 0, "another window");
+    // Pressed twice, there is one.
+    let twice: Between = |view, window, cx| {
+        view.run(vault_vm::Act::PrintSheet, &path("Work"), window, cx);
+    };
+    assert_eq!(print_and(twice, cx), 1);
+    answer_the_dialog(false);
+    cx.run_until_parked();
+    assert_eq!(print_and(|_, _, _| {}, cx), 1);
+    answer_the_dialog(false);
 }
 
 /// Rule 4: whichever way the field goes, nothing that was typed stays, and

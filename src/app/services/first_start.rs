@@ -19,7 +19,7 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui::{App, AppContext as _, Context, Entity, Global, Subscription};
+use gpui::{AnyWindowHandle, App, AppContext as _, Context, Entity, Global, Subscription};
 
 use super::emergency_sheet;
 use super::join::{JoinService, Joined};
@@ -273,14 +273,19 @@ impl FirstStartService {
             .map(|vault| emergency_sheet::for_vault(vault.file()))
     }
 
-    /// Opens the print dialog, one at a time. The page stays, because now
-    /// somebody has to write.
-    pub fn print_sheet(&mut self, cx: &mut Context<Self>) {
+    /// Opens the print dialog on `window`, one at a time. The page stays,
+    /// because now somebody has to write.
+    pub fn print_sheet(&mut self, window: AnyWindowHandle, cx: &mut Context<Self>) {
         let Some(sheet) = self.sheet().filter(|_| !self.is_printing) else {
             return;
         };
         self.is_printing = true;
-        let printed = emergency_sheet::print(&sheet, cx);
+        let this = cx.weak_entity();
+        let is_wanted = move |cx: &App| {
+            this.upgrade()
+                .is_some_and(|this| this.read(cx).flow.step() == Step::Sheet)
+        };
+        let printed = emergency_sheet::print(&sheet, window, is_wanted, cx);
         cx.spawn(async move |service, cx| {
             let is_out = printed.await;
             let _ = service.update(cx, |service, cx| {
