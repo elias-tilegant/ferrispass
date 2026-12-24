@@ -145,7 +145,12 @@ impl Run {
     /// A sync can come at any time, also under a dialog or a question.
     fn a_sync_comes(&mut self, cx: &mut TestAppContext) -> May {
         let ids: Vec<_> = self.in_file.keys().cloned().collect();
-        let id = self.dice.of(&ids);
+        let entry = self.app.view.read_with(cx, |view, _| {
+            let entry = view.editor.as_ref().and_then(|form| form.entry.clone());
+            entry.map(|entry| entry.as_str().to_string())
+        });
+        let mine = entry.filter(|entry| ids.contains(entry) && self.dice.below(2) == 0);
+        let id = mine.unwrap_or_else(|| self.dice.of(&ids));
         let notes = format!("elsewhere {}", self.done.len());
         self.done.push(format!("a sync brings {id}"));
         let theirs = |fields: &mut EntryDraft| fields.notes = notes.clone();
@@ -187,7 +192,13 @@ impl Run {
     }
 
     fn step(&mut self, cx: &mut TestAppContext) -> May {
-        if self.sync_is_left && self.dice.below(24) == 0 {
+        // After a save that failed there is something it can take away.
+        let has_failed = self.app.view.read_with(cx, |view, _| {
+            let state = view.editor.as_ref().map(|form| form.state);
+            matches!(state, Some(EditorState::NotSaved(_)))
+        });
+        let odds = if has_failed { 3 } else { 24 };
+        if self.sync_is_left && self.dice.below(odds) == 0 {
             self.sync_is_left = false;
             return self.a_sync_comes(cx);
         }
