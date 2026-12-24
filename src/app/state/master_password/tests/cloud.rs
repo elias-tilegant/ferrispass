@@ -741,7 +741,7 @@ fn no_first_copy_leaves_no_old_key(cx: &mut TestAppContext) {
             }
             let error = crate::sync::service::ServiceError::LocalVault("no".into());
             let session = session.expect("unlocked");
-            state.apply_icloud_publish_result(&file.path, session, operation, Err(error));
+            state.apply_icloud_publish_result(&file.path, session, operation, Err(error.into()));
         });
         assert_eq!(former_keys(&app, &file, cx), 0, "cancelled: {cancelled}");
     }

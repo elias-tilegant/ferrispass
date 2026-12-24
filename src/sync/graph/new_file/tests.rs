@@ -633,9 +633,9 @@ fn a_copy_that_nothing_leads_to_goes_again() {
         }
         let error = local.copies().unwrap_err();
         assert_eq!(matches!(error, NotCopied::Before(_)), is_known, "{error}");
-        if let NotCopied::CopyStays { web_url, .. } = &error {
-            assert_eq!(web_url, "https://web");
-            assert!(error.to_string().contains("can still be in OneDrive"));
+        if let NotCopied::CopyStays { place, .. } = &error {
+            assert_eq!(place, "https://web");
+            assert!(error.to_string().contains("can still be there"));
         }
         assert_eq!(there.file().is_none(), is_gone);
         let is_asked = !matches!(odd, Some(Odd::Refused(_)));

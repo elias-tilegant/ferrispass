@@ -240,26 +240,42 @@ fn published_or_conflict(written: &[u8], after: ICloudRead) -> Result<ICloudRead
 }
 
 /// Publish a new remote without ever replacing a file that appeared after
-/// the save panel closed.
+/// the save panel closed. The folder is made if only that one is missing.
+///
+/// After an error nothing of it is left, unless somebody else has changed the
+/// file by then.
 pub fn create_remote(path: &Path, bytes: &[u8]) -> Result<ICloudRead, ICloudError> {
     #[cfg(test)]
     if let Some(answer) = super::test_cloud::create(bytes) {
         return answer;
     }
     validate_kdbx_path(path)?;
-    if path.exists() {
+    if crate::keepass::create::is_taken(path) {
         return Err(io_error(
             path,
             io::Error::new(io::ErrorKind::AlreadyExists, "remote vault already exists"),
         ));
     }
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    if !is_icloud_item(parent) {
-        return Err(ICloudError::NotICloud);
-    }
     crate::keepass::limits::validate_kdbx_size(bytes.len() as u64)
         .map_err(|source| io_error(path, source))?;
+    let folder = path.parent().unwrap_or_else(|| Path::new("."));
+    let is_new = match fs::create_dir(folder) {
+        Ok(()) => true,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
+        Err(error) => return Err(io_error(folder, error)),
+    };
+    let created = create_in(folder, path, bytes);
+    if created.is_err() && is_new {
+        // Only while it is empty.
+        let _ = fs::remove_dir(folder);
+    }
+    created
+}
 
+fn create_in(folder: &Path, path: &Path, bytes: &[u8]) -> Result<ICloudRead, ICloudError> {
+    if !is_icloud_item(folder) {
+        return Err(ICloudError::NotICloud);
+    }
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -276,12 +292,38 @@ pub fn create_remote(path: &Path, bytes: &[u8]) -> Result<ICloudRead, ICloudErro
         return Err(io_error(path, source));
     }
     drop(file);
-    if !is_icloud_item(path) {
-        let _ = fs::remove_file(path);
-        return Err(ICloudError::NotICloud);
+    let created = match is_icloud_item(path) {
+        true => create_bookmark(path)
+            .and_then(|bookmark| read(&bookmark))
+            .and_then(|after| published_or_conflict(bytes, after)),
+        false => Err(ICloudError::NotICloud),
+    };
+    if created.is_err() {
+        let _ = remove_unchanged(path, &revision(bytes));
     }
-    let bookmark = create_bookmark(path)?;
-    read(&bookmark)
+    created
+}
+
+/// Deletes a copy that was just made, if it still has the content of `revision`.
+/// Otherwise it is in use, and this is a [`ICloudError::Conflict`]. One that is
+/// gone already is fine.
+pub fn take_back(bookmark: &str, revision: &str) -> Result<(), ICloudError> {
+    #[cfg(test)]
+    if let Some(answer) = super::test_cloud::take_back(revision) {
+        return answer;
+    }
+    match resolve_bookmark(bookmark) {
+        Ok((path, _)) => remove_unchanged(&path, revision),
+        Err(ICloudError::Missing) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn remove_unchanged(path: &Path, revision: &str) -> Result<(), ICloudError> {
+    match platform::coordinated_remove(path, revision) {
+        Err(ICloudError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
 }
 
 fn validate_existing_remote(path: &Path) -> Result<(), ICloudError> {
@@ -431,19 +473,12 @@ mod platform {
         expected_revision: &str,
         bytes: &[u8],
     ) -> Result<(), ICloudError> {
-        let target = url(path_value);
-        let expected_revision = expected_revision.to_string();
         let bytes = bytes.to_vec();
-        let result = Arc::new(Mutex::new(None));
-        let result_for_block = Arc::clone(&result);
-        let writer = RcBlock::new(move |coordinated_url: NonNull<NSURL>| {
-            let coordinated_url = unsafe { coordinated_url.as_ref() };
-            let value = path(coordinated_url).and_then(|target_path| {
-                let current = std::fs::read(&target_path)
-                    .map_err(|source| super::io_error(&target_path, source))?;
-                if revision(&current) != expected_revision {
-                    return Err(ICloudError::Conflict);
-                }
+        coordinated_write(
+            path_value,
+            expected_revision,
+            NSFileCoordinatorWritingOptions::ForReplacing,
+            move |target_path| {
                 let mut temp_name = target_path.as_os_str().to_owned();
                 temp_name.push(format!(".ferrispass-{}.tmp", std::process::id()));
                 let temp = PathBuf::from(temp_name);
@@ -459,13 +494,50 @@ mod platform {
                     file.write_all(&bytes)
                         .and_then(|()| file.sync_all())
                         .map_err(|source| super::io_error(&temp, source))?;
-                    std::fs::rename(&temp, &target_path)
-                        .map_err(|source| super::io_error(&target_path, source))
+                    std::fs::rename(&temp, target_path)
+                        .map_err(|source| super::io_error(target_path, source))
                 })();
                 if write.is_err() {
                     let _ = std::fs::remove_file(&temp);
                 }
                 write
+            },
+        )
+    }
+
+    pub(super) fn coordinated_remove(
+        path_value: &Path,
+        expected_revision: &str,
+    ) -> Result<(), ICloudError> {
+        coordinated_write(
+            path_value,
+            expected_revision,
+            NSFileCoordinatorWritingOptions::ForDeleting,
+            |target| std::fs::remove_file(target).map_err(|source| super::io_error(target, source)),
+        )
+    }
+
+    /// Runs `write` while macOS keeps iCloud Drive away from the file, and only
+    /// if it has the content of `expected_revision` then.
+    fn coordinated_write(
+        path_value: &Path,
+        expected_revision: &str,
+        options: NSFileCoordinatorWritingOptions,
+        write: impl Fn(&Path) -> Result<(), ICloudError> + 'static,
+    ) -> Result<(), ICloudError> {
+        let target = url(path_value);
+        let expected_revision = expected_revision.to_string();
+        let result = Arc::new(Mutex::new(None));
+        let result_for_block = Arc::clone(&result);
+        let writer = RcBlock::new(move |coordinated_url: NonNull<NSURL>| {
+            let coordinated_url = unsafe { coordinated_url.as_ref() };
+            let value = path(coordinated_url).and_then(|target_path| {
+                let current = std::fs::read(&target_path)
+                    .map_err(|source| super::io_error(&target_path, source))?;
+                if revision(&current) != expected_revision {
+                    return Err(ICloudError::Conflict);
+                }
+                write(&target_path)
             });
             *result_for_block
                 .lock()
@@ -475,7 +547,7 @@ mod platform {
         let mut error: Option<objc2::rc::Retained<NSError>> = None;
         coordinator.coordinateWritingItemAtURL_options_error_byAccessor(
             &target,
-            NSFileCoordinatorWritingOptions::ForReplacing,
+            options,
             Some(&mut error),
             &writer,
         );
@@ -525,6 +597,13 @@ mod platform {
     ) -> Result<(), ICloudError> {
         Err(ICloudError::Unsupported)
     }
+
+    pub(super) fn coordinated_remove(
+        _path: &Path,
+        _expected_revision: &str,
+    ) -> Result<(), ICloudError> {
+        Err(ICloudError::Unsupported)
+    }
 }
 
 #[cfg(test)]
@@ -535,6 +614,63 @@ mod tests {
     fn revisions_are_content_addressed() {
         assert_eq!(revision(b"same"), revision(b"same"));
         assert_ne!(revision(b"same"), revision(b"different"));
+    }
+
+    /// A folder of this test stands for iCloud Drive.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_new_copy_makes_its_folder_and_leaves_nothing_after_an_error() {
+        let mac = tempfile::tempdir().expect("a folder");
+        let at = |path: &str| mac.path().join(path);
+        for folder in ["drive", "elsewhere"] {
+            fs::create_dir(at(folder)).expect("a folder");
+        }
+        fake_drive::add(&at("drive"));
+
+        let made = create_remote(&at("drive/FerrisPass/Haus.kdbx"), b"ours").expect("a copy");
+        assert_eq!(
+            (&*made.bytes, made.revision),
+            (&b"ours"[..], revision(b"ours"))
+        );
+        assert_eq!(fs::read(&made.path).expect("the copy"), b"ours");
+
+        let not_there = create_remote(&at("elsewhere/FerrisPass/Haus.kdbx"), b"ours");
+        assert!(matches!(not_there, Err(ICloudError::NotICloud)));
+        assert!(!at("elsewhere/FerrisPass").exists());
+        let no_way = create_remote(&at("drive/no/way/Haus.kdbx"), b"ours");
+        assert!(matches!(no_way, Err(ICloudError::Io { .. })));
+        assert!(!at("drive/no").exists());
+
+        // Up to macOS 13, the second one is a file that is not on this Mac.
+        fs::write(at("drive/FerrisPass/.Team.kdbx.icloud"), "").expect("a file");
+        for name in ["Haus", "Team"] {
+            let path = at("drive/FerrisPass").join(format!("{name}.kdbx"));
+            let taken = create_remote(&path, b"another one").expect_err("the name is taken");
+            let ICloudError::Io { source, .. } = taken else {
+                panic!("{taken}");
+            };
+            assert_eq!(source.kind(), io::ErrorKind::AlreadyExists);
+        }
+        assert_eq!(fs::read(&made.path).expect("the copy"), b"ours");
+        assert!(!at("drive/FerrisPass/Team.kdbx").exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_copy_is_taken_back_only_while_nobody_has_changed_it() {
+        let drive = tempfile::tempdir().expect("a folder");
+        fake_drive::add(drive.path());
+        let path = drive.path().join("Haus.kdbx");
+        let made = create_remote(&path, b"ours").expect("a copy");
+        let take_back = || take_back(&made.refreshed_bookmark, &made.revision);
+        fs::write(&path, "from another Mac").expect("it is changed");
+        assert!(matches!(take_back(), Err(ICloudError::Conflict)));
+        assert_eq!(fs::read(&path).expect("it stays"), b"from another Mac");
+        fs::write(&path, "ours").expect("it is as before");
+        take_back().expect("it goes");
+        assert!(!path.exists());
+        take_back().expect("it is gone already");
+        assert!(drive.path().exists());
     }
 
     #[test]

@@ -848,7 +848,7 @@ impl AppState {
             }) else {
                 return Ok(None);
             };
-            Ok::<_, crate::sync::service::ServiceError>(Some((result?, key)))
+            Ok::<_, crate::sync::service::NotCopied>(Some((result?, key)))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -881,7 +881,7 @@ impl AppState {
         local_path: &Path,
         session: SyncSession,
         generation: u64,
-        result: Result<Option<(SyncConfig, KeyNumber)>, crate::sync::service::ServiceError>,
+        result: Result<Option<(SyncConfig, KeyNumber)>, crate::sync::service::NotCopied>,
     ) {
         self.connection_ended(generation);
         if !self.connect_operations.is_current(generation) {
