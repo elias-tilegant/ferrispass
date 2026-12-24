@@ -180,6 +180,7 @@ impl MainView {
         self.close_menu(window, cx);
         self.menu = Some(OpenMenu { kind, at: Some(at) });
         self.menu_scroll.scroll_to_item(at);
+        self.opens_over_the_page();
         window.focus(&self.menu_focus, cx);
         self.menu_changed(kind, cx);
     }
@@ -230,6 +231,7 @@ impl MainView {
             kind: MenuKind::Row,
             at,
         });
+        self.opens_over_the_page();
         window.focus(&self.menu_focus, cx);
         self.menu_changed(MenuKind::Row, cx);
         self.draw_sidebar(cx);

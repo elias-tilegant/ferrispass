@@ -1299,6 +1299,16 @@ const TOKENS: &[&str] = &[
     "Zugang für das Skript: xK9fQ2mZ7rT4vB1n, bis März",
     // The key of a program somebody bought.
     "XK9F2-Q2MZ7-7RT4V-VB1N8-H3J6K",
+    // At the end of a sentence, and with signs that no host has.
+    "Use 4f9a2b8c1d6e3f7a0b5c8d2e9f1a4b6c.",
+    "Tenant 8f14e45f-ceea-467a-9575-1c2b4e6d7f80.",
+    "4f9a2b8c1d6e3f7a0b5c8d2e9f1a4b6c?",
+    "id=4f9a2b8c1d6e3f7a0b5c8d2e9f1a4b6c.prod",
+    "xK9fQ2mZ7rT4vB1nLs8Wd3Yp.aBcDeF",
+    "4f9a2b8c1d6e3f7a0b5c8d2e9f1a4b6c.x",
+    // The other form of Base64, and one with two slashes in a row.
+    "a9Bc3DeF1gH2iJ-k4Lm5NoP6qR_s7Tu8VwX9yZ0aBc",
+    "a9Bc3DeF1gH2iJ//k4Lm5NoP6qR/s7Tu8VwX9yZ0aBc=",
 ];
 
 /// What people keep in fields of their own and want to read: hosts, numbers
@@ -1313,6 +1323,13 @@ const NO_SECRET: &[&str] = &[
     "nhp-app01.eu-central-1.compute.example",
     "ec2-3-120-45-67.eu-central-1.compute.amazonaws.com",
     "sapnhp-a7b3c2d4e5f6a7b8.z01.azurefd.net",
+    "4f9a2b8c1d6e3f7a0b5c8d2e.apps.example.com:8443",
+    "a1b2c3d4e5f6a7b8.corp.local:50000",
+    "4F9A2B8C1D6E3F7A0B5C8D2E.example.com",
+    "4F9A2B8C1D6E3F7A0B5C8D2E.EXAMPLE.COM",
+    "Der Server ist sapnhp-a7b3c2d4e5f6a7b8.z01.azurefd.net.",
+    "https://4f9a2b8c1d6e3f7a0b5c8d2e.apps.example.com:8443/login",
+    "SapNhpApp01_Fra1_Prod02_Db03_Bck2026",
     "sk-bratislava-01-prod",
     "fritz.box",
     "2001:0db8:85a3:0000:0000:8a2e:0370:7334",
@@ -1407,6 +1424,10 @@ fn a_token_in_the_place_of_the_address_is_hidden() {
         "sapnhp-a7b3c2d4e5f6a7b8.z01.azurefd.net",
         "d111111abcdef8.cloudfront.net",
         "SapNhpProdServer2",
+        "https://4f9a2b8c1d6e3f7a0b5c8d2e.apps.example.com:8443/login",
+        "https://a1b2c3d4e5f6a7b8.corp.local:50000",
+        "https://4F9A2B8C1D6E3F7A0B5C8D2E.example.com",
+        "4F9A2B8C1D6E3F7A0B5C8D2E.example.com:8443/login",
     ] {
         let mut window = open(vault(|root| {
             new("Zugang").url(host).add(root);

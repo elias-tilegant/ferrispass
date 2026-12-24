@@ -191,6 +191,7 @@ impl MainView {
             in_the_sidebar,
             _subscriptions: subscriptions,
         });
+        self.opens_over_the_page();
         self.settle(window, cx);
         self.draw_sidebar(cx);
         self.draw_rows(cx);
@@ -306,6 +307,7 @@ impl MainView {
             self.go_to(Place::Group(folder.to_string()), window, cx);
             self.vm.pick(&key);
             self.deleting = Some(Question::new(key));
+            self.opens_over_the_page();
             self.settle(window, cx);
             self.show_question(cx);
             return;

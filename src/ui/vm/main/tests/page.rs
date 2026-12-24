@@ -165,6 +165,50 @@ fn an_incomplete_system_names_what_is_missing() {
     }
 }
 
+/// The launch file cannot carry `&`, `=` and a line break. The page names the
+/// field before anybody presses, and never says what is in it. SAP GUI is not
+/// to blame.
+#[test]
+fn a_system_whose_field_no_launch_takes_names_it() {
+    let system = || new("NHQ 100").login("N.WEISS").server("nhq.example");
+    let refused = |field: &str| {
+        format!("“{field}” has a sign in it that SAP GUI does not take: &, = or a line break.")
+    };
+    for (entry, field) in [
+        (new("NHQ 100").login("N&W").server("nhq.example"), "User"),
+        (system().field("SAP_USER", "N=W"), "SAP user"),
+        (system().secret("SAP_USER", "N=W"), "SAP user"),
+        (new("NHQ 100").login("N.WEISS").server("host=nhq"), "Server"),
+        (system().secret("SAP_CLIENT", "1\n00"), "SAP client"),
+        (system().field("SAP_LANG", "D&E"), "SAP_LANG"),
+    ] {
+        let mut window = page_of(entry);
+        assert_eq!(
+            labels(window.entry()),
+            said("Sign in to NHQ", Some(&refused(field)), Some("Correct it"))
+        );
+        let page = window.entry();
+        assert_eq!(
+            page.second.as_ref().map(|second| second.does),
+            Some(Does::Complete)
+        );
+        assert!(!page.action.as_ref().expect("an action").takes_return());
+        window.around.sap_gui = SapGui::Missing;
+        window.refresh();
+        let page = window.entry();
+        let lacks = page.action.as_ref().and_then(|action| action.lacks.clone());
+        assert_eq!(lacks, Some(Lacks::SapGui), "{field}");
+    }
+    // What is missing comes first.
+    let window = page_of(new("NHQ 100").user("N&W").server("nhq.example"));
+    let said_first = said(
+        "Sign in to NHQ",
+        Some("Still missing: Password."),
+        Some("Add it"),
+    );
+    assert_eq!(labels(window.entry()), said_first);
+}
+
 /// A host in a protected field is there. The page says neither that it is
 /// missing nor what it is.
 #[test]
@@ -1064,7 +1108,7 @@ fn the_plain_question_names_the_customer_too() {
 /// nor the row names the other user, who signs in to nothing here.
 #[test]
 fn only_who_signs_in_is_named() {
-    const TOKEN: &str = "https://b.example/start?token=geheim";
+    const TOKEN: &str = "https://b.example/reset-password/8f3k2";
     let sap = || system("NHP 100").user("alice").field("SAP_CLIENT", "100");
     let hidden = "NHP 100, user hidden";
     for (entry, about, second_line) in [

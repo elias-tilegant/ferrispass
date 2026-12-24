@@ -628,6 +628,14 @@ impl MainView {
         self.menu.is_some() || self.naming.is_some() || asks
     }
 
+    /// A menu, a question or the field for a name opens now, so it came after
+    /// the wait for a code even if another one was open when that began.
+    fn opens_over_the_page(&mut self) {
+        if let Some(waiting) = &mut self.waiting {
+            waiting.over_another = false;
+        }
+    }
+
     /// The same, after somebody did something. What an earlier press led to
     /// is no longer the news.
     fn acted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
