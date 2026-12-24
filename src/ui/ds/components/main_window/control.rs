@@ -239,6 +239,18 @@ pub(in crate::ui::ds::components) fn outside_ring(color: Hsla, radius: Option<f3
         })
 }
 
+/// The same around a field with an edge of its own, which is inside of it.
+/// The edge has to go meanwhile, or the two stand side by side.
+pub(in crate::ui::ds::components) fn ring_instead_of_edge(color: Hsla, radius: f32) -> Div {
+    div()
+        .absolute()
+        .top(px(-1.))
+        .left(px(-1.))
+        .right(px(-1.))
+        .bottom(px(-1.))
+        .child(outside_ring(color, Some(radius)))
+}
+
 /// `name` and the keys that do the same, for a tooltip.
 fn with_keys(name: &SharedString, keys: Option<&SharedString>) -> SharedString {
     match keys {

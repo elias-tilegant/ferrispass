@@ -26,6 +26,10 @@ use crate::ui::vm::settings::touch_id;
 use crate::ui::vm::settings::vault::Act;
 use crate::ui::widgets::SecretInput;
 
+/// How far the eye of a password field goes towards the edge, in points. The
+/// Kit leaves room there for an edge of its own.
+const EYE: f32 = 18.;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Step {
     /// The master password, to turn Touch ID on for the vault at a path.
@@ -281,6 +285,7 @@ impl SettingsView {
         )
         .name(name)
         .framed_elsewhere();
+        let input = div().mr(u(-EYE)).child(input);
         AskField::new(id, input).focused(self.fields.has_focus(field, window, cx))
     }
 

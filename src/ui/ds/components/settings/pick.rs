@@ -14,7 +14,8 @@ use gpui::{
 use super::super::AccessibilityId;
 use super::super::button::PRESSED_OPACITY;
 use super::super::main_window::{
-    DropList, DropRow, Hands, Press, Sign, Speaks, Typed, cover, outside_ring, spoken, width_of,
+    DropList, DropRow, Hands, Press, Sign, Speaks, Typed, cover, ring_instead_of_edge, spoken,
+    width_of,
 };
 use super::choices::ChooseHandler;
 use super::row::OptionControl;
@@ -196,18 +197,10 @@ impl RenderOnce for Pick {
                     }
                 })
         })
-        .children((ringed || self.ringed).then(|| {
-            div()
-                .absolute()
-                .top(px(-1.))
-                .left(px(-1.))
-                .right(px(-1.))
-                .bottom(px(-1.))
-                .child(outside_ring(
-                    colors.focus_ring.hsla,
-                    Some(dimension::RADIUS_MD),
-                ))
-        }));
+        .children(
+            (ringed || self.ringed)
+                .then(|| ring_instead_of_edge(colors.focus_ring.hsla, dimension::RADIUS_MD)),
+        );
         let hangs = mark.map(|at| {
             let close = {
                 let opened = opened.clone();

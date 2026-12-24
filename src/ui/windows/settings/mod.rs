@@ -197,7 +197,7 @@ fn let_go(window: &mut Window, cx: &mut App) {
 }
 
 /// The size of the window at `text_size`, on whole points. All in it is laid
-/// out in the same proportion, so a line breaks where it always does.
+/// out in the same proportion, so there is the same room for the words.
 fn size_for(text_size: f32) -> Size<Pixels> {
     let scale = text_size / TEXT_SIZE_STANDARD;
     size(px((SIZE.0 * scale).ceil()), px((SIZE.1 * scale).ceil()))

@@ -763,7 +763,8 @@ fn a_row_asks_in_a_field(cx: &mut TestAppContext) {
         assert_eq!(button.size.height, px(32.));
         assert_eq!(button.left() - field.right(), px(9.));
         assert_eq!(button.right(), px(404.));
-        assert_eq!(cx.debug_bounds("fp-focus-ring").is_some(), focused);
+        let ring = cx.debug_bounds("fp-focus-ring");
+        assert_eq!(ring, focused.then(|| field.dilate(px(3.))));
         let note = cx.debug_bounds("fp-row-note");
         assert_eq!(note.map(|note| note.top()), wrong.then(|| field.bottom()));
         assert_eq!(*before.get_or_insert(field), field);
@@ -808,6 +809,16 @@ fn long_page(rows: usize, more: Option<Pixels>, scroll: &ScrollHandle) -> AnyEle
 /// under the title, which stays.
 #[gpui::test]
 fn the_title_stays_while_the_options_scroll(cx: &mut TestAppContext) {
+    // The hairline at the upper edge that is not the one of a group.
+    let hairline = |cx: &mut VisualTestContext| {
+        let top = at(cx, "fp-option-scroll").top();
+        cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let (top, thin) = (top.scale(scale), px(1.).scale(scale));
+            let mut quads = window.painted_quads().into_iter().map(|quad| quad.bounds);
+            quads.find(|quad| quad.origin.y == top && quad.size.height == thin)
+        })
+    };
     for (rows, scrolls) in [(3, false), (14, true)] {
         let scroll = ScrollHandle::new();
         let shown = scroll.clone();
@@ -815,21 +826,17 @@ fn the_title_stays_while_the_options_scroll(cx: &mut TestAppContext) {
         draw(cx);
         assert_eq!(scroll.max_offset().y > px(0.), scrolls, "{rows} rows");
         let (title, group) = (at(cx, "fp-option-title"), at(cx, "fp-options"));
+        assert_eq!(hairline(cx), None, "{rows} rows");
         scroll.set_offset(gpui::point(px(0.), px(-50.)));
         draw(cx);
         assert_eq!(at(cx, "fp-option-title"), title);
         let went = group.top() - at(cx, "fp-options").top();
         assert_eq!(went, if scrolls { px(50.) } else { px(0.) });
         // The group takes its hairline away, and another one takes its place.
-        let top = at(cx, "fp-option-scroll").top();
-        let line = cx.update(|window, _| {
-            let scale = window.scale_factor();
-            window.painted_quads().into_iter().any(|quad| {
-                let bounds = quad.bounds;
-                bounds.origin.y == top.scale(scale) && bounds.size.height == px(1.).scale(scale)
-            })
-        });
-        assert!(line, "{rows} rows: nothing stands under the title");
+        let line = hairline(cx).map(|line| (line.left(), line.right()));
+        let scale = cx.update(|window, _| window.scale_factor());
+        let long = (group.left().scale(scale), group.right().scale(scale));
+        assert_eq!(line, scrolls.then_some(long), "{rows} rows");
     }
 }
 

@@ -4,7 +4,7 @@ use std::{env, fs, io, path::PathBuf};
 
 use thiserror::Error;
 
-const CLI_NAME: &str = "ferrispass-cli";
+pub const CLI_NAME: &str = "ferrispass-cli";
 #[cfg(target_os = "macos")]
 const MACOS_LINK: &str = "/usr/local/bin/ferrispass-cli";
 

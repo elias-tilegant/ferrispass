@@ -231,9 +231,10 @@ app_settings:
       de: FerrisPass fragt dann bei GitHub nach. Installiert wird erst, wenn du es sagst.
 
   terminal:
+    # The name of the command comes after it.
     name:
-      en: Command ferrispass-cli
-      de: Befehl ferrispass-cli
+      en: Command
+      de: Befehl
     about:
       en: For scripts that need an entry.
       de: Für Skripte, die einen Eintrag brauchen.

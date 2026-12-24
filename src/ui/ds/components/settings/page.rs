@@ -1,9 +1,10 @@
 //! A page of settings: its title, then groups of options on one axis.
 
 use gpui::{
-    AnyElement, App, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, canvas, div, fill, px,
+    AnyElement, App, Bounds, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, fill, linear_color_stop,
+    linear_gradient, point, px, size,
 };
 
 use super::super::main_window::{VaultMark, fold, more_below, spoken, wrapped};
@@ -22,6 +23,9 @@ const RIM: f32 = dimension::SPACE_32;
 
 /// From the hairline of a group to the top of its first line, in points.
 const TO_LINE: f32 = 3. + 9.;
+
+/// How far the options fade under the title, in points.
+const FADE: f32 = 12.;
 
 /// Options that belong together, with a word for them before the axis.
 #[derive(IntoElement)]
@@ -148,22 +152,31 @@ impl OptionPage {
 }
 
 /// The hairline of the first group, which stays under the title while the
-/// options go on above it.
-fn edge_above(line: Hsla, scroll: ScrollHandle) -> impl IntoElement {
+/// options go on above it. They fade into `surface` there.
+fn edge_above(line: Hsla, surface: Hsla, scroll: ScrollHandle) -> impl IntoElement {
+    let fade = linear_gradient(
+        180.,
+        linear_color_stop(surface, 0.),
+        linear_color_stop(surface.opacity(0.), 1.),
+    );
     canvas(
-        move |_, _, _| scroll.offset().y < px(0.),
+        // Back at the top the offset may be -0, which is less than 0 here.
+        move |_, _, _| scroll.offset().y < px(-0.5),
         move |bounds, more, window, _| {
             if more {
-                window.paint_quad(fill(bounds, line));
+                window.paint_quad(fill(bounds, fade));
+                let left = px(RIM) + u(LABEL + GAP).to_pixels(window.rem_size());
+                let from = bounds.origin + point(left, px(0.));
+                let width = bounds.size.width - left - px(RIM);
+                window.paint_quad(fill(Bounds::new(from, size(width, px(1.))), line));
             }
         },
     )
     .absolute()
     .top_0()
-    .left(px(RIM))
-    .right(px(RIM))
-    .ml(u(LABEL + GAP))
-    .h(px(1.))
+    .left_0()
+    .right_0()
+    .h(u(FADE))
 }
 
 impl RenderOnce for OptionPage {
@@ -228,7 +241,11 @@ impl RenderOnce for OptionPage {
                     .flex_1()
                     .min_h(px(0.))
                     .child(options)
-                    .child(edge_above(colors.entry_line.hsla, above))
+                    .child(edge_above(
+                        colors.entry_line.hsla,
+                        colors.bg_entry.hsla,
+                        above,
+                    ))
                     .child(fold(colors.bg_entry.hsla, move || more_below(&below))),
             )
     }

@@ -10,7 +10,7 @@ use gpui::{
     RenderOnce, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::super::main_window::outside_ring;
+use super::super::main_window::ring_instead_of_edge;
 use super::super::{Button, ButtonSize};
 use super::{NoteSign, RowNote};
 use crate::ui::ds::ActiveTokens as _;
@@ -96,11 +96,11 @@ impl RenderOnce for AskField {
             .px(u(10.))
             .rounded(px(dimension::RADIUS_MD))
             .border_1()
-            .border_color(edge)
+            .border_color(edge.opacity(if self.focused { 0. } else { 1. }))
             .bg(colors.field_bg.hsla)
             .child(div().flex_1().min_w(px(0.)).child(self.input))
             .when(self.focused, |this| {
-                this.child(outside_ring(ring, Some(dimension::RADIUS_MD)))
+                this.child(ring_instead_of_edge(ring, dimension::RADIUS_MD))
             });
         let label = self.label.map(|label| {
             div()

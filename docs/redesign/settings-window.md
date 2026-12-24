@@ -15,7 +15,7 @@ The settings are a window of their own: 800 by 660 points, the pages on the left
 - An option applies at once, in the main window too. ⌘W closes the settings, asks nothing and locks nothing.
 - ⌘1 to ⌘9 go to the pages from the top. ⌘L locks, as in the main window.
 - Theme, text size and the density of the list are drawn as they are chosen, in every window that is open.
-- With large text the window is larger in the same proportion, so every line breaks in the same place.
+- With large text the window is larger in the same proportion, so there is the same room for the words.
 - Unlocking, a sign-in and a new connection happen in the main window. The settings bring it forward. An entry there that is not saved holds that up, and the main window says so.
 - Keys, clicks and scrolling here count for the auto-lock like those in the main window.
 - A change that did not reach the disk is said on every page until one did.

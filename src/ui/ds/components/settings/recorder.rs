@@ -15,7 +15,7 @@ use gpui::{
 
 use super::super::AccessibilityId;
 use super::super::button::{ClickHandler, PRESSED_OPACITY};
-use super::super::main_window::{Announcement, Press, Tool, outside_ring, spoken};
+use super::super::main_window::{Announcement, Press, Tool, ring_instead_of_edge, spoken};
 use super::KeyCaps;
 use super::row::OptionControl;
 use crate::ui::ds::ActiveTokens as _;
@@ -198,15 +198,6 @@ impl RenderOnce for Recorder {
                     .children(shows)
                     .children(remove.map(|tool| div().ml(u(dimension::SPACE_2)).child(tool))),
             )
-            .children(ring.map(|color| {
-                // The border is inside of the field and the ring around it.
-                div()
-                    .absolute()
-                    .top(px(-1.))
-                    .left(px(-1.))
-                    .right(px(-1.))
-                    .bottom(px(-1.))
-                    .child(outside_ring(color, Some(dimension::RADIUS_MD)))
-            }))
+            .children(ring.map(|color| ring_instead_of_edge(color, dimension::RADIUS_MD)))
     }
 }

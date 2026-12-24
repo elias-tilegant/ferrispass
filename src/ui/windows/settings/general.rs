@@ -100,7 +100,9 @@ impl SettingsView {
 
         let terminal = page.command.map(|command| {
             let (about, notes) = sorted("command", std::slice::from_ref(&command.about));
-            let row = OptionRow::new("command", command.name).about(about);
+            let row = OptionRow::new("command", command.name)
+                .file(command.command)
+                .about(about);
             let row = if command.busy {
                 row.doing(command.remove)
             } else {
