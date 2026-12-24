@@ -26,13 +26,16 @@ pub(crate) fn whole(text: &str) -> Option<&str> {
 }
 
 /// [`start_of`] for the tags of an entry, which count as one text: all of them
-/// together are no longer than that.
+/// together are no longer than that. A tag is there as a whole or not at all,
+/// since the start of one is another tag.
 pub(crate) fn start_of_tags(tags: &[String]) -> impl Iterator<Item = &str> {
     let mut room = START;
-    tags.iter().map_while(move |tag| {
-        let start = (room > 0).then(|| &tag[..tag.floor_char_boundary(room)]);
-        room = room.saturating_sub(tag.len() + 1);
-        start
+    tags.iter().take(START).filter_map(move |tag| {
+        let fits = !tag.is_empty() && tag.len() <= room;
+        if fits {
+            room = room.saturating_sub(tag.len() + 1);
+        }
+        fits.then_some(tag.as_str())
     })
 }
 

@@ -930,14 +930,29 @@ mod tests {
             ["a"]
         );
         assert!(ranked_entries(&snapshot(vec![tags(1_000)]), "github").is_empty());
+    }
 
-        let tags = ["a".repeat(9_996), "\u{e4}\u{e4}".into(), "b".into()];
-        let looked_at: Vec<usize> = start_of_tags(&tags).map(str::len).collect();
-        assert_eq!(looked_at, [9_996, 2], "cut between two letters");
-        assert_eq!(
-            start_of_tags(&["a".repeat(20_000)]).next().map(str::len),
-            Some(10_000)
-        );
+    /// The start of a tag is a tag nobody has given the entry.
+    #[test]
+    fn a_tag_counts_whole_or_not_at_all() {
+        let long = |letters: usize| "a".repeat(letters);
+        for (tags, looked_at) in [
+            (vec![long(9_994), "production".into()], vec![9_994]),
+            (
+                vec![long(9_994), "produ".into(), "b".into()],
+                vec![9_994, 5],
+            ),
+            (
+                vec![long(9_994), "production".into(), "b".into()],
+                vec![9_994, 1],
+            ),
+            (vec![long(10_000), "b".into()], vec![10_000]),
+            (vec![long(10_001), "b".into()], vec![1]),
+            (vec![String::new(), "b".into(), String::new()], vec![1]),
+        ] {
+            let found: Vec<usize> = start_of_tags(&tags).map(str::len).collect();
+            assert_eq!(found, looked_at);
+        }
     }
 
     #[test]

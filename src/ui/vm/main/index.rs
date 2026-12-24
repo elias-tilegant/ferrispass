@@ -657,7 +657,7 @@ impl Indexed {
             deleted_with: None,
             has_password: entry.has_password,
             has_code: entry.has_otp,
-            tags: tags(entry),
+            tags: tags(whole),
             times: times.get(&entry.id).copied().unwrap_or_default(),
             in_lines: 0,
             line_at: 0,
@@ -770,6 +770,8 @@ fn only_names_a_maker(remote: &RemoteAccess, entry: &VaultEntry) -> bool {
         && !entry.tags.iter().any(|tag| says_it(tag))
 }
 
+/// All of them. A search looks at the first ones only, and what the menu of the
+/// list leaves out it counts itself.
 fn tags(entry: &VaultEntry) -> Vec<SharedString> {
     let named = entry.tags.iter().filter_map(|tag| names::some_name(tag));
     let is_star = |tag: &SharedString| tag.eq_ignore_ascii_case(FAVORITE_TAG);

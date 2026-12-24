@@ -50,7 +50,7 @@ An address is cut before a password in it is taken out, because it can be long. 
 The [main window](p2-07d-main-window.md) was made for vaults somebody keeps by hand. What it does now with more:
 
 - The sidebar and the menus draw the rows in view and leave the room of the others empty, from 100 rows on. The keys, dropping an entry on a folder, writing a name and the rings go to any row, seen or not: those a key or a name is on are drawn too, wherever they are. VoiceOver hears which of how many rows one is.
-- The page shows the first 1,000 extra fields and 500 systems for each role of a line, and says how many there are besides. A field that says what the entry is, such as `SAP_SID`, counts wherever it stands. The menu that narrows a list has the first 5,000 tags and says the same; a search finds the others.
+- The page shows the first 1,000 extra fields and 500 systems for each role of a line, and says how many there are besides. A field that says what the entry is, such as `SAP_SID`, counts wherever it stands. The menu that narrows a list has the first 5,000 tags and says the same. A search finds the others, as long as the tags before them in the entry are no longer than 10,000 bytes together.
 - A field without a name, or with nothing in it that shows, is called "Untitled field". Selecting its entry used to end the app.
 - Twenty folders called "Customers" hold customers. The ones after are folders like any other.
 - The lines of a folder, the way into each network and the place of every folder are worked out once for each state of the vault, in time that grows with the vault and not with its square.

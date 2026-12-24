@@ -106,7 +106,6 @@ fn a_line_shows_the_first_systems_and_the_one_on_the_page() {
 #[test]
 fn the_chosen_tag_is_among_the_choices() {
     let mut window = open(vault(|root| {
-        // Of one entry the first thousand count.
         for card in 0..=MOST_ROWS / 1_000 {
             let mut entry = new(&format!("Card {card}")).login("nora");
             for at in card * 1_000..((card + 1) * 1_000).min(MOST_ROWS + 3) {
@@ -126,6 +125,28 @@ fn the_chosen_tag_is_among_the_choices() {
     window.refresh();
     assert_eq!(window.titles(), ["Card 5"]);
     assert_eq!(choices(&window), ("#Tag 05001".to_string(), true, 2));
+}
+
+/// A search looks at the first of them. The menu has the others too, or says
+/// how many it leaves out, and none is there in part.
+#[test]
+fn an_entry_with_many_tags_has_all_of_them() {
+    let tags = |count: usize| {
+        let window = open(vault(|root| {
+            new("Card").login("nora").add(root);
+            let entry = new("Router").login("nora");
+            let tagged = (0..count).fold(entry, |entry, at| entry.tagged(&format!("Tag {at:05}")));
+            tagged.add(root);
+        }));
+        let head = &window.list().head;
+        let words = head.more.iter().map(|choice| choice.word.to_string());
+        (words.collect::<Vec<_>>(), head.more_left_out)
+    };
+    let (words, left_out) = tags(3_000);
+    assert_eq!((words.len(), left_out), (3_000, 0));
+    assert!(words.iter().all(|word| word.len() == "#Tag 00000".len()));
+    let (words, left_out) = tags(MOST_ROWS + 3);
+    assert_eq!((words.len(), left_out), (MOST_ROWS, 3));
 }
 
 /// Each group of customers has a head and buttons of its own in the sidebar,
