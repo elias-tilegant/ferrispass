@@ -161,7 +161,10 @@ pub(super) fn build(
     for (place, rows) in groups {
         items.push(Item::Group(match place {
             Place::Under(reason) => name(reason),
-            Place::Hidden => tp!("security.hidden.count", rows.len()),
+            // Without the ones that have a new password. They stay in their
+            // place, and so does a heading above them.
+            Place::Hidden if found.hidden.is_empty() => tr!("security.hidden.changed"),
+            Place::Hidden => tp!("security.hidden.count", found.hidden.len()),
         }));
         items.extend(rows.into_iter().map(|row| Item::Entry(Box::new(row))));
     }

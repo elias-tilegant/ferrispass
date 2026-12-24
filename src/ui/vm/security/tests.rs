@@ -1057,7 +1057,7 @@ fn a_hidden_entry_keeps_its_place_after_a_new_password() {
     state.estimate_for_test(usize::MAX);
     state.fail_vault_save_for_test(id);
     page.refresh(&state, &around());
-    assert_eq!(list(&page)[3..], ["[1 hidden]", "Old forum / not saved ~"]);
+    assert_eq!(list(&page)[3..], ["[Changed]", "Old forum / not saved ~"]);
     assert_eq!(notice(&page).tone, Tone::Attention);
     assert_eq!(notice(&page).main, None, "nothing leads away from it");
     state.save_for_test(id);
@@ -1069,6 +1069,38 @@ fn a_hidden_entry_keeps_its_place_after_a_new_password() {
         .as_ref()
         .map(|main| main.word.to_string());
     assert_eq!(on.as_deref(), Some("Continue with Radio"));
+}
+
+/// The heading of the hidden ones counts those that still are, as the head of
+/// the list does, and not the one that needs nothing any more.
+#[test]
+fn a_new_password_is_not_counted_as_hidden() {
+    let hidden = |title, password| Held {
+        hidden: true,
+        ..held(title, password)
+    };
+    let entries = [hidden("Old forum", "qwertz99"), hidden("Radio", "monkey12")];
+    let mut state = opened(&vault("hidden-count"), &entries);
+    let mut page = page(&state);
+    page.show_hidden();
+    page.refresh(&state, &around());
+    let heads = |page: &SecurityPage| {
+        let lines = list(page).into_iter();
+        let lines = lines.filter(|line| !line.contains(" / me") && !line.contains(" +"));
+        lines.collect::<Vec<_>>()
+    };
+    assert_eq!(heads(&page), ["Security / 2 hidden", "[2 hidden]"]);
+    change(&mut state, &mut page, "Radio", STRONG[1]);
+    state.estimate_for_test(usize::MAX);
+    page.refresh(&state, &around());
+    assert_eq!(row(&page, "Radio").state, RowState::Saved);
+    assert_eq!(heads(&page), ["Security / 1 hidden", "[1 hidden]"]);
+    change(&mut state, &mut page, "Old forum", STRONG[2]);
+    state.estimate_for_test(usize::MAX);
+    page.refresh(&state, &around());
+    assert_eq!(row(&page, "Old forum").state, RowState::Saved);
+    // They stay where they are, under a heading that is still true.
+    assert_eq!(heads(&page), ["Security / No notices", "[Changed]"]);
 }
 
 /// The date has passed, and the new password is one that everybody guesses.

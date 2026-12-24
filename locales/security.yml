@@ -291,6 +291,11 @@ security:
       other:
         en: "%{count} hidden"
         de: "%{count} ausgeblendet"
+    # The heading in the place of that number, once every one of them has a new
+    # password.
+    changed:
+      en: Changed
+      de: Geändert
     # Beside the name of a reason.
     notices:
       one:
