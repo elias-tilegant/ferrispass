@@ -23,7 +23,7 @@ mod drop_area;
 mod facts;
 mod field;
 mod frame;
-mod keys;
+pub(super) mod keys;
 mod page;
 mod row;
 mod slip;

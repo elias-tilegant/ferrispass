@@ -81,3 +81,25 @@ news:
   loads:
     en: Downloading…
     de: Lädt …
+
+  # The picture of the page "Security": three entries nobody has, so that no
+  # password of one's own stands on a page somebody may show around.
+  example:
+    library:
+      en: City library
+      de: Stadtbücherei
+    bookshop:
+      en: Bookshop
+      de: Buchladen
+    photos:
+      en: Photo album
+      de: Fotoalbum
+    expired:
+      en: expired
+      de: abgelaufen
+    reused:
+      en: reused
+      de: doppelt
+    easy_to_guess:
+      en: easy to guess
+      de: leicht zu erraten

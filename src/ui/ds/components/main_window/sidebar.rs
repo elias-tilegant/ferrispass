@@ -1375,24 +1375,78 @@ impl RenderOnce for SyncLine {
 }
 
 /// One line above the foot about FerrisPass itself: a new version. It is
-/// there only while somebody has something to do about it or waits for it, and
-/// speaks no louder than a place. Without a handler it is a line to read.
+/// there only while somebody has something to do about it or waits for it, or
+/// has not read what is new, and speaks no louder than a place. Without a
+/// handler it is a line to read. Large text can need a second line of words in
+/// the smallest window: what to press is not cut off.
 #[derive(IntoElement)]
 pub struct HintLine {
     press: Press,
+    icon: FpIcon,
+    current: bool,
+    hide: Option<Tool>,
+}
+
+/// Before the text of the line and after it, in points.
+const HINT_ROOM: f32 = 10.;
+
+/// How high a line of its words is, in points.
+const HINT_WORDS: f32 = 16.;
+
+/// `words` for two lines if they need them: a number stays with the word it
+/// belongs to, and the last of four words and more is not alone.
+fn in_pairs(words: &str) -> SharedString {
+    let last = words.matches(' ').count();
+    let mut pairs = String::with_capacity(words.len());
+    for (number, word) in words.split(' ').enumerate() {
+        let is_number = word.starts_with(|c: char| c.is_ascii_digit());
+        if number > 0 {
+            pairs.push(if is_number || (number == last && last >= 3) {
+                '\u{a0}'
+            } else {
+                ' '
+            });
+        }
+        pairs.push_str(word);
+    }
+    pairs.into()
 }
 
 impl HintLine {
     pub fn new(id: impl Into<ElementId>, words: impl Into<SharedString>) -> Self {
         Self {
             press: Press::new(id, words),
+            icon: FpIcon::Update,
+            current: false,
+            hide: None,
         }
+    }
+
+    /// It is about the version that runs: a check, and no arrow.
+    pub fn installed(mut self) -> Self {
+        self.icon = FpIcon::Check;
+        self
     }
 
     /// What a press brings with it, for the pointer that rests on the line
     /// and for VoiceOver.
     pub fn explains(mut self, sentence: impl Into<SharedString>) -> Self {
         self.press.description = Some(sentence.into());
+        self
+    }
+
+    /// Its page is open: it looks like the place somebody is at. There is
+    /// nothing to press then, and it is still a stop for Tab where it has a
+    /// handler.
+    pub fn current(mut self, current: bool) -> Self {
+        self.current = current;
+        self
+    }
+
+    /// The × at the end of the line, below the + of the folders and the vaults.
+    /// It is a button of its own beside it.
+    pub fn hide(mut self, tool: Tool) -> Self {
+        self.hide = Some(tool.on(Underlay::Ground).in_field());
         self
     }
 
@@ -1407,36 +1461,68 @@ impl HintLine {
 
 impl RenderOnce for HintLine {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let is_dark = cx.ds().mode.is_dark();
         let colors = cx.ds().colors;
-        let hover = colors.ground_hover.hsla;
+        let current = self.current;
         let pressable = self.press.handler.is_some();
         let words = self.press.name.clone();
-        let explains = self.press.description.clone();
-        let (ink, text) = if pressable {
+        let explains = self.press.description.clone().filter(|_| !current);
+        let (surface, hover) = if current {
+            (colors.ground_selected.hsla, colors.ground_selected.hsla)
+        } else {
+            (colors.ground_bg.hsla, colors.ground_hover.hsla)
+        };
+        let (ink, text) = if current {
+            // The chosen place is a light surface by day, where the green of
+            // the ground is too pale.
+            let ok = if is_dark {
+                colors.ground_ok.hsla
+            } else {
+                colors.status_ok_text.hsla
+            };
+            (ok, colors.ground_selected_text.hsla)
+        } else if pressable {
             (colors.ground_ok.hsla, colors.ground_text.hsla)
         } else {
             let quiet = colors.ground_text_secondary.hsla;
             (quiet, quiet)
         };
+        // The words end before the ×.
+        let after = if self.hide.is_some() {
+            ADDS_ROOM
+        } else {
+            HINT_ROOM
+        };
         let line = div()
             .debug_selector(|| "fp-hint-line".into())
-            .group("fp-hint-line")
             .relative()
             .flex()
             .w_full()
-            .items_center()
             .gap(u(10.))
-            .h(u(ROW))
-            .px(u(10.))
+            .min_h(u(ROW))
+            .py(u((ROW - HINT_WORDS) / 2.))
+            .pl(u(HINT_ROOM))
+            .pr(u(after))
             .rounded(px(dimension::RADIUS_MD))
             .text_style(TextStyle::Callout)
             .font_features(tabular_figures())
             .text_color(text)
-            .child(glyph(FpIcon::Update, IconSize::Standard16).text_color(ink))
+            .when(current, |line| line.bg(surface))
             .child(
-                FadingName::new(words.clone(), colors.ground_bg.hsla)
-                    .hover("fp-hint-line", hover)
-                    .fill(),
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .h(u(HINT_WORDS))
+                    .child(glyph(self.icon, IconSize::Standard16).text_color(ink)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .child(in_pairs(&words)),
             );
         let line = if pressable {
             let line = line.font_weight(MEDIUM).hover(move |style| style.bg(hover));
@@ -1444,15 +1530,28 @@ impl RenderOnce for HintLine {
             let ring =
                 ringed.then(|| outside_ring(colors.ground_focus.hsla, Some(dimension::RADIUS_MD)));
             let line = line.when_some(explains, |this, sentence| this.tooltip(tip(sentence)));
-            spoken(line.children(ring))
+            spoken(
+                line.when(current, |line| line.aria_selected(true))
+                    .children(ring),
+            )
         } else {
-            spoken(line.id(self.press.id).role(Role::Label).aria_value(words))
+            let line = line.when(current, |line| line.font_weight(MEDIUM));
+            let line = line.id(self.press.id).role(Role::Label).aria_value(words);
+            spoken(line.when(current, |line| line.aria_selected(true)))
         };
+        let hide = self.hide.map(|tool| {
+            div()
+                .debug_selector(|| "fp-hint-hide".into())
+                .absolute()
+                .right(u(ADDS_EDGE))
+                .top(u((ROW - dimension::HEIGHT_CONTROL_SM) / 2.))
+                .child(tool)
+        });
         div()
             .flex_none()
             .px(px(dimension::SPACE_8))
             .pb(u(dimension::SPACE_4))
-            .child(line)
+            .child(div().relative().child(line).children(hide))
     }
 }
 
@@ -2485,5 +2584,89 @@ mod tests {
         cx.simulate_mouse_move(row, button, Modifiers::default());
         cx.simulate_mouse_up(row, button, Modifiers::default());
         assert_eq!(dropped.get(), 7);
+    }
+
+    /// What to press is not cut off: more words than fit in a line take a
+    /// second one, and the sign stays beside the first.
+    #[gpui::test]
+    fn the_line_about_ferrispass_can_have_two_lines(cx: &mut TestAppContext) {
+        let mut heights = Vec::new();
+        for words in ["Short", "Restart for version 1.0.2 and what comes after"] {
+            let cx = probe::window(cx, move |_, _| {
+                let line = HintLine::new("line", words).on_click(|_, _, _| {});
+                div().w(px(224.)).child(line).into_any_element()
+            });
+            let line = cx.debug_bounds("fp-hint-line").expect("the line");
+            let point = cx.update(|window, _| u(1.).to_pixels(window.rem_size()));
+            heights.push((line.size.height / point).round());
+        }
+        assert_eq!(heights, [ROW, ROW + HINT_WORDS]);
+    }
+
+    #[test]
+    fn two_lines_of_words_are_cut_between_pairs() {
+        for (words, pairs) in [
+            ("Version 1.0.2 wird geladen", "Version~1.0.2 wird~geladen"),
+            ("Neustart für Version 1.0.2", "Neustart für Version~1.0.2"),
+            ("Downloading version 1.0.2", "Downloading version~1.0.2"),
+            ("Version 1.0.2 installieren", "Version~1.0.2 installieren"),
+            ("Install security update", "Install security update"),
+            ("Sicherheitsupdate laden", "Sicherheitsupdate laden"),
+            ("", ""),
+        ] {
+            assert_eq!(in_pairs(words).replace('\u{a0}', "~"), pairs);
+        }
+    }
+
+    /// The line and its × are two buttons, and × ends where the words do. While
+    /// its page is open the line is the chosen place without ×, as high and as
+    /// wide as before, and a line that only says something is no button.
+    #[gpui::test]
+    fn the_line_about_ferrispass_says_what_it_is(cx: &mut TestAppContext) {
+        let hide = || Tool::new("hide", FpIcon::Close, "Hide line").on_click(|_, _, _| {});
+        let line = || HintLine::new("line", "New in version 1.0");
+        type Built = Box<dyn Fn() -> HintLine>;
+        let built: [Built; 3] = [
+            Box::new(move || {
+                let line = line().installed().explains("Opens a page");
+                line.on_click(|_, _, _| {}).hide(hide())
+            }),
+            Box::new(move || line().installed().current(true)),
+            Box::new(line),
+        ];
+        let mut places = Vec::new();
+        for (number, build) in built.into_iter().enumerate() {
+            let cx = probe::window(cx, move |_, _| {
+                div().w(px(300.)).child(build()).into_any_element()
+            });
+            let said = heard::again(cx);
+            let nodes: Vec<_> = said
+                .iter()
+                .map(|node| (node.role, node.name.as_str(), node.selected))
+                .collect();
+            let cross = cx.debug_bounds("fp-hint-hide");
+            match number {
+                0 => {
+                    let buttons = [
+                        (Role::Button, "New in version 1.0", None),
+                        (Role::Button, "Hide line", None),
+                    ];
+                    assert_eq!(nodes, buttons);
+                    assert_eq!(said[0].description, "Opens a page");
+                    let line = cx.debug_bounds("fp-hint-line").expect("the line");
+                    let cross = cross.expect("the cross");
+                    let off = (cross.center().y - line.center().y).abs();
+                    assert!(cross.right() <= line.right() && off <= px(0.5), "{off:?}");
+                }
+                _ => {
+                    assert_eq!(nodes.len(), 1, "case {number}");
+                    assert_eq!(said[0].value, "New in version 1.0", "case {number}");
+                    assert_eq!(said[0].selected, (number == 1).then_some(true));
+                    assert_eq!(cross, None, "case {number}");
+                }
+            }
+            places.push(cx.debug_bounds("fp-hint-line"));
+        }
+        assert!(places.iter().all(|place| *place == places[0]), "{places:?}");
     }
 }

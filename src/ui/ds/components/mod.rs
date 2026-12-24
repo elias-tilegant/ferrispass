@@ -62,6 +62,7 @@ pub(crate) mod fitted_text;
 mod focus_ring;
 pub(in crate::ui::ds) mod keycap;
 pub mod main_window;
+pub mod news;
 pub mod otp;
 pub mod result_list;
 pub mod row;

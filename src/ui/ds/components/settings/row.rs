@@ -374,7 +374,7 @@ pub struct InView {
     id: ElementId,
     page: ScrollHandle,
     part: AnyElement,
-    error: Option<usize>,
+    also: Also,
 }
 
 impl InView {
@@ -383,22 +383,30 @@ impl InView {
             id: id.into(),
             page: page.clone(),
             part: part.into_any_element(),
-            error: None,
+            also: Also::Error(None),
         }
+    }
+
+    /// Something has unfolded in the part. The page comes along for its new
+    /// height as well, as it does for a row. Not to be said of a part that is
+    /// folded: the page would go to it when it opens.
+    pub fn grows(mut self) -> Self {
+        self.also = Also::Height;
+        self
     }
 
     /// The number of the error it shows, if it shows one. The page comes along
     /// for another number as well, wherever the focus is. The same words the
     /// next time are another error: somebody has tried again.
     pub fn error(mut self, number: Option<usize>) -> Self {
-        self.error = number;
+        self.also = Also::Error(number);
         self
     }
 }
 
 impl RenderOnce for InView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (inside, follows) = follow(self.id, self.page, Also::Error(self.error), window, cx);
+        let (inside, follows) = follow(self.id, self.page, self.also, window, cx);
         div()
             .relative()
             .track_focus(&inside)
