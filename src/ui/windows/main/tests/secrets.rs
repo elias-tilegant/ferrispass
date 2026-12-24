@@ -1,0 +1,279 @@
+//! What is secret shows for a moment, on the entry it belongs to, and is
+//! copied through the one service that clears it again.
+
+use super::*;
+use crate::app::services::{one_time_code, settings::change_in_memory};
+
+impl App {
+    fn password_on_screen(&self, cx: &mut TestAppContext, key: &EntryKey) -> bool {
+        self.view.read_with(cx, |view, cx| {
+            view.revealed_value(key, &FieldId::Password, cx).is_some()
+        })
+    }
+
+    fn show_password(&self, cx: &mut TestAppContext, key: &EntryKey) {
+        self.with(cx, |view, window, cx| {
+            view.toggle_secret(key, FieldId::Password, window, cx);
+        });
+        assert!(self.password_on_screen(cx, key), "the eye shows it");
+    }
+}
+
+#[gpui::test]
+fn a_shown_password_hides_by_itself(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    // Its password is the one secret of this entry.
+    let key = app.pick(cx, "NHD 200");
+    let frame = |cx: &mut TestAppContext| {
+        let secret = app.at(cx, "fp-field-secret").is_some();
+        let dots = app.at(cx, "fp-field-dots").is_some();
+        (secret, dots)
+    };
+    assert_eq!(frame(cx), (false, true), "dots at first");
+    app.keys(cx, "cmd-y");
+    assert_eq!(frame(cx), (true, false), "a look at it");
+    app.wait(cx, Duration::from_secs(7));
+    assert!(!app.password_on_screen(cx, &key));
+    assert_eq!(frame(cx), (false, true), "and the frame has dots again");
+    app.show_password(cx, &key);
+    app.wait(cx, Duration::from_secs(61));
+    assert!(!app.password_on_screen(cx, &key), "the eye has its end too");
+}
+
+#[gpui::test]
+fn a_shown_password_goes_with_its_entry_the_window_and_the_vault(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let key = app.pick(cx, "NHQ 100");
+
+    app.show_password(cx, &key);
+    let other = app.pick(cx, "NHD 200");
+    assert!(!app.password_on_screen(cx, &other) && !app.password_on_screen(cx, &key));
+    app.pick(cx, "NHQ 100");
+    assert!(!app.password_on_screen(cx, &key), "it does not come back");
+
+    app.show_password(cx, &key);
+    app.see(cx).deactivate_window();
+    cx.run_until_parked();
+    assert!(!app.password_on_screen(cx, &key), "another app is in front");
+    app.window
+        .update(cx, |_, window, _| window.activate_window())
+        .expect("the window");
+    cx.run_until_parked();
+    assert!(!app.password_on_screen(cx, &key));
+
+    app.show_password(cx, &key);
+    app.lock(cx);
+    assert!(!app.password_on_screen(cx, &key));
+    app.unlock(cx, "Work", consultant());
+    assert!(!app.password_on_screen(cx, &key), "nor after a lock");
+}
+
+/// A route to a system can have a password in it. Its line looks like the
+/// one of a password, and the eye and the copy work.
+#[gpui::test]
+fn a_covered_line_of_a_system_can_be_shown_and_copied(cx: &mut TestAppContext) {
+    const ROUTE: &str = "/H/router.example/W/route-secret/H/nhp.example";
+    let app = open(
+        cx,
+        vault(|root| {
+            new("NHQ 100")
+                .login("nora", "pw")
+                .system(ROUTE, "100")
+                .add(root);
+        }),
+    );
+    let key = app.pick(cx, "NHQ 100");
+    let covered: Vec<FieldId> = app.view.read_with(cx, |view, _| {
+        let page = view.vm.page().and_then(Page::entry).expect("the page");
+        let secrets = page.fields.iter().filter(|field| field.is_secret());
+        secrets.map(|field| field.id.clone()).collect()
+    });
+    let route = covered.last().expect("a covered line").clone();
+    assert_ne!(route, FieldId::Password);
+    let shown = |cx: &mut TestAppContext| {
+        app.view.read_with(cx, |view, cx| {
+            let value = view.revealed_value(&key, &route, cx);
+            value.map(|value| value.to_string())
+        })
+    };
+    assert_eq!(shown(cx), None, "covered at first");
+    app.with(cx, |view, window, cx| {
+        view.toggle_secret(&key, route.clone(), window, cx)
+    });
+    assert_eq!(shown(cx).as_deref(), Some(ROUTE));
+    app.with(cx, |view, window, cx| {
+        view.copy(&key, route.clone(), window, cx)
+    });
+    assert_eq!(app.copied().as_deref(), Some(ROUTE));
+}
+
+/// The eye of a page that is gone by now shows nothing of the next one.
+#[gpui::test]
+fn a_late_click_on_the_eye_shows_nothing(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let first = app.pick(cx, "NHQ 100");
+    let second = app.pick(cx, "NHD 200");
+    app.with(cx, |view, window, cx| {
+        view.toggle_secret(&first, FieldId::Password, window, cx);
+    });
+    assert!(!app.password_on_screen(cx, &first) && !app.password_on_screen(cx, &second));
+}
+
+/// A copy is cleared after the time the settings give, and the window says
+/// how long it has left in one place.
+#[gpui::test]
+fn a_copy_is_cleared_and_said_in_one_place(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    cx.update(|cx| {
+        change_in_memory(cx, |settings| settings.clipboard_clear_secs = Some(12));
+    });
+    let key = app.pick(cx, "NHQ 100");
+    app.keys(cx, "cmd-shift-c");
+    assert_eq!(app.copied().as_deref(), Some("pw-nhq"));
+    let places = |cx: &mut TestAppContext| {
+        app.view.read_with(cx, |view, cx| {
+            let field = view.copy_at(&key, &FieldId::Password).0 != Face::Nothing;
+            let head = matches!(view.says(cx), Some(list::Says::Copied(..)));
+            (field, head)
+        })
+    };
+    assert_eq!(places(cx), (true, false), "at the field");
+    app.pick(cx, "NHD 200");
+    let said = app.view.read_with(cx, |view, cx| {
+        matches!(view.says(cx), Some(list::Says::Copied(..)))
+    });
+    assert!(said, "in the head of the list, once another entry shows");
+    app.wait(cx, Duration::from_secs(6));
+    assert_eq!(
+        app.copied().as_deref(),
+        Some("pw-nhq"),
+        "not before its time"
+    );
+    app.wait(cx, Duration::from_secs(7));
+    assert_eq!(app.copied(), None, "after the time of the settings");
+}
+
+/// "Clear now" clears the copy, and somebody who came with the keyboard goes
+/// on at the line it was made from.
+#[gpui::test]
+fn clearing_a_copy_gives_the_line_the_keyboard(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.pick(cx, "NHQ 100");
+    app.keys(cx, "cmd-shift-c");
+    app.with(cx, |view, window, cx| view.clear_copy(window, cx));
+    assert_eq!(app.copied(), None);
+    let at_the_line = app.with(cx, |view, window, cx| {
+        let pane = view.page_pane.read(cx);
+        pane.line_focus(&FieldId::Password)
+            .is_some_and(|line| line.is_focused(window))
+    });
+    assert!(at_the_line);
+}
+
+/// No sentence of the window has a value in it, also when something fails.
+#[gpui::test]
+fn no_sentence_names_a_secret(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            new("Portal")
+                .login("the-user", "the-password")
+                .url("ftp://the-address.example")
+                .secret("PIN", "the-pin")
+                .add(root);
+        }),
+    );
+    let key = app.pick(cx, "Portal");
+    let secrets = ["the-password", "the-pin"];
+    let mut said = Vec::new();
+    app.pasteboard.fail_writes(true);
+    for field in [
+        FieldId::Password,
+        FieldId::User,
+        FieldId::Code,
+        FieldId::Custom("PIN".into()),
+    ] {
+        app.with(cx, |view, window, cx| {
+            view.copy(&key, field, window, cx);
+            said.extend(view.news.clone());
+            view.open_website(&key, cx);
+            said.push(format!("{:?}", view.told).into());
+            said.push(format!("{:?}", view.vm.page()).into());
+            said.push(view.search_name(cx));
+            view.focus_list(window, cx);
+        });
+    }
+    assert!(said.len() > 8, "something was said");
+    for words in &said {
+        for secret in secrets {
+            assert!(!words.contains(secret), "{words}");
+        }
+    }
+}
+
+/// The code is about to end, so its copy waits for the next one. The password
+/// that was copied before is still on the clipboard, and its countdown on the
+/// screen.
+#[gpui::test]
+fn a_wait_for_the_code_keeps_the_countdown_of_the_copy(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let key = app.pick(cx, "NHQ 100");
+    cx.update(|cx| one_time_code::test_clock::start_with(Duration::from_secs(4), cx));
+    app.keys(cx, "cmd-shift-c");
+    app.keys(cx, "alt-cmd-c");
+    assert_eq!(app.copied().as_deref(), Some("pw-nhq"));
+    let (waits, face) = app.view.read_with(cx, |view, _| {
+        (
+            view.waits_for_code(),
+            view.copy_at(&key, &FieldId::Password).0,
+        )
+    });
+    assert!(waits);
+    assert!(matches!(face, copy::Face::Running(_)), "{face:?}");
+    app.wait(cx, Duration::from_secs(5));
+    assert_ne!(app.copied().as_deref(), Some("pw-nhq"), "then the code");
+}
+
+/// A copy that does not work names the field it was asked for.
+#[gpui::test]
+fn an_error_names_the_field(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            new("NHQ 100")
+                .login("NWEISS", "pw")
+                .system("nhq.example", "100")
+                .field("SAP_USER", "OTHER")
+                .field("Contract", "4711")
+                .add(root);
+        }),
+    );
+    let key = app.pick(cx, "NHQ 100");
+    // The page is drawn, and a sync has emptied the fields meanwhile.
+    app.edit(cx, &key, |draft| {
+        *draft = crate::keepass::EntryDraft {
+            title: "NHQ 100".into(),
+            ..Default::default()
+        };
+    });
+    for (field, says) in [
+        (
+            FieldId::Custom("SAP_USER".into()),
+            tr!("quick.error.nothing_to_copy.user"),
+        ),
+        (
+            FieldId::Custom("Contract".into()),
+            tr!("main.field.nothing_to_copy", field = "Contract"),
+        ),
+        (FieldId::Address, tr!("quick.error.nothing_to_copy.address")),
+        (
+            FieldId::Password,
+            tr!("quick.error.nothing_to_copy.password"),
+        ),
+    ] {
+        app.with(cx, |view, window, cx| view.copy(&key, field, window, cx));
+        let news = app.view.read_with(cx, |view, _| view.news.clone());
+        assert_eq!(news, Some(says));
+    }
+    assert_eq!(app.copied(), None);
+}

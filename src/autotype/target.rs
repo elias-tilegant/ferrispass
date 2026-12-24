@@ -16,6 +16,7 @@ use crate::autotype::{
     Outcome,
     window::{self, ForegroundInfo, FrontApp},
 };
+#[cfg(not(test))]
 use crate::platform::front_window;
 
 /// What macOS says about the focus.
@@ -29,6 +30,30 @@ pub(super) trait Focus {
 
 pub(super) struct MacOs;
 
+/// In a unit test the keyboard stays with the app that
+/// [`window::foreground`] names there. The Mac is not asked.
+#[cfg(test)]
+impl Focus for MacOs {
+    fn keyboard(&self) -> Option<i32> {
+        Some(window::IN_FRONT_OF_TESTS)
+    }
+
+    fn front_app(&self) -> Option<FrontApp> {
+        let front = window::foreground()?;
+        Some(FrontApp {
+            pid: front.pid,
+            name: front.app_name,
+            id: String::new(),
+            path: std::path::PathBuf::new(),
+        })
+    }
+
+    fn is_part_of(&self, process: i32, app: i32) -> bool {
+        process == app
+    }
+}
+
+#[cfg(not(test))]
 impl Focus for MacOs {
     fn keyboard(&self) -> Option<i32> {
         front_window::keyboard()

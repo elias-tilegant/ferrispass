@@ -202,6 +202,25 @@ fn every_command_has_its_keys() {
         ("entry.copy_url", &["cmd-shift-l"]),
         ("entry.open_url", &["alt-enter"]),
         ("entry.show_in_app", &["cmd-o"]),
+        // What these change is the entry that is shown, or the folder the
+        // keyboard is on. No menu has both.
+        ("entry.edit", &["cmd-e"]),
+        ("folder.rename", &["cmd-e"]),
+        ("entry.to_trash", &["cmd-backspace"]),
+        ("folder.folder_to_trash", &["cmd-backspace"]),
+        ("entry.favorite", &["cmd-d"]),
+        ("entry.type_elsewhere", &["cmd-shift-t"]),
+        ("entry.duplicate", &[]),
+        ("entry.move_entry", &[]),
+        ("entry.hide_notice", &[]),
+        ("trash.restore", &["enter"]),
+        ("trash.delete_forever", &[]),
+        ("folder.new_folder", &["cmd-shift-n"]),
+        ("vault.show_vault", &[]),
+        ("vault.unlock", &[]),
+        ("vault.sync_vault", &["cmd-r"]),
+        ("vault.open_vault_file", &[]),
+        ("vault.add_sharepoint", &[]),
         ("app.new_entry", &["cmd-n"]),
         ("app.generate_password", &["alt-cmd-g"]),
         ("app.quick_access", &[]),
@@ -265,6 +284,7 @@ fn exactly_these_commands_touch_a_secret() {
             "entry.sap_login",
             "entry.copy_password",
             "entry.copy_code",
+            "entry.type_elsewhere",
         ]
     );
     // Return runs whichever main action the selected entry has, so it
@@ -555,6 +575,7 @@ fn every_secret_command_asks_on_a_production_system_nobody_picked() {
             "entry.copy_username",
             "entry.copy_password",
             "entry.copy_code",
+            "entry.type_elsewhere",
         ]
     );
     for ctx in every_ctx() {
@@ -568,6 +589,39 @@ fn every_secret_command_asks_on_a_production_system_nobody_picked() {
                 // picking the row. Only signing in is left.
                 assert_ne!(asks, Some(AsksFirst::Unpicked), "{}, {ctx:?}", id(spec));
             }
+        }
+    }
+}
+
+/// The word of a command says what it does to the entry it is about.
+#[test]
+fn a_word_goes_with_what_the_command_is_about() {
+    let word = |id, wording| {
+        let spec = command(id).expect("a row of the table");
+        label_for(spec, wording).to_string()
+    };
+    let plain = Wording::default();
+    let starred = Wording {
+        starred: true,
+        ..plain
+    };
+    let off = Wording {
+        trash_is_off: true,
+        ..plain
+    };
+    assert_eq!(word(CommandId::ENTRY_FAVORITE, plain), "Add to favorites");
+    assert_eq!(
+        word(CommandId::ENTRY_FAVORITE, starred),
+        "Remove from favorites"
+    );
+    for id in [CommandId::ENTRY_TO_TRASH, CommandId::FOLDER_TO_TRASH] {
+        assert_eq!(word(id, plain), "Move to trash");
+        // "Move to trash" would be a lie there.
+        assert_eq!(word(id, off), word(CommandId::TRASH_DELETE_FOREVER, off));
+    }
+    for spec in commands() {
+        if spec.id != CommandId::ENTRY_FAVORITE {
+            assert_eq!(label_for(spec, plain), (spec.label)(), "{}", id(spec));
         }
     }
 }
@@ -607,17 +661,17 @@ fn the_same_commands_wait_for_the_row_to_be_in_view() {
 }
 
 #[test]
-fn only_entry_primary_takes_return() {
+fn only_the_main_action_takes_return() {
     // Return runs the main action through entry.primary, which the rule for
     // production systems knows as Return. Any other command on plain Return
-    // would take its own way.
+    // would take its own way. In the trash the main action is to restore,
+    // which signs in to nothing.
     let enter = Keystroke::parse("enter").expect("enter parses");
     for spec in commands() {
         for key in spec.keys {
             if parsed(spec, key) == enter {
-                assert_eq!(
-                    spec.id,
-                    CommandId::ENTRY_PRIMARY,
+                assert!(
+                    [CommandId::ENTRY_PRIMARY, CommandId::TRASH_RESTORE].contains(&spec.id),
                     "{} takes Return",
                     id(spec)
                 );

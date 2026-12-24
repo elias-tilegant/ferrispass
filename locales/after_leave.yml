@@ -3,14 +3,18 @@ _version: 2
 after_leave:
   # The last row of the list on the page "Security".
   row:
-    en: When someone leaves the team
-    de: Wenn jemand das Team verlässt
+    en: When someone leaves
+    de: Wenn jemand geht
+  # The same, once for each vault, when several are shared.
+  row_of:
+    en: "When someone leaves: %{vault}"
+    de: "Wenn jemand geht: %{vault}"
   title:
     en: When someone leaves
     de: Wenn jemand geht
   why:
-    en: Whoever was on the team knows the passwords of that time.
-    de: Wer im Team war, kennt die Passwörter von damals.
+    en: Whoever had access knows the passwords of that time.
+    de: Wer Zugriff hatte, kennt die Passwörter von damals.
   back:
     en: Back
     de: Zurück
@@ -27,6 +31,10 @@ after_leave:
     kept:
       en: Only the day is kept.
       de: Gemerkt wird nur der Tag.
+    # The file on this Mac could not be written.
+    not_kept:
+      en: The day could not be kept.
+      de: Der Tag ließ sich nicht merken.
   # Under the name of the vault. The parts stand side by side, each only when
   # there are some.
   count:
@@ -81,7 +89,7 @@ after_leave:
         en: Afterwards everyone who stays needs the new one.
         de: Danach brauchen alle, die bleiben, das neue.
       change:
-        en: Change …
+        en: Change…
         de: Ändern …
       done:
         en: Changed on %{day}.

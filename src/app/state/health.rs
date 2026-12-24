@@ -14,6 +14,7 @@
 //! passwords are wiped without an estimate, and results that are still on
 //! their way are dropped.
 
+use super::read::VaultSession;
 use super::*;
 use crate::app::health::leaving::{self, Past, Standing};
 use crate::app::health::notes::{self, NotesError, VaultNotes};
@@ -36,6 +37,18 @@ const AT_A_TIME: usize = 16;
 /// another one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OpenVaultId(pub(super) VaultSessionId);
+
+impl OpenVaultId {
+    /// The open vault that `session` is about, or `None` for no vault.
+    pub fn of(session: VaultSession) -> Option<Self> {
+        session.0.map(Self)
+    }
+
+    /// The same vault, as what the window reads from calls it.
+    pub fn session(self) -> VaultSession {
+        VaultSession(Some(self.0))
+    }
+}
 
 /// An entry in one of the open vaults. Two files can hold the same entry under
 /// the same id, a copy above all, so the id alone does not say which is meant.
@@ -190,6 +203,11 @@ impl VaultHealth<'_> {
         )
     }
 
+    /// When an entry expires or did, if it is set to.
+    pub fn expires_at(&self, at: usize) -> Option<DateTime<Utc>> {
+        self.entries[at].held.expires_at()
+    }
+
     /// Whether somebody has hidden the notice of an entry.
     pub fn is_hidden(&self, at: usize) -> bool {
         self.entries[at].hidden
@@ -252,6 +270,14 @@ impl VaultPasswords<'_> {
         last_day: Option<NaiveDate>,
         zone: &Tz,
     ) -> Vec<(&VaultEntry, Option<Standing>)> {
+        self.standings_from(last_day.map(|day| leaving::end_of(day, zone)))
+    }
+
+    /// The same for a moment. What was changed from then on is new.
+    pub fn standings_from(
+        &self,
+        moment: Option<DateTime<Utc>>,
+    ) -> Vec<(&VaultEntry, Option<Standing>)> {
         let pasts: Vec<Past<'_>> = self
             .entries
             .iter()
@@ -262,8 +288,8 @@ impl VaultPasswords<'_> {
                 earlier: past.earlier().collect(),
             })
             .collect();
-        let judged = match last_day {
-            Some(day) => leaving::judge(&pasts, leaving::end_of(day, zone), self.keeps_versions),
+        let judged = match moment {
+            Some(moment) => leaving::judge(&pasts, moment, self.keeps_versions),
             None => vec![None; pasts.len()],
         };
         self.entries
@@ -321,12 +347,6 @@ impl AppState {
     /// The file of an open vault.
     pub fn open_vault_path(&self, vault: OpenVaultId) -> Option<&Path> {
         self.open_document(vault).map(|(path, _)| path)
-    }
-
-    /// An entry of any open vault, also one that is not on screen.
-    pub fn entry_in(&self, key: &EntryInVault) -> Option<&VaultEntry> {
-        let (_, document) = self.open_document(key.vault)?;
-        document.snapshot().find_entry(&key.id)
     }
 
     fn open_document(&self, vault: OpenVaultId) -> Option<(&Path, &VaultDocument)> {
@@ -660,21 +680,18 @@ impl AppState {
     }
 
     /// Whether the changes of an open vault are in its file. `None` for a
-    /// vault that is not open.
+    /// vault that is not open. What failed has failed until a save works, also
+    /// while FerrisPass tries again: that is every few seconds at first.
     pub fn file_state(&self, vault: OpenVaultId) -> Option<FileState> {
         self.open_document(vault)?;
         if !self.unpersisted_vault_sessions.contains(&vault.0) {
             return Some(FileState::Written);
         }
-        if self.save_queue_contains_session(vault.0) {
+        let trouble = self.trouble_of(vault.0);
+        if trouble.is_none() && self.save_queue_contains_session(vault.0) {
             return Some(FileState::Writing);
         }
-        let mut unsaved = self.unsaved_vaults().into_iter();
-        let trouble = unsaved
-            .find(|unsaved| unsaved.is_of(vault.0))
-            .map(|unsaved| unsaved.trouble)
-            .unwrap_or_default();
-        Some(FileState::Failed(trouble))
+        Some(FileState::Failed(trouble.unwrap_or_default()))
     }
 
     // ------------------------------------------------- when someone leaves --

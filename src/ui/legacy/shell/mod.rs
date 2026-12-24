@@ -27,10 +27,16 @@ use crate::{
     keepass::{KeePassRepository, MutationError, limits::KdfCost},
     launch::{self, LaunchContext, LaunchError},
     platform::secure_input::{self, HoldError, SecureInputGuard},
-    ui::{ds::motion::Moment, errors, widgets::secret_input::SecretInput},
+    ui::{
+        ds::{components::after_the_caret, motion::Moment},
+        errors,
+        widgets::secret_input::SecretInput,
+        windows::main::MainView,
+    },
 };
 pub use lock_screen::LockScreen;
 use lock_screen::{Leaving, LockParts, LockVisit};
+pub use lock_waits::WaitingLock;
 
 /// Which section of the unified Settings overlay is currently active.
 /// Lives in AppShell because it's UI-local state - not worth persisting,
@@ -56,12 +62,15 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 mod auto_type;
+mod commands;
 pub mod entry_edit;
 mod forms;
 mod handlers;
 mod inputs;
 mod lock;
 mod lock_screen;
+mod lock_waits;
+mod new_window;
 mod render;
 mod secrets;
 mod tasks;
@@ -89,6 +98,8 @@ pub struct CustomFieldDraftInputs {
 
 pub struct AppShell {
     state: Entity<AppState>,
+    /// The vault in its new shape, while the switch for it is on.
+    main_view: Option<Entity<MainView>>,
     password_input: Entity<InputState>,
     /// The password that was sent, while its vault opens and "Enable Touch ID"
     /// was ticked, with the number of the attempt. A lock drops it.
@@ -120,10 +131,6 @@ pub struct AppShell {
     /// and focused whenever the picker opens; Enter files the entry into
     /// the first matching group.
     new_entry_group_filter_input: Entity<InputState>,
-    /// Filter input for the vault-switcher overlay (`Overlay::VaultSwitcher`).
-    /// Cleared on every overlay-open so the picker always starts empty;
-    /// Enter on the input opens whichever recent currently floats to the top.
-    vault_switcher_input: Entity<InputState>,
     /// Isolated overlay view for the vault switcher. Its input changes only
     /// re-render this child view, not the whole vault browser behind it.
     vault_switcher: Entity<crate::ui::screens::vault_switcher::VaultSwitcher>,
@@ -151,6 +158,10 @@ pub struct AppShell {
     /// GPUI has nothing to walk and `cmd-f`-style key bindings never fire when
     /// the user hasn't clicked into a specific input yet.
     focus_handle: FocusHandle,
+    /// The focus of whatever lies over the new view as a dialog, and which
+    /// dialog that was when the state last changed.
+    dialog_focus: FocusHandle,
+    dialog_seen: Option<std::mem::Discriminant<Overlay>>,
     /// The focus while the sheet about a failed save is open.
     save_advice_focus: FocusHandle,
     /// Held debounce task for the search input. Replacing it cancels the prior task
@@ -294,7 +305,7 @@ impl AppShell {
         let password_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
-                .placeholder(crate::tr!("glossary.password.master"))
+                .placeholder(after_the_caret(crate::tr!("glossary.password.master")))
         });
         SecretInput::made_masked(&password_input, cx);
         let keyfile_input = cx.new(|cx| {
@@ -324,8 +335,6 @@ impl AppShell {
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter by name or folder…"));
         let new_entry_group_filter_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search groups…"));
-        let vault_switcher_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Switch vault - type to filter…"));
         let settings = SettingsStore::handle(cx);
         let seq_seed = settings.read(cx).get().auto_type_sequence.clone();
         let auto_type_sequence_input = cx.new(|cx| {
@@ -355,7 +364,6 @@ impl AppShell {
                 crate::ui::screens::vault_switcher::VaultSwitcher::new(
                     shell,
                     state.clone(),
-                    vault_switcher_input.clone(),
                     window,
                     cx,
                 )
@@ -442,6 +450,7 @@ impl AppShell {
                 if shell.waiting_code.is_some() && (covered || shell.waiting_code != current_id) {
                     shell.cancel_waiting_code(cx);
                 }
+                shell.dialog_takes_the_focus(window, cx);
                 cx.notify();
             }),
             cx.subscribe_in(&password_input, window, Self::on_password_input_event),
@@ -459,9 +468,14 @@ impl AppShell {
             // The shortcuts are bound to the shell, so Cmd+L would do nothing
             // until the next click. The focus goes to whatever held the field:
             // the shell, or a dialog that is still open.
-            cx.on_focus_lost(window, |_, window, cx| {
+            cx.on_focus_lost(window, |shell, window, cx| {
                 if let Some(target) = window.focus_lost_restore_target(cx) {
                     window.focus(&target, cx);
+                    if target == shell.focus_handle
+                        && let Some(view) = shell.shown_main_view(window, cx)
+                    {
+                        view.update(cx, |view, cx| view.take_focus(window, cx));
+                    }
                 }
             }),
             cx.subscribe_in(&keyfile_input, window, Self::on_keyfile_input_event),
@@ -527,9 +541,6 @@ impl AppShell {
                     shell.leaving = None;
                     return;
                 }
-                if password_focus.is_focused(window) {
-                    shell.hold_secure_input(window, cx);
-                }
                 // The app menu offers the command for Terminal until it is
                 // installed, which can happen outside of FerrisPass.
                 crate::app::services::terminal_command::look_again(cx);
@@ -539,6 +550,10 @@ impl AppShell {
                 }
                 shell.schedule_automatic_biometric_unlock(window, cx);
                 shell.lock_screen_is_back(window, cx);
+                // Last, since the caret may have come into the field just now.
+                if password_focus.is_focused(window) {
+                    shell.hold_secure_input(window, cx);
+                }
             }),
             // "System" has to mean "follow the system", not "read it once at
             // startup": macOS switches appearance at sunset for a lot of
@@ -550,7 +565,13 @@ impl AppShell {
                     crate::ui::ds::apply_choice(choice, text_size, Some(window), cx);
                 }
             }),
-            cx.observe(&clipboard, |_shell: &mut AppShell, _, cx| cx.notify()),
+            // For the pill that counts down to the end of a copy. The new view
+            // says that itself, and is not drawn again for every second here.
+            cx.observe_in(&clipboard, window, |shell: &mut AppShell, _, window, cx| {
+                if shell.drawn_main_view(window, cx).is_none() {
+                    cx.notify();
+                }
+            }),
             cx.subscribe(&settings, Self::on_settings_event),
             cx.subscribe_in(&lock_service, window, Self::on_locked),
             Self::count_key_presses(window, cx),
@@ -584,6 +605,7 @@ impl AppShell {
 
         let mut shell = Self {
             state,
+            main_view: None,
             password_input,
             password_to_enroll: None,
             secure_input: None,
@@ -598,13 +620,14 @@ impl AppShell {
             new_group_name_input,
             picker_query_input,
             new_entry_group_filter_input,
-            vault_switcher_input,
             vault_switcher,
             auto_type_sequence_input,
             gen_length_state,
             gen_classes: crate::keepass::password_gen::CharClasses::default(),
             entry_list_scroll: VirtualListScrollHandle::new(),
             focus_handle,
+            dialog_focus: cx.focus_handle(),
+            dialog_seen: None,
             save_advice_focus: cx.focus_handle(),
             search_debounce: None,
             pending_perma_delete: None,
@@ -641,6 +664,9 @@ impl AppShell {
             window_handle: window.window_handle(),
             _subscriptions,
         };
+        if crate::ui::windows::main::new_main_window() {
+            shell.use_new_main_view(window, cx);
+        }
         // Bring up the global shortcuts the settings ask for: the quick
         // access one unless it is switched off, the Auto-Type one if the
         // user enabled it. `sync_auto_type_listener` is the only entry
@@ -733,22 +759,6 @@ impl AppShell {
     }
 }
 
-fn matches_path_needle(path: &std::path::Path, needle: &str) -> bool {
-    if needle.is_empty() {
-        return true;
-    }
-    let file_name = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .to_lowercase();
-    let parent = path
-        .parent()
-        .map(|p| p.display().to_string().to_lowercase())
-        .unwrap_or_default();
-    file_name.contains(needle) || parent.contains(needle)
-}
-
 fn is_kdbx_path(path: &std::path::Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
@@ -775,6 +785,8 @@ mod changed_file_tests;
 mod characterization_tests;
 #[cfg(test)]
 mod clipboard_tests;
+#[cfg(test)]
+mod command_tests;
 #[cfg(test)]
 mod copy_key_tests;
 #[cfg(test)]

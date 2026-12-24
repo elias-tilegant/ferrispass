@@ -247,12 +247,14 @@ mod tests {
         found
     }
 
-    /// A keycap never stands alone. Inside the design system two places
+    /// A keycap never stands alone. Inside the design system three places
     /// build one: the shortcut pair, next to the word for what its keys do,
-    /// and the button, whose name says it. The test reads every file under
+    /// the button, whose name says it, and the main action of an entry, which
+    /// is a button of its own shape. The test reads every file under
     /// `src/ui/ds` through `code_only` and finds `Keycap::new`, called or
-    /// passed on as a function, in `shortcut.rs` and `button.rs` only, and
-    /// in both; outside the design system `Keycap` cannot be named at all.
+    /// passed on as a function, in `shortcut.rs`, `button.rs` and
+    /// `main_action.rs` only, and in each; outside the design system
+    /// `Keycap` cannot be named at all.
     /// A keycap built through a renamed import or a macro is past it.
     #[test]
     fn keycap_never_alone() {
@@ -260,6 +262,7 @@ mod tests {
         let allowed = [
             ds.join("components/shortcut.rs"),
             ds.join("components/button.rs"),
+            ds.join("components/main_window/main_action.rs"),
         ];
         let mut files = Vec::new();
         probe::rust_files(&ds, &mut files);

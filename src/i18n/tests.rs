@@ -72,6 +72,52 @@ fn every_key_has_both_languages() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+/// What goes on is said by one sign. In German it stands apart from the word
+/// before it, in English it does not.
+fn wrong_ellipsis(language: Language, text: &str) -> bool {
+    let mut before = None;
+    let stands_right = |before: Option<char>| match (language, before) {
+        (_, None) => true,
+        (Language::English, Some(before)) => !before.is_whitespace(),
+        (Language::German, Some(before)) => before.is_whitespace(),
+    };
+    text.contains("..")
+        || text.chars().any(|sign| {
+            let before = before.replace(sign);
+            sign == '…' && !stands_right(before)
+        })
+}
+
+#[test]
+fn an_ellipsis_is_one_sign() {
+    for language in [Language::English, Language::German] {
+        let catalogue = catalogue(language);
+        let wrong: Vec<_> = catalogue
+            .iter()
+            .filter(|(_, text)| wrong_ellipsis(language, text))
+            .collect();
+        assert!(wrong.is_empty(), "{language:?}: {wrong:#?}");
+        let has_some = catalogue.values().filter(|text| text.contains('…'));
+        assert!(has_some.count() > 10, "{language:?}: nothing was looked at");
+    }
+}
+
+#[test]
+fn a_wrong_ellipsis_is_found() {
+    let (english, german) = (Language::English, Language::German);
+    assert!(!wrong_ellipsis(english, "Search…"));
+    assert!(!wrong_ellipsis(german, "Suchen …"));
+    for (language, text) in [
+        (english, "Search..."),
+        (english, "Search …"),
+        (german, "Suchen ..."),
+        (german, "Suchen…"),
+        (german, "Suchen .. und finden"),
+    ] {
+        assert!(wrong_ellipsis(language, text), "{text}");
+    }
+}
+
 #[test]
 fn placeholders_match() {
     let english = catalogue(Language::English);
@@ -321,8 +367,10 @@ fn kit_texts_keep_the_kit_english() {
         };
         found += 1;
         match kit.translate("en", kit_key) {
+            // Only its three dots are ours: one sign everywhere.
             Some(kit_text) => assert_eq!(
-                text, &kit_text,
+                text,
+                &kit_text.replace("...", "…"),
                 "{key}: the app would change the Kit's English"
             ),
             None => panic!("{key}: the Kit has no such text, check the spelling"),
@@ -1628,6 +1676,16 @@ const STANDARD_MESSAGES: [&str; 24] = [
     "msg.security_model",
 ];
 
+/// Texts that open alike on purpose. Quick access and the main window name
+/// the same step, each with what its keys can do: the panel's bar has room for
+/// the user and offers ⌘1, the window's button and its line do not. The
+/// question before a folder goes for good is one for an empty folder and
+/// another for one with something in it.
+const MEANT_ALIKE: [[&str; 2]; 2] = [
+    ["main.action.sign_in", "quick.footer.sap_login"],
+    ["main.folder.delete_forever", "main.folder.delete_with_all"],
+];
+
 /// How many words two texts may share at their start before they count as
 /// the same message written twice.
 const SAME_OPENING: usize = 4;
@@ -1694,6 +1752,13 @@ fn msg_unique() {
     }
     for language in Language::ALL {
         for duplicate in near_duplicates(&catalogue(language)) {
+            // Only the pair alone: a third text that opens like them counts.
+            let meant = MEANT_ALIKE
+                .iter()
+                .any(|pair| duplicate.starts_with(&format!("{} start alike", pair.join(" and "))));
+            if meant {
+                continue;
+            }
             problems.push(format!("{}: {duplicate}", language.code()));
         }
     }

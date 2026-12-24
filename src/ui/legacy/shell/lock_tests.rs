@@ -11,7 +11,10 @@ use crate::clipboard::fake::FakePasteboard;
 use crate::domain::{VaultGroup, VaultSnapshot};
 use crate::keepass::VaultDocument;
 use crate::launch::{LaunchHandle, TempLaunchFile};
+use crate::platform::key_repeat;
 use crate::platform::secure_input::fake::{Fake, FakeApi};
+use crate::sync::http;
+use crate::ui::vm::switcher::Stop;
 use crate::ui::windows::panel::{
     self,
     tests::{entry, open_app_without_a_window, run_in_own_home},
@@ -344,9 +347,12 @@ fn a_late_wake_up_leaves_the_locked_panel_open(cx: &mut TestAppContext) {
             app.state
                 .update(cx, |state, cx| state.request_password(vault("Second"), cx));
         },
+        // From before the Mac went to sleep, not by someone who is back.
         &|cx| {
-            app.state
-                .update(cx, |state, cx| state.begin_open(vault("Second"), cx))
+            app.state.update(cx, |state, cx| {
+                state.begin_open(vault("Second"), cx);
+            });
+            crate::app::time::wall_clock_for_test::move_forward(Duration::from_secs(3600));
         },
     ];
     for set_up in something_to_lock {
@@ -467,6 +473,36 @@ fn lock_over_a_save_that_fails(app: &Bench, cx: &mut TestAppContext) {
     });
 }
 
+/// The Mac wakes up over a vault that is locked and whose last save failed,
+/// perhaps because the share had gone with the network. It is tried again,
+/// unless the user is back already and types into the quick access panel.
+#[gpui::test]
+fn a_wake_up_tries_a_failed_save_again(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    lock_over_a_save_that_fails(&app, cx);
+    let locks = Rc::new(RefCell::new(Vec::new()));
+    let service = cx.update(|cx| crate::app::services::lock::install(&app.state, cx));
+    let heard = locks.clone();
+    cx.update(|cx| {
+        cx.subscribe(&service, move |_, event: &Locked, _| {
+            heard.borrow_mut().push(event.reason);
+        })
+        .detach();
+    });
+    cx.update(panel::open);
+    cx.run_until_parked();
+    app.session.wake();
+    cx.run_until_parked();
+    assert!(cx.update(|cx| panel::is_open(cx)), "the panel is gone");
+    assert_eq!(locks.take(), []);
+
+    cx.update(panel::close);
+    cx.run_until_parked();
+    app.session.wake();
+    cx.run_until_parked();
+    assert_eq!(locks.take(), [LockReason::Session]);
+}
+
 /// FerrisPass tries again by itself while somebody reaches for a button. No
 /// button may move then or give its place to another one. For a file that
 /// another program changed "Save again" can't help, so it isn't there.
@@ -565,4 +601,257 @@ fn a_save_that_fails_after_the_lock_waits_for_the_next_window(cx: &mut TestAppCo
     cx.run_until_parked();
     app.open_window(cx);
     assert_eq!(take_error_notice(), None);
+}
+
+/// Return presses the one button there is, the way out needs a click, and
+/// Escape takes the question back. A held Return does nothing.
+#[gpui::test]
+fn return_never_gives_the_changes_up(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    app.unlock(cx);
+    lock_over_a_save_that_fails(&app, cx);
+    let keys = |cx: &mut TestAppContext, keys: &str| {
+        gpui::VisualTestContext::from_window(main, cx).simulate_keystrokes(keys);
+        cx.run_until_parked();
+    };
+    let armed = |cx: &mut TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| state.discard_deferred_armed())
+    };
+    let waits = |cx: &mut TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| state.failed_save_behind_the_lock().is_some())
+    };
+    keys(cx, "enter");
+    assert!(waits(cx), "another try, which fails as well");
+    assert!(!armed(cx));
+
+    let mut window = gpui::VisualTestContext::from_window(main, cx);
+    let arm = window
+        .debug_bounds("locked-discard-arm")
+        .expect("the way out");
+    window.simulate_click(arm.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(armed(cx));
+    keys(cx, "enter enter");
+    assert!(waits(cx) && armed(cx), "Return does not answer it");
+    keys(cx, "escape");
+    assert!(!armed(cx));
+    assert!(waits(cx));
+}
+
+/// While a lock waits for a save, nothing leads to another vault: neither the
+/// switcher nor a file. Before it, all of them do.
+#[gpui::test]
+fn a_waiting_lock_opens_no_other_vault(cx: &mut TestAppContext) {
+    // "SharePoint" asks Microsoft for a code at once.
+    let _server = http::fake::serve(|_| (503, String::new()));
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    app.unlock(cx);
+    let leads_away = |cx: &mut TestAppContext, action: &dyn gpui::Action| {
+        let mut window = gpui::VisualTestContext::from_window(main, cx);
+        window.update(|window, cx| window.dispatch_action(action.boxed_clone(), cx));
+        cx.run_until_parked();
+        let overlay = app.state.read_with(cx, |state, _| state.overlay().clone());
+        app.state.update(cx, |state, cx| state.close_overlay(cx));
+        let asks_for_a_file = cx.did_prompt_for_paths();
+        if asks_for_a_file {
+            cx.simulate_path_prompt_response(|_| None);
+        }
+        cx.run_until_parked();
+        overlay != crate::app::Overlay::None || asks_for_a_file
+    };
+    // The file comes first: only the shell keeps it away. The state refuses
+    // the other three as well.
+    let ways: [(&dyn gpui::Action, &str); 4] = [
+        (&OpenVault, "a file"),
+        (&OpenVaultSwitcher, "the switcher"),
+        (&OpenAddVault, "adding a vault"),
+        (&AddSharePointVault, "SharePoint"),
+    ];
+    for (action, says) in ways {
+        assert!(leads_away(cx, action), "{says}");
+    }
+
+    lock_over_a_save_that_fails(&app, cx);
+    for (action, says) in ways {
+        assert!(!leads_away(cx, action), "{says}");
+    }
+}
+
+/// Locks over changes in two vaults that cannot be saved: their folders do
+/// not exist.
+fn lock_over_two_vaults(app: &Bench, cx: &mut TestAppContext) {
+    for name in ["Work", "Club"] {
+        app.state.update(cx, |state, cx| {
+            state.park_for_test();
+            state.open_for_test(vault(name), document());
+            state.save_async(cx);
+        });
+        cx.run_until_parked();
+    }
+    cx.update(|cx| lock_service::lock_all(LockReason::Idle, cx));
+    cx.run_until_parked();
+    let waits = app
+        .state
+        .read_with(cx, |state, _| state.vaults_behind_the_lock().len());
+    assert_eq!(waits, 2);
+}
+
+/// Every vault that waits is named, since giving the changes up is about all
+/// of them, and the reason says whose it is.
+#[gpui::test]
+fn a_waiting_lock_names_every_vault(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    lock_over_two_vaults(&app, cx);
+    let screen = |cx: &mut TestAppContext| {
+        shell(main, cx, |shell, _, cx| shell.waiting_lock(cx)).expect("the lock waits")
+    };
+    let (names, paths) = screen(cx).names().expect("two vaults");
+    assert_eq!(names, "Work, Club");
+    assert!(paths.contains("Work.kdbx") && paths.contains("Club.kdbx"));
+    assert_eq!(screen(cx).whose("No room.".into()), "Work: No room.");
+
+    let mut window = gpui::VisualTestContext::from_window(main, cx);
+    let arm = window.debug_bounds("locked-discard-arm").expect("a button");
+    window.simulate_click(arm.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let screen = screen(cx);
+    assert!(screen.facts.discards);
+    assert_eq!(screen.facts.vaults, 2);
+    let (names, _) = screen.names().expect("two vaults");
+    assert_eq!(names, "Work, Club", "the question is about both");
+}
+
+/// One vault alone needs no name before the reason: it stands above.
+#[gpui::test]
+fn a_waiting_lock_over_one_vault_says_its_name_once(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    app.unlock(cx);
+    lock_over_a_save_that_fails(&app, cx);
+    let screen = shell(main, cx, |shell, _, cx| shell.waiting_lock(cx));
+    let screen = screen.expect("the lock waits");
+    assert_eq!(screen.names().expect("a vault").0, "Work");
+    assert_eq!(screen.whose("No room.".into()), "No room.");
+}
+
+/// A Return that is still held from somewhere else presses no button of the
+/// waiting lock. A fresh one presses the button somebody went to with Tab, and
+/// the keyboard does not stay on a button that goes.
+#[gpui::test]
+fn a_held_return_presses_no_button_of_a_waiting_lock(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    app.unlock(cx);
+    lock_over_a_save_that_fails(&app, cx);
+    let armed = |cx: &mut TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| state.discard_deferred_armed())
+    };
+    let tap = |cx: &mut TestAppContext, key: &str| {
+        let mut window = gpui::VisualTestContext::from_window(main, cx);
+        window.simulate_keystrokes(key);
+        window.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse(key).expect("a key"),
+        });
+        cx.run_until_parked();
+    };
+    let has_the_keyboard = |cx: &mut TestAppContext| {
+        shell(main, cx, |shell, window, _| {
+            shell.focus_handle.is_focused(window)
+        })
+    };
+    tap(cx, "tab");
+    assert!(!has_the_keyboard(cx), "a button has it");
+    tap(cx, "enter");
+    assert!(
+        has_the_keyboard(cx),
+        "saving again can take the button away"
+    );
+
+    tap(cx, "tab");
+    tap(cx, "tab");
+    key_repeat::fake::set_held(true);
+    tap(cx, "enter");
+    key_repeat::fake::set_held(false);
+    assert!(!armed(cx), "it was held");
+    tap(cx, "enter");
+    assert!(armed(cx), "a press of its own");
+}
+
+/// Something is chosen in the switcher only while it is there: not by the
+/// second of two presses, and not once a lock waits.
+#[gpui::test]
+fn nothing_is_chosen_in_a_switcher_that_is_gone(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    app.unlock(cx);
+    let choose = |cx: &mut TestAppContext, stop: Stop| {
+        shell(main, cx, |shell, window, cx| {
+            shell.choose_vault(stop, window, cx);
+        });
+    };
+    let asks_for_a_file = |cx: &mut TestAppContext| {
+        let asks = cx.did_prompt_for_paths();
+        if asks {
+            cx.simulate_path_prompt_response(|_| None);
+            cx.run_until_parked();
+        }
+        asks
+    };
+    choose(cx, Stop::OpenFile);
+    assert!(!asks_for_a_file(cx), "no switcher is there");
+    app.state.update(cx, |state, cx| {
+        state.open_overlay(Overlay::Connect, cx);
+    });
+    choose(cx, Stop::OpenFile);
+    assert!(!asks_for_a_file(cx));
+    app.state.read_with(cx, |state, _| {
+        assert_eq!(*state.overlay(), Overlay::Connect, "it closes nothing else");
+    });
+    let open = |cx: &mut TestAppContext| {
+        app.state.update(cx, |state, cx| {
+            state.open_overlay(Overlay::VaultSwitcher, cx);
+        });
+        cx.run_until_parked();
+    };
+    open(cx);
+    choose(cx, Stop::OpenFile);
+    assert!(asks_for_a_file(cx), "it is there");
+
+    lock_over_a_save_that_fails(&app, cx);
+    open(cx);
+    choose(cx, Stop::OpenFile);
+    assert!(!asks_for_a_file(cx), "a lock waits");
+}
+
+/// What somebody typed into the switcher does not outlast it.
+#[gpui::test]
+fn the_switcher_forgets_what_was_typed(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    app.unlock(cx);
+    let typed = |cx: &mut TestAppContext| {
+        shell(main, cx, |shell, _, cx| {
+            shell.vault_switcher.read(cx).typed(cx)
+        })
+    };
+    let begin = |cx: &mut TestAppContext| {
+        let mut window = gpui::VisualTestContext::from_window(main, cx);
+        window.simulate_keystrokes("cmd-o w o");
+        cx.run_until_parked();
+        assert_eq!(typed(cx), "wo");
+    };
+    begin(cx);
+    gpui::VisualTestContext::from_window(main, cx).simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(typed(cx), "");
+    begin(cx);
+    cx.update(|cx| lock_service::lock_all(LockReason::Idle, cx));
+    cx.run_until_parked();
+    assert_eq!(typed(cx), "");
 }

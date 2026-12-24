@@ -292,8 +292,14 @@ impl EditMerge {
         self.writes.is_empty() && self.tags.is_none()
     }
 
-    /// Whether it writes a password. Taking one away is a write as well, and
-    /// the one the entry has already is never written again.
+    /// Whether the entry has another password afterwards, or none any more.
+    /// The one it has already is never written again.
+    fn writes_the_password(&self) -> bool {
+        let mut writes = self.writes.iter();
+        writes.any(|write| write.field == EntryField::Password)
+    }
+
+    /// The same, but not for a password that is taken away.
     fn gives_a_password(&self) -> bool {
         let mut writes = self.writes.iter();
         writes.any(|write| {
@@ -749,7 +755,7 @@ impl VaultDocument {
             None => entry.times.last_modification,
         };
         let changed_at = next_change_time(last_change);
-        if merge.gives_a_password() {
+        if merge.writes_the_password() {
             self.strengths.forget(entry_id);
         }
         match target {
@@ -812,18 +818,18 @@ impl VaultDocument {
         })
     }
 
-    fn is_in_trash(&self, group: GroupId) -> bool {
+    pub(super) fn is_in_trash(&self, group: GroupId) -> bool {
         self.database
             .recycle_bin()
             .map(|bin| bin.id())
             .is_some_and(|bin| group_is_within(&self.database, group, bin))
     }
 
-    /// The folder an entry can be put into. One in the Trash is refused: the
+    /// The folder an entry or a new folder can be put into. One in the Trash is refused: the
     /// picker leaves the Trash out, but a sync can move the picked folder
     /// there while the editor is open, and the entry would land in the Trash
     /// without anyone having deleted it.
-    fn folder_outside_trash(&self, group_id: &str) -> Result<GroupId, MutationError> {
+    pub(super) fn folder_outside_trash(&self, group_id: &str) -> Result<GroupId, MutationError> {
         let group = find_group_id(&self.database, group_id).ok_or(MutationError::GroupNotFound)?;
         if self.is_in_trash(group) {
             return Err(MutationError::GroupInRecycleBin);

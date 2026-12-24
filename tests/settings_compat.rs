@@ -114,6 +114,7 @@ fn every_field_set(theme: ThemeChoice) -> AppSettings {
         quick_access_hotkey: "alt+shift+super+KeyK".to_string(),
         menu_bar_item: false,
         notch_hint_shown: true,
+        first_star_given: true,
         auto_type_sequence: "{PASSWORD}{ENTER}".to_string(),
         biometric_allow_passcode_fallback: false,
         auto_sync_secs: Some(300),

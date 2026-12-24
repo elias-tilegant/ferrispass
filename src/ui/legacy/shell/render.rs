@@ -7,6 +7,11 @@ use crate::ui::ds::motion;
 
 impl AppShell {
     fn render_body(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let screen = self.render_screen(window, cx);
+        self.below_the_strip(screen, window, cx)
+    }
+
+    fn render_screen(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let vault_status = self.state.read(cx).vault_status();
         let overlay = self.state.read(cx).overlay();
 
@@ -22,11 +27,15 @@ impl AppShell {
         if let Some(screen) = self.lock_screen(window, cx) {
             return crate::ui::screens::unlock::render(screen, self, window, cx);
         }
+        if let Some(screen) = self.waiting_lock(cx) {
+            return crate::ui::screens::lock_waits::render(&screen, self, window, cx);
+        }
         match vault_status {
             crate::app::VaultStatus::Empty => crate::ui::screens::welcome::render(self, cx),
-            // Both are the lock screen, above.
+            // The two screens of the lock, above.
             crate::app::VaultStatus::AwaitingPassword { .. }
-            | crate::app::VaultStatus::Opening { .. } => div().into_any_element(),
+            | crate::app::VaultStatus::Opening { .. }
+            | crate::app::VaultStatus::LockedPendingSave => div().into_any_element(),
             crate::app::VaultStatus::Open { .. } => match overlay {
                 Overlay::Conflict => crate::ui::screens::conflict::render(self, cx),
                 Overlay::FileConflict => crate::ui::screens::conflict::render_file(self, cx),
@@ -40,9 +49,6 @@ impl AppShell {
                 }
                 _ => crate::ui::screens::vault::render(self, cx),
             },
-            crate::app::VaultStatus::LockedPendingSave => {
-                crate::ui::screens::vault::render(self, cx)
-            }
             crate::app::VaultStatus::Error { .. } => crate::ui::screens::vault::render(self, cx),
         }
     }
@@ -55,8 +61,25 @@ impl Focusable for AppShell {
 }
 
 impl AppShell {
-    fn render_modal_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    /// What lies over the vault. The editor brings the old vault with it, so
+    /// it only comes from here while the new view is drawn.
+    fn render_modal_overlay(
+        &self,
+        over_new_view: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
         let overlay = self.state.read(cx).overlay();
+        if over_new_view {
+            match overlay {
+                Overlay::AddEntry | Overlay::EditEntry { .. } => {
+                    return Some(crate::ui::screens::add_entry::dialog(self, cx));
+                }
+                Overlay::AddGroup { .. } | Overlay::RenameGroup { .. } => {
+                    return Some(crate::ui::screens::add_group::dialog(self, cx));
+                }
+                _ => {}
+            }
+        }
         if matches!(overlay, Overlay::VaultSwitcher) {
             return Some(self.vault_switcher.clone().into_any_element());
         }
@@ -108,58 +131,32 @@ impl AppShell {
 
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
-        let body = AppShell::render_body(self, window, cx);
+        let new_view = self.drawn_main_view(window, cx);
+        // The new view says itself how long a copy has left.
+        let in_new_view = new_view.is_some();
+        let body = match new_view {
+            Some(view) => view.into_any_element(),
+            None => AppShell::render_body(self, window, cx),
+        };
         // Over the vault, which is drawn and takes clicks and keys below it.
         let leaving = self.leaving.as_ref().map(|leaving| {
             crate::ui::screens::unlock::leaving(&leaving.wake_up, &leaving.vault, window, cx)
         });
         let clipboard_deadline = ClipboardService::handle(cx).read(cx).deadline();
-        let clipboard_pill = Self::render_clipboard_pill(clipboard_deadline);
-        let modal_overlay = self.render_modal_overlay(cx);
+        let clipboard_pill =
+            Self::render_clipboard_pill(clipboard_deadline.filter(|_| !in_new_view));
+        let mut modal_overlay = self.render_modal_overlay(in_new_view, cx);
+        if in_new_view {
+            modal_overlay = modal_overlay.map(|dialog| self.over_the_view(dialog, cx));
+        }
 
-        div()
-            .key_context(APP_CONTEXT)
+        // The commands of the new view come first, on the same element.
+        let root = match self.shown_main_view(window, cx) {
+            Some(view) => crate::ui::windows::main::commands(div(), &view),
+            None => div().key_context(APP_CONTEXT),
+        };
+        Self::with_commands(root, cx)
             .track_focus(&self.focus_handle)
-            .on_action(cx.listener(Self::on_action_open_vault))
-            .on_action(cx.listener(Self::on_action_open_vault_switcher))
-            .on_action(cx.listener(Self::on_action_open_add_vault))
-            .on_action(cx.listener(Self::on_action_submit_password))
-            .on_action(cx.listener(Self::on_action_submit_biometric_unlock))
-            .on_action(cx.listener(Self::on_action_toggle_biometric_enrollment))
-            .on_action(cx.listener(Self::on_action_forget_biometric))
-            .on_action(cx.listener(Self::on_action_cancel_unlock))
-            .on_action(cx.listener(Self::on_action_lock_vault))
-            .on_action(cx.listener(Self::on_action_focus_search))
-            .on_action(cx.listener(Self::on_action_copy_username))
-            .on_action(cx.listener(Self::on_action_copy_username_former_key))
-            .on_action(cx.listener(Self::on_action_copy_url))
-            .on_action(cx.listener(Self::on_action_copy_password))
-            .on_action(cx.listener(Self::on_action_copy_code))
-            .on_action(cx.listener(Self::on_action_open_connect))
-            .on_action(cx.listener(Self::on_action_open_reconnect))
-            .on_action(cx.listener(Self::on_action_add_sharepoint_vault))
-            .on_action(cx.listener(Self::on_action_open_settings))
-            .on_action(cx.listener(Self::on_action_open_sync_settings))
-            .on_action(cx.listener(Self::on_action_install_update))
-            .on_action(cx.listener(Self::on_action_open_whats_new))
-            .on_action(cx.listener(Self::on_action_open_about))
-            .on_action(cx.listener(Self::on_action_sync_now))
-            .on_action(cx.listener(Self::on_action_download_favicons))
-            .on_action(cx.listener(Self::on_action_new_entry))
-            .on_action(cx.listener(Self::on_action_generate_password))
-            .on_action(cx.listener(Self::on_action_create_vault))
-            .on_action(cx.listener(Self::on_action_toggle_theme))
-            .on_action(cx.listener(Self::on_action_save_vault))
-            .on_action(cx.listener(Self::on_action_edit_entry))
-            .on_action(cx.listener(Self::on_action_delete_entry))
-            .on_action(cx.listener(Self::on_action_duplicate_entry))
-            .on_action(cx.listener(Self::on_action_move_entry_to_group))
-            .on_action(cx.listener(Self::on_action_new_group))
-            .on_action(cx.listener(Self::on_action_new_subgroup))
-            .on_action(cx.listener(Self::on_action_rename_group_op))
-            .on_action(cx.listener(Self::on_action_delete_group))
-            .on_action(cx.listener(Self::on_action_perform_auto_type))
-            .on_action(cx.listener(Self::on_action_perform_auto_type_for_selected))
             .size_full()
             .relative()
             .overflow_hidden()

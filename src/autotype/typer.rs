@@ -1,11 +1,14 @@
 //! Drive enigo to execute a rendered `TypeOp` stream.
 //!
-//! This is the *only* module that pulls in enigo. Keeping the
-//! dependency surface this thin means:
-//! - Unit tests for parser / matcher / sequence don't accidentally
-//!   trigger keyboard events on the developer's machine.
-//! - Swapping enigo for a different backend (e.g. a custom CGEvent
-//!   shim) later is a one-file change.
+//! This is the *only* module that pulls in enigo, and only its `keyboard`
+//! module does, which a unit test build does not contain. Real key events go
+//! to whatever program is in front, so a test that reaches this far would
+//! type a user name, a password and Return into the developer's editor or
+//! chat. In a test build `fake` stands in its place and writes down what
+//! would have been typed. `tests/architecture.rs` checks that it stays so.
+//!
+//! Keeping the dependency surface this thin also means that swapping enigo
+//! for a different backend (e.g. a custom CGEvent shim) is a one-file change.
 //!
 //! ⚠️ `perform` types the cleartext password into whatever window
 //! currently has focus. Caller is responsible for:
@@ -15,8 +18,6 @@
 
 use std::thread;
 use std::time::{Duration, Instant};
-
-use enigo::{Direction, Enigo, Key, Keyboard, Settings};
 
 use crate::autotype::{CancellationToken, sequence::TypeOp};
 
@@ -68,23 +69,100 @@ pub fn perform(
     focus_guard: &dyn Fn() -> Result<(), String>,
     cancellation: &CancellationToken,
 ) -> Result<(), TyperError> {
-    // This must remain before `Enigo::new`: a plan cancelled while waiting for
+    // This must remain before `Keys::new`: a plan cancelled while waiting for
     // a worker must not touch the OS input subsystem at all.
     ensure_active(cancellation)?;
-    let mut enigo =
-        Enigo::new(&Settings::default()).map_err(|e| TyperError::Init(e.to_string()))?;
+    let mut keys = Keys::new()?;
 
     perform_ops(ops, inter_op, focus_guard, cancellation, |op| match op {
         TypeOp::Text(s) | TypeOp::SecretText(s) if s.is_empty() => Ok(()),
-        TypeOp::Text(s) | TypeOp::SecretText(s) => dispatch_text(&mut enigo, s, cancellation),
-        TypeOp::Tab => enigo
-            .key(Key::Tab, Direction::Click)
-            .map_err(|e| TyperError::Dispatch(e.to_string())),
-        TypeOp::Return => enigo
-            .key(Key::Return, Direction::Click)
-            .map_err(|e| TyperError::Dispatch(e.to_string())),
+        TypeOp::Text(s) | TypeOp::SecretText(s) => dispatch_text(&mut keys, s, cancellation),
+        TypeOp::Tab => keys.tab(),
+        TypeOp::Return => keys.enter(),
         TypeOp::Sleep(_) => Ok(()),
     })
+}
+
+#[cfg(test)]
+use fake::Keys;
+#[cfg(not(test))]
+use keyboard::Keys;
+
+/// The keyboard of this Mac.
+#[cfg(not(test))]
+mod keyboard {
+    use enigo::{Direction, Enigo, Key, Keyboard as _, Settings};
+
+    use super::TyperError;
+
+    pub(super) struct Keys(Enigo);
+
+    impl Keys {
+        pub(super) fn new() -> Result<Self, TyperError> {
+            Enigo::new(&Settings::default())
+                .map(Self)
+                .map_err(|error| TyperError::Init(error.to_string()))
+        }
+
+        pub(super) fn text(&mut self, text: &str) -> Result<(), TyperError> {
+            let sent = self.0.text(text);
+            sent.map_err(|error| TyperError::Dispatch(error.to_string()))
+        }
+
+        pub(super) fn tab(&mut self) -> Result<(), TyperError> {
+            self.press(Key::Tab)
+        }
+
+        pub(super) fn enter(&mut self) -> Result<(), TyperError> {
+            self.press(Key::Return)
+        }
+
+        fn press(&mut self, key: Key) -> Result<(), TyperError> {
+            let sent = self.0.key(key, Direction::Click);
+            sent.map_err(|error| TyperError::Dispatch(error.to_string()))
+        }
+    }
+}
+
+/// The stand-in for the keyboard in the test build. It presses nothing and
+/// writes down what would have been typed, for the thread of the test: GPUI's
+/// test executor runs background tasks there too.
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::cell::RefCell;
+
+    use super::TyperError;
+
+    thread_local! {
+        static TYPED: RefCell<String> = const { RefCell::new(String::new()) };
+    }
+
+    /// What would have been typed since the last call, with Tab and Return
+    /// as the characters they stand for.
+    pub(crate) fn take_typed() -> String {
+        TYPED.take()
+    }
+
+    pub(super) struct Keys;
+
+    impl Keys {
+        pub(super) fn new() -> Result<Self, TyperError> {
+            Ok(Self)
+        }
+
+        pub(super) fn text(&mut self, text: &str) -> Result<(), TyperError> {
+            TYPED.with_borrow_mut(|typed| typed.push_str(text));
+            Ok(())
+        }
+
+        pub(super) fn tab(&mut self) -> Result<(), TyperError> {
+            self.text("\t")
+        }
+
+        pub(super) fn enter(&mut self) -> Result<(), TyperError> {
+            self.text("\n")
+        }
+    }
 }
 
 /// `perform` with the input backend taken out.
@@ -125,7 +203,7 @@ pub(super) fn perform_ops(
 }
 
 fn dispatch_text(
-    enigo: &mut Enigo,
+    keys: &mut Keys,
     text: &str,
     cancellation: &CancellationToken,
 ) -> Result<(), TyperError> {
@@ -135,9 +213,7 @@ fn dispatch_text(
         // gate, so a long password already inside the gate stops between
         // Unicode scalar values instead of sending the remaining secret.
         ensure_active(cancellation)?;
-        enigo
-            .text(character.encode_utf8(&mut encoded))
-            .map_err(|error| TyperError::Dispatch(error.to_string()))?;
+        keys.text(character.encode_utf8(&mut encoded))?;
     }
     Ok(())
 }
@@ -189,6 +265,22 @@ mod tests {
         assert!(!requires_focus_check(&TypeOp::Sleep(Duration::from_secs(
             1
         ))));
+    }
+
+    /// The whole way of a run, down to the keys. Nothing of it leaves the
+    /// test.
+    #[test]
+    fn a_test_build_writes_down_what_it_would_type() {
+        let ops = [
+            TypeOp::Text("nora".into()),
+            TypeOp::Tab,
+            TypeOp::SecretText("p\u{e4}ss".into()),
+            TypeOp::Return,
+        ];
+        let done = perform(&ops, Duration::ZERO, &|| Ok(()), &CancellationToken::new());
+        assert!(done.is_ok());
+        assert_eq!(fake::take_typed(), "nora\tp\u{e4}ss\n");
+        assert_eq!(fake::take_typed(), "", "it is written down once");
     }
 
     #[test]

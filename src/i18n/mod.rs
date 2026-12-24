@@ -16,6 +16,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod calendar;
 pub mod fmt;
 /// Lets a test read the texts in either language. The locale of rust-i18n is
 /// one for the whole process, and the other tests run at the same time, so
@@ -175,11 +176,13 @@ const CATALOGUES: &[(&str, &str)] = &[
         include_str!("../../locales/app_settings.yml"),
     ),
     ("bundle.yml", include_str!("../../locales/bundle.yml")),
+    ("calendar.yml", include_str!("../../locales/calendar.yml")),
     ("common.yml", include_str!("../../locales/common.yml")),
     ("editor.yml", include_str!("../../locales/editor.yml")),
     ("glossary.yml", include_str!("../../locales/glossary.yml")),
     ("kit.yml", include_str!("../../locales/kit.yml")),
     ("lock.yml", include_str!("../../locales/lock.yml")),
+    ("main.yml", include_str!("../../locales/main.yml")),
     ("menubar.yml", include_str!("../../locales/menubar.yml")),
     ("msg.yml", include_str!("../../locales/msg.yml")),
     ("quick.yml", include_str!("../../locales/quick.yml")),
@@ -189,6 +192,7 @@ const CATALOGUES: &[(&str, &str)] = &[
         "vault_settings.yml",
         include_str!("../../locales/vault_settings.yml"),
     ),
+    ("switcher.yml", include_str!("../../locales/switcher.yml")),
 ];
 
 /// The text for `key` in the current language. Use [`tr!`](crate::tr).

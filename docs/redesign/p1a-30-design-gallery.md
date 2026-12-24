@@ -48,7 +48,13 @@ Each page has the component's name and its source file at the top, then the stat
 | copy thread | All of the time left, half of it, a second, the end color, and nothing copied. |
 | action bar | One action, a web login, after a copy, after a copy with no room for the seconds, after a copy that is kept, cleared, a production system to choose first, a decision, a decision a day old, what failed, matches that look the same, offline, the list open, nothing selected, and a bar too narrow for everything. |
 | action list | A system, a production system that waits, a web login, nothing selected, and one that takes the arrow keys and Return once it was clicked and says what ran. |
-| Ferris | Asleep, awake and breathing; the wake-up in steps of 40 ms; and asleep at a smaller size. |
+| Ferris | A small lock screen that a click on the chest locks and a button opens; the moments of the main window, each on a sheet of its own and set off as in the app; the lock button, and the roll button with and without its motion; then the still pictures, and every motion in steps. |
+| Main window parts | Every part of the main window in each of its states, in the full entry, the narrow one and the one with labels above their values. `p2-07a-window-parts.md` says what each part is for. |
+| Main window, 1180 by 760 and 900 by 600 | The parts put together as the window, with an SAP system open. |
+| Main window, many folders, a private vault, no folders | The same window around other vaults: with more folders than the sidebar has room for, a private person's, and one without any folder. |
+| Main window, the editor | The same window while the entry is edited. |
+| Main window, long names | The parts with words that are too long, missing, or written from right to left, in four widths of the entry. |
+| Security | The parts of the pages "Security" and "When someone leaves", put together as the pages are: what to do first, a notice with its steps in each of its tones, a page with nothing to do, and the steps after somebody has left, whose calendar opens. In the full entry, the narrow one and the one with labels above their values. `p2-10-security-parts.md` says what each part is for. |
 | glyphs | Every glyph in `icons::all()` at 12, 16 and 20 points, with its name under it. |
 | status shapes | The four status glyphs side by side at 64 points in the text color, so the shape alone tells them apart, and at 20 points in the color of each status. |
 | Kit glyphs | Each Lucide glyph of the Kit that the app draws again under `assets/icons/`: the app's drawing, which every Kit control shows, next to the Kit's own, at 16 and 32 points. |
@@ -88,6 +94,9 @@ The tests are in `examples/design_gallery/tests.rs`. The `[[example]]` entry in 
 - `every_component_module_has_a_page`: each page says in `Page::modules` which component modules it shows. Every `pub mod` in `src/ui/ds/components/mod.rs` is named there by some page, and no page names a module that is gone. The test reads those lists, not what a page draws. The copper count, a module written inline that only debug builds have, is no component.
 - `the_gallery_builds_no_component_of_its_own`: no code in the gallery names a color token of a component (the aliases, the brand tokens and the component tokens in `ColorSet`), the keycap, or what the components are built on: `gpui_base`, `uniform_list`, `canvas`, and the Kit's input, switch, button and spinner. The semantic tokens are left for frames and captions. Comments and strings do not count.
 - `the_gallery_reads_nothing`: no code in the gallery names `settings::load`, the app's settings or state, KeePass, `fs::`, `File::`, `env::var`, the clipboard or the pasteboard in any spelling, or the macOS accessibility settings (`a11y_prefs`, `Appearance::current`, `apply_choice`).
+- `a_composed_window_has_one_copper_surface`, `a_composed_window_rests` and `every_control_of_a_composed_window_shows_its_ring`: the windows put together from the parts, around each vault, with the entry in the editor and with the question on leaving, at both sizes, have one copper surface, draw nothing in a minute without a change, and show one focus ring at every stop of Tab.
+- `a_countdown_leaves_the_sidebar_and_the_list_alone`: while a copy counts down in the entry, the sidebar and the list are not drawn when each is a cached view.
+- `a_private_vault_says_nothing_about_work`: the samples of a private person name no SAP system, customer, company or team.
 - `the_kit_page_holds_every_glyph_the_app_draws_again`: the Kit glyphs page lists exactly the files directly under `assets/icons/`, and the drawing next to each is the Kit's, not the app's.
 - `the_keys_switch_the_page_the_mode_the_text_size_and_the_language`: Up and Down move through the pages and stop at the first, 1 to 4 pick the mode, + and - the text size, L the language.
 - `the_keys_stay_off_while_a_text_field_has_focus`: each of those keys is bound in the gallery and not inside a text field.
@@ -113,7 +122,7 @@ The two scans read every `.rs` file under `examples/design_gallery/` except `tes
 - The status shapes at 64 points are the glyph files scaled up, stroke included. They show the shape, not how the glyph looks at the sizes the app uses.
 - The gallery sets Reduce Motion and VoiceOver off in its appearance. It does not show the components with Reduce Motion on.
 - The `assistive` switch of the secret field and the one-time code ring changes only what VoiceOver reads, not what shows. The gallery leaves it off.
-- The pages show what each component draws, not what a screen does with it: selection does not move in the result list, and the action bar's button opens nothing. Apart from the text fields and the switch and secret field that answer clicks, nothing on a page keeps a change from a click or a key.
+- The pages show what each component draws, not what a screen does with it: selection does not move in the result list, and the action bar's button opens nothing. Apart from the text fields, the switch and secret field that answer clicks, and the page "Ferris", nothing on a page keeps a change from a click or a key.
 
 ## Not done
 

@@ -18,20 +18,22 @@ Each glyph is one SVG file under `assets/icons/fp/`, named in kebab case with a 
 - Glyphs for a state are filled: `star-fill` for a set favourite, and the five `print-*` shapes that make up the print of a version.
 - No transforms, no CSS, no text, at most 2 KB per file.
 
-There are 52 glyphs in six groups:
+There are 61 glyphs in six groups:
 
 | Group | Glyphs |
 |---|---|
 | Kinds of entry | `type-sap`, `type-remote`, `type-web`, `type-server`, `type-note` |
-| Vaults and the lock | `vault-personal`, `vault-team`, `vault-other`, `lock-closed`, `lock-open`, `shell` |
+| Vaults and the lock | `vault-personal`, `vault-team`, `vault-other`, `lock-closed`, `lock-open`, `shell`, `chest-base`, `chest-lid`, `chest-shut` |
 | Status | `status-ok`, `status-attention`, `status-decision`, `status-danger` |
 | Navigation | `all-entries`, `star`, `star-fill`, `clock`, `customer`, `security`, `trash`, `folder`, `tag`, `sidebar` |
-| Actions | `search`, `copy`, `eye`, `eye-off`, `open-external`, `plus`, `check`, `close`, `more`, `chevron-left`, `chevron-right`, `chevron-down`, `dice`, `keyboard`, `clipboard`, `fingerprint`, `sliders`, `person`, `file`, `cloud`, `key`, `link` |
+| Actions | `search`, `copy`, `eye`, `eye-off`, `open-external`, `plus`, `check`, `close`, `more`, `chevron-left`, `chevron-right`, `chevron-down`, `dice`, `dice-1` to `dice-6`, `keyboard`, `clipboard`, `fingerprint`, `sliders`, `person`, `file`, `cloud`, `key`, `link`, `update` |
 | Print of a version | `print-triangle`, `print-circle`, `print-square`, `print-diamond`, `print-star` |
 
 The drawings are the ones in the glyph library and the boards of the design spec, copied as they are, with two changes for the grid: dots that sat in a path with lines moved into a path of their own at a stroke of 2, and the turn of the tipped lid in `lock-open` worked into its coordinates instead of a group transform. Where the spec names a glyph and its form without a drawing, it is built from the parts it names: `status-ok` is the ring with the check from `security`, `status-danger` a near-regular octagon with an exclamation mark, `eye-off` the eye with a slash, `vault-personal` the shell without its keyhole and `vault-other` the same shell dashed. The print shapes are the board's filled shapes, moved onto the grid and given the same stroke so their corners are round. The four status glyphs have four shapes, so a status never rests on color alone.
 
 `lock-closed` and `shell` are the same drawing: the spec uses the shell with a keyhole both as the lock and as the small mark. They are two names so that the mark can change on its own later.
+
+The chest is drawn in two parts, so that its lid can open: `icons::glyph_turned` turns a glyph around any point of the grid. `chest-shut` is both parts in one file, for a locked vault, and a test holds that the two agree. `dice-1` to `dice-6` are the sides of the die that rolls a password.
 
 In code, `ui::ds::icons::FpIcon` has one variant per file. The variants, the list behind `icons::all()` and the asset paths come out of one macro, so a variant cannot miss its path. `FpIcon` implements the Kit's `IconNamed`, so it goes wherever a Kit component takes an icon: `Tile::new(FpIcon::TypeSap)` and `IconButton::new(id, FpIcon::Copy, name)` work unchanged. `icons::glyph(icon, size)` draws one with `gpui::svg()` at `IconSize::Chip12`, `Standard16` or `Large20`, as rems, so a glyph grows with the text size. GPUI paints an SVG as a mask filled with the text color, so the caller sets `text_color` from a token; without one, nothing is painted.
 
@@ -58,10 +60,12 @@ Each is Lucide's own shape moved onto the 16 grid, 2 to 22 on the 24 grid onto t
 | Token | Time | For |
 |---|---|---|
 | `Instant` | 0 ms | selection, hover, filtering, the quick access panel |
-| `Micro` | 120 ms | a copy by click, the dice |
+| `Micro` | 120 ms | a copy by click, the lid of the lock button, the eyes of Ferris |
 | `Short` | 180 ms | popovers, the HUD, a one-time code changing |
 | `Medium` | 240 ms | unlocking, a version moving into the history, the shell closing |
-| `Long` | 320 ms | onboarding and Ferris's moments |
+| `Long` | 320 ms | onboarding, Ferris waking up, the die that rolls a password |
+
+A figure beside the work, such as Ferris in the main window, is no control and may take longer, up to 1200 ms (`FIGURE_LIMIT`). It takes its time from `motion::figure`, which gives one only after a click or a move of the pointer. See [p2-07c-ferris-moments.md](p2-07c-ferris-moments.md).
 
 Two rules sit on top of the table:
 

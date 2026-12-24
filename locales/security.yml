@@ -5,17 +5,30 @@ security:
   title:
     en: Security
     de: Sicherheit
+  # An entry whose title another one has as well. "place" is its folder or its
+  # vault, or both.
+  entry_in:
+    en: "%{entry} in %{place}"
+    de: "%{entry} in %{place}"
+  # At the end of its row in the sidebar.
+  sidebar:
+    one:
+      en: "%{count} notice"
+      de: "%{count} Hinweis"
+    other:
+      en: "%{count} notices"
+      de: "%{count} Hinweise"
   # Under the title of the list.
   head:
     urgent_first:
       en: Most urgent first
       de: Das Dringende zuerst
     checking:
-      en: Still checking …
+      en: Still checking…
       de: Prüft noch …
     # The last changes are on their way into the file, about half a second.
     saving:
-      en: Still saving …
+      en: Still saving…
       de: Sichert noch …
     not_saved:
       en: Not saved
@@ -97,10 +110,10 @@ security:
       de: neues Passwort, %{time}
     # It has a new password that is not in the file yet, or not checked yet.
     saving:
-      en: saving …
+      en: saving…
       de: wird gesichert …
     checking:
-      en: checking …
+      en: checking…
       de: wird geprüft …
     not_saved:
       en: not saved
@@ -108,6 +121,7 @@ security:
   # Above the fields of an entry that needs care, and as the reason of the
   # first one on the overview.
   notice:
+    # The other days are "main.notice.expired_since" and its neighbors.
     expired:
       today:
         en: Password expired today
@@ -115,19 +129,10 @@ security:
       yesterday:
         en: Password expired yesterday
         de: Passwort seit gestern abgelaufen
-      days:
-        en: Password expired %{count} days ago
-        de: Passwort seit %{count} Tagen abgelaufen
     expires:
-      today:
-        en: Password expires today
-        de: Passwort läuft heute ab
       tomorrow:
         en: Password expires tomorrow
         de: Passwort läuft morgen ab
-      days:
-        en: Password expires in %{count} days
-        de: Passwort läuft in %{count} Tagen ab
     # An entry without a password, a passport for example.
     no_password:
       expired:
@@ -174,8 +179,8 @@ security:
           de: "%{count} weiteren"
     # Behind the reason, in a vault other people read as well.
     shared:
-      en: This affects everyone in %{vault}. Change it only if that is your job.
-      de: Betrifft alle in %{vault}. Ändere es nur, wenn du dafür zuständig bist.
+      en: This affects everyone in %{vault}.
+      de: Das betrifft alle in %{vault}.
   number:
     two:
       en: two
@@ -225,7 +230,7 @@ security:
         en: Change it in %{system}
         de: In %{system} ändern
       type_in:
-        en: Type in …
+        en: Type in…
         de: Eintippen …
       sign_in:
         en: Sign in
@@ -264,11 +269,11 @@ security:
   saved:
     # Until the password is in the file of the vault, about half a second.
     saving:
-      en: Saving the new password …
+      en: Saving the new password…
       de: Neues Passwort wird gesichert …
     # In the file, and its estimate is still running.
     checking:
-      en: Checking the new password …
+      en: Checking the new password…
       de: Neues Passwort wird geprüft …
     title:
       en: New password saved
@@ -280,10 +285,10 @@ security:
       en: Continue with %{entry}
       de: Weiter mit %{entry}
   hidden:
-    # In the menu of the entry, with a check mark while it is on.
-    hide:
-      en: Hide notice
-      de: Hinweis ausblenden
+    # The settings of this Mac or the entry could not be changed.
+    not_kept:
+      en: This could not be changed. The notice stays as it was.
+      de: Das ließ sich nicht ändern. Der Hinweis bleibt, wie er war.
     count:
       one:
         en: "%{count} hidden"
@@ -291,6 +296,11 @@ security:
       other:
         en: "%{count} hidden"
         de: "%{count} ausgeblendet"
+    # The heading in the place of that number, once every one of them has a new
+    # password.
+    changed:
+      en: Changed
+      de: Geändert
     # Beside the name of a reason.
     notices:
       one:
@@ -334,7 +344,7 @@ security:
       en: The entries in it have not been checked.
       de: Die Einträge darin sind nicht geprüft.
     unlock:
-      en: Unlock …
+      en: Unlock…
       de: Entsperren …
   calm:
     nothing:

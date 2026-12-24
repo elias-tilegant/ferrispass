@@ -28,7 +28,7 @@ Changes made to `settings.json` by hand while FerrisPass runs are overwritten by
 
 ## The lock service
 
-`src/app/services/lock.rs` is there from the start of the app to its end. `lock_all(reason, cx)` is the one way to lock. It works in this order:
+`src/app/services/lock.rs` is there from the start of the app to its end. `lock_all(reason, cx)` is the one way to lock. Before anything closes, the main window's view, if there is one, notes which vault is on the screen and says whether an entry is unsaved (`before_lock`), since nobody can tell afterwards. A lock that begins in that view, by its button, Command-L or Escape, looks at both itself. Then the lock works in this order:
 
 1. Secure event input goes off for every holder.
 2. The Auto-Type token changes, so a typer in the background stops.
@@ -53,18 +53,24 @@ Steps 5 and 6 are `wipe`. The Quit command and the restart into an update use th
 | Idle check | while a vault is unlocked, in front or behind another vault's unlock screen, and one of the two idle times is set | every 5 seconds |
 | Watch on the Mac's lock screen, sleep and user switches | while there is anything a lock takes away | waits for macOS, no timer |
 
-Each exists once for the app, ends with the lock and starts again with the next vault. With no vault and no sign-in to SharePoint, nothing runs.
+Each exists once for the app. The idle check ends with the lock and starts again with the next vault. The watch ends with the lock too, unless the main window shows the lock screen of a vault afterwards: a password can be typed there. With no vault on the screen and no sign-in to SharePoint, nothing runs.
 
 The watch also runs over an unlock screen and while a vault is being unlocked. Without it, a Mac locked during those seconds would find the vault open behind the lock screen, and a password typed but not sent would stay in its field. The old watch ran all the time and covered this. A sign-in to SharePoint counts too: a lock ends it, with or without a vault.
 
-macOS also reports when the Mac wakes up, sometimes seconds after the user is back. Such a report locks as well, in case the app missed the lock before it, with two exceptions:
+macOS also reports when the Mac wakes up, sometimes seconds after the user is back. Such a report locks as well, in case the app missed the lock before it, but only when it finds something that lock would have closed:
 
-- It does nothing if every open vault comes from an unlock that was started less than 5 seconds before. The start is when the password was sent or the Touch ID prompt went up, not when the vault was open. An unlock from before the Mac slept is therefore locked by the report, also if its vault opens only after the Mac woke up. An unlock that takes longer than 5 seconds has no such time left when it is done, so a late report then locks the vault again. With no vault open yet, the report ends an unlock with the master password that is still under way, as before.
-- If the quick access panel is open and no vault is unlocked or being opened, it leaves the panel and the unlock screen alone: there is nothing to lock, and the user may be typing into the panel. Text typed more than 30 seconds before is wiped when the report comes. While a vault is being opened with Touch ID, the first rule decides. A prompt that nobody has answered yet stays.
+| What there is | What a wake-up does |
+|---|---|
+| a vault that is unlocked, in front or behind another vault's unlock screen | locks, unless every open vault comes from an unlock that was started in the last 5 seconds |
+| a vault that is being opened, with the password or with the one Touch ID gave | ends that, unless it was started in the last 5 seconds: then someone who is back has just done so |
+| a vault that is locked and waits for its last save | tries the save again, unless the quick access panel is open |
+| nothing decrypted: a password being typed on the lock screen or into the panel, a Touch ID prompt nobody has answered, a sign-in to SharePoint, or nothing at all | nothing, but text typed into the panel more than 30 seconds before is wiped |
+
+An unlock starts when the password is sent or the Touch ID prompt goes up, not when the vault is open. An unlock from before the Mac slept is therefore locked by the report, also if its vault opens only after the Mac woke up. An unlock that takes longer than 5 seconds has no such time left when it is done, so a late report then locks the vault again.
 
 Both times are measured with the time of day, `wall_clock` in `src/app/time.rs`. `Instant` stands still on macOS while the Mac sleeps, so an unlock from the evening would still be seconds old in the morning. If that clock is set back, the 5 seconds count as over.
 
-A real lock closes the panel whenever it offers a vault, because that vault is then on the unlock screen and the watch runs. With no vault to offer, the panel only says so. It has no field and takes no text, nothing watches, and it can stay open.
+A lock takes the panel away, and the next keys would go to the app in front. That is why an open panel comes before the save, which the main window offers to try again by hand. A real lock from macOS has none of these exceptions. It closes the panel whenever that offers a vault, because the vault is then on the unlock screen and the watch runs. With no vault to offer, the panel only says so. It has no field and takes no text, nothing watches, and it can stay open.
 
 ### Launch files
 
@@ -88,7 +94,7 @@ With a main window nothing has changed: its screen says that the vault is locked
 
 The app holds the view weakly now. It goes with its window, and with it whatever was typed into its fields. The menu bar's check for an overdue lock and "Lock everything" work without it.
 
-The view hears `Locked` and clears the password and key file fields, the editor, the search, a revealed password, a wait for the next one-time code and the confirmations that were armed. It no longer touches the clipboard or the launch files.
+The view hears `Locked` and clears the password and key file fields, the editor, the search, a revealed password, a wait for the next one-time code and the confirmations that were armed. It no longer touches the clipboard or the launch files. Then it shows the lock screen of the vault that was on the screen, and after a click on the lock button Ferris falls asleep there; see [p2-07c-ferris-moments.md](p2-07c-ferris-moments.md).
 
 ## Tests
 
@@ -99,11 +105,14 @@ The view hears `Locked` and clears the password and key file fields, the editor,
 | `the_idle_check_follows_the_settings_while_a_vault_is_open` | off and on again in the settings, with the new time |
 | `a_session_lock_ends_an_unlock_under_way`, `a_session_lock_clears_a_password_nobody_sent` | nothing opens behind the Mac's lock screen, and no password waits there |
 | `the_watch_starts_with_an_app_that_waits_for_a_password`, `a_session_lock_ends_a_sign_in_without_a_vault`, `a_pending_sync_is_something_to_lock` | the watch is there from the start of the app and over a sign-in to SharePoint |
-| `a_wake_up_locks_unless_the_user_is_already_back`, `a_late_wake_up_leaves_the_locked_panel_open` | a late report from macOS does not close a vault unlocked in the last 5 seconds, nor the locked panel, but does lock a vault that is open or being opened behind it |
+| `a_wake_up_locks_unless_the_user_is_already_back`, `a_late_wake_up_leaves_the_locked_panel_open` | a late report from macOS does not close a vault unlocked in the last 5 seconds, nor the locked panel, but does lock a vault that is open behind it, or that was being opened already when the Mac went to sleep |
+| `a_wake_up_takes_nothing_from_a_user_who_is_back` | a sign-in to SharePoint, a password not sent yet and an unlock that has just begun outlast a late report; an unlock from before does not |
 | `a_wake_up_locks_what_was_unlocked_before_the_sleep` | the 5 seconds count from the start of the unlock, sleep included, and a new vault does not cover an older one behind it |
 | `a_wake_up_ends_a_touch_id_unlock_from_before_the_sleep` | the same for Touch ID, while the key is derived behind the open panel |
 | `a_wake_up_wipes_text_from_before_a_long_sleep` | text typed into the panel is gone with the report once its 30 seconds are over, and stays before that; the panel stays open |
 | `a_session_lock_takes_what_was_typed_after_an_earlier_lock` | a panel opened with everything locked brings the watch back, once; a lock takes the text, secure input and the panel |
+| `a_wake_up_tries_a_failed_save_again` | the save behind a lock, and that an open panel comes first |
+| `the_vault_on_the_screen_is_noted_before_the_lock` | the lock screen is about the vault that was in front when the lock came, whoever locked |
 | `a_quit_that_asked_nobody_wipes_too` | the copy and the launch files go when the app quits without the Quit command |
 | `a_lock_by_hand_waits_once_for_an_unsaved_entry` | Command-L and the lock button ask once and lock the second time |
 | `menu_quits_after_an_overdue_lock_took_the_draft`, `menu_opens_settings_after_an_overdue_lock_took_the_draft` | an entry the lock threw away holds nothing back |
@@ -129,6 +138,7 @@ Each was seen to fail with the rule it names taken out.
 
 ## Limits
 
+- Without the main window's view nobody notes which vault was on the screen, so the next window opens on the list of vaults.
 - The test platform cannot hide the app, so no test closes the window all the way, and the reason `WindowClosed` is not in the test over the reasons. That closing locks is held by the list in `tests/architecture.rs` alone.
 - Quit in the Dock, logging out and shutting down ask nobody; only the Quit command and closing the window do. An entry that was not saved is lost then. A save that is still running may be cut off. FerrisPass writes the new vault to a file of its own next to the old one and puts it in the old one's place once it is complete, so the vault file is never half written: it is either the new one or still the old one, without the last changes. In the second case an encrypted, possibly incomplete file named like the vault with `.tmp` at the end can stay next to it. Nothing deletes that file. This is older than this step.
 - An unlock or a merge that is deriving a key when the lock comes runs to its end. Until then the key made from the password and the key file stays in memory, and so does the encrypted file. At the end there is a decrypted vault for a moment, for a merge the decrypted remote file, which is thrown away without being opened or shown. That usually takes under a second, a minute or more for a vault whose cost the user allowed, and longer if another derivation is ahead of it, since they run one after the other.

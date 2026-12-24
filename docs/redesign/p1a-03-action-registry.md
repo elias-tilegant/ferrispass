@@ -91,7 +91,7 @@ Mixing up a test system and a production system is the most expensive mistake a 
 
 The first version had these commands wait until the row was picked. Return then did nothing although the row was marked, and whoever pressed it had to find out that an arrow key was missing. Now Return always has an answer.
 
-The table remembers nothing. Which question is open, whether it was answered and for which entries a sign-in was confirmed is kept by the surface, for quick access in `src/ui/vm/panel.rs`. `signing_in_to_a_production_system_always_asks`, `every_secret_command_asks_on_a_production_system_nobody_picked` and `only_a_production_system_is_asked_about` check the rule in every combination of locked, empty search, kind and picked. Which row the user picked is up to the search; the context takes it as a plain flag.
+The table remembers nothing. Which question is open is kept by the surface, for quick access in `src/ui/vm/panel.rs`. For which systems a sign-in was confirmed is kept once for quick access and the main window, in `src/app/confirmed.rs`. `signing_in_to_a_production_system_always_asks`, `every_secret_command_asks_on_a_production_system_nobody_picked` and `only_a_production_system_is_asked_about` check the rule in every combination of locked, empty search, kind and picked. Which row the user picked is up to the search; the context takes it as a plain flag.
 
 ## What the types leave out
 

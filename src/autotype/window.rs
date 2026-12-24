@@ -132,7 +132,26 @@ pub(super) fn name_of(_pid: i32) -> String {
 
 /// Read the current foreground window, or `None` if no window is in front.
 /// Waits for the other app to name its window, half a second at most.
+///
+/// Unit tests never look at the programs of the developer's Mac. The one in
+/// front is always [`IN_FRONT_OF_TESTS`] there, which no entry names.
 pub fn foreground() -> Option<ForegroundInfo> {
+    #[cfg(not(test))]
+    return on_this_mac();
+    #[cfg(test)]
+    Some(ForegroundInfo {
+        pid: IN_FRONT_OF_TESTS,
+        app_name: "Another App".into(),
+        window_title: "Its window".into(),
+        browser: false,
+    })
+}
+
+/// The app that stands in front of every unit test. No program has this id.
+#[cfg(test)]
+pub(super) const IN_FRONT_OF_TESTS: i32 = i32::MAX;
+
+fn on_this_mac() -> Option<ForegroundInfo> {
     describe(
         front_app()?,
         std::process::id(),
@@ -352,7 +371,7 @@ mod tests {
         );
         std::thread::sleep(std::time::Duration::from_secs(5));
         let started = std::time::Instant::now();
-        let info = foreground();
+        let info = on_this_mac();
         println!("{info:?} in {:?}", started.elapsed());
         if let Some(info) = info {
             let started = std::time::Instant::now();

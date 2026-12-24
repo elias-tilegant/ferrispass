@@ -76,14 +76,28 @@
 //! nothing else, and a clipboard history tool that puts one of our items
 //! back gets it cleared, which is the point.
 
-use crate::clipboard::{
-    AccessBehavior, ClipboardChangeCount, ClipboardError, Pasteboard, SystemPasteboard,
-};
+#[cfg(not(test))]
+use crate::clipboard::SystemPasteboard;
+use crate::clipboard::{AccessBehavior, ClipboardChangeCount, ClipboardError, Pasteboard};
 #[cfg(not(target_os = "macos"))]
 use gpui::ClipboardItem;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
+
+/// The pasteboard the service works on when nobody installed another one.
+#[cfg(not(test))]
+fn first_pasteboard() -> Box<dyn Pasteboard> {
+    Box::new(SystemPasteboard)
+}
+
+/// Unit tests never write to the clipboard of the Mac, or clear it.
+#[cfg(test)]
+fn first_pasteboard() -> Box<dyn Pasteboard> {
+    use crate::clipboard::fake::FakePasteboard;
+
+    Box::new(FakePasteboard::new(AccessBehavior::Default))
+}
 
 /// How often observers re-render while a clear is pending, so a countdown
 /// can show whole seconds.
@@ -219,7 +233,7 @@ impl ClipboardService {
     pub fn handle(cx: &mut App) -> Entity<Self> {
         match cx.try_global::<SharedClipboard>() {
             Some(shared) => shared.0.clone(),
-            None => Self::install(cx, Box::new(SystemPasteboard)),
+            None => Self::install(cx, first_pasteboard()),
         }
     }
 
@@ -230,7 +244,7 @@ impl ClipboardService {
     }
 
     /// Installs the service on a test pasteboard. Has to run before anything
-    /// calls [`Self::handle`], or the real pasteboard would already be in.
+    /// calls [`Self::handle`], or another one would already be in.
     #[cfg(test)]
     pub(crate) fn install_for_test(cx: &mut App, pasteboard: Box<dyn Pasteboard>) -> Entity<Self> {
         assert!(

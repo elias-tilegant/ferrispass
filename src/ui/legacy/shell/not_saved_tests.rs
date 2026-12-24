@@ -10,6 +10,7 @@ use crate::app::services::lock::fake_session_lock::FakeSessionLock;
 use crate::app::settings::{TextSize, ThemeChoice};
 use crate::i18n::{Language, shown_in};
 use crate::keepass::{KeePassRepository, SaveTrouble};
+use crate::platform::key_repeat;
 use crate::platform::secure_input::fake::FakeApi;
 use crate::tr;
 use crate::ui::ds::{self, A11yPrefs, Appearance};
@@ -356,7 +357,8 @@ fn the_sheet_goes_with_its_vault(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!app.is_open(cx));
     // The screen says all of it there.
-    assert!(app.bounds("status-save-failed", cx).is_some());
+    assert!(app.bounds("locked-waiting", cx).is_some());
+    assert!(app.bounds("status-save-failed", cx).is_none());
     assert!(app.bounds("status-save-help", cx).is_none());
     assert!(app.button(&tr!("save.what_to_do"), cx).is_none());
 }
@@ -381,4 +383,24 @@ fn the_sheet_is_not_left_over_another_vault(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(app.trouble(cx), Some(SaveTrouble::Missing));
     assert!(!app.is_open(cx));
+}
+
+/// A Return that is still held from the press that opened the sheet presses
+/// nothing in it, neither its default button nor the one with the keyboard.
+#[gpui::test]
+fn a_held_return_presses_nothing_in_the_sheet(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.pretend(SaveTrouble::OtherKey, cx);
+    app.press(&tr!("save.what_to_do"), cx);
+    let held = |cx: &mut TestAppContext| {
+        key_repeat::fake::set_held(true);
+        app.key("enter", cx);
+        key_repeat::fake::set_held(false);
+        app.is_open(cx)
+    };
+    assert!(held(cx), "the default button closes it");
+    app.key("tab", cx);
+    assert!(held(cx), "the button with the keyboard");
+    app.key("enter", cx);
+    assert!(!app.is_open(cx), "a press of its own");
 }

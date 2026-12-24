@@ -1,8 +1,8 @@
 _version: 2
 # The words for the commands in src/app/registry/, one word or a short
-# phrase each. Quick Access, the menu bar item's menu, the main window's
-# menus and the command palette will all show these words once they are
-# built. A screen never names a command with words of its own. The command
+# phrase each. Quick Access, the menu bar item's menu and the main window's
+# menus show these words, and so will the command palette once it is built.
+# A screen never names a command with words of its own. The command
 # <area>.<verb> reads action.<verb>.label.
 action:
   # What Return does with the selected entry. Lists of shortcuts show this
@@ -44,6 +44,78 @@ action:
     label:
       en: Show in FerrisPass
       de: In FerrisPass zeigen
+  # In the menus of the main window. The three dots say that something is
+  # asked before it happens.
+  edit:
+    label:
+      en: Edit
+      de: Bearbeiten
+  favorite:
+    label:
+      en: Favorite
+      de: Favorit
+    add:
+      en: Add to favorites
+      de: Zu den Favoriten
+    remove:
+      en: Remove from favorites
+      de: Aus den Favoriten nehmen
+  # Counts down a moment, in which somebody goes to the other window.
+  type_elsewhere:
+    label:
+      en: Type into another window
+      de: In anderes Fenster tippen
+  duplicate:
+    label:
+      en: Duplicate
+      de: Duplizieren
+  move_entry:
+    label:
+      en: Move to folder…
+      de: In Ordner verschieben …
+  # The notice of an entry on "Security". A check mark stands before it while
+  # it is hidden.
+  hide_notice:
+    label:
+      en: Hide notice
+      de: Hinweis ausblenden
+  to_trash:
+    label:
+      en: Move to trash
+      de: In den Papierkorb
+  restore:
+    label:
+      en: Restore
+      de: Wiederherstellen
+  delete_forever:
+    label:
+      en: Delete forever…
+      de: Endgültig löschen …
+  new_folder:
+    label:
+      en: New folder
+      de: Neuer Ordner
+  rename:
+    label:
+      en: Rename
+      de: Umbenennen
+  folder_to_trash:
+    label:
+      en: Move to trash
+      de: In den Papierkorb
+  # A vault that is unlocked and not the one that is shown.
+  show_vault:
+    label:
+      en: Open
+      de: Öffnen
+  unlock:
+    label:
+      en: Unlock…
+      de: Entsperren …
+  sync_vault:
+    label:
+      en: Sync now
+      de: Jetzt abgleichen
   new_entry:
     label:
       en: New entry
@@ -85,3 +157,12 @@ action:
     label:
       en: Close
       de: Schließen
+  # The two ways to a vault FerrisPass does not know yet.
+  open_vault_file:
+    label:
+      en: Open vault file…
+      de: Tresor-Datei öffnen …
+  add_sharepoint:
+    label:
+      en: Add from SharePoint…
+      de: Aus SharePoint hinzufügen …

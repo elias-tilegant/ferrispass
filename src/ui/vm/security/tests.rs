@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use chrono::{NaiveDate, TimeDelta, TimeZone};
 use gpui::{AppContext as _, TestAppContext};
 use keepass::Database;
-use keepass::db::fields;
+use keepass::db::{EntryMut, GroupMut, fields};
 
 use super::*;
 use crate::app::EntryInVault;
@@ -60,21 +60,46 @@ fn database(entries: &[Held]) -> Database {
     let mut database = Database::new();
     let mut root = database.root_mut();
     for held in entries {
-        let mut entry = root.add_entry();
-        entry.set_unprotected(fields::TITLE, held.title);
-        entry.set_unprotected(fields::USERNAME, held.user);
-        entry.set_unprotected(fields::URL, held.url);
-        if !held.password.is_empty() {
-            entry.set_protected(fields::PASSWORD, held.password);
-        }
-        if let Some(days) = held.expires {
-            let at = now() + TimeDelta::days(days);
-            entry.times.expires = Some(true);
-            entry.times.expiry = Some(at.naive_utc());
-        }
-        entry.quality_check = held.hidden.then_some(false);
+        fill(&mut root.add_entry(), held);
     }
     database
+}
+
+/// Each entry with the folders it is in, from the top. None are the vault
+/// itself.
+fn in_folders(entries: &[(&[&str], Held)]) -> Database {
+    fn put(group: &mut GroupMut<'_>, folders: &[&str], held: &Held) {
+        let [name, below @ ..] = folders else {
+            return fill(&mut group.add_entry(), held);
+        };
+        let mut folder = group.add_group();
+        folder.name = name.to_string();
+        put(&mut folder, below, held);
+    }
+    let mut database = Database::new();
+    for (folders, held) in entries {
+        put(&mut database.root_mut(), folders, held);
+    }
+    database
+}
+
+fn fill(entry: &mut EntryMut<'_>, held: &Held) {
+    entry.set_unprotected(fields::TITLE, held.title);
+    entry.set_unprotected(fields::USERNAME, held.user);
+    entry.set_unprotected(fields::URL, held.url);
+    if !held.password.is_empty() {
+        entry.set_protected(fields::PASSWORD, held.password);
+    }
+    if let Some(days) = held.expires {
+        let at = now() + TimeDelta::days(days);
+        entry.times.expires = Some(true);
+        entry.times.expiry = Some(at.naive_utc());
+    }
+    entry.quality_check = held.hidden.then_some(false);
+    // Older than any date below, unless a test changes the entry.
+    let long_ago = Some((now() - TimeDelta::days(900)).naive_utc());
+    entry.times.creation = long_ago;
+    entry.times.last_modification = long_ago;
 }
 
 fn vault(name: &str) -> PathBuf {
@@ -118,9 +143,9 @@ fn list(page: &SecurityPage) -> Vec<String> {
     lines.extend(vm.items.iter().map(|item| match item {
         Item::Group(name) => format!("[{name}]"),
         Item::Entry(row) => {
-            let second = row.second_line.as_deref().unwrap_or("-");
+            let second = row.under_the_title().unwrap_or("-".into());
             let role = row.role.map(|role| format!(" ({role:?})"));
-            let vault = row.vault.as_ref().map(|vault| format!(" in {vault}"));
+            let vault = row.names_vault.then(|| format!(" in {}", row.vault));
             let saved = match row.state {
                 RowState::NeedsCare => "",
                 RowState::NotDone => " ~",
@@ -136,7 +161,7 @@ fn list(page: &SecurityPage) -> Vec<String> {
     }));
     lines.extend(vm.ends.iter().map(|end| match end {
         EndRow::Hidden { text, verb } => format!("{text} > {verb}"),
-        EndRow::SomeoneLeaves(text) => format!("{text} >"),
+        EndRow::SomeoneLeaves { text, .. } => format!("{text} >"),
     }));
     lines
 }
@@ -208,11 +233,17 @@ fn select(page: &mut SecurityPage, state: &AppState, title: &str) {
 /// Gives the entry in front a new password, as the editor does.
 fn change(state: &mut AppState, page: &mut SecurityPage, title: &str, password: &str) {
     let key = row(page, title).key.clone();
+    write(state, &key, password);
+    page.password_saved(&key, now());
+}
+
+/// Writes a password into an entry of the vault in front, and the page hears
+/// nothing of it. A sync does that, and so does taking a password away.
+fn write(state: &mut AppState, key: &EntryInVault, password: &str) {
     let password = password.to_string();
     let edit = |draft: &mut EntryDraft| draft.password = password.into();
     let document = state.document_for_test();
     document.change_entry(&key.id, edit).expect("changed");
-    page.password_saved(&key, now());
 }
 
 fn german<R>(f: impl FnOnce() -> R) -> R {
@@ -285,7 +316,7 @@ fn the_list_says_every_reason() {
             "[Easy to guess]",
             "Radio / me",
             "1 hidden > Show",
-            "When someone leaves the team >",
+            "When someone leaves >",
         ]
     );
     german(|| {
@@ -305,7 +336,7 @@ fn the_list_says_every_reason() {
                 "[Leicht zu erraten]",
                 "Radio / me",
                 "1 ausgeblendet > Zeigen",
-                "Wenn jemand das Team verlässt >",
+                "Wenn jemand geht >",
             ]
         );
     });
@@ -320,7 +351,7 @@ fn the_overview_says_what_comes_first() {
             "Things to take care of",
             "7 of 9 entries, checked on this Mac only.",
             "First: NHP 100 / Password expired 3 days ago > Start here",
-            "Attic is locked. The entries in it have not been checked. > Unlock …",
+            "Attic is locked. The entries in it have not been checked. > Unlock…",
             "2 Expired. The date in the entry has passed.",
             "1 Expires soon. Within the next 14 days.",
             "3 Reused. If one gets out, it opens the others too.",
@@ -356,7 +387,7 @@ fn a_notice_has_its_two_steps() {
         shown("NHP 100"),
         [
             "Password expired 3 days ago",
-            "1. Change it in NHP 100 > Type in …",
+            "1. Change it in NHP 100 > Type in…",
             "2. Enter the new one here / Save it only once NHP 100 has accepted it.",
             ">> Change password",
         ]
@@ -385,7 +416,7 @@ fn a_notice_has_its_two_steps() {
         shown("Parking"),
         [
             "Password expires in 8 days",
-            "This affects everyone in Team Harbor. Change it only if that is your job.",
+            "This affects everyone in Team Harbor.",
             "1. Change it where you sign in with it",
             "2. Enter the new one here / Save only after it has been accepted there.",
             ">> Change password",
@@ -421,6 +452,39 @@ fn the_steps_in_german() {
         );
         let steps = &notice(&page).steps;
         assert_eq!(&*steps[0].spoken, "Schritt 1 von 2, Auf der Website ändern");
+        select(&mut page, &state, "Parking");
+        assert_eq!(beside_entry(&page)[1], "Das betrifft alle in Team Harbor.");
+    });
+}
+
+/// The heading of a group is no row, so VoiceOver does not read it with one.
+/// "Today" alone does not say whether something expired or will.
+#[test]
+fn a_row_says_that_it_is_about_a_date() {
+    let entry = |title, days| Held {
+        expires: Some(days),
+        ..held(title, "")
+    };
+    let entries = [entry("Card", 0), entry("Club", 1), entry("Lease", -5)];
+    let mut state = AppState::default();
+    let mut database = database(&entries);
+    // Two of them on the same day: one this morning, one tonight.
+    let mut root = database.root_mut();
+    let mut later = root.add_entry();
+    later.set_unprotected(fields::TITLE, "Ticket");
+    later.times.expires = Some(true);
+    later.times.expiry = Some((now() + TimeDelta::hours(8)).naive_utc());
+    state.open_in_front_for_test(&vault("says"), database);
+    let page_ = page(&state);
+    let says = |page: &SecurityPage, title| row(page, title).says.to_string();
+    assert_eq!(says(&page_, "Card"), "Expired, today");
+    assert_eq!(says(&page_, "Lease"), "Expired, 5 days ago");
+    assert_eq!(says(&page_, "Ticket"), "Expires soon, today");
+    assert_eq!(says(&page_, "Club"), "Expires soon, tomorrow");
+    german(|| {
+        let page = page(&state);
+        assert_eq!(says(&page, "Card"), "Abgelaufen, seit heute");
+        assert_eq!(says(&page, "Ticket"), "Läuft bald ab, heute");
     });
 }
 
@@ -586,10 +650,10 @@ fn a_hidden_notice_takes_the_place_of_its_check() {
     );
     assert!(row(&page, "Radio").hidden);
     select(&mut page, &state, "Radio");
-    let Beside::Entry { hide, .. } = &vm(&page).beside else {
+    let Beside::Entry { hidden, .. } = &vm(&page).beside else {
         panic!("an entry");
     };
-    assert!(hide.as_ref().is_some_and(|hide| hide.on), "a check mark");
+    assert_eq!(*hidden, Some(true), "a check mark");
 }
 
 #[test]
@@ -614,20 +678,20 @@ fn while_it_is_checking_nothing_is_called_done() {
     ];
     state.open_in_front_for_test(&vault("checking"), database(&entries[..2]));
     let nothing_yet = page(&state);
-    assert_eq!(list(&nothing_yet), ["Security / Still checking …"]);
-    assert_eq!(overview(&nothing_yet), ["Still checking …"]);
+    assert_eq!(list(&nothing_yet), ["Security / Still checking…"]);
+    assert_eq!(overview(&nothing_yet), ["Still checking…"]);
 
     state.open_in_front_for_test(&vault("checking-too"), database(&entries[2..]));
     state.estimate_for_test(1);
     let some = page(&state);
     let expected = [
-        "Security 1 / Still checking …",
+        "Security 1 / Still checking…",
         "[Expired]",
         "Shop / yesterday",
     ];
     assert_eq!(list(&some), expected, "no part of a group");
     let lines = overview(&some);
-    assert_eq!(lines[..2], ["Things to take care of", "Still checking …"]);
+    assert_eq!(lines[..2], ["Things to take care of", "Still checking…"]);
     assert!(!lines.iter().any(|line| line.contains("entries, checked")));
 
     state.estimate_for_test(usize::MAX);
@@ -656,9 +720,10 @@ fn a_saved_entry_keeps_its_place_and_the_next_one_is_known() {
             "Cat / same as Ant".to_string(),
         ]
     };
-    assert_eq!(list(&page), with("checking … ~"), "no check mark yet");
+    assert_eq!(list(&page), with("checking… ~"), "no check mark yet");
     assert_eq!(notice(&page).tone, Tone::Underway);
-    assert_eq!(beside_entry(&page)[0], "Checking the new password …");
+    // Nor a way on, before it is known that this one is done.
+    assert_eq!(beside_entry(&page), ["Checking the new password…"]);
     state.estimate_for_test(usize::MAX);
     page.refresh(&state, &around());
     assert_eq!(list(&page), with(&format!("new password, {time} +")));
@@ -705,7 +770,7 @@ fn a_saved_entry_has_no_notice_to_hide() {
     let mut page = page(&state);
     select(&mut page, &state, "Radio");
     let offers = |page: &SecurityPage| match &vm(page).beside {
-        Beside::Entry { hide, .. } => hide.is_some(),
+        Beside::Entry { hidden, .. } => hidden.is_some(),
         Beside::Overview(_) => panic!("an entry"),
     };
     assert!(offers(&page));
@@ -758,6 +823,102 @@ fn a_new_password_that_is_no_better_is_not_called_done() {
     assert_eq!(beside_entry(&page)[0], "Easy to guess");
 }
 
+/// A check mark is about the password that was saved. One that is gone again
+/// has none, whether or not the page heard of it.
+#[test]
+fn a_password_that_was_taken_away_is_not_called_saved() {
+    let entries = [held("Radio", "monkey12"), held("Shop", "qwertz99")];
+    let mut state = opened(&vault("taken-away"), &entries);
+    let mut page = page(&state);
+    select(&mut page, &state, "Radio");
+    change(&mut state, &mut page, "Radio", STRONG[1]);
+    state.estimate_for_test(usize::MAX);
+    page.refresh(&state, &around());
+    assert_eq!(row(&page, "Radio").state, RowState::Saved);
+    let radio = row(&page, "Radio").key.clone();
+    write(&mut state, &radio, "");
+    page.refresh(&state, &around());
+    let expected = [
+        "Security 1 / Most urgent first",
+        "[Easy to guess]",
+        "Shop / me",
+    ];
+    assert_eq!(list(&page), expected);
+    assert!(matches!(vm(&page).beside, Beside::Overview(_)));
+}
+
+/// A sync brings the password somebody else has given the entry. That is not
+/// the one that was saved here, whatever it is.
+#[test]
+fn a_password_from_elsewhere_ends_the_check_mark() {
+    for (what, keeps_versions, password) in [
+        ("another good one", true, STRONG[2]),
+        ("the one it had before", true, "monkey12"),
+        ("a good one and no versions", false, STRONG[2]),
+    ] {
+        let mut database = database(&[held("Radio", "monkey12")]);
+        if !keeps_versions {
+            database.meta.history_max_items = Some(0);
+        }
+        let mut state = AppState::default();
+        state.open_in_front_for_test(&vault("from-elsewhere"), database);
+        state.estimate_for_test(usize::MAX);
+        let mut page = page(&state);
+        let radio = row(&page, "Radio").key.clone();
+        change(&mut state, &mut page, "Radio", STRONG[1]);
+        state.estimate_for_test(usize::MAX);
+        page.refresh(&state, &around());
+        assert_eq!(row(&page, "Radio").state, RowState::Saved, "{what}");
+        write(&mut state, &radio, password);
+        if !keeps_versions {
+            // As the window does before it starts the estimates.
+            page.refresh(&state, &around());
+        }
+        state.estimate_for_test(usize::MAX);
+        page.refresh(&state, &around());
+        let marked = list(&page).iter().any(|line| line.contains("new password"));
+        assert!(!marked, "{what}: {:?}", list(&page));
+    }
+}
+
+/// Another note does not make it another password.
+#[test]
+fn a_check_mark_stays_when_the_entry_changes_in_another_way() {
+    let mut state = opened(&vault("other-note"), &[held("Radio", "monkey12")]);
+    let mut page = page(&state);
+    let radio = row(&page, "Radio").key.clone();
+    change(&mut state, &mut page, "Radio", STRONG[1]);
+    for note in ["one", "two"] {
+        state.estimate_for_test(usize::MAX);
+        page.refresh(&state, &around());
+        assert_eq!(row(&page, "Radio").state, RowState::Saved, "{note}");
+        let edit = |draft: &mut EntryDraft| draft.notes = note.into();
+        let document = state.document_for_test();
+        document.change_entry(&radio.id, edit).expect("changed");
+    }
+}
+
+/// The first new password was one another login has. Once that is settled at
+/// the other end, the entry stays in the group it stood in last.
+#[test]
+fn an_entry_does_not_go_back_to_a_group_it_has_left() {
+    let entries = [held("Radio", "monkey12"), held("Shop", STRONG[0])];
+    let mut state = opened(&vault("other-reason"), &entries);
+    let mut page = page(&state);
+    change(&mut state, &mut page, "Radio", STRONG[0]);
+    state.estimate_for_test(usize::MAX);
+    page.refresh(&state, &around());
+    let reused = ["[Reused]", "Radio / same as Shop", "Shop / same as Radio"];
+    assert_eq!(list(&page)[1..], reused);
+    change(&mut state, &mut page, "Shop", STRONG[1]);
+    state.estimate_for_test(usize::MAX);
+    page.refresh(&state, &around());
+    let time = crate::i18n::fmt::time(&now());
+    let saved = |title: &str| format!("{title} / new password, {time} +");
+    let expected = ["[Reused]".to_string(), saved("Radio"), saved("Shop")];
+    assert_eq!(list(&page)[1..], expected);
+}
+
 /// The date in the entry stays where it was when only the password changes.
 #[test]
 fn after_a_new_password_only_the_old_date_is_left() {
@@ -796,23 +957,22 @@ fn the_old_date_waits_until_the_new_password_is_known(cx: &mut TestAppContext) {
         select(&mut page, state, "NHP 100");
         let shop = row(&page, "Shop").key.clone();
         change(state, &mut page, "NHP 100", "qwertz99");
-        // The page goes on with another entry, and not with the same one.
-        let checking = ["Checking the new password …", ">> Continue with Shop"];
         page.refresh(state, &around());
-        assert_eq!(beside_entry(&page), checking);
+        assert_eq!(beside_entry(&page), ["Checking the new password…"]);
         assert_eq!(notice(&page).tone, Tone::Underway);
 
         change(state, &mut page, "NHP 100", "qwertz88");
         state.hide_notice(&shop, true, cx).expect("hidden");
         page.refresh(state, &around());
-        assert_eq!(beside_entry(&page), ["Saving the new password …"]);
+        assert_eq!(beside_entry(&page), ["Saving the new password…"]);
         assert_eq!(notice(&page).tone, Tone::Underway);
 
         state.save_for_test(shop.vault);
         state.estimate_for_test(usize::MAX);
         page.refresh(state, &around());
         let said = beside_entry(&page);
-        assert_eq!(said[0], "Password expired 3 days ago");
+        let date = ["Expired", "The date in the entry has passed."];
+        assert_eq!(said[..2], date, "and not the password");
         assert_eq!(said.last().expect("a line"), ">> Change password");
     });
 }
@@ -826,7 +986,7 @@ fn saved_is_said_only_when_it_is_in_the_file() {
     let id = row(&page, "Radio").key.vault;
     change(&mut state, &mut page, "Radio", STRONG[1]);
     state.estimate_for_test(usize::MAX);
-    state.fail_save_for_test(id);
+    state.fail_vault_save_for_test(id);
     page.refresh(&state, &around());
     assert_eq!(notice(&page).tone, Tone::Attention);
     let said = beside_entry(&page).join(" ");
@@ -872,7 +1032,7 @@ fn a_check_mark_stays_when_something_else_is_saved() {
     assert_eq!(row(&page, "Radio").state, RowState::Saved);
     change(&mut state, &mut page, "Shop", STRONG[1]);
     state.estimate_for_test(usize::MAX);
-    state.fail_save_for_test(id);
+    state.fail_vault_save_for_test(id);
     page.refresh(&state, &around());
     assert_eq!(row(&page, "Radio").state, RowState::Saved, "it is in there");
     assert_eq!(row(&page, "Shop").state, RowState::NotDone);
@@ -893,7 +1053,7 @@ fn a_poor_new_password_that_was_not_saved_says_so() {
     let id = row(&page, "Radio").key.vault;
     change(&mut state, &mut page, "Radio", "monkey13");
     state.estimate_for_test(usize::MAX);
-    state.fail_save_for_test(id);
+    state.fail_vault_save_for_test(id);
     page.refresh(&state, &around());
     assert_eq!(row(&page, "Radio").state, RowState::NeedsCare);
     let said = "Not saved. The file could not be written.";
@@ -915,7 +1075,7 @@ fn nothing_is_called_done_while_a_vault_is_not_in_its_file() {
     );
     state.estimate_for_test(usize::MAX);
     assert_eq!(overview(&page(&state))[0], "Nothing to do right now");
-    state.fail_save_for_test(behind);
+    state.fail_vault_save_for_test(behind);
     let page = page(&state);
     assert_eq!(list(&page), ["Security / Not saved"]);
     let lines = overview(&page);
@@ -929,8 +1089,8 @@ fn the_overview_names_each_vault_that_was_not_saved() {
     let mut state = AppState::default();
     let vaults = ["private", "team", "shared"];
     let ids = vaults.map(|name| state.open_in_front_for_test(&vault(name), database(&[])));
-    state.fail_save_for_test(ids[0]);
-    state.fail_save_for_test(ids[1]);
+    state.fail_vault_save_for_test(ids[0]);
+    state.fail_vault_save_for_test(ids[1]);
     let page = page(&state);
     let lines = overview(&page);
     let named = |line: &&String| line.starts_with("! ");
@@ -958,11 +1118,8 @@ fn a_weak_new_password_gets_no_check_mark_while_another_vault_is_checked() {
     let another = [held("Shop", "qwertz99")];
     state.open_in_front_for_test(&vault("weak-again-too"), database(&another));
     page.refresh(&state, &around());
-    assert_eq!(list(&page)[0], "Security 1 / Still checking …");
-    assert_eq!(
-        list(&page)[1..],
-        ["[Easy to guess]", "Radio / me in weak-again"]
-    );
+    assert_eq!(list(&page)[0], "Security 1 / Still checking…");
+    assert_eq!(list(&page)[1..], expected);
     assert_eq!(beside_entry(&page)[0], "Easy to guess");
 }
 
@@ -1025,9 +1182,9 @@ fn a_hidden_entry_keeps_its_place_after_a_new_password() {
     let id = row(&page, "Old forum").key.vault;
     change(&mut state, &mut page, "Old forum", STRONG[1]);
     state.estimate_for_test(usize::MAX);
-    state.fail_save_for_test(id);
+    state.fail_vault_save_for_test(id);
     page.refresh(&state, &around());
-    assert_eq!(list(&page)[3..], ["[1 hidden]", "Old forum / not saved ~"]);
+    assert_eq!(list(&page)[3..], ["[Changed]", "Old forum / not saved ~"]);
     assert_eq!(notice(&page).tone, Tone::Attention);
     assert_eq!(notice(&page).main, None, "nothing leads away from it");
     state.save_for_test(id);
@@ -1039,6 +1196,38 @@ fn a_hidden_entry_keeps_its_place_after_a_new_password() {
         .as_ref()
         .map(|main| main.word.to_string());
     assert_eq!(on.as_deref(), Some("Continue with Radio"));
+}
+
+/// The heading of the hidden ones counts those that still are, as the head of
+/// the list does, and not the one that needs nothing any more.
+#[test]
+fn a_new_password_is_not_counted_as_hidden() {
+    let hidden = |title, password| Held {
+        hidden: true,
+        ..held(title, password)
+    };
+    let entries = [hidden("Old forum", "qwertz99"), hidden("Radio", "monkey12")];
+    let mut state = opened(&vault("hidden-count"), &entries);
+    let mut page = page(&state);
+    page.show_hidden();
+    page.refresh(&state, &around());
+    let heads = |page: &SecurityPage| {
+        let lines = list(page).into_iter();
+        let lines = lines.filter(|line| !line.contains(" / me") && !line.contains(" +"));
+        lines.collect::<Vec<_>>()
+    };
+    assert_eq!(heads(&page), ["Security / 2 hidden", "[2 hidden]"]);
+    change(&mut state, &mut page, "Radio", STRONG[1]);
+    state.estimate_for_test(usize::MAX);
+    page.refresh(&state, &around());
+    assert_eq!(row(&page, "Radio").state, RowState::Saved);
+    assert_eq!(heads(&page), ["Security / 1 hidden", "[1 hidden]"]);
+    change(&mut state, &mut page, "Old forum", STRONG[2]);
+    state.estimate_for_test(usize::MAX);
+    page.refresh(&state, &around());
+    assert_eq!(row(&page, "Old forum").state, RowState::Saved);
+    // They stay where they are, under a heading that is still true.
+    assert_eq!(heads(&page), ["Security / No notices", "[Changed]"]);
 }
 
 /// The date has passed, and the new password is one that everybody guesses.
@@ -1056,9 +1245,196 @@ fn a_poor_new_password_for_an_expired_entry_is_changed_again() {
     state.estimate_for_test(usize::MAX);
     page.refresh(&state, &around());
     let lines = beside_entry(&page);
-    assert_eq!(lines[1], "also: Easy to guess");
-    assert!(lines[2].starts_with("1. "), "{lines:?}");
+    let expected = [
+        "Expired",
+        "The date in the entry has passed.",
+        "also: Easy to guess",
+    ];
+    assert_eq!(lines[..3], expected);
+    assert!(lines[3].starts_with("1. "), "{lines:?}");
     assert_eq!(lines.last().map(String::as_str), Some(">> Change password"));
+}
+
+/// What stands on the overview about the entry to start with.
+fn first(page: &SecurityPage) -> String {
+    let Beside::Overview(overview) = &vm(page).beside else {
+        panic!("an entry is selected");
+    };
+    let first = overview.first.as_ref().expect("one to start with");
+    format!("{}: {}", first.title, first.reason)
+}
+
+/// The date is still the old one. It says nothing about a password that was
+/// changed a minute ago, on the overview neither.
+#[test]
+fn the_overview_does_not_call_a_new_password_expired() {
+    for (days, before, after, german_words) in [
+        (
+            -3,
+            "Password expired 3 days ago",
+            "The date in the entry has passed.",
+            "Das Datum im Eintrag ist vorbei.",
+        ),
+        (
+            4,
+            "Password expires in 4 days",
+            "Expires in 4 days",
+            "Läuft in 4 Tagen ab",
+        ),
+    ] {
+        let entry = Held {
+            expires: Some(days),
+            ..held("NHP 100", STRONG[0])
+        };
+        let mut state = opened(&vault("just-changed"), &[entry]);
+        let mut page = page(&state);
+        assert_eq!(first(&page), format!("NHP 100: {before}"));
+        change(&mut state, &mut page, "NHP 100", STRONG[1]);
+        page.refresh(&state, &around());
+        assert_eq!(first(&page), format!("NHP 100: {after}"), "at once");
+        state.estimate_for_test(usize::MAX);
+        page.refresh(&state, &around());
+        assert_eq!(first(&page), format!("NHP 100: {after}"));
+        german(|| {
+            page.refresh(&state, &around());
+            assert_eq!(first(&page), format!("NHP 100: {german_words}"));
+        });
+    }
+}
+
+/// On another day the vault itself shows which came later than the time in the
+/// entry, also when that was today. Where it cannot, the date is taken for
+/// that of the password, as people mean it.
+#[test]
+fn a_password_younger_than_the_date_did_not_expire() {
+    let old = "Password expired 3 days ago";
+    let today = "Password expired today";
+    let of_the_entry = "The date in the entry has passed.";
+    for (what, expired, changed, keeps_versions, expected) in [
+        ("before the date", 72, 960, true, old),
+        ("earlier on that day", 72, 73, true, old),
+        ("later on that day", 72, 71, true, of_the_entry),
+        ("after it", 72, 24, true, of_the_entry),
+        ("nobody can tell", 72, 24, false, old),
+        ("earlier today", 2, 3, true, today),
+        ("later today", 2, 1, true, of_the_entry),
+    ] {
+        let hours_ago = |hours| Some((now() - TimeDelta::hours(hours)).naive_utc());
+        let entry = Held {
+            expires: Some(0),
+            ..held("NHP 100", STRONG[0])
+        };
+        let mut database = database(&[entry]);
+        database.foreach_entry_mut(|mut entry| {
+            let mut earlier = keepass::db::History::default();
+            earlier.add_entry((*entry).clone());
+            entry.history = Some(earlier);
+            entry.set_protected(fields::PASSWORD, STRONG[1]);
+            entry.times.last_modification = hours_ago(changed);
+            entry.times.expiry = hours_ago(expired);
+        });
+        if !keeps_versions {
+            database.meta.history_max_items = Some(0);
+        }
+        let mut state = AppState::default();
+        state.open_in_front_for_test(&vault("younger"), database);
+        state.estimate_for_test(usize::MAX);
+        let mut page = page(&state);
+        assert_eq!(first(&page), format!("NHP 100: {expected}"), "{what}");
+        select(&mut page, &state, "NHP 100");
+        let lines = beside_entry(&page);
+        if expected == of_the_entry {
+            let date = ["Expired", of_the_entry, ">> Enter the new details"];
+            assert_eq!(lines, date, "{what}");
+        } else {
+            assert_eq!(lines[0], expected, "{what}");
+            assert_eq!(lines.last().expect("a line"), ">> Change password");
+        }
+    }
+}
+
+/// Whether a password is younger than its date takes a look through the whole
+/// vault. A key that is held goes from one expired entry to the next, and each
+/// has its own date.
+#[test]
+fn the_passwords_of_a_vault_are_looked_through_once() {
+    let entries = [("Door", 2), ("Films", 3), ("Radio", 4)];
+    let expired = |days| format!("Password expired {days} days ago");
+    let mut at = 0;
+    let held = entries.map(|(title, days)| {
+        at += 1;
+        Held {
+            expires: Some(-days),
+            ..held(title, STRONG[at])
+        }
+    });
+    let mut state = opened(&vault("through-once"), &held);
+    let before = list::passwords_looked_through();
+    let mut page = page(&state);
+    for (title, days) in entries.into_iter().chain(entries) {
+        select(&mut page, &state, title);
+        assert_eq!(beside_entry(&page)[0], expired(days));
+    }
+    assert_eq!(list::passwords_looked_through() - before, 1);
+
+    // A sync brings a new password for one of them. What was found before does
+    // not hold any more, and only that one needs a look for its own date.
+    let key = row(&page, "Films").key.clone();
+    write(&mut state, &key, "Yq5!wEr8@zXc2#N");
+    state.estimate_for_test(usize::MAX);
+    page.refresh(&state, &around());
+    select(&mut page, &state, "Films");
+    assert_eq!(beside_entry(&page)[1], "The date in the entry has passed.");
+    select(&mut page, &state, "Radio");
+    assert_eq!(beside_entry(&page)[0], expired(4));
+    assert_eq!(list::passwords_looked_through() - before, 3);
+}
+
+/// Nothing is younger than a date that is still to come.
+#[test]
+fn a_date_to_come_needs_no_look_through_the_passwords() {
+    let soon = Held {
+        expires: Some(4),
+        ..held("Soon", STRONG[0])
+    };
+    let state = opened(&vault("not-through"), &[soon]);
+    let before = list::passwords_looked_through();
+    select(&mut self::page(&state), &state, "Soon");
+    assert_eq!(list::passwords_looked_through(), before);
+}
+
+/// Without the time of the last change nothing says since when an entry has
+/// its password. An earlier version from after the date still says that it was
+/// replaced later.
+#[test]
+fn an_entry_without_a_time_is_judged_by_its_versions() {
+    for (what, replaced_days_ago, expected) in [
+        ("after the date", 1, "The date in the entry has passed."),
+        ("before it", 40, "Password expired 3 days ago"),
+    ] {
+        let entry = Held {
+            expires: Some(-3),
+            ..held("NHP 100", STRONG[0])
+        };
+        let mut database = database(&[entry]);
+        database.foreach_entry_mut(|mut entry| {
+            let replaced = now() - TimeDelta::days(replaced_days_ago);
+            entry.times.last_modification = Some(replaced.naive_utc());
+            let mut earlier = keepass::db::History::default();
+            earlier.add_entry((*entry).clone());
+            entry.history = Some(earlier);
+            entry.set_protected(fields::PASSWORD, STRONG[1]);
+            entry.times.last_modification = None;
+        });
+        let mut state = AppState::default();
+        state.open_in_front_for_test(&vault("without-a-time"), database);
+        state.estimate_for_test(usize::MAX);
+        assert_eq!(
+            first(&page(&state)),
+            format!("NHP 100: {expected}"),
+            "{what}"
+        );
+    }
 }
 
 /// The file changes its state without any change in the vault.
@@ -1073,7 +1449,7 @@ fn the_page_hears_when_a_save_has_failed() {
     page.refresh(&state, &around());
     assert_eq!(notice(&page).tone, Tone::Done);
     assert_eq!(list(&page)[0], "Security / No notices");
-    state.fail_save_for_test(id);
+    state.fail_vault_save_for_test(id);
     assert!(page.refresh(&state, &around()));
     assert_eq!(list(&page)[0], "Security / Not saved");
     assert_eq!(notice(&page).tone, Tone::Done, "this one was saved before");
@@ -1092,15 +1468,15 @@ fn while_the_file_is_written_it_says_so(cx: &mut TestAppContext) {
         // Any change of the vault goes into the same file.
         state.hide_notice(&shop, true, cx).expect("hidden");
         page.refresh(state, &around());
-        assert_eq!(beside_entry(&page), ["Saving the new password …"]);
+        assert_eq!(beside_entry(&page), ["Saving the new password…"]);
         assert_eq!(notice(&page).tone, Tone::Underway);
         assert_eq!(row(&page, "Radio").state, RowState::NotDone);
-        assert_eq!(list(&page)[0], "Security / Still saving …");
+        assert_eq!(list(&page)[0], "Security / Still saving…");
         page.select(None);
         page.refresh(state, &around());
         assert_eq!(
             overview(&page),
-            ["Still saving …", "2 entries checked, on this Mac only."]
+            ["Still saving…", "2 entries checked, on this Mac only."]
         );
     });
 }
@@ -1247,4 +1623,190 @@ fn hiding_the_selected_notice_leads_back_to_the_overview() {
     page.refresh(&state, &around());
     assert!(matches!(vm(&page).beside, Beside::Overview(_)));
     assert_eq!(vm(&page).count, Some(1));
+}
+
+/// Somebody can be in one team and not in the other, so each shared vault has
+/// its own page. They stand in the order of their names, whichever is shown.
+#[test]
+fn each_shared_vault_has_a_row_when_somebody_leaves() {
+    let path = |name: &str| vault(&format!("leaves/{name}"));
+    for name in ["Werft", "Hafen", "hafen", "Allein"] {
+        if name != "Allein" {
+            AppState::share_for_test(&path(name));
+        }
+    }
+    let mut state = opened(&path("Werft"), &[held("Shop", "monkey12")]);
+    let ends = |state: &AppState| {
+        let page = page(state);
+        let ends = vm(&page).ends.iter().map(|end| match end {
+            EndRow::SomeoneLeaves { vault, text } => (*vault, text.to_string()),
+            EndRow::Hidden { .. } => panic!("nothing is hidden"),
+        });
+        ends.collect::<Vec<_>>()
+    };
+    let one = ends(&state);
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0].1, "When someone leaves");
+    let werft = one[0].0;
+
+    let alone = state.open_in_front_for_test(&path("Allein"), database(&[]));
+    assert_eq!(ends(&state), one, "nobody else reads that one");
+    let hafen = state.open_in_front_for_test(&path("Hafen"), database(&[]));
+    let two = [
+        (hafen, "When someone leaves: Hafen".to_string()),
+        (werft, "When someone leaves: Werft".to_string()),
+    ];
+    assert_eq!(ends(&state), two);
+    state.show_for_test(werft);
+    assert_eq!(ends(&state), two, "the shown vault changes no order");
+    state.show_for_test(alone);
+    german(|| {
+        let german: Vec<_> = ends(&state).into_iter().map(|(_, text)| text).collect();
+        assert_eq!(
+            german,
+            ["Wenn jemand geht: Hafen", "Wenn jemand geht: Werft"]
+        );
+    });
+}
+
+/// Two customers have an entry of the same name, and so has another vault.
+/// Every sentence says which one it means. A title that is there once stays as
+/// it is.
+#[test]
+fn entries_that_read_the_same_say_where_they_are() {
+    let portal = |password| held("Portal", password);
+    let mut state = AppState::default();
+    let mut open = |name: &str, entries: &[(&[&str], Held)]| {
+        let path = vault(&format!("alike/{name}"));
+        state.open_in_front_for_test(&path, in_folders(entries))
+    };
+    open(
+        "Beratung",
+        &[
+            (&["Kunden", "Nordhafen AG", "SAP"], portal("monkey12")),
+            (&["Kunden", "Brenner", "SAP"], portal(STRONG[0])),
+            (&[], held("Shop", STRONG[0])),
+            (&["Privat"], held("Radio", STRONG[1])),
+        ],
+    );
+    open(
+        "Eigenes",
+        &[
+            (&["Privat"], held("Radio", STRONG[1])),
+            (&[], held("Mail", "qwertz99")),
+        ],
+    );
+    state.estimate_for_test(usize::MAX);
+    let mut page = page(&state);
+    assert_eq!(
+        list(&page)[1..],
+        [
+            "[Reused]",
+            "Portal / Brenner, SAP · same as Shop",
+            "Shop / same as Portal in Brenner, SAP",
+            "[Easy to guess]",
+            "Mail / me in Eigenes",
+            "Portal / Nordhafen AG, SAP · me",
+        ]
+    );
+    let folder = row(&page, "Mail").folder.as_deref();
+    assert_eq!(folder, None, "it is in none");
+    assert_eq!(
+        overview(&page)[2],
+        "First: Portal in Brenner, SAP / The same password in two places > Start here"
+    );
+
+    // The one to go on with is the second Portal, and it says so as well.
+    select(&mut page, &state, "Mail");
+    let mail = row(&page, "Mail").key.clone();
+    write(&mut state, &mail, STRONG[2]);
+    page.password_saved(&mail, now());
+    state.estimate_for_test(usize::MAX);
+    page.refresh(&state, &around());
+    let lines = beside_entry(&page);
+    assert_eq!(
+        lines.last().expect("a verb"),
+        ">> Continue with Portal in Nordhafen AG, SAP"
+    );
+}
+
+/// The same entry in the same folder of two vaults: a copy of a file. The
+/// vault tells them apart, and two of one name say their folder on the disk.
+#[test]
+fn vaults_that_read_the_same_say_where_they_are() {
+    let mut state = AppState::default();
+    for (folder, user) in [("Hafen", "nora"), ("Werft", "ida")] {
+        let shop = Held {
+            user,
+            ..held("Shop", STRONG[0])
+        };
+        let path = vault(&format!("same-name/{folder}/Team"));
+        AppState::share_for_test(&path);
+        state.open_in_front_for_test(&path, in_folders(&[(&["Web"], shop)]));
+    }
+    state.remember_for_test(vault("same-name/Alt/Team"));
+    state.estimate_for_test(usize::MAX);
+    let page = page(&state);
+    let lines = list(&page);
+    let (rows, ends) = lines[2..].split_at(2);
+    let mut rows = rows.to_vec();
+    rows.sort_unstable();
+    assert_eq!(
+        rows,
+        [
+            "Shop / same as Shop in Team in Hafen in Team in Werft",
+            "Shop / same as Shop in Team in Werft",
+        ]
+    );
+    assert_eq!(
+        ends,
+        [
+            "When someone leaves: Team in Hafen >",
+            "When someone leaves: Team in Werft >",
+        ]
+    );
+    let overview = overview(&page);
+    let locked = overview.iter().filter(|line| line.contains("Alt"));
+    assert_eq!(locked.count(), 1, "{overview:?}");
+}
+
+/// What the page knows is nobody's business in a log. It prints which entry
+/// something is about by the id, as the rest of the window does, and no other
+/// text at all.
+#[test]
+fn a_log_does_not_say_what_the_page_knows() {
+    let mut state = full("log");
+    let mut page = page(&state);
+    let check = |page: &SecurityPage| {
+        let page = vm(page);
+        let texts = said::on_the_page(page).join("\n");
+        let ids: Vec<String> = page
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Entry(row) => Some(format!("{:?}", row.key.id)),
+                Item::Group(_) => None,
+            })
+            .collect();
+        for printed in [format!("{page:?}"), format!("{page:#?}")] {
+            let mut rest = printed.clone();
+            for id in &ids {
+                rest = rest.replace(id, "");
+            }
+            assert!(!rest.contains('"'), "a text: {rest}");
+            assert!(!rest.contains('/'), "a path: {rest}");
+        }
+        texts
+    };
+    let overview = check(&page);
+    for name in ["Team Harbor", "Attic", "NHP 100", "Shop", "/tmp/"] {
+        assert!(overview.contains(name), "the page says it: {name}");
+    }
+    select(&mut page, &state, "Shop");
+    assert!(check(&page).contains("Movie night"));
+    change(&mut state, &mut page, "Shop", STRONG[3]);
+    page.show_hidden();
+    state.fail_vault_save_for_test(row(&page, "Shop").key.vault);
+    page.refresh(&state, &around());
+    assert!(check(&page).contains("Old forum"));
 }

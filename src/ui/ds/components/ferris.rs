@@ -1,15 +1,16 @@
-//! Ferris, asleep on the treasure chest: the figure of the lock screen, and
-//! small and still that of the locked panel.
+//! Ferris: asleep on the treasure chest, the figure of the lock screen, and
+//! small and still that of the locked panel; and the moments he has in the
+//! main window, in [`moments`].
 //!
-//! The figure is drawn from one-colored sprites under `assets/brand/ferris/`,
-//! bottom to top, each a mask that GPUI fills with a color token: the
-//! `brand.ferris.*` tokens, and `text.secondary` for the Zzz. No sprite and
-//! no line here names a color, so the figure follows all four modes.
-//! Everything that moves on its own is a sprite of its own, with its pivot
-//! in the middle of its `viewBox`: GPUI turns and scales an SVG around the
-//! middle of its element and nowhere else.
+//! Every picture is a list of one-colored sprites under
+//! `assets/brand/ferris/`, bottom to top, each a mask that GPUI fills with a
+//! color token: the `brand.ferris.*` tokens, and `text.secondary` for the
+//! Zzz. No sprite and no line here names a color, so the figure follows all
+//! four modes. Everything that moves on its own is a sprite of its own, with
+//! its pivot in the middle of its `viewBox`. [`sprites`] holds them and
+//! draws a picture, [`poses`] says where each one stands at which time.
 //!
-//! It has two frames and two ways to move:
+//! The sleeping figure has two frames and three ways to move:
 //!
 //! - [`Ferris::asleep`], with closed eyes and the Zzz, and
 //!   [`Ferris::awake`], with open eyes, 24 units higher and the claws up.
@@ -17,6 +18,10 @@
 //!   [`WakeUp`] plays it once as the lock screen leaves. It begins with the
 //!   frame of the breath that was drawn last, which it finds in a
 //!   [`BreathPhase`]: a Z that was not there does not come up to leave.
+//! - [`Ferris::riding`] is a point in the 640 ms of the way back: he rides
+//!   the lid of the chest down, sits and falls asleep. A [`Ride`] plays it
+//!   after a click on a lock button, on a lock screen that is complete and
+//!   in use from its first frame on.
 //! - [`Ferris::breathing`] is the asleep frame with a slow breath and a Zzz
 //!   that comes and goes. It takes a step at most
 //!   [`TIMER_FERRIS_HZ`](motion::TIMER_FERRIS_HZ) times a second and only in
@@ -25,9 +30,15 @@
 //!   covered, asks for no further step. With Reduce Motion the figure is the
 //!   asleep frame.
 //!
-//! Ferris is decoration. The figure has no element id, no role and no name,
-//! so GPUI writes no node for it, and every state it shows also stands on
-//! the screen as text. A click on it does nothing.
+//! Ferris is decoration. No figure has an element id, a role or a name, so
+//! GPUI writes no node for it, and every state it shows also stands on the
+//! screen as text. Where he may appear and where never is in
+//! `docs/redesign/p2-07c-ferris-moments.md`.
+
+pub mod evening;
+pub mod moments;
+mod poses;
+mod sprites;
 
 use std::cell::Cell;
 use std::f32::consts::TAU;
@@ -36,20 +47,22 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Context, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, SharedString, Styled as _, Svg, Task, Transformation, Window,
-    div, point, prelude::FluentBuilder as _, px, radians, size, svg,
+    ParentElement as _, RenderOnce, Styled as _, Task, Window, canvas, div,
 };
 
+use self::poses::RIDE;
+use self::sprites::{Part, Place, Sprite, View, paint};
 use crate::ui::ds::ActiveTokens as _;
-use crate::ui::ds::motion::{self, Input, Moment, Occasion};
-use crate::ui::ds::tokens::ColorSet;
+use crate::ui::ds::motion::{
+    self, Input, Moment, Occasion, between, ease_in, ease_in_out, ease_out,
+};
 use crate::ui::ds::typography::u;
+
+pub use self::moments::FerrisMoment;
+pub use self::poses::Holds;
 
 /// How wide the figure is on the lock screen, in points at text size 13.
 pub const LOCK_SCREEN_WIDTH: f32 = 120.0;
-
-/// The canvas the sprites are drawn on, in units.
-const CANVAS: (f32, f32) = (1000.0, 800.0);
 
 /// How long waking up takes.
 pub const WAKE: Duration = motion::Token::Long.base();
@@ -70,106 +83,33 @@ const RESTS_AT: (f32, f32) = (500.0, 462.0);
 /// How far below its place a Z starts when it comes up, in units.
 const Z_RISE: f32 = 14.0;
 
-/// The token a sprite is filled with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Paint {
-    Chest,
-    Metal,
-    Claw,
-    Shell,
-    Cheek,
-    Eye,
-    Glint,
-    Zzz,
-}
-
-impl Paint {
-    fn color(self, colors: &ColorSet) -> Hsla {
-        match self {
-            Self::Chest => colors.brand_ferris_chest,
-            Self::Metal => colors.brand_ferris_metal,
-            Self::Claw => colors.brand_ferris_claw,
-            Self::Shell => colors.brand_ferris_shell,
-            Self::Cheek => colors.brand_ferris_cheek,
-            Self::Eye => colors.brand_ferris_eye,
-            Self::Glint => colors.brand_ferris_glint,
-            Self::Zzz => colors.text_secondary,
-        }
-        .hsla
-    }
-}
-
-macro_rules! sprites {
-    ($($variant:ident => $name:literal, $paint:ident, $square:expr;)*) => {
-        /// The sprites of the figure, in the order they are drawn, bottom
-        /// to top.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        enum Sprite {
-            $($variant,)*
-        }
-
-        impl Sprite {
-            const ALL: &'static [Sprite] = &[$(Sprite::$variant,)*];
-
-            fn asset(self) -> SharedString {
-                SharedString::new_static(match self {
-                    $(Self::$variant => concat!("brand/ferris/", $name, ".svg"),)*
-                })
-            }
-
-            fn paint(self) -> Paint {
-                match self {
-                    $(Self::$variant => Paint::$paint,)*
-                }
-            }
-
-            /// Left, top and side of the sprite's square, in units, or
-            /// `None` for one that covers the whole canvas.
-            fn square(self) -> Option<(f32, f32, f32)> {
-                match self {
-                    $(Self::$variant => $square,)*
-                }
-            }
-        }
-    };
-}
-
-sprites! {
-    Chest => "lock-chest", Chest, None;
-    Metal => "lock-metal", Metal, None;
-    Legs => "lock-legs", Claw, None;
-    LegLeft => "lock-leg-left", Claw, Some((179.2, 210.58, 358.0));
-    LegRight => "lock-leg-right", Claw, Some((462.8, 210.58, 358.0));
-    ArmLeft => "lock-arm-left", Claw, Some((59.42, 193.49, 428.0));
-    ArmRight => "lock-arm-right", Claw, Some((512.58, 193.49, 428.0));
-    Shell => "lock-shell", Shell, None;
-    Cheeks => "lock-cheeks", Cheek, None;
-    Mouth => "lock-mouth", Eye, None;
-    EyeClosedLeft => "lock-eye-closed-left", Eye, Some((296.58, 230.13, 148.0));
-    EyeClosedRight => "lock-eye-closed-right", Eye, Some((551.4, 216.79, 148.0));
-    EyeOpenLeft => "lock-eye-open-left", Eye, Some((296.58, 230.13, 148.0));
-    EyeOpenRight => "lock-eye-open-right", Eye, Some((551.4, 216.79, 148.0));
-    GlintLeft => "lock-glint-left", Glint, Some((296.58, 230.13, 148.0));
-    GlintRight => "lock-glint-right", Glint, Some((551.4, 216.79, 148.0));
-    FirstZ => "lock-zzz-1", Zzz, None;
-    SecondZ => "lock-zzz-2", Zzz, None;
-    ThirdZ => "lock-zzz-3", Zzz, None;
-}
+/// The sprites of the sleeping figure, in the order they are drawn, bottom
+/// to top.
+const FIGURE: [Sprite; 21] = [
+    Sprite::ChestBase,
+    Sprite::MetalBase,
+    Sprite::ChestLid,
+    Sprite::MetalLid,
+    Sprite::Legs,
+    Sprite::LegLeft,
+    Sprite::LegRight,
+    Sprite::ArmLeft,
+    Sprite::ArmRight,
+    Sprite::Shell,
+    Sprite::Cheeks,
+    Sprite::Mouth,
+    Sprite::EyeClosedLeft,
+    Sprite::EyeClosedRight,
+    Sprite::EyeOpenLeft,
+    Sprite::EyeOpenRight,
+    Sprite::GlintLeft,
+    Sprite::GlintRight,
+    Sprite::FirstZ,
+    Sprite::SecondZ,
+    Sprite::ThirdZ,
+];
 
 impl Sprite {
-    /// Left, top, width and height, in units.
-    fn frame(self) -> (f32, f32, f32, f32) {
-        match self.square() {
-            Some((left, top, side)) => (left, top, side, side),
-            None => (0.0, 0.0, CANVAS.0, CANVAS.1),
-        }
-    }
-
-    fn middle(self) -> (f32, f32) {
-        let (left, top, width, height) = self.frame();
-        (left + width / 2.0, top + height / 2.0)
-    }
-
     /// Which Z this is, counted from the lowest.
     fn z(self) -> Option<usize> {
         match self {
@@ -196,31 +136,6 @@ impl Sprite {
     }
 }
 
-/// How a sprite stands in one frame: scaled and turned around its middle,
-/// then moved. Lengths are units, the angle is degrees, clockwise.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Place {
-    x: f32,
-    y: f32,
-    turn: f32,
-    scale: (f32, f32),
-    opacity: f32,
-}
-
-impl Place {
-    const REST: Self = Self {
-        x: 0.0,
-        y: 0.0,
-        turn: 0.0,
-        scale: (1.0, 1.0),
-        opacity: 1.0,
-    };
-
-    fn lifted(y: f32) -> Self {
-        Self { y, ..Self::REST }
-    }
-}
-
 /// What the figure shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Pose {
@@ -234,27 +149,9 @@ enum Pose {
         elapsed: Duration,
         from: f32,
     },
-}
-
-/// How far `at` is between `from` and `to`, all in milliseconds.
-fn between(at: f32, from: f32, to: f32) -> f32 {
-    ((at - from) / (to - from)).clamp(0.0, 1.0)
-}
-
-fn ease_out(x: f32) -> f32 {
-    1.0 - (1.0 - x).powi(3)
-}
-
-fn ease_in(x: f32) -> f32 {
-    x * x
-}
-
-fn ease_in_out(x: f32) -> f32 {
-    if x < 0.5 {
-        4.0 * x.powi(3)
-    } else {
-        1.0 - (-2.0 * x + 2.0).powi(3) / 2.0
-    }
+    /// `elapsed` into the ride on the lid; from [`RIDE`] on the asleep
+    /// frame.
+    Riding(Duration),
 }
 
 /// From 0 to 1 along half a wave, as lungs fill.
@@ -290,14 +187,22 @@ impl Pose {
         from: 0.0,
     };
 
-    /// Where `sprite` stands, or `None` while it is not drawn.
-    fn place(self, sprite: Sprite) -> Option<Place> {
+    fn picture(self) -> Vec<Part> {
+        let of = |place: &dyn Fn(Sprite) -> Option<Place>| {
+            FIGURE
+                .into_iter()
+                .filter_map(|sprite| Some((sprite, place(sprite)?)))
+                .collect()
+        };
         match self {
-            Self::Asleep => Self::Breath(0.0).place(sprite),
-            Self::Breath(phase) => Self::breathing(sprite, phase),
+            Self::Asleep => Self::Breath(0.0).picture(),
+            Self::Breath(phase) => of(&|sprite| Self::breathing(sprite, phase)),
             Self::Waking { elapsed, from } => {
-                Self::waking(sprite, elapsed.as_secs_f32() * 1000.0, from)
+                let at = elapsed.as_secs_f32() * 1000.0;
+                of(&|sprite| Self::waking(sprite, at, from))
             }
+            Self::Riding(elapsed) if elapsed >= RIDE => Self::Asleep.picture(),
+            Self::Riding(elapsed) => poses::riding(elapsed.as_secs_f32() * 1000.0),
         }
     }
 
@@ -386,7 +291,6 @@ impl Pose {
             })
         };
         match sprite {
-            Chest | Metal | Legs => Some(Place::REST),
             LegLeft => leg(-8.11),
             LegRight => leg(8.11),
             ArmLeft => arm(102.0),
@@ -405,34 +309,111 @@ impl Pose {
                     ..place
                 })
             }
+            // The chest and the legs on it rest, and nothing else is drawn.
+            _ => Some(Place::REST),
         }
     }
 }
 
-/// `sprite` in its place, on a canvas `width` pixels wide.
-fn draw(sprite: Sprite, place: Place, width: f32, colors: &ColorSet) -> Svg {
-    let unit = width / CANVAS.0;
-    let (left, top, wide, high) = sprite.frame();
-    svg()
-        .path(sprite.asset())
-        .absolute()
-        .left(px(left * unit))
-        .top(px(top * unit))
-        .w(px(wide * unit))
-        .h(px(high * unit))
-        .text_color(sprite.paint().color(colors))
-        .when(place.opacity < 1.0, |this| this.opacity(place.opacity))
-        .with_transformation(
-            Transformation::rotate(radians(place.turn.to_radians()))
-                .with_scaling(size(place.scale.0, place.scale.1))
-                .with_translation(point(px(place.x * unit), px(place.y * unit))),
+/// `picture` on a figure `width` points wide at text size 13, as high as its
+/// `view` makes it. Nothing here cuts it off: a raised claw reaches outside.
+fn figure(picture: Vec<Part>, view: View, width: f32) -> Div {
+    #[cfg(test)]
+    drawings::note(&picture);
+    div()
+        .debug_selector(|| "fp-ferris".into())
+        .relative()
+        .flex_none()
+        .w(u(width))
+        .h(u(width * view.height / view.width))
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, cx| {
+                    let colors = cx.ds().colors;
+                    paint(&picture, view, bounds, colors, window, cx);
+                },
+            )
+            .size_full(),
         )
+}
+
+/// The starfish from the page without favorites, in the place of the star
+/// somebody just gave. It wobbles once, for the very first star, and then the
+/// star stands there. Whoever sees to it that it comes only once begins it.
+///
+/// It answers a key as well as a click: that page says to press ⌘D. Nothing
+/// waits for it, and with Reduce Motion there is none.
+#[derive(Clone, Copy, Debug)]
+pub struct FirstStar(Instant);
+
+impl FirstStar {
+    /// The width that fits into a tool, in points at text size 13.
+    const WIDTH: f32 = 22.0;
+
+    /// Begins now, or not at all with Reduce Motion.
+    pub fn begin(cx: &App) -> Option<Self> {
+        motion::springs_allowed(cx).then(|| Self(cx.background_executor().now()))
+    }
+
+    /// The starfish as it stands now, or `None` once it is done. It asks for
+    /// the next frame until then.
+    pub fn figure(self, window: &Window, cx: &App) -> Option<Div> {
+        let elapsed = cx.background_executor().now().duration_since(self.0);
+        if elapsed >= poses::WOBBLE || !motion::springs_allowed(cx) {
+            return None;
+        }
+        window.request_animation_frame();
+        let picture = poses::first_star(elapsed.as_secs_f32() * 1000.0);
+        Some(figure(picture, poses::STAR, Self::WIDTH))
+    }
 }
 
 /// How far through its breath a figure was when it was drawn last, from 0 to
 /// 1, for the [`WakeUp`] that follows it.
 #[derive(Clone, Debug, Default)]
 pub struct BreathPhase(Rc<Cell<f32>>);
+
+/// The ride on the lid of the chest, for the lock screen that comes up after
+/// a click on a lock button. Whoever locks begins it and the figure plays it.
+///
+/// It is a picture on top of a screen that is there already: the vault is
+/// locked before it begins, and nothing on the screen waits for it. A key, a
+/// window that goes to the back and Reduce Motion end it, and the figure is
+/// asleep at once; so does a dialog, over which the caller shows the still
+/// [`Ferris::asleep`]. What has ended does not come back.
+#[derive(Clone, Debug, Default)]
+pub struct Ride(Rc<Cell<Option<Instant>>>);
+
+impl Ride {
+    /// Begins the ride if `input` was a click, unless one is under way.
+    /// After anything else he is asleep from the first frame on.
+    pub fn begin(&self, input: Input, cx: &App) {
+        let now = cx.background_executor().now();
+        let under_way = |began: &Instant| now.saturating_duration_since(*began) < RIDE;
+        if self.0.get().filter(under_way).is_none() {
+            self.0.set(motion::figure(RIDE, input, cx).map(|_| now));
+        }
+    }
+
+    pub fn end(&self) {
+        self.0.set(None);
+    }
+
+    /// How far into the ride he is in the frame that is drawn now, or `None`
+    /// once it is over, for whatever reason.
+    fn elapsed(&self, window: &mut Window, cx: &mut App) -> Option<Duration> {
+        let elapsed = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(self.0.get()?);
+        let goes_on = elapsed < RIDE && motion::may_move(window, cx);
+        if !goes_on {
+            self.end();
+        }
+        goes_on.then_some(elapsed)
+    }
+}
 
 enum Show {
     Still(Pose),
@@ -447,6 +428,7 @@ pub struct Ferris {
     show: Show,
     width: f32,
     phase: BreathPhase,
+    ride: Option<Ride>,
 }
 
 impl Ferris {
@@ -459,6 +441,7 @@ impl Ferris {
             show,
             width: LOCK_SCREEN_WIDTH,
             phase: BreathPhase::default(),
+            ride: None,
         }
     }
 
@@ -491,6 +474,19 @@ impl Ferris {
         Self::still(Pose::Waking { elapsed, from: 0.0 })
     }
 
+    /// Lets a figure that breathes play `ride` before it takes its first
+    /// breath. On a still one the ride ends.
+    pub fn after(mut self, ride: &Ride) -> Self {
+        self.ride = Some(ride.clone());
+        self
+    }
+
+    /// `elapsed` into the ride on the lid; after its 640 ms the asleep
+    /// frame.
+    pub fn riding(elapsed: Duration) -> Self {
+        Self::still(Pose::Riding(elapsed))
+    }
+
     /// The width in points at text size 13. The height is four fifths of it.
     pub fn width(mut self, points: f32) -> Self {
         self.width = points;
@@ -500,38 +496,33 @@ impl Ferris {
 
 impl RenderOnce for Ferris {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        #[cfg(test)]
-        drawings::note();
         let pose = match self.show {
-            Show::Still(pose) => pose,
+            Show::Still(pose) => {
+                if let Some(ride) = &self.ride {
+                    ride.end();
+                }
+                pose
+            }
             Show::Breathing(id) => {
                 let breath = window.use_keyed_state(id, cx, |_, _| Breath::default());
-                breath.update(cx, |breath, cx| {
-                    breath.schedule(window, cx);
-                    breath.pose(cx)
-                })
+                let riding = self.ride.and_then(|ride| ride.elapsed(window, cx));
+                if let Some(elapsed) = riding {
+                    breath.update(cx, |breath, _| *breath = Breath::just_asleep());
+                    window.request_animation_frame();
+                    Pose::Riding(elapsed)
+                } else {
+                    breath.update(cx, |breath, cx| {
+                        breath.schedule(window, cx);
+                        breath.pose(cx)
+                    })
+                }
             }
         };
         self.phase.0.set(match pose {
             Pose::Breath(phase) => phase,
-            Pose::Asleep | Pose::Waking { .. } => 0.0,
+            Pose::Asleep | Pose::Waking { .. } | Pose::Riding(_) => 0.0,
         });
-        let width = u(self.width);
-        let height = u(self.width * CANVAS.1 / CANVAS.0);
-        let pixels = f32::from(width.to_pixels(window.rem_size()));
-        let colors = cx.ds().colors;
-        // Nothing here cuts the figure off: awake, its claws reach outside
-        // the frame of their sprites.
-        div()
-            .debug_selector(|| "fp-ferris".into())
-            .relative()
-            .flex_none()
-            .w(width)
-            .h(height)
-            .children(Sprite::ALL.iter().filter_map(|&sprite| {
-                pose.place(sprite)
-                    .map(|place| draw(sprite, place, pixels, colors))
-            }))
+        figure(pose.picture(), View::CANVAS, self.width)
     }
 }
 
@@ -546,13 +537,25 @@ struct Breath {
 impl Breath {
     /// The time from one step to the next.
     const STEP: Duration = Duration::from_millis(1000 / motion::TIMER_FERRIS_HZ as u64);
+    const STEPS: u32 = (BREATH.as_millis() / Self::STEP.as_millis()) as u32;
+    /// The first step of the rest at the end of a breath, in which he lies
+    /// there as in the asleep frame.
+    const RESTS: u32 = 45;
+
+    /// The breath after a ride. It begins with the rest: his last Z has just
+    /// come up, and breathing in takes all three away.
+    fn just_asleep() -> Self {
+        Self {
+            steps: Self::RESTS,
+            step: None,
+        }
+    }
 
     fn pose(&self, cx: &App) -> Pose {
         if !motion::springs_allowed(cx) {
             return Pose::Asleep;
         }
-        let steps = (BREATH.as_millis() / Self::STEP.as_millis()) as u32;
-        Pose::Breath((self.steps % steps) as f32 / steps as f32)
+        Pose::Breath((self.steps % Self::STEPS) as f32 / Self::STEPS as f32)
     }
 
     fn may_run(window: &Window, cx: &App) -> bool {
@@ -727,45 +730,62 @@ struct Left {
     figure: f32,
 }
 
-/// How often a figure was drawn on this thread, for the tests that hold how
-/// often it may be.
+/// How often a figure was drawn on this thread and what it showed last, for
+/// the tests that hold how often it may be and when it stands still.
 #[cfg(test)]
 pub(crate) mod drawings {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
+
+    use super::{Part, Pose, Sprite};
 
     thread_local! {
         static DRAWN: Cell<usize> = const { Cell::new(0) };
+        static LAST: RefCell<Vec<Part>> = const { RefCell::new(Vec::new()) };
     }
 
-    pub(super) fn note() {
+    pub(super) fn note(picture: &[Part]) {
         DRAWN.set(DRAWN.get() + 1);
+        LAST.replace(picture.to_vec());
     }
 
     /// The drawings since the last call.
     pub(crate) fn take() -> usize {
         DRAWN.replace(0)
     }
+
+    /// The picture that was drawn last.
+    pub(super) fn last() -> Vec<Part> {
+        LAST.with_borrow(Clone::clone)
+    }
+
+    /// Whether his eyes were open in it. On the lock screen that is the ride.
+    pub(crate) fn eyes_open() -> bool {
+        last()
+            .iter()
+            .any(|(sprite, _)| *sprite == Sprite::EyeOpenLeft)
+    }
+
+    /// Whether it was the sleeping Ferris as he lies there without a breath.
+    pub(crate) fn asleep() -> bool {
+        last() == Pose::Asleep.picture()
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
-    use gpui::{
-        AssetSource as _, Render, StatefulInteractiveElement as _, TestAppContext,
-        VisualTestContext,
-    };
+    use gpui::{Render, StatefulInteractiveElement as _, TestAppContext, VisualTestContext};
 
     use super::super::probe;
     use super::*;
-    use crate::app::assets::AppAssets;
-    use crate::ui::ds::tokens::{LIGHT, Mode};
 
-    fn shown(pose: Pose) -> Vec<(Sprite, Place)> {
-        Sprite::ALL
-            .iter()
-            .filter_map(|&sprite| pose.place(sprite).map(|place| (sprite, place)))
-            .collect()
+    fn shown(pose: Pose) -> Vec<Part> {
+        pose.picture()
+    }
+
+    fn place_of(pose: Pose, sprite: Sprite) -> Option<Place> {
+        let picture = pose.picture();
+        let found = picture.into_iter().find(|(own, _)| *own == sprite);
+        found.map(|(_, place)| place)
     }
 
     fn near(a: f32, b: f32) -> bool {
@@ -784,72 +804,6 @@ mod tests {
     }
 
     #[test]
-    fn every_sprite_is_embedded_and_has_no_color_of_its_own() {
-        let assets = AppAssets::new();
-        let mut files = HashSet::new();
-        for sprite in Sprite::ALL {
-            let path = sprite.asset();
-            let file = assets
-                .load(&path)
-                .expect("read the assets")
-                .unwrap_or_else(|| panic!("{path} is not embedded"));
-            let svg = String::from_utf8(file.to_vec()).expect("a text file");
-            assert!(svg.contains("currentColor"), "{path}");
-            for color in ["#", "rgb", "url("] {
-                assert!(!svg.contains(color), "{path} names a color: {color}");
-            }
-            assert!(files.insert(path), "{sprite:?} is drawn twice");
-        }
-        assert_eq!(files.len(), 19);
-    }
-
-    /// The square of a sprite is also the `viewBox` in its file: GPUI turns
-    /// around the middle of the one, and the drawing has its pivot in the
-    /// middle of the other.
-    #[test]
-    fn the_frame_of_a_sprite_is_its_view_box() {
-        let assets = AppAssets::new();
-        for sprite in Sprite::ALL {
-            let file = assets.load(&sprite.asset()).unwrap().unwrap();
-            let svg = String::from_utf8(file.to_vec()).unwrap();
-            let start = svg.find("viewBox=\"").expect("a viewBox") + 9;
-            let numbers: Vec<f32> = svg[start..]
-                .split('"')
-                .next()
-                .unwrap()
-                .split_whitespace()
-                .map(|number| number.parse().unwrap())
-                .collect();
-            let (left, top, width, height) = sprite.frame();
-            assert_eq!(numbers, [left, top, width, height], "{sprite:?}");
-        }
-    }
-
-    #[test]
-    fn the_figure_takes_its_colors_from_the_tokens_in_all_four_modes() {
-        for mode in Mode::ALL {
-            let colors = mode.colors();
-            for (paint, token) in [
-                (Paint::Chest, colors.brand_ferris_chest),
-                (Paint::Metal, colors.brand_ferris_metal),
-                (Paint::Claw, colors.brand_ferris_claw),
-                (Paint::Shell, colors.brand_ferris_shell),
-                (Paint::Cheek, colors.brand_ferris_cheek),
-                (Paint::Eye, colors.brand_ferris_eye),
-                (Paint::Glint, colors.brand_ferris_glint),
-                (Paint::Zzz, colors.text_secondary),
-            ] {
-                assert_eq!(paint.color(colors), token.hsla, "{paint:?} in {mode:?}");
-            }
-        }
-        // The Zzz are the one part that has to follow the mode.
-        let zzz: HashSet<String> = Mode::ALL
-            .map(|mode| format!("{:?}", Paint::Zzz.color(mode.colors())))
-            .into();
-        assert_eq!(zzz.len(), 4);
-    }
-
-    #[test]
     fn asleep_and_awake_are_two_frames() {
         let asleep = shown(Pose::Asleep);
         let awake = shown(Pose::AWAKE);
@@ -861,7 +815,7 @@ mod tests {
             (Sprite::GlintRight, false, true),
             (Sprite::FirstZ, true, false),
             (Sprite::ThirdZ, true, false),
-            (Sprite::Chest, true, true),
+            (Sprite::ChestBase, true, true),
             (Sprite::Mouth, true, true),
         ] {
             assert_eq!(has(&asleep, sprite), sleeps, "{sprite:?} asleep");
@@ -874,7 +828,11 @@ mod tests {
         // Awake, the body stands 24 units higher and the claws are up.
         for (sprite, place) in awake {
             let (y, turn) = match sprite {
-                Sprite::Chest | Sprite::Metal | Sprite::Legs => (0.0, 0.0),
+                Sprite::ChestLid
+                | Sprite::ChestBase
+                | Sprite::MetalLid
+                | Sprite::MetalBase
+                | Sprite::Legs => (0.0, 0.0),
                 Sprite::ArmLeft => (-304.0, 102.0),
                 Sprite::ArmRight => (-304.0, -102.0),
                 Sprite::LegLeft => (-24.0, -8.11),
@@ -891,7 +849,7 @@ mod tests {
     #[test]
     fn waking_up_follows_its_timeline() {
         assert_eq!(WAKE, Duration::from_millis(320));
-        let at = |ms: u64, sprite: Sprite| waking(ms, 0.0).place(sprite);
+        let at = |ms: u64, sprite: Sprite| place_of(waking(ms, 0.0), sprite);
         // The eyes blink open at 60 ms.
         assert!(at(59, Sprite::EyeClosedLeft).is_some());
         assert!(at(59, Sprite::EyeOpenLeft).is_none());
@@ -938,14 +896,14 @@ mod tests {
         }
         // In between it moves: a point at the top of the shell, and no more.
         let top = Sprite::Shell;
-        let place = Pose::Breath(0.40).place(top).unwrap();
-        let rise = (RESTS_AT.1 - 150.0) * (place.scale.1 - 1.0) * LOCK_SCREEN_WIDTH / CANVAS.0;
+        let place = place_of(Pose::Breath(0.40), top).unwrap();
+        let rise = (RESTS_AT.1 - 150.0) * (place.scale.1 - 1.0) * LOCK_SCREEN_WIDTH / 1000.0;
         assert!((0.5..=1.5).contains(&rise), "{rise} points");
         // The Zzz leave and come back one after the other.
         for z in [Sprite::FirstZ, Sprite::SecondZ, Sprite::ThirdZ] {
-            assert!(near(Pose::Breath(0.40).place(z).unwrap().opacity, 0.0));
+            assert!(near(place_of(Pose::Breath(0.40), z).unwrap().opacity, 0.0));
         }
-        let half = |z| Pose::Breath(0.60).place(z).unwrap().opacity;
+        let half = |z| place_of(Pose::Breath(0.60), z).unwrap().opacity;
         assert!(half(Sprite::FirstZ) > half(Sprite::SecondZ));
         assert!(half(Sprite::SecondZ) > half(Sprite::ThirdZ));
     }
@@ -963,13 +921,6 @@ mod tests {
                 (gpui::Element::id(&figure), probe::node_of(&figure).0)
             });
             assert_eq!((id, role), (None, None));
-        }
-        for (sprite, place) in shown(Pose::Asleep) {
-            let (id, role) = probe::in_frame(cx, move |_, _| {
-                let sprite = draw(sprite, place, 120.0, &LIGHT);
-                (gpui::Element::id(&sprite), probe::node_of(&sprite).0)
-            });
-            assert_eq!((id, role), (None, None), "{sprite:?}");
         }
     }
 
@@ -1048,6 +999,158 @@ mod tests {
     fn a_still_ferris_asks_for_nothing(cx: &mut TestAppContext) {
         let cx = scene(cx, false, false);
         assert_eq!(drawn_in(cx, 5), 0);
+    }
+
+    struct GoodNight {
+        ride: Ride,
+        /// Whether a dialog lies over the lock screen.
+        covered: bool,
+    }
+
+    impl Render for GoodNight {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            if self.covered {
+                Ferris::asleep()
+            } else {
+                Ferris::breathing("breath")
+            }
+            .after(&self.ride)
+        }
+    }
+
+    /// The lock screen `input` led to, in its first frame.
+    fn good_night(
+        cx: &mut TestAppContext,
+        input: Input,
+    ) -> (Ride, gpui::Entity<GoodNight>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_reduce_motion(false);
+        });
+        let ride = Ride::default();
+        let (view, cx) = cx.add_window_view(|window, _| {
+            window.activate_window();
+            GoodNight {
+                ride: Ride::default(),
+                covered: false,
+            }
+        });
+        cx.run_until_parked();
+        assert!(!drawings::eyes_open(), "without a ride he is asleep");
+        cx.update(|_, cx| {
+            ride.begin(input, cx);
+            view.update(cx, |view, cx| {
+                view.ride = ride.clone();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        (ride, view, cx)
+    }
+
+    /// The next frame of the display, `later`: how many asked for it.
+    fn next_frame(cx: &mut VisualTestContext, later: u64) -> usize {
+        cx.background_executor
+            .advance_clock(Duration::from_millis(later));
+        cx.run_until_parked();
+        let asked = cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        asked
+    }
+
+    /// Every frame shows him where the clock says. Then he sleeps with all
+    /// three Z for a moment before he breathes in.
+    #[gpui::test]
+    fn the_ride_follows_the_clock(cx: &mut TestAppContext) {
+        let (ride, _, cx) = good_night(cx, Input::Pointer);
+        for frame in 0..80 {
+            let at = Duration::from_millis(frame * 8);
+            assert_eq!(drawings::last(), shown(Pose::Riding(at)), "{at:?}");
+            assert!(next_frame(cx, 8) > 0, "{at:?}");
+        }
+        assert_eq!(drawings::last(), shown(Pose::Asleep));
+        assert_eq!(ride.0.get(), None, "and it is over");
+        assert_eq!(next_frame(cx, 1), 0, "nothing asks for another frame");
+        for step in 0..3 {
+            for (sprite, place) in drawings::last() {
+                let rests = near(place.x, 0.0)
+                    && near(place.y, 0.0)
+                    && near(place.scale.1, 1.0)
+                    && near(place.opacity, 1.0);
+                assert!(rests, "{sprite:?} moves in step {step}: {place:?}");
+            }
+            cx.background_executor.advance_clock(Breath::STEP);
+            cx.run_until_parked();
+        }
+        assert_eq!(drawings::last(), shown(Pose::Asleep), "a breath begins");
+        drawings::take();
+        let breath = drawn_in(cx, 5);
+        assert!((40..=60).contains(&breath), "{breath} drawings in 5 s");
+    }
+
+    #[gpui::test]
+    fn a_ride_needs_a_click(cx: &mut TestAppContext) {
+        for input in [Input::Keyboard, Input::System] {
+            let (ride, _, cx) = good_night(cx, input);
+            assert_eq!(drawings::last(), shown(Pose::Asleep), "{input:?}");
+            assert_eq!(ride.0.get(), None);
+            assert_eq!(next_frame(cx, 8), 0);
+            cx.deactivate_window();
+        }
+    }
+
+    #[gpui::test]
+    fn a_click_during_a_ride_does_not_begin_another(cx: &mut TestAppContext) {
+        let (ride, _, cx) = good_night(cx, Input::Pointer);
+        next_frame(cx, 400);
+        cx.update(|_, cx| ride.begin(Input::Pointer, cx));
+        next_frame(cx, 100);
+        let at = Duration::from_millis(500);
+        assert_eq!(drawings::last(), shown(Pose::Riding(at)));
+        next_frame(cx, 140);
+        assert_eq!(drawings::last(), shown(Pose::Asleep));
+        // The next lock is another ride.
+        cx.update(|_, cx| ride.begin(Input::Pointer, cx));
+        assert!(ride.0.get().is_some());
+    }
+
+    /// A key, another window, a dialog and Reduce Motion end the ride with
+    /// the sleeping picture, and once they are gone it does not go on.
+    #[gpui::test]
+    fn everything_else_ends_the_ride(cx: &mut TestAppContext) {
+        for what in ["a key", "the background", "a dialog", "Reduce Motion"] {
+            let (ride, view, cx) = good_night(cx, Input::Pointer);
+            next_frame(cx, 100);
+            assert!(drawings::eyes_open(), "{what}");
+            let cover = |covered: bool, cx: &mut VisualTestContext| {
+                view.update(cx, |view, cx| {
+                    view.covered = covered;
+                    cx.notify();
+                });
+            };
+            match what {
+                "a key" => cx.simulate_keystrokes("a"),
+                "the background" => cx.deactivate_window(),
+                "a dialog" => cover(true, cx),
+                _ => cx.update(|_, cx| cx.set_reduce_motion(true)),
+            }
+            next_frame(cx, 1);
+            assert_eq!(drawings::last(), shown(Pose::Asleep), "{what}");
+            assert_eq!(ride.0.get(), None, "{what}");
+            match what {
+                "a key" => {
+                    let somewhere = gpui::point(gpui::px(9.0), gpui::px(9.0));
+                    cx.simulate_mouse_move(somewhere, None, gpui::Modifiers::default());
+                }
+                "the background" => cx.update(|window, _| window.activate_window()),
+                "a dialog" => cover(false, cx),
+                _ => cx.update(|_, cx| cx.set_reduce_motion(false)),
+            }
+            cx.run_until_parked();
+            next_frame(cx, 1);
+            assert!(!drawings::eyes_open(), "after {what} it goes on");
+            cx.deactivate_window();
+        }
     }
 
     #[gpui::test]

@@ -160,6 +160,13 @@ impl RenderOnce for TextField {
     }
 }
 
+/// `words` for a field somebody opens to type into. The caret stands where the
+/// text begins and is as wide as the room a letter has on its left, so the
+/// words begin a thin space later and the caret stands before them.
+pub fn after_the_caret(words: impl AsRef<str>) -> SharedString {
+    format!("\u{2009}{}", words.as_ref()).into()
+}
+
 /// Space around the button inside the capsule field, in points: the button's
 /// corners follow the field's.
 const CAPSULE_GAP: f32 = (dimension::HEIGHT_CAPSULE - dimension::HEIGHT_CONTROL_LG) / 2.0;
@@ -230,6 +237,8 @@ impl RenderOnce for CapsuleField {
         let colors = cx.ds().colors;
         let edge = if self.error {
             colors.field_border_error
+        } else if self.focused {
+            colors.focus_ring
         } else {
             colors.field_border
         };
@@ -253,6 +262,17 @@ impl RenderOnce for CapsuleField {
             .bg(colors.field_bg.hsla)
             .child(div().flex_1().min_w_0().child(self.input))
             .children(self.action);
+        // The edge itself is the ring: twice as thick, inward, and in the
+        // color of an error while there is one.
+        let ring = self.focused.then(|| {
+            div()
+                .debug_selector(|| "fp-focus-ring".into())
+                .absolute()
+                .inset_0()
+                .border(px(dimension::FOCUS_WIDTH))
+                .border_color(edge.hsla)
+                .rounded_full()
+        });
         div()
             .debug_selector(|| "fp-capsule-field".into())
             .relative()
@@ -260,7 +280,7 @@ impl RenderOnce for CapsuleField {
             .flex_none()
             .w_full()
             .child(frame)
-            .children(self.focused.then(|| focus_ring(Outline::Capsule, cx)))
+            .children(ring)
     }
 }
 
@@ -850,13 +870,20 @@ mod tests {
                     .collect()
             });
             let case = format!("focused {focused}, error {error}");
-            assert_eq!(edges.contains(&LIGHT.focus_ring.hsla), focused, "{case}");
+            let ring = focused && !error;
+            assert_eq!(edges.contains(&LIGHT.focus_ring.hsla), ring, "{case}");
             assert_eq!(
                 edges.contains(&LIGHT.field_border_error.hsla),
                 error,
                 "{case}"
             );
-            assert_eq!(edges.contains(&LIGHT.field_border.hsla), !error, "{case}");
+            let rests = !focused && !error;
+            assert_eq!(edges.contains(&LIGHT.field_border.hsla), rests, "{case}");
+            // One outline, and it is on the field and not around it. It is
+            // thicker with the focus, also in the color of an error.
+            let field = cx.debug_bounds("fp-capsule-field").expect("the field");
+            let ring = cx.debug_bounds("fp-focus-ring");
+            assert_eq!(ring, focused.then_some(field), "{case}");
         }
     }
 

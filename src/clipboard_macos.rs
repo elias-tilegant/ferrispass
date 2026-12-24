@@ -38,7 +38,7 @@ const SECRET_MARKER_TYPE: &str = "rs.ferrispass.clipboard.secret";
 /// transient, and auto-generated hints used by clipboard-history tools, plus
 /// FerrisPass's own marker.
 pub fn write_secret_text(text: &str) -> ClipboardResult<ClipboardChangeCount> {
-    write_secret_to(&NSPasteboard::generalPasteboard(), text)
+    write_secret_to(&general(), text)
 }
 
 /// Clear the general pasteboard only if it still contains the generation
@@ -48,10 +48,7 @@ pub fn write_secret_text(text: &str) -> ClipboardResult<ClipboardChangeCount> {
 /// AppKit has no atomic compare-and-clear operation, so this is the strongest
 /// check its change-count API provides.
 pub fn clear_if_unchanged(expected: ClipboardChangeCount) -> ClipboardResult<bool> {
-    Ok(clear_if_unchanged_on(
-        &NSPasteboard::generalPasteboard(),
-        expected,
-    ))
+    Ok(clear_if_unchanged_on(&general(), expected))
 }
 
 /// The user's "Paste from Other Apps" setting for FerrisPass. Reading it
@@ -63,18 +60,31 @@ pub fn access_behavior() -> AccessBehavior {
     if !objc2::available!(macos = 15.4) {
         return AccessBehavior::Default;
     }
-    access_behavior_of(&NSPasteboard::generalPasteboard())
+    access_behavior_of(&general())
 }
 
 /// Whether the general pasteboard holds an item with our marker type. Asks
 /// for that one type with `availableTypeFromArray` and reads no contents.
 pub fn has_own_marker() -> bool {
-    has_own_marker_on(&NSPasteboard::generalPasteboard())
+    has_own_marker_on(&general())
 }
 
 /// The general pasteboard's current generation.
 pub fn change_count() -> ClipboardChangeCount {
-    ClipboardChangeCount::from_raw(NSPasteboard::generalPasteboard().changeCount())
+    ClipboardChangeCount::from_raw(general().changeCount())
+}
+
+/// The clipboard of this Mac.
+#[cfg(not(test))]
+fn general() -> Retained<NSPasteboard> {
+    NSPasteboard::generalPasteboard()
+}
+
+/// Unit tests never see the user's clipboard, write to it or clear it. What
+/// gets here in a test build finds an empty pasteboard that nobody else knows.
+#[cfg(test)]
+fn general() -> Retained<NSPasteboard> {
+    NSPasteboard::pasteboardWithUniqueName()
 }
 
 fn access_behavior_of(pasteboard: &NSPasteboard) -> AccessBehavior {

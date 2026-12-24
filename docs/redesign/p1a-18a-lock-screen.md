@@ -26,6 +26,8 @@ The figure, the title and the name keep their place in all of them, for a given 
 
 The content is 440 points wide, the button 320 and the field 360. Under a cost question both are 440, because their labels are longer: "Allow and use Mac password" leaves next to nothing at the sides of a button of 320 in German at the large text size. The strip at the bottom holds what is not about getting in: the way out at the left, and Touch ID for this vault at the right, as the switch that stores the password for it or as "Forget Touch ID". The way out does what Esc does and says where it leads: "Back" to a vault that is still open or to the screen where unsaved changes wait, "Choose another vault" otherwise. When the vault can't be opened, that is the button in the middle, and the strip has none.
 
+**After a lock** this screen shows the vault that was on the screen, open or waiting for its password, whoever locked it. A second lock leaves the screen as it is and empties the fields. Touch ID does not start by itself then, and waits for the button or for Return. A key file next to the vault is looked for once the screen is up, so its field can come a moment later. See [p2-07c-ferris-moments.md](p2-07c-ferris-moments.md).
+
 **Return** presses the copper button, which shows ⏎: it asks for Touch ID or the Mac password while that is the way in, and sends the password while the field is there. On a button that has the focus it presses that button. The switch for Touch ID is not one of them: Space turns it, and Return next to it sends the password, so typing, turning it on and pressing Return opens the vault and stores the password.
 
 **A cost question** comes up by itself, as soon as the vault's file has been read, and that can be in the middle of a password. A key answers it once it has stood on the screen for a second (`CostOnScreen` in `ui::vm::lock`), and in a field not at all the first time when the question came up over something typed: that Return is about the password. A key that is turned away changes nothing on the screen, keeps the password in the field and begins the second anew, so holding Return down allows nothing either. The second also begins anew when the window comes back to the front and when a dialog of the app goes. A click answers at once: the question takes the place of the button, so a click meant for the old one misses.
@@ -53,11 +55,12 @@ When the keychain refuses to store or to delete the password, the reason goes to
 
 ## Ferris
 
-`Ferris` in `src/ui/ds/components/ferris.rs` draws the figure from 19 one-colored sprites under `assets/brand/ferris/`. Each is a mask that is filled with a token: `brand.ferris.*`, and `text.secondary` for the Zzz. No sprite holds a color, so the figure follows all four modes. It has an asleep and an awake frame, and takes a width, 120 points on the lock screen and less in a low window.
+`Ferris` in `src/ui/ds/components/ferris.rs` draws the figure from one-colored sprites under `assets/brand/ferris/`. Each is a mask that is filled with a token: `brand.ferris.*`, and `text.secondary` for the Zzz. No sprite holds a color, so the figure follows all four modes. It has an asleep and an awake frame, and takes a width, 120 points on the lock screen and less in a low window.
 
 - **Breathing.** A breath takes 4.8 s and lifts the body by about one point; the Zzz come and go with it. The figure takes a step 10 times a second (`motion::TIMER_FERRIS_HZ`), only while its window is in front and nothing lies over the screen. The step is a timer that drawing the figure starts, so a window that macOS does not draw asks for no further one. With Reduce Motion the figure is a still picture.
 - **Waking up.** 320 ms, once per unlock, on the timeline of the drawing's own notes. It begins where the figure stood and with the breath that was drawn last (`BreathPhase`): the Zzz fade from the opacity they had, and those that did not show stay hidden. The vault is there in the first frame and takes clicks and keys; the lock screen fades on top of it and takes neither. The text goes in the first 80 ms, since it says "locked". The background goes from 80 to 320 ms. Ferris stays solid until 240 ms and goes in the last 80, because his sprites lie on top of each other and would show through one another.
-- **When he does not.** After Return in the password field the vault stands there in the same frame, without a fade and without Ferris. With Reduce Motion he is awake at once and the screen fades as a whole in 120 ms. A window that is not in front, or that has a dialog over it, shows the vault right away.
+- **Falling asleep.** After a click on the lock button he rides the lid of the chest down and falls asleep, in 640 ms and on top of a screen that is complete and in use from its first frame. After any other lock he is asleep at once. See [p2-07c-ferris-moments.md](p2-07c-ferris-moments.md).
+- **When he does not wake up.** After Return in the password field the vault stands there in the same frame, without a fade and without Ferris. With Reduce Motion he is awake at once and the screen fades as a whole in 120 ms. A window that is not in front, or that has a dialog over it, shows the vault right away.
 - **For assistive technology** he does not exist: no id, no role, no name. Every state he shows also stands on the screen as text.
 
 `WakeUp` holds the timing of the exit, so the locked panel can use the same figure and the same wake-up.
@@ -141,4 +144,4 @@ Each of these rules was taken out once, and its test failed:
 ## Limits
 
 - The pictures were drawn without a screen. How the wake-up and the breath feel, and how VoiceOver reads the screen, still has to be checked in the app.
-- The screen shows neither why nor when the vault was locked, and offers no way to unlock several vaults at once.
+- The screen says neither why nor when the vault was locked, and offers no way to unlock several vaults at once.

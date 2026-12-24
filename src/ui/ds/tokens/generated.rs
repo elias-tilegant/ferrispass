@@ -379,12 +379,12 @@ pub mod primitive {
         },
     };
 
-    pub const MOSS_528: Color = Color {
-        rgb: 0x4E7A1E,
+    pub const MOSS_595: Color = Color {
+        rgb: 0x5F8F2E,
         hsla: Hsla {
-            h: 0.2463768,
-            s: 0.6052632,
-            l: 0.29803923,
+            h: 0.2491409,
+            s: 0.5132276,
+            l: 0.37058824,
             a: 1.0,
         },
     };
@@ -449,6 +449,26 @@ pub mod primitive {
         },
     };
 
+    pub const PATINA_261: Color = Color {
+        rgb: 0x0E2A23,
+        hsla: Hsla {
+            h: 0.45833334,
+            s: 0.50000006,
+            l: 0.10980392,
+            a: 1.0,
+        },
+    };
+
+    pub const PATINA_284: Color = Color {
+        rgb: 0x12302A,
+        hsla: Hsla {
+            h: 0.46666667,
+            s: 0.45454544,
+            l: 0.12941177,
+            a: 1.0,
+        },
+    };
+
     pub const PATINA_285: Color = Color {
         rgb: 0x14302A,
         hsla: Hsla {
@@ -459,12 +479,62 @@ pub mod primitive {
         },
     };
 
+    pub const PATINA_313: Color = Color {
+        rgb: 0x1C3730,
+        hsla: Hsla {
+            h: 0.45679012,
+            s: 0.3253012,
+            l: 0.1627451,
+            a: 1.0,
+        },
+    };
+
+    pub const PATINA_328: Color = Color {
+        rgb: 0x1F3B35,
+        hsla: Hsla {
+            h: 0.46428573,
+            s: 0.3111111,
+            l: 0.1764706,
+            a: 1.0,
+        },
+    };
+
+    pub const PATINA_331: Color = Color {
+        rgb: 0x1A3D34,
+        hsla: Hsla {
+            h: 0.45714286,
+            s: 0.4022988,
+            l: 0.17058824,
+            a: 1.0,
+        },
+    };
+
+    pub const PATINA_373: Color = Color {
+        rgb: 0x27483F,
+        hsla: Hsla {
+            h: 0.4545454,
+            s: 0.2972973,
+            l: 0.21764708,
+            a: 1.0,
+        },
+    };
+
     pub const PATINA_401: Color = Color {
         rgb: 0x015545,
         hsla: Hsla {
             h: 0.46825397,
             s: 0.9767442,
             l: 0.16862746,
+            a: 1.0,
+        },
+    };
+
+    pub const PATINA_406: Color = Color {
+        rgb: 0x33504A,
+        hsla: Hsla {
+            h: 0.46551725,
+            s: 0.22137405,
+            l: 0.25686276,
             a: 1.0,
         },
     };
@@ -489,12 +559,42 @@ pub mod primitive {
         },
     };
 
+    pub const PATINA_781: Color = Color {
+        rgb: 0xA9BDB6,
+        hsla: Hsla {
+            h: 0.4416667,
+            s: 0.13157895,
+            l: 0.7019608,
+            a: 1.0,
+        },
+    };
+
     pub const PATINA_782: Color = Color {
         rgb: 0x5FCFB4,
         hsla: Hsla {
             h: 0.45982143,
             s: 0.53846157,
             l: 0.5921569,
+            a: 1.0,
+        },
+    };
+
+    pub const PATINA_819: Color = Color {
+        rgb: 0xB5C9C2,
+        hsla: Hsla {
+            h: 0.4416667,
+            s: 0.15625,
+            l: 0.7490196,
+            a: 1.0,
+        },
+    };
+
+    pub const PATINA_909: Color = Color {
+        rgb: 0xD9E4E0,
+        hsla: Hsla {
+            h: 0.4393939,
+            s: 0.1692308,
+            l: 0.87254906,
             a: 1.0,
         },
     };
@@ -515,6 +615,16 @@ pub mod primitive {
             h: 0.7989691,
             s: 0.43497762,
             l: 0.4372549,
+            a: 1.0,
+        },
+    };
+
+    pub const PLUM_626: Color = Color {
+        rgb: 0xB163C6,
+        hsla: Hsla {
+            h: 0.79797983,
+            s: 0.46478873,
+            l: 0.58235294,
             a: 1.0,
         },
     };
@@ -575,6 +685,16 @@ pub mod primitive {
             h: 0.083333336,
             s: 0.07407407,
             l: 0.105882354,
+            a: 1.0,
+        },
+    };
+
+    pub const SAND_245: Color = Color {
+        rgb: 0x22201D,
+        hsla: Hsla {
+            h: 0.100000024,
+            s: 0.0793651,
+            l: 0.12352942,
             a: 1.0,
         },
     };
@@ -869,6 +989,16 @@ pub mod primitive {
         },
     };
 
+    pub const SLATE_605: Color = Color {
+        rgb: 0x758394,
+        hsla: Hsla {
+            h: 0.5913978,
+            s: 0.12653063,
+            l: 0.51960784,
+            a: 1.0,
+        },
+    };
+
     pub const SLATE_755: Color = Color {
         rgb: 0xA4B1C0,
         hsla: Hsla {
@@ -889,12 +1019,12 @@ pub mod primitive {
         },
     };
 
-    pub const TEAL_512: Color = Color {
-        rgb: 0x0E7385,
+    pub const TEAL_598: Color = Color {
+        rgb: 0x038FA5,
         hsla: Hsla {
-            h: 0.5252101,
-            s: 0.8095238,
-            l: 0.2882353,
+            h: 0.52263373,
+            s: 0.96428573,
+            l: 0.32941177,
             a: 1.0,
         },
     };
@@ -923,6 +1053,7 @@ pub mod dimension {
     pub const HEIGHT_CONTROL_SM: f32 = 24.0;
     pub const HEIGHT_FIELD_ROW: f32 = 48.0;
     pub const HEIGHT_KEYCAP: f32 = 18.0;
+    pub const HEIGHT_LIST_HEAD: f32 = 58.0;
     pub const HEIGHT_PANEL: f32 = 468.0;
     pub const HEIGHT_PANEL_FOOTER: f32 = 44.0;
     pub const HEIGHT_PANEL_SEARCH: f32 = 54.0;
@@ -931,12 +1062,14 @@ pub mod dimension {
     pub const HEIGHT_ROW_PANEL: f32 = 48.0;
     pub const HEIGHT_SIDEBAR_ITEM: f32 = 28.0;
     pub const HEIGHT_TILE: f32 = 32.0;
+    pub const HEIGHT_TILE_LG: f32 = 60.0;
     pub const HEIGHT_TITLEZONE: f32 = 52.0;
     pub const HEIGHT_WINDOW_MIN: f32 = 600.0;
     pub const RADIUS_LG: f32 = 12.0;
     pub const RADIUS_MD: f32 = 8.0;
     pub const RADIUS_PILL: f32 = 22.0;
     pub const RADIUS_SM: f32 = 6.0;
+    pub const RADIUS_TILE_LG: f32 = 14.0;
     pub const RADIUS_XL: f32 = 16.0;
     pub const RADIUS_XS: f32 = 4.0;
     pub const SPACE_2: f32 = 2.0;
@@ -961,7 +1094,7 @@ pub mod dimension {
     pub const WIDTH_MATRIX_CELL: f32 = 120.0;
     pub const WIDTH_PANEL: f32 = 720.0;
     pub const WIDTH_PANEL_PREVIEW: f32 = 316.0;
-    pub const WIDTH_SIDEBAR: f32 = 220.0;
+    pub const WIDTH_SIDEBAR: f32 = 224.0;
     pub const WIDTH_WINDOW_MIN: f32 = 900.0;
 }
 
@@ -979,6 +1112,10 @@ pub struct ColorSet {
     pub accent_text: Color,
     /// Popover, menu, HUD, companion; always with a shadow
     pub bg_elevated: Color,
+    /// The entry: second tone of the sheet, brighter than the list in both modes
+    pub bg_entry: Color,
+    /// Hover and neutral buttons in the entry
+    pub bg_entry_hover: Color,
     /// Hover, secondary buttons, segment track, tile
     pub bg_hover: Color,
     /// Keycap
@@ -1003,6 +1140,27 @@ pub struct ColorSet {
     pub brand_mark: Color,
     /// Focus ring
     pub focus_ring: Color,
+    /// Needs attention, on the ground
+    pub ground_attention: Color,
+    /// The ground the sheet of the main window lies on: frame and sidebar. A second
+    /// color world changes the ground.* values and nothing else
+    pub ground_bg: Color,
+    /// Focus ring on the ground, where copper reaches only 2.7:1
+    pub ground_focus: Color,
+    /// Sidebar row under the pointer
+    pub ground_hover: Color,
+    /// Up to date, on the ground
+    pub ground_ok: Color,
+    /// Current sidebar row: raised, not colored
+    pub ground_selected: Color,
+    /// Glyph and count in the current sidebar row
+    pub ground_selected_glyph: Color,
+    /// Name in the current sidebar row
+    pub ground_selected_text: Color,
+    /// Text on the ground
+    pub ground_text: Color,
+    /// Group heads, counts, glyphs and the sync line on the ground
+    pub ground_text_secondary: Color,
     /// Ochre surface
     pub status_attention_soft: Color,
     /// Ochre: expiring, offline, production system
@@ -1074,6 +1232,8 @@ pub struct ColorSet {
     pub brand_ferris_eye: Color,
     /// Ferris, glint in the eyes
     pub brand_ferris_glint: Color,
+    /// Inside of the chest, where its lid stands open
+    pub brand_ferris_hollow: Color,
     /// Ferris, key
     pub brand_ferris_key: Color,
     /// Bands, fittings and lock plate of the chest
@@ -1138,12 +1298,20 @@ pub struct ColorSet {
     /// QAS, DEV, 2FA, detected
     pub chip_neutral_bg: Color,
     pub chip_neutral_text: Color,
+    /// The part of the thread that has run out while a copy counts down
+    pub clipboard_thread_rest: Color,
+    /// Hairlines in the entry and the edge of its large tile
+    pub entry_line: Color,
     pub field_bg: Color,
     pub field_border: Color,
     pub field_border_error: Color,
     /// Row or field card for the moment after a copy; stronger than the selection, so
     /// it shows on a selected row too
     pub flash_copy_bg: Color,
+    /// Ring of 1 around a vault dot on the ground, only with increased contrast
+    pub ground_mark_edge: Color,
+    /// Focus ring inside the current sidebar row, which is paper in the light modes
+    pub ground_selected_focus: Color,
     pub keycap_bg: Color,
     pub keycap_border: Color,
     /// Keycap inside the copper surface
@@ -1211,6 +1379,8 @@ pub static LIGHT: ColorSet = ColorSet {
     accent_on: primitive::SAND_1000,
     accent_text: primitive::COPPER_509,
     bg_elevated: primitive::SAND_1000,
+    bg_entry: primitive::SAND_1000,
+    bg_entry_hover: primitive::SAND_941,
     bg_hover: primitive::SAND_941,
     bg_keycap: primitive::SAND_947,
     bg_selected: primitive::COPPER_936,
@@ -1223,6 +1393,16 @@ pub static LIGHT: ColorSet = ColorSet {
     border_separator: primitive::SAND_909,
     brand_mark: primitive::BRAND_653,
     focus_ring: primitive::COPPER_590,
+    ground_attention: primitive::OCHRE_793,
+    ground_bg: primitive::PATINA_331,
+    ground_focus: primitive::SAND_947,
+    ground_hover: primitive::PATINA_373,
+    ground_ok: primitive::PATINA_782,
+    ground_selected: primitive::SAND_974,
+    ground_selected_glyph: primitive::SAND_461,
+    ground_selected_text: primitive::SAND_221,
+    ground_text: primitive::SAND_947,
+    ground_text_secondary: primitive::PATINA_819,
     status_attention_soft: primitive::OCHRE_949,
     status_attention_text: primitive::OCHRE_514,
     status_danger_fill: primitive::CARMINE_506,
@@ -1233,10 +1413,10 @@ pub static LIGHT: ColorSet = ColorSet {
     status_decision_text: primitive::BLUE_508,
     status_ok_soft: primitive::PATINA_946,
     status_ok_text: primitive::PATINA_488,
-    team_moss: primitive::MOSS_528,
-    team_plum: primitive::PLUM_509,
-    team_slate: primitive::SLATE_508,
-    team_teal: primitive::TEAL_512,
+    team_moss: primitive::MOSS_595,
+    team_plum: primitive::PLUM_626,
+    team_slate: primitive::SLATE_605,
+    team_teal: primitive::TEAL_598,
     text_primary: primitive::SAND_221,
     text_secondary: primitive::SAND_461,
     text_tertiary: primitive::SAND_500,
@@ -1265,6 +1445,7 @@ pub static LIGHT: ColorSet = ColorSet {
     brand_ferris_claw: primitive::COPPER_553,
     brand_ferris_eye: primitive::SAND_272,
     brand_ferris_glint: primitive::SAND_1000,
+    brand_ferris_hollow: primitive::PATINA_401,
     brand_ferris_key: primitive::PATINA_576,
     brand_ferris_metal: primitive::SAND_893,
     brand_ferris_shell: primitive::BRAND_653,
@@ -1310,6 +1491,16 @@ pub static LIGHT: ColorSet = ColorSet {
     card_hover_border: primitive::SAND_866,
     chip_neutral_bg: primitive::SAND_941,
     chip_neutral_text: primitive::SAND_461,
+    clipboard_thread_rest: Color {
+        rgb: 0x1B6F5C,
+        hsla: Hsla {
+            h: 0.46230158,
+            s: 0.6086956,
+            l: 0.27058825,
+            a: 0.6509804,
+        },
+    },
+    entry_line: primitive::SAND_909,
     field_bg: primitive::SAND_1000,
     field_border: primitive::SAND_593,
     field_border_error: primitive::CARMINE_506,
@@ -1322,6 +1513,16 @@ pub static LIGHT: ColorSet = ColorSet {
             a: 0.2784314,
         },
     },
+    ground_mark_edge: Color {
+        rgb: 0x000000,
+        hsla: Hsla {
+            h: 0.0,
+            s: 0.0,
+            l: 0.0,
+            a: 0.0,
+        },
+    },
+    ground_selected_focus: primitive::COPPER_590,
     keycap_bg: primitive::SAND_947,
     keycap_border: primitive::SAND_866,
     keycap_on_accent_border: Color {
@@ -1485,6 +1686,8 @@ pub static DARK: ColorSet = ColorSet {
     accent_on: primitive::COPPER_178,
     accent_text: primitive::COPPER_754,
     bg_elevated: primitive::SAND_262,
+    bg_entry: primitive::SAND_245,
+    bg_entry_hover: primitive::SAND_290,
     bg_hover: primitive::SAND_249,
     bg_keycap: primitive::SAND_290,
     bg_selected: primitive::COPPER_285,
@@ -1497,6 +1700,16 @@ pub static DARK: ColorSet = ColorSet {
     border_separator: primitive::SAND_298,
     brand_mark: primitive::BRAND_653,
     focus_ring: primitive::COPPER_697,
+    ground_attention: primitive::OCHRE_793,
+    ground_bg: primitive::PATINA_284,
+    ground_focus: primitive::SAND_938,
+    ground_hover: primitive::PATINA_328,
+    ground_ok: primitive::PATINA_782,
+    ground_selected: primitive::PATINA_406,
+    ground_selected_glyph: primitive::SAND_938,
+    ground_selected_text: primitive::SAND_938,
+    ground_text: primitive::SAND_938,
+    ground_text_secondary: primitive::PATINA_781,
     status_attention_soft: primitive::OCHRE_303,
     status_attention_text: primitive::OCHRE_793,
     status_danger_fill: primitive::CARMINE_724,
@@ -1539,6 +1752,7 @@ pub static DARK: ColorSet = ColorSet {
     brand_ferris_claw: primitive::COPPER_553,
     brand_ferris_eye: primitive::SAND_197,
     brand_ferris_glint: primitive::SAND_1000,
+    brand_ferris_hollow: primitive::PATINA_401,
     brand_ferris_key: primitive::PATINA_576,
     brand_ferris_metal: primitive::SAND_893,
     brand_ferris_shell: primitive::BRAND_653,
@@ -1584,6 +1798,16 @@ pub static DARK: ColorSet = ColorSet {
     card_hover_border: primitive::SAND_343,
     chip_neutral_bg: primitive::SAND_249,
     chip_neutral_text: primitive::SAND_719,
+    clipboard_thread_rest: Color {
+        rgb: 0x5FCFB4,
+        hsla: Hsla {
+            h: 0.45982143,
+            s: 0.53846157,
+            l: 0.5921569,
+            a: 0.6509804,
+        },
+    },
+    entry_line: primitive::SAND_343,
     field_bg: primitive::SAND_224,
     field_border: primitive::SAND_573,
     field_border_error: primitive::CARMINE_724,
@@ -1596,6 +1820,16 @@ pub static DARK: ColorSet = ColorSet {
             a: 0.4,
         },
     },
+    ground_mark_edge: Color {
+        rgb: 0x000000,
+        hsla: Hsla {
+            h: 0.0,
+            s: 0.0,
+            l: 0.0,
+            a: 0.0,
+        },
+    },
+    ground_selected_focus: primitive::SAND_938,
     keycap_bg: primitive::SAND_290,
     keycap_border: primitive::SAND_343,
     keycap_on_accent_border: Color {
@@ -1767,6 +2001,8 @@ pub static LIGHT_HC: ColorSet = ColorSet {
     accent_on: primitive::SAND_1000,
     accent_text: primitive::COPPER_426,
     bg_elevated: primitive::SAND_1000,
+    bg_entry: primitive::SAND_1000,
+    bg_entry_hover: primitive::SAND_941,
     bg_hover: primitive::SAND_941,
     bg_keycap: primitive::SAND_947,
     bg_selected: primitive::COPPER_936,
@@ -1779,6 +2015,16 @@ pub static LIGHT_HC: ColorSet = ColorSet {
     border_separator: primitive::SAND_613,
     brand_mark: primitive::BRAND_653,
     focus_ring: primitive::COPPER_532,
+    ground_attention: primitive::OCHRE_793,
+    ground_bg: primitive::PATINA_261,
+    ground_focus: primitive::SAND_947,
+    ground_hover: primitive::PATINA_313,
+    ground_ok: primitive::PATINA_782,
+    ground_selected: primitive::SAND_974,
+    ground_selected_glyph: primitive::SAND_414,
+    ground_selected_text: primitive::SAND_221,
+    ground_text: primitive::SAND_947,
+    ground_text_secondary: primitive::PATINA_909,
     status_attention_soft: primitive::OCHRE_949,
     status_attention_text: primitive::OCHRE_417,
     status_danger_fill: primitive::CARMINE_486,
@@ -1813,6 +2059,7 @@ pub static LIGHT_HC: ColorSet = ColorSet {
     brand_ferris_claw: primitive::COPPER_553,
     brand_ferris_eye: primitive::SAND_272,
     brand_ferris_glint: primitive::SAND_1000,
+    brand_ferris_hollow: primitive::PATINA_401,
     brand_ferris_key: primitive::PATINA_576,
     brand_ferris_metal: primitive::SAND_893,
     brand_ferris_shell: primitive::BRAND_653,
@@ -1858,6 +2105,8 @@ pub static LIGHT_HC: ColorSet = ColorSet {
     card_hover_border: primitive::SAND_613,
     chip_neutral_bg: primitive::SAND_941,
     chip_neutral_text: primitive::SAND_414,
+    clipboard_thread_rest: primitive::PATINA_401,
+    entry_line: primitive::SAND_613,
     field_bg: primitive::SAND_1000,
     field_border: primitive::SAND_514,
     field_border_error: primitive::CARMINE_435,
@@ -1870,6 +2119,8 @@ pub static LIGHT_HC: ColorSet = ColorSet {
             a: 0.2784314,
         },
     },
+    ground_mark_edge: primitive::SAND_947,
+    ground_selected_focus: primitive::COPPER_532,
     keycap_bg: primitive::SAND_947,
     keycap_border: primitive::SAND_613,
     keycap_on_accent_border: Color {
@@ -2009,6 +2260,8 @@ pub static DARK_HC: ColorSet = ColorSet {
     accent_on: primitive::COPPER_178,
     accent_text: primitive::COPPER_790,
     bg_elevated: primitive::SAND_262,
+    bg_entry: primitive::SAND_245,
+    bg_entry_hover: primitive::SAND_290,
     bg_hover: primitive::SAND_249,
     bg_keycap: primitive::SAND_290,
     bg_selected: primitive::COPPER_285,
@@ -2021,6 +2274,16 @@ pub static DARK_HC: ColorSet = ColorSet {
     border_separator: primitive::SAND_558,
     brand_mark: primitive::BRAND_653,
     focus_ring: primitive::COPPER_697,
+    ground_attention: primitive::OCHRE_793,
+    ground_bg: primitive::PATINA_261,
+    ground_focus: primitive::SAND_938,
+    ground_hover: primitive::PATINA_313,
+    ground_ok: primitive::PATINA_782,
+    ground_selected: primitive::PATINA_406,
+    ground_selected_glyph: primitive::SAND_938,
+    ground_selected_text: primitive::SAND_938,
+    ground_text: primitive::SAND_938,
+    ground_text_secondary: primitive::PATINA_909,
     status_attention_soft: primitive::OCHRE_303,
     status_attention_text: primitive::OCHRE_793,
     status_danger_fill: primitive::CARMINE_727,
@@ -2055,6 +2318,7 @@ pub static DARK_HC: ColorSet = ColorSet {
     brand_ferris_claw: primitive::COPPER_553,
     brand_ferris_eye: primitive::SAND_197,
     brand_ferris_glint: primitive::SAND_1000,
+    brand_ferris_hollow: primitive::PATINA_401,
     brand_ferris_key: primitive::PATINA_576,
     brand_ferris_metal: primitive::SAND_893,
     brand_ferris_shell: primitive::BRAND_653,
@@ -2100,6 +2364,8 @@ pub static DARK_HC: ColorSet = ColorSet {
     card_hover_border: primitive::SAND_558,
     chip_neutral_bg: primitive::SAND_249,
     chip_neutral_text: primitive::SAND_780,
+    clipboard_thread_rest: primitive::PATINA_782,
+    entry_line: primitive::SAND_558,
     field_bg: primitive::SAND_224,
     field_border: primitive::SAND_660,
     field_border_error: primitive::CARMINE_795,
@@ -2112,6 +2378,8 @@ pub static DARK_HC: ColorSet = ColorSet {
             a: 0.4,
         },
     },
+    ground_mark_edge: primitive::SAND_938,
+    ground_selected_focus: primitive::SAND_938,
     keycap_bg: primitive::SAND_290,
     keycap_border: primitive::SAND_558,
     keycap_on_accent_border: Color {
@@ -2254,6 +2522,8 @@ impl ColorSet {
             "accent.on" => self.accent_on,
             "accent.text" => self.accent_text,
             "bg.elevated" => self.bg_elevated,
+            "bg.entry" => self.bg_entry,
+            "bg.entry.hover" => self.bg_entry_hover,
             "bg.hover" => self.bg_hover,
             "bg.keycap" => self.bg_keycap,
             "bg.selected" => self.bg_selected,
@@ -2266,6 +2536,16 @@ impl ColorSet {
             "border.separator" => self.border_separator,
             "brand.mark" => self.brand_mark,
             "focus.ring" => self.focus_ring,
+            "ground.attention" => self.ground_attention,
+            "ground.bg" => self.ground_bg,
+            "ground.focus" => self.ground_focus,
+            "ground.hover" => self.ground_hover,
+            "ground.ok" => self.ground_ok,
+            "ground.selected" => self.ground_selected,
+            "ground.selected.glyph" => self.ground_selected_glyph,
+            "ground.selected.text" => self.ground_selected_text,
+            "ground.text" => self.ground_text,
+            "ground.text.secondary" => self.ground_text_secondary,
             "status.attention.soft" => self.status_attention_soft,
             "status.attention.text" => self.status_attention_text,
             "status.danger.fill" => self.status_danger_fill,
@@ -2300,6 +2580,7 @@ impl ColorSet {
             "brand.ferris.claw" => self.brand_ferris_claw,
             "brand.ferris.eye" => self.brand_ferris_eye,
             "brand.ferris.glint" => self.brand_ferris_glint,
+            "brand.ferris.hollow" => self.brand_ferris_hollow,
             "brand.ferris.key" => self.brand_ferris_key,
             "brand.ferris.metal" => self.brand_ferris_metal,
             "brand.ferris.shell" => self.brand_ferris_shell,
@@ -2345,10 +2626,14 @@ impl ColorSet {
             "card.hover.border" => self.card_hover_border,
             "chip.neutral.bg" => self.chip_neutral_bg,
             "chip.neutral.text" => self.chip_neutral_text,
+            "clipboard.thread.rest" => self.clipboard_thread_rest,
+            "entry.line" => self.entry_line,
             "field.bg" => self.field_bg,
             "field.border" => self.field_border,
             "field.border.error" => self.field_border_error,
             "flash.copy.bg" => self.flash_copy_bg,
+            "ground.mark.edge" => self.ground_mark_edge,
+            "ground.selected.focus" => self.ground_selected_focus,
             "keycap.bg" => self.keycap_bg,
             "keycap.border" => self.keycap_border,
             "keycap.on_accent.border" => self.keycap_on_accent_border,

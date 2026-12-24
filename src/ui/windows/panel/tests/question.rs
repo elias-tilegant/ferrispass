@@ -33,7 +33,7 @@ pub(super) fn two_systems() -> Vec<Fixture> {
 fn sign_in(app: &Harness, cx: &mut TestAppContext, search: &str) -> bool {
     let before = launches().len();
     if let Some(vm) = cx.update(|cx| for_test(cx).1) {
-        vm.update(cx, |vm, _| vm.forget_search());
+        vm.update(cx, |vm, _| vm.forget());
     }
     let panel = app.open_panel(cx);
     type_into(cx, panel, search);

@@ -226,9 +226,11 @@ mod tests {
     fn exemptions_are_explicit() {
         let tokens = Tokens::load();
         let json = tokens.json();
-        // bg.selected against bg.surface, border.separator and border.keycap.
-        // A fourth one is a design decision: change this number with it.
-        assert_eq!(json["exempt"].as_array().map(Vec::len), Some(3));
+        // bg.selected against bg.surface, border.separator, border.keycap and
+        // entry.line, and the four vault dots on the ground in light with
+        // increased contrast, where a ring in ground.text carries the mark.
+        // A ninth one is a design decision: change this number with it.
+        assert_eq!(json["exempt"].as_array().map(Vec::len), Some(8));
         let mut gaps = BTreeSet::new();
         for pair in pairs(json) {
             for mode in Mode::ALL {

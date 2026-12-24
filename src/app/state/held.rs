@@ -2,7 +2,7 @@
 //! person can bring into the file.
 //!
 //! The lock keeps such a vault in memory until it is saved or given up, and
-//! nobody can see it. "Unlock..." leads from there to the ordinary lock
+//! nobody can see it. "Unlock…" leads from there to the ordinary lock
 //! screen. The key the vault had at the lock opens it again, with its changes
 //! and as the same session: a second copy, read from the file, would have to
 //! overwrite the one or the other. Locking again leads back here.
@@ -78,14 +78,26 @@ impl AppState {
         Some(held.document.database_key())
     }
 
+    /// The files of the vaults that wait behind the lock with changes. The
+    /// one the screen there speaks of comes first.
+    pub(crate) fn vaults_behind_the_lock(&self) -> Vec<PathBuf> {
+        let speaks_of = self.failed_session_behind_the_lock();
+        let mut held: Vec<_> = self.deferred_lock_sessions.iter().collect();
+        held.sort_by_key(|(session, _)| (Some(**session) != speaks_of, session.0));
+        held.into_iter()
+            .map(|(_, held)| held.path.clone())
+            .collect()
+    }
+
     /// Whether a vault with unsaved changes waits behind the lock, so that
     /// whoever leaves the lock screen comes back to it.
     pub fn changes_wait_behind_the_lock(&self) -> bool {
         !self.deferred_lock_sessions.is_empty()
     }
 
-    /// Whether the vault at `path` is one of them. It opens with the key it
-    /// had at the lock, whatever its file has by now.
+    /// Whether the vault at `path` waits here with its changes. It opens with
+    /// the key it had at the lock, whatever its file has by now, and a key file
+    /// that lies next to it is no part of that.
     pub(crate) fn holds_unsaved_changes_of(&self, path: &Path) -> bool {
         self.held_session(path).is_some()
     }

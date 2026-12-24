@@ -9,6 +9,10 @@ use keepass::{
     db::{DatabaseOpenError, EntryId, EntryRef, GroupId, GroupRef, fields},
 };
 
+/// The title an entry without one gets in the snapshot. A window that words
+/// it in its own language compares with this.
+pub(crate) const UNTITLED: &str = "Untitled";
+
 /// The six KeePass-standard string fields. Anything stored on `Entry.fields`
 /// outside this set is surfaced as a custom field - that's the same line
 /// KeePassXC draws between "main attributes" and "Additional attributes".
@@ -27,9 +31,6 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
-
-/// What the list shows for an entry without a title.
-pub(crate) const UNTITLED: &str = "Untitled";
 
 pub struct KeePassRepository;
 

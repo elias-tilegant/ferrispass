@@ -1,0 +1,493 @@
+//! Copying the values of an entry, and showing its secrets.
+//!
+//! The window says in one place that something was copied: at the field it
+//! came from, or in the head of the list once another entry is shown
+//! (`MainWindowVm::copy_shown`). How long the copy has left is the clipboard
+//! service's to say, through the [`CopyClock`] both places and the thread
+//! read.
+//!
+//! [`CopyClock`]: crate::app::services::copy_clock::CopyClock
+
+use std::time::Duration;
+
+use gpui::{App, ClickEvent, Context, SharedString, Task, Window};
+use zeroize::Zeroizing;
+
+use super::MainView;
+use crate::app::services::clipboard::ClipboardService;
+use crate::app::services::one_time_code::{self, Copying, Waiting};
+use crate::app::services::settings::SettingsStore;
+use crate::domain::VaultEntry;
+use crate::launch::sap::KEY_USER;
+use crate::tr;
+use crate::ui::ds::components::ThreadState;
+use crate::ui::ds::motion;
+use crate::ui::vm::main::{CopyShown, EntryKey, FieldId, Page, RevealBy};
+use crate::ui::vm::panel::{PanelError, Value};
+
+/// A copy this window made, until it is gone from the clipboard.
+pub(super) struct Copied {
+    pub key: EntryKey,
+    pub field: FieldId,
+    /// The name of the field, for the sentence about it.
+    pub label: SharedString,
+    /// When the service clears it. `None` for a copy the settings keep: a
+    /// tick shows for a moment, and nothing counts down.
+    pub clears_after: Option<Duration>,
+    /// The moment right after the copy.
+    pub flash: bool,
+}
+
+/// What a copy looks like now, without the share of the thread.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Face {
+    #[default]
+    Nothing,
+    /// This many seconds left.
+    Running(u64),
+    /// It stays on the clipboard.
+    Kept,
+    Cleared,
+}
+
+/// A copy that waits for the next one-time code, since the one that shows is
+/// about to end.
+pub(super) struct WaitingCode {
+    pub waiting: Waiting,
+    /// A menu or a question was open already when it began, and none has
+    /// opened since. Escape closes what came later first.
+    pub over_another: bool,
+    _task: Task<()>,
+}
+
+impl MainView {
+    /// What the copy of `field` of the entry `key` looks like at the field,
+    /// and whether it was made this moment.
+    pub(super) fn copy_at(&self, key: &EntryKey, field: &FieldId) -> (Face, bool) {
+        match &self.copied {
+            Some(copied) if copied.key == *key && copied.field == *field => {
+                (self.face, copied.flash)
+            }
+            _ => (Face::Nothing, false),
+        }
+    }
+
+    /// The copy the head of the list speaks about: one of an entry that is
+    /// not shown any more.
+    pub(super) fn copy_elsewhere(&self) -> Option<(&Copied, Face)> {
+        let copied = self.copied.as_ref()?;
+        (self.vm.copy_shown(&copied.key) == CopyShown::InTheListHead).then_some((copied, self.face))
+    }
+
+    pub(super) fn waits_for_code(&self) -> bool {
+        self.waiting.is_some()
+    }
+
+    /// The clock of the copy ticked. The thread draws itself; the seconds and
+    /// the end are drawn here, when they change.
+    pub(super) fn clock_ticked(&mut self, cx: &mut Context<Self>) {
+        let shown = self.clock.read(cx).shown(cx);
+        let face = match shown.thread {
+            ThreadState::Running { seconds, .. } => Face::Running(seconds),
+            ThreadState::Cleared => Face::Cleared,
+            ThreadState::Idle if shown.held => Face::Kept,
+            ThreadState::Idle => Face::Nothing,
+        };
+        if face == Face::Nothing {
+            self.copied = None;
+        }
+        self.show_face(face, cx);
+    }
+
+    fn show_face(&mut self, face: Face, cx: &mut Context<Self>) {
+        if self.face == face {
+            return;
+        }
+        self.face = face;
+        self.page_pane.update(cx, |_, cx| cx.notify());
+        self.draw_head(cx);
+    }
+
+    /// The clipboard service has a new copy. When it is not this view's, what
+    /// the page says about an earlier one is over, and so is the wait for a
+    /// code.
+    pub(super) fn something_was_copied(&mut self, cx: &mut Context<Self>) {
+        if self.own_copies > 0 {
+            self.own_copies -= 1;
+            return;
+        }
+        self.copied = None;
+        self._flash = None;
+        self.stop_waiting(cx);
+        self.page_pane.update(cx, |_, cx| cx.notify());
+        self.draw_head(cx);
+    }
+
+    /// Clears the copy now. Its button goes with it, so somebody who came
+    /// there with Tab goes on at the line the copy was made from. After a
+    /// click the list has the keyboard.
+    pub(super) fn clear_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let line = self
+            .copied
+            .as_ref()
+            .filter(|copied| self.vm.copy_shown(&copied.key) == CopyShown::AtTheField)
+            .and_then(|copied| self.page_pane.read(cx).line_focus(&copied.field).cloned());
+        self.clock.update(cx, |clock, cx| clock.clear_now(cx));
+        match line {
+            Some(line) if window.last_input_was_keyboard() => window.focus(&line, cx),
+            _ if self.search_has_focus(window, cx) => {}
+            _ => self.take_focus(window, cx),
+        }
+    }
+
+    // ------------------------------------------------------------ copying --
+
+    /// A key copies `field` of the entry that is shown. It does nothing in the
+    /// trash.
+    pub(super) fn copy_by_key(
+        &mut self,
+        field: FieldId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(key) = self.live_or_say(window, cx) else {
+            return;
+        };
+        // An SAP system can have its user in a field of its own only.
+        let sap_user = FieldId::Custom(KEY_USER.into());
+        let shows = |id: &FieldId| {
+            let page = self.vm.page().and_then(Page::entry);
+            page.is_some_and(|page| page.fields.iter().any(|line| line.id == *id))
+        };
+        let field = if field == FieldId::User && !shows(&field) && shows(&sap_user) {
+            sap_user
+        } else {
+            field
+        };
+        self.copy(&key, field, window, cx);
+    }
+
+    /// Copies `field` of the entry `key`: from its button, which names what
+    /// it copies.
+    pub(super) fn copy(
+        &mut self,
+        key: &EntryKey,
+        field: FieldId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.acted(window, cx);
+        self.stop_waiting(cx);
+        if field == FieldId::Code {
+            self.copy_code(key, cx);
+            return;
+        }
+        let state = self.state.read(cx);
+        let entry = state
+            .open_vault()
+            .and_then(|vault| vault.snapshot().find_entry(key.as_str()).cloned());
+        let filled = |value: String| (!value.trim().is_empty()).then(|| Zeroizing::new(value));
+        let value = match &field {
+            FieldId::User => entry
+                .as_ref()
+                .and_then(|entry| filled(entry.username.clone())),
+            FieldId::Address => entry.as_ref().and_then(|entry| filled(entry.url.clone())),
+            FieldId::Password => state.password_for_entry(key.as_str()),
+            FieldId::Custom(name) => state
+                .custom_field_value(key.as_str(), name)
+                .filter(|value| !value.trim().is_empty()),
+            FieldId::Code => None,
+        };
+        match value {
+            Some(value) => {
+                let clear_after = Self::clear_after(cx);
+                self.write(key, field, value, clear_after, cx);
+            }
+            None => self.fail_to_copy(key, entry.as_ref(), &field, cx),
+        }
+    }
+
+    /// Copies the code that shows, or the next one when this one ends within
+    /// five seconds: it would arrive too late. Escape, another entry, a
+    /// dialog, a lock and any other copy, also in another app, end the wait.
+    fn copy_code(&mut self, key: &EntryKey, cx: &mut Context<Self>) {
+        let Some(starts_in) = self.copy_code_now(key, cx) else {
+            return;
+        };
+        // What was copied before stays on the clipboard until then, and its
+        // countdown on the screen.
+        let waiting = Waiting::new(key.as_str(), cx);
+        let key = key.clone();
+        let task = cx.spawn(async move |view, cx| {
+            let mut wait = starts_in;
+            loop {
+                cx.background_executor()
+                    .timer(Waiting::next_look(wait))
+                    .await;
+                let again = view.update(cx, |view, cx| {
+                    if view.waiting.as_ref()?.waiting.clone().overtaken(cx) {
+                        view.stop_waiting(cx);
+                        return None;
+                    }
+                    let rest = view.copy_code_now(&key, cx);
+                    if rest.is_none() {
+                        view.stop_waiting(cx);
+                    }
+                    rest
+                });
+                match again {
+                    Ok(Some(rest)) => wait = rest,
+                    _ => break,
+                }
+            }
+        });
+        self.waiting = Some(WaitingCode {
+            waiting,
+            over_another: self.lies_over_the_page(),
+            _task: task,
+        });
+        self.page_pane.update(cx, |_, cx| cx.notify());
+        self.draw_head(cx);
+    }
+
+    /// Copies the code now, or says how long it is until the next one starts.
+    fn copy_code_now(&mut self, key: &EntryKey, cx: &mut Context<Self>) -> Option<Duration> {
+        let now = one_time_code::now(cx);
+        let Some(otp) = self.state.read(cx).totp_for_entry(key.as_str(), now) else {
+            self.fail_to_copy(key, None, &FieldId::Code, cx);
+            return None;
+        };
+        match one_time_code::copying(&otp) {
+            Copying::WhenNextStarts { starts_in } => Some(starts_in),
+            Copying::Now { code, ends_in } => {
+                let clear_after = one_time_code::clear_after(Self::clear_after(cx), ends_in);
+                self.write(key, FieldId::Code, code, Some(clear_after), cx);
+                None
+            }
+        }
+    }
+
+    pub(super) fn stop_waiting(&mut self, cx: &mut Context<Self>) {
+        if self.waiting.take().is_some() {
+            self.page_pane.update(cx, |_, cx| cx.notify());
+            self.draw_head(cx);
+        }
+    }
+
+    /// After how long the settings clear a copy; `None` is never.
+    fn clear_after(cx: &mut Context<Self>) -> Option<Duration> {
+        SettingsStore::handle(cx)
+            .read(cx)
+            .get()
+            .clipboard_clear_secs
+            .map(Duration::from_secs)
+    }
+
+    /// Hands `value` to the clipboard service. A password or a user copied
+    /// counts as using the entry.
+    fn write(
+        &mut self,
+        key: &EntryKey,
+        field: FieldId,
+        value: Zeroizing<String>,
+        clears_after: Option<Duration>,
+        cx: &mut Context<Self>,
+    ) {
+        let written = ClipboardService::handle(cx).update(cx, |service, cx| {
+            service.write_secret(value, clears_after, cx)
+        });
+        if written.is_err() {
+            self.fail_to_copy(key, None, &field, cx);
+            return;
+        }
+        self.own_copies += 1;
+        if matches!(field, FieldId::Password | FieldId::User) {
+            self.state
+                .update(cx, |state, _| state.mark_entry_used(key.as_str()));
+        }
+        let label = self.label_of(key, &field);
+        self.face = match clears_after {
+            Some(time) => Face::Running(time.as_secs() + u64::from(time.subsec_nanos() > 0)),
+            None => Face::Kept,
+        };
+        self.copied = Some(Copied {
+            key: key.clone(),
+            field,
+            label,
+            clears_after,
+            flash: true,
+        });
+        self.page_pane.update(cx, |_, cx| cx.notify());
+        self.draw_head(cx);
+        self._flash = Some(cx.spawn(async move |view, cx| {
+            cx.background_executor()
+                .timer(motion::HOLD_COPY_FLASH)
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                if let Some(copied) = &mut view.copied {
+                    copied.flash = false;
+                }
+                view.page_pane.update(cx, |_, cx| cx.notify());
+            });
+            cx.background_executor()
+                .timer(motion::HOLD_COPY_CHECK)
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                // A copy that stays has said so for long enough.
+                if view.face == Face::Kept {
+                    view.copied = None;
+                    view.show_face(Face::Nothing, cx);
+                }
+            });
+        }));
+    }
+
+    /// The name of a field as the page shows it.
+    fn label_of(&self, key: &EntryKey, field: &FieldId) -> SharedString {
+        let shown = self
+            .vm
+            .page()
+            .and_then(Page::entry)
+            .filter(|page| page.key == *key)
+            .and_then(|page| page.fields.iter().find(|line| line.id == *field));
+        match (shown, field) {
+            (Some(line), _) => line.label.clone(),
+            (None, FieldId::User) => tr!("main.field.user"),
+            (None, FieldId::Password) => tr!("main.field.password"),
+            (None, FieldId::Address) => tr!("main.field.address"),
+            (None, FieldId::Code) => tr!("glossary.one_time_code"),
+            (None, FieldId::Custom(name)) => name.clone(),
+        }
+    }
+
+    /// Says that nothing was copied: that the entry has no such value, or
+    /// that the clipboard did not take it. It names the field, never a value.
+    fn fail_to_copy(
+        &mut self,
+        key: &EntryKey,
+        entry: Option<&VaultEntry>,
+        field: &FieldId,
+        cx: &mut Context<Self>,
+    ) {
+        let filled = |value: &str| !value.trim().is_empty();
+        let there = match field {
+            FieldId::User => entry.is_none_or(|entry| filled(&entry.username)),
+            FieldId::Address => entry.is_none_or(|entry| filled(&entry.url)),
+            FieldId::Password => entry.is_none_or(|entry| entry.has_password),
+            FieldId::Code => self.shows_code(),
+            // Nothing is what was read from it.
+            FieldId::Custom(_) => entry.is_none(),
+        };
+        let what = match field {
+            FieldId::User => Value::User,
+            FieldId::Address => Value::Address,
+            FieldId::Password => Value::Password,
+            FieldId::Code => Value::Code,
+            // The user of an SAP system can stand in a field of its own.
+            FieldId::Custom(name) if name.as_ref() == KEY_USER => Value::User,
+            FieldId::Custom(_) => {
+                let field = self.label_of(key, field);
+                let words = if there {
+                    tr!("main.field.copy_failed", field = field)
+                } else {
+                    tr!("main.field.nothing_to_copy", field = field)
+                };
+                self.say(words, cx);
+                return;
+            }
+        };
+        let error = if there {
+            PanelError::CopyFailed(what)
+        } else {
+            PanelError::NothingToCopy(what)
+        };
+        self.say(error.text(), cx);
+    }
+
+    /// Whether the entry that is shown has a one-time code.
+    pub(super) fn shows_code(&self) -> bool {
+        self.vm
+            .page()
+            .and_then(Page::entry)
+            .is_some_and(|page| page.fields.iter().any(|line| line.id == FieldId::Code))
+    }
+
+    // ------------------------------------------------------------ showing --
+
+    /// The button with the eye on the page of `key`: shows the secret, or
+    /// hides it again. Another entry's stays hidden when that one is shown by
+    /// now.
+    pub(super) fn toggle_secret(
+        &mut self,
+        key: &EntryKey,
+        field: FieldId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shown() != Some(key) {
+            return;
+        }
+        let now = cx.background_executor().now();
+        let shown = self
+            .vm
+            .revealed(now)
+            .is_some_and(|reveal| reveal.field == field);
+        if shown {
+            self.vm.hide_secret();
+        } else {
+            self.vm.reveal(field, RevealBy::Button, now);
+        }
+        self.acted(window, cx);
+        self.page_pane.update(cx, |_, cx| cx.notify());
+    }
+
+    /// ⌘Y: a look at the password.
+    pub(super) fn show_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.live_or_say(window, cx).is_none() {
+            return;
+        }
+        let now = cx.background_executor().now();
+        self.vm.reveal(FieldId::Password, RevealBy::Key, now);
+        self.acted(window, cx);
+        self.page_pane.update(cx, |_, cx| cx.notify());
+    }
+
+    /// The value of a secret that shows, for the frame that is drawn.
+    pub(super) fn revealed_value(
+        &self,
+        key: &EntryKey,
+        field: &FieldId,
+        cx: &App,
+    ) -> Option<Zeroizing<String>> {
+        let reveal = self.vm.revealed(cx.background_executor().now())?;
+        if reveal.key != *key || reveal.field != *field || !self.is_shown() {
+            return None;
+        }
+        let state = self.state.read(cx);
+        match field {
+            FieldId::Password => state.password_for_entry(key.as_str()),
+            FieldId::Custom(name) => state.custom_field_value(key.as_str(), name),
+            // An address with a login in it is a secret as well.
+            FieldId::Address => state
+                .open_vault()
+                .and_then(|vault| vault.snapshot().find_entry(key.as_str()))
+                .map(|entry| Zeroizing::new(entry.url.clone())),
+            FieldId::User | FieldId::Code => None,
+        }
+    }
+
+    /// A press on something in the page. After a click the keyboard goes back
+    /// to the list, so that the arrow keys and Return go on with the entry
+    /// and not with the button that was clicked. Somebody who came with Tab
+    /// stays where they are.
+    pub(super) fn back_to_the_list(
+        &self,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(click, ClickEvent::Mouse(_)) && !self.search_has_focus(window, cx) {
+            self.take_focus(window, cx);
+        }
+    }
+}

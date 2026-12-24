@@ -196,3 +196,8 @@ cmd-6	Panel	ferrispass::PanelSelect
 cmd-7	Panel	ferrispass::PanelSelect
 cmd-8	Panel	ferrispass::PanelSelect
 cmd-9	Panel	ferrispass::PanelSelect
+up	VaultSwitcher	ferrispass::SwitcherUp
+down	VaultSwitcher	ferrispass::SwitcherDown
+up	VaultSwitcher > Input	ferrispass::SwitcherUp
+down	VaultSwitcher > Input	ferrispass::SwitcherDown
+enter	VaultSwitcher	ferrispass::SwitcherChoose

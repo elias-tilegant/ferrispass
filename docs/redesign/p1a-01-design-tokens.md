@@ -32,7 +32,7 @@ FP_UPDATE_GOLDEN=1 cargo test golden
 
 - Text reaches 4.5:1 on every surface it is listed for, borders, focus rings and vault colors 3:1. With increased contrast it is 7:1 and 4.5:1. The ratio is not rounded before the comparison.
 - The ratios the design spec states for light and dark still come out, to two places. Changing a color means changing those numbers on purpose.
-- Three places don't meet the contract, and `exempt` lists them with a reason: the selection against the surface (about 1.2:1, so a selected row also gets semibold text, the focus ring and the selected state for VoiceOver), and the separator and keycap borders in light and dark, which are decorative. A fourth gap fails the test until it is listed, and so does a listed exemption that nothing needs.
+- Eight places don't meet the contract, and `exempt` lists them with a reason: the selection against the surface (about 1.2:1, so a selected row also gets semibold text, the focus ring and the selected state for VoiceOver), the separator, the keycap border and the hairlines of an entry in light and dark, which are decorative, and the four vault colors on the ground of the main window in light with increased contrast, where a ring in `ground.text` carries the mark. A ninth gap fails the test until it is listed, and so does a listed exemption that nothing needs.
 - The background neutrals stay one warm family, and vault colors keep their distance from the hues that carry a meaning (copper, ochre, carmine, blue).
 
 In light mode the faintest text in the old screens (`text_faint`) had 2.54:1 on white and 2.31:1 on the sidebar. It now has at least 4.83:1 on every surface.

@@ -1,0 +1,586 @@
+//! The places at the side, the state of the sync, and the lock.
+//!
+//! The model says which rows there are. A row shows the number of its entries
+//! nowhere: the head of the list does, for the place that is shown. Nothing
+//! says whether a vault belongs to a team or to one person, so each has the
+//! mark of an own one.
+
+use std::time::Duration;
+
+use gpui::{
+    AnyElement, App, Bounds, ClickEvent, Context, ElementId, FocusHandle, InteractiveElement as _,
+    IntoElement as _, Pixels, Point, Render, ScrollHandle, SharedString, Styled as _, WeakEntity,
+    Window, div, point, prelude::ParentElement as _, px,
+};
+
+use super::folders::KeysAt;
+use super::on_screen::Drawn;
+use super::{MainView, on};
+use crate::app::actions::{
+    InstallUpdate, MainToggleSidebar, OpenReconnect, OpenSettings, OpenSyncSettings,
+    RestartToUpdate, SaveVault, SyncNow,
+};
+use crate::app::read::VaultStanding;
+use crate::app::{Overlay, SyncQuestion};
+use crate::tr;
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::components::Chest;
+use crate::ui::ds::components::main_window::{
+    Carried, HintLine, Measured, PlaceRow, PlaceZone, Sidebar, SyncLine, SyncState as Mark, Tool,
+    VaultMark, ZoneHead,
+};
+use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
+use crate::ui::vm::main::{
+    Adds, EndSign, Place, SidebarItem, SidebarRow, Subject, SyncState, UpdateHint, Zone,
+};
+use crate::ui::vm::save::InTheBar;
+
+pub(super) struct SidebarPane {
+    main: WeakEntity<MainView>,
+    scroll: ScrollHandle,
+    /// The stop for Tab of the button in each head with customers under it,
+    /// and which folder that is.
+    heads: Vec<(SharedString, FocusHandle)>,
+    /// Where the row or the head is that the keyboard is on.
+    at_the_keys: Measured,
+    /// What the last frame showed: where the keyboard was, what was there,
+    /// and all rows.
+    keys: Option<KeysAt>,
+    pub shown_item: Drawn<SidebarItem>,
+    pub shown_places: Drawn<Vec<SidebarItem>>,
+    /// The plus over the vaults: its stop for Tab, and where it is.
+    pub new_vault: FocusHandle,
+    pub new_vault_at: Measured,
+    #[cfg(test)]
+    pub drawn: usize,
+}
+
+impl SidebarPane {
+    pub fn new(main: WeakEntity<MainView>, cx: &App) -> Self {
+        Self {
+            main,
+            scroll: ScrollHandle::new(),
+            heads: Vec::new(),
+            at_the_keys: Measured::default(),
+            keys: None,
+            shown_item: Drawn::default(),
+            shown_places: Drawn::default(),
+            new_vault: cx.focus_handle(),
+            new_vault_at: Measured::default(),
+            #[cfg(test)]
+            drawn: 0,
+        }
+    }
+
+    pub fn forget(&mut self) {
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        self.heads.clear();
+        self.at_the_keys.set(None);
+        self.keys = None;
+        self.shown_item = Drawn::default();
+        self.shown_places = Drawn::default();
+    }
+
+    #[cfg(test)]
+    pub fn measured(&self) -> Option<Bounds<Pixels>> {
+        self.at_the_keys.get()
+    }
+
+    #[cfg(test)]
+    pub fn scrolled(&self) -> Pixels {
+        self.scroll.offset().y
+    }
+
+    /// Where the folders and the vaults show. What is scrolled out of it lies
+    /// behind the places above and below.
+    pub fn scroll_area(&self) -> Bounds<Pixels> {
+        self.scroll.bounds()
+    }
+
+    /// The heads are those with these folders now. Returns whether one is gone
+    /// that had the keyboard. That did not go to `rows` by hand.
+    pub fn heads_are(
+        &mut self,
+        folders: Vec<SharedString>,
+        rows: KeysAt,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        let lost = self
+            .head_at_the_keys(window)
+            .is_some_and(|folder| !folders.contains(&folder));
+        self.heads.retain(|(id, _)| folders.contains(id));
+        for folder in folders {
+            if self.head_focus(&folder).is_none() {
+                self.heads.push((folder, cx.focus_handle()));
+            }
+        }
+        if lost {
+            self.keys = Some(rows);
+        }
+        lost
+    }
+
+    pub fn head_focus(&self, folder: &str) -> Option<FocusHandle> {
+        let mut heads = self.heads.iter();
+        heads
+            .find(|(id, _)| id == folder)
+            .map(|(_, focus)| focus.clone())
+    }
+
+    /// Whether the pointer is so `near` one of the ends of the places that they
+    /// scroll, and whether they go down then. They end somewhere.
+    pub fn scrolls_by(&self, window: &Window, near: f32) -> Option<bool> {
+        let (places, at) = (self.scroll_area(), window.mouse_position());
+        if !places.contains(&at) {
+            return None;
+        }
+        let gone = -self.scroll.offset().y;
+        if at.y < places.top() + px(near) {
+            (gone > px(0.)).then_some(false)
+        } else if at.y > places.bottom() - px(near) {
+            (gone < self.scroll.max_offset().y).then_some(true)
+        } else {
+            None
+        }
+    }
+
+    /// Scrolls the places, down with a positive number.
+    pub fn scroll_a_bit(&self, by: f32) {
+        let gone = -self.scroll.offset().y + px(by);
+        let gone = gone.clamp(px(0.), self.scroll.max_offset().y);
+        self.scroll.set_offset(point(px(0.), -gone));
+    }
+
+    /// Whether `focus` is that of a button in one of the heads.
+    pub fn has_stop(&self, focus: &FocusHandle) -> bool {
+        *focus == self.new_vault || self.heads.iter().any(|(_, own)| own == focus)
+    }
+
+    /// The folder whose name stands in the head the keyboard is in.
+    pub fn head_at_the_keys(&self, window: &Window) -> Option<SharedString> {
+        let focused = |(_, focus): &&(SharedString, FocusHandle)| focus.is_focused(window);
+        self.heads.iter().find(focused).map(|(id, _)| id.clone())
+    }
+}
+
+/// The id of a row. It goes with what the row stands for: rows come and go
+/// between the press of a button and its end, and the click means the one it
+/// began on.
+fn row_id(item: &SidebarItem) -> ElementId {
+    let own = match item {
+        SidebarItem::Place(Place::Group(id)) => id.clone(),
+        SidebarItem::Vault { path, .. } => path.to_string_lossy().into_owned(),
+        other => format!("{other:?}"),
+    };
+    (ElementId::from("main-place"), SharedString::from(own)).into()
+}
+
+/// What the menu of a row is about. The places that are always there have
+/// none.
+fn subject(item: &SidebarItem) -> Option<Subject> {
+    match item {
+        SidebarItem::Place(Place::Group(id)) => Some(Subject::Folder(id.clone().into())),
+        SidebarItem::Head(Some(Adds::Folder(Some(id)))) => Some(Subject::Folder(id.clone())),
+        SidebarItem::Head(Some(Adds::Vault)) => Some(Subject::NewVault),
+        SidebarItem::Vault { path, .. } => Some(Subject::Vault(path.clone())),
+        _ => None,
+    }
+}
+
+impl MainView {
+    /// The row or the head of the sidebar the keyboard is on, if it has a
+    /// menu, and where it is.
+    pub(super) fn row_at_the_keys(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<(Subject, Bounds<Pixels>)> {
+        let pane = self.sidebar_pane.read(cx);
+        let about = subject(self.item_at_the_keys(pane, window)?)?;
+        Some((about, pane.at_the_keys.get()?))
+    }
+
+    pub(super) fn open_row(
+        &mut self,
+        item: &SidebarItem,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cursors = [None; 3];
+        match item {
+            SidebarItem::Head(_) | SidebarItem::Draft => return,
+            // The keyboard goes to its name.
+            SidebarItem::NewFolder => {
+                self.begin_folder(None, window, cx);
+                return;
+            }
+            SidebarItem::Place(place) => self.go_to(place.clone(), window, cx),
+            SidebarItem::Security => self.open_security(window, cx),
+            SidebarItem::Vault {
+                standing: VaultStanding::Shown,
+                ..
+            } => self.go_to(Place::AllItems, window, cx),
+            SidebarItem::Vault { path, .. } => self.open_vault(path.clone(), window, cx),
+        }
+        self.draw_sidebar(cx);
+        self.back_to_the_list(click, window, cx);
+    }
+
+    /// Folds a folder of the middle zone, or unfolds it. Rows come and go
+    /// with that: after a click nobody is at one of them with the keys, and
+    /// they mean the list again.
+    fn fold(
+        &mut self,
+        folder: &str,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(click, ClickEvent::Mouse(_)) {
+            self.cursors[Zone::Middle as usize] = None;
+        }
+        self.state
+            .update(cx, |state, cx| state.toggle_group_expanded(folder, cx));
+        self.back_to_the_list(click, window, cx);
+    }
+
+    fn move_cursor(&mut self, zone: Zone, to: usize, cx: &mut Context<Self>) {
+        self.cursors[zone as usize] = Some(to);
+        self.draw_sidebar(cx);
+    }
+
+    /// What to do about a save that failed: the sheet that says all of it, or
+    /// the question when the same thing was changed twice.
+    pub(super) fn about_the_failed_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(unsaved) = self.vm.unsaved() else {
+            return;
+        };
+        match InTheBar::of(unsaved.trouble) {
+            InTheBar::WhatToDo => {
+                let advice = self.host.save_advice.clone();
+                window.defer(cx, move |window, cx| advice(window, cx));
+            }
+            InTheBar::Choose => window.dispatch_action(Box::new(SaveVault), cx),
+        }
+    }
+
+    /// What a press on the line of the sync does. `None` while there is
+    /// nothing to do but wait.
+    fn sync_press(state: SyncState) -> Option<fn(&mut Self, &mut Window, &mut Context<Self>)> {
+        Some(match state {
+            SyncState::Silent | SyncState::Running => return None,
+            SyncState::UpToDate(_) | SyncState::Failed => {
+                |_, window, cx| window.dispatch_action(Box::new(SyncNow), cx)
+            }
+            SyncState::SignInNeeded => {
+                |_, window, cx| window.dispatch_action(Box::new(OpenReconnect), cx)
+            }
+            SyncState::NotSaved => Self::about_the_failed_save,
+            SyncState::DecisionNeeded => |main, _, cx| {
+                main.state
+                    .update(cx, |state, cx| state.open_overlay(Overlay::Conflict, cx));
+            },
+            // The settings of the vault have the question and its answers, and
+            // say what the sync waits for.
+            SyncState::Asks(_) | SyncState::Waiting => {
+                |_, window, cx| window.dispatch_action(Box::new(OpenSyncSettings), cx)
+            }
+        })
+    }
+}
+
+/// Opens the menu about `about` at the pointer.
+fn opens_menu(
+    this: &WeakEntity<MainView>,
+    about: Subject,
+) -> impl Fn(&Point<Pixels>, &mut Window, &mut App) + 'static {
+    on(this, move |main, at: &Point<Pixels>, window, cx| {
+        main.open_row_menu(about.clone(), *at, None, window, cx);
+    })
+}
+
+fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx: &App) -> PlaceRow {
+    let id = row_id(&row.item);
+    if let Some(field) = main.naming.as_ref().filter(|_| row.naming) {
+        return PlaceRow::new(id, tr!("main.folder.name"))
+            .depth(row.indent)
+            .naming(&field.input);
+    }
+    let mut drawn = PlaceRow::new(id, row.name.clone())
+        .depth(row.indent)
+        .current(row.current)
+        .on_open(on(this, {
+            let item = row.item.clone();
+            move |main, click, window, cx| main.open_row(&item, click, window, cx)
+        }));
+    if let Some(about) = subject(&row.item) {
+        drawn = drawn
+            .held(main.has_its_menu(&about))
+            .on_menu(opens_menu(this, about));
+    }
+    drawn = match &row.item {
+        SidebarItem::Place(Place::AllItems) => drawn.glyph(FpIcon::AllEntries),
+        SidebarItem::Place(Place::Favorites) => drawn.glyph(FpIcon::Star),
+        SidebarItem::Place(Place::RecentlyUsed) => drawn.glyph(FpIcon::Clock),
+        SidebarItem::Place(Place::Trash) => drawn.glyph(FpIcon::Trash),
+        SidebarItem::Security => drawn.glyph(FpIcon::Security),
+        SidebarItem::Vault { .. } => drawn.vault(VaultMark::own()),
+        SidebarItem::NewFolder => drawn.glyph(FpIcon::Plus),
+        SidebarItem::Place(_) | SidebarItem::Head(_) | SidebarItem::Draft => drawn,
+    };
+    if let Some(words) = &row.words {
+        drawn = drawn.words(words.clone());
+        if let Some(count) = row.count {
+            drawn = drawn.or_count(count);
+        }
+    }
+    let drawn = super::drag::takes(drawn, row, main, this);
+    match (row.end, &row.item) {
+        (Some(EndSign::ShutChest), _) => drawn.sign(shut_chest(cx), tr!("main.place.vault_locked")),
+        (Some(EndSign::Attention), _) => drawn.attention(tr!("main.place.vault_attention")),
+        (
+            Some(sign @ (EndSign::Folded | EndSign::Unfolded)),
+            SidebarItem::Place(Place::Group(folder)),
+        ) => drawn.unfolded(
+            sign == EndSign::Unfolded,
+            on(this, {
+                let folder = folder.clone();
+                move |main, click, window, cx| main.fold(&folder, click, window, cx)
+            }),
+        ),
+        _ => drawn,
+    }
+}
+
+/// The line about a new version, with what a press on it does.
+fn hint_line(update: &UpdateHint) -> HintLine {
+    let line = HintLine::new("main-update", update.words());
+    let line = match update.explains() {
+        Some(sentence) => line.explains(sentence),
+        None => line,
+    };
+    match update {
+        UpdateHint::Install(_) => {
+            line.on_click(|_, window, cx| window.dispatch_action(Box::new(InstallUpdate), cx))
+        }
+        UpdateHint::Restart(_) => {
+            line.on_click(|_, window, cx| window.dispatch_action(Box::new(RestartToUpdate), cx))
+        }
+        UpdateHint::Failed(_) => {
+            line.on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx))
+        }
+        UpdateHint::Loads(_) => line,
+    }
+}
+
+fn shut_chest(cx: &App) -> AnyElement {
+    glyph(FpIcon::ChestShut, IconSize::Standard16)
+        .text_color(cx.ds().colors.ground_text_secondary.hsla)
+        .into_any_element()
+}
+
+/// The head of a group, with the button that adds to it.
+fn zone_head(
+    main: &MainView,
+    this: &WeakEntity<MainView>,
+    row: &SidebarRow,
+    pane: &SidebarPane,
+    window: &Window,
+) -> ZoneHead {
+    let mut head = ZoneHead::new(row.name.clone());
+    if let Some(field) = main.naming.as_ref().filter(|_| row.naming) {
+        return head.naming(tr!("main.folder.name"), &field.input);
+    }
+    match &row.item {
+        SidebarItem::Head(Some(Adds::Folder(inside))) => {
+            let words = match inside {
+                Some(_) => tr!("main.folder.new_in", folder = row.name),
+                None => tr!("main.folder.new"),
+            };
+            let own = inside.clone().unwrap_or_default();
+            let id = ElementId::from((ElementId::from("main-new-folder"), own));
+            let mut plus = Tool::new(id, FpIcon::Plus, words).on_click(on(this, {
+                let inside = inside.clone();
+                move |main, _: &ClickEvent, window, cx| {
+                    main.begin_folder(inside.clone(), window, cx);
+                }
+            }));
+            if main.new_folder_comes_into(inside.as_ref(), pane, window) {
+                plus = plus.keys("cmd-shift-n");
+            }
+            let mut heads = pane.heads.iter();
+            if let Some((_, focus)) = heads.find(|(id, _)| Some(id) == inside.as_ref()) {
+                plus = plus.focus_handle(focus.clone());
+                if focus.is_focused(window) {
+                    head = head.measured(&pane.at_the_keys);
+                }
+            }
+            if let Some(about) = subject(&row.item) {
+                head = head.on_menu(opens_menu(this, about));
+            }
+            head.adds(plus)
+        }
+        SidebarItem::Head(Some(Adds::Vault)) => {
+            let plus = Tool::new(
+                "main-new-vault",
+                FpIcon::Plus,
+                tr!("main.sidebar.add_vault"),
+            )
+            .expanded(main.has_its_menu(&Subject::NewVault))
+            .focus_handle(pane.new_vault.clone())
+            .on_click(on(this, |main, click: &ClickEvent, window, cx| {
+                main.menu_of_a_new_vault(click, window, cx);
+            }));
+            head.on_menu(opens_menu(this, Subject::NewVault))
+                .adds(plus)
+                .adds_measured(&pane.new_vault_at)
+        }
+        _ => head,
+    }
+}
+
+/// The zone `zone` with its rows. The rows under a head are a group.
+fn place_zone(
+    main: &MainView,
+    this: &WeakEntity<MainView>,
+    zone: Zone,
+    name: SharedString,
+    pane: &SidebarPane,
+    window: &Window,
+    cx: &App,
+) -> PlaceZone {
+    let id = match zone {
+        Zone::Top => "main-places-top",
+        Zone::Middle => "main-places-middle",
+        Zone::Foot => "main-places-foot",
+    };
+    let mut groups: Vec<(Option<&SidebarRow>, Vec<&SidebarRow>)> = Vec::new();
+    let rows = main.vm.sidebar().map(|sidebar| sidebar.rows.iter());
+    for row in rows.into_iter().flatten().filter(|row| row.zone == zone) {
+        if matches!(row.item, SidebarItem::Head(_)) {
+            groups.push((Some(row), Vec::new()));
+        } else if let Some((_, rows)) = groups.last_mut() {
+            rows.push(row);
+        } else {
+            groups.push((None, vec![row]));
+        }
+    }
+    let mut drawn = PlaceZone::new(id, name, main.zone_focus[zone as usize].clone())
+        .cursor(main.cursor_in(zone))
+        .on_move({
+            let this = this.clone();
+            move |to, _, cx| {
+                let _ = this.update(cx, |main, cx| main.move_cursor(zone, to, cx));
+            }
+        });
+    let has_keys = main.zone_focus[zone as usize].is_focused(window);
+    let keys_on = has_keys.then(|| main.rows_of(zone).nth(main.cursor_in(zone)));
+    let keys_on = keys_on.flatten().map(|row| &row.item);
+    for (head, rows) in groups {
+        let rows = rows.into_iter().map(|row| {
+            let drawn = place_row(main, this, row, cx);
+            if keys_on == Some(&row.item) {
+                drawn.measured(&pane.at_the_keys)
+            } else {
+                drawn
+            }
+        });
+        drawn = match head {
+            Some(head) => drawn.group(zone_head(main, this, head, pane, window), rows),
+            None => drawn.rows(rows),
+        };
+    }
+    drawn
+}
+
+impl Render for SidebarPane {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        #[cfg(test)]
+        {
+            self.drawn += 1;
+        }
+        let around = div().size_full();
+        let this = self.main.clone();
+        let Some(main) = this.upgrade() else {
+            return around;
+        };
+        // The row the keyboard is on says it anew, if there is one.
+        self.at_the_keys.set(None);
+        let main = main.read(cx);
+        if !main.covered {
+            let (now, rests) = (cx.background_executor().now(), main.noticed.rests);
+            // With the keyboard where it was, another row is there because
+            // they moved.
+            let keys = main.keys_at(self, window);
+            let moved = self.keys != keys;
+            self.keys = keys;
+            let rests_there = if moved { Duration::ZERO } else { rests.places };
+            let item = main.item_at_the_keys(self, window).cloned();
+            self.shown_item.shows(item, rests_there, now);
+            self.shown_places
+                .shows(main.the_places(), rests.places, now);
+        }
+        let Some(vm) = main.vm.sidebar() else {
+            return around;
+        };
+        let zone = |zone, name| place_zone(main, &this, zone, name, self, window, cx);
+        let colors = cx.ds().colors;
+        let chest = Chest::new(("main-lock", 0_u64))
+            .inks(colors.ground_text_secondary.hsla, colors.ground_text.hsla);
+        let mut bar = Sidebar::new("main-sidebar", tr!("main.region.places"))
+            .top(zone(Zone::Top, tr!("main.region.overview")))
+            .middle(zone(Zone::Middle, tr!("main.region.folders_and_vaults")).scrolls(&self.scroll))
+            .bottom(zone(Zone::Foot, tr!("glossary.trash")))
+            .lock(
+                Tool::drawn("main-lock", chest, tr!("main.sidebar.lock_all"))
+                    .keys("cmd-l")
+                    .on_click(on(&this, |main, click: &ClickEvent, window, cx| {
+                        // Locking takes this view down, so it has to be over.
+                        let (lock, click) = (main.host.lock.clone(), click.clone());
+                        window.defer(cx, move |window, cx| lock(&click, window, cx));
+                    })),
+            );
+        if !main.starts() {
+            bar = bar.tool(
+                Tool::new(
+                    "main-hide-sidebar",
+                    FpIcon::Sidebar,
+                    tr!("main.sidebar.hide"),
+                )
+                .keys("ctrl-cmd-s")
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(MainToggleSidebar), cx)),
+            );
+        }
+        if let Some(update) = &vm.update {
+            bar = bar.hint(hint_line(update));
+        }
+        let said = vm.sync == SyncState::NotSaved && main.says_what_failed(cx);
+        if let Some(words) = vm.sync_text.as_ref().filter(|_| !said) {
+            let mark = match vm.sync {
+                SyncState::UpToDate(_) | SyncState::Silent => Mark::UpToDate,
+                SyncState::Running => Mark::Running,
+                SyncState::SignInNeeded => Mark::SignInNeeded,
+                SyncState::DecisionNeeded | SyncState::Asks(SyncQuestion::Cost { .. }) => {
+                    Mark::DecisionNeeded
+                }
+                SyncState::Failed | SyncState::Asks(SyncQuestion::OtherPassword) => Mark::Offline,
+                SyncState::Waiting => Mark::Waiting,
+                SyncState::NotSaved => Mark::NotSaved,
+            };
+            let mut line = SyncLine::new("main-sync", mark, words.clone());
+            if let Some(press) = MainView::sync_press(vm.sync) {
+                line = line.on_click(on(&this, move |main, _: &ClickEvent, window, cx| {
+                    press(main, window, cx);
+                }));
+            }
+            bar = bar.sync(line);
+        }
+        around
+            .child(bar)
+            .on_drag_move::<Carried>(on(&this, |main, _, window, cx| {
+                main.goes_on_with_it(window, cx);
+            }))
+    }
+}

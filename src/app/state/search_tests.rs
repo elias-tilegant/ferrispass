@@ -448,6 +448,30 @@ fn two_nones_are_not_explicit(cx: &mut TestAppContext) {
     });
 }
 
+/// The new main window has a selection of its own and hands it over for a
+/// command of the old one. An entry somebody picked there is picked here, and
+/// one in the trash is for no such command, however it was selected.
+#[gpui::test]
+fn an_entry_is_handed_over_with_whether_it_was_picked(cx: &mut TestAppContext) {
+    let state = open(cx, sample_database());
+    state.update(cx, |state, cx| {
+        let id = id_of(state, "NHQ 100 QAS");
+        for picked in [true, false, true] {
+            assert!(state.hand_over_entry(&id, picked, cx));
+            assert_eq!(state.shown_entry_id(), Some(id.as_str()));
+            assert_eq!(state.selection_is_explicit(), picked);
+        }
+
+        state.delete_entry(&id, cx).expect("deleted");
+        assert!(!state.hand_over_entry(&id, true, cx));
+        assert_ne!(state.shown_entry_id(), Some(id.as_str()));
+        state.select_library(LibrarySelection::Trash, cx);
+        state.select_entry(id.clone(), cx);
+        assert_eq!(state.shown_entry_id(), Some(id.as_str()));
+        assert!(!state.hand_over_entry(&id, true, cx), "selected already");
+    });
+}
+
 #[gpui::test]
 fn ranked_order_reaches_the_browser_model(cx: &mut TestAppContext) {
     let state = open(cx, sample_database());

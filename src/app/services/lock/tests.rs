@@ -341,6 +341,47 @@ fn a_wake_up_locks_unless_the_user_is_already_back(cx: &mut TestAppContext) {
     assert!(app.is_empty(cx), "a lock has no such grace");
 }
 
+/// Reports from macOS trail in seconds after the user is back. What they have
+/// begun since stays, and so does what a lock would only take from them: a
+/// password that waits to be sent, and a sign-in to SharePoint.
+#[gpui::test]
+fn a_wake_up_takes_nothing_from_a_user_who_is_back(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    wall_clock_for_test::reset();
+    app.state
+        .update(cx, |state, cx| state.begin_connect_flow(cx));
+    cx.run_until_parked();
+    app.session.wake();
+    cx.run_until_parked();
+    app.state
+        .read_with(cx, |state, _| assert!(state.connect_flow().is_some()));
+
+    app.state
+        .update(cx, |state, cx| state.request_password(vault("Work"), cx));
+    cx.run_until_parked();
+    app.session.wake();
+    cx.run_until_parked();
+    app.state
+        .read_with(cx, |state, _| assert!(state.unlock_prompt().is_some()));
+
+    app.state
+        .update(cx, |state, cx| state.begin_open(vault("Work"), cx));
+    cx.run_until_parked();
+    app.session.wake();
+    cx.run_until_parked();
+    app.state.read_with(cx, |state, _| {
+        assert!(matches!(state.vault_status(), VaultStatus::Opening { .. }));
+    });
+
+    // The same unlock, but begun before the Mac went to sleep: the vault must
+    // not open behind the locked screen.
+    wall_clock_for_test::move_forward(Duration::from_secs(3600));
+    app.session.wake();
+    cx.run_until_parked();
+    assert!(app.is_empty(cx));
+    wall_clock_for_test::reset();
+}
+
 /// The Mac slept while a key was being derived, and the app missed the lock.
 /// The vault opens after the Mac woke up and the report comes right behind it:
 /// the unlock was started before the sleep, so the vault locks. The same for a

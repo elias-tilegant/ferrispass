@@ -1,0 +1,549 @@
+//! The new main window as the app shows it: the shell with a test vault, the
+//! view in the place of the old list, driven by keys and by the mouse.
+
+mod add_vault;
+mod asked;
+mod asks_on_the_page;
+mod blank_names;
+mod commands;
+mod drag;
+mod drawing;
+mod first_star;
+mod folders;
+mod keys_in_the_sidebar;
+mod menus;
+mod one_thing;
+mod pages;
+mod presses;
+mod questions;
+mod quick_access;
+mod row_menu;
+mod secrets;
+mod security;
+mod security_by_hand;
+mod switcher;
+mod trash;
+mod unseen;
+mod update_hint;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use ::keepass::db::{Database, EntryMut, GroupMut, fields};
+use gpui::{
+    AnyWindowHandle, AppContext as _, Bounds, ClickEvent, Context, Entity, Focusable as _,
+    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Pixels, Point, ScrollDelta, ScrollWheelEvent,
+    TestAppContext, VisualTestContext, Window, point,
+};
+
+use super::*;
+use crate::app::actions;
+use crate::app::services::lock::{LockReason, lock_all};
+use crate::app::{OpenVaultId, Overlay, VaultStatus};
+use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
+use crate::keepass::repository::snapshot_from_database;
+use crate::keepass::{FAVORITE_TAG, VaultDocument};
+use crate::platform::key_repeat;
+use crate::ui::vm::main::{EndDoes, FieldId};
+use crate::ui::windows::panel::tests::{apps, launches};
+
+/// The folder does not exist, so nothing is ever written there.
+const FOLDER: &str = "/nonexistent/ferrispass-main-window-tests";
+
+/// An entry of a test vault.
+#[derive(Clone, Default)]
+pub(super) struct New {
+    title: String,
+    user: String,
+    password: String,
+    url: String,
+    notes: String,
+    code: bool,
+    starred: bool,
+    tags: Vec<String>,
+    fields: Vec<(String, String, bool)>,
+}
+
+pub(super) fn new(title: &str) -> New {
+    New {
+        title: title.into(),
+        ..New::default()
+    }
+}
+
+impl New {
+    pub fn login(mut self, user: &str, password: &str) -> Self {
+        (self.user, self.password) = (user.into(), password.into());
+        self
+    }
+
+    pub fn url(mut self, url: &str) -> Self {
+        self.url = url.into();
+        self
+    }
+
+    pub fn notes(mut self, notes: &str) -> Self {
+        self.notes = notes.into();
+        self
+    }
+
+    pub fn code(mut self) -> Self {
+        self.code = true;
+        self
+    }
+
+    pub fn starred(mut self) -> Self {
+        self.starred = true;
+        self
+    }
+
+    pub fn tag(mut self, tag: &str) -> Self {
+        self.tags.push(tag.into());
+        self
+    }
+
+    pub fn field(mut self, key: &str, value: &str) -> Self {
+        self.fields.push((key.into(), value.into(), false));
+        self
+    }
+
+    pub fn secret(mut self, key: &str, value: &str) -> Self {
+        self.fields.push((key.into(), value.into(), true));
+        self
+    }
+
+    /// What SAP GUI needs to sign in.
+    pub fn system(self, host: &str, client: &str) -> Self {
+        self.field("SAP_HOST", host)
+            .field("SAP_INSTANCE", "00")
+            .field("SAP_CLIENT", client)
+    }
+
+    pub fn add(self, group: &mut GroupMut<'_>) -> String {
+        let mut entry = group.add_entry();
+        entry.set_unprotected(fields::TITLE, self.title);
+        for (key, value) in [
+            (fields::USERNAME, self.user),
+            (fields::URL, self.url),
+            (fields::NOTES, self.notes),
+        ] {
+            if !value.is_empty() {
+                entry.set_unprotected(key, value);
+            }
+        }
+        if !self.password.is_empty() {
+            entry.set_protected(fields::PASSWORD, self.password);
+        }
+        if self.code {
+            let seed = "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&issuer=x";
+            entry.set_protected(fields::OTP, seed);
+        }
+        for (key, value, protected) in self.fields {
+            if protected {
+                entry.set_protected(key, value);
+            } else {
+                entry.set_unprotected(key, value);
+            }
+        }
+        entry.tags.extend(self.tags);
+        if self.starred {
+            entry.tags.push(FAVORITE_TAG.into());
+        }
+        entry.id().to_string()
+    }
+}
+
+pub(super) fn vault(fill: impl FnOnce(&mut GroupMut<'_>)) -> VaultDocument {
+    let mut database = Database::new();
+    fill(&mut database.root_mut());
+    let snapshot = snapshot_from_database(&database);
+    VaultDocument::new(database, snapshot, "pw".to_string(), None)
+}
+
+pub(super) fn folder(
+    group: &mut GroupMut<'_>,
+    name: &str,
+    fill: impl FnOnce(&mut GroupMut<'_>),
+) -> String {
+    let mut folder = group.add_group();
+    folder.name = name.into();
+    folder.is_expanded = true;
+    fill(&mut folder);
+    folder.id().to_string()
+}
+
+/// What a sync does to the folder with this name.
+pub(super) fn change_folder(
+    database: &mut Database,
+    name: &str,
+    change: impl FnOnce(GroupMut<'_>),
+) {
+    let id = database
+        .iter_all_groups()
+        .find(|group| group.name == name)
+        .map(|group| group.id())
+        .unwrap_or_else(|| panic!("no folder {name}"));
+    change(database.group_mut(id).expect("the folder"));
+}
+
+/// What a sync does to the entry with this title.
+pub(super) fn change_entry(
+    database: &mut Database,
+    title: &str,
+    change: impl FnOnce(EntryMut<'_>),
+) {
+    let id = database
+        .iter_all_entries()
+        .find(|entry| entry.get_title() == Some(title))
+        .map(|entry| entry.id())
+        .unwrap_or_else(|| panic!("no entry {title}"));
+    change(database.entry_mut(id).expect("the entry"));
+}
+
+/// Three systems of a customer and what goes with them. Every value is said
+/// once in the whole vault, so that a copy tells which entry it came from.
+pub(crate) fn consultant() -> VaultDocument {
+    vault(|root| {
+        new("Mailbox")
+            .login("nora@example.org", "pw-mail")
+            .url("https://mail.example.org")
+            .add(root);
+        folder(root, "Nordhafen AG", |customer| {
+            new("NHD 200")
+                .login("NWEISS_DEV", "pw-nhd")
+                .system("nhd.nordhafen.example", "200")
+                .add(customer);
+            new("NHP 100")
+                .login("N.WEISS", "pw-nhp")
+                .system("nhp.nordhafen.example", "100")
+                .url("https://nhp.nordhafen.example/start")
+                .code()
+                .add(customer);
+            new("NHQ 100")
+                .login("NWEISS_TEST", "pw-nhq")
+                .system("nhq.nordhafen.example", "100")
+                .url("https://nhq.nordhafen.example/start")
+                .code()
+                .add(customer);
+            new("Ticket portal")
+                .login("n.weiss", "pw-tickets")
+                .url("https://tickets.nordhafen.example")
+                .code()
+                .starred()
+                .add(customer);
+        });
+    })
+}
+
+/// The app with its main window in the new shape.
+pub(crate) struct App {
+    pub state: Entity<AppState>,
+    pub view: Entity<MainView>,
+    pub window: AnyWindowHandle,
+    pub pasteboard: FakePasteboard,
+}
+
+fn path(name: &str) -> PathBuf {
+    format!("{FOLDER}/{name}.kdbx").into()
+}
+
+pub(crate) fn open(cx: &mut TestAppContext, document: VaultDocument) -> App {
+    let app = open_locked(cx);
+    app.unlock(cx, "Work", document);
+    app
+}
+
+/// The window before a vault is open.
+pub(crate) fn open_locked(cx: &mut TestAppContext) -> App {
+    crate::autotype::hotkey::fake::reset();
+    crate::autotype::typer::fake::take_typed();
+    crate::platform::activation::fake::reset();
+    crate::platform::status_item::fake::reset();
+    apps::reset();
+    let pasteboard = FakePasteboard::new(AccessBehavior::Default);
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        actions::init(cx);
+        actions::bind_main_window_keys(cx);
+        ClipboardService::install_for_test(cx, Box::new(pasteboard.clone()));
+    });
+    let state = cx.new(|_| AppState::default());
+    cx.update(|cx| crate::app::open_main_window_for_test(cx, state.clone()));
+    cx.run_until_parked();
+    let window = cx
+        .update(|cx| actions::main_window(cx))
+        .expect("the main window");
+    let view = window
+        .update(cx, |_, window, cx| {
+            window.activate_window();
+            crate::app::with_shared_shell(cx, |shell, cx| shell.use_new_main_view(window, cx))
+        })
+        .expect("the window")
+        .expect("its shell");
+    cx.run_until_parked();
+    App {
+        state,
+        view,
+        window,
+        pasteboard,
+    }
+}
+
+impl App {
+    pub fn unlock(&self, cx: &mut TestAppContext, name: &str, document: VaultDocument) {
+        self.state.update(cx, |state, cx| {
+            state.open_for_test(path(name), document);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    /// The lock screen fades over a vault that was just unlocked, and no
+    /// entry can be used through it.
+    pub fn lock_screen_is_gone(&self, cx: &mut TestAppContext) {
+        self.wait(cx, Duration::from_millis(400));
+    }
+
+    /// A sync changes the vault that is open. It is not drawn yet.
+    pub fn the_sync_brings(&self, cx: &mut TestAppContext, change: impl FnOnce(&mut Database)) {
+        self.state.update(cx, |state, cx| {
+            state.document_for_test().synced_for_test(change);
+            cx.notify();
+        });
+    }
+
+    /// The same, and the window shows it.
+    pub fn the_sync_does(&self, cx: &mut TestAppContext, change: impl FnOnce(&mut Database)) {
+        self.the_sync_brings(cx, change);
+        cx.run_until_parked();
+    }
+
+    /// Changes an entry as the editor does, and saves.
+    pub fn edit(
+        &self,
+        cx: &mut TestAppContext,
+        key: &EntryKey,
+        change: impl FnOnce(&mut crate::keepass::EntryDraft),
+    ) {
+        self.state.update(cx, |state, cx| {
+            let opened = state.document_for_test().open_entry(key.as_str());
+            let opened = opened.expect("the entry");
+            let mut mine = opened.fields().clone();
+            change(&mut mine);
+            let saved = state.save_entry_edit(&opened, &mine, None, None, cx);
+            assert!(matches!(saved, Ok(crate::keepass::EditOutcome::Done(_))));
+        });
+        cx.run_until_parked();
+    }
+
+    pub fn see(&self, cx: &mut TestAppContext) -> VisualTestContext {
+        VisualTestContext::from_window(self.window, cx)
+    }
+
+    /// Runs `f` in the view, as a handler of one of its elements does.
+    pub fn with<R>(
+        &self,
+        cx: &mut TestAppContext,
+        f: impl FnOnce(&mut MainView, &mut Window, &mut Context<MainView>) -> R,
+    ) -> R {
+        let result = self
+            .window
+            .update(cx, |_, window, cx| {
+                self.view.update(cx, |view, cx| f(view, window, cx))
+            })
+            .expect("the window");
+        cx.run_until_parked();
+        result
+    }
+
+    pub fn keys(&self, cx: &mut TestAppContext, keys: &str) {
+        cx.simulate_keystrokes(self.window, keys);
+        cx.run_until_parked();
+    }
+
+    fn key_down(&self, cx: &mut TestAppContext, key: &str, is_held: bool) {
+        // GPUI says it on the event, and AppKit to whoever asks.
+        key_repeat::fake::set_held(is_held);
+        self.see(cx).simulate_event(KeyDownEvent {
+            keystroke: Keystroke::parse(key).expect("a key"),
+            is_held,
+            prefer_character_input: false,
+        });
+        cx.run_until_parked();
+        key_repeat::fake::set_held(false);
+    }
+
+    /// A key goes down.
+    pub fn down(&self, cx: &mut TestAppContext, key: &str) {
+        self.key_down(cx, key, false);
+    }
+
+    /// It is still down, and macOS sends it again: after 500 ms, and from
+    /// then on every 83 ms.
+    pub fn repeat(&self, cx: &mut TestAppContext, key: &str, times: usize) {
+        self.wait(cx, Duration::from_millis(417));
+        for _ in 0..times {
+            self.wait(cx, Duration::from_millis(83));
+            self.key_down(cx, key, true);
+        }
+    }
+
+    /// It comes up again, which is when a button that has the focus is
+    /// pressed.
+    pub fn up(&self, cx: &mut TestAppContext, key: &str) {
+        let keystroke = Keystroke::parse(key).expect("a key");
+        self.see(cx).simulate_event(KeyUpEvent { keystroke });
+        cx.run_until_parked();
+    }
+
+    pub fn tap(&self, cx: &mut TestAppContext, key: &str) {
+        self.down(cx, key);
+        self.up(cx, key);
+    }
+
+    pub fn hold(&self, cx: &mut TestAppContext, key: &str, repeats: usize) {
+        self.down(cx, key);
+        self.repeat(cx, key, repeats);
+        self.up(cx, key);
+    }
+
+    /// Scrolls the page of the entry down by `by`, or up with less than 0.
+    pub fn scroll_page(&self, cx: &mut TestAppContext, by: f32) {
+        let page = self.at(cx, "fp-sheet-entry").expect("the page");
+        self.see(cx).simulate_event(ScrollWheelEvent {
+            position: page.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
+            ..ScrollWheelEvent::default()
+        });
+        cx.run_until_parked();
+    }
+
+    /// Puts the keyboard on the line of `field`, as Tab does.
+    pub fn focus_line(&self, cx: &mut TestAppContext, field: FieldId) {
+        // A key first, so that the focus comes from the keyboard.
+        self.keys(cx, "tab");
+        self.with(cx, |view, window, cx| {
+            let pane = view.page_pane.read(cx);
+            let line = pane.line_focus(&field).expect("the line").clone();
+            window.focus(&line, cx);
+        });
+    }
+
+    pub fn open_dialog(&self, cx: &mut TestAppContext) {
+        self.state
+            .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+        cx.run_until_parked();
+    }
+
+    pub fn close_dialog(&self, cx: &mut TestAppContext) {
+        self.state.update(cx, |state, cx| {
+            state.close_overlay(cx);
+        });
+        cx.run_until_parked();
+    }
+
+    /// Whether the page asks about a production system.
+    pub fn asks(&self, cx: &mut TestAppContext) -> bool {
+        self.view.read_with(cx, |view, _| view.vm.asks())
+    }
+
+    pub fn dispatch(&self, cx: &mut TestAppContext, action: &dyn gpui::Action) {
+        self.window
+            .update(cx, |_, window, cx| {
+                window.dispatch_action(action.boxed_clone(), cx);
+            })
+            .expect("the window");
+        cx.run_until_parked();
+    }
+
+    pub fn wait(&self, cx: &mut TestAppContext, time: Duration) {
+        cx.executor().advance_clock(time);
+        cx.run_until_parked();
+    }
+
+    pub fn id(&self, cx: &mut TestAppContext, title: &str) -> EntryKey {
+        self.state.read_with(cx, |state, _| {
+            let vault = state.open_vault().expect("an open vault");
+            let live = vault.snapshot().live_entries();
+            let entry = live.into_iter().find(|entry| entry.title == title);
+            let entry = entry.unwrap_or_else(|| panic!("no entry {title}"));
+            EntryKey::new(vault.id().session(), &entry.id)
+        })
+    }
+
+    pub fn pick(&self, cx: &mut TestAppContext, title: &str) -> EntryKey {
+        let key = self.id(cx, title);
+        self.with(cx, |view, window, cx| view.pick(&key, window, cx));
+        assert_eq!(self.shown(cx).as_ref(), Some(&key), "{title} is shown");
+        key
+    }
+
+    pub fn shown(&self, cx: &mut TestAppContext) -> Option<EntryKey> {
+        self.view.read_with(cx, |view, _| view.shown().cloned())
+    }
+
+    pub fn copied(&self) -> Option<String> {
+        self.pasteboard.ledger().text.clone()
+    }
+
+    pub fn in_trash(&self, cx: &mut TestAppContext, key: &EntryKey) -> Option<bool> {
+        self.state.read_with(cx, |state, _| {
+            let vault = state.open_vault().expect("an open vault");
+            let entry = vault.snapshot().find_entry(key.as_str())?;
+            Some(entry.in_recycle_bin)
+        })
+    }
+
+    pub fn overlay(&self, cx: &mut TestAppContext) -> Overlay {
+        self.state.read_with(cx, |state, _| state.overlay().clone())
+    }
+
+    /// The bounds of what carries `selector`, in the last frame.
+    pub fn at(&self, cx: &mut TestAppContext, selector: &'static str) -> Option<Bounds<Pixels>> {
+        self.see(cx).debug_bounds(selector)
+    }
+
+    pub fn click(&self, cx: &mut TestAppContext, at: Point<Pixels>) {
+        self.see(cx).simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    pub fn click_on(&self, cx: &mut TestAppContext, selector: &'static str) {
+        let bounds = self
+            .at(cx, selector)
+            .unwrap_or_else(|| panic!("no {selector} on the screen"));
+        self.click(cx, bounds.center());
+    }
+
+    /// Opens "When someone leaves" for the vault that is shown.
+    pub fn open_leaving(&self, cx: &mut TestAppContext) {
+        let vault = self.vault_id(cx);
+        self.with(cx, |view, window, cx| {
+            view.press_end(
+                EndDoes::SomeoneLeaves(vault),
+                &ClickEvent::default(),
+                window,
+                cx,
+            );
+        });
+    }
+
+    /// The vault that is shown.
+    pub fn vault_id(&self, cx: &mut TestAppContext) -> OpenVaultId {
+        self.view.read_with(cx, |view, _| {
+            let shown = view.session.expect("an open vault");
+            OpenVaultId::of(shown.session()).expect("an open vault")
+        })
+    }
+
+    pub fn lock(&self, cx: &mut TestAppContext) {
+        cx.update(|cx| lock_all(LockReason::Menu, cx));
+        cx.run_until_parked();
+    }
+
+    pub fn is_open(&self, cx: &mut TestAppContext) -> bool {
+        self.state.read_with(cx, |state, _| {
+            matches!(state.vault_status(), VaultStatus::Open { .. })
+        })
+    }
+}

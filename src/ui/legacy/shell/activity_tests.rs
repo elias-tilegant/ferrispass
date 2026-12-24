@@ -439,6 +439,40 @@ fn a_session_lock_event_still_locks_with_the_alternative(cx: &mut TestAppContext
     );
 }
 
+/// The events of a Mac that wakes up are there in case the lock before it
+/// was missed. An open vault does not survive them.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_mac_that_wakes_up_locks_a_vault_that_is_still_open(cx: &mut TestAppContext) {
+    let session =
+        cx.update(crate::app::services::lock::fake_session_lock::FakeSessionLock::install);
+    let harness = open_vault(cx, None);
+    session.wake();
+    cx.run_until_parked();
+    assert!(!is_open(cx, &harness), "the lock was missed for good");
+}
+
+/// Nor does one that is open behind another vault that waits.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_mac_that_wakes_up_locks_a_vault_behind_the_lock_screen(cx: &mut TestAppContext) {
+    let session =
+        cx.update(crate::app::services::lock::fake_session_lock::FakeSessionLock::install);
+    let harness = open_vault(cx, None);
+    harness.state.update(cx, |state, cx| {
+        state.request_password(PathBuf::from("/tmp/activity-other.kdbx"), cx);
+    });
+    cx.run_until_parked();
+    harness.state.read_with(cx, |state, _| {
+        assert!(state.has_any_unlocked(), "the first one is open behind it");
+    });
+    session.wake();
+    cx.run_until_parked();
+    harness
+        .state
+        .read_with(cx, |state, _| assert!(!state.has_any_unlocked()));
+}
+
 #[gpui::test]
 fn overdue_vault_locks_while_the_simulated_menu_is_still_open(cx: &mut TestAppContext) {
     use crate::platform::status_item::fake;

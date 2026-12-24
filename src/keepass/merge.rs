@@ -4507,7 +4507,8 @@ mod tests {
             let mut entry = parent.add_entry();
             entry.set_protected(fields::PASSWORD, "the first one");
             entry.times.last_modification = ago(9500);
-            entry.edit_tracking(|entry| entry.set_protected(fields::PASSWORD, "secret"));
+            history::archive(&mut entry);
+            entry.set_protected(fields::PASSWORD, "secret");
             entry.add_attachment("codes.txt", Value::Unprotected(b"1 2 3".to_vec()));
             entry.times.last_modification = ago(9000);
             entry.times.location_changed = ago(9000);

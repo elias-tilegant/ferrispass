@@ -61,6 +61,7 @@ pub mod field_card;
 pub(crate) mod fitted_text;
 mod focus_ring;
 pub(in crate::ui::ds) mod keycap;
+pub mod main_window;
 pub mod otp;
 pub mod result_list;
 pub mod row;
@@ -68,11 +69,17 @@ mod row_in_view;
 pub mod search_group;
 pub mod search_line;
 pub mod secret_field;
+pub mod security;
 pub mod shortcut;
 pub mod switch;
 pub mod text_field;
 pub mod tile;
 pub mod vault_badge;
+
+// The chest that locks and the die that rolls.
+pub mod chest;
+pub mod die;
+mod picture_button;
 
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -87,7 +94,9 @@ pub use button::{Button, ButtonKind, ButtonSize, IconButton, is_voiceover_press}
 pub use chip::{Chip, ChipTone};
 pub use copy_thread::{CopyThread, ThreadState};
 pub use custom_icon::CustomIcon;
-pub use ferris::{BreathPhase, Ferris, LOCK_SCREEN_WIDTH, WakeUp};
+pub use ferris::{
+    BreathPhase, Ferris, FerrisMoment, FirstStar, Holds, LOCK_SCREEN_WIDTH, Ride, WakeUp,
+};
 pub use field_card::FieldCard;
 pub use fitted_text::{FittedText, GivesWay};
 pub use otp::{OtpRing, OtpSize};
@@ -99,9 +108,15 @@ pub use search_line::{SearchLine, search_frame};
 pub use secret_field::{CopyState, SecretField};
 pub use shortcut::Shortcut;
 pub use switch::Switch;
-pub use text_field::{CapsuleField, NoteTone, TextField, field_note, field_with_notes};
+pub use text_field::{
+    CapsuleField, NoteTone, TextField, after_the_caret, field_note, field_with_notes,
+};
 pub use tile::Tile;
 pub use vault_badge::{VaultBadge, initial_for};
+pub use {
+    chest::{Chest, LockButton},
+    die::{Die, DieFace, RollButton},
+};
 
 /// A component shown on its own rather than inside a row, such as the type
 /// tile in the head of an entry's details: a node of its own, with a role

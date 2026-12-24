@@ -2407,8 +2407,12 @@ fn menu_click_after_lock_waits_for_confirmation_with_main_in_front(cx: &mut Test
         let _ = state.lock_vault(cx);
     });
     cx.run_until_parked();
+    // The lock led to the lock screen, where Touch ID waits as well.
     assert!(app.state.read_with(cx, |s, _| !s.recents().is_empty()
-        && matches!(s.vault_status(), crate::app::VaultStatus::Empty)));
+        && matches!(
+            s.vault_status(),
+            crate::app::VaultStatus::AwaitingPassword { .. }
+        )));
     activate(cx, main);
     panel::tests::install_item(cx, app.state.clone());
     assert_eq!(app.retrieves(), 1);
@@ -2557,8 +2561,9 @@ fn a_wake_up_ends_a_touch_id_unlock_from_before_the_sleep(cx: &mut TestAppContex
     }
 }
 
-/// The app was locked before, so no vault is open or waits for its password,
-/// and nothing watches the Mac's lock screen. Opening the panel puts the last
+/// The app was locked before and somebody left the lock screen, so no vault is
+/// open or waits for its password, and nothing watches the Mac's lock screen.
+/// Opening the panel puts the last
 /// vault on the unlock screen, and with it the watch is back: a lock takes the
 /// typed text, secure input and the panel.
 #[gpui::test]
@@ -2573,6 +2578,12 @@ fn a_session_lock_takes_what_was_typed_after_an_earlier_lock(cx: &mut TestAppCon
     keys(cx, panel, "enter");
     assert!(app.vault_is_open(cx), "the test needs a recent vault");
     session.lock();
+    cx.run_until_parked();
+    let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
+    main.update(cx, |_, window, cx| {
+        crate::app::with_shared_shell(cx, |shell, cx| shell.cancel_unlock(window, cx));
+    })
+    .expect("the main window");
     cx.run_until_parked();
     app.state.read_with(cx, |state, _| {
         assert!(matches!(state.vault_status(), VaultStatus::Empty));
@@ -2595,5 +2606,10 @@ fn a_session_lock_takes_what_was_typed_after_an_earlier_lock(cx: &mut TestAppCon
     typed.read_with(cx, |view, _| {
         assert!(!view.locked.has_buffer(), "the text outlived the lock");
     });
-    assert_eq!(session.watches(), (started + 1, 0));
+    // The lock leads to the lock screen of the vault, which waits for its
+    // password, so the same watch goes on.
+    app.state.read_with(cx, |state, _| {
+        assert!(state.pending_unlock_path().is_some());
+    });
+    assert_eq!(session.watches(), (started + 1, 1));
 }

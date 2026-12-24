@@ -1,0 +1,809 @@
+//! What Ferris does in the main window, and how he falls asleep on the lock
+//! screen: every picture is a function of the time since it began.
+//!
+//! The numbers are those the scenes were drawn with. Lengths are units of
+//! the canvas, angles are degrees, clockwise, and times are milliseconds. A
+//! motion begins and ends with the same picture, the still one, except for
+//! the ride on the lid, which ends asleep.
+
+use std::f32::consts::TAU;
+use std::time::Duration;
+
+use super::sprites::{Part, Place, Sprite, View};
+use crate::ui::ds::motion::{self, between, ease_in, ease_in_out, ease_out};
+
+/// Two waves with the claw.
+pub(super) const WAVE: Duration = motion::figure_time(640);
+/// The chest is shaken and the moth flies its loop.
+pub(super) const SHAKE_OUT: Duration = motion::figure_time(1200);
+/// The starfish wobbles.
+pub(super) const WOBBLE: Duration = motion::figure_time(640);
+/// He rides the lid down, sits and falls asleep.
+pub(super) const RIDE: Duration = motion::figure_time(640);
+
+/// The lowest edge of the chest and of his feet. A figure in the main window
+/// ends here, so that it stands on the line its picture ends at.
+const GROUND: f32 = 778.0;
+
+/// How much of the canvas he and his chest take up.
+pub(super) const ALONE: View = View {
+    left: 0.0,
+    width: 1000.0,
+    height: GROUND,
+};
+/// The same with his things on the left and the open chest on the right.
+pub(super) const WITH_HIS_THINGS: View = View {
+    left: -680.0,
+    width: 2600.0,
+    height: GROUND,
+};
+
+/// To and fro `times` times in `whole`, dying down, from -1 to 1.
+fn swing(at: f32, times: f32, whole: f32) -> f32 {
+    if at <= 0.0 || at >= whole {
+        return 0.0;
+    }
+    (TAU * times * at / whole).sin() * (1.0 - at / whole)
+}
+
+fn turned(x: f32, y: f32, degrees: f32) -> (f32, f32) {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    (x * cos - y * sin, x * sin + y * cos)
+}
+
+/// How several sprites move as one: scaled and turned around `around`, then
+/// moved.
+#[derive(Clone, Copy)]
+struct Together {
+    x: f32,
+    y: f32,
+    turn: f32,
+    scale: f32,
+    around: (f32, f32),
+}
+
+impl Together {
+    const REST: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        turn: 0.0,
+        scale: 1.0,
+        around: (500.0, 400.0),
+    };
+
+    /// GPUI turns a sprite around its own middle, so each one is moved as
+    /// well, along the circle its middle is on.
+    fn moves(self, picture: Vec<Part>) -> impl Iterator<Item = Part> {
+        picture.into_iter().map(move |(sprite, place)| {
+            let (middle_x, middle_y) = sprite.middle();
+            let (x, y) = turned(
+                (middle_x + place.x - self.around.0) * self.scale,
+                (middle_y + place.y - self.around.1) * self.scale,
+                self.turn,
+            );
+            let place = Place {
+                x: self.around.0 + x + self.x - middle_x,
+                y: self.around.1 + y + self.y - middle_y,
+                turn: place.turn + self.turn,
+                scale: (place.scale.0 * self.scale, place.scale.1 * self.scale),
+                ..place
+            };
+            (sprite, place)
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Side {
+    Left,
+    Right,
+}
+
+/// Where the arms begin, with the body where it rests on the chest.
+const SHOULDER_LEFT: (f32, f32) = (250.3, 301.1);
+const SHOULDER_RIGHT: (f32, f32) = (749.7, 301.1);
+
+/// An arm whose shoulder is at `x` and `y`, turned from hanging down.
+fn arm(side: Side, x: f32, y: f32, turn: f32) -> Part {
+    let (sprite, shoulder) = match side {
+        Side::Left => (Sprite::ArmLeft, (174.6, -13.5)),
+        Side::Right => (Sprite::ArmRight, (-174.6, -13.5)),
+    };
+    let (middle_x, middle_y) = sprite.middle();
+    let (dx, dy) = turned(shoulder.0, shoulder.1, turn);
+    let place = Place::at(x - dx - middle_x, y - dy - middle_y).turned(turn);
+    (sprite, place)
+}
+
+/// What he has in his claw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holds {
+    /// The plug of a cable, for a VPN and any other remote access.
+    Plug,
+    /// The globe, for a website.
+    Globe,
+    /// The key, for everything else.
+    Key,
+}
+
+impl Holds {
+    /// The sprite, and how far its middle is from the middle of the claw,
+    /// the way the claw opens.
+    fn grip(self) -> (Sprite, f32) {
+        match self {
+            Self::Key => (Sprite::Key, 45.0),
+            Self::Plug => (Sprite::Plug, 10.0),
+            Self::Globe => (Sprite::Globe, -20.0),
+        }
+    }
+}
+
+/// A thing in the claw of the right arm, which is where [`arm`] puts it with
+/// the same numbers. The arm is drawn over it.
+fn held(thing: Holds, x: f32, y: f32, turn: f32) -> Part {
+    let (sprite, reach) = thing.grip();
+    let (claw_x, claw_y) = turned(75.7, 162.0, turn);
+    let opens = 42.0 + turn;
+    let (dx, dy) = turned(reach, 0.0, opens);
+    let (middle_x, middle_y) = sprite.middle();
+    let place = Place::at(x + claw_x + dx - middle_x, y + claw_y + dy - middle_y);
+    (sprite, place.turned(opens + 90.0))
+}
+
+/// Where he looks, from -1 to 1 each way, as far as his eyes go.
+pub(super) type Look = (f32, f32);
+
+/// The face, `open` for how far the eyes are, or `None` for closed ones.
+fn face(look: Look, open: Option<f32>) -> [Option<Part>; 6] {
+    let (x, y) = (look.0 * 26.0, look.1 * 15.0);
+    let glint = Place::at(x + look.0 * 15.0, y + look.1 * 13.0);
+    let eyes = Place::at(x, y);
+    let cheeks = (Sprite::Cheeks, Place::at(x * 0.9, y * 0.9));
+    let mouth = (Sprite::Mouth, eyes);
+    match open {
+        Some(open) => [
+            Some(cheeks),
+            Some(mouth),
+            Some((Sprite::EyeOpenLeft, eyes.scaled(1.0, open))),
+            Some((Sprite::GlintLeft, glint.scaled(1.0, open))),
+            Some((Sprite::EyeOpenRight, eyes.scaled(1.0, open))),
+            Some((Sprite::GlintRight, glint.scaled(1.0, open))),
+        ],
+        None => [
+            Some(cheeks),
+            Some(mouth),
+            Some((Sprite::EyeClosedLeft, eyes)),
+            Some((Sprite::EyeClosedRight, eyes)),
+            None,
+            None,
+        ],
+    }
+}
+
+/// The shell and the face, moved as one.
+fn head(x: f32, y: f32, look: Look) -> impl Iterator<Item = Part> {
+    let face = face(look, Some(1.0)).into_iter().flatten();
+    std::iter::once((Sprite::Shell, Place::REST))
+        .chain(face)
+        .map(move |(sprite, place)| {
+            let place = Place {
+                x: place.x + x,
+                y: place.y + y,
+                ..place
+            };
+            (sprite, place)
+        })
+}
+
+/// How far down he stands when there is no chest under him.
+const FLOOR: f32 = 270.0;
+/// How far up his body is on the chest, with his eyes open.
+const UPRIGHT: f32 = -24.0;
+/// How far his inner legs turn out as he stands up.
+const LEGS_OUT: f32 = 8.11;
+
+fn standing() -> [Part; 3] {
+    [
+        (Sprite::Legs, Place::lifted(FLOOR)),
+        (Sprite::LegLeft, Place::lifted(FLOOR).turned(-LEGS_OUT)),
+        (Sprite::LegRight, Place::lifted(FLOOR).turned(LEGS_OUT)),
+    ]
+}
+
+const CHEST: [Part; 4] = [
+    (Sprite::ChestBase, Place::REST),
+    (Sprite::MetalBase, Place::REST),
+    (Sprite::ChestLid, Place::REST),
+    (Sprite::MetalLid, Place::REST),
+];
+
+/// The lid from inside, standing `open` times as high as it lies.
+fn lid_up(open: f32) -> [Part; 3] {
+    let place = Place::lifted(606.0 - (400.0 + 193.7 * open)).scaled(0.955, open);
+    [
+        (Sprite::ChestLid, place),
+        (Sprite::BandsLid, place),
+        (Sprite::LidHollow, place),
+    ]
+}
+
+fn wave(at: f32) -> f32 {
+    let whole = WAVE.as_millis() as f32;
+    if at <= 0.0 || at >= whole {
+        return 0.0;
+    }
+    32.0 * (TAU * at / whole).sin().powi(2)
+}
+
+/// Where he looks while nobody points anywhere: to the right, at the list
+/// beside him.
+pub(super) const AHEAD: Look = (0.45, 0.35);
+
+/// Where the one eye looks in a picture that nobody points at.
+pub(super) const PEEKS_AT: Look = (-0.7, 0.4);
+
+/// He sits on his chest and holds what was used last.
+pub(super) fn waiting(holds: Holds, look: Look, at: f32) -> Vec<Part> {
+    let (left, right) = (SHOULDER_LEFT, SHOULDER_RIGHT);
+    let mut picture = CHEST.to_vec();
+    picture.extend([
+        (Sprite::Legs, Place::REST),
+        (Sprite::LegLeft, Place::lifted(UPRIGHT).turned(-LEGS_OUT)),
+        (Sprite::LegRight, Place::lifted(UPRIGHT).turned(LEGS_OUT)),
+        arm(Side::Left, left.0, left.1 + UPRIGHT, 102.0 + wave(at)),
+        held(holds, right.0, right.1 + UPRIGHT, -102.0),
+        arm(Side::Right, right.0, right.1 + UPRIGHT, -102.0),
+    ]);
+    picture.extend(head(0.0, UPRIGHT, look));
+    picture
+}
+
+/// One eye of the sleeping Ferris that has a look: which, how far it is
+/// open, and where it looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Peek {
+    pub(super) side: Side,
+    pub(super) open: f32,
+    pub(super) look: Look,
+}
+
+/// Late in the evening he sleeps, and at most one eye is open.
+pub(super) fn sleeping(peek: Option<Peek>) -> Vec<Part> {
+    let mut picture = CHEST.to_vec();
+    picture.extend(
+        [
+            Sprite::Legs,
+            Sprite::LegLeft,
+            Sprite::LegRight,
+            Sprite::ArmLeft,
+            Sprite::ArmRight,
+            Sprite::Shell,
+            Sprite::Cheeks,
+            Sprite::Mouth,
+        ]
+        .map(|sprite| (sprite, Place::REST)),
+    );
+    for (side, closed, open, glint) in [
+        (
+            Side::Left,
+            Sprite::EyeClosedLeft,
+            Sprite::EyeOpenLeft,
+            Sprite::GlintLeft,
+        ),
+        (
+            Side::Right,
+            Sprite::EyeClosedRight,
+            Sprite::EyeOpenRight,
+            Sprite::GlintRight,
+        ),
+    ] {
+        match peek.filter(|peek| peek.side == side && peek.open > 0.0) {
+            Some(peek) => {
+                let lid = 0.1 + 0.9 * ease_out(peek.open);
+                let looks = Place::at(peek.look.0 * 24.0, peek.look.1 * 20.0);
+                picture.push((open, Place::REST.scaled(1.0, lid)));
+                picture.push((glint, looks.scaled(1.0, lid)));
+            }
+            None => picture.push((closed, Place::REST)),
+        }
+    }
+    picture.extend(
+        [Sprite::FirstZ, Sprite::SecondZ, Sprite::ThirdZ].map(|sprite| (sprite, Place::REST)),
+    );
+    picture
+}
+
+/// He holds the empty chest upside down over his head, and a moth is all
+/// that comes out.
+pub(super) fn upside_down(at: f32) -> Vec<Part> {
+    let whole = SHAKE_OUT.as_millis() as f32;
+    let at = if at < whole { at } else { 0.0 };
+    let shake = 7.0 * swing(at, 3.0, 480.0);
+    let over = |parts: Vec<Part>| {
+        let overturned = Together {
+            y: -290.0,
+            turn: 180.0,
+            scale: 0.84,
+            around: (500.0, 600.0),
+            ..Together::REST
+        };
+        let shaken = Together {
+            turn: shake,
+            around: (500.0, 300.0),
+            ..Together::REST
+        };
+        shaken.moves(overturned.moves(parts).collect())
+    };
+
+    let flies = at > 120.0;
+    let loop_at = TAU * ease_in_out(between(at, 120.0, whole));
+    let moth = (
+        850.0 - 330.0 * (1.0 - loop_at.cos()) / 2.0 + 70.0 * loop_at.sin(),
+        96.0 - 150.0 * (loop_at / 2.0).sin().powi(2) + 30.0 * (2.0 * loop_at).sin(),
+    );
+    // The wings take twelve steps a second, whatever the display does.
+    let folded = flies && (at * 12.0 / 1000.0) as u32 % 2 == 1;
+    let lean = 24.0 - if flies { 40.0 * loop_at.sin() } else { 0.0 };
+    let moth_at = Place::at(moth.0, moth.1).turned(lean);
+
+    // His eyes follow it.
+    let gaze = (moth.0 + 100.0 - 500.0, moth.1 + 100.0 - 560.0);
+    let far = gaze.0.hypot(gaze.1).max(420.0);
+
+    let [lid, _, hollow] = lid_up(1.35);
+    let mut picture: Vec<Part> = over(vec![lid, hollow]).collect();
+    picture.extend(standing());
+    picture.extend(over(vec![
+        (Sprite::ChestBase, Place::REST),
+        (Sprite::MetalBase, Place::REST),
+    ]));
+    picture.extend([
+        arm(Side::Left, 256.0, 520.0 + shake * 3.0, 124.0 + shake),
+        arm(Side::Right, 744.0, 520.0 - shake * 3.0, -124.0 + shake),
+    ]);
+    picture.extend(head(0.0, FLOOR, (gaze.0 / far, gaze.1 / far)));
+    picture.extend([
+        (
+            Sprite::MothWings,
+            moth_at.scaled(if folded { 0.5 } else { 1.0 }, 1.0),
+        ),
+        (Sprite::MothBody, moth_at),
+    ]);
+    picture
+}
+
+/// His pillow and his mug stand outside, the chest is open and empty, and he
+/// holds the key to it.
+pub(super) fn made_room(at: f32) -> Vec<Part> {
+    let (left, right) = (SHOULDER_LEFT.0, SHOULDER_RIGHT.0);
+    let mug = Together {
+        x: -672.0,
+        y: 536.0,
+        scale: 0.9,
+        around: (150.0, 150.0),
+        ..Together::REST
+    };
+    let pillow = Together {
+        x: -430.0,
+        y: 424.0,
+        scale: 0.96,
+        around: (200.0, 200.0),
+        ..Together::REST
+    };
+    let chest = Together {
+        x: 1010.0,
+        ..Together::REST
+    };
+    let mut open = lid_up(1.5).to_vec();
+    open.extend([
+        (Sprite::ChestBase, Place::REST),
+        (Sprite::MetalBase, Place::REST),
+    ]);
+
+    let mut picture: Vec<Part> = mug.moves(vec![(Sprite::Mug, Place::REST)]).collect();
+    picture.extend(pillow.moves(vec![
+        (Sprite::Pillow, Place::REST),
+        (Sprite::PillowStripes, Place::REST),
+    ]));
+    picture.extend(standing());
+    picture.extend([
+        arm(Side::Left, left, 571.0, 112.0 + wave(at)),
+        held(Holds::Key, right, 560.0, -104.0),
+        arm(Side::Right, right, 560.0, -104.0),
+    ]);
+    picture.extend(head(0.0, FLOOR, (0.2, 0.1)));
+    picture.extend(chest.moves(open));
+    picture
+}
+
+/// He balances a starfish on his head.
+pub(super) fn star_is_taken(at: f32) -> Vec<Part> {
+    let whole = WOBBLE.as_millis() as f32;
+    let wobble = swing(at, 2.0, whole);
+    // He steps after it a moment later.
+    let step = 26.0 * swing(at - 60.0, 2.0, whole - 60.0);
+    let star = Together {
+        x: step,
+        turn: 11.0 * wobble,
+        around: (500.0, 345.0),
+        ..Together::REST
+    };
+    let mut picture = standing().to_vec();
+    picture.extend([
+        arm(Side::Left, 262.0 + step, 545.0, 124.0 + 6.0 * wobble),
+        arm(Side::Right, 738.0 + step, 545.0, -124.0 + 6.0 * wobble),
+    ]);
+    picture.extend(star.moves(vec![
+        (Sprite::Star, Place::at(300.0, -16.0)),
+        (Sprite::StarFace, Place::at(300.0, -16.0)),
+    ]));
+    picture.extend(head(step, FLOOR, (0.5 * wobble, -1.0)));
+    picture
+}
+
+/// The part of the canvas a starfish without him takes up.
+pub(super) const STAR: View = View {
+    left: 0.0,
+    width: 400.0,
+    height: 400.0,
+};
+
+/// The same starfish without him, for the first star somebody gives. It
+/// stands on its own feet.
+pub(super) fn first_star(at: f32) -> Vec<Part> {
+    let star = Together {
+        turn: 11.0 * swing(at, 2.0, WOBBLE.as_millis() as f32),
+        around: (200.0, 361.0),
+        ..Together::REST
+    };
+    star.moves(vec![
+        (Sprite::Star, Place::REST),
+        (Sprite::StarFace, Place::REST),
+    ])
+    .collect()
+}
+
+/// How far the lid is up as the ride begins.
+const LID_UP: f32 = 9.0;
+
+/// `at` milliseconds into the ride on the lid, before [`RIDE`]: it comes
+/// down (0 to 180), he dips (180 to 340), lays his claws down (280 to 500)
+/// and shuts his eyes (390 to 460), and the three Z come up (460 to 640).
+/// What follows is the asleep frame.
+pub(super) fn riding(at: f32) -> Vec<Part> {
+    let up = 1.0 - ease_in(between(at, 0.0, 180.0));
+    let dip = if at < 180.0 {
+        0.0
+    } else if at < 240.0 {
+        ease_out(between(at, 180.0, 240.0))
+    } else {
+        1.0 - ease_in_out(between(at, 240.0, 340.0))
+    };
+    let awake = 1.0 - ease_out(between(at, 180.0, 500.0));
+    let y = UPRIGHT * awake + 12.0 * dip;
+    let claws = 102.0 * (1.0 - ease_in_out(between(at, 280.0, 500.0)));
+    // The claws come down behind the belly, as they went up.
+    let back = -280.0 * (1.0 - ease_out(between(at, 380.0, 500.0)));
+    let eyes = (at < 460.0).then(|| 1.0 - 0.9 * ease_in(between(at, 390.0, 460.0)));
+
+    let lid = Together {
+        turn: -LID_UP * up,
+        // The left end of the lid, where the hinge is.
+        around: (136.0, 594.0),
+        ..Together::REST
+    };
+
+    let mut picture = Vec::new();
+    if up > 0.0 {
+        // The wedge is drawn for the lid as it stands at first. It turns on
+        // with it and sinks behind the chest, so that the lid touches it all
+        // the way, and it fades as the line between lid and chest is left.
+        let wedge = Together {
+            turn: LID_UP * (1.0 - up),
+            ..lid
+        };
+        let opacity = between(up, 0.0, 0.25);
+        picture.extend(wedge.moves(vec![(
+            Sprite::Gap,
+            Place {
+                opacity,
+                ..Place::REST
+            },
+        )]));
+    }
+    picture.extend([
+        (Sprite::ChestBase, Place::REST),
+        (Sprite::MetalBase, Place::REST),
+    ]);
+    let mut on_the_lid = vec![
+        (Sprite::ChestLid, Place::REST),
+        (Sprite::MetalLid, Place::REST),
+        (Sprite::Legs, Place::REST),
+        (Sprite::LegLeft, Place::lifted(y).turned(-LEGS_OUT * awake)),
+        (Sprite::LegRight, Place::lifted(y).turned(LEGS_OUT * awake)),
+        (Sprite::ArmLeft, Place::lifted(y + back).turned(claws)),
+        (Sprite::ArmRight, Place::lifted(y + back).turned(-claws)),
+        (
+            Sprite::Shell,
+            Place::lifted(y).scaled(1.0, 1.0 - 0.05 * dip),
+        ),
+    ];
+    on_the_lid.extend(
+        face((0.0, 0.0), eyes)
+            .into_iter()
+            .flatten()
+            .map(|(sprite, place)| {
+                (
+                    sprite,
+                    Place {
+                        y: place.y + y,
+                        ..place
+                    },
+                )
+            }),
+    );
+    picture.extend(lid.moves(on_the_lid));
+    for (number, sprite) in [Sprite::FirstZ, Sprite::SecondZ, Sprite::ThirdZ]
+        .into_iter()
+        .enumerate()
+    {
+        let begins = 460.0 + 50.0 * number as f32;
+        let opacity = between(at, begins, begins + 80.0);
+        if opacity > 0.0 {
+            picture.push((
+                sprite,
+                Place {
+                    opacity,
+                    ..Place::REST
+                },
+            ));
+        }
+    }
+    picture
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Motion = (&'static str, Duration, fn(f32) -> Vec<Part>);
+
+    /// Every motion that begins and ends with the still picture.
+    const MOTIONS: [Motion; 6] = [
+        ("with a plug", WAVE, |at| waiting(Holds::Plug, AHEAD, at)),
+        ("with a globe", WAVE, |at| waiting(Holds::Globe, AHEAD, at)),
+        ("with a key", WAVE, |at| waiting(Holds::Key, AHEAD, at)),
+        ("upside down", SHAKE_OUT, upside_down),
+        ("made room", WAVE, made_room),
+        ("star", WOBBLE, star_is_taken),
+    ];
+
+    /// The one without him.
+    const FIRST_STAR: Motion = ("first star", WOBBLE, first_star);
+
+    fn whole(time: Duration) -> f32 {
+        time.as_millis() as f32
+    }
+
+    /// Where `point` of a sprite is once the sprite stands in its place.
+    fn seen((sprite, place): Part, point: (f32, f32)) -> (f32, f32) {
+        let (middle_x, middle_y) = sprite.middle();
+        let (x, y) = turned(
+            (point.0 - middle_x) * place.scale.0,
+            (point.1 - middle_y) * place.scale.1,
+            place.turn,
+        );
+        (middle_x + place.x + x, middle_y + place.y + y)
+    }
+
+    fn apart(a: (f32, f32), b: (f32, f32)) -> f32 {
+        (a.0 - b.0).hypot(a.1 - b.1)
+    }
+
+    fn part(picture: &[Part], sprite: Sprite) -> Part {
+        let found = picture.iter().find(|(own, _)| *own == sprite);
+        *found.unwrap_or_else(|| panic!("no {sprite:?}"))
+    }
+
+    /// How far any corner of a sprite moves from one picture to the next.
+    fn step(before: Part, after: Part) -> f32 {
+        let (left, top, width, height) = before.0.frame();
+        [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
+            .map(|(x, y)| (left + x * width, top + y * height))
+            .map(|corner| apart(seen(before, corner), seen(after, corner)))
+            .into_iter()
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn every_motion_begins_and_ends_with_the_still_picture() {
+        for (name, time, picture) in MOTIONS.into_iter().chain([FIRST_STAR]) {
+            let still = picture(0.0);
+            assert_eq!(picture(whole(time)), still, "{name}");
+            assert_eq!(picture(whole(time) + 500.0), still, "{name}");
+            assert_ne!(picture(whole(time) * 0.3), still, "{name} moves");
+        }
+    }
+
+    /// A millisecond before the end nothing is left to jump, and a
+    /// millisecond after the beginning nothing has jumped.
+    #[test]
+    fn nothing_jumps_from_one_moment_to_the_next() {
+        // In units per millisecond. The fastest thing there is are the claws
+        // as they are drawn back, behind the belly, where they are hidden.
+        const FASTEST: f32 = 13.5;
+        let mut motions = MOTIONS.to_vec();
+        motions.push(FIRST_STAR);
+        motions.push(("the ride", RIDE - Duration::from_millis(1), riding));
+        for (name, time, picture) in motions {
+            for at in 0..time.as_millis() as u32 + 2 {
+                let before = picture(at as f32);
+                for after in picture(at as f32 + 1.0) {
+                    let sprite = after.0;
+                    // Two wings that beat, and an eye that is shut or open.
+                    if matches!(sprite, Sprite::MothWings) {
+                        continue;
+                    }
+                    match before.iter().find(|(own, _)| *own == sprite) {
+                        Some(&before) => {
+                            let moved = step(before, after);
+                            assert!(moved < FASTEST, "{name}: {sprite:?} at {at}: {moved}");
+                            let faded = (before.1.opacity - after.1.opacity).abs();
+                            assert!(faded < 0.05, "{name}: {sprite:?} at {at}: {faded}");
+                        }
+                        None => assert!(
+                            after.1.opacity < 0.05
+                                || matches!(sprite, Sprite::EyeClosedLeft | Sprite::EyeClosedRight),
+                            "{name}: {sprite:?} comes out of nowhere at {at}"
+                        ),
+                    }
+                }
+            }
+        }
+    }
+
+    /// The wings beat twelve times a second and no faster.
+    #[test]
+    fn the_wings_of_the_moth_take_twelve_steps_a_second() {
+        let folded = |at: u32| part(&upside_down(at as f32), Sprite::MothWings).1.scale.0 < 1.0;
+        let steps = (0..1200).filter(|at| folded(*at) != folded(at + 1)).count();
+        assert!((10..=14).contains(&steps), "{steps} in 1200 ms");
+        // The body does not beat.
+        for at in 0..1200 {
+            let body = part(&upside_down(at as f32), Sprite::MothBody);
+            assert_eq!(body.1.scale, (1.0, 1.0));
+        }
+    }
+
+    /// An arm hangs on the shell, whatever the claw does.
+    #[test]
+    fn arms_stay_at_the_shoulders() {
+        let shoulder = |picture: &[Part], side| {
+            let (sprite, x) = match side {
+                Side::Left => (Sprite::ArmLeft, 174.6),
+                Side::Right => (Sprite::ArmRight, -174.6),
+            };
+            let (middle_x, middle_y) = sprite.middle();
+            let shell = part(picture, Sprite::Shell).1;
+            let at = seen(part(picture, sprite), (middle_x + x, middle_y - 13.5));
+            (at.0 - shell.x, at.1 - shell.y)
+        };
+        for (name, time, picture) in MOTIONS {
+            for side in [Side::Left, Side::Right] {
+                let still = shoulder(&picture(0.0), side);
+                for at in (0..time.as_millis() as u32).step_by(5) {
+                    let moved = apart(shoulder(&picture(at as f32), side), still);
+                    // Shaking the chest lifts and drops his shoulders, by
+                    // less than the arm reaches behind the shell.
+                    let gives = if name == "upside down" { 21.5 } else { 0.1 };
+                    assert!(moved < gives, "{name}, {side:?} at {at}: {moved}");
+                }
+            }
+        }
+    }
+
+    /// What he holds stays in the claw: its grip is where the claw closes.
+    #[test]
+    fn the_thing_stays_in_the_claw() {
+        for holds in [Holds::Plug, Holds::Globe, Holds::Key] {
+            let picture = waiting(holds, AHEAD, 0.0);
+            let (thing, reach) = holds.grip();
+            let claw = part(&picture, Sprite::ArmRight);
+            let (middle_x, middle_y) = Sprite::ArmRight.middle();
+            // From the middle of the arm to its claw, over the shoulder.
+            let closes = seen(claw, (middle_x - 174.6 + 75.7, middle_y - 13.5 + 162.0));
+            let grip = seen(part(&picture, thing), thing.middle());
+            let away = apart(closes, grip);
+            assert!((away - reach.abs()).abs() < 0.5, "{holds:?}: {away}");
+        }
+    }
+
+    /// The lid turns around its hinge, the dark wedge touches it all the
+    /// way, and he goes along with it.
+    #[test]
+    fn the_ride_leaves_no_gap() {
+        const HINGE: (f32, f32) = (136.0, 594.0);
+        for at in 0..180 {
+            let picture = riding(at as f32);
+            let lid = part(&picture, Sprite::ChestLid);
+            assert!(apart(seen(lid, HINGE), HINGE) < 0.01, "at {at}");
+            // Drawn for a lid that is nine degrees up, the wedge has turned
+            // as far as the lid since then.
+            let wedge = part(&picture, Sprite::Gap);
+            let turned = wedge.1.turn - lid.1.turn;
+            assert!((turned - LID_UP).abs() < 0.01, "at {at}: {turned}");
+            assert!(apart(seen(wedge, HINGE), HINGE) < 0.01, "at {at}");
+            // The legs stand on the lid, and the body on the legs.
+            for sprite in [Sprite::MetalLid, Sprite::Legs] {
+                assert_eq!(part(&picture, sprite).1, lid.1, "{sprite:?} at {at}");
+            }
+        }
+        // The body and the inner legs go up and down together.
+        for at in 180..640 {
+            let picture = riding(at as f32);
+            let up = |sprite| part(&picture, sprite).1.y;
+            assert_eq!(up(Sprite::Shell), up(Sprite::LegLeft), "at {at}");
+            assert_eq!(up(Sprite::Shell), up(Sprite::Mouth), "at {at}");
+        }
+    }
+
+    /// The ride begins with his eyes open and ends with the asleep frame.
+    #[test]
+    fn the_ride_leads_from_awake_to_asleep() {
+        let begins = riding(0.0);
+        part(&begins, Sprite::EyeOpenLeft);
+        assert!(!begins.iter().any(|(sprite, _)| *sprite == Sprite::FirstZ));
+        let ends = riding(whole(RIDE) - 1.0);
+        for asleep in super::super::Pose::Asleep.picture() {
+            let last = part(&ends, asleep.0);
+            assert!(step(last, asleep) < 1.0, "{:?}", asleep.0);
+            assert!((last.1.opacity - 1.0).abs() < 0.05, "{:?}", asleep.0);
+        }
+        for at in 455..465 {
+            let eyes = riding(at as f32);
+            let open = eyes.iter().any(|(own, _)| *own == Sprite::EyeOpenLeft);
+            let shut = eyes.iter().any(|(own, _)| *own == Sprite::EyeClosedLeft);
+            assert!(open != shut, "one of the two");
+        }
+    }
+
+    /// His eyes do not leave the shell, wherever he looks.
+    #[test]
+    fn eyes_stay_in_the_face() {
+        for look in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), AHEAD] {
+            let picture = waiting(Holds::Key, look, 0.0);
+            let eye = part(&picture, Sprite::EyeOpenLeft).1;
+            let glint = part(&picture, Sprite::GlintLeft).1;
+            assert!(eye.x.abs() <= 26.0 && (eye.y - UPRIGHT).abs() <= 15.0);
+            // The glint goes further than the eye and stays inside it.
+            assert!((glint.x - eye.x).hypot(glint.y - eye.y) <= 15.0);
+        }
+    }
+
+    /// One eye has a look, the other one sleeps on.
+    #[test]
+    fn asleep_one_eye_at_most_is_open() {
+        let has = |picture: &[Part], sprite| picture.iter().any(|(own, _)| *own == sprite);
+        let still = sleeping(None);
+        assert!(!has(&still, Sprite::EyeOpenLeft) && !has(&still, Sprite::EyeOpenRight));
+        for (side, open, shut) in [
+            (Side::Left, Sprite::EyeOpenLeft, Sprite::EyeClosedRight),
+            (Side::Right, Sprite::EyeOpenRight, Sprite::EyeClosedLeft),
+        ] {
+            let look = (0.5, 0.5);
+            let peeks = sleeping(Some(Peek {
+                side,
+                open: 1.0,
+                look,
+            }));
+            assert!(has(&peeks, open) && has(&peeks, shut), "{side:?}");
+            assert_eq!(peeks.len(), still.len() + 1, "and a glint");
+            let shut_again = sleeping(Some(Peek {
+                side,
+                open: 0.0,
+                look,
+            }));
+            assert_eq!(shut_again, still);
+        }
+    }
+}

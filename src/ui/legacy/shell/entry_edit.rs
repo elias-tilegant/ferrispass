@@ -325,8 +325,15 @@ impl AppShell {
         let outcome = self.state.clone().update(cx, |state, cx| {
             state.save_entry_edit(opened, &typed, folder, bring_back, cx)
         });
+        let new_password = match &outcome {
+            Ok(EditOutcome::Done(done)) if done.new_password => Some(opened.entry_id().to_string()),
+            _ => None,
+        };
         if outcome.is_ok() {
             self.entry_edit.deleted = None;
+        }
+        if let Some((id, view)) = new_password.zip(self.main_view.as_ref()) {
+            view.update(cx, |view, cx| view.password_saved(&id, cx));
         }
         match outcome {
             Ok(EditOutcome::Done(done)) => {

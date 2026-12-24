@@ -33,6 +33,13 @@ fn history_of(versions: Vec<Entry>) -> History {
     history
 }
 
+/// The earlier versions of an entry from the one the last change replaced to
+/// the oldest, for a list somebody reads.
+pub(crate) fn newest_first(entry: &Entry) -> impl Iterator<Item = &Entry> {
+    let history = entry.history.iter();
+    history.flat_map(|history| history.get_entries().iter().rev())
+}
+
 /// Take an entry out of the database and leave the record that it was deleted.
 /// Nothing of its history stays, so the order the library's own call puts it
 /// in does not matter here.

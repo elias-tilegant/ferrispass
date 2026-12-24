@@ -283,6 +283,31 @@ fn the_password_leads_from_behind_the_lock_to_the_question(cx: &mut TestAppConte
     assert_eq!(app.saved().num_entries(), 2);
 }
 
+/// A key file that only lies next to the vault is no part of the key it was
+/// opened with. The lock screen looks for one after it is up and once more
+/// with the password, and neither may take it here.
+#[gpui::test]
+fn the_password_alone_is_enough_beside_a_foreign_key_file(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "the_password_alone_is_enough_beside_a_foreign_key_file",
+    ) {
+        return;
+    }
+    let app = bench(cx);
+    std::fs::write(app.path.with_extension("keyx"), b"for something else").expect("the key file");
+    app.change_both(true, cx);
+    app.save(cx);
+    cx.update(|cx| lock_service::lock_all(LockReason::Idle, cx));
+    cx.run_until_parked();
+    app.click("locked-unlock-unsaved", cx);
+    app.type_in_the_password_field("pw", cx);
+    cx.simulate_keystrokes(app.main, "enter");
+    cx.run_until_parked();
+    app.click("apply-resolution", cx);
+    app.is_saved(cx);
+}
+
 /// The other program made the file much slower to unlock. FerrisPass doesn't
 /// pay that on its own, and the way to allow it is the one the text names:
 /// lock, unlock, and answer there. The save after it asks nothing more.

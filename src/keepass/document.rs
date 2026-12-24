@@ -4,12 +4,14 @@ use crate::keepass::history::{self, archive};
 use crate::keepass::merge::GENERATED_CUSTOM_DATA;
 use crate::keepass::repository::{find_entry_id, find_group_id, snapshot_with_icons};
 use crate::keepass::save_trouble::SaveTrouble;
+use chrono::{DateTime, Utc};
 use keepass::{
     Database, DatabaseKey,
-    db::{EntryMut, GroupId, fields},
+    db::{EntryMut, GroupId, Times, fields},
 };
 use sha2::{Digest as _, Sha256};
 use std::{
+    collections::HashMap,
     fmt, fs,
     io::{self, Read as _, Write as _},
     path::{Path, PathBuf},
@@ -22,6 +24,7 @@ use zeroize::Zeroizing;
 
 mod changed_file;
 mod entry_edit;
+mod folders;
 mod health;
 mod master_key;
 
@@ -122,6 +125,35 @@ pub struct VaultDocument {
     /// last saved. Shared with background save payloads so a completed save
     /// advances the baseline before a queued save snapshots again.
     storage: Arc<Mutex<Option<StorageState>>>,
+}
+
+/// When an entry was last changed, when it expires, and how many earlier
+/// versions of it the file keeps. The times are times and not words, so that
+/// the screen that shows them words them in its own language, for the day on
+/// which it does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EntryTimes {
+    pub changed_at: Option<DateTime<Utc>>,
+    /// Only for an entry that is set to expire. KeePass programs write some
+    /// date into every entry and say in a second field whether it counts.
+    pub expires_at: Option<DateTime<Utc>>,
+    pub earlier_versions: usize,
+}
+
+/// An earlier version of an entry, without any of its values. The password
+/// it had is read by its number, and only for a button somebody presses
+/// ([`VaultDocument::version_secret`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EntryVersion {
+    /// 0 is the version the last change replaced, whichever program wrote the
+    /// file (`keepass::history`). The number holds only until the entry
+    /// changes: every edit puts a new version on top.
+    pub number: usize,
+    pub changed_at: Option<DateTime<Utc>>,
+    pub has_password: bool,
+    /// The version after this one has another password, so this is where a
+    /// password that is gone today can be found.
+    pub password_replaced: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -387,6 +419,68 @@ impl VaultDocument {
         Some(Zeroizing::new(value.get().clone()))
     }
 
+    /// The times of every entry in the vault, deleted ones included, by the
+    /// entry's id. One walk over the file, for a list that shows them all.
+    pub fn entry_times(&self) -> HashMap<String, EntryTimes> {
+        self.database
+            .iter_all_entries()
+            .map(|entry| {
+                let times = EntryTimes {
+                    changed_at: entry.times.last_modification.map(|at| at.and_utc()),
+                    expires_at: expires_at(&entry.times),
+                    earlier_versions: entry
+                        .history
+                        .as_ref()
+                        .map_or(0, |history| history.get_entries().len()),
+                };
+                (entry.id().to_string(), times)
+            })
+            .collect()
+    }
+
+    /// The earlier versions of an entry, newest first. Empty for an entry
+    /// that never changed and for an unknown id. It says which versions had
+    /// a password and which password was replaced, and holds none of them.
+    pub fn versions(&self, entry_id: &str) -> Vec<EntryVersion> {
+        let Some(entry) = self
+            .database
+            .iter_all_entries()
+            .find(|e| e.id().to_string() == entry_id)
+        else {
+            return Vec::new();
+        };
+        let mut newer = entry.get_password().unwrap_or_default();
+        history::newest_first(&entry)
+            .enumerate()
+            .map(|(number, version)| {
+                let password = version.get_password().unwrap_or_default();
+                let replaced = !password.is_empty() && password != newer;
+                newer = password;
+                EntryVersion {
+                    number,
+                    changed_at: version.times.last_modification.map(|at| at.and_utc()),
+                    has_password: !password.is_empty(),
+                    password_replaced: replaced,
+                }
+            })
+            .collect()
+    }
+
+    /// The password an earlier version of an entry had, by the number
+    /// [`Self::versions`] gave it. For a button somebody presses: nothing
+    /// calls it to fill a list or a name. `None` for an unknown id or number
+    /// and for a version without a password. Wiped on drop, like the
+    /// password of today.
+    pub fn version_secret(&self, entry_id: &str, number: usize) -> Option<Zeroizing<String>> {
+        let entry = self
+            .database
+            .iter_all_entries()
+            .find(|e| e.id().to_string() == entry_id)?;
+        let version = history::newest_first(&entry).nth(number)?;
+        let password = version.get_password()?;
+        (!password.is_empty()).then(|| Zeroizing::new(password.to_owned()))
+    }
+
     /// Raw `otp` field of an entry - `otpauth://...` URL or bare secret.
     /// Used to prefill the Edit modal so the user can change/remove it.
     /// Returns `None` if the entry has no OTP set.
@@ -411,6 +505,20 @@ impl VaultDocument {
     pub fn totp_for_entry(&self, entry_id: &str) -> Option<OtpDisplay> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
         self.totp_for_entry_at(entry_id, now)
+    }
+
+    /// Whether somebody has switched the recycle bin of this vault off. A
+    /// vault that says nothing about it has not been asked yet, and gets one
+    /// with the first entry that is deleted.
+    pub fn trash_is_off(&self) -> bool {
+        self.database.meta.recyclebin_enabled == Some(false)
+    }
+
+    /// How long a one-time code of this entry holds, usually 30 seconds.
+    /// `None` when it has none, or a seed nobody can read.
+    pub fn code_period(&self, entry_id: &str) -> Option<Duration> {
+        self.totp_for_entry_at(entry_id, Duration::ZERO)
+            .map(|otp| otp.period)
     }
 
     /// The TOTP code of an entry at `now`, the time since 1970, and how long
@@ -780,8 +888,8 @@ impl VaultDocument {
     ) -> Result<(), MutationError> {
         let entry_id =
             find_entry_id(&self.database, entry_id_str).ok_or(MutationError::EntryNotFound)?;
-        let target_id = find_group_id(&self.database, target_group_id_str)
-            .ok_or(MutationError::GroupNotFound)?;
+        // A sync can have put it into the trash since somebody chose it.
+        let target_id = self.folder_outside_trash(target_group_id_str)?;
         let mut entry = self
             .database
             .entry_mut(entry_id)
@@ -918,8 +1026,9 @@ impl VaultDocument {
 
     /// Create a new group under `parent_id_str` and return its stringified id.
     /// Trims the name and rejects empty values up front so we don't end up
-    /// with anonymous rows in the sidebar. Caller is expected to schedule a
-    /// background save afterwards.
+    /// with anonymous rows in the sidebar. A parent in the trash is refused:
+    /// a sync can have put it there since somebody chose it. Caller is
+    /// expected to schedule a background save afterwards.
     pub fn create_group(
         &mut self,
         parent_id_str: &str,
@@ -929,8 +1038,7 @@ impl VaultDocument {
         if name.is_empty() {
             return Err(MutationError::GroupNameEmpty);
         }
-        let parent_id =
-            find_group_id(&self.database, parent_id_str).ok_or(MutationError::GroupNotFound)?;
+        let parent_id = self.folder_outside_trash(parent_id_str)?;
         let mut parent = self
             .database
             .group_mut(parent_id)
@@ -944,8 +1052,9 @@ impl VaultDocument {
     }
 
     /// Rename an existing group. Empty names are rejected (would leave a
-    /// blank row in the sidebar). Bumps `last_modification` so other
-    /// KeePass clients see the change on the next sync.
+    /// blank row in the sidebar), and so is a group in the trash: it comes
+    /// back first. Bumps `last_modification` so other KeePass clients see the
+    /// change on the next sync.
     pub fn rename_group(
         &mut self,
         group_id_str: &str,
@@ -955,8 +1064,7 @@ impl VaultDocument {
         if new_name.is_empty() {
             return Err(MutationError::GroupNameEmpty);
         }
-        let group_id =
-            find_group_id(&self.database, group_id_str).ok_or(MutationError::GroupNotFound)?;
+        let group_id = self.folder_outside_trash(group_id_str)?;
         let mut group = self
             .database
             .group_mut(group_id)
@@ -1140,6 +1248,13 @@ impl VaultDocument {
         id
     }
 
+    /// Stands for a sync that brought `change`.
+    #[cfg(test)]
+    pub(crate) fn synced_for_test(&mut self, change: impl FnOnce(&mut Database)) {
+        change(&mut self.database);
+        self.refresh_snapshot();
+    }
+
     fn refresh_snapshot(&mut self) {
         // After every edit: an image whose last history version was just
         // trimmed away is now unreferenced, and every mutation path ends here.
@@ -1246,7 +1361,16 @@ const _: fn(&VaultDocument) = |document| {
     wipes_on_drop(document.password_for_entry(""));
     wipes_on_drop(document.custom_field_value("", ""));
     wipes_on_drop(document.otp_url_for_entry(""));
+    wipes_on_drop(document.version_secret("", 0));
 };
+
+/// When something with these times expires, for an entry that is set to.
+fn expires_at(times: &Times) -> Option<DateTime<Utc>> {
+    times
+        .expiry
+        .filter(|_| times.expires == Some(true))
+        .map(|at| at.and_utc())
+}
 
 impl fmt::Debug for EntryDraft {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -1397,6 +1521,8 @@ pub enum MutationError {
     EntryInRecycleBin,
     #[error("the group is in the Recycle Bin")]
     GroupInRecycleBin,
+    #[error("the group is not in the Recycle Bin")]
+    GroupNotInRecycleBin,
     /// It would replace that field, whatever is in it. Names a field every
     /// entry has, never one of the person's own.
     #[error("'{0}' is a built-in field, so no custom field can have this name")]
@@ -5089,5 +5215,130 @@ mod tests {
         open(&path).save_payload().save_to(&path).expect("save");
         expected.reverse();
         assert!(versions(open(&path).database()) == expected);
+    }
+
+    /// The passwords of the earlier versions by the numbers they are read by.
+    fn passwords_by_number(doc: &VaultDocument, id: &str) -> Vec<String> {
+        doc.versions(id)
+            .iter()
+            .map(|version| {
+                doc.version_secret(id, version.number)
+                    .expect("a password")
+                    .to_string()
+            })
+            .collect()
+    }
+
+    /// Three passwords one after the other, with a change in between that
+    /// leaves the password alone.
+    fn doc_with_three_passwords() -> (VaultDocument, String) {
+        let (db, id) = db_with_history(&[], (1, "first-pw"));
+        let snapshot = snapshot_from_database(&db);
+        let mut doc = VaultDocument::new(db, snapshot, "vault-pw".into(), None);
+        for password in ["second-pw", "third-pw"] {
+            doc.change_entry(&id, |draft| {
+                draft.password = Zeroizing::new(password.into());
+            })
+            .expect("update");
+        }
+        doc.toggle_starred(&id).expect("star");
+        (doc, id)
+    }
+
+    #[test]
+    fn earlier_versions_are_listed_newest_first_and_without_their_values() {
+        let (doc, id) = doc_with_three_passwords();
+        let versions = doc.versions(&id);
+        assert_eq!(
+            versions
+                .iter()
+                .map(|version| (
+                    version.number,
+                    version.has_password,
+                    version.password_replaced
+                ))
+                .collect::<Vec<_>>(),
+            [(0, true, false), (1, true, true), (2, true, true)],
+            "the star left the password alone, the two edits replaced it"
+        );
+        assert!(versions.iter().all(|version| version.changed_at.is_some()));
+        let shown = format!("{versions:?}");
+        for password in ["first-pw", "second-pw", "third-pw"] {
+            assert!(!shown.contains(password), "{shown}");
+        }
+        assert_eq!(doc.entry_times()[&id].earlier_versions, versions.len());
+    }
+
+    #[test]
+    fn the_password_of_an_earlier_version_is_read_by_its_number() {
+        let (doc, id) = doc_with_three_passwords();
+        let read = |number| {
+            doc.version_secret(&id, number)
+                .map(|password| password.to_string())
+        };
+        assert_eq!(read(0).as_deref(), Some("third-pw"), "before the star");
+        assert_eq!(read(1).as_deref(), Some("second-pw"));
+        assert_eq!(read(2).as_deref(), Some("first-pw"));
+        assert_eq!(read(3), None);
+        assert_eq!(doc.version_secret("nobody", 0), None);
+        assert!(doc.versions("nobody").is_empty());
+    }
+
+    /// The first one listed is the one the last change replaced, whichever
+    /// program wrote the file and whatever a clock said then: the list goes by
+    /// the same order as the limit that drops the oldest.
+    #[test]
+    fn the_version_replaced_last_is_listed_first_in_every_file() {
+        for order in FILE_ORDERS {
+            let (db, id) = db_with_history(&order, DAY_4);
+            let (_tmp, path) = written(&db);
+            let mut doc = open(&path);
+            let listed = ["pw-3", "pw-2", "pw-1"];
+            assert_eq!(passwords_by_number(&doc, &id), listed, "{order:?}");
+            doc.toggle_starred(&id).expect("star");
+            let listed = ["pw-4", "pw-3", "pw-2", "pw-1"];
+            assert_eq!(passwords_by_number(&doc, &id), listed, "{order:?}");
+        }
+        let (db, id) = db_with_history(&[DAY_1, AHEAD, DAY_2], DAY_4);
+        let (_tmp, path) = written(&db);
+        assert_eq!(
+            passwords_by_number(&open(&path), &id),
+            ["pw-2", "ahead", "pw-1"],
+            "a clock that was ahead once"
+        );
+        let days = [(1, "old"), (2, "old"), (3, "new")];
+        let (db, id) = db_with_history(&days, (4, "new"));
+        let (_tmp, path) = written(&db);
+        assert_eq!(
+            open(&path)
+                .versions(&id)
+                .iter()
+                .map(|version| version.password_replaced)
+                .collect::<Vec<_>>(),
+            [false, true, false],
+            "the change of day 3 replaced the password of day 2"
+        );
+    }
+
+    #[test]
+    fn a_date_of_expiry_counts_only_when_the_entry_is_set_to_expire() {
+        let mut db = Database::new();
+        let at = chrono::NaiveDate::from_ymd_opt(2027, 3, 31)
+            .and_then(|day| day.and_hms_opt(12, 0, 0))
+            .expect("a date");
+        let mut ids = Vec::new();
+        for expires in [Some(true), Some(false), None] {
+            let mut root = db.root_mut();
+            let mut entry = root.add_entry();
+            entry.times.expiry = Some(at);
+            entry.times.expires = expires;
+            ids.push(entry.id().to_string());
+        }
+        let snapshot = snapshot_from_database(&db);
+        let doc = VaultDocument::new(db, snapshot, "pw".into(), None);
+        let times = doc.entry_times();
+        assert_eq!(times[&ids[0]].expires_at, Some(at.and_utc()));
+        assert_eq!(times[&ids[1]].expires_at, None);
+        assert_eq!(times[&ids[2]].expires_at, None);
     }
 }

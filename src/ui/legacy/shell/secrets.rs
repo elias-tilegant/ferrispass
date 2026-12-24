@@ -335,12 +335,14 @@ impl AppShell {
         self.prompt_for_vault_path(window, cx);
     }
 
-    pub fn click_lock_vault(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn click_lock_vault(&mut self, click: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         // Same gate as Cmd+L: locking clears the editor, and the button and
         // the shortcut are the same action.
         if self.entry_draft_blocks_close(cx) {
             return;
         }
+        self.note_vault_on_screen(cx);
+        self.note_lock_click(click);
         lock_service::lock_all(LockReason::Click, cx);
     }
 }

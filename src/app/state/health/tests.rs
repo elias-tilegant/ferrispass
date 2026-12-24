@@ -56,18 +56,41 @@ impl AppState {
         sync_config::save_unlocked(&config(path, SyncProvider::SharePoint)).expect("saved");
     }
 
+    /// The vault at `path` does not come from SharePoint any more.
+    pub(crate) fn share_no_more_for_test(path: &Path) {
+        sync_config::delete(path).expect("deleted");
+    }
+
+    /// Shows another open vault and sets the one before it aside.
+    pub(crate) fn show_for_test(&mut self, vault: OpenVaultId) {
+        let path = self.open_vault_path(vault).expect("open").to_path_buf();
+        if self.active_vault_session_id != Some(vault.0) {
+            self.park_active();
+            assert!(self.unpark(&path));
+        }
+    }
+
+    /// An entry of any open vault, also one that is not on screen.
+    pub(crate) fn entry_in(&self, key: &EntryInVault) -> Option<&VaultEntry> {
+        let (_, document) = self.open_document(key.vault)?;
+        document.snapshot().find_entry(&key.id)
+    }
+
     pub(crate) fn lock_for_test(&mut self) {
         self.lock_vault_now();
     }
 
     /// The last save of a vault failed.
-    pub(crate) fn fail_save_for_test(&mut self, vault: OpenVaultId) {
+    pub(crate) fn fail_vault_save_for_test(&mut self, vault: OpenVaultId) {
         self.mark_vault_session_unpersisted(vault.0);
     }
 
     /// The next one went through.
     pub(crate) fn save_for_test(&mut self, vault: OpenVaultId) {
         self.mark_vault_session_persisted(vault.0);
+        if self.active_vault_session_id == Some(vault.0) {
+            self.save_status = SaveStatus::Saved;
+        }
     }
 
     /// Hides a notice as in a vault other people read.
@@ -319,6 +342,31 @@ fn a_vault_that_is_closed_alone_takes_everything_with_it() {
     assert_eq!(state.estimates_kept(), 1);
 }
 
+/// FerrisPass tries again by itself, every few seconds at first. What the page
+/// says about it does not change with every try.
+#[test]
+fn a_vault_stays_unsaved_during_another_try() {
+    let mut state = AppState::default();
+    let path = vault("again");
+    let id = open(&mut state, &path, &[("One", "one")]);
+    let tries = |state: &mut AppState| {
+        let save = QueuedSave::new(id.0);
+        state.saves_in_flight.insert(path.clone(), save);
+    };
+    state.fail_vault_save_for_test(id);
+    tries(&mut state);
+    assert_eq!(state.file_state(id), Some(FileState::Writing));
+    state.saves_in_flight.clear();
+    state.fail_save_for_test(SaveTrouble::NoRoom);
+    let failed = Some(FileState::Failed(SaveTrouble::NoRoom));
+    assert_eq!(state.file_state(id), failed);
+    tries(&mut state);
+    assert_eq!(state.file_state(id), failed);
+    state.saves_in_flight.clear();
+    state.save_for_test(id);
+    assert_eq!(state.file_state(id), Some(FileState::Written));
+}
+
 /// A lock takes the vault away from the window at once, but its document has
 /// to wait for the last save. What the page knew does not wait with it.
 #[test]
@@ -333,7 +381,7 @@ fn a_vault_that_waits_for_its_last_save_keeps_no_estimate() {
     assert_eq!(state.estimates_kept(), 1);
     let batch = state.next_to_estimate(&mut Vec::new());
     assert_eq!(batch.len(), 1);
-    state.fail_save_for_test(id);
+    state.fail_vault_save_for_test(id);
     state.quarantine_sessions_for_deferred_lock();
     let waiting = &state.deferred_lock_sessions[&id.0];
     assert_eq!(waiting.document.strengths_kept(), 0);
