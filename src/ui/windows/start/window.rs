@@ -18,10 +18,13 @@ use super::StartView;
 use crate::app::services::first_start::{self, LastPage};
 use crate::app::services::lock::{self, LockReason};
 use crate::app::{AppState, actions};
+use crate::platform::on_display;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::start::WINDOW;
 use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
 use crate::ui::windows::main;
+
+const TITLE: &str = "FerrisPass";
 
 /// Where the buttons of the window begin, and the middle of the low stage they
 /// are in. macOS draws them 14 pixels high whatever the text size is.
@@ -71,7 +74,7 @@ fn options(cx: &App) -> WindowOptions {
             cx,
         )),
         titlebar: Some(TitlebarOptions {
-            title: Some("FerrisPass".into()),
+            title: Some(TITLE.into()),
             appears_transparent: true,
             traffic_light_position: Some(point(
                 px(BUTTONS_LEFT),
@@ -80,6 +83,27 @@ fn options(cx: &App) -> WindowOptions {
         }),
         is_resizable: false,
         ..WindowOptions::default()
+    }
+}
+
+/// Gives the window the size of another text size, which the settings can
+/// change beside it. It stays on its display.
+pub(super) fn fit(window: &mut Window, cx: &mut App) {
+    let options = options(cx);
+    if let Some(bounds) = options.window_bounds {
+        window.resize(bounds.get_bounds().size);
+    }
+    let buttons = options.titlebar.and_then(|bar| bar.traffic_light_position);
+    if let Some(at) = buttons {
+        window.set_traffic_light_position(at);
+    }
+    // It is found by its title, which the main window has as well. That one
+    // stays where somebody has put it.
+    if is_the_only_one(cx) {
+        // GPUI hands the size to macOS a moment later, in the order in which
+        // such things were asked for.
+        cx.spawn(async |_| on_display::keep_on_display(TITLE))
+            .detach();
     }
 }
 
@@ -94,7 +118,14 @@ pub(super) fn open_with(state: Entity<AppState>, last_page: Rc<dyn LastPage>, cx
         // Somebody may ask twice before the window is there.
         let there = cx.update(|cx| handle(cx).filter(|window| cx.windows().contains(window)));
         if let Some(there) = there {
-            let _ = there.update(cx, |_, window, _| window.activate_window());
+            let _ = there.update(cx, |_, window, cx| {
+                // Whoever wanted the main window gets this one, and may have
+                // taken the way to it.
+                if actions::main_window(cx).is_none() {
+                    cx.set_global(actions::MainWindow(there));
+                }
+                window.activate_window();
+            });
             return;
         }
         cx.open_window(options, |window, cx| {
@@ -169,9 +200,17 @@ pub(crate) fn open_the_main_window(cx: &mut App) {
     crate::app::show_main_window(cx);
 }
 
-/// The same, and `then` once it is there: it may still be opening, and that is
-/// over by the next turn.
+/// The same, and `then` once it is there and in front: it may still be opening,
+/// and that is over by the next turn.
 pub(crate) fn with_the_main_window(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
     open_the_main_window(cx);
-    cx.spawn(async move |cx| cx.update(then)).detach();
+    cx.spawn(async move |cx| {
+        cx.update(|cx| {
+            if let Some(main) = actions::main_window(cx) {
+                let _ = main.update(cx, |_, window, _| window.activate_window());
+            }
+            then(cx);
+        });
+    })
+    .detach();
 }

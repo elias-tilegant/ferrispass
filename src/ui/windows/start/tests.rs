@@ -49,6 +49,10 @@ impl LastPage for Settings {
         }
     }
 
+    fn has_menu_bar_icon(&self, _: &App) -> bool {
+        true
+    }
+
     fn on_page(&self, _: bool, _: &mut App) {}
 
     fn can_open_at_login(&self) -> bool {

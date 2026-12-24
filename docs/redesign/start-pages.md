@@ -41,13 +41,14 @@ They are in `src/ui/ds/components/start/`, and the design gallery shows every pa
 - ⌘L locks, ⌘, opens the settings, and ⌘M is for the window in front, as everywhere.
 - A second ⌘Q loses changes that could not be saved. This window shows no notices, so the main window opens beside it and says so at the first one.
 - If the master password is changed in the settings while the page with the sheet is up, the one there was to copy down is gone, and the page says why.
-- If the shortcut could not be set up, "Another shortcut…" opens the settings where it is chosen. The new one can be tried here at once.
+- If the shortcut could not be set up or is switched off, "Another shortcut…" opens the settings where it is chosen. The new one can be tried here at once.
+- What somebody changes in the settings beside this window counts here too: the size of the text, the shortcut, the icon in the menu bar, Touch ID.
 
 The password for a file that exists is asked for by the rules of the lock screen and opened by the same code, `src/app/unlock/password.rs`, which the old window uses too. There is no Touch ID on this page, since nothing is stored for a file that was never opened here.
 
 A file from the Finder goes to this window until there is a vault, and it opens the window if there is none. After that the main window opens beside it, and the last pages stay until somebody has read them.
 
-Closing the last window locks. An entry in the main window that is not saved yet does not hold this one back.
+Closing the last window locks. An entry in the main window that is not saved yet does not hold this one back. The button at the end does wait for it if it is in another vault, since that vault leaves the screen: the main window comes to the front and says so, and a second press goes on.
 
 Questions of the main window, such as the one about a file that another program changed, do not open while this is the only window. If the last change of a vault could not be saved before a lock, the last page leads to the main window, which says so and helps.
 
@@ -70,4 +71,6 @@ Questions of the main window, such as the one about a file that another program 
 - a file opened in the Finder after the window was closed, and after a login without a window;
 - VoiceOver switched on and off with Cmd+F5 while the words are on the page;
 - an external display with another scale;
+- another text size chosen in the settings while this window is open: its size, its place and the three buttons;
+- ⌘Q here while a change cannot be saved: the main window comes up beside this one and says so;
 - a small display, such as 1024 by 640, with the Dock at the bottom and the larger text.

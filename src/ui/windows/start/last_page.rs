@@ -7,6 +7,8 @@ use gpui::App;
 
 use crate::app::services::first_start::{LastPage, Shortcut};
 use crate::app::services::hotkeys::{self, Shortcut as Which};
+use crate::app::services::settings::SettingsStore;
+use crate::app::services::shortcuts::Field;
 use crate::app::services::{shortcuts, system_state};
 use crate::platform::login_item;
 
@@ -20,7 +22,10 @@ impl LastPage for FromTheSettings {
     fn shortcut(&self, cx: &App) -> Shortcut {
         let field = shortcuts::field(Which::QuickAccess, cx);
         match field.in_force() {
-            None => Shortcut::NotSetUp,
+            None if matches!(field, Field::NotSetUp(_) | Field::SameAsOther(_)) => {
+                Shortcut::NotSetUp
+            }
+            None => Shortcut::Off,
             Some(combo) => Shortcut::Ready {
                 held: combo.held_names(),
                 key: combo.key_name().to_string(),
@@ -28,6 +33,10 @@ impl LastPage for FromTheSettings {
                 worked: field.has_worked(),
             },
         }
+    }
+
+    fn has_menu_bar_icon(&self, cx: &App) -> bool {
+        SettingsStore::shared(cx).is_none_or(|settings| settings.menu_bar_item)
     }
 
     fn on_page(&self, shown: bool, cx: &mut App) {

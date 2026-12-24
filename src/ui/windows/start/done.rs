@@ -14,10 +14,10 @@ use crate::ui::windows::{panel, settings};
 
 impl StartView {
     pub(super) fn ready(&mut self, window: &Window, cx: &mut Context<Self>) -> StartFrame {
-        let has_sensor = self.state.read(cx).biometric_store().is_supported();
+        let touch_id_later = self.service.read(cx).offers_touch_id_later(cx);
         let is_locked = self.service.read(cx).is_locked(cx);
         let flow = self.flow(cx);
-        let Some(page) = vm::ready_page(flow, has_sensor, is_locked) else {
+        let Some(page) = vm::ready_page(flow, touch_id_later, is_locked) else {
             return self.welcome(cx);
         };
         let to_vault = self.verb(
@@ -46,7 +46,8 @@ impl StartView {
 
     pub(super) fn reach(&mut self, window: &Window, cx: &mut Context<Self>) -> StartFrame {
         let shortcut = self.service.read(cx).shortcut(cx);
-        let page = vm::reach_page(&shortcut);
+        let has_icon = self.service.read(cx).has_menu_bar_icon(cx);
+        let page = vm::reach_page(&shortcut, has_icon);
         let (title, lead) = match page.works_everywhere {
             Some(works) => (page.said, works),
             None => (tr!("start.reach.title"), page.said),
@@ -59,12 +60,10 @@ impl StartView {
             |_, _, cx| cx.defer(panel::toggle),
             cx,
         );
-        let sheet = StartPage::new(title).lead(lead).child(StartRow::verb(
-            FpIcon::Shell,
-            tr!("start.reach.menu_bar.title"),
-            page.menu_bar,
-            show,
-        ));
+        let menu_bar = (page.menu_bar).map(|does| {
+            StartRow::verb(FpIcon::Shell, tr!("start.reach.menu_bar.title"), does, show)
+        });
+        let sheet = StartPage::new(title).lead(lead).children(menu_bar);
         let sheet = if self.service.read(cx).can_open_at_login() {
             let on = self.flow(cx).opens_at_login();
             sheet.child(StartRow::switch(
@@ -82,7 +81,7 @@ impl StartView {
             sheet
         };
         let sheet = sheet.action(self.main_action(tr!("start.reach.to_my_vault"), window, cx));
-        let sheet = if shortcut == Shortcut::NotSetUp {
+        let sheet = if matches!(shortcut, Shortcut::NotSetUp | Shortcut::Off) {
             // The one that is set there can be tried on this page.
             sheet.other(self.verb(
                 "start-other-shortcut",
@@ -122,6 +121,6 @@ fn big_keys(shortcut: &Shortcut) -> BigKeys {
                 .join(", ");
             BigKeys::new(says, keys).worked(*worked)
         }
-        Shortcut::NotSetUp => BigKeys::new(SharedString::default(), []).off(),
+        Shortcut::NotSetUp | Shortcut::Off => BigKeys::new(SharedString::default(), []).off(),
     }
 }

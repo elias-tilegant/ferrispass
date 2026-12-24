@@ -33,6 +33,10 @@ impl LastPage for Settings {
         Shortcut::NotSetUp
     }
 
+    fn has_menu_bar_icon(&self, _: &App) -> bool {
+        true
+    }
+
     fn on_page(&self, shown: bool, _: &mut App) {
         self.log.borrow_mut().push(match shown {
             true => "shown",
@@ -314,43 +318,41 @@ fn a_new_vault_in_icloud_drive_goes_on_with_its_copy(cx: &mut TestAppContext) {
     let drive = home().join("Wolke der Probe");
     fs::create_dir_all(&drive).unwrap();
     fake_drive::add(&drive);
-    let app = bench(cx);
-    app.act(cx, |service, cx| {
-        service.act(cx, FirstStart::new_vault);
-        service.folder_chosen(drive.clone(), cx);
-    });
-    app.up_to_the_button("In der Wolke", cx);
-    app.act(cx, FirstStartService::check);
-    cx.run_until_parked();
-    assert_eq!(app.flow(cx, FirstStart::failure), None);
-    app.act(cx, |service, cx| service.act(cx, FirstStart::sheet_done));
-    assert!(drive.join("In der Wolke.kdbx").exists());
-    let copy = file("In der Wolke");
-    let known = |cx: &mut TestAppContext| {
+    for name in ["In der Wolke", "In der Wolke gesperrt"] {
+        let app = bench(cx);
+        app.act(cx, |service, cx| {
+            service.act(cx, FirstStart::new_vault);
+            service.folder_chosen(drive.clone(), cx);
+        });
+        app.up_to_the_button(name, cx);
+        app.act(cx, FirstStartService::check);
+        cx.run_until_parked();
+        assert_eq!(app.flow(cx, FirstStart::failure), None);
+        app.act(cx, |service, cx| service.act(cx, FirstStart::sheet_done));
+        assert!(drive.join(name).with_extension("kdbx").exists());
+        let copy = file(name);
+        let is_locked = |cx: &mut TestAppContext| {
+            app.service
+                .read_with(cx, |service, cx| service.is_locked(cx))
+        };
+        assert!(!is_locked(cx), "the page says it is locked");
+        let locks = name.ends_with("gesperrt");
+        if locks {
+            cx.update(|cx| lock_all(LockReason::Session, cx));
+            cx.run_until_parked();
+            assert!(is_locked(cx));
+        }
+        app.act(cx, FirstStartService::finish);
+        assert_eq!(app.is_open(cx), !locks, "it asks for a password");
         app.state.read_with(cx, |state, _| {
-            let recents = state.recents().iter();
-            recents.map(|vault| vault.path.clone()).collect::<Vec<_>>()
-        })
-    };
-    assert_eq!(known(cx), [copy.clone()]);
-    let is_locked = |cx: &mut TestAppContext| {
-        app.service
-            .read_with(cx, |service, cx| service.is_locked(cx))
-    };
-    assert!(
-        app.is_open(cx) && !is_locked(cx),
-        "the page says it is locked"
-    );
-    app.act(cx, FirstStartService::finish);
-    assert!(app.is_open(cx), "it asked for a password");
-    assert_eq!(known(cx), [copy.clone()]);
-
-    cx.update(|cx| lock_all(LockReason::Session, cx));
-    cx.run_until_parked();
-    assert!(is_locked(cx));
-    app.state.read_with(cx, |state, _| {
-        assert_eq!(state.pending_unlock_path(), Some(copy));
-    });
+            let asks_for = state.pending_unlock_path();
+            assert_eq!(asks_for, locks.then(|| copy.clone()));
+            assert_eq!(state.recents()[0].path, copy);
+            let mut known = state.recents().iter();
+            assert!(!known.any(|vault| vault.path.starts_with(&drive)));
+        });
+        cx.update(end);
+    }
 }
 
 #[gpui::test]

@@ -446,9 +446,9 @@ pub struct ReadyPage {
     pub locked: Option<SharedString>,
 }
 
-/// `has_sensor` says whether the Mac has Touch ID, and `is_locked` whether a
-/// lock has come before this page.
-pub fn ready_page(start: &FirstStart, has_sensor: bool, is_locked: bool) -> Option<ReadyPage> {
+/// `touch_id_later` says whether Touch ID will be offered, and `is_locked`
+/// whether a lock has come before this page.
+pub fn ready_page(start: &FirstStart, touch_id_later: bool, is_locked: bool) -> Option<ReadyPage> {
     let locked = is_locked.then(|| tr!("start.ready.locked"));
     Some(match start.vault()? {
         Vault::New { file } => {
@@ -466,7 +466,7 @@ pub fn ready_page(start: &FirstStart, has_sensor: bool, is_locked: bool) -> Opti
                     _ => tr!("start.ready.vault.mac", vault = vault),
                 },
                 strong: vault,
-                second: (has_sensor && !is_locked).then(|| tr!("start.ready.touch_id_later")),
+                second: (touch_id_later && !is_locked).then(|| tr!("start.ready.touch_id_later")),
                 locked,
             }
         }
@@ -529,27 +529,39 @@ pub struct ReachPage {
     pub said: SharedString,
     /// Below it once it worked.
     pub works_everywhere: Option<SharedString>,
-    /// What the chest in the menu bar does.
-    pub menu_bar: SharedString,
+    /// What the chest in the menu bar does, if it is there.
+    pub menu_bar: Option<SharedString>,
 }
 
-pub fn reach_page(shortcut: &Shortcut) -> ReachPage {
-    match shortcut {
-        Shortcut::NotSetUp => ReachPage {
-            said: tr!("start.reach.not_set_up"),
-            works_everywhere: None,
-            menu_bar: tr!("start.reach.menu_bar.alone"),
-        },
-        Shortcut::Ready { worked: true, .. } => ReachPage {
-            said: tr!("start.reach.worked"),
-            works_everywhere: Some(tr!("start.reach.works_everywhere")),
-            menu_bar: tr!("start.reach.menu_bar.text"),
-        },
-        Shortcut::Ready { held, key, .. } => ReachPage {
-            said: tr!("start.reach.try_it", held = in_a_row(held), key = key),
-            works_everywhere: None,
-            menu_bar: tr!("start.reach.menu_bar.text"),
-        },
+/// `has_icon` says whether the chest is in the menu bar. Both can be switched
+/// off in the settings while this page is open.
+pub fn reach_page(shortcut: &Shortcut, has_icon: bool) -> ReachPage {
+    let (said, works_everywhere, icon) = match shortcut {
+        Shortcut::NotSetUp if has_icon => (
+            tr!("start.reach.not_set_up"),
+            None,
+            tr!("start.reach.menu_bar.alone"),
+        ),
+        Shortcut::NotSetUp | Shortcut::Off => (
+            tr!("start.reach.no_shortcut"),
+            None,
+            tr!("start.reach.menu_bar.alone"),
+        ),
+        Shortcut::Ready { worked: true, .. } => (
+            tr!("start.reach.worked"),
+            Some(tr!("start.reach.works_everywhere")),
+            tr!("start.reach.menu_bar.text"),
+        ),
+        Shortcut::Ready { held, key, .. } => (
+            tr!("start.reach.try_it", held = in_a_row(held), key = key),
+            None,
+            tr!("start.reach.menu_bar.text"),
+        ),
+    };
+    ReachPage {
+        said,
+        works_everywhere,
+        menu_bar: has_icon.then_some(icon),
     }
 }
 
@@ -566,7 +578,7 @@ fn in_a_row(keys: &[String]) -> SharedString {
 pub fn first_entry_hint(shortcut: &Shortcut) -> SharedString {
     match shortcut {
         Shortcut::Ready { signs, .. } => tr!("start.first_entry.saved", keys = signs),
-        Shortcut::NotSetUp => tr!("start.first_entry.saved_without_shortcut"),
+        Shortcut::NotSetUp | Shortcut::Off => tr!("start.first_entry.saved_without_shortcut"),
     }
 }
 

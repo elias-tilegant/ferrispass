@@ -2,19 +2,26 @@
 //! there are, and in whichever order they came, there is one lock, one way to
 //! quit and one place for what holds it back.
 
+use std::cell::Cell;
+use std::sync::Arc;
+
 use gpui_component::WindowExt as _;
 
 use super::*;
 use crate::app::services::hotkeys::Shortcut as Which;
-use crate::app::services::settings::{SettingsStore, keep_in_memory};
+use crate::app::services::settings::{SettingsStore, change_in_memory, keep_in_memory};
 use crate::app::services::shortcuts;
+use crate::app::settings::{AppSettings, TextSize};
 use crate::app::shortcuts::Combo;
 use crate::app::{Overlay, PasswordChange, with_shared_shell};
 use crate::autotype::hotkey::fake as refuses;
+use crate::biometric::{BiometricRegistry, memory::InMemoryBiometricStore};
 use crate::keepass::{EntryDraft, VaultDocument};
 use crate::platform::keyboard::{Pressed, fake as keyboard};
+use crate::platform::on_display;
 use crate::ui::ds::a11y_prefs::fake::VOICEOVER;
 use crate::ui::ds::components::main_window::heard::{self, Heard};
+use crate::ui::ds::tokens::{TEXT_SIZE_LARGE, TEXT_SIZE_STANDARD};
 use crate::ui::vm::settings::Page;
 use crate::ui::vm::settings::vault::Act;
 use crate::ui::vm::start::sheet_page;
@@ -342,6 +349,23 @@ fn the_settings_open_the_main_window_beside_the_first_start(cx: &mut TestAppCont
     assert_eq!(overlay, Overlay::Connect);
 }
 
+/// There is no main window before there is a vault. Whatever asks for it gets
+/// the first start, and does so the next time too.
+#[gpui::test]
+fn without_a_vault_the_first_start_takes_the_place_of_the_main_window(cx: &mut TestAppContext) {
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    let settings = open_settings(cx, None);
+    for _ in 0..2 {
+        to_the_front(cx, settings);
+        cx.update(open_the_main_window);
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| actions::main_window(cx)), Some(app.window));
+        assert!(is_in_front(cx, app.window));
+        assert_eq!(cx.update(|cx| cx.windows().len()), 2);
+    }
+}
+
 /// The main window is open already, with an entry that nobody has saved. To
 /// show another vault would lose it without a word. An entry of the new vault
 /// is in nobody's way.
@@ -435,6 +459,84 @@ fn another_shortcut_is_chosen_in_the_settings(cx: &mut TestAppContext) {
     };
     assert_eq!((key.as_str(), worked), ("K", false));
     keyboard::reset();
+}
+
+/// What somebody changes in the settings beside this window holds here too.
+#[gpui::test]
+fn the_last_pages_keep_up_with_the_settings(cx: &mut TestAppContext) {
+    refuses::reset();
+    with_all_windows(cx);
+    let store = Arc::new(InMemoryBiometricStore::available());
+    let state = cx.new(|_| AppState::with_biometric(store, BiometricRegistry::new()));
+    cx.update(|cx| {
+        share_state_for_test(cx, state.clone());
+        window::open_with(state.clone(), last_page::from_the_settings(), cx);
+    });
+    cx.run_until_parked();
+    let app = the_window(cx, state, Rc::default());
+    let words = app.up_to_the_words(cx, "Umgestellt");
+    app.type_text(cx, &words);
+    app.type_text(cx, " ");
+    cx.run_until_parked();
+    app.with(cx, |view, _, cx| view.act(cx, FirstStart::sheet_done));
+    assert!(says(cx, app.window, "Touch ID"), "it is offered later");
+    let on = app.state.update(cx, |state, cx| {
+        state.turn_on_touch_id(&file("Umgestellt"), &words, cx)
+    });
+    assert_eq!(on, Ok(()));
+    cx.run_until_parked();
+    assert!(!says(cx, app.window, "Touch ID"), "it is on");
+
+    app.keys(cx, "enter");
+    app.on(cx, Step::Reach);
+    let off = tr!("start.reach.no_shortcut");
+    let another = tr!("start.reach.other_shortcut");
+    let as_well = tr!("start.reach.menu_bar.text");
+    let alone = tr!("start.reach.menu_bar.alone");
+    let shows = |cx: &mut TestAppContext| {
+        [&off, &another, &as_well, &alone].map(|words| says(cx, app.window, words))
+    };
+    assert_eq!(shows(cx), [false, false, true, false]);
+    let drawn_again = Rc::new(Cell::new(false));
+    let hears = drawn_again.clone();
+    let _hears = cx.update(|cx| cx.observe(&app.view, move |_, _| hears.set(true)));
+    let change = |cx: &mut TestAppContext, change: fn(&mut AppSettings)| {
+        drawn_again.set(false);
+        cx.update(|cx| change_in_memory(cx, change));
+        cx.run_until_parked();
+        assert!(drawn_again.get());
+    };
+    change(cx, |settings| settings.quick_access_hotkey_enabled = false);
+    assert_eq!(shows(cx), [true, true, false, true]);
+    change(cx, |settings| settings.menu_bar_item = false);
+    assert_eq!(shows(cx), [true, true, false, false]);
+}
+
+/// Nobody can pull this window larger, so it grows with its text. The main
+/// window has the same title and stays where it is.
+#[gpui::test]
+fn the_window_grows_with_its_text(cx: &mut TestAppContext) {
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    let size = |cx: &mut TestAppContext| {
+        app.see(cx).run_until_parked();
+        app.window
+            .update(cx, |_, window, _| window.bounds().size)
+            .expect("the window")
+    };
+    let usual = size(cx);
+    on_display::fake::take_looked_at();
+    options::make_the_text(cx, TextSize::Large);
+    let large = size(cx);
+    let more = TEXT_SIZE_LARGE / TEXT_SIZE_STANDARD;
+    assert!(more > 1.);
+    assert_eq!(large, usual.map(|length| (length * more).round()));
+    assert_eq!(on_display::fake::take_looked_at(), ["FerrisPass"]);
+    app.with_a_vault(cx, "Größer");
+    open_main(cx);
+    options::make_the_text(cx, TextSize::Standard);
+    assert_eq!(size(cx), usual);
+    assert!(on_display::fake::take_looked_at().is_empty());
 }
 
 /// The lock screen of a file, behind the settings.

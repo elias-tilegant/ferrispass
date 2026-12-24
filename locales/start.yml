@@ -633,6 +633,10 @@ start:
     not_set_up:
       en: The shortcut could not be set up, another app may have it. The chest in the menu bar works as well.
       de: Das Kürzel ließ sich nicht einrichten, vielleicht hat es eine andere App. Über die Truhe in der Menüleiste geht es auch.
+    # It was switched off in the settings, or the chest was and there is none.
+    no_shortcut:
+      en: Quick Access has no shortcut at the moment.
+      de: Der Schnellzugriff hat gerade kein Kürzel.
     other_shortcut:
       en: Another shortcut…
       de: Anderes Kürzel …

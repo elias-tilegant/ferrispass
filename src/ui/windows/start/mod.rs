@@ -35,6 +35,7 @@ use crate::app::actions::{LockVault, START_CONTEXT};
 use crate::app::services::first_start::{self, FirstStartService, LastPage};
 use crate::app::services::join::JoinService;
 use crate::app::services::menubar;
+use crate::app::services::settings::SettingsStore;
 use crate::app::services::shortcuts::ShortcutFields;
 use crate::app::start::flow::{FirstStart, Step};
 use crate::app::start::join::{Join, Page as JoinPage};
@@ -44,6 +45,7 @@ use crate::tr;
 use crate::ui::ds::a11y_prefs;
 use crate::ui::ds::components::main_window::{EntryShape, MainAction, QuietVerb};
 use crate::ui::ds::components::start::{DropArea, StartFrame};
+use crate::ui::ds::{ActiveTokens as _, DsTokens};
 use crate::ui::vm::panel::display_untrusted;
 use crate::ui::widgets::secret_input::SecretInput;
 use crate::ui::windows::{input, main};
@@ -111,6 +113,8 @@ pub struct StartView {
     held: Option<SharedString>,
     /// Whether assistive technology runs.
     assistive: bool,
+    /// The text size that the window has room for.
+    fits: f32,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -137,6 +141,7 @@ impl StartView {
         });
         let slots = Slots::new(cx);
         let shortcuts = ShortcutFields::handle(cx);
+        let settings = SettingsStore::handle(cx);
         let mut subscriptions = vec![
             cx.observe_in(&service, window, |view, _, window, cx| {
                 view.follow(window, cx)
@@ -162,6 +167,14 @@ impl StartView {
             }),
             // The shortcut came through, from whatever app.
             cx.observe(&shortcuts, |_, _, cx| cx.notify()),
+            // The settings can be open beside this window.
+            cx.observe(&settings, |_, _, cx| cx.notify()),
+            cx.observe_global_in::<DsTokens>(window, |view, window, cx| {
+                let text_size = cx.ds().text_size;
+                if std::mem::replace(&mut view.fits, text_size) != text_size {
+                    window::fit(window, cx);
+                }
+            }),
             input::count_key_presses(window, cx),
         ];
         for input in [&name, &own, &again, &link, &search, &lock.password] {
@@ -195,6 +208,7 @@ impl StartView {
             clock: None,
             held: None,
             assistive: false,
+            fits: cx.ds().text_size,
             _subscriptions: subscriptions,
         };
         view.follow(window, cx);

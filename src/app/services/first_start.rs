@@ -40,8 +40,10 @@ use crate::sync::shared_vault::Stop;
 /// The shortcut for Quick Access, on the page that lets somebody try it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shortcut {
-    /// macOS did not set it up, or it is switched off.
+    /// macOS did not set it up.
     NotSetUp,
+    /// Somebody has switched it off in the settings.
+    Off,
     Ready {
         /// The names of the keys to hold, for a sentence.
         held: Vec<String>,
@@ -57,6 +59,8 @@ pub enum Shortcut {
 /// What the last page needs from the settings.
 pub trait LastPage {
     fn shortcut(&self, cx: &App) -> Shortcut;
+    /// Whether the chest is in the menu bar.
+    fn has_menu_bar_icon(&self, cx: &App) -> bool;
     /// The page with the shortcut came up or was left.
     fn on_page(&self, shown: bool, cx: &mut App);
     /// Whether there is a switch for the login item. Without one the page
@@ -459,6 +463,18 @@ impl FirstStartService {
 
     pub fn shortcut(&self, cx: &App) -> Shortcut {
         self.last_page.shortcut(cx)
+    }
+
+    pub fn has_menu_bar_icon(&self, cx: &App) -> bool {
+        self.last_page.has_menu_bar_icon(cx)
+    }
+
+    /// Whether the page at the end speaks of Touch ID. Nobody offers it later
+    /// for a vault that has it already.
+    pub fn offers_touch_id_later(&self, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        let has_it = self.vault_here().is_some_and(|it| state.uses_touch_id(it));
+        state.biometric_store().is_supported() && !has_it
     }
 
     /// Whether the last page shows the switch for the login item.

@@ -404,17 +404,19 @@ fn the_keys_are_spelled_out_and_named_only_if_they_are_set_up() {
         worked,
     };
     assert_eq!(
-        german(|| reach_page(&shortcut(false))).said,
+        german(|| reach_page(&shortcut(false), true)).said,
         "Halt Control, Option und Command, dann tipp P.\nProbier es gleich aus."
     );
-    let page = german(|| reach_page(&shortcut(true)));
+    let page = german(|| reach_page(&shortcut(true), true));
     assert_eq!(page.said, "Genau so");
     assert!(page.works_everywhere.is_some());
-    assert_eq!(page.menu_bar, "Ein Klick auf die Truhe tut dasselbe.");
+    let does_the_same = "Ein Klick auf die Truhe tut dasselbe.".into();
+    assert_eq!(page.menu_bar, Some(does_the_same));
     // Without a shortcut there is nothing it could do as well.
-    let alone = german(|| reach_page(&Shortcut::NotSetUp));
+    let alone = german(|| reach_page(&Shortcut::NotSetUp, true));
     assert!(alone.said.contains("Truhe"));
-    assert_eq!(alone.menu_bar, "Die Truhe öffnet die Suche in jeder App.");
+    let does_it = "Die Truhe öffnet die Suche in jeder App.".into();
+    assert_eq!(alone.menu_bar, Some(does_it));
     assert!(german(|| first_entry_hint(&shortcut(false))).contains("⌃⌥⌘P"));
     assert!(!german(|| first_entry_hint(&Shortcut::NotSetUp)).contains('⌘'));
 }
@@ -733,19 +735,27 @@ fn the_last_page_is_right_with_every_shortcut() {
         signs: "⌃P".into(),
         worked,
     };
-    for shortcut in [ready(false), ready(true), Shortcut::NotSetUp] {
-        let page = Page::new(&shortcut, || {
-            let page = reach_page(&shortcut);
+    let shortcuts = [ready(false), ready(true), Shortcut::NotSetUp, Shortcut::Off];
+    for (shortcut, has_icon) in shortcuts.iter().flat_map(|it| [(it, true), (it, false)]) {
+        let page = Page::new((shortcut, has_icon), || {
+            let page = reach_page(shortcut, has_icon);
             let mut texts = Texts::default();
             texts
-                .say([page.said, page.menu_bar])
+                .say([page.said])
+                .say(page.menu_bar)
                 .say(page.works_everywhere);
             texts
         });
-        let is_set_up = shortcut != Shortcut::NotSetUp;
-        page.says("does the same", is_set_up);
-        page.says("could not be set up", !is_set_up);
+        let is_set_up = matches!(shortcut, Shortcut::Ready { .. });
+        let failed = *shortcut == Shortcut::NotSetUp;
+        page.says("does the same", is_set_up && has_icon);
+        page.says("could not be set up", failed && has_icon);
+        page.says("has no shortcut", !is_set_up && !(failed && has_icon));
         page.says("try it", false);
-        page.says("Try it", shortcut == ready(false));
+        page.says("Try it", *shortcut == ready(false));
+        // Nothing speaks of a chest that is not there.
+        if !has_icon {
+            page.says("chest", false);
+        }
     }
 }

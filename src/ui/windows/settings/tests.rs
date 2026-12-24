@@ -214,6 +214,13 @@ pub(crate) fn begin_to_change_the_password(cx: &mut TestAppContext, current: &st
     write(cx, current);
 }
 
+pub(crate) fn make_the_text(cx: &mut TestAppContext, text_size: TextSize) {
+    cx.update(|cx| {
+        change_in_memory(cx, |settings| settings.text_size = text_size);
+        general::redraw(cx);
+    });
+}
+
 /// Whether anything is typed or unfolded here, or was read out of a vault.
 pub(crate) fn holds_something(cx: &mut TestAppContext) -> bool {
     let has_read = with(cx, |view, _, _| {
@@ -229,7 +236,9 @@ pub(crate) fn begin_an_entry(
     state: &Entity<AppState>,
     main: AnyWindowHandle,
 ) {
-    state.update(cx, |state, cx| state.open_overlay(Overlay::AddEntry, cx));
+    state.update(cx, |state, cx| {
+        state.open_overlay(crate::app::Overlay::AddEntry, cx)
+    });
     let typed = main.update(cx, |_, window, cx| {
         let title = crate::app::with_shared_shell(cx, |shell, cx| {
             shell.mark_entry_form_pristine(cx);
@@ -339,10 +348,7 @@ fn it_is_as_large_as_its_text(cx: &mut TestAppContext) {
     let bounds = |cx: &mut TestAppContext| see(cx).update(|window, _| window.bounds().size);
     assert_eq!(bounds(cx), size(px(800.), px(660.)));
     assert!(on_display::fake::take_looked_at().is_empty());
-    with(cx, |_, _, cx| {
-        change_in_memory(cx, |settings| settings.text_size = TextSize::Large);
-        general::redraw(cx);
-    });
+    make_the_text(cx, TextSize::Large);
     said(cx);
     cx.run_until_parked();
     assert_eq!(bounds(cx), size_for(TEXT_SIZE_LARGE, None));
