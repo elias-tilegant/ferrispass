@@ -290,25 +290,26 @@ fn without_password_in(address: &str) -> String {
     if url::Url::parse(&format!("https://{host}")).is_err() {
         return format!("{user}{}", &rest[last..]);
     }
-    match host.rfind('@') {
-        Some(at) if colon < at => {
-            let path = if path.contains('@') { LEFT_OUT } else { path };
-            format!("{user}{}{path}", &host[at..])
-        }
-        // The last `@` is behind the host. What follows the first colon is
-        // the port or a password, which can have colons and brackets of its
-        // own. The colons of an IPv6 address are neither.
-        _ => {
-            let name = host
-                .strip_prefix('[')
-                .and_then(|host| host.split_once(']'))
-                .filter(|(name, _)| name.parse::<Ipv6Addr>().is_ok())
-                .map_or(0, |(name, _)| name.len() + 1);
-            match host[name..].find(':') {
-                Some(port) => format!("{}{LEFT_OUT}", &address[..start + name + port]),
-                None => unchanged(),
-            }
-        }
+    let at = host.rfind('@').filter(|at| colon < *at);
+    let (login, host) = match at {
+        Some(at) => (format!("{user}@"), &host[at + 1..]),
+        None => (address[..start].to_string(), host),
+    };
+    if at.is_some() && !path.contains('@') {
+        return format!("{login}{host}{path}");
+    }
+    // The last `@` is behind the host. What follows the first colon is the port
+    // or a password, which can have colons and brackets of its own. The colons
+    // of an IPv6 address are neither.
+    let name = host
+        .strip_prefix('[')
+        .and_then(|host| host.split_once(']'))
+        .filter(|(name, _)| name.parse::<Ipv6Addr>().is_ok())
+        .map_or(0, |(name, _)| name.len() + 1);
+    match host[name..].find(':') {
+        Some(port) => format!("{login}{}{LEFT_OUT}", &host[..name + port]),
+        None if at.is_some() => format!("{login}{host}{LEFT_OUT}"),
+        None => unchanged(),
     }
 }
 
@@ -761,6 +762,19 @@ mod tests {
                 "smb://[::1]\\nora:ge:he/im@files.example",
                 "smb://[::1]\\nora\u{2026}",
             ),
+            // Two logins, one behind the other.
+            (
+                "smb://a:b@CORP\\nora:geheim/x@files.example",
+                "smb://a@CORP\\nora\u{2026}",
+            ),
+            (
+                "https://a:b@nora:2026/x@host.example",
+                "https://a@nora\u{2026}",
+            ),
+            (
+                "smb://a:b@[::1]:2026/x@files.example",
+                "smb://a@[::1]\u{2026}",
+            ),
             // No address of a computer is between these brackets.
             (
                 "smb://[CORP\\nora:ge]he:im/x@files.example",
@@ -844,6 +858,7 @@ mod tests {
             scheme in select(vec![
                 "", "https://", "http:///", "//", "\\\\", "smb://", "https:// /", "https:\\\\", "http:",
             ]),
+            other in select(vec!["", "", "a:b@", "a:b@c\\", "a:/b@"]),
             user in "[a-d.\\\\]{0,8}",
             repeats in prop_oneof![3 => 1..4_usize, 1 => 1_000..2_500_usize],
             sign in select(vec!["", "/", "@", ":", "?", "#", "%"]),
@@ -852,7 +867,7 @@ mod tests {
         ) {
             let password = format!("geheim{sign}").repeat(repeats);
             let address = format!(
-                "{}{unseen}{scheme}{user}:{password}@host.example{path}{}",
+                "{}{unseen}{scheme}{other}{user}:{password}@host.example{path}{}",
                 " ".repeat(many),
                 "y".repeat(filler),
             );
