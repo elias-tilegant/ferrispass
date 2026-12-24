@@ -64,6 +64,9 @@ rust-embed = "8"
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 zxcvbn = { version = "3", default-features = false }
+# Takes the marks off letters, so that "Muller" is found in "Müller". It is in
+# the lock already, because `url` brings it.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 thiserror = "2"
 rand = "0.9"
 # The only HTTP transport: sign-in, Graph metadata, vault and update-bundle
