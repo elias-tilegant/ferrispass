@@ -18,6 +18,20 @@ pub(super) struct OpenSince {
     pub(super) password: Zeroizing<String>,
 }
 
+impl OpenSince {
+    pub(super) fn new(generation: u64, password: &str) -> Self {
+        Self {
+            generation,
+            password: Zeroizing::new(password.to_string()),
+        }
+    }
+
+    /// Whether the vault had the password by then.
+    pub(super) fn is_in(&self, generation: u64) -> bool {
+        self.generation <= generation
+    }
+}
+
 impl VaultDocument {
     /// Whether the entry has such a password and the file has it too. Before
     /// that nobody should change it anywhere else.
@@ -26,7 +40,7 @@ impl VaultDocument {
             return false;
         };
         let password = self.password_for_entry(entry_id);
-        since.generation <= self.in_file && password.is_some_and(|it| *it == *since.password)
+        since.is_in(self.in_file) && password.is_some_and(|it| *it == *since.password)
     }
 
     /// Closes it: the password is changed there as well.
@@ -41,14 +55,6 @@ impl VaultDocument {
 
     pub(super) fn step_of(&self, entry_id: &str) -> Option<OpenSince> {
         self.open_steps.get(entry_id).cloned()
-    }
-
-    /// For a password that the vault has from now on.
-    pub(super) fn now_open(&self, password: &str) -> OpenSince {
-        OpenSince {
-            generation: self.generation,
-            password: Zeroizing::new(password.to_string()),
-        }
     }
 
     pub(super) fn put_step(&mut self, entry_id: &str, step: Option<OpenSince>) {

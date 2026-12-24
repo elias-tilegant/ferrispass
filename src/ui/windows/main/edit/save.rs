@@ -316,7 +316,7 @@ impl MainView {
         let before = editor.state;
         editor.state = self.state.read(cx).editor_state(&mut editor.session);
         match editor.state {
-            EditorState::OnItsWay => {}
+            EditorState::OnItsWay | EditorState::Replaced { .. } => {}
             // The view hears of the lock as well and forgets everything. This
             // is for a vault that went without one.
             EditorState::Locked => self.close_editor(window, cx),

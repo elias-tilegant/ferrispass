@@ -299,6 +299,7 @@ If you're touching one of these, get a second pair of eyes:
 | File | Why |
 |---|---|
 | `src/keepass/document.rs` | Vault save path. Bug here = corrupted .kdbx files. |
+| `src/keepass/document/editing/` | Edits the file does not have yet. Bug here = a typed password is gone without a question, or counts as saved. |
 | `src/keepass/repository.rs` | Vault open + snapshot extraction. Bug here = entries showing wrong data or password leakage. |
 | `src/sync/auth.rs` | OAuth device-code flow. Bug = users sign in to attacker-controlled apps. |
 | `src/sync/tokens.rs` | Keychain interaction. Bug = refresh tokens written to disk in plaintext. |

@@ -418,11 +418,6 @@ impl EditSession {
         self.known_places().any(|place| place.stored() == *field)
     }
 
-    /// Whether the name of this extra field was typed in this editor.
-    fn is_named_here(&self, field: &EntryField) -> bool {
-        matches!(field, EntryField::Extra(_)) && self.opened.contains(&field.into())
-    }
-
     /// Values of fields that only other kinds have. Each keeps the name it was
     /// last shown under. One that was never shown here goes by what it is.
     fn left_over(&self) -> Vec<Slot> {
@@ -484,15 +479,16 @@ impl EditSession {
         for (row, extra) in rows.iter().enumerate() {
             let name = self.name_of(extra);
             let field = EntryField::Extra(name.to_string());
-            let at = shown.iter().position(|shown| *shown == (&field).into());
-            if let Some(at) = at {
-                shown.remove(at);
-            }
-            let is_only = rows.iter().filter(|it| self.name_of(it) == name).count() == 1;
-            let is_left_empty = is_only && extra.value.is_empty() && self.is_of_a_kind(&field);
-            let is_named_here = is_only && self.is_named_here(&field);
-            if (at.is_some() || is_left_empty) && !is_named_here {
-                continue;
+            if !self.is_row_named_here(row) {
+                let at = shown.iter().position(|shown| *shown == (&field).into());
+                if let Some(at) = at {
+                    shown.remove(at);
+                    continue;
+                }
+                let is_only = rows.iter().filter(|it| self.name_of(it) == name).count() == 1;
+                if is_only && extra.value.is_empty() && self.is_of_a_kind(&field) {
+                    continue;
+                }
             }
             slots.push(Slot {
                 field: field.into(),
@@ -511,12 +507,21 @@ impl EditSession {
         let FormField::Entry(field) = field else {
             return false;
         };
-        let is_a_place = places(self.kind()).any(|place| place.stored() == *field);
-        match field {
-            EntryField::Extra(key) if is_a_place && key == KEY_NUMBER => false,
-            EntryField::Extra(key) if is_a_place && is_secret(key) => true,
-            field => self.value(field).is_some_and(|value| value.protected),
+        if *field == Place::CardNumber.stored() && self.has_a_place_for(field) {
+            return false;
         }
+        self.is_always_dots(field) || self.value(field).is_some_and(|value| value.protected)
+    }
+
+    /// Whether the field shows dots although the file may have it open.
+    pub(super) fn is_always_dots(&self, field: &EntryField) -> bool {
+        let is_secret = matches!(field, EntryField::Extra(key) if is_secret(key));
+        is_secret && *field != Place::CardNumber.stored() && self.has_a_place_for(field)
+    }
+
+    /// Whether the kind that is shown has this field.
+    fn has_a_place_for(&self, field: &EntryField) -> bool {
+        places(self.kind()).any(|place| place.stored() == *field)
     }
 
     fn is_shown(&self, field: &FormField) -> bool {
@@ -581,7 +586,7 @@ impl EditSession {
     }
 
     fn read_as(&self, kind: &str) -> EntryKind {
-        read_as(self.fields(), kind)
+        read_as(&self.under_their_names(), kind)
     }
 
     fn proposed_name(&self) -> Option<String> {
@@ -589,7 +594,7 @@ impl EditSession {
         match self.kind() {
             EditKind::Login | EditKind::Remote => site_name(&fields.url),
             EditKind::Server => server_name(&fields.url),
-            EditKind::Sap => system_name(fields),
+            EditKind::Sap => system_name(&self.under_their_names()),
             EditKind::Wifi => {
                 let network = self.text(EntryField::Extra(KEY_SSID.to_string()));
                 let network = network.trim();

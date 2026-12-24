@@ -68,6 +68,14 @@ pub enum EditorState {
     OnItsWay,
     /// It is in the open vault only.
     NotSaved(SaveTrouble),
+    /// The last save did not get into the file, or not all of it, because the
+    /// entry was changed somewhere else since. What was typed is still in the
+    /// form and counts as changed until it is saved again or given up. The
+    /// next save asks about whatever is not the same there any more.
+    Replaced {
+        /// The entry was deleted for good. The next save asks about that.
+        is_gone: bool,
+    },
     /// The vault was locked or closed. Nothing can be saved any more, and the
     /// editor has to go, because it holds the entry.
     Locked,
@@ -204,11 +212,17 @@ impl AppState {
         };
         if editor.is_unsaved() {
             document.settle_editing(&mut editor.editing);
-            if !editor.is_unsaved() {
+            let in_file = &editor.fields_in_file().password;
+            if !editor.is_unsaved() && *in_file == editor.fields().password {
                 editor.forget_the_rule();
             }
         }
-        if !editor.is_unsaved() {
+        if !editor.is_unsaved() && editor.editing.is_replaced() && editor.has_changes() {
+            let entry_id = editor.entry_id().unwrap_or_default();
+            EditorState::Replaced {
+                is_gone: document.fields_of(entry_id).is_none(),
+            }
+        } else if !editor.is_unsaved() {
             EditorState::InFile
         } else if self.save_queue_contains_session(vault) {
             EditorState::OnItsWay
@@ -239,6 +253,7 @@ impl AppState {
         let VaultStatus::Open { document, .. } = &mut self.vault else {
             return Ok(EditorSave::OtherVault);
         };
+        let before = document.generation();
         let was_in_file = document.is_in_file();
         let (fields, folder) = (editor.to_save(), editor.folder().to_string());
         // One that somebody typed may be the one that counts there.
@@ -257,7 +272,7 @@ impl AppState {
         if done.wrote() {
             self.save_async(cx);
         } else {
-            self.nothing_new_to_save(was_in_file, cx);
+            self.nothing_new_to_save(before, was_in_file, cx);
         }
         Ok(EditorSave::Done(done))
     }
@@ -279,6 +294,7 @@ impl AppState {
             return Ok(EditorDiscard::OtherVault);
         };
         let was_unsaved = editor.is_unsaved();
+        let before = document.generation();
         let was_in_file = document.is_in_file();
         let entry_id = editor.entry_id().unwrap_or_default().to_string();
         let given_up = document.discard_editing(&mut editor.editing)?;
@@ -291,14 +307,14 @@ impl AppState {
                 EditorDiscard::ButTheFolder(stays_in)
             }
         };
-        if was_unsaved {
+        if was_unsaved || document.generation() != before {
             if editor.entry_id().is_some() {
                 self.show_edited_entry(&entry_id, &EditDone::default(), cx);
             } else {
                 self.show_without_entry(&entry_id);
                 cx.notify();
             }
-            self.nothing_new_to_save(was_in_file, cx);
+            self.nothing_new_to_save(before, was_in_file, cx);
         }
         Ok(given_up)
     }
@@ -306,20 +322,26 @@ impl AppState {
     /// After a step that wrote nothing new. If it took back all that the file
     /// lacked, there is nothing left to save or to warn about. Otherwise what
     /// still waits for the file, or for macOS to confirm it, is tried again.
-    fn nothing_new_to_save(&mut self, was_in_file: bool, cx: &mut Context<Self>) {
+    /// `before` is the state the vault was in.
+    fn nothing_new_to_save(&mut self, before: u64, was_in_file: bool, cx: &mut Context<Self>) {
         let VaultStatus::Open { document, path, .. } = &self.vault else {
             return;
         };
         let Some(session) = self.active_vault_session_id else {
             return;
         };
+        let path = path.clone();
+        let generation = document.generation();
         if !self.unpersisted_vault_sessions.contains(&session)
             || self.save_queue_contains_session(session)
         {
+            // Earlier versions were cleared away. A save that is running has
+            // them still.
+            if generation != before && !document.is_in_file() {
+                self.save_async(cx);
+            }
             return;
         }
-        let path = path.clone();
-        let generation = document.generation();
         let is_back = document.is_in_file() && !was_in_file;
         if is_back && !self.still_waits_for_confirmation(session, generation) {
             self.mark_vault_session_persisted(session);

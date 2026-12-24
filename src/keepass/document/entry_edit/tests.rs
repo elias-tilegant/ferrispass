@@ -921,6 +921,7 @@ fn an_extra_field_with_a_name_that_is_taken_is_refused() {
         let mut entry = bench.doc.database.entry_mut(id).expect("the entry");
         entry.set_unprotected(" Code ", "1");
     }
+    bench.doc.refresh_snapshot();
     let opened = bench.doc.open_entry(&bench.entry).expect("the entry");
     let before = (bench.fields(), bench.doc.generation());
     let with = |added: &[CustomField]| {

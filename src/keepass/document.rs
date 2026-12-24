@@ -23,6 +23,7 @@ use zeroize::Zeroizing;
 mod editing;
 mod entry_edit;
 mod files;
+mod live;
 mod open_steps;
 mod previous;
 
@@ -33,6 +34,7 @@ pub use entry_edit::{
     OpenedEntry, merge_edit,
 };
 pub use files::{EntryFile, FileTrouble};
+use live::LiveDatabase;
 use open_steps::OpenSince;
 
 /// Tag we use to mark favourites. Compared case-insensitively on read so
@@ -79,7 +81,7 @@ impl DecodedDatabase {
 }
 
 pub struct VaultDocument {
-    database: Database,
+    database: LiveDatabase,
     snapshot: Arc<VaultSnapshot>,
     /// The custom icons the snapshot shows, decoded. They stay from one
     /// snapshot to the next and go away with the document.
@@ -219,7 +221,7 @@ impl VaultDocument {
         database_key: DatabaseKey,
     ) -> Self {
         Self {
-            database,
+            database: LiveDatabase::new(database),
             snapshot: Arc::new(snapshot),
             icons: CustomIcons::default(),
             keyfile_path,
@@ -248,7 +250,7 @@ impl VaultDocument {
         revision: DiskRevision,
     ) -> Self {
         Self {
-            database,
+            database: LiveDatabase::new(database),
             snapshot: Arc::new(snapshot),
             icons: CustomIcons::default(),
             keyfile_path,
@@ -267,11 +269,23 @@ impl VaultDocument {
     /// Current mutation generation - see the field docs. Compare two reads
     /// for equality only; the absolute value carries no meaning.
     pub fn generation(&self) -> u64 {
+        self.assert_nothing_slipped_by();
         self.generation
     }
 
     pub fn snapshot(&self) -> &VaultSnapshot {
+        self.assert_nothing_slipped_by();
         &self.snapshot
+    }
+
+    /// Every change ends in [`Self::refresh_snapshot`], see [`live`]. The
+    /// tests find one that does not.
+    fn assert_nothing_slipped_by(&self) {
+        debug_assert_eq!(
+            self.database.since(),
+            live::Since::Same,
+            "the vault was changed and nobody has looked at it since"
+        );
     }
 
     /// Optional keyfile path - same reason as `password()`. `None` for
@@ -484,6 +498,7 @@ impl VaultDocument {
     /// Argon2 KDF that runs inside `Database::save`) so the foreground keeps
     /// full ownership of the live document and stays responsive while save runs.
     pub fn save_payload(&self) -> SavePayload {
+        self.assert_nothing_slipped_by();
         let expected_storage = self
             .storage
             .lock()
@@ -528,7 +543,7 @@ impl VaultDocument {
     /// document's credentials or shared storage revision.
     pub(crate) fn replace_database(&mut self, merged: DecodedDatabase) {
         let DecodedDatabase { database, icons } = merged;
-        self.replacing(|document| document.database = database);
+        self.database.replace(database);
         self.icons = icons;
         self.refresh_snapshot();
     }
@@ -598,6 +613,18 @@ impl VaultDocument {
         group_id_str: &str,
         draft: &EntryDraft,
     ) -> Result<String, MutationError> {
+        let id = self.make_entry(group_id_str, draft)?;
+        self.refresh_snapshot();
+        Ok(id)
+    }
+
+    /// The same for a caller that has something to do yet before the change is
+    /// complete.
+    fn make_entry(
+        &mut self,
+        group_id_str: &str,
+        draft: &EntryDraft,
+    ) -> Result<String, MutationError> {
         entry_edit::check_names(&draft.custom_fields, &[])?;
         let group_id =
             find_group_id(&self.database, group_id_str).ok_or(MutationError::GroupNotFound)?;
@@ -617,9 +644,7 @@ impl VaultDocument {
         if let Some(icon) = draft.standard_icon {
             entry.set_icon_builtin(icon);
         }
-        let id = entry.id().to_string();
-        self.refresh_snapshot();
-        Ok(id)
+        Ok(entry.id().to_string())
     }
 
     /// Copy an entry into the same group and return the copy's id.
@@ -757,13 +782,14 @@ impl VaultDocument {
     ) -> Result<(), MutationError> {
         let group_id =
             find_group_id(&self.database, group_id_str).ok_or(MutationError::GroupNotFound)?;
+        let group = self.database.group(group_id);
+        if group.is_some_and(|group| group.is_expanded == expanded) {
+            return Ok(());
+        }
         let mut group = self
             .database
             .group_mut(group_id)
             .ok_or(MutationError::GroupNotFound)?;
-        if group.is_expanded == expanded {
-            return Ok(());
-        }
         // IsExpanded is presentation state, not group content. In particular,
         // do not make a local collapse outrank a concurrent rename during
         // merge by advancing the group's content timestamp.
@@ -784,17 +810,18 @@ impl VaultDocument {
     ) -> Result<(), MutationError> {
         let entry_id =
             find_entry_id(&self.database, entry_id_str).ok_or(MutationError::EntryNotFound)?;
-        let mut entry = self
-            .database
-            .entry_mut(entry_id)
-            .ok_or(MutationError::EntryNotFound)?;
+        let entry = self.database.entry(entry_id);
         if entry
             .as_ref()
-            .custom_icon()
+            .and_then(|entry| entry.custom_icon())
             .is_some_and(|icon| icon.data.as_slice() == bytes.as_slice())
         {
             return Ok(());
         }
+        let mut entry = self
+            .database
+            .entry_mut(entry_id)
+            .ok_or(MutationError::EntryNotFound)?;
         let changed_at = next_change_time(entry.times.last_modification);
         let mut entry = entry.track_changes();
         // `set_icon_custom_new` registers a fresh `CustomIconId` and leaves
@@ -826,13 +853,14 @@ impl VaultDocument {
             find_entry_id(&self.database, entry_id_str).ok_or(MutationError::EntryNotFound)?;
         let target_id = find_group_id(&self.database, target_group_id_str)
             .ok_or(MutationError::GroupNotFound)?;
+        let entry = self.database.entry(entry_id);
+        if entry.is_some_and(|entry| entry.parent().id() == target_id) {
+            return Ok(());
+        }
         let mut entry = self
             .database
             .entry_mut(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
-        if entry.as_ref().parent().id() == target_id {
-            return Ok(());
-        }
         // The native merge compares the parent as part of entry divergence,
         // but only applies relocation when the moving side is newer. Advance
         // both clocks so a pure move cannot wedge on equal modification times.
@@ -859,13 +887,12 @@ impl VaultDocument {
     pub fn delete_entry(&mut self, entry_id_str: &str) -> Result<(), MutationError> {
         let entry_id =
             find_entry_id(&self.database, entry_id_str).ok_or(MutationError::EntryNotFound)?;
-        let recycle_bin_id = self.ensure_recycle_bin();
         let entry = self
             .database
             .entry(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
         let previous_parent = entry.parent().id();
-        if group_is_within(&self.database, previous_parent, recycle_bin_id) {
+        if self.is_in_trash(previous_parent) {
             return Ok(());
         }
         let changed_at = next_change_time(
@@ -874,6 +901,7 @@ impl VaultDocument {
                 .last_modification
                 .max(entry.times.location_changed),
         );
+        let recycle_bin_id = self.ensure_recycle_bin();
         let mut entry = self
             .database
             .entry_mut(entry_id)
@@ -896,14 +924,13 @@ impl VaultDocument {
     pub fn delete_entry_permanent(&mut self, entry_id_str: &str) -> Result<(), MutationError> {
         let entry_id =
             find_entry_id(&self.database, entry_id_str).ok_or(MutationError::EntryNotFound)?;
-        let deleted_at = self.replacing(|document| {
-            let mut entry = document.database.entry_mut(entry_id)?;
-            let times = &entry.times;
-            let deleted_at = next_change_time(times.last_modification.max(times.location_changed));
-            entry.track_changes().remove();
-            Some(deleted_at)
-        });
-        let deleted_at = deleted_at.ok_or(MutationError::EntryNotFound)?;
+        let mut entry = self
+            .database
+            .entry_mut(entry_id)
+            .ok_or(MutationError::EntryNotFound)?;
+        let times = &entry.times;
+        let deleted_at = next_change_time(times.last_modification.max(times.location_changed));
+        entry.track_changes().remove();
         // `EntryTrack::remove` uses wall-clock seconds directly. A rapid edit
         // may already have advanced the entry timestamp to preserve ordering,
         // so make the tombstone monotonic as well or native merge can mistake
@@ -921,27 +948,15 @@ impl VaultDocument {
     pub fn restore_entry(&mut self, entry_id_str: &str) -> Result<(), MutationError> {
         let entry_id =
             find_entry_id(&self.database, entry_id_str).ok_or(MutationError::EntryNotFound)?;
-        let root_id = self.database.root().id();
-        let recycle_bin_id = self.database.recycle_bin().map(|group| group.id());
         let entry = self
             .database
             .entry(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
         let current_parent = entry.parent().id();
-        if !recycle_bin_id.is_some_and(|recycle_bin_id| {
-            group_is_within(&self.database, current_parent, recycle_bin_id)
-        }) {
+        if !self.is_in_trash(current_parent) {
             return Ok(());
         }
-        let target_id = entry
-            .previous_parent_group
-            .filter(|candidate| {
-                self.database.group(*candidate).is_some()
-                    && !recycle_bin_id.is_some_and(|recycle_bin_id| {
-                        group_is_within(&self.database, *candidate, recycle_bin_id)
-                    })
-            })
-            .unwrap_or(root_id);
+        let target_id = self.home_from_trash(entry.previous_parent_group);
         if current_parent == target_id && entry.previous_parent_group.is_none() {
             return Ok(());
         }
@@ -965,6 +980,13 @@ impl VaultDocument {
         drop(entry);
         self.refresh_snapshot();
         Ok(())
+    }
+
+    /// Where something in the Trash that was in `previous` goes back to.
+    fn home_from_trash(&self, previous: Option<keepass::db::GroupId>) -> keepass::db::GroupId {
+        previous
+            .filter(|group| self.database.group(*group).is_some() && !self.is_in_trash(*group))
+            .unwrap_or_else(|| self.database.root().id())
     }
 
     /// Create a new group under `parent_id_str` and return its stringified id.
@@ -1008,13 +1030,14 @@ impl VaultDocument {
         }
         let group_id =
             find_group_id(&self.database, group_id_str).ok_or(MutationError::GroupNotFound)?;
+        let group = self.database.group(group_id);
+        if group.is_some_and(|group| group.name == new_name) {
+            return Ok(());
+        }
         let mut group = self
             .database
             .group_mut(group_id)
             .ok_or(MutationError::GroupNotFound)?;
-        if group.name == new_name {
-            return Ok(());
-        }
         let changed_at = next_change_time(group.times.last_modification);
         let mut group = group.track_changes();
         group.edit(|group| group.name = new_name.to_string());
@@ -1101,13 +1124,12 @@ impl VaultDocument {
         {
             return Err(MutationError::CannotDeleteRecycleBin);
         }
-        let recycle_bin_id = self.ensure_recycle_bin();
         let group = self
             .database
             .group(group_id)
             .ok_or(MutationError::GroupNotFound)?;
         let previous_parent = group.parent().ok_or(MutationError::CannotDeleteRoot)?.id();
-        if group_is_within(&self.database, previous_parent, recycle_bin_id) {
+        if self.is_in_trash(previous_parent) {
             return Ok(());
         }
         let changed_at = next_change_time(
@@ -1116,6 +1138,7 @@ impl VaultDocument {
                 .last_modification
                 .max(group.times.location_changed),
         );
+        let recycle_bin_id = self.ensure_recycle_bin();
         let mut group = self
             .database
             .group_mut(group_id)
@@ -1200,6 +1223,8 @@ impl VaultDocument {
         if self.unsaved.is_empty() {
             self.database.prune_unused_custom_icons();
         }
+        self.follow_the_entries();
+        self.database.is_seen();
         self.generation = self.generation.wrapping_add(1);
         self.snapshot = Arc::new(snapshot_with_icons(&self.database, &mut self.icons));
     }
