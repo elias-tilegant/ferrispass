@@ -4,10 +4,10 @@
 use std::time::{Duration, SystemTime};
 
 use super::*;
-use crate::app::Overlay;
 use crate::app::actions::{AddSharePointVault, CreateVault, NewEntry, main_window};
 use crate::app::services::activity;
 use crate::app::start::purpose::Way;
+use crate::app::{Overlay, SaveStatus};
 use crate::keepass::create::{CreateError, create_vault};
 use crate::ui::windows::main::tests::{App as Main, consultant, open as open_main};
 use crate::ui::windows::panel;
@@ -135,6 +135,32 @@ fn a_new_vault_ends_in_the_main_window(cx: &mut TestAppContext) {
         assert_eq!(state.recents()[0].path, new);
     });
     assert_eq!(app.notices(cx), 0);
+}
+
+/// It opens in the middle of the main window, and as a whole on the display
+/// that window is on.
+#[gpui::test]
+fn it_opens_over_the_main_window(cx: &mut TestAppContext) {
+    let app = another(Way::New, cx);
+    let bounds = |window: AnyWindowHandle, cx: &mut TestAppContext| {
+        window.update(cx, |_, window, _| window.bounds()).unwrap()
+    };
+    let (main, start) = (bounds(app.main.window, cx), bounds(app.start.window, cx));
+    assert_eq!(start.size, size(px(460.), px(580.)));
+    assert_eq!(start.center(), main.center());
+
+    let room = gpui::Bounds::new(point(px(1000.), px(25.)), size(px(1200.), px(700.)));
+    let inside = |x: f32, y: f32| {
+        let window = gpui::Bounds::centered_at(point(px(x), px(y)), start.size);
+        window::within(room, window).origin
+    };
+    assert_eq!(inside(1600., 375.), point(px(1370.), px(85.)), "it fits");
+    assert_eq!(inside(1010., 30.), point(px(1000.), px(25.)));
+    assert_eq!(inside(2190., 720.), point(px(1740.), px(145.)));
+    // Where it does not fit, its title bar is there.
+    let low = gpui::Bounds::new(point(px(0.), px(25.)), size(px(1024.), px(500.)));
+    let window = gpui::Bounds::centered_at(point(px(512.), px(275.)), start.size);
+    assert_eq!(window::within(low, window).origin.y, px(25.));
 }
 
 /// The first page has nothing before it but the main window.
@@ -278,6 +304,47 @@ fn command_l_locks_from_this_window_as_well(cx: &mut TestAppContext) {
     cx.run_until_parked();
     app.is_over(cx);
     assert!(!app.is_unlocked(cx, Path::new(WORK)));
+}
+
+/// A lock that comes by itself while somebody works in another app closes the
+/// window, and leaves the keyboard where it is.
+#[gpui::test]
+fn a_lock_by_itself_stays_behind_the_other_app(cx: &mut TestAppContext) {
+    let app = another(Way::New, cx);
+    app.start.see(cx).deactivate_window();
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.active_window()), None);
+    cx.update(|cx| lock_all(LockReason::Idle, cx));
+    cx.run_until_parked();
+    assert!(!app.start.is_there(cx));
+    assert_eq!(cx.update(|cx| cx.active_window()), None);
+}
+
+/// A change in the main window that could not be saved is asked about there.
+/// This window closes without a word, by hand and with a lock that waits.
+#[gpui::test]
+fn a_save_that_fails_is_for_the_main_window(cx: &mut TestAppContext) {
+    let mut app = another(Way::New, cx);
+    app.main.state.update(cx, |state, cx| state.save_async(cx));
+    cx.run_until_parked();
+    app.main.state.read_with(cx, |state, _| {
+        assert!(matches!(state.save_status(), SaveStatus::Failed(_)));
+    });
+    app.start.keys(cx, "cmd-w");
+    cx.run_until_parked();
+    app.is_over(cx);
+
+    app.start = ask_for(&app.main, Way::New, cx);
+    app.start.name_it_up_to_the_words(cx, "Hinter der Sperre");
+    cx.update(|cx| lock_all(LockReason::Session, cx));
+    cx.run_until_parked();
+    app.is_over(cx);
+    app.main.state.read_with(cx, |state, _| {
+        assert!(matches!(
+            state.vault_status(),
+            VaultStatus::LockedPendingSave
+        ));
+    });
 }
 
 /// The key of the new vault takes a second. A lock in between leaves it on

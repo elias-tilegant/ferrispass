@@ -81,7 +81,7 @@ fn over_the_main_window(size: Size<Pixels>, cx: &mut App) -> Option<Bounds<Pixel
 }
 
 /// `window`, moved into `room` as far as it sticks out.
-fn within(room: Bounds<Pixels>, mut window: Bounds<Pixels>) -> Bounds<Pixels> {
+pub(super) fn within(room: Bounds<Pixels>, mut window: Bounds<Pixels>) -> Bounds<Pixels> {
     let most = room.bottom_right() - point(window.size.width, window.size.height);
     window.origin.x = window.origin.x.min(most.x).max(room.origin.x);
     window.origin.y = window.origin.y.min(most.y).max(room.origin.y);

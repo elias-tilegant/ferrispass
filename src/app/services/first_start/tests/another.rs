@@ -136,6 +136,18 @@ fn a_vault_in_icloud_drive_ends_with_its_copy_on_this_mac(cx: &mut TestAppContex
     app.front_is_as_it_was(cx);
 }
 
+/// A lock between the last page and the main window: that asks for the vault
+/// that was in front, and does not go anywhere.
+#[gpui::test]
+fn a_lock_takes_the_way_to_the_new_vault_back(cx: &mut TestAppContext) {
+    let app = beside(Way::New, cx);
+    make_one(&app, "Doch gesperrt", None, cx);
+    app.act(cx, FirstStartService::sheet_done);
+    assert_eq!(app.to_show(cx), Some(file("Doch gesperrt")));
+    cx.update(|cx| lock_all(LockReason::Session, cx));
+    assert_eq!(cx.update(end), None);
+}
+
 /// The first vault gets a name to begin with. The second one gets it only if
 /// nobody has a vault of that name.
 #[gpui::test]
@@ -250,8 +262,18 @@ async fn the_lock_screen_beside_the_main_window(cx: &mut TestAppContext) {
     assert!(!unlocked(&app, cx));
     assert_eq!(app.step(cx), Step::Join);
 
-    // And so is a lock.
+    // Also if the same vault is there again before the key is made.
     comes(&app, cx);
+    let late = app.unlock("alt", cx);
+    assert!(app.act(cx, FirstStartService::back));
+    let join = app.act(cx, |service, _| service.joining()).unwrap();
+    join.update(cx, |_, cx| cx.emit(joined(&vault)));
+    cx.run_until_parked();
+    assert!(!late.await);
+    assert!(!unlocked(&app, cx));
+    assert_eq!(app.step(cx), Step::Unlock);
+
+    // And so is a lock.
     assert_eq!(app.failure(cx), None, "it begins anew");
     let late = app.unlock("alt", cx);
     cx.update(|cx| lock_all(LockReason::Idle, cx));

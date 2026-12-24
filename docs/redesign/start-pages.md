@@ -49,7 +49,7 @@ Questions of the main window, such as the one about a file that another program 
 
 ## One more vault
 
-"New vault…" and "Join a shared vault…" stand in the plus over the vaults and in the switcher (⌘O) of the new main window. Both open this window in front of the main one, on the page with the name and the place, or on the page for the link. The pages, their order and what they wipe are the same. There is no welcome and there are no pages about the shortcut and the login, so the dots count what is left.
+"New vault…" and "Join a shared vault…" stand in the plus over the vaults and in the switcher (⌘O) of the new main window. Both open this window in front of the main one, on the page with the name and the place, or on the page for the link. The pages, their order and what they wipe are the same. There is no welcome and there are no pages about the shortcut and the login. The four dots never counted those, so they are right here too.
 
 What the pages are for is a value, `Purpose` in `src/app/start/purpose.rs`. It says where they begin, what is before the first page and what comes after the vault. Signing in again for a vault that is there would be a third one, with that vault in it.
 
