@@ -890,14 +890,21 @@ pub fn ensure_provider_ready(
 /// Tear down one vault's sync binding. The vault-local config is removed
 /// first, so a later Keychain failure cannot silently reconnect it on restart.
 /// The account-level refresh token stays while another vault still uses it.
+///
+/// All of it is one hold of the lock. A vault that is connected with the same
+/// account comes before the question who else uses it, or after the removal,
+/// and keeps the token it has just got.
 pub fn disconnect(config: &SyncConfig) -> Result<(), ServiceError> {
-    config::delete(&config.local_path)?;
-    if config.provider == SyncProvider::SharePoint
-        && !config::has_account_binding(&config.account_email)?
-    {
-        tokens::delete(&config.account_email)?;
-    }
-    Ok(())
+    super::lock::held(super::lock::INTERACTIVE, || {
+        config::delete_unlocked(&config.local_path)?;
+        if config.provider == SyncProvider::SharePoint
+            && !config::has_account_binding(&config.account_email)?
+        {
+            tokens::delete_unlocked(&config.account_email)?;
+        }
+        Ok(())
+    })
+    .unwrap_or_else(|reason| Err(ConfigError::from(reason).into()))
 }
 
 /// Wall-clock "now" as Unix seconds, or `None` if the system clock is set
@@ -923,11 +930,43 @@ pub fn read_local(path: &Path) -> Result<Vec<u8>, ServiceError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AccessToken, ConfigError, ConnectResult, PublishFailure, TokenError, config,
-        persist_connect_picked, persist_downloaded_vault, sort_kdbx_files, stable_fallback_etag,
-        tokens,
+        AccessToken, ConfigError, ConnectResult, PublishFailure, SyncConfig, SyncProvider,
+        TokenError, disconnect, persist_connect_picked, persist_downloaded_vault, sort_kdbx_files,
+        stable_fallback_etag,
     };
     use crate::sync::graph::DriveItemHit;
+    use crate::sync::{config, lock, tokens};
+
+    /// Another vault can be connected with the same account at that moment. If
+    /// it came between the question who else needs the sign-in and the removal,
+    /// it would lose the one it has just got.
+    #[test]
+    fn the_last_vault_of_an_account_takes_the_sign_in_with_it_in_one_step() {
+        let keychain = tokens::fake::empty();
+        let account = "one-step@ferrispass.invalid";
+        let vault = |name: &str| SyncConfig {
+            provider: SyncProvider::SharePoint,
+            account_email: account.into(),
+            ..SyncConfig::new_icloud(
+                format!("/one-step/{name}.kdbx").into(),
+                "/there".into(),
+                "bookmark".into(),
+                "revision".into(),
+            )
+        };
+        let (first, last) = (vault("first"), vault("last"));
+        config::save(&first).unwrap();
+        config::save(&last).unwrap();
+        tokens::store(account, "sign-in").unwrap();
+
+        for (vault, stays) in [(&first, Some("sign-in")), (&last, None)] {
+            let before = lock::holds();
+            disconnect(vault).unwrap();
+            assert_eq!(lock::holds() - before, 1);
+            assert_eq!(config::load(&vault.local_path).unwrap(), None);
+            assert_eq!(keychain.read(account).unwrap().as_deref(), stays);
+        }
+    }
 
     /// A place that has a record is free only for the vault the record is
     /// about, and only while its copy is gone. A step that fails leaves the
@@ -936,7 +975,7 @@ mod tests {
     fn a_record_gives_way_only_to_its_own_vault() {
         let folder = tempfile::tempdir().unwrap();
         let place = folder.path().join("Haus.kdbx");
-        let record = |item: &str, etag: &str| -> config::SyncConfig {
+        let record = |item: &str, etag: &str| -> SyncConfig {
             serde_json::from_value(serde_json::json!({
                 "provider": "SharePoint", "account_email": "a@b.test", "site_id": "",
                 "drive_id": "drive", "item_id": item, "last_etag": etag,
@@ -959,7 +998,10 @@ mod tests {
         assert!(connect("another", "new").is_err());
         assert_eq!((on_record(), place.exists()), (Some(old.clone()), false));
         tokens::fake::denied();
+        let before = lock::holds();
         assert!(connect("own", "new").is_err());
+        let holds = lock::holds() - before;
+        assert_eq!(holds, 2, "one to look, one to write and to take it back");
         assert_eq!((on_record(), place.exists()), (Some(old), false));
         tokens::fake::empty();
         assert!(connect("own", "new").is_ok());
