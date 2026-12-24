@@ -656,6 +656,7 @@ fn nothing_ends_while_another_vault_is_being_connected(cx: &mut TestAppContext) 
     ) {
         return;
     }
+    let _keychain = crate::sync::tokens::fake::empty();
     let app = bench(&["one", "two", "three", "four"], cx);
     app.store_everything("one", cx);
     app.open("two", cx);
@@ -669,7 +670,10 @@ fn nothing_ends_while_another_vault_is_being_connected(cx: &mut TestAppContext) 
         (Some(ConnectFlow::Failed("no network".into())), None, true),
         (Some(ConnectFlow::Downloading), None, false),
         (
-            Some(ConnectFlow::ICloudTransferring { message }),
+            Some(ConnectFlow::ICloudTransferring {
+                message,
+                publishes: true,
+            }),
             None,
             false,
         ),
@@ -1073,4 +1077,25 @@ fn the_settings_read_what_there_is(cx: &mut TestAppContext) {
     assert_eq!(rows, expected);
     cx.update(|cx| touch_id::set_mac_password(true, cx));
     assert!(cx.update(|cx| touch_id::Facts::read(&app.state, cx).mac_password));
+}
+
+/// That a vault was made on this Mac stands in a file with its path, and goes
+/// with it.
+#[gpui::test]
+fn nothing_remembers_where_it_was_made(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "nothing_remembers_where_it_was_made") {
+        return;
+    }
+    let app = bench(&["Work", "Home"], cx);
+    app.state.update(cx, |state, cx| {
+        for name in ["Work", "Home"] {
+            state.remember_new_vault(app.path(name), cx);
+        }
+    });
+    cx.run_until_parked();
+    app.remove("Work", cx).expect("it goes");
+    let kept = crate::app::start::made_here::MadeHere::load();
+    // A vault that is not in there is offered Touch ID at once.
+    assert!(kept.offers_touch_id(&app.path("Work")));
+    assert!(!kept.offers_touch_id(&app.path("Home")));
 }

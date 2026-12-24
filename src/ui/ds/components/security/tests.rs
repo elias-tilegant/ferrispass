@@ -214,7 +214,7 @@ fn the_words_stand_on_the_axis_in_every_shape(cx: &mut TestAppContext) {
             let shape = EntryShape::for_width(px(width), px(text_size));
             let cx = probe::window(cx, move |_, _| {
                 let row = MarkedRow::new("row", shape, RowMark::Number(3), long, why)
-                    .verb(verb("open", "In SharePoint öffnen").leaves())
+                    .verb(verb("open", "In SharePoint öffnen").leads_out())
                     .bar(ThinBar::new("bar", 42, 171, "a bar"));
                 div()
                     .debug_selector(|| "entry".into())

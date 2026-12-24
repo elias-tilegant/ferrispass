@@ -20,6 +20,14 @@ pub(super) mod axis;
 mod blank;
 mod carried;
 pub(super) mod control;
+mod drop_list;
+mod edit_bar;
+mod edit_head;
+mod edit_kinds;
+mod edit_password;
+mod edit_place;
+mod edit_rule;
+mod edit_words;
 mod editor;
 mod entry_head;
 mod entry_list;
@@ -39,13 +47,31 @@ mod sidebar;
 mod system_line;
 mod tile;
 
+// What the parts of the settings window share with these.
+#[cfg(test)]
+pub(crate) use nodes::heard;
+pub(super) use {
+    control::{Press, inside_ring, keep_press, outside_ring, ring_instead_of_edge},
+    drop_list::{DropList, DropRow, Hands, Sign, Speaks, Typed, cover},
+    editor::width_of,
+    name::{tip, wrapped},
+    nodes::{announced, spoken},
+};
+
 pub use axis::EntryColumn;
 pub use blank::{AxisLine, BlankTitle, Shelf, Welcome};
 pub use carried::{Carried, CarriedCard};
 pub use control::{QuietVerb, Tool, Underlay, VerbSize, VerbTone};
+pub use drop_list::HangRoom;
+pub use edit_bar::{EditBar, SaveButton};
+pub use edit_head::{EditSays, EditTitle, SaysRoom};
+pub use edit_kinds::{KindChoice, KindPick, KindWords, KindsOpen};
+pub use edit_password::{OtherVersion, PasswordField};
+pub use edit_place::{PlaceChoice, PlaceList, PlacePick, PlaceWord};
+pub use edit_rule::{RuleKind, RuleList, RulePick};
+pub use edit_words::AddLine;
 pub use editor::{
-    EditBar, EditField, EditLine, EditNote, EditTitle, HiddenField, MoreFields, SaveButton,
-    SelectField,
+    EditField, EditLine, EditNote, EditPart, HiddenField, RemovedField, Replaced, SelectField,
 };
 pub use entry_head::{EntryTitle, EntryTop, FirstStep, Notice, NoticeTone};
 pub use entry_list::EntryList;

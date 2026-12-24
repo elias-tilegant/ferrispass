@@ -1,0 +1,745 @@
+//! The bar of the editor in the title zone of the entry: how much is not
+//! saved and the ways on.
+//!
+//! Leaving with changes asks here and not in a dialog, [`EditBar::asks`]. The
+//! question is never cut; where it has no room beside its answers it goes on
+//! below them. After a save that failed the bar has three ways on,
+//! [`EditBar::failed`].
+
+use std::rc::Rc;
+
+use gpui::{
+    App, ClickEvent, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, accesskit::Live, div, prelude::FluentBuilder as _, px,
+};
+
+use super::super::AccessibilityId;
+use super::super::button::PRESSED_OPACITY;
+use super::super::keycap::{keys_text, parse_keys};
+use super::control::{Press, QuietVerb, outside_ring};
+use super::list_head::ZONE;
+use super::name::{Fitting, wrapped};
+use super::nodes::{announced, spoken};
+use super::{EntryShape, EntryStep};
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::tokens::{Mode, dimension};
+use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
+
+/// The save button in the bar of the editor. While it can save, it is the one
+/// copper surface of the window: an entry that is edited has no main action.
+#[derive(IntoElement)]
+pub struct SaveButton {
+    press: Press,
+    keys: &'static str,
+    /// Fewer words for a narrow entry.
+    short: Option<SharedString>,
+    narrow: bool,
+    calm: bool,
+    ringed: bool,
+}
+
+impl SaveButton {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            press: Press::new(id, label),
+            keys: "cmd-s",
+            short: None,
+            narrow: false,
+            calm: false,
+            ringed: false,
+        }
+    }
+
+    /// Something is wrong, and a press leads there instead of saving.
+    /// `reason` is what VoiceOver reads after the label.
+    pub fn calm(mut self, reason: impl Into<SharedString>) -> Self {
+        self.calm = true;
+        self.press.description = Some(reason.into());
+        self
+    }
+
+    /// Fewer words, for a narrow entry. VoiceOver reads the label.
+    pub fn short(mut self, words: impl Into<SharedString>) -> Self {
+        self.short = Some(words.into());
+        self
+    }
+
+    /// The focus handle of the caller, who moves the focus here after a save
+    /// that failed.
+    pub fn focus_handle(mut self, focus: FocusHandle) -> Self {
+        self.press = self.press.focus(Some(focus));
+        self
+    }
+
+    /// Draws the focus ring without the focus, for a picture of it.
+    pub fn ringed(mut self, ringed: bool) -> Self {
+        self.ringed = ringed;
+        self
+    }
+
+    pub fn accessibility_id(mut self, id: AccessibilityId) -> Self {
+        self.press = self.press.identified(id);
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.press.handler = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for SaveButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // The count is there in debug builds only.
+        #[cfg(debug_assertions)]
+        if !self.calm {
+            super::super::copper::note(window, cx);
+        }
+        let ds = cx.ds();
+        let colors = ds.colors;
+        let (surface, hover, ink) = if self.calm {
+            (
+                colors.bg_entry_hover.hsla,
+                colors.bg_entry_hover.hsla,
+                colors.text_secondary.hsla,
+            )
+        } else {
+            (
+                colors.button_primary_bg.hsla,
+                colors.button_primary_hover.hsla,
+                colors.button_primary_text.hsla,
+            )
+        };
+        let edged = self.calm && matches!(ds.mode, Mode::Dark | Mode::DarkHc);
+        let keys = keys_text(&parse_keys(self.keys));
+        let label = self
+            .short
+            .filter(|_| self.narrow)
+            .unwrap_or_else(|| self.press.name.clone());
+        let ring = self.ringed;
+        let body = div()
+            .debug_selector(|| "fp-save-button".into())
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(u(dimension::HEIGHT_CONTROL))
+            .px(u(14.))
+            .gap(u(dimension::SPACE_8))
+            .rounded_full()
+            .bg(surface)
+            .whitespace_nowrap()
+            .text_style(TextStyle::Headline)
+            .text_color(ink)
+            .hover(move |style| style.bg(hover))
+            .child(label)
+            .when(!self.narrow, |this| {
+                this.child(div().text_style(TextStyle::Caption).child(keys.clone()))
+            })
+            .when(edged, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(colors.border_separator.hsla),
+                )
+            });
+        let (button, ringed) = self.press.make(body, window, cx);
+        spoken(
+            button
+                .active(|style| style.opacity(PRESSED_OPACITY))
+                .aria_keyshortcuts(keys),
+        )
+        .children((ringed || ring).then(|| outside_ring(colors.focus_ring.hsla, None)))
+    }
+}
+
+/// What the start of the bar says.
+enum Says {
+    /// How many changes there are, in all words and in few, and whether it
+    /// stays where there is little room.
+    Count(SharedString, SharedString, bool),
+    Asks(SharedString),
+}
+
+/// How far the save button stands from the verb before it, in points. The ring
+/// of a verb that has the keyboard keeps clear of it.
+const BEFORE_SAVE: f32 = dimension::SPACE_4;
+const APART: f32 = 10.;
+
+/// The bar of the editor: how much is not saved, or the question on leaving,
+/// and the ways on.
+#[derive(IntoElement)]
+pub struct EditBar {
+    id: ElementId,
+    shape: EntryShape,
+    says: Says,
+    verbs: Vec<QuietVerb>,
+    save: SaveButton,
+}
+
+impl EditBar {
+    /// `count` says how many changes there are and that they are not saved,
+    /// `short` the same for an entry without the room for it. Both are empty
+    /// while nothing changed. `cancel` leaves the editor.
+    pub fn new(
+        id: impl Into<ElementId>,
+        shape: EntryShape,
+        count: impl Into<SharedString>,
+        short: impl Into<SharedString>,
+        cancel: QuietVerb,
+        save: SaveButton,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            shape,
+            says: Says::Count(count.into(), short.into(), true),
+            verbs: vec![cancel],
+            save,
+        }
+    }
+
+    /// Somebody leaves with changes: `question` asks whether to save first.
+    /// VoiceOver reads it out at once. The place they were going to opens
+    /// after the answer. `keep` goes on editing; the caller gives it the
+    /// focus, and it shows its ring however the question came up.
+    pub fn asks(
+        id: impl Into<ElementId>,
+        shape: EntryShape,
+        question: impl Into<SharedString>,
+        discard: QuietVerb,
+        keep: QuietVerb,
+        save: SaveButton,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            shape,
+            says: Says::Asks(question.into()),
+            verbs: vec![discard, keep.rings_for_any_focus()],
+            save,
+        }
+    }
+
+    /// Saving failed, and an [`EditSays::failed`](super::EditSays::failed)
+    /// says why. `discard` goes back to what is in the file, `close` leaves
+    /// with the changes kept in the open vault, and `save` tries once more. The
+    /// count goes first where the room beside three ways on gets small.
+    pub fn failed(
+        id: impl Into<ElementId>,
+        shape: EntryShape,
+        count: impl Into<SharedString>,
+        short: impl Into<SharedString>,
+        discard: QuietVerb,
+        close: QuietVerb,
+        save: SaveButton,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            shape,
+            says: Says::Count(count.into(), short.into(), false),
+            verbs: vec![discard, close],
+            save,
+        }
+    }
+}
+
+impl RenderOnce for EditBar {
+    fn render(mut self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        let shape = self.shape;
+        let stacked = shape.stacked();
+        let left = if shape.narrow() {
+            dimension::SPACE_6
+        } else {
+            shape.label() + shape.gap()
+        };
+        self.save.narrow = shape.narrow();
+        let verbs: Vec<_> = self
+            .verbs
+            .into_iter()
+            .map(|verb| {
+                let verb = verb.in_shape(shape);
+                if shape.narrow() {
+                    verb.keys_unseen()
+                } else {
+                    verb
+                }
+            })
+            .collect();
+        let says = div()
+            .id(self.id)
+            .debug_selector(|| "fp-edit-count".into())
+            .flex()
+            .min_w(px(0.));
+        let before = match self.says {
+            Says::Asks(_) => APART - dimension::SPACE_4,
+            Says::Count(..) => BEFORE_SAVE,
+        };
+        let save = div().flex_none().ml(u(before)).child(self.save);
+        // The verbs keep their place in the title zone. What has no room
+        // beside them goes on below, the first in the bar last.
+        let bar = div()
+            .debug_selector(|| "fp-edit-bar".into())
+            .flex()
+            .w_full()
+            .items_center()
+            .justify_end()
+            .gap_x(u(dimension::SPACE_4));
+        let verbs = verbs.into_iter().map(IntoElement::into_any_element);
+        let verbs = verbs.chain([save.into_any_element()]);
+        match self.says {
+            Says::Count(words, short, always) => {
+                // The labels of the fields say what changed where the bar has
+                // no room to count.
+                let full = shape.step() == EntryStep::Full;
+                let shown = !words.is_empty() && !stacked && (always || full);
+                let long = full.then(|| words.clone());
+                let height = u(TextStyle::Callout.line_height());
+                let says = says
+                    .flex_1()
+                    .text_style(TextStyle::Callout)
+                    .text_color(colors.text_secondary.hsla)
+                    .when(shown, |this| {
+                        this.child(div().flex_none().w(u(left)))
+                            .child(Fitting::new(long.into_iter().chain([short]), height))
+                    });
+                let says = if words.is_empty() {
+                    says.into_any_element()
+                } else {
+                    announced(says, words, Live::Polite).into_any_element()
+                };
+                bar.child(says).children(verbs)
+            }
+            Says::Asks(question) => {
+                let words = wrapped(question.clone())
+                    .debug_selector(|| "fp-edit-question".into())
+                    .min_w(px(0.));
+                // The question is what the verbs answer, so it is never left
+                // out and never cut. It comes first for VoiceOver, wherever
+                // it stands.
+                let says = says
+                    .text_style(TextStyle::Headline)
+                    .text_color(colors.text_primary.hsla)
+                    .max_w_full()
+                    .map(|this| {
+                        if stacked {
+                            this.w_full().pb(u(dimension::SPACE_8))
+                        } else {
+                            // What is before the words gives way first.
+                            this.flex_auto()
+                                .child(div().flex_1().min_w(px(0.)).max_w(u(left)))
+                        }
+                    })
+                    .child(words);
+                let verbs = div()
+                    .debug_selector(|| "fp-edit-verbs".into())
+                    .flex()
+                    .flex_wrap()
+                    .max_w_full()
+                    .min_h(u(ZONE))
+                    .items_center()
+                    .content_center()
+                    .justify_end()
+                    .gap(u(dimension::SPACE_4))
+                    .children(verbs);
+                bar.flex_wrap_reverse()
+                    .child(announced(says, question, Live::Assertive))
+                    .child(verbs)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Modifiers, Role, TestAppContext, VisualTestContext};
+
+    use super::super::super::probe;
+    use super::super::nodes::heard;
+    use super::*;
+
+    fn draw(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    fn save(calm: bool) -> SaveButton {
+        let save = SaveButton::new("save", "Save");
+        if calm {
+            save.calm("The system number has two digits.")
+        } else {
+            save
+        }
+    }
+
+    /// The count waits until VoiceOver is done, and the question on leaving is
+    /// read out at once, each in full also where a narrow entry shows less. The question comes
+    /// before its answers. The buttons keep their whole names.
+    #[gpui::test]
+    fn the_bar_counts_and_asks(cx: &mut TestAppContext) {
+        for step in [EntryStep::Full, EntryStep::Narrow, EntryStep::Stacked] {
+            let shape = EntryShape::of(step);
+            let said = heard::of(cx, move |_, _| {
+                let verb = |id: &'static str, words: &'static str| QuietVerb::new(id, words);
+                div()
+                    .child(EditBar::new(
+                        "count",
+                        shape,
+                        "3 changes, not saved",
+                        "3 changes",
+                        verb("cancel", "Cancel"),
+                        save(false),
+                    ))
+                    .child(EditBar::asks(
+                        "ask",
+                        shape,
+                        "Save first?",
+                        verb("discard", "Discard").short("No"),
+                        verb("keep", "Keep editing").short("Back"),
+                        save(true),
+                    ))
+                    .into_any_element()
+            });
+            assert_eq!(
+                heard::read_out(&said),
+                [
+                    ("3 changes, not saved", Live::Polite),
+                    ("Save first?", Live::Assertive),
+                ],
+                "{step:?}"
+            );
+            // What is read out is a text with a value, everything else is named.
+            let seen: Vec<_> = said
+                .iter()
+                .map(|node| match node.role {
+                    Role::Label => (node.role, node.value.as_str()),
+                    role => (role, node.name.as_str()),
+                })
+                .collect();
+            let button = Role::Button;
+            assert_eq!(
+                seen,
+                [
+                    (Role::Label, "3 changes, not saved"),
+                    (button, "Cancel"),
+                    (button, "Save"),
+                    (Role::Label, "Save first?"),
+                    (button, "Discard"),
+                    (button, "Keep editing"),
+                    (button, "Save"),
+                ],
+                "{step:?}"
+            );
+            assert_eq!(said[2].description, "");
+            assert_eq!(said[6].description, "The system number has two digits.");
+        }
+    }
+
+    /// The count for a bar without room for the whole sentence.
+    const SHORT_COUNT: &str = "Zwei Änderungen";
+
+    /// The bar in an entry `width` pixels wide while text is set at `points`,
+    /// with the count or the question.
+    fn bar(cx: &mut TestAppContext, width: f32, points: f32, asks: bool) -> &mut VisualTestContext {
+        let cx = probe::window(cx, move |_, _| {
+            let shape = EntryShape::for_width(px(width), px(points));
+            let bar = if asks {
+                EditBar::asks(
+                    "bar",
+                    shape,
+                    "Erst sichern?",
+                    QuietVerb::new("discard", "Verwerfen"),
+                    QuietVerb::new("keep", "Weiter bearbeiten").short("Zurück"),
+                    SaveButton::new("save", "Sichern"),
+                )
+            } else {
+                EditBar::new(
+                    "bar",
+                    shape,
+                    "Zwei Änderungen, nicht gesichert",
+                    SHORT_COUNT,
+                    QuietVerb::new("cancel", "Abbrechen"),
+                    SaveButton::new("save", "Sichern"),
+                )
+            };
+            let column = super::super::EntryColumn::new("entry", "Entry", shape).bar(bar);
+            div()
+                .w(px(width))
+                .h(px(300.))
+                .child(column)
+                .into_any_element()
+        });
+        cx.update(|window, cx| {
+            gpui_component::Theme::global_mut(cx).font_size = px(points);
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        draw(cx);
+        cx
+    }
+
+    /// The count is never cut: where the long words have no room beside the
+    /// verbs, the short ones take their place, in every entry that is not
+    /// stacked and at both text sizes. 628 is the entry of a window of 1180.
+    #[gpui::test]
+    fn the_count_is_never_cut(cx: &mut TestAppContext) {
+        let mut seen = std::collections::BTreeSet::new();
+        // How wide the short words are, whole, at each size.
+        let whole = [13., 15.].map(|points| {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(points));
+                div()
+                    .flex()
+                    .child(
+                        div()
+                            .debug_selector(|| "whole".into())
+                            .text_style(TextStyle::Callout)
+                            .child(SHORT_COUNT),
+                    )
+                    .into_any_element()
+            });
+            (
+                points,
+                cx.debug_bounds("whole").expect("the words").size.width,
+            )
+        });
+        for (width, points) in [
+            (628., 13.),
+            (628., 15.),
+            (601., 13.),
+            (560., 13.),
+            (530., 13.),
+            (521., 13.),
+            (400., 13.),
+            (341., 13.),
+        ] {
+            let cx = bar(cx, width, points, false);
+            let long = cx.debug_bounds("fp-wording-0");
+            let short = cx.debug_bounds("fp-wording-last");
+            let shown = long.or(short).expect("the count");
+            assert!(long.is_none() || short.is_none(), "one of the two");
+            let verb = cx.debug_bounds("fp-quiet-verb").expect("the verb");
+            assert!(
+                shown.right() <= verb.left(),
+                "{width} at {points}: {shown:?} {verb:?}"
+            );
+            let (_, whole) = whole.into_iter().find(|(at, _)| *at == points).unwrap();
+            assert!(
+                shown.size.width >= whole,
+                "{width} at {points}: {shown:?} of {whole:?}"
+            );
+            seen.insert(long.is_some());
+        }
+        assert_eq!(seen.len(), 2, "both wordings are used");
+    }
+
+    /// The question on leaving shows at every width, inside the entry and
+    /// beside or under its answers, never over them.
+    #[gpui::test]
+    fn the_question_shows_at_every_width(cx: &mut TestAppContext) {
+        for (width, points, under) in [
+            (628., 13., false),
+            (628., 15., false),
+            (400., 13., false),
+            (360., 13., true),
+            (360., 15., true),
+            (320., 13., true),
+        ] {
+            let cx = bar(cx, width, points, true);
+            let question = cx.debug_bounds("fp-edit-question").expect("the question");
+            let zone = cx.debug_bounds("fp-entry-zone").expect("the zone");
+            let save = cx.debug_bounds("fp-save-button").expect("the button");
+            let verbs = cx.debug_bounds("fp-edit-verbs").expect("the answers");
+            let step = format!("{width} at {points}: {question:?} {verbs:?}");
+            assert!(question.bottom() <= zone.bottom(), "{step}: {question:?}");
+            assert!(save.right() <= px(width), "{step}: {save:?}");
+            assert_eq!(question.top() >= save.bottom(), under, "{step}");
+            if !under {
+                assert!(question.right() <= verbs.left(), "{step}");
+            }
+        }
+    }
+
+    /// A long question and long German verbs, at every width: the question
+    /// takes as many lines as it needs and the verbs go on below each other
+    /// before one lies on another.
+    #[gpui::test]
+    fn the_bar_has_room_for_long_words(cx: &mut TestAppContext) {
+        for width in [250., 320., 350., 400., 521., 551., 601., 628.] {
+            let cx = probe::window(cx, move |_, _| {
+                let shape = EntryShape::for_width(px(width), px(13.));
+                let bar = EditBar::asks(
+                    "bar",
+                    shape,
+                    "Sollen die Änderungen an diesem Eintrag gesichert werden?",
+                    QuietVerb::new("discard", "Verwerfen"),
+                    QuietVerb::new("keep", "Weiterbearbeiten"),
+                    SaveButton::new("save", "Speichern"),
+                );
+                div()
+                    .debug_selector(|| "whole".into())
+                    .ml(px(100.))
+                    .w(u(width - 2. * shape.margin()))
+                    .child(bar)
+                    .into_any_element()
+            });
+            let whole = cx.debug_bounds("whole").expect("the bar");
+            let question = cx.debug_bounds("fp-edit-question").expect("the question");
+            let save = cx.debug_bounds("fp-save-button").expect("the button");
+            let verb = cx.debug_bounds("fp-quiet-verb").expect("the last verb");
+            let verbs = cx.debug_bounds("fp-edit-verbs").expect("the answers");
+            for part in [question, verbs, save, verb] {
+                assert!(part.left() >= whole.left(), "{width}: {part:?}");
+                assert!(part.right() <= whole.right() + px(0.5), "{width}: {part:?}");
+                assert!(part.bottom() <= whole.bottom() + px(0.5), "{width}");
+            }
+            assert!(!question.intersects(&verbs), "{width}: {question:?}");
+            assert!(!verb.intersects(&save), "{width}: {verb:?} {save:?}");
+        }
+    }
+
+    /// The save button takes the copper from the main action, which an
+    /// edited entry has not, and none while something is wrong.
+    #[cfg(debug_assertions)]
+    #[gpui::test]
+    fn only_a_button_that_saves_is_copper(cx: &mut TestAppContext) {
+        for (calm, surfaces) in [(false, 1), (true, 0)] {
+            let cx = probe::window(cx, move |_, _| save(calm).into_any_element());
+            assert_eq!(
+                cx.update(|window, cx| super::super::super::copper::surfaces(window, cx)),
+                surfaces
+            );
+        }
+    }
+
+    /// After a save that failed there are three ways on, and the count is
+    /// there as long as it has room. Without it the labels of the fields say
+    /// what changed.
+    #[gpui::test]
+    fn a_failed_save_has_three_ways_on(cx: &mut TestAppContext) {
+        for (width, points, counts) in [
+            (628., 13., true),
+            (628., 15., false),
+            (400., 13., false),
+            (400., 15., false),
+        ] {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(points));
+                let shape = EntryShape::for_width(px(width), px(points));
+                let bar = EditBar::failed(
+                    "bar",
+                    shape,
+                    "Zwei Änderungen, nicht gesichert",
+                    SHORT_COUNT,
+                    QuietVerb::new("discard", "Verwerfen"),
+                    QuietVerb::new("close", "Schließen"),
+                    SaveButton::new("save", "Erneut sichern").short("Sichern"),
+                );
+                div()
+                    .debug_selector(|| "whole".into())
+                    .w(px(width - 2. * shape.margin()))
+                    .child(bar)
+                    .into_any_element()
+            });
+            let count = cx
+                .debug_bounds("fp-wording-0")
+                .or(cx.debug_bounds("fp-wording-last"));
+            assert_eq!(count.is_some(), counts, "{width} at {points}");
+            let whole = cx.debug_bounds("whole").expect("the bar");
+            let save = cx.debug_bounds("fp-save-button").expect("the button");
+            let close = cx
+                .debug_bounds("fp-quiet-verb")
+                .expect("the verb before it");
+            assert!(close.right() <= save.left(), "{width} at {points}");
+            assert!(
+                save.right() <= whole.right() + px(0.5),
+                "{width} at {points}"
+            );
+        }
+        let said = heard::of(cx, |_, _| {
+            EditBar::failed(
+                "bar",
+                EntryShape::of(EntryStep::Narrow),
+                "2 changes, not saved",
+                "2 changes",
+                QuietVerb::new("discard", "Discard"),
+                QuietVerb::new("close", "Close"),
+                SaveButton::new("save", "Save again").short("Save"),
+            )
+            .into_any_element()
+        });
+        assert_eq!(heard::names(&said)[1..], ["Discard", "Close", "Save again"]);
+        assert_eq!(
+            heard::read_out(&said),
+            [("2 changes, not saved", Live::Polite)]
+        );
+    }
+
+    /// A narrow bar has no room for the keys of a verb. VoiceOver still reads
+    /// them.
+    #[gpui::test]
+    fn a_narrow_bar_keeps_its_keys(cx: &mut TestAppContext) {
+        let mut widths = Vec::new();
+        for step in [EntryStep::Full, EntryStep::Narrow] {
+            let bar = move || {
+                EditBar::asks(
+                    "bar",
+                    EntryShape::of(step),
+                    "Save first?",
+                    QuietVerb::new("discard", "Discard").keys("cmd-backspace"),
+                    QuietVerb::new("keep", "Keep editing"),
+                    SaveButton::new("save", "Save"),
+                )
+            };
+            let said = heard::of(cx, move |_, _| bar().into_any_element());
+            let keys: Vec<_> = said.iter().map(|node| node.keys.as_str()).collect();
+            assert_eq!(keys, ["", "⌘⌫", "", "⌘S"], "{step:?}");
+            let cx = probe::window(cx, move |_, _| {
+                div().w(px(700.)).child(bar()).into_any_element()
+            });
+            let verbs = cx.debug_bounds("fp-edit-verbs").expect("the verbs");
+            widths.push(verbs.size.width);
+        }
+        assert!(widths[1] < widths[0] - px(40.), "{widths:?}");
+    }
+
+    /// The question comes up with the focus on "Keep editing", so that Return
+    /// loses nothing. Its ring shows although nobody pressed a key.
+    #[gpui::test]
+    fn the_way_back_shows_its_ring(cx: &mut TestAppContext) {
+        let focus = cx.update(|cx| cx.focus_handle());
+        let handle = focus.clone();
+        let cx = probe::window(cx, move |_, _| {
+            let nothing = |_: &ClickEvent, _: &mut Window, _: &mut App| {};
+            EditBar::asks(
+                "bar",
+                EntryShape::default(),
+                "Save first?",
+                QuietVerb::new("discard", "Discard").on_click(nothing),
+                QuietVerb::new("keep", "Keep editing")
+                    .focus_handle(handle.clone())
+                    .on_click(nothing),
+                SaveButton::new("save", "Save").on_click(nothing),
+            )
+            .into_any_element()
+        });
+        assert_eq!(cx.debug_bounds("fp-focus-ring"), None);
+        cx.simulate_mouse_move(gpui::point(px(3.), px(3.)), None, Modifiers::default());
+        cx.update(|window, cx| window.focus(&focus, cx));
+        draw(cx);
+        assert!(!cx.update(|window, _| window.last_input_was_keyboard()));
+        let ring = cx.debug_bounds("fp-focus-ring").expect("the ring");
+        let verb = cx.debug_bounds("fp-quiet-verb").expect("the last verb");
+        assert!(ring.intersects(&verb), "{ring:?} around {verb:?}");
+    }
+}

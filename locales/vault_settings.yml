@@ -20,6 +20,14 @@ vault_settings:
     vault:
       en: Vault
       de: Tresor
+  # Below the name of an unlocked vault.
+  entries:
+    one:
+      en: "%{count} entry"
+      de: "%{count} Eintrag"
+    other:
+      en: "%{count} entries"
+      de: "%{count} Einträge"
   locked:
     state:
       en: Locked
@@ -41,9 +49,10 @@ vault_settings:
       en: Touch ID keeps working.
       de: Touch ID funktioniert danach weiter.
   key_file:
+    # The name of the file comes after it.
     name:
-      en: Key file %{file}
-      de: Schlüsseldatei %{file}
+      en: Key file
+      de: Schlüsseldatei
     # For a vault that opens with it alone, and for one with a password.
     needed:
       en: Only this file unlocks the vault.
@@ -57,6 +66,13 @@ vault_settings:
     gone:
       en: It is no longer where it was. Find it before you lock the vault, which does not unlock without it.
       de: Sie liegt nicht mehr dort, wo sie war. Such sie, bevor du den Tresor sperrst. Ohne sie geht er nicht auf.
+  # The row for the emergency sheet has its name, its sentence and its button
+  # from the first start: `start.paper.title`, `start.sheet.text` and
+  # `start.sheet.print`. This comes after it for a vault with a key file.
+  sheet:
+    key_file:
+      en: The sheet says nothing about the key file.
+      de: Von der Schlüsseldatei steht auf dem Blatt nichts.
   # The step that changes the master password, and how it went.
   new_password:
     current:
@@ -88,7 +104,7 @@ vault_settings:
       en: You then need it on your other devices too.
       de: Auf deinen anderen Geräten brauchst du es dann auch.
     locked:
-      en: The vault is locked now.
+      en: This vault is locked now.
       de: Der Tresor ist inzwischen gesperrt.
     unlock:
       en: Unlock it and try again.
@@ -113,6 +129,11 @@ vault_settings:
     old_copy:
       en: Until the next sync the copy in %{place} still has the old one.
       de: Bis zum nächsten Abgleich hat die Kopie in %{place} noch das alte.
+    # It has an empty field, and the password is written into it by hand. The
+    # row for a new one is below it.
+    old_sheet:
+      en: An emergency sheet with the old password no longer unlocks this vault. If you have one, make a new one.
+      de: Ein Notfallblatt mit dem alten Passwort entsperrt diesen Tresor nicht mehr. Falls du eins hast, mach ein neues.
     # After the reason why it could not be saved.
     unchanged:
       en: The password has not changed.
@@ -137,6 +158,7 @@ vault_settings:
     up_to_date:
       en: Up to date
       de: Aktuell
+    # Today it is `main.sync.up_to_date`, with the time.
     # On an earlier day.
     last_on:
       en: Last synced %{when}

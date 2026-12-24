@@ -644,6 +644,8 @@ fn return_never_gives_the_changes_up(cx: &mut TestAppContext) {
 /// switcher nor a file. Before it, all of them do.
 #[gpui::test]
 fn a_waiting_lock_opens_no_other_vault(cx: &mut TestAppContext) {
+    // The way to SharePoint asks Microsoft at once. Nobody answers here.
+    crate::sync::http::fake::serve(|_| (503, String::new()));
     let app = bench(cx);
     let main = app.open_window(cx);
     app.unlock(cx);

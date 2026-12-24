@@ -255,6 +255,7 @@ fn fake_binding(email: &str) -> SyncBinding {
             remote_url: "https://example.invalid/foo.kdbx".into(),
             authenticated_at: None,
             remote_bookmark: None,
+            tenant: None,
             uploaded_local_revision: None,
         },
         access_token: AccessToken {
@@ -290,6 +291,7 @@ pub(super) fn fake_binding_for(email: &str, local_path: PathBuf, item_id: &str) 
             remote_url: format!("https://example.invalid/{item_id}.kdbx"),
             authenticated_at: None,
             remote_bookmark: None,
+            tenant: None,
             uploaded_local_revision: None,
         },
         access_token: AccessToken {
@@ -596,6 +598,7 @@ fn a_binding_for_a_parked_vault_never_lands_on_the_active_one() {
     // Its screen is still open over the vault that came to the front.
     state.connect_flow = Some(ConnectFlow::ICloudTransferring {
         message: String::new(),
+        publishes: true,
     });
     state.overlay = Overlay::Connect;
 

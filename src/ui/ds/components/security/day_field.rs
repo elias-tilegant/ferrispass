@@ -130,7 +130,7 @@ pub struct DayShown {
 /// calendar and the focus. The day comes from outside with every frame, and
 /// whoever hears [`DayPicked`] stores the new one. [`DayRow`] draws it.
 pub struct DayField {
-    shown: Option<(EntryShape, DayShown)>,
+    shown: Option<DayShown>,
     field: FocusHandle,
     parts: Parts,
     open: Option<Open>,
@@ -157,7 +157,7 @@ impl DayField {
     }
 
     fn day(&self) -> Option<NaiveDate> {
-        self.shown.as_ref().and_then(|(_, shown)| shown.day)
+        self.shown.as_ref().and_then(|shown| shown.day)
     }
 
     pub fn is_open(&self) -> bool {
@@ -171,7 +171,7 @@ impl DayField {
     }
 
     fn open_with(&mut self, week: Week, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((_, shown)) = &self.shown else {
+        let Some(shown) = &self.shown else {
             return;
         };
         self.open = Some(Open {
@@ -495,10 +495,10 @@ impl Focusable for DayField {
 
 impl Render for DayField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some((shape, shown)) = self.shown.clone() else {
+        let Some(shown) = self.shown.clone() else {
             return div();
         };
-        let field = SelectField::new("day", shape, shown.label.clone(), shown.text.clone())
+        let field = SelectField::new("day", shown.label.clone(), shown.text.clone())
             .unset(shown.day.is_none())
             .open(self.is_open())
             .width(WIDTH)
@@ -570,7 +570,7 @@ impl RenderOnce for DayRow {
             label: name, note, ..
         } = self.shown.clone();
         self.field
-            .update(cx, |field, _| field.shown = Some((shape, self.shown)));
+            .update(cx, |field, _| field.shown = Some(self.shown));
         let note = spoken(
             div()
                 .id(self.id)

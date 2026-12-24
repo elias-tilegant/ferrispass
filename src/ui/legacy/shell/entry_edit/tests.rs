@@ -5,7 +5,7 @@
 use super::*;
 use crate::app::VaultStatus;
 use crate::domain::{CustomField, VaultGroup, VaultSnapshot};
-use crate::keepass::{DecodedDatabase, VaultDocument};
+use crate::keepass::{DecodedDatabase, EntryFile, VaultDocument};
 use crate::ui::screens::entry_question::value_on_screen;
 use gpui::TestAppContext;
 use gpui_component::Root;
@@ -25,6 +25,11 @@ fn field(key: &str, value: &str, protected: bool) -> CustomField {
         value: value.into(),
         protected,
     }
+}
+
+fn key_file() -> EntryFile {
+    let contents = Zeroizing::new(b"-----BEGIN-----".to_vec());
+    EntryFile::new("key.pem", contents).expect("it is small")
 }
 
 /// Puts another content into the open vault, as a merge does.
@@ -56,10 +61,12 @@ fn bench(cx: &mut TestAppContext) -> Bench {
         notes: "line one\nline two\r\nline three".into(),
         tags: vec!["team".into(), "Favorite".into()],
         otp: Zeroizing::new("JBSWY3DPEHPK3PXP".into()),
+        expires: Some(chrono::DateTime::UNIX_EPOCH.naive_utc()),
         custom_fields: vec![
             field("KEY_FILE", "-----BEGIN-----\nabc\n-----END-----\n", true),
             field("SAP_CLIENT", "100", false),
         ],
+        files: vec![key_file()],
     };
     let entry = document.create_entry(&work, &draft).expect("an entry");
 
@@ -208,6 +215,8 @@ fn saving_writes_what_was_typed_and_keeps_the_rest(cx: &mut TestAppContext) {
     assert_eq!(now.tags, ["team", "Favorite", "new tag"]);
     // One line on screen, three in the vault: untouched, so they stay.
     assert_eq!(now.notes, before.notes);
+    assert_eq!(now.expires, before.expires, "the editor does not show it");
+    assert_eq!(now.files, [key_file()], "nor this");
     assert!(now.custom_fields.contains(&before.custom_fields[0]));
     assert!(
         now.custom_fields

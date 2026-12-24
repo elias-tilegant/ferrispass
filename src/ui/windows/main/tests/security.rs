@@ -1,13 +1,18 @@
 //! "Security" and "When someone leaves" in the window: what the keys and the
 //! buttons do there, and which vault is shown.
 
-use gpui::{KeyboardClickEvent, size};
+use ::keepass::DatabaseKey;
+use ::keepass::config::{DatabaseConfig, KdfConfig};
+use gpui::{KeyboardClickEvent, Role, size};
 
 use super::list::{Says, row_id};
 use super::menu::MenuKind;
 use super::sign_in::Button;
 use super::*;
 use crate::app::registry::CommandId;
+use crate::keepass::KeePassRepository;
+use crate::ui::ds::components::main_window::heard;
+use crate::ui::vm::after_leave::StepAction as LeavingAction;
 use crate::ui::vm::main::{Apart, ListItem, SidebarItem};
 
 /// Long and not a word.
@@ -644,6 +649,86 @@ fn the_last_day_comes_from_the_calendar(cx: &mut TestAppContext) {
     app.lock(cx);
     let is_open = |view: &MainView, cx: &gpui::App| view.security.day.read(cx).is_open();
     assert!(!app.view.read_with(cx, is_open));
+}
+
+/// The step about the password of the vault leads to where it is changed: the
+/// settings, on the page of this vault. Once the file has the new one, the
+/// step is done, and there is nothing left to press.
+#[gpui::test]
+fn the_team_password_is_changed_in_the_settings(cx: &mut TestAppContext) {
+    const NEW: &str = "harbour quilt seven lantern";
+    let folder = tempfile::tempdir().expect("a folder");
+    let file = folder.path().join("Harbor.kdbx");
+    let mut database = Database::with_config(DatabaseConfig {
+        kdf_config: KdfConfig::Aes { rounds: 1_000 },
+        ..Default::default()
+    });
+    new("Garden")
+        .login("nora", STRONG[0])
+        .add(&mut database.root_mut());
+    let mut bytes = Vec::new();
+    let key = DatabaseKey::new().with_password("pw");
+    database.save(&mut bytes, key).expect("the bytes");
+    std::fs::write(&file, bytes).expect("the file");
+    AppState::share_for_test(&file);
+    let app = open_locked(cx);
+    let document = KeePassRepository::open_with_password(&file, "pw").expect("it opens");
+    app.state.update(cx, |state, cx| {
+        state.open_for_test(file.clone(), document);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    app.go_to_security(cx);
+    app.click_on(cx, "fp-list-end");
+    let vault = match app.apart(cx) {
+        Some(Apart::Leaving(vault)) => vault,
+        other => panic!("another page: {other:?}"),
+    };
+    let yesterday = chrono::Local::now().date_naive().pred_opt();
+    app.state.update(cx, |state, cx| {
+        let kept = state.set_last_day(vault, yesterday, cx);
+        kept.expect("kept");
+    });
+    cx.run_until_parked();
+    let step = |cx: &mut TestAppContext| {
+        let step = |view: &MainView, _: &gpui::App| {
+            let step = &view.vm.leaving().expect("the page").steps[1];
+            (step.done, step.verb.is_some())
+        };
+        app.view.read_with(cx, step)
+    };
+    assert_eq!(step(cx), (false, true));
+
+    app.click_on(cx, "fp-quiet-verb");
+    let mut windows = cx.windows();
+    windows.retain(|window| *window != app.window);
+    assert_eq!(windows.len(), 1, "the settings");
+    let said = heard::in_a_frame(&mut VisualTestContext::from_window(windows[0], cx));
+    let title = said.iter().find(|node| node.role == Role::Heading);
+    assert_eq!(title.expect("a title").name, "Harbor");
+
+    app.state.update(cx, |state, cx| {
+        let judge = |_: &str, _: &[&str]| Ok::<(), ()>(());
+        let begun =
+            state.change_master_password(&file, "pw", NEW.to_string().into(), &[], judge, cx);
+        assert_eq!(begun, Ok(()));
+    });
+    cx.run_until_parked();
+    assert!(KeePassRepository::open_with_password(&file, NEW).is_ok());
+    assert_eq!(step(cx), (true, false));
+    let said = heard::in_a_frame(&mut app.see(cx));
+    let change = tr!("after_leave.step.team_password.change");
+    assert!(said.iter().all(|node| node.name != change), "{said:?}");
+
+    // Nothing opens for a vault that was locked under the pointer.
+    windows[0]
+        .update(cx, |_, window, _| window.remove_window())
+        .expect("the settings");
+    app.lock(cx);
+    app.with(cx, |view, _, cx| {
+        view.run_leaving_step(vault, LeavingAction::ChangeTeamPassword, cx);
+    });
+    assert_eq!(cx.windows(), [app.window]);
 }
 
 /// The page has no folder, also when one was open before it.

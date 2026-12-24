@@ -78,6 +78,12 @@ impl InMemoryBiometricStore {
         self.inner.lock().unwrap().available = available;
     }
 
+    /// The keyboard with the sensor is pulled out.
+    pub fn unplug(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        (inner.available, inner.supported) = (false, false);
+    }
+
     /// Force the next `retrieve` call to fail with `err`. Cleared after
     /// one call.
     pub fn fail_next_retrieve(&self, err: BiometricError) {

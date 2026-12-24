@@ -5,7 +5,7 @@
 //! or 24-hour setting. Unit tests get a fixed formatter instead, so what they
 //! expect does not depend on the Mac they run on.
 
-use chrono::{DateTime, NaiveDate, TimeZone};
+use chrono::{DateTime, Datelike as _, NaiveDate, TimeZone};
 
 use super::Language;
 
@@ -34,6 +34,48 @@ pub fn time<Tz: TimeZone>(at: &DateTime<Tz>) -> String {
 /// The date at medium length: "28.10.2026" or "Oct 28, 2026".
 pub fn date<Tz: TimeZone>(at: &DateTime<Tz>) -> String {
     format(at, Style::Date)
+}
+
+/// A date written out, for paper: "28. Oktober 2026" or "October 28, 2026".
+/// In `language` and not in that of macOS, like the text around it.
+pub fn written_date(date: NaiveDate, language: Language) -> String {
+    let month = date.month0() as usize;
+    match language {
+        Language::English => {
+            let month = [
+                "January",
+                "February",
+                "March",
+                "April",
+                "May",
+                "June",
+                "July",
+                "August",
+                "September",
+                "October",
+                "November",
+                "December",
+            ][month];
+            format!("{month} {}, {}", date.day(), date.year())
+        }
+        Language::German => {
+            let month = [
+                "Januar",
+                "Februar",
+                "März",
+                "April",
+                "Mai",
+                "Juni",
+                "Juli",
+                "August",
+                "September",
+                "Oktober",
+                "November",
+                "Dezember",
+            ][month];
+            format!("{}. {month} {}", date.day(), date.year())
+        }
+    }
 }
 
 /// Date and time, both short: "28.10.26, 13:40" or "10/28/26, 1:40 PM".
@@ -145,6 +187,15 @@ fn fixed<Tz: TimeZone>(at: &DateTime<Tz>, style: Style) -> String {
 mod tests {
     use super::*;
     use chrono::Utc;
+
+    #[test]
+    fn a_written_date_is_in_the_language_of_its_text() {
+        let date = NaiveDate::from_ymd_opt(2026, 3, 1).unwrap();
+        assert_eq!(written_date(date, Language::English), "March 1, 2026");
+        assert_eq!(written_date(date, Language::German), "1. März 2026");
+        let date = NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();
+        assert_eq!(written_date(date, Language::German), "23. Dezember 2026");
+    }
 
     #[test]
     fn integers_get_the_separator_of_their_language() {

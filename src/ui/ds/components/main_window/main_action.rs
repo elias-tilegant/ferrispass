@@ -74,7 +74,15 @@ type Seen = Box<dyn Fn(bool, &mut Window, &mut App)>;
 enum StateKind {
     Told,
     Needs,
+    Plain,
     Asks,
+}
+
+impl StateKind {
+    /// Whether it begins with the sign for attention.
+    fn has_sign(self) -> bool {
+        matches!(self, Self::Needs | Self::Asks)
+    }
 }
 
 impl StateLine {
@@ -89,6 +97,11 @@ impl StateLine {
     /// VoiceOver has it with the action.
     pub fn needs(id: impl Into<ElementId>, words: impl Into<SharedString>) -> Self {
         Self::of(id, StateKind::Needs, words)
+    }
+
+    /// The same without the sign, for an entry whose notice has one already.
+    pub fn plain(id: impl Into<ElementId>, words: impl Into<SharedString>) -> Self {
+        Self::of(id, StateKind::Plain, words)
     }
 
     /// The question somebody has to answer before the action runs, with the
@@ -171,7 +184,7 @@ impl RenderOnce for StateLine {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
         let says = self.says();
-        let signed = self.kind != StateKind::Told && !self.bare;
+        let signed = self.kind.has_sign() && !self.bare;
         let bare = self.bare;
         let line = div()
             .id(self.id)
@@ -200,7 +213,9 @@ impl RenderOnce for StateLine {
         match self.kind {
             StateKind::Told => announced(line, says, Live::Polite).into_any_element(),
             StateKind::Asks => announced(line, says, Live::Assertive).into_any_element(),
-            StateKind::Needs => spoken(line.role(Role::Status).aria_label(says)).into_any_element(),
+            StateKind::Needs | StateKind::Plain => {
+                spoken(line.role(Role::Status).aria_label(says)).into_any_element()
+            }
         }
     }
 }
@@ -530,7 +545,7 @@ mod tests {
     #[gpui::test]
     fn the_line_under_the_button_is_read_out_when_it_comes_up(cx: &mut TestAppContext) {
         type State = fn() -> StateLine;
-        let lines: [(State, Option<(&str, Live)>); 3] = [
+        let lines: [(State, Option<(&str, Live)>); 4] = [
             (
                 || StateLine::told("line", "Handed over, 10:44."),
                 Some(("Handed over, 10:44.", Live::Polite)),
@@ -540,6 +555,7 @@ mod tests {
                 Some(("Sign in to production?", Live::Assertive)),
             ),
             (|| StateLine::needs("line", "SAP GUI is missing."), None),
+            (|| StateLine::plain("line", "Takes the new password."), None),
         ];
         for (state, read) in lines {
             let said = heard::of(cx, move |_, _| {
@@ -752,5 +768,18 @@ mod tests {
         let before = clicks.get();
         cx.simulate_click(button.center(), Modifiers::default());
         assert_eq!(clicks.get(), before + 1);
+    }
+    /// What the action needs and what it asks begin with the sign for
+    /// attention. A plain line has none: the notice over it has one.
+    #[test]
+    fn a_plain_line_has_no_sign() {
+        let signs = [
+            StateLine::told("line", "Handed over."),
+            StateLine::plain("line", "Takes the new password."),
+            StateLine::needs("line", "SAP GUI is missing."),
+            StateLine::asks("line", "Sign in?"),
+        ]
+        .map(|line| line.kind.has_sign());
+        assert_eq!(signs, [false, false, true, true]);
     }
 }

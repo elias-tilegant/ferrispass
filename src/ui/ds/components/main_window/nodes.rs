@@ -79,7 +79,7 @@ impl RenderOnce for Announcement {
 }
 
 #[cfg(test)]
-pub(in crate::ui::ds::components) mod heard {
+pub(crate) mod heard {
     use std::cell::RefCell;
     use std::time::Duration;
 
@@ -157,11 +157,11 @@ pub(in crate::ui::ds::components) mod heard {
         cx: &mut TestAppContext,
         build: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
     ) -> Vec<Heard> {
-        again(probe::window(cx, build))
+        in_a_frame(probe::window(cx, build))
     }
 
-    /// The same of a window that is there already, as it is now.
-    pub fn again(cx: &mut VisualTestContext) -> Vec<Heard> {
+    /// The same of the window `cx` belongs to.
+    pub fn in_a_frame(cx: &mut VisualTestContext) -> Vec<Heard> {
         HEARD.take();
         cx.update(|window, cx| {
             window.refresh();
@@ -246,24 +246,45 @@ mod tests {
     /// its own.
     #[test]
     fn every_node_of_the_parts_can_be_heard_by_a_test() {
-        let parts = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/ds/components");
-        let mut files = Vec::new();
-        for folder in ["main_window", "security"] {
-            let before = files.len();
-            probe::rust_files(&parts.join(folder), &mut files);
-            assert!(files.len() > before + 7, "{files:?}");
-        }
-        for path in files {
-            if path.ends_with("main_window/nodes.rs") {
-                continue;
+        for parts in ["main_window", "security", "settings"] {
+            let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("src/ui/ds/components")
+                .join(parts);
+            let mut files = Vec::new();
+            probe::rust_files(&folder, &mut files);
+            assert!(files.len() > 8, "{files:?}");
+            for path in files {
+                let name = path.file_name().expect("a name").to_string_lossy();
+                if ["nodes.rs", "tests.rs"].contains(&&*name) {
+                    continue;
+                }
+                let file = format!("{parts}/{name}");
+                let mut roles = probe::calls_in(&file, ".role(").len();
+                roles += probe::calls_in(&file, ".make(").len();
+                roles -= probe::calls_in(&file, ".role(self.role)").len();
+                let heard = probe::calls_in(&file, "spoken(").len();
+                assert_eq!(roles, heard, "{file}");
             }
-            let file = path.strip_prefix(&parts).expect("a part");
-            let file = file.to_str().expect("a plain name");
-            let mut roles = probe::calls_in(file, ".role(").len();
-            roles += probe::calls_in(file, ".make(").len();
-            roles -= probe::calls_in(file, ".role(self.role)").len();
-            let heard = probe::calls_in(file, "spoken(").len();
-            assert_eq!(roles, heard, "{file}");
+        }
+    }
+
+    /// The editor lies on the sheet: with another ground nothing in it
+    /// changes, so its files know no color of the ground.
+    #[test]
+    fn the_editor_takes_nothing_from_the_ground() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/ds/components/main_window");
+        let mut files = Vec::new();
+        probe::rust_files(&folder, &mut files);
+        files.retain(|path| {
+            let name = path.file_name().expect("a name").to_string_lossy();
+            name.starts_with("edit") || name == "drop_list.rs"
+        });
+        assert_eq!(files.len(), 9, "{files:?}");
+        for path in files {
+            let source = std::fs::read_to_string(&path).expect("the source");
+            for color in ["ground_", "Underlay::Ground", "MarkOn::Ground"] {
+                assert!(!source.contains(color), "{path:?}: {color}");
+            }
         }
     }
 }

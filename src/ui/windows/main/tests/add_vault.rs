@@ -9,6 +9,8 @@ use crate::ui::vm::main::Zone;
 /// row goes the way the old screen went.
 #[gpui::test]
 fn the_plus_over_the_vaults_offers_a_file_and_sharepoint(cx: &mut TestAppContext) {
+    // The way to SharePoint asks Microsoft at once. Nobody answers here.
+    crate::sync::http::fake::serve(|_| (503, String::new()));
     let app = open(cx, consultant());
     app.pick(cx, "Mailbox");
     let plus = app

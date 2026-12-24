@@ -63,6 +63,8 @@ fn the_arrows_leave_the_keyboard_in_the_field(cx: &mut TestAppContext) {
 /// The last two rows are the ways to a vault that is not in the list.
 #[gpui::test]
 fn the_switcher_leads_to_a_vault_it_does_not_know(cx: &mut TestAppContext) {
+    // The way to SharePoint asks Microsoft at once. Nobody answers here.
+    crate::sync::http::fake::serve(|_| (503, String::new()));
     let app = open(cx, consultant());
     app.keys(cx, "cmd-o enter");
     assert!(cx.did_prompt_for_paths(), "the only vault is shown already");

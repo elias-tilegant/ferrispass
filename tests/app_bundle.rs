@@ -175,6 +175,25 @@ fn the_icon_source_is_the_composer_document() {
     );
 }
 
+/// So that the Finder offers FerrisPass for a vault. Another app may be the
+/// one somebody has chosen for it, and that stays so.
+#[test]
+fn info_plist_lists_vault_files() {
+    let plist = read(INFO_PLIST);
+    let types = plist
+        .split_once("<key>CFBundleDocumentTypes</key>")
+        .expect("the bundle opens vault files")
+        .1;
+    let lines: Vec<&str> = types.lines().map(str::trim).collect();
+    let extensions = (lines.iter())
+        .position(|line| *line == "<key>CFBundleTypeExtensions</key>")
+        .expect("vault files have an extension");
+    assert_eq!(lines[extensions + 2], "<string>kdbx</string>");
+    let value = |key| plist_string(types, key);
+    assert_eq!(value("CFBundleTypeRole").as_deref(), Some("Editor"));
+    assert_eq!(value("LSHandlerRank").as_deref(), Some("Alternate"));
+}
+
 #[test]
 fn info_plist_names_the_icon() {
     let plist = read(INFO_PLIST);

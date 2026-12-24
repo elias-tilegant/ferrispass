@@ -3073,7 +3073,11 @@ fn the_panel_never_activates_the_app() {
     let mut found = Vec::new();
     let mut shown = 0;
     let mut key_again = 0;
-    for (file, code) in panel_sources() {
+    // The settings are a window of the app: they come to the front with it.
+    let panel = panel_sources()
+        .into_iter()
+        .filter(|(file, _)| !file.contains("/windows/settings/"));
+    for (file, code) in panel {
         let answered = code.find("fn take_key(").map(|start| {
             let body = probe::braced(&code[start..]);
             let at = body.as_ptr() as usize - code.as_ptr() as usize;

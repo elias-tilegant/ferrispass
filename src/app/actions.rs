@@ -29,6 +29,9 @@ const PANEL_FIELD_CONTEXT: &str = "Panel > Input";
 pub const SWITCHER_CONTEXT: &str = "VaultSwitcher";
 const SWITCHER_FIELD_CONTEXT: &str = "VaultSwitcher > Input";
 
+/// The key context of the settings while they are a window of their own.
+pub const SETTINGS_CONTEXT: &str = "Settings";
+
 /// The key context of the main window in its new shape, while a vault shows
 /// in it and nothing covers it. The window's root has it beside
 /// [`APP_CONTEXT`], so its keys work wherever the focus is.
@@ -218,6 +221,13 @@ pub struct ClosePanel {
 #[derive(Clone, PartialEq, Default, Debug, gpui::Action)]
 #[action(namespace = ferrispass, no_json)]
 pub struct PanelSelect {
+    pub number: u8,
+}
+
+/// Show the page with this number, 1 to 9, in the settings.
+#[derive(Clone, PartialEq, Default, Debug, gpui::Action)]
+#[action(namespace = ferrispass, no_json)]
+pub struct SettingsSelect {
     pub number: u8,
 }
 
@@ -456,6 +466,9 @@ pub(crate) fn quit_from_anywhere(cx: &mut App) -> bool {
 /// window in front. The panel may be the window this runs in, so it closes
 /// right after.
 pub(crate) fn close_main_window(cx: &mut App) {
+    if crate::ui::windows::settings::close_in_front(cx) {
+        return;
+    }
     if let Some(main) = main_window(cx) {
         let closed = main.update(cx, |_root, window, cx| {
             let key = window.is_window_active();
@@ -476,6 +489,9 @@ pub(crate) fn close_main_window(cx: &mut App) {
 /// Cmd+M: minimize the main window while it is the key window. With the quick
 /// access panel in front it does nothing; the panel is not minimized either.
 pub(crate) fn minimize_main_window(cx: &mut App) {
+    if crate::ui::windows::settings::minimize_in_front(cx) {
+        return;
+    }
     if let Some(main) = main_window(cx) {
         let _ = main.update(cx, |_root, window, _cx| {
             if window.is_window_active() {
@@ -570,6 +586,7 @@ pub fn init(cx: &mut App) {
     bind_switcher_keys(cx);
     if crate::ui::windows::main::new_main_window() {
         bind_main_window_keys(cx);
+        bind_settings_keys(cx);
     }
 
     install_app_menus(cx);
@@ -690,6 +707,21 @@ pub fn bind_main_window_keys(cx: &mut App) {
         KeyBinding::new("cmd-c", MainCopyInField, Some(MAIN_FIELD_CONTEXT)),
     ]);
     crate::ui::ds::components::security::bind_keys(cx);
+}
+
+/// The keys of the settings window, and what brings it back to the front from
+/// the menu while it is not the main window that has the keyboard. They come
+/// with the main window in its new shape; the old one shows a dialog.
+pub fn bind_settings_keys(cx: &mut App) {
+    cx.on_action(|_: &OpenSettings, cx: &mut App| crate::ui::windows::settings::open(None, cx));
+    cx.bind_keys([
+        KeyBinding::new("cmd-,", OpenSettings, Some(SETTINGS_CONTEXT)),
+        KeyBinding::new("cmd-l", LockVault, Some(SETTINGS_CONTEXT)),
+    ]);
+    cx.bind_keys((1..=9).map(|number| {
+        let keys = format!("cmd-{number}");
+        KeyBinding::new(&keys, SettingsSelect { number }, Some(SETTINGS_CONTEXT))
+    }));
 }
 
 /// Register the application-level menu bar. On macOS this populates the

@@ -63,7 +63,7 @@ mod title;
 
 pub use commands::commands;
 pub use switch::new_main_window;
-pub use title::{LEAST_SIZE, STRIP, moves_the_window, titlebar};
+pub use title::{LEAST_SIZE, STRIP, buttons_at, moves_the_window, titlebar};
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -273,7 +273,7 @@ impl MainView {
         let clock = cx.new(CopyClock::new);
         let clipboard = ClipboardService::handle(cx);
         let this = cx.weak_entity();
-        let rows_pane = cx.new(|_| RowsPane::new(this.clone()));
+        let rows_pane = cx.new(|cx| RowsPane::new(this.clone(), cx));
         let list_pane = cx.new(|cx| ListPane::new(this.clone(), &clock, &search, cx));
         let sidebar_pane = cx.new(|cx| SidebarPane::new(this.clone(), cx));
         let page_pane = cx.new(|_| entry::PagePane::new(this));

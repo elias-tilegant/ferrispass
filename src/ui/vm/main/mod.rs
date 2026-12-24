@@ -64,8 +64,8 @@ pub use landscape::SystemRole;
 pub use menu::{MenuCommand, Subject};
 pub use pages::{NamedVault, NoMatch, NothingSelected, Offered, Page, evening};
 pub use rows::{
-    ApartRow, Density, EXPIRES_SOON_DAYS, EndDoes, EntryRow, Expiry, KindCount, ListEnd, ListHead,
-    ListItem, ListVm, RowState, expiry,
+    ApartRow, EXPIRES_SOON_DAYS, EndDoes, EntryRow, Expiry, KindCount, ListEnd, ListHead, ListItem,
+    ListVm, RowState, expiry,
 };
 pub use rules::{CopyShown, EscState, EscStep, esc};
 pub use sidebar::{

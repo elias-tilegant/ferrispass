@@ -798,4 +798,6 @@ mod lock_tests;
 #[cfg(test)]
 mod not_saved_tests;
 #[cfg(test)]
+mod outside_tests;
+#[cfg(test)]
 mod secure_input_tests;

@@ -45,6 +45,7 @@ pub struct SecretInput {
     content_type: Option<InputContentType>,
     name: Option<SharedString>,
     framed_elsewhere: bool,
+    in_password_field: bool,
 }
 
 impl SecretInput {
@@ -59,6 +60,7 @@ impl SecretInput {
             content_type,
             name: None,
             framed_elsewhere: false,
+            in_password_field: false,
         }
     }
 
@@ -85,6 +87,14 @@ impl SecretInput {
         self.framed_elsewhere = true;
         self
     }
+
+    /// The input the editor's `PasswordField` stands around while somebody
+    /// types: that field has the frame and the eye, and it sets a password in
+    /// letters nobody takes for each other.
+    pub fn in_password_field(mut self) -> Self {
+        self.in_password_field = true;
+        self.framed_elsewhere()
+    }
 }
 
 impl RenderOnce for SecretInput {
@@ -104,6 +114,12 @@ impl RenderOnce for SecretInput {
             });
         }
 
+        // What an empty field says is no password.
+        let style = if self.in_password_field && !self.state.read(cx).value().is_empty() {
+            TextStyle::Secret
+        } else {
+            TextStyle::Body
+        };
         let input = Input::new(&self.state)
             .when_some(self.content_type, |input, content_type| {
                 input.content_type(content_type)
@@ -114,12 +130,14 @@ impl RenderOnce for SecretInput {
                     .appearance(false)
                     .focus_ring(false)
                     .px_0()
-                    .text_style(TextStyle::Body)
+                    .text_style(style)
             })
             .when(self.protected, |input| {
                 let input =
                     input.context_menu(|_, _, _| NativeMenu::from(protected_context_menu()));
-                if self.framed_elsewhere {
+                if self.in_password_field {
+                    input
+                } else if self.framed_elsewhere {
                     input.suffix(reveal_button(&self.state, cx))
                 } else {
                     input.mask_toggle()
@@ -166,22 +184,29 @@ mod tests {
     use super::*;
     use gpui::{
         Action as _, AppContext as _, ClipboardItem, Context, Focusable as _, Render,
-        TestAppContext, WindowHandle,
+        TestAppContext, WindowHandle, px,
     };
     use gpui_component::Root;
+
+    use crate::ui::ds::typography::u;
 
     const SECRET: &str = "correct horse battery staple";
 
     struct Form {
         field: Entity<InputState>,
         protected: bool,
+        in_password_field: bool,
     }
 
     impl Render for Form {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .size_full()
-                .child(SecretInput::new(&self.field, self.protected, None))
+            let input = SecretInput::new(&self.field, self.protected, None);
+            let input = if self.in_password_field {
+                input.in_password_field()
+            } else {
+                input
+            };
+            div().size_full().child(input)
         }
     }
 
@@ -189,6 +214,14 @@ mod tests {
     fn open_form(
         cx: &mut TestAppContext,
         protected: bool,
+    ) -> (WindowHandle<Root>, Entity<InputState>) {
+        open(cx, protected, false)
+    }
+
+    fn open(
+        cx: &mut TestAppContext,
+        protected: bool,
+        in_password_field: bool,
     ) -> (WindowHandle<Root>, Entity<InputState>) {
         cx.update(gpui_component::init);
         let mut field = None;
@@ -202,6 +235,7 @@ mod tests {
             let form = cx.new(|_| Form {
                 field: state,
                 protected,
+                in_password_field,
             });
             Root::new(form, window, cx)
         });
@@ -343,6 +377,42 @@ mod tests {
             "the reveal must survive the re-render, or this test proves nothing"
         );
         assert_exports_nothing(cx, window, &field);
+    }
+
+    /// In the password field of the editor there is no second eye, and the
+    /// value leaves the input on no path either, hidden or shown.
+    #[gpui::test]
+    fn the_input_of_the_editor_exports_nothing(cx: &mut TestAppContext) {
+        let (window, field) = open(cx, true, true);
+        for shown in [false, true] {
+            if shown {
+                window
+                    .update(cx, |_, window, cx| {
+                        field.update(cx, |state, cx| state.toggle_masked(window, cx));
+                    })
+                    .unwrap();
+                cx.run_until_parked();
+            }
+            assert_eq!(masked(cx, &field), !shown);
+            assert_exports_nothing(cx, window, &field);
+        }
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        assert_eq!(cx.debug_bounds("secret-input-reveal"), None);
+    }
+
+    /// What is typed in the editor stands in the type of a secret.
+    #[gpui::test]
+    fn the_input_of_the_editor_sets_a_secret(cx: &mut TestAppContext) {
+        let (window, field) = open(cx, false, true);
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        let (text, line) = cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let line = u(TextStyle::Secret.line_height()).to_pixels(window.rem_size());
+            (field.read(cx).range_to_bounds(&(0..4)), line)
+        });
+        let height = text.expect("the text").size.height;
+        assert!((height - line).abs() < px(1.), "{height:?} for {line:?}");
     }
 
     /// Checks the menu the protected field hands to `Input::context_menu`.

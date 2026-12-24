@@ -89,11 +89,11 @@ The row "Security" stands at the foot of the sidebar, with the number of entries
 
 "Hide notice" is in both menus of the entry, the "…" of the page and the one of the right mouse button, and only where the entry has a notice. A hidden one has a check mark there, and the same command shows it again. "Sign in" stands in the menu without a key here. When someone leaves, an entry with an old or unknown password has the same two steps under the name of its group, and one with a new password is an ordinary page.
 
-The steps "Take away access" and "Change the team password" have no button yet: FerrisPass does not know the address of the file in the browser, and it cannot change the password of a vault. "Type in" beside "Sign in" waits for typing from a button.
+"Change…" at the step "Change the team password" opens the settings on the page of the vault, where the master password is changed. The step is done as soon as the file has the new one. The step "Take away access" has no button yet: FerrisPass does not know the address of the file in the browser. "Type in" beside "Sign in" waits for typing from a button.
 
 ## Limits
 
-- The step about the password of the vault has no button yet. It is seen as done once the file says that its password is new, no matter which program changed it. The change itself is in the settings of the vault ([vault-settings.md](vault-settings.md)).
+- The step about the password of the vault is seen as done once the file on this Mac says that its password is new, no matter which program changed it. The copy in the cloud can still have the old one then, until the next sync. The page of the vault in the settings says so ([vault-settings.md](vault-settings.md)), this page doesn't.
 - The notes on this Mac go by the path of the vault. A vault that is moved starts without them. Whoever takes a vault off the list deletes them.
 - A vault that kept no earlier versions for a while and keeps them now does not show the gap. A password that was replaced in that time is not among the known ones, so an entry that has it again counts as new.
 - KeePassXC used to mark entries in a custom field, `KnownBad`. FerrisPass does not read that.

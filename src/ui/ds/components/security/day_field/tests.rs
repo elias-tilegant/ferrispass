@@ -203,7 +203,7 @@ fn tab_goes_round_in_the_calendar(cx: &mut TestAppContext) {
     assert!(days.is_open(cx));
     assert_eq!(days.picked(), []);
     assert_eq!(focused(&days, cx), "after");
-    let month = heard::again(cx);
+    let month = heard::in_a_frame(cx);
     assert_eq!(heard::read_out(&month), [("2026-12", Live::Polite)]);
     cx.simulate_keystrokes("tab");
     assert_eq!(focused(&days, cx), "2026-12-30");
@@ -221,7 +221,7 @@ fn without_a_day_the_calendar_opens_at_today(cx: &mut TestAppContext) {
     assert_eq!(focused(&days, cx), "2026-12-23");
     cx.simulate_keystrokes("tab");
     assert_eq!(focused(&days, cx), "before");
-    let selected = heard::again(cx)
+    let selected = heard::in_a_frame(cx)
         .iter()
         .filter(|day| day.selected == Some(true))
         .count();
@@ -288,7 +288,7 @@ fn the_calendar_keeps_its_place(cx: &mut TestAppContext) {
 fn every_day_has_its_name(cx: &mut TestAppContext) {
     let (_, cx) = days(cx, Some(date(2026, 12, 1)), EntryShape::default());
     click(cx, "fp-day-field");
-    let heard = heard::again(cx);
+    let heard = heard::in_a_frame(cx);
     let days: Vec<_> = heard
         .iter()
         .filter(|node| node.name.contains("day 2"))

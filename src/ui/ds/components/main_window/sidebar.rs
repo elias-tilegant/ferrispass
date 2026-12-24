@@ -804,6 +804,7 @@ pub struct PlaceZone {
     groups: Vec<(Option<ZoneHead>, Vec<PlaceRow>)>,
     cursor: usize,
     scroll: Option<ScrollHandle>,
+    first: bool,
     on_move: Option<MoveHandler>,
 }
 
@@ -824,6 +825,7 @@ impl PlaceZone {
             groups: Vec::new(),
             cursor: 0,
             scroll: None,
+            first: false,
             on_move: None,
         }
     }
@@ -860,6 +862,13 @@ impl PlaceZone {
     /// more follows.
     pub fn scrolls(mut self, scroll: &ScrollHandle) -> Self {
         self.scroll = Some(scroll.clone());
+        self
+    }
+
+    /// A zone that scrolls and is the first one of its sidebar. It keeps the
+    /// room over its rows that the zone at the top has.
+    pub fn first(mut self) -> Self {
+        self.first = true;
         self
     }
 
@@ -945,6 +954,7 @@ impl RenderOnce for PlaceZone {
             before += rows.len();
         }
         let follows = named.or(ringed.then_some((cursor, false)));
+        let room = if self.first { dimension::SPACE_8 } else { 0. };
         let follow = self.scroll.clone().map(|scroll| {
             // Once for each row the keys come to, so that somebody who
             // scrolls away from it can, and again in a zone of another
@@ -967,8 +977,9 @@ impl RenderOnce for PlaceZone {
                     let whole = |points| window.pixel_snap(u(points).to_pixels(window.rem_size()));
                     let line = TextStyle::Caption.line_height();
                     let head = whole(HEAD_ROOM.0) + whole(line) + whole(HEAD_ROOM.1);
-                    let (from, end) = span(groups, to, whole(ROW), head);
-                    let row = (if with_head { from - head } else { from }, end);
+                    let (top, bottom) = span(groups, to, whole(ROW), head);
+                    let top = if with_head { top - head } else { top };
+                    let row = (top + whole(room), bottom + whole(room));
                     let offset = scroll.offset();
                     let to = brought_into_view(-offset.y, height, row, whole(FOLD));
                     scroll.set_offset(point(offset.x, -to));
@@ -1061,7 +1072,11 @@ impl RenderOnce for PlaceZone {
                 .flex_col()
                 .px(px(dimension::SPACE_8))
                 .map(|this| match &self.scroll {
-                    Some(scroll) => this.size_full().overflow_y_scroll().track_scroll(scroll),
+                    Some(scroll) => this
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(scroll)
+                        .pt(u(room)),
                     None => this.pt(u(dimension::SPACE_8)),
                 })
                 .children(content),

@@ -49,7 +49,7 @@ pub fn titlebar(title: impl Into<gpui::SharedString>, text_size: f32) -> Titleba
 
 /// Where the buttons of the window stand. With the sidebar hidden they are
 /// in the first line of the list, which is higher.
-pub(super) fn buttons_at(sidebar: bool, text_size: f32) -> Point<Pixels> {
+pub fn buttons_at(sidebar: bool, text_size: f32) -> Point<Pixels> {
     let line = if sidebar { SIDEBAR_LINE } else { LIST_LINE };
     let middle = GROUND_MARGIN + line / 2. * text_size / TEXT_SIZE_STANDARD;
     point(px(BUTTONS_LEFT), px((middle - BUTTON_HEIGHT / 2.).round()))

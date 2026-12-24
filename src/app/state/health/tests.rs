@@ -114,6 +114,7 @@ fn config(path: &Path, provider: SyncProvider) -> SyncConfig {
         local_path: path.to_path_buf(),
         remote_url: "https://example.invalid/team.kdbx".into(),
         authenticated_at: None,
+        tenant: None,
         remote_bookmark: None,
         uploaded_local_revision: None,
     }
