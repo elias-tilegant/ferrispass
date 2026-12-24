@@ -9,7 +9,7 @@ use crate::ui::vm::main::Zone;
 /// The plus hangs its menu below itself. A second press closes it, and each
 /// row goes the way the old screen went.
 #[gpui::test]
-fn the_plus_over_the_vaults_offers_a_file_and_sharepoint(cx: &mut TestAppContext) {
+fn the_plus_over_the_vaults_offers_a_file_and_a_shared_vault(cx: &mut TestAppContext) {
     // The second way asks Microsoft for a code at once.
     http::fake::serve(|_| (503, String::new()));
     let app = open(cx, consultant());

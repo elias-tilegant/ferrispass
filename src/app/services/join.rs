@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use gpui::{AppContext as _, Context, Entity, EventEmitter, Subscription};
+use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, Subscription};
 
 use super::lock::{self, Locked};
 use crate::app::AppState;
@@ -335,6 +335,12 @@ impl JoinService {
         cx.emit(Joined(copy));
         cx.notify();
     }
+}
+
+/// Copies the code for Microsoft's page, or the text for an IT. Neither is a
+/// secret, so it stays on the clipboard like anything else.
+pub(crate) fn copy(text: String, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(text));
 }
 
 #[cfg(test)]

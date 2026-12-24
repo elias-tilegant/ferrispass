@@ -9,6 +9,7 @@ use super::services::settings::SettingsStore;
 use super::services::terminal_command;
 use super::state::QuitWaits;
 use crate::tr;
+use crate::ui::windows::start;
 
 pub const APP_CONTEXT: &str = "FerrisPass";
 
@@ -247,10 +248,12 @@ pub(crate) fn main_window(cx: &App) -> Option<AnyWindowHandle> {
 }
 
 /// Whether anybody can see the main window. Closing it only hides it, and a
-/// vault can be unlocked from the quick access panel then. Not from inside an
-/// update of that window, where the answer is no.
+/// vault can be unlocked from the quick access panel then. The window of the
+/// first start stands in for it and shows none of its questions. Not from
+/// inside an update of the main window, where the answer is no.
 pub(crate) fn main_window_is_visible(cx: &mut App) -> bool {
-    main_window(cx).is_some_and(|main| {
+    let main = main_window(cx).filter(|main| start::handle(cx) != Some(*main));
+    main.is_some_and(|main| {
         main.update(cx, |_root, window, _cx| window.is_visible())
             .unwrap_or(false)
     })
@@ -412,6 +415,10 @@ pub(crate) fn request_window_close(window: &mut Window, cx: &mut App) -> bool {
     if block_lifecycle_action_while_saving(Some(window), cx) {
         return false;
     }
+    // An editor is in the main window, so it holds only that one back.
+    if start::closed(window, cx) {
+        return false;
+    }
     if block_lifecycle_action_over_dirty_editor(Some(window), cx) {
         return false;
     }
@@ -452,7 +459,8 @@ pub(crate) mod stored_geometry {
 /// main window's, whichever window is in front.
 /// Returns false when the main window has a reason to stay open.
 pub(crate) fn quit_from_anywhere(cx: &mut App) -> bool {
-    if let Some(main) = main_window(cx) {
+    // The window of the first start always has the same place.
+    if let Some(main) = main_window(cx).filter(|main| start::handle(cx) != Some(*main)) {
         let _ = main.update(cx, |_root, window, cx| {
             remember_window_geometry(window, cx);
         });
@@ -469,8 +477,9 @@ pub(crate) fn close_main_window(cx: &mut App) {
     if crate::ui::windows::settings::close_in_front(cx) {
         return;
     }
-    if let Some(main) = main_window(cx) {
-        let closed = main.update(cx, |_root, window, cx| {
+    // They are two while a file from the Finder is open beside the first start.
+    for window in [start::handle(cx), main_window(cx)].into_iter().flatten() {
+        let closed = window.update(cx, |_root, window, cx| {
             let key = window.is_window_active();
             if key {
                 request_window_close(window, cx);

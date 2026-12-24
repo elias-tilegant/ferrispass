@@ -1,0 +1,70 @@
+# The pages of the first start
+
+The window that comes up while FerrisPass knows no vault. It draws what [first-start.md](first-start.md) decides. For now it is behind the switch of the new main window: a debug build with `FERRISPASS_NEW_WINDOW=1` shows it, and a release build keeps the old welcome.
+
+## The window
+
+A ground in the green of the app with one sheet of paper that comes up from below. What a page is about stands on the ground: Ferris, the emergency sheet, the code for the browser, the keys of the shortcut. A page that asks for work has none of that, and its sheet reaches nearly to the top. The main action is at the same height on every page, with the quiet verbs under it.
+
+The window is 460 by 580 points at text size 13, grows with the text size, and cannot be resized. On a display with less room between the menu bar and the Dock it is as high as that room. Then the air above a picture goes first, and Ferris' chest goes down behind the sheet. It closes like any other. Closing it wipes what was typed, and the next one begins at the welcome.
+
+| Part | What it is for |
+|---|---|
+| `StartFrame`, `Stage` | the ground, the sheet, the four dots and the way back |
+| `StartPage`, `Hint` | title, sentence, content, main action; a line that says what is good, what to look at twice and what was wrong |
+| `Door`, `Ways` | the welcome |
+| `Choices`, `VaultRows` | one of several places, one of several vaults |
+| `WordTiles`, `WordSlots`, `WrittenPassword` | the five words to read, to type and to copy down, and the same for an own password |
+| `Slip` | the emergency sheet, looking out behind the page |
+| `CodeKeys`, `BigKeys` | the code for Microsoft and the shortcut, as keys |
+| `StartFacts`, `Letter`, `StartRow`, `WaitingLine`, `LargeField`, `DropArea` | what the rest needs |
+
+They are in `src/ui/ds/components/start/`, and the design gallery shows every page made of them. The window is in `src/ui/windows/start/`.
+
+## What it promises
+
+- Return is the main action. On the welcome it does nothing, because nothing is chosen there. Escape goes one page back and never closes the window. A key that is held down counts once, and does nothing on the page it led to.
+- There is no way back once a vault exists.
+- The title and the main action are always in the window. What is between them scrolls where it has no room, with a fade at its lower edge. Tab scrolls to where it leads and an arrow to what it chose. What went wrong scrolls into view, before anything else. The list of the vaults scrolls on its own.
+- An own password to copy down stands between the bar and the sheet and is never behind them. Up to 200 characters it is there as a whole, smaller from 81 on. A longer one scrolls, with the same fade. A word that is too long for its field shows its end, where the caret is.
+- A password is in a field only while its page is on the screen. The fields are emptied when the page changes, when the Mac locks and when the window closes. The lock screen of a file begins anew at every lock and for every file, also for the same one again: the field is empty and covered, and nothing is left of earlier tries or of a key file. A repeated password is gone as soon as it was right.
+- The caret, the protection from other programs and Return belong to the field for the password only while that field is on the page. It is not there while a file is on its way, opens, or cannot be opened, nor under another file that is held over the window.
+- A file that is held over the window takes the place of the page. Nothing of the page is left for Tab and VoiceOver, and afterwards the caret is where it was.
+- A cost that needs a yes is allowed only after the question was on the screen, in a window in front.
+- The answer of a dialog counts for what it was opened for. If there was a lock in between, another file or another page, it does nothing, also when somebody has come back to the same page since. A key file counts only while the page asks for a password. The print dialog does not come up when the page is another one by then. The PDF is different: it is written wherever somebody chose, also if the window is gone by then, because it holds no secret and would be missing otherwise.
+- The key file that goes with a password is named on the page, whether somebody chose it or it lies beside the vault, and it can be left out. A wrong password does not change it.
+- The five words are typed into fields of our own. The fields of the Kit would keep a second copy of them with a history to undo. Nothing can be pasted into ours, and macOS gets no text back out of them. Accents and input methods work.
+- VoiceOver gets a password only while it is shown and while VoiceOver runs. The words are one text. A new page says its title, and what went wrong with a password is said at once. A word with a tick says that it is right. The arrows take VoiceOver along through the places and the vaults.
+- The browser opens once, after "Sign in with the browser" was pressed.
+- Nothing moves after a key, with Reduce Motion, next to an error, or in a window that is not in front.
+- When the first start is over, the main window opens first and this one goes after it.
+
+The password for a file that exists is asked for by the rules of the lock screen and opened by the same code, `src/app/unlock/password.rs`, which the old window uses too. There is no Touch ID on this page, since nothing is stored for a file that was never opened here.
+
+A file from the Finder goes to this window until there is a vault, and it opens the window if there is none. After that the main window opens beside it, and the last pages stay until somebody has read them.
+
+Closing the last window locks. An entry in the main window that is not saved yet does not hold this one back.
+
+Questions of the main window, such as the one about a file that another program changed, do not open while this is the only window. If the last change of a vault could not be saved before a lock, the last page leads to the main window, which says so and helps.
+
+## Different from the design
+
+- The welcome has three ways and not four. "Move from another app" waits for the import.
+- "Show" on the last page opens Quick Access, which is what a click on the menu bar icon does.
+- The last page has no verb for another shortcut, because there is no page to go to yet.
+- When FerrisPass opens at login and there is no vault, no window comes up.
+
+## Left to check on a Mac
+
+- the place of the red, yellow and green buttons beside "Back" at every text size;
+- VoiceOver through a whole new vault, and with the code for Microsoft;
+- dead keys, dictation and an input method in the five fields;
+- other programs do not see the password for an existing file, and keys work everywhere again after it;
+- the shortcut on the last page, pressed in another app;
+- a file dragged onto the window from the Finder, and dragged away again;
+- the dialogs for a folder, a file and the PDF, cancelled and answered;
+- the print dialog comes down on this window while the main window is open and in front;
+- a file opened in the Finder after the window was closed, and after a login without a window;
+- VoiceOver switched on and off with Cmd+F5 while the words are on the page;
+- an external display with another scale;
+- a small display, such as 1024 by 640, with the Dock at the bottom and the larger text.

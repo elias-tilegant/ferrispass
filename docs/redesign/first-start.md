@@ -1,6 +1,6 @@
 # The first start
 
-FerrisPass could not make a vault. Whoever had none needed KeePassXC first. This is what stands behind the pages for that: making a vault, learning its master password, the emergency sheet, opening a file somebody already has, and joining a vault that is shared. There are no pages yet. They are drawn on top of the parts below.
+FerrisPass could not make a vault. Whoever had none needed KeePassXC first. This is what stands behind the pages for that: making a vault, learning its master password, the emergency sheet, opening a file somebody already has, and joining a vault that is shared. The pages themselves are in [start-pages.md](start-pages.md).
 
 ## A new vault
 

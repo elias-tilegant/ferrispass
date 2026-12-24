@@ -26,6 +26,8 @@ pub(crate) struct Microsoft {
     still_typing: Cell<u32>,
     /// It wants to be asked less often, as long as they are not.
     slow_down: Cell<bool>,
+    /// It has no time to look for a file.
+    pub(crate) is_busy: Cell<bool>,
     /// The id of the file behind the link, and its name. The tests share one
     /// home folder, so each one has its own.
     item: &'static str,
@@ -38,6 +40,7 @@ pub(crate) fn microsoft(item: &'static str, download: u16) -> Rc<Microsoft> {
     let microsoft = Rc::new(Microsoft {
         still_typing: Cell::new(2),
         slow_down: Cell::new(false),
+        is_busy: Cell::new(false),
         item,
         download,
         asked: RefCell::default(),
@@ -72,6 +75,7 @@ pub(crate) fn microsoft(item: &'static str, download: u16) -> Rc<Microsoft> {
                 let own = "https://nordhafen-my.sharepoint.com/personal/n_weiss_nordhafen_example";
                 (200, format!(r#"{{"webUrl": "{own}/Documents"}}"#))
             }
+            "driveItem" if here.is_busy.get() => (504, String::new()),
             "driveItem" => {
                 let file = format!(
                     r#"{{"id": "{item}", "name": "{item}.kdbx", "file": {{}},

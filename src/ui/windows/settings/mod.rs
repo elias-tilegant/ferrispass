@@ -66,13 +66,13 @@ use crate::app::services::{menubar, shortcuts};
 use crate::app::{AppState, RemovalRefused, VaultStatus};
 use crate::platform::{minimized, on_display};
 use crate::tr;
-use crate::ui::AppShell;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::WindowGround;
 use crate::ui::ds::components::settings::{NoteSign, OptionPage, RowNote};
 use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
 use crate::ui::ds::typography::u;
 use crate::ui::vm::settings::{self as vm, Choice, Note, Page, Tone, touch_id, vault as vault_vm};
+use crate::ui::windows::input;
 use crate::ui::windows::main::{buttons_at, moves_the_window, new_main_window, titlebar};
 
 use steps::{Fields, Step, Wrong};
@@ -382,7 +382,7 @@ impl SettingsView {
             // A button can go while it has the keyboard. The keys of the
             // window would have nobody then.
             cx.on_focus_lost(window, |view, window, cx| window.focus(&view.focus, cx)),
-            AppShell::count_key_presses(window, cx),
+            input::count_key_presses(window, cx),
         ]);
         let view = Self {
             state,
@@ -606,7 +606,7 @@ impl Render for SettingsView {
             }))
             .relative()
             .size_full()
-            .child(AppShell::pointer_activity())
+            .child(input::pointer_activity())
             .child(strip.absolute().top_0().left_0())
             .child(WindowGround::new(page).sidebar(sidebar, self.sidebar(cx)))
     }

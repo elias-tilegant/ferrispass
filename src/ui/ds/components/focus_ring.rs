@@ -5,8 +5,8 @@
 //! keyboard is, and it loses its copper when the list loses the keyboard.
 
 use gpui::{
-    App, Div, Hsla, InteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
-    px,
+    App, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, Window,
+    canvas, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::ui::ds::ActiveTokens as _;
@@ -37,6 +37,18 @@ pub(super) fn focus_ring(outline: Outline, cx: &App) -> Div {
     ring(cx.ds().colors.focus_ring.hsla, outline)
 }
 
+/// Part of every ring: tells the part of the page that scrolls where the
+/// keyboard is, so that Tab never leads to something out of sight. It does
+/// nothing where no page asks, which today only the first start does.
+pub(super) fn is_here() -> impl IntoElement {
+    canvas(
+        |bounds, window, _| window.request_autoscroll(bounds),
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
 fn ring(color: Hsla, outline: Outline) -> Div {
     let outset = px(dimension::FOCUS_GAP + dimension::FOCUS_WIDTH);
     div()
@@ -48,6 +60,7 @@ fn ring(color: Hsla, outline: Outline) -> Div {
         .bottom(-outset)
         .border(px(dimension::FOCUS_WIDTH))
         .border_color(color)
+        .child(is_here())
         .map(|this| match outline {
             Outline::Capsule => this.rounded_full(),
             Outline::Rounded => this.rounded(px(dimension::RADIUS_MD) + outset),

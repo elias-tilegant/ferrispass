@@ -2976,6 +2976,9 @@ fn a_copy_marks_the_entry_as_recently_used(cx: &mut TestAppContext) {
 #[test]
 fn the_panel_never_touches_the_pasteboard() {
     let import = "use crate::app::services::clipboard::ClipboardService;";
+    // Empty, so that nothing gets into a field for words from memory.
+    let no_paste =
+        "fn paste(&mut self, _: gpui::ClipboardItem, _: &mut Window, _: &mut Context<Self>) {}";
     let mut found = Vec::new();
     let mut secret_writes = Vec::new();
     for (file, code) in panel_sources() {
@@ -2989,7 +2992,7 @@ fn the_panel_never_touches_the_pasteboard() {
                 "write_text",
                 "set_clipboard",
             ] {
-                if line.contains(forbidden) {
+                if line.contains(forbidden) && line != no_paste {
                     found.push(format!("{file}:{}: {line}", at + 1));
                 }
             }
@@ -3073,10 +3076,12 @@ fn the_panel_never_activates_the_app() {
     let mut found = Vec::new();
     let mut shown = 0;
     let mut key_again = 0;
-    // The settings are a window of the app: they come to the front with it.
-    let panel = panel_sources()
-        .into_iter()
-        .filter(|(file, _)| !file.contains("/windows/settings/"));
+    // The settings and the first start are windows of the app: they come to the
+    // front with it, they close, and the first start makes room for the main
+    // window.
+    let panel = panel_sources().into_iter().filter(|(file, _)| {
+        !file.contains("/windows/settings/") && !file.ends_with("windows/start/window.rs")
+    });
     for (file, code) in panel {
         let answered = code.find("fn take_key(").map(|start| {
             let body = probe::braced(&code[start..]);

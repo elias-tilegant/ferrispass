@@ -276,7 +276,7 @@ impl SettingsView {
             Act::Remove => self.unfold(Step::Remove(vault), window, cx),
             Act::PrintSheet => {
                 let sheet = emergency_sheet::for_vault(path);
-                emergency_sheet::print(&sheet, cx).detach();
+                emergency_sheet::print(&sheet, window.window_handle(), |_| true, cx).detach();
             }
             Act::ShowFile => finder::show(path, cx),
             Act::ShowKeyFile => {

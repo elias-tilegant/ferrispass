@@ -34,7 +34,7 @@ pub use sync_history::{SyncChangeKind, SyncHistoryEntry};
 
 use crate::ui::AppShell;
 use crate::ui::ds::ActiveTokens as _;
-use crate::ui::windows::main;
+use crate::ui::windows::{main, start as start_window};
 use gpui::{
     App, AppContext as _, Context, Entity, QuitMode, SharedString, Styled as _, TitlebarOptions,
     WeakEntity, WindowBounds, WindowOptions, px, size,
@@ -176,12 +176,22 @@ fn starts_on_screen() -> bool {
 /// after Cmd+W: at login nobody asked for a window, but the shortcuts, sync and
 /// Auto-Type need the one shell that lives in it. Nothing asks for Touch ID
 /// before the window is in front (`schedule_automatic_biometric_unlock`).
+///
+/// While there is no vault to show, the window of the first start comes
+/// instead. Nobody asked for that one at login either, so it waits for the
+/// Dock.
 fn open_main_window(
     cx: &mut App,
     app_state: Entity<AppState>,
     saved: Option<crate::app::settings::WindowBoundsSetting>,
     on_screen: bool,
 ) {
+    if start_window::is_wanted(&app_state, cx) {
+        if on_screen {
+            start_window::open(app_state, cx);
+        }
+        return;
+    }
     let new_shape = main::new_main_window();
     // A saved size and position, when it still makes sense. Anything smaller
     // than the window minimum, or with a non-finite coordinate from a

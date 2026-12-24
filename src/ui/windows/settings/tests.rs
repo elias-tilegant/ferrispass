@@ -207,6 +207,18 @@ fn says(cx: &mut TestAppContext, words: &str) -> bool {
     texts.any(|text| text.contains(words))
 }
 
+/// The sheets a dialog came up for, each on this window.
+fn printed(cx: &mut TestAppContext) -> Vec<String> {
+    let here = handle(cx);
+    let printed = PRINTED.take().into_iter();
+    printed
+        .map(|(title, on)| {
+            assert_eq!(on, here);
+            title
+        })
+        .collect()
+}
+
 fn touch_id_of(name: &str) -> Stop {
     Stop::TouchId(path(name))
 }
@@ -608,7 +620,7 @@ fn a_new_password_wants_a_new_sheet(cx: &mut TestAppContext) {
     assert!(says(cx, &old));
     assert!(PRINTED.take().is_empty(), "nobody has asked for one");
     press_on(cx, &print);
-    assert_eq!(PRINTED.take(), ["Emergency sheet Work"]);
+    assert_eq!(printed(cx), ["Emergency sheet Work"]);
     answer_the_dialog(true);
     cx.run_until_parked();
     // It has been said once the page is left. The sheet stays, also when the
@@ -622,7 +634,7 @@ fn a_new_password_wants_a_new_sheet(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     press_on(cx, &print);
-    assert_eq!(PRINTED.take(), ["Emergency sheet Work"]);
+    assert_eq!(printed(cx), ["Emergency sheet Work"]);
 }
 
 /// Rule 4: whichever way the field goes, nothing that was typed stays, and

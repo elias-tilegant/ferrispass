@@ -6,7 +6,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use gpui::{App, AppContext as _, Task};
+use gpui::{AnyWindowHandle, App, AppContext as _, Task};
 
 use crate::app::start::sheet::EmergencySheet;
 use crate::app::start::{Folders, Start};
@@ -36,21 +36,38 @@ fn file_on_the_sheet(vault: &Path) -> PathBuf {
         .map_or_else(|| vault.to_path_buf(), |config| config.remote_url.into())
 }
 
-/// Opens the print dialog for `sheet` on the window in front, unless there is
-/// one already. True once it was printed or saved from there. False if
-/// somebody cancelled, and if no dialog came up.
-pub fn print(sheet: &EmergencySheet, cx: &mut App) -> Task<bool> {
+/// Opens the print dialog for `sheet` on `window`, unless there is one
+/// already. True once it was printed or saved from there. False if somebody
+/// cancelled, and if no dialog came up.
+///
+/// It comes up a moment later, and only if it `is_wanted` by then: the window
+/// may show something else.
+pub fn print(
+    sheet: &EmergencySheet,
+    window: AnyWindowHandle,
+    is_wanted: impl FnOnce(&App) -> bool + 'static,
+    cx: &mut App,
+) -> Task<bool> {
     let paper = system::paper();
     let pdf = system::pdf(sheet, paper);
     let title = sheet.file_name();
     // The dialog takes the window's place in front, and GPUI hears of that at
     // once. So it must not come up while the app's state is borrowed.
-    cx.spawn(async move |_| {
+    cx.spawn(async move |cx| {
         let title = title.trim_end_matches(".pdf");
-        let Some(answer) = pdf.and_then(|pdf| system::print(&pdf, paper, title)) else {
+        if !cx.update(|cx| is_wanted(cx)) {
             return false;
-        };
-        answer.recv().await.unwrap_or(false)
+        }
+        let window = window.update(cx, |_, window, _| system::window_of(window));
+        let answer = window
+            .ok()
+            .flatten()
+            .zip(pdf)
+            .and_then(|(window, pdf)| system::print(&pdf, paper, title, window));
+        match answer {
+            Some(answer) => answer.recv().await.unwrap_or(false),
+            None => false,
+        }
     })
 }
 
@@ -65,7 +82,7 @@ pub fn save_pdf(sheet: &EmergencySheet, file: PathBuf, cx: &mut App) -> Task<io:
 
 #[cfg(all(target_os = "macos", not(test)))]
 mod system {
-    pub(super) use crate::platform::paper::{paper, pdf, print};
+    pub(super) use crate::platform::paper::{paper, pdf, print, window_of};
     pub(super) use crate::platform::person::name_of_this_mac;
 }
 
@@ -75,13 +92,15 @@ pub(crate) mod system {
     use std::cell::RefCell;
 
     use async_channel::{Receiver, Sender};
+    use gpui::{AnyWindowHandle, Window};
 
     use crate::app::start::sheet::Paper;
     pub(super) use crate::platform::paper::pdf;
 
     thread_local! {
-        /// The titles of what a dialog came up for.
-        pub(crate) static PRINTED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        /// The titles of what a dialog came up for, and the window it is on.
+        pub(crate) static PRINTED: RefCell<Vec<(String, AnyWindowHandle)>> =
+            const { RefCell::new(Vec::new()) };
         /// The dialog that is open.
         static DIALOG: RefCell<Option<Sender<bool>>> = const { RefCell::new(None) };
     }
@@ -96,12 +115,21 @@ pub(crate) mod system {
         Paper::A4
     }
 
-    pub(super) fn print(pdf: &[u8], _: Paper, title: &str) -> Option<Receiver<bool>> {
+    pub(super) fn window_of(window: &Window) -> Option<AnyWindowHandle> {
+        Some(window.window_handle())
+    }
+
+    pub(super) fn print(
+        pdf: &[u8],
+        _: Paper,
+        title: &str,
+        window: AnyWindowHandle,
+    ) -> Option<Receiver<bool>> {
         assert!(pdf.starts_with(b"%PDF-"));
         let (answer, answers) = async_channel::bounded(1);
         let open = DIALOG.replace(Some(answer));
         assert!(open.is_none(), "AppKit ends the app at a second dialog");
-        PRINTED.with_borrow_mut(|printed| printed.push(title.to_owned()));
+        PRINTED.with_borrow_mut(|printed| printed.push((title.to_owned(), window)));
         Some(answers)
     }
 
@@ -124,7 +152,16 @@ mod system {
         None
     }
 
-    pub(super) fn print(_: &[u8], _: Paper, _: &str) -> Option<async_channel::Receiver<bool>> {
+    pub(super) fn window_of(_: &gpui::Window) -> Option<()> {
+        None
+    }
+
+    pub(super) fn print(
+        _: &[u8],
+        _: Paper,
+        _: &str,
+        _: (),
+    ) -> Option<async_channel::Receiver<bool>> {
         None
     }
 }

@@ -7,6 +7,7 @@ use super::*;
 use crate::app::{Overlay, PasswordChange};
 use crate::keepass::KeePassRepository;
 use crate::keepass::merge::Side;
+use crate::ui::AppShell;
 
 const OF_THE_ENTRY: &str = "SENTINEL-ENTRY";
 

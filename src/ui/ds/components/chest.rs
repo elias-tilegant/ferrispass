@@ -115,9 +115,13 @@ impl Chest {
     }
 }
 
+/// The chest with its lid open, as a sign for a new vault.
+pub(super) fn open_chest(size: IconSize, ink: Hsla, window: &Window) -> Div {
+    drawing(0.0, size, ink, window)
+}
+
 /// The two parts of the chest, the lid `shut` this far.
-fn drawing(shut: f32, ink: Hsla, window: &Window) -> Div {
-    let size = IconSize::Standard16;
+fn drawing(shut: f32, size: IconSize, ink: Hsla, window: &Window) -> Div {
     let lid = Turned {
         degrees: -OPEN * (1.0 - shut),
         around: HINGE,
@@ -179,7 +183,7 @@ impl RenderOnce for Chest {
             .justify_center()
             .size(u(dimension::HEIGHT_CONTROL));
         if let Some(shut) = self.frame {
-            return square.child(drawing(shut, rest, window));
+            return square.child(drawing(shut, IconSize::Standard16, rest, window));
         }
         let lid = window.use_keyed_state((self.id, "lid"), cx, |_, _| Lid::default());
         let may_move = motion::may_move(window, cx);
@@ -191,16 +195,18 @@ impl RenderOnce for Chest {
         #[cfg(test)]
         tests::note(shut);
         let ink = if lid.read(cx).shut { over } else { rest };
-        square.child(drawing(shut, ink, window)).child(
-            canvas(
-                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                move |_, square, window, _| listen(&lid, square, window),
+        square
+            .child(drawing(shut, IconSize::Standard16, ink, window))
+            .child(
+                canvas(
+                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    move |_, square, window, _| listen(&lid, square, window),
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
             )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        )
     }
 }
 
