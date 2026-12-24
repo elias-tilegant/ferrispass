@@ -9,6 +9,13 @@ fn names(files: &[EntryFile]) -> Vec<&str> {
     files.iter().map(EntryFile::name).collect()
 }
 
+impl EntryFile {
+    /// Where its contents are. Two files that share them are in one place.
+    pub(in crate::keepass::document) fn place(&self) -> usize {
+        Arc::as_ptr(&self.contents).addr()
+    }
+}
+
 #[test]
 fn a_file_may_have_ten_megabytes_and_no_more() {
     let folder = tempfile::tempdir().expect("a folder");

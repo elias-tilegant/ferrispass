@@ -89,14 +89,20 @@ pub struct VaultDocument {
     /// zeroizes itself on drop. Reusing it prevents an external keyfile
     /// replacement from silently changing the key used by the next save.
     database_key: DatabaseKey,
-    /// Monotonic mutation counter. Every mutator funnels through
-    /// `refresh_snapshot`, which bumps it. The sync merge flow snapshots
-    /// this alongside the database clone it diffs against and compares it
-    /// again when the merged result is ready to install - a mismatch means
-    /// the user edited the document mid-merge, and installing the merged
-    /// copy would silently discard that edit.
+    /// The number of the state the document is in. Every mutator funnels
+    /// through `refresh_snapshot`, which gives it a new one. The sync merge
+    /// flow snapshots this alongside the database clone it diffs against and
+    /// compares it again when the merged result is ready to install - a
+    /// mismatch means the user edited the document mid-merge, and installing
+    /// the merged copy would silently discard that edit.
+    ///
+    /// Two states never have the same number. An edit that is given up can
+    /// bring back a state there was before, and that has its number again, so
+    /// a number that is lower does not say that a state is older.
     generation: u64,
-    /// The newest `generation` that is in the file.
+    /// The highest number there has been.
+    last_generation: u64,
+    /// The number of the state that is in the file.
     in_file: u64,
     /// See [`Self::has_open_step`].
     open_steps: HashMap<String, OpenSince>,
@@ -195,6 +201,7 @@ impl VaultDocument {
             keyfile_path,
             database_key,
             generation: 0,
+            last_generation: 0,
             in_file: 0,
             open_steps: HashMap::new(),
             unsaved: HashMap::new(),
@@ -224,6 +231,7 @@ impl VaultDocument {
             keyfile_path,
             database_key,
             generation: 0,
+            last_generation: 0,
             in_file: 0,
             open_steps: HashMap::new(),
             unsaved: HashMap::new(),
@@ -1115,7 +1123,14 @@ impl VaultDocument {
     }
 
     fn refresh_snapshot(&mut self) {
+        let earlier = self.versions_without_an_edit();
         enforce_history_limits(&mut self.database);
+        if self.versions_without_an_edit() != earlier {
+            // Giving up an edit does not bring those back.
+            for edit in self.unsaved.values_mut() {
+                edit.forget_the_state_before();
+            }
+        }
         // Right after the trim, and after every tracked edit has closed: an
         // image whose last history version was just trimmed away is now
         // unreferenced, and every mutation path ends here. An edit that can
@@ -1125,7 +1140,8 @@ impl VaultDocument {
         }
         self.follow_the_entries();
         self.database.is_seen();
-        self.generation = self.generation.wrapping_add(1);
+        self.generation = self.next_generation();
+        self.last_generation = self.generation;
         self.snapshot = Arc::new(snapshot_with_icons(&self.database, &mut self.icons));
     }
 }

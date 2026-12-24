@@ -18,25 +18,20 @@ use keepass::Database;
 pub(super) enum Since {
     Same,
     Changed,
-    /// The files of its entries may have other numbers now, or be gone, so
-    /// nothing that was kept from before can be put back into it that names
-    /// one: another database took its place, or an entry was taken out for
-    /// good and its files with it.
+    /// Another database took its place, so something can have come from
+    /// elsewhere.
     Replaced,
 }
 
 pub(super) struct LiveDatabase {
     database: Database,
     since: Since,
-    /// As many entries as there were when it was looked at.
-    entries: usize,
 }
 
 impl LiveDatabase {
     pub(super) fn new(database: Database) -> Self {
         Self {
             since: Since::Same,
-            entries: database.num_entries(),
             database,
         }
     }
@@ -47,17 +42,12 @@ impl LiveDatabase {
     }
 
     pub(super) fn since(&self) -> Since {
-        if self.database.num_entries() < self.entries {
-            Since::Replaced
-        } else {
-            self.since
-        }
+        self.since
     }
 
     /// Everything that keeps something about it knows how it is now.
     pub(super) fn is_seen(&mut self) {
         self.since = Since::Same;
-        self.entries = self.database.num_entries();
     }
 }
 
