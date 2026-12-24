@@ -1,6 +1,8 @@
 use super::super::testing::{editor, field, new_editor, system};
 use super::*;
+use crate::app::kinds::{KEY_NUMBER, KEY_SSID};
 use crate::i18n::{Language, shown_in};
+use crate::keepass::EntryDraft;
 use crate::keepass::password_rule::{PasswordRule, RuleKind};
 use zeroize::Zeroizing;
 
@@ -46,6 +48,10 @@ fn a_key_a_code_and_anything_else_are_told_apart() {
     for (raw, expected) in [
         ("", None),
         ("  \n", None),
+        // Saved, each of them would be a key.
+        ("---", Some(Unusable)),
+        (" - = ", Some(Unusable)),
+        ("====", Some(Unusable)),
         (KEY, Some(Usable)),
         ("jbsw y3dp ehpk 3pxp", Some(Usable)),
         ("JBSW-Y3DP-EHPK-3PXP", Some(Usable)),
@@ -65,7 +71,16 @@ fn a_key_a_code_and_anything_else_are_told_apart() {
         ("otpauth://totp/Mail:alice", Some(Unusable)),
         (&link(""), Some(Unusable)),
         (&link("not base 32!"), Some(Unusable)),
+        (&link("===="), Some(Unusable)),
         (&link("JBSWY3DP&digits=64"), Some(Unusable)),
+        ("OTPAUTH://TOTP/Mail?secret=JBSWY3DPEHPK3PXP", Some(Usable)),
+        ("otpauth://totp?secret=JBSWY3DPEHPK3PXP", Some(Usable)),
+        (
+            "otpauth://totp2/Mail?secret=JBSWY3DPEHPK3PXP",
+            Some(Unusable),
+        ),
+        ("mailto://totp/Mail?secret=JBSWY3DPEHPK3PXP", Some(Unusable)),
+        ("JBSWY3DPEHPK3PXP&digits=8", Some(Unusable)),
         (&link("JBSWY3DP&digits=0"), Some(Unusable)),
         (&link("JBSWY3DP&period=0"), Some(Unusable)),
         (
@@ -129,6 +144,19 @@ fn an_entry_needs_a_name_and_so_does_each_field() {
     new.set_extra(row, field(" ", "x"));
     assert_eq!(new.unready(), Some(Unready::NoFieldName(row)));
 
+    // One that came from somewhere else stops nothing. It is not lost either.
+    let mut database = keepass::Database::new();
+    let mut root = database.root_mut();
+    let mut entry = root.add_entry();
+    entry.set_unprotected("Title", "Mail");
+    entry.set_unprotected(" ", "x");
+    let id = entry.id().to_string();
+    let mut odd = super::super::testing::editor_in(database, &id);
+    assert_eq!(odd.fields().custom_fields.len(), 1);
+    odd.set_text(EntryField::Notes, "new");
+    assert_eq!(odd.unready(), None);
+    assert_eq!(odd.changes(), [EntryField::Notes.into()]);
+
     let mut existing = editor(&system());
     existing.set_text(&EntryField::Title, "");
     assert_eq!(existing.unready(), Some(Unready::NoName));
@@ -146,9 +174,16 @@ fn a_sign_the_launch_file_cannot_carry_gets_a_remark() {
         extra(KEY_CLIENT),
     ];
     for field in &launched {
+        let is_password = *field == EntryField::Password;
+        let remark = if is_password {
+            Remark::LaunchFile
+        } else {
+            Remark::LaunchValue
+        };
         for (text, remark) in [
-            ("a&b", Some(Remark::LaunchFile)),
-            ("a=b", Some(Remark::LaunchFile)),
+            ("a&b", Some(remark)),
+            ("a=b", Some(remark)),
+            ("a\nb", Some(remark)),
             ("ab", None),
         ] {
             system.set_text(field, text);
@@ -159,6 +194,11 @@ fn a_sign_the_launch_file_cannot_carry_gets_a_remark() {
     }
     system.set_text(EntryField::Notes, "a&b");
     assert_eq!(system.remark(&EntryField::Notes), None);
+    // It is wrong anyway, and one sentence is enough.
+    let number = extra(KEY_INSTANCE);
+    system.set_text(&number, "0&");
+    assert_eq!(system.wrong(&number), Some(Wrong::SystemNumber));
+    assert_eq!(system.remark(&number), None);
     let mut login = new_editor(EditKind::Login);
     login.set_text(EntryField::Password, "a&b");
     assert_eq!(login.remark(&EntryField::Password), None);
@@ -201,6 +241,9 @@ fn what_is_missing_to_sign_in_is_named_and_leads_there() {
         assert_eq!(there[0].field, Some(field));
         (german(&parts), there[0].text.clone())
     };
+    let german_name = shown_in::with(Language::German, || alone(extra(KEY_INSTANCE)));
+    let sentence = "Zum Anmelden fehlt noch die Systemnummer.";
+    assert_eq!(german_name, (sentence.into(), "Systemnummer".into()));
     let expected = [
         (
             extra(KEY_INSTANCE),
@@ -248,7 +291,16 @@ fn everything_is_there_only_if_signing_in_works() {
     assert!(ready(&editor(&system())));
     assert!(ready(&changed(EntryField::Notes, "x")));
     assert!(ready(&changed(EntryField::Username, "other")));
-    assert!(!ready(&changed(EntryField::Password, "new")));
+    // Somebody who types it knows it, so it is the one that counts there.
+    assert!(ready(&changed(EntryField::Password, "new")));
+    let mut without = system();
+    without.password = Zeroizing::default();
+    let mut without = editor(&without);
+    without.roll_password(PasswordRule::new(RuleKind::SapGui));
+    assert!(
+        ready(&without),
+        "there is no old one it could be mixed up with"
+    );
     assert!(!ready(&changed(extra(KEY_INSTANCE), "1")));
     assert!(!ready(&changed(EntryField::Username, "a&b")));
     let mut rolled = editor(&system());
@@ -262,8 +314,18 @@ fn everything_is_there_only_if_signing_in_works() {
 #[test]
 fn every_judgement_has_its_sentence() {
     let texts = || {
-        let wrong = [Wrong::SystemNumber, Wrong::CodeNotKey, Wrong::NoKey];
-        let remarks = [Remark::KeyRecognized, Remark::LaunchFile];
+        let wrong = [
+            Wrong::SystemNumber,
+            Wrong::CodeNotKey,
+            Wrong::NoKey,
+            Wrong::Month,
+        ];
+        let remarks = [
+            Remark::KeyRecognized,
+            Remark::LaunchFile,
+            Remark::LaunchValue,
+            Remark::NetworkPassword,
+        ];
         let mut texts: Vec<String> = wrong.into_iter().map(Wrong::text).collect();
         texts.extend(remarks.into_iter().map(Remark::text));
         texts
@@ -272,10 +334,164 @@ fn every_judgement_has_its_sentence() {
     assert!(english[0].starts_with("Two digits"));
     assert!(english[1].starts_with("This is a code"));
     assert!(english[2].starts_with("That is not a key"));
-    assert!(english[3].starts_with("Key recognized"));
-    assert!(english[4].contains("& and ="));
+    assert!(english[3].starts_with("Month and year"));
+    assert!(english[4].starts_with("Key recognized"));
+    assert!(english[5].contains("& and =") && english[6].contains("& or ="));
+    assert!(english[7].contains("8 to 63"));
     english.extend(shown_in::with(Language::German, texts));
     english.sort();
     english.dedup();
-    assert_eq!(english.len(), 10);
+    assert_eq!(english.len(), 16);
+}
+
+/// It is still a system once it is saved, so its values are still judged.
+#[test]
+fn another_kind_on_screen_does_not_let_a_wrong_number_through() {
+    let mut nhp = editor(&system());
+    nhp.set_text(extra(KEY_INSTANCE), "bad");
+    nhp.set_text(EntryField::Password, "a&b");
+    nhp.set_kind(EditKind::Login);
+    assert_eq!(nhp.kind_after_saving(), EditKind::Sap);
+    let wrong = Unready::Wrong(extra(KEY_INSTANCE), Wrong::SystemNumber);
+    assert_eq!(nhp.unready(), Some(wrong));
+    let remark = nhp.remark(&EntryField::Password);
+    assert_eq!(remark, Some(Remark::LaunchFile));
+}
+
+/// A name with blanks around it is saved without them, and is the field of the
+/// system then.
+#[test]
+fn blanks_around_a_name_hide_no_wrong_value() {
+    let mut fields = system();
+    fields.custom_fields.remove(1);
+    let mut nhp = editor(&fields);
+    nhp.set_text(EntryField::Title, "NHP 100");
+    nhp.add_extra(field(&format!(" {KEY_INSTANCE} "), "bad"));
+    let wrong = Unready::Wrong(extra(KEY_INSTANCE), Wrong::SystemNumber);
+    assert_eq!(nhp.unready(), Some(wrong));
+}
+
+#[test]
+fn a_card_is_not_saved_with_half_a_month() {
+    let expires = EntryField::Expires;
+    let mut card = new_editor(EditKind::Card);
+    card.set_text(EntryField::Title, "Everyday");
+    // Any card has a number, and nobody knows what they all look like.
+    card.set_text(extra(KEY_NUMBER), "no. 7");
+    assert_eq!(card.unready(), None);
+    for (typed, wrong) in [
+        ("1", true),
+        ("11/2", true),
+        ("13/29", true),
+        ("11/29", false),
+        ("", false),
+    ] {
+        card.set_text(&expires, typed);
+        let wrong = wrong.then_some(Wrong::Month);
+        assert_eq!(card.wrong(&expires), wrong, "{typed}");
+        let unready = wrong.map(|wrong| Unready::Wrong(expires.clone(), wrong));
+        assert_eq!(card.unready(), unready, "{typed}");
+    }
+    for key in [KEY_NUMBER, "CVV", "PIN"] {
+        card.set_text(extra(key), "x");
+        assert_eq!(card.wrong(&extra(key)), None, "{key}");
+        assert_eq!(card.remark(&extra(key)), None, "{key}");
+    }
+}
+
+#[test]
+fn a_password_a_network_will_not_take_gets_a_remark() {
+    let password = EntryField::Password;
+    let network = |kind: &str| EntryDraft {
+        title: "Cabin".into(),
+        password: Zeroizing::new("old".into()),
+        custom_fields: vec![field(KEY_SSID, "Seven Gulls"), field("Type", kind)],
+        ..EntryDraft::default()
+    };
+    let key = "0123456789abcdefABCDEF".repeat(3)[..64].to_string();
+    for (kind, typed, fits) in [
+        ("WPA2", "1234567".to_string(), false),
+        ("WPA2", "12345678".to_string(), true),
+        ("WPA2", "x".repeat(63), true),
+        ("WPA2", "x".repeat(64), false),
+        ("WPA2", key, true),
+        ("WPA2", String::new(), true),
+        // Eight signs, whatever they take up.
+        ("", "\u{fc}".repeat(8), true),
+        ("", "\u{fc}".repeat(7), false),
+        ("WEP", "abcde".to_string(), true),
+        ("wep 128", "abcde".to_string(), true),
+    ] {
+        let mut cabin = editor(&network(kind));
+        assert_eq!(cabin.remark(&password), None, "it was there before");
+        cabin.set_text(&password, &typed);
+        let remark = (!fits).then_some(Remark::NetworkPassword);
+        assert_eq!(cabin.remark(&password), remark, "{kind} {typed}");
+        // It may be right all the same, so nothing stops the save.
+        assert_eq!(cabin.unready(), None);
+        // It is still a network, whatever the form shows.
+        cabin.set_kind(EditKind::Login);
+        assert_eq!(cabin.remark(&password), remark, "{kind} {typed}");
+    }
+    let mut mail = new_editor(EditKind::Login);
+    mail.set_text(&password, "short");
+    assert_eq!(mail.remark(&password), None);
+}
+
+/// The date stays as it was, so a new password alone does not make the entry
+/// valid again. That is said while it is so, and only then.
+#[test]
+fn an_expired_entry_with_a_new_password_is_still_expired() {
+    let day = |text: &str| text.parse::<NaiveDateTime>().expect("a time");
+    let expires = day("2026-03-14T22:59:59");
+    let (before, after) = (day("2026-03-14T22:59:58"), day("2026-03-14T22:59:59"));
+    let old = EntryDraft {
+        title: "Mail".into(),
+        password: Zeroizing::new("old".into()),
+        expires: Some(expires),
+        ..EntryDraft::default()
+    };
+    let is_said = |editor: &EditSession, now| editor.still_expired_at(now).is_some();
+    let mut mail = editor(&old);
+    assert!(!is_said(&mail, after), "nothing was changed");
+    mail.set_text(EntryField::Username, "alice");
+    assert!(!is_said(&mail, after), "not the password");
+    mail.set_text(EntryField::Password, "typed");
+    assert!(is_said(&mail, after));
+    assert!(!is_said(&mail, before), "it is not over yet");
+    assert!(mail.still_expired().is_some(), "today");
+    assert_eq!(mail.fields().expires, Some(expires), "nothing is changed");
+
+    mail.set_text(EntryField::Password, "");
+    assert!(!is_said(&mail, after), "no password at all");
+    mail.roll_password(PasswordRule::new(RuleKind::Mixed));
+    let said = mail.still_expired_at(after).expect("it is said");
+    let texts = [said.text, said.new_date, said.no_expiry];
+    assert_eq!(texts, ["Still counts as expired", "New date", "No expiry"]);
+    let german = shown_in::with(Language::German, || {
+        let said = mail.still_expired_at(after).expect("it is said");
+        [said.text, said.new_date, said.no_expiry]
+    });
+    let expected = ["Läuft weiter als abgelaufen", "Neues Datum", "Kein Ablauf"];
+    assert_eq!(german, expected);
+
+    // Each of the two buttons ends it, and so does going back.
+    let mut dated = editor(&old);
+    dated.set_text(EntryField::Password, "typed");
+    dated.set_valid_until(chrono::NaiveDate::from_ymd_opt(2027, 3, 14));
+    assert!(!is_said(&dated, after));
+    dated.set_valid_until(None);
+    assert!(!is_said(&dated, after));
+    dated.take_back(&EntryField::Expires.into());
+    assert!(is_said(&dated, after));
+    dated.take_back(&EntryField::Password.into());
+    assert!(!is_said(&dated, after));
+
+    let mut new = new_editor(EditKind::Login);
+    new.set_text(EntryField::Password, "typed");
+    new.set_valid_until(Some(expires.date()));
+    assert!(
+        !is_said(&new, day("2027-01-01T00:00:00")),
+        "somebody chose it"
+    );
 }

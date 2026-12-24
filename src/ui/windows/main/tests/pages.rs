@@ -18,7 +18,7 @@ fn a_new_vault_has_one_button_and_return_presses_it(cx: &mut TestAppContext) {
     let keystroke = gpui::Keystroke::parse("enter").expect("a key");
     app.see(cx).simulate_event(gpui::KeyUpEvent { keystroke });
     cx.run_until_parked();
-    assert_eq!(app.overlay(cx), Overlay::AddEntry);
+    assert!(app.is_editing(cx));
 }
 
 #[gpui::test]

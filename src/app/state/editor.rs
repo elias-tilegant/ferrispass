@@ -3,10 +3,10 @@
 use std::time::Duration;
 
 use super::*;
-use crate::app::editor::{EditKind, EditSession, FolderList, OpenStep, Unready};
+use crate::app::editor::{EditKind, EditSession, FolderList, OpenStep, Unready, folder_is_gone};
 use crate::app::services::clipboard::ClipboardService;
 use crate::app::services::settings::SettingsStore;
-use crate::keepass::{EntryField, FieldQuestion, SaveTrouble};
+use crate::keepass::{FieldQuestion, GivenUp, SaveTrouble};
 
 #[cfg(test)]
 mod tests;
@@ -32,6 +32,22 @@ pub enum EditorSave {
     OtherVault,
 }
 
+/// What came of [`AppState::discard_editor`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EditorDiscard {
+    /// Form and vault are as the file is.
+    Done,
+    /// So they are, but for the folder: the one the entry was in is gone, so
+    /// the entry stays in the one the editor put it into. The sentence says
+    /// that, and which folder it is.
+    ButTheFolder(String),
+    /// Nothing was done: a save is on its way, and nobody knows yet what the
+    /// file will have.
+    StillSaving,
+    /// Nothing was done: another vault is on screen, or none.
+    OtherVault,
+}
+
 /// What came of [`AppState::copy_previous_password`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PreviousCopy {
@@ -52,6 +68,17 @@ pub enum EditorState {
     OnItsWay,
     /// It is in the open vault only.
     NotSaved(SaveTrouble),
+    /// The last save did not get into the file, or not all of it, because the
+    /// entry was changed somewhere else since. What was typed is still in the
+    /// form and counts as changed until it is saved again or given up. The
+    /// next save asks about whatever is not the same there any more.
+    Replaced {
+        /// The entry was deleted for good. The next save asks about that.
+        is_gone: bool,
+    },
+    /// The vault was locked or closed. Nothing can be saved any more, and the
+    /// editor has to go, because it holds the entry.
+    Locked,
 }
 
 impl AppState {
@@ -103,7 +130,7 @@ impl AppState {
     /// The password is changed there as well.
     pub fn finish_step(&mut self, entry_id: &str, cx: &mut Context<Self>) {
         if let VaultStatus::Open { document, .. } = &mut self.vault {
-            document.mark_step(entry_id, false);
+            document.finish_step(entry_id);
             cx.notify();
         }
     }
@@ -172,16 +199,24 @@ impl AppState {
         let vault = editor.vault();
         let path = self.path_for_vault_session(vault);
         let document = path.and_then(|path| self.document_for_session(&path, vault));
-        if let Some(document) = document
-            && editor.is_unsaved()
-        {
+        // One that is locked is kept until its last save has got through.
+        let is_kept = self.deferred_lock_sessions.contains_key(&vault);
+        let Some(document) = document.filter(|_| !is_kept) else {
+            return EditorState::Locked;
+        };
+        if editor.is_unsaved() {
             document.settle_editing(&mut editor.editing);
-            if !editor.is_unsaved() {
+            let in_file = &editor.fields_in_file().password;
+            if !editor.is_unsaved() && *in_file == editor.fields().password {
                 editor.forget_the_rule();
-                editor.step_before = None;
             }
         }
-        if !editor.is_unsaved() {
+        if !editor.is_unsaved() && editor.editing.is_replaced() && editor.has_changes() {
+            let entry_id = editor.entry_id().unwrap_or_default();
+            EditorState::Replaced {
+                is_gone: document.fields_of(entry_id).is_none(),
+            }
+        } else if !editor.is_unsaved() {
             EditorState::InFile
         } else if self.save_queue_contains_session(vault) {
             EditorState::OnItsWay
@@ -212,95 +247,101 @@ impl AppState {
         let VaultStatus::Open { document, .. } = &mut self.vault else {
             return Ok(EditorSave::OtherVault);
         };
+        let before = document.generation();
         let was_in_file = document.is_in_file();
         let (fields, folder) = (editor.to_save(), editor.folder().to_string());
-        let is_new_password = editor.is_changed(&EntryField::Password.into());
         // One that somebody typed may be the one that counts there.
-        let has_to_change_there = editor.replaces_password();
-        let outcome = document.save_editing(&mut editor.editing, &fields, &folder, bring_back)?;
+        let opens_a_step = editor.replaces_password();
+        let editing = &mut editor.editing;
+        let outcome = document.save_editing(editing, &fields, &folder, bring_back, opens_a_step)?;
         let done = match outcome {
             EditOutcome::Done(done) => done,
             EditOutcome::Ask(questions) => return Ok(EditorSave::Ask(questions)),
             EditOutcome::Deleted(deleted) => return Ok(EditorSave::Deleted(deleted)),
         };
         editor.show_what_is_in_the_vault();
-        // The try this one takes the place of never counted.
-        put_step_back(document, editor);
-        if is_new_password && let Some(entry_id) = editor.entry_id() {
-            let before = document.mark_step(entry_id, has_to_change_there);
-            editor.step_before = editor.is_unsaved().then_some(before);
-        }
         if let Some(entry_id) = editor.entry_id() {
             self.show_edited_entry(entry_id, &done, cx);
         }
         if done.wrote() {
             self.save_async(cx);
         } else {
-            self.nothing_new_to_save(was_in_file, cx);
+            self.nothing_new_to_save(before, was_in_file, cx);
         }
         Ok(EditorSave::Done(done))
     }
 
     /// Gives up what is in the form, and what this editor saved but the file
-    /// does not have. Afterwards form and vault are as the file is. Says
-    /// `false`, and does nothing, while a save is on its way: nobody knows yet
-    /// what the file will have.
+    /// does not have.
     pub fn discard_editor(
         &mut self,
         editor: &mut EditSession,
         cx: &mut Context<Self>,
-    ) -> Result<bool, MutationError> {
-        let is_open = self.active_vault_session_id == Some(editor.vault());
-        if !is_open || self.editor_state(editor) == EditorState::OnItsWay {
-            return Ok(false);
+    ) -> Result<EditorDiscard, MutationError> {
+        if self.active_vault_session_id != Some(editor.vault()) {
+            return Ok(EditorDiscard::OtherVault);
+        }
+        if self.editor_state(editor) == EditorState::OnItsWay {
+            return Ok(EditorDiscard::StillSaving);
         }
         let VaultStatus::Open { document, .. } = &mut self.vault else {
-            return Ok(false);
+            return Ok(EditorDiscard::OtherVault);
         };
         let was_unsaved = editor.is_unsaved();
+        let before = document.generation();
         let was_in_file = document.is_in_file();
-        document.discard_editing(&mut editor.editing)?;
-        put_step_back(document, editor);
+        let entry_id = editor.entry_id().unwrap_or_default().to_string();
+        let given_up = document.discard_editing(&mut editor.editing)?;
         editor.forget_the_rule();
         editor.show_what_is_in_the_vault();
-        if was_unsaved {
-            let entry_id = editor.entry_id().unwrap_or_default().to_string();
-            self.show_edited_entry(&entry_id, &EditDone::default(), cx);
-            self.nothing_new_to_save(was_in_file, cx);
+        let given_up = match given_up {
+            GivenUp::All => EditorDiscard::Done,
+            GivenUp::ButTheFolder => {
+                let stays_in = folder_is_gone(document.snapshot(), editor.folder());
+                EditorDiscard::ButTheFolder(stays_in)
+            }
+        };
+        if was_unsaved || document.generation() != before {
+            if editor.entry_id().is_some() {
+                self.show_edited_entry(&entry_id, &EditDone::default(), cx);
+            } else {
+                self.show_without_entry(&entry_id);
+                cx.notify();
+            }
+            self.nothing_new_to_save(before, was_in_file, cx);
         }
-        Ok(true)
+        Ok(given_up)
     }
 
     /// After a step that wrote nothing new. If it took back all that the file
     /// lacked, there is nothing left to save or to warn about. Otherwise what
     /// still waits for the file, or for macOS to confirm it, is tried again.
-    fn nothing_new_to_save(&mut self, was_in_file: bool, cx: &mut Context<Self>) {
+    /// `before` is the state the vault was in.
+    fn nothing_new_to_save(&mut self, before: u64, was_in_file: bool, cx: &mut Context<Self>) {
         let VaultStatus::Open { document, path, .. } = &self.vault else {
             return;
         };
         let Some(session) = self.active_vault_session_id else {
             return;
         };
+        let path = path.clone();
+        let generation = document.generation();
         if !self.unpersisted_vault_sessions.contains(&session)
             || self.save_queue_contains_session(session)
         {
+            // Earlier versions were cleared away. A save that is running has
+            // them still.
+            if generation != before && !document.is_in_file() {
+                self.save_async(cx);
+            }
             return;
         }
-        if document.is_in_file() && !was_in_file {
-            let path = path.clone();
+        let is_back = document.is_in_file() && !was_in_file;
+        if is_back && !self.still_waits_for_confirmation(session, generation) {
             self.mark_vault_session_persisted(session);
             self.apply_save_status_for_session(&path, session, SaveStatus::Idle, cx);
         } else {
             self.save_on_request(cx);
         }
-    }
-}
-
-/// Undoes what the last save of this editor did to the open step of its entry,
-/// if that save is not in the file.
-fn put_step_back(document: &mut VaultDocument, editor: &mut EditSession) {
-    let before = editor.step_before.take();
-    if let Some((entry_id, before)) = editor.entry_id().zip(before) {
-        document.put_step_back(entry_id, before);
     }
 }

@@ -576,7 +576,7 @@ impl AppState {
                 let editing = matches!(
                     self.overlay,
                     Overlay::AddEntry | Overlay::EditEntry { .. } | Overlay::AddGroup { .. }
-                );
+                ) || self.has_an_unsaved_form(cx);
                 let plan = RemoteMergePlan::of(&report, target_is_active, interactive, editing);
                 if plan == RemoteMergePlan::AutoMerge {
                     let auto_merged_count = report.remote_only.len() + report.auto_resolved.len();

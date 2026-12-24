@@ -7,6 +7,8 @@
 //! because that is where Touch ID can be turned off. The notes come last, once
 //! nothing else can keep the vault here.
 
+use gpui::App;
+
 use super::*;
 
 /// What FerrisPass has stored for a vault besides its place in the list.
@@ -18,6 +20,15 @@ pub struct StoredForVault {
     pub sync: bool,
     /// Which notices of the page Security are hidden on this Mac.
     pub hidden_notices: bool,
+}
+
+/// Whether a form has something in it that nobody has saved.
+pub(super) struct UnsavedForm(Rc<dyn Fn(&App) -> bool>);
+
+impl std::fmt::Debug for UnsavedForm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("UnsavedForm")
+    }
 }
 
 /// Why a vault was not removed. Nothing has changed then.
@@ -106,7 +117,7 @@ impl AppState {
         target: &Path,
         cx: &mut Context<Self>,
     ) -> Result<(), RemovalRefused> {
-        if let Some(why) = self.what_holds_up_removal(target) {
+        if let Some(why) = self.what_holds_up_removal(target, cx) {
             return Err(why);
         }
         let used_touch_id = self.uses_touch_id(target);
@@ -191,8 +202,8 @@ impl AppState {
     }
 
     /// Why [`Self::remove_vault`] would not even begin right now.
-    pub fn what_holds_up_removal(&self, target: &Path) -> Option<RemovalRefused> {
-        self.unsaved_in(target).or_else(|| {
+    pub fn what_holds_up_removal(&self, target: &Path, cx: &App) -> Option<RemovalRefused> {
+        self.unsaved_in(target, cx).or_else(|| {
             self.connects_another(target)
                 .then_some(RemovalRefused::AnotherConnects)
         })
@@ -205,9 +216,21 @@ impl AppState {
         crate::ui::vm::lock::shown_name(target, listed)
     }
 
+    /// Sets who knows whether the editor of the new main window has something
+    /// to lose. It is asked while this state is being changed, so it must not
+    /// read it.
+    pub fn ask_for_an_unsaved_form(&mut self, asks: impl Fn(&App) -> bool + 'static) {
+        self.unsaved_form = Some(UnsavedForm(Rc::new(asks)));
+    }
+
+    /// Whether that editor has something in it that is not saved yet.
+    pub(super) fn has_an_unsaved_form(&self, cx: &App) -> bool {
+        self.unsaved_form.as_ref().is_some_and(|asks| (asks.0)(cx))
+    }
+
     /// What closing the vault would lose, if anything: a form that is open on
     /// it, or a save that waits, runs or has failed.
-    fn unsaved_in(&self, target: &Path) -> Option<RemovalRefused> {
+    fn unsaved_in(&self, target: &Path, cx: &App) -> Option<RemovalRefused> {
         let is_written = self.saves_in_flight.contains_key(target);
         let mut behind_the_lock = self.deferred_lock_sessions.values();
         if behind_the_lock.any(|session| session.path == target) {
@@ -225,7 +248,7 @@ impl AppState {
                     | Overlay::AddGroup { .. }
                     | Overlay::RenameGroup { .. }
             );
-        if edited {
+        if edited || self.is_active_vault(target) && self.has_an_unsaved_form(cx) {
             return Some(RemovalRefused::Unsaved);
         }
         let session = self.vault_session_id_for(target)?;

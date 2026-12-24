@@ -157,7 +157,7 @@ pub struct Hit {
     pub icon: Option<FaviconImage>,
     /// The word for an SAP system's role at the end of the row, "Quality".
     pub role: Option<SharedString>,
-    /// All the entry holds is a text ([`is_note`]).
+    /// All the entry holds is a text ([`kinds::is_note`]).
     pub note: bool,
     /// The entry is a production system: the fields the row shows say so,
     /// or the whole entry does (see `Hit::new`).
@@ -182,10 +182,12 @@ pub struct Hit {
 
 impl Hit {
     /// The row for `entry`, read from [`shown_fields`]: its notes and its
-    /// protected custom fields reach neither the row nor the bar. Four
+    /// protected custom fields reach neither the row nor the bar. Five
     /// answers also read the whole entry, protected fields included, each a
     /// yes or no that keeps no value of such a field:
     ///
+    /// - Whether the entry is a card or a Wi-Fi network: the number of a card
+    ///   is protected, and so is all else that tells one.
     /// - Whether the entry is a production system: it is when the fields
     ///   the row shows make it one, or when the whole entry does. A
     ///   production role in a protected `SAP_ROLE` makes it one: a row the
@@ -196,7 +198,7 @@ impl Hit {
     ///   protected `SAP_ROLE` of QAS leaves NHP 100, whose SID says
     ///   production, a production system, so the panel asks before it signs
     ///   in to it.
-    /// - Whether the entry is a note, a text and nothing else ([`is_note`]).
+    /// - Whether the entry is a note ([`kinds::is_note`]).
     /// - Whether the entry has the host and the instance SAP GUI needs. The
     ///   launch reads protected fields too, so an entry the row shows as an
     ///   SAP system still signs in when it protects these two. A row that
@@ -207,8 +209,11 @@ impl Hit {
     ///   names a login other than the one the launch uses.
     fn new(entry: &VaultEntry, twins: usize, exact: bool, vault: &SharedString) -> Self {
         let shown = shown_fields(entry);
-        let mut kind = kinds::classify(&shown, None);
         let whole = kinds::classify(entry, None);
+        let mut kind = match &whole {
+            EntryKind::Card(_) | EntryKind::Wifi(_) => whole.clone(),
+            _ => kinds::classify(&shown, None),
+        };
         let production = kind.is_production() || whole.is_production();
         if production && let EntryKind::Sap(sap) = &mut kind {
             sap.role = Some(SapRole::Prd);
@@ -217,13 +222,13 @@ impl Hit {
             EntryKind::Sap(sap) => {
                 shown_login(sap).is_some_and(|(client, user)| signs_in_as(entry, client, user))
             }
-            EntryKind::Remote(_) | EntryKind::Web(_) => false,
+            _ => false,
         };
         let role = match &kind {
             EntryKind::Sap(sap) => sap.role.map(role_on_the_row),
-            EntryKind::Remote(_) | EntryKind::Web(_) => None,
+            _ => None,
         };
-        let note = is_note(entry, &kind);
+        let note = matches!(kind, EntryKind::Web(_)) && kinds::is_note(entry);
         Self {
             entry_id: entry.id.clone(),
             title: shown.title.clone().into(),
@@ -238,7 +243,10 @@ impl Hit {
             host: host(&shown, &kind),
             parts: row_parts(&shown, &kind, note, vault),
             icon: match &kind {
-                EntryKind::Web(_) => shown.favicon.image.clone(),
+                EntryKind::Web(_)
+                | EntryKind::Server(_)
+                | EntryKind::Wifi(_)
+                | EntryKind::Card(_) => shown.favicon.image.clone(),
                 EntryKind::Sap(_) | EntryKind::Remote(_) => None,
             },
             production,
@@ -275,7 +283,12 @@ impl Hit {
             EntryKind::Sap(_) => SelectedKind::Sap {
                 production: self.production,
             },
-            EntryKind::Remote(_) => SelectedKind::Remote,
+            EntryKind::Remote(_) | EntryKind::Server(_) => SelectedKind::Remote,
+            EntryKind::Wifi(_) => SelectedKind::Wifi,
+            EntryKind::Card(card) => SelectedKind::Card {
+                pin: card.has_pin,
+                security_code: card.has_security_code,
+            },
             EntryKind::Web(_) => SelectedKind::Web,
         }
     }
@@ -390,21 +403,6 @@ fn role_word(role: SapRole) -> SharedString {
     }
 }
 
-/// Whether a text is all `entry` of `kind` holds: there is something in its
-/// notes, and it has no user name, password, one-time code, address or field
-/// of its own. This reads the whole entry, the notes and the protected fields
-/// too, and keeps only the answer.
-fn is_note(entry: &VaultEntry, kind: &EntryKind) -> bool {
-    let is_empty = |text: &str| text.trim().is_empty();
-    matches!(kind, EntryKind::Web(_))
-        && !is_empty(&entry.notes)
-        && is_empty(&entry.username)
-        && is_empty(&entry.url)
-        && !entry.has_password
-        && !entry.has_otp
-        && entry.custom_fields.is_empty()
-}
-
 /// The kind of an entry as a word. Every entry that is nothing else counts as
 /// a web login, a door code and a membership number too, so it is called a
 /// login only when it has the address of a website. A `note` is one because a
@@ -413,6 +411,9 @@ fn kind_word(kind: &EntryKind, url: UrlKind, note: bool) -> SharedString {
     match kind {
         EntryKind::Sap(_) => tr!("glossary.type.sap_system"),
         EntryKind::Remote(_) => tr!("glossary.type.remote_access"),
+        EntryKind::Server(_) => tr!("glossary.type.server"),
+        EntryKind::Wifi(_) => tr!("glossary.type.wifi"),
+        EntryKind::Card(_) => tr!("glossary.type.card"),
         EntryKind::Web(_) if note => tr!("glossary.type.secure_note"),
         EntryKind::Web(_) if url == UrlKind::Web => tr!("glossary.type.web_login"),
         EntryKind::Web(_) => SharedString::default(),
@@ -504,7 +505,7 @@ fn client_words(sap: &SapSystem) -> Option<SharedString> {
 /// What a row says about `entry` of `kind` in `vault`: the kind and the
 /// title, the role in words, the client, the user and the vault. A part the
 /// entry does not have is left out. `note` says that a text is all there is
-/// in it ([`is_note`]).
+/// in it ([`kinds::is_note`]).
 pub fn row_parts(
     entry: &VaultEntry,
     kind: &EntryKind,
@@ -537,7 +538,7 @@ pub fn row_parts(
 /// What the panel shows of an entry: everything but its notes and its
 /// protected custom fields. A protected `SAP_USER` or `SAP_SID` therefore
 /// counts as not set, as it does for the search, and never reaches a row's
-/// name or the bar. `Hit::new` reads the whole entry for four answers
+/// name or the bar. `Hit::new` reads the whole entry for five answers
 /// only, each a yes or no.
 ///
 /// Built field by field, so neither is copied, and so a field added to
@@ -562,6 +563,8 @@ pub fn shown_fields(entry: &VaultEntry) -> VaultEntry {
         in_recycle_bin,
         auto_type_enabled,
         auto_type_windows,
+        standard_icon,
+        has_files,
         custom_fields,
     } = entry;
     VaultEntry {
@@ -586,6 +589,8 @@ pub fn shown_fields(entry: &VaultEntry) -> VaultEntry {
         in_recycle_bin: *in_recycle_bin,
         auto_type_enabled: *auto_type_enabled,
         auto_type_windows: auto_type_windows.clone(),
+        standard_icon: *standard_icon,
+        has_files: *has_files,
         custom_fields: custom_fields
             .iter()
             .filter(|field| !field.protected)
@@ -602,6 +607,10 @@ pub enum BarNote {
     CopiedUser,
     CopiedCode,
     CopiedAddress,
+    CopiedNetwork,
+    CopiedCardNumber,
+    CopiedPin,
+    CopiedSecurityCode,
     /// Text selected in the search, which the field copies itself.
     CopiedText,
     /// A copy key or a click came before the row had been in view for a
@@ -624,6 +633,10 @@ impl BarNote {
             Self::CopiedUser => tr!("quick.footer.copied.user"),
             Self::CopiedCode => tr!("quick.footer.copied.one_time_code"),
             Self::CopiedAddress => tr!("quick.footer.copied.address"),
+            Self::CopiedNetwork => tr!("quick.footer.copied.network"),
+            Self::CopiedCardNumber => tr!("quick.footer.copied.card_number"),
+            Self::CopiedPin => tr!("quick.footer.copied.pin"),
+            Self::CopiedSecurityCode => tr!("quick.footer.copied.security_code"),
             Self::CopiedText => tr!("quick.footer.copied.text"),
             Self::CopyAgain => tr!("quick.footer.nothing_copied.again"),
             Self::PressAgain => tr!("quick.footer.press_again"),
@@ -637,10 +650,16 @@ impl BarNote {
     /// true, with the seconds the thread shows. `None` once it is not.
     fn status(self, copy: CopyShown) -> Option<BarStatus> {
         match self {
-            Self::CopiedPassword | Self::CopiedUser | Self::CopiedCode | Self::CopiedAddress => {
-                copy.held
-                    .then(|| BarStatus::copied(self.text(), copy.seconds()))
-            }
+            Self::CopiedPassword
+            | Self::CopiedUser
+            | Self::CopiedCode
+            | Self::CopiedAddress
+            | Self::CopiedNetwork
+            | Self::CopiedCardNumber
+            | Self::CopiedPin
+            | Self::CopiedSecurityCode => copy
+                .held
+                .then(|| BarStatus::copied(self.text(), copy.seconds())),
             Self::CopiedText => Some(BarStatus::Done(self.text())),
             Self::CopyAgain | Self::PressAgain => Some(BarStatus::Mind(self.text())),
             Self::WaitingForCode | Self::TypedDropped => Some(BarStatus::Note(self.text())),
@@ -655,9 +674,26 @@ pub enum Value {
     User,
     Code,
     Address,
+    /// The name of a Wi-Fi network.
+    Network,
+    /// The next three are those of a card.
+    CardNumber,
+    Pin,
+    SecurityCode,
 }
 
 impl Value {
+    const ALL: [Self; 8] = [
+        Self::Password,
+        Self::User,
+        Self::Code,
+        Self::Address,
+        Self::Network,
+        Self::CardNumber,
+        Self::Pin,
+        Self::SecurityCode,
+    ];
+
     /// The command that copies this value, whose rules every way of copying
     /// it goes by: its key, the action list and a click in the preview.
     pub fn command(self) -> CommandId {
@@ -666,12 +702,16 @@ impl Value {
             Self::User => CommandId::ENTRY_COPY_USERNAME,
             Self::Code => CommandId::ENTRY_COPY_CODE,
             Self::Address => CommandId::ENTRY_COPY_URL,
+            Self::Network => CommandId::ENTRY_COPY_NETWORK,
+            Self::CardNumber => CommandId::ENTRY_COPY_NUMBER,
+            Self::Pin => CommandId::ENTRY_COPY_PIN,
+            Self::SecurityCode => CommandId::ENTRY_COPY_SECURITY_CODE,
         }
     }
 
     /// The value `command` copies, if it is one that copies.
     pub fn copied_by(command: CommandId) -> Option<Self> {
-        [Self::Password, Self::User, Self::Code, Self::Address]
+        Self::ALL
             .into_iter()
             .find(|value| value.command() == command)
     }
@@ -737,12 +777,20 @@ impl PanelError {
                 Value::User => tr!("quick.error.copy_failed.user"),
                 Value::Code => tr!("quick.error.copy_failed.one_time_code"),
                 Value::Address => tr!("quick.error.copy_failed.address"),
+                Value::Network => tr!("quick.error.copy_failed.network"),
+                Value::CardNumber => tr!("quick.error.copy_failed.card_number"),
+                Value::Pin => tr!("quick.error.copy_failed.pin"),
+                Value::SecurityCode => tr!("quick.error.copy_failed.security_code"),
             },
             Self::NothingToCopy(value) => match value {
                 Value::Password => tr!("quick.error.nothing_to_copy.password"),
                 Value::User => tr!("quick.error.nothing_to_copy.user"),
                 Value::Code => tr!("quick.error.nothing_to_copy.one_time_code"),
                 Value::Address => tr!("quick.error.nothing_to_copy.address"),
+                Value::Network => tr!("quick.error.nothing_to_copy.network"),
+                Value::CardNumber => tr!("quick.error.nothing_to_copy.card_number"),
+                Value::Pin => tr!("quick.error.nothing_to_copy.pin"),
+                Value::SecurityCode => tr!("quick.error.nothing_to_copy.security_code"),
             },
             Self::WebsiteFailed => tr!("quick.error.website_failed"),
             Self::SignInFailed => tr!("quick.error.sign_in_failed"),
@@ -768,6 +816,8 @@ pub struct PreviewModel {
     pub has_code: bool,
     /// All the entry holds is a text, which only the main window shows.
     pub note: bool,
+    /// Decides which keys copy what, see [`registry::keys_on`].
+    pub kind: SelectedKind,
     /// The next one-time code is copied when it starts, so the preview
     /// counts down to it.
     pub waits_for_code: bool,
@@ -1501,6 +1551,7 @@ impl PanelVm {
             has_password: hit.has_password,
             has_code: hit.has_otp,
             note: hit.note,
+            kind: hit.selected_kind(),
             waits_for_code: self.waiting_code.as_deref() == Some(hit.entry_id.as_str()),
             address: (!hit.address.is_empty()).then(|| hit.address.clone()),
         })
@@ -1509,6 +1560,14 @@ impl PanelVm {
     /// The command Return runs on the selected entry, or `None` without one.
     pub fn main_action(&self) -> Option<CommandId> {
         self.selected().map(Hit::main_action)
+    }
+
+    /// What the keys of `command` do on the selected row, see
+    /// [`registry::by_the_same_keys`].
+    pub fn meant_by_keys(&self, command: CommandId) -> CommandId {
+        self.selected().map_or(command, |hit| {
+            registry::by_the_same_keys(command, hit.selected_kind())
+        })
     }
 
     /// What the command table says about `command` for the selected row.
@@ -1769,6 +1828,7 @@ fn main_words(hit: &Hit, titled: bool) -> Sentence {
         }
         CommandId::ENTRY_OPEN_WEBSITE => tr!("quick.footer.open_website").into(),
         CommandId::ENTRY_COPY_PASSWORD => tr!("quick.footer.copy_password").into(),
+        CommandId::ENTRY_COPY_NUMBER => tr!("quick.footer.copy_card_number").into(),
         _ => registry::primary_label(&hit.selection(true)).into(),
     }
 }

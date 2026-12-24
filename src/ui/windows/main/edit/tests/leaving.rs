@@ -1,0 +1,427 @@
+//! The ways in and out.
+
+use super::*;
+use crate::app::VaultStatus;
+use crate::app::actions::{
+    self, AddSharePointVault, GeneratePassword, OpenAddVault, OpenConnect, OpenReconnect,
+    OpenVault, OpenVaultSwitcher,
+};
+use crate::app::services::lock::{LockReason, lock_all};
+use crate::ui::AppShell;
+use crate::ui::vm::main::Place;
+use crate::ui::vm::switcher::Stop;
+
+/// The form stands where the page was. The cursor is at the end of the name,
+/// and Escape goes back without a question while nothing has changed.
+#[gpui::test]
+fn the_form_takes_the_place_of_the_page(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    let key = app.edit_entry(cx, "Savings");
+    assert!(app.at(cx, "fp-edit-bar").is_some());
+    assert_eq!(app.input(cx, EntryField::Title), "Savings");
+    app.typed(cx, "!");
+    assert_eq!(app.value(cx, EntryField::Title), "Savings!");
+    app.keys(cx, "backspace escape");
+    assert!(!app.is_editing(cx) && !app.asks_to_save(cx));
+    assert_eq!(app.shown(cx), Some(key));
+    assert!(app.list_has_focus(cx), "the arrows go on from there");
+}
+
+/// What was searched for is the name, and the folder on the screen the place.
+/// An empty form goes without a question.
+#[gpui::test]
+fn a_new_entry_begins_where_somebody_is(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.with(cx, |view, window, cx| {
+        let sidebar = view.vm.sidebar().expect("places");
+        let place = sidebar.rows.iter().find_map(|row| match &row.item {
+            crate::ui::vm::main::SidebarItem::Place(place) if row.name == "Bank" => {
+                Some(place.clone())
+            }
+            _ => None,
+        });
+        view.go_to(place.expect("the folder"), window, cx);
+    });
+    app.keys(cx, "cmd-n");
+    assert_eq!(app.overlay(cx), Overlay::None);
+    let folder = app.form(cx, |form| form.session.folder().to_string());
+    let name = app
+        .view
+        .read_with(cx, |view, cx| view.folder_name(&folder, cx));
+    assert_eq!(name.as_deref(), Some("Bank"));
+    assert!(app.cursor_is_in(cx, EntryField::Title));
+    app.keys(cx, "escape");
+    assert!(!app.is_editing(cx));
+
+    app.keys(cx, "cmd-f z o o cmd-n");
+    assert_eq!(app.value(cx, EntryField::Title), "zoo");
+    app.keys(cx, "escape");
+    assert!(!app.is_editing(cx), "nobody typed anything into the form");
+}
+
+/// The commands that bring up another vault wait for the answer too.
+#[gpui::test]
+fn another_vault_waits_for_the_answer(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let commands: [&dyn gpui::Action; 5] = [
+        &OpenVault,
+        &OpenAddVault,
+        &OpenConnect,
+        &OpenReconnect,
+        &AddSharePointVault,
+    ];
+    for command in commands {
+        app.dispatch(cx, command);
+        assert!(app.asks_to_save(cx), "{}", command.name());
+        assert_eq!(app.overlay(cx), Overlay::None);
+        app.answers(cx, "escape");
+        assert!(app.is_editing(cx) && !app.asks_to_save(cx));
+    }
+}
+
+/// There is no such file, and nobody gets further than its lock screen.
+const OTHER_VAULT: &str = "/nonexistent/ferrispass-main-window-tests/Club.kdbx";
+
+fn asks_to_unlock(app: &App, cx: &mut TestAppContext) -> bool {
+    app.state.read_with(cx, |state, _| {
+        let path = match state.vault_status() {
+            VaultStatus::AwaitingPassword { path, .. } => path,
+            _ => return false,
+        };
+        path.as_os_str() == OTHER_VAULT
+    })
+}
+
+impl App {
+    fn shell(
+        &self,
+        cx: &mut TestAppContext,
+        does: impl FnOnce(&mut AppShell, &mut Window, &mut Context<AppShell>),
+    ) {
+        self.window
+            .update(cx, |_, window, cx| {
+                crate::app::with_shared_shell(cx, |shell, cx| does(shell, window, cx))
+            })
+            .expect("the window")
+            .expect("its shell");
+        cx.run_until_parked();
+    }
+}
+
+/// Everything that leads away from a changed entry asks first, does nothing
+/// after "Keep editing", and after "Discard" goes where somebody wanted to.
+#[gpui::test]
+fn whoever_leaves_is_asked_and_gets_there(cx: &mut TestAppContext) {
+    type Way = fn(&App, &mut TestAppContext);
+    type There = fn(&App, &mut TestAppContext) -> bool;
+    let ways: [(&str, Way, There); 13] = [
+        (
+            "a file from the Finder",
+            |app, cx| {
+                app.shell(cx, |shell, window, cx| {
+                    shell.open_vault_from_outside(OTHER_VAULT.into(), window, cx);
+                });
+            },
+            |app, cx| asks_to_unlock(app, cx),
+        ),
+        (
+            "a vault of the switcher",
+            |app, cx| {
+                let overlay = Overlay::VaultSwitcher;
+                app.state
+                    .update(cx, |state, cx| state.open_overlay(overlay, cx));
+                app.shell(cx, |shell, window, cx| {
+                    let vault = Stop::Vault(OTHER_VAULT.into());
+                    shell.choose_vault(vault, window, cx);
+                });
+            },
+            |app, cx| asks_to_unlock(app, cx),
+        ),
+        (
+            "another entry",
+            |app, cx| {
+                let key = app.id(cx, "Alarm");
+                app.with(cx, |view, window, cx| view.pick(&key, window, cx));
+            },
+            |app, cx| app.shown(cx) == Some(app.id(cx, "Alarm")),
+        ),
+        (
+            "an arrow in the list",
+            |app, cx| {
+                app.with(cx, |view, window, cx| {
+                    let focus = view.list_focus.clone();
+                    window.focus(&focus, cx);
+                });
+                app.keys(cx, "home");
+            },
+            |app, cx| app.shown(cx) != Some(app.id(cx, "Mailbox")),
+        ),
+        (
+            "a place",
+            |app, cx| {
+                app.with(cx, |view, window, cx| {
+                    view.go_to(Place::Favorites, window, cx);
+                });
+            },
+            |app, cx| {
+                app.view.read_with(cx, |view, _| {
+                    let list = view.vm.list();
+                    list.is_some_and(|list| list.rows().next().is_none())
+                })
+            },
+        ),
+        (
+            "a new entry",
+            |app, cx| app.keys(cx, "cmd-n"),
+            |app, cx| app.is_editing(cx) && app.form(cx, |form| form.session.is_new()),
+        ),
+        (
+            "a new password from the panel",
+            |app, cx| app.dispatch(cx, &GeneratePassword),
+            |app, cx| app.is_editing(cx) && !app.value(cx, EntryField::Password).is_empty(),
+        ),
+        (
+            "a request from the panel",
+            |app, cx| {
+                let key = app.id(cx, "Alarm");
+                app.state.update(cx, |state, cx| {
+                    state.select_entry(key.as_str().to_string(), cx);
+                });
+                cx.run_until_parked();
+            },
+            |app, cx| app.shown(cx) == Some(app.id(cx, "Alarm")),
+        ),
+        (
+            "the lock",
+            |app, cx| app.keys(cx, "cmd-l"),
+            |app, cx| !app.is_open(cx),
+        ),
+        (
+            "the lock in the sidebar",
+            |app, cx| {
+                app.with(cx, |view, window, cx| {
+                    let lock = view.host.lock.clone();
+                    window.defer(cx, move |window, cx| {
+                        lock(&ClickEvent::default(), window, cx);
+                    });
+                });
+            },
+            |app, cx| !app.is_open(cx),
+        ),
+        (
+            "the lock from the menu bar",
+            |app, cx| {
+                cx.update(crate::app::services::menubar::lock_all);
+                cx.run_until_parked();
+                let _ = app;
+            },
+            |app, cx| !app.is_open(cx),
+        ),
+        (
+            "the other vaults",
+            |app, cx| app.dispatch(cx, &OpenVaultSwitcher),
+            |app, cx| app.overlay(cx) == Overlay::VaultSwitcher,
+        ),
+        (
+            "one more vault",
+            |app, cx| app.dispatch(cx, &OpenAddVault),
+            |app, cx| app.overlay(cx) == Overlay::AddVault,
+        ),
+    ];
+    let app = open(cx, family());
+    for (name, way, there) in ways {
+        app.close_dialog(cx);
+        app.unlock(cx, "Other", family());
+        app.lock_screen_is_gone(cx);
+        assert!(
+            app.is_open(cx) && app.overlay(cx) == Overlay::None,
+            "{name}"
+        );
+        app.edit_entry(cx, "Mailbox");
+        app.typed(cx, "X");
+        for back in ["escape", "enter"] {
+            way(&app, cx);
+            assert!(app.asks_to_save(cx), "{name} asks");
+            assert!(app.focus_of(cx, |focus| &focus.keep), "{name}");
+            assert!(app.is_open(cx), "{name}");
+            assert_eq!(app.overlay(cx), Overlay::None, "{name}");
+            app.wait(cx, QUESTION_RESTS);
+            app.tap(cx, back);
+            assert!(app.is_editing(cx) && !app.asks_to_save(cx), "{name}");
+            assert!(app.cursor_is_in(cx, EntryField::Title), "{name}");
+            assert_eq!(app.value(cx, EntryField::Title), "MailboxX", "{name}");
+        }
+        way(&app, cx);
+        app.answers(cx, "cmd-backspace");
+        assert!(there(&app, cx), "{name} gets there");
+        if app.is_open(cx) {
+            assert_eq!(app.titles(cx), ["Alarm", "Mailbox", "Savings"], "{name}");
+        }
+    }
+}
+
+/// The same after "Save", once the file has it.
+#[gpui::test]
+fn saving_on_the_way_out_gets_there_as_well(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let key = app.id(cx, "Alarm");
+    app.with(cx, |view, window, cx| view.pick(&key, window, cx));
+    assert!(app.asks_to_save(cx));
+    app.answers(cx, "cmd-s");
+    assert!(!app.is_editing(cx));
+    assert_eq!(app.shown(cx), Some(key));
+    assert_eq!(saved.titles(), ["Alarm", "MailboxX", "Savings"]);
+
+    app.edit_entry(cx, "Alarm");
+    app.typed(cx, "Y");
+    app.keys(cx, "cmd-l");
+    assert!(app.is_open(cx));
+    app.answers(cx, "cmd-s");
+    assert!(!app.is_open(cx), "it locks after the save");
+    assert_eq!(saved.titles(), ["AlarmY", "MailboxX", "Savings"]);
+}
+
+/// A save that fails on the way out leaves the form open and goes nowhere.
+#[gpui::test]
+fn a_failed_save_on_the_way_out_goes_nowhere(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    app.keys(cx, "cmd-l");
+    app.answers(cx, "cmd-s");
+    assert!(app.is_open(cx) && app.is_editing(cx) && !app.asks_to_save(cx));
+    assert!(app.form(cx, Editor::failure).is_some());
+}
+
+/// Closing the window hides it, which nothing can do in a test. So this one
+/// ends with the question.
+#[gpui::test]
+fn closing_the_window_asks(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    app.keys(cx, "cmd-w");
+    assert!(app.is_open(cx) && app.asks_to_save(cx));
+    app.answers(cx, "escape");
+    assert_eq!(app.value(cx, EntryField::Title), "MailboxX");
+}
+
+/// Quit waits for the answer and quits then by itself.
+#[gpui::test]
+fn quitting_waits_for_the_answer(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    assert!(!cx.update(actions::quit_from_anywhere));
+    cx.run_until_parked();
+    assert!(app.asks_to_save(cx));
+    app.answers(cx, "escape");
+    assert_eq!(app.value(cx, EntryField::Title), "MailboxX");
+
+    // What lies over the question goes, or nobody could answer it.
+    app.open_dialog(cx);
+    assert!(!cx.update(actions::quit_from_anywhere));
+    cx.run_until_parked();
+    assert!(app.asks_to_save(cx));
+    assert_eq!(app.overlay(cx), Overlay::None);
+}
+
+/// Settings and the like lie over the form, and nothing is lost under them.
+/// The commands that would open the old editor do not.
+#[gpui::test]
+fn a_dialog_over_the_form_asks_nothing(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    for keys in ["cmd-,", "cmd-e"] {
+        app.keys(cx, keys);
+        assert_eq!(app.overlay(cx), Overlay::Settings, "{keys}");
+    }
+    app.close_dialog(cx);
+    assert!(!app.asks_to_save(cx));
+    assert_eq!(app.value(cx, EntryField::Title), "MailboxX");
+    assert!(app.cursor_is_in(cx, EntryField::Title));
+
+    // From there a new entry comes after the question as well, and so does
+    // the lock.
+    for keys in ["cmd-n", "cmd-l"] {
+        app.keys(cx, "cmd-,");
+        app.keys(cx, keys);
+        assert!(app.asks_to_save(cx), "{keys}");
+        assert_eq!(app.overlay(cx), Overlay::None, "{keys}");
+        assert!(app.is_open(cx), "{keys}");
+        app.answers(cx, "escape");
+    }
+}
+
+/// A lock that comes by itself asks nobody, and says what it took.
+#[gpui::test]
+fn a_lock_by_itself_does_not_ask(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let notices = |cx: &mut TestAppContext| {
+        use gpui_component::WindowExt as _;
+        app.window
+            .update(cx, |_, window, cx| window.notifications(cx).len())
+            .expect("the window")
+    };
+    let before = notices(cx);
+    cx.update(|cx| lock_all(LockReason::Idle, cx));
+    cx.run_until_parked();
+    assert!(!app.is_open(cx) && !app.is_editing(cx));
+    assert_eq!(notices(cx), before + 1);
+}
+
+/// Typing into the search does not leave the form, and Escape there belongs to
+/// the search.
+#[gpui::test]
+fn searching_leaves_the_form_open(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    app.keys(cx, "cmd-f a l a");
+    assert!(app.is_editing(cx) && !app.asks_to_save(cx));
+    app.keys(cx, "escape");
+    assert!(app.is_editing(cx) && !app.asks_to_save(cx));
+    assert_eq!(app.value(cx, EntryField::Title), "MailboxX");
+    app.keys(cx, "cmd-f a l a down");
+    assert!(app.asks_to_save(cx), "a hit is another entry");
+}
+
+/// The commands that use the entry do nothing with a form over it: what is in
+/// the form is not what is saved.
+#[gpui::test]
+fn no_command_uses_the_entry_that_is_edited(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    for keys in [
+        "cmd-shift-c",
+        "alt-cmd-c",
+        "cmd-y",
+        "cmd-d",
+        "cmd-backspace",
+    ] {
+        app.keys(cx, keys);
+        assert_eq!(app.copied(), None, "{keys}");
+        assert!(app.is_editing(cx), "{keys}");
+    }
+    let key = app.id(cx, "Mailbox");
+    assert_eq!(app.in_trash(cx, &key), Some(false));
+    assert_eq!(app.titles(cx).len(), 3);
+}
+
+/// Escape that is held asks and does not answer.
+#[gpui::test]
+fn a_held_escape_does_not_answer(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    app.hold(cx, "escape", 5);
+    assert!(app.asks_to_save(cx));
+}

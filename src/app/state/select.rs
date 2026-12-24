@@ -10,6 +10,8 @@
 use std::rc::Weak;
 
 use super::*;
+use crate::app::kinds::{KEY_CVV, KEY_NUMBER, KEY_PIN, KEY_SSID};
+use crate::app::registry::CommandId;
 
 /// An entry the user picked by hand, and the list they picked it in.
 #[derive(Debug)]
@@ -342,6 +344,28 @@ impl AppState {
             return None;
         };
         document.custom_field_value(entry_id, key)
+    }
+
+    /// What `command` copies of the entry with this id. `None` if the entry
+    /// has no such value, and for a command that copies none. A one-time code
+    /// has a clock of its own, see [`Self::totp_for_entry`].
+    pub fn value_copied_by(&self, command: CommandId, entry_id: &str) -> Option<Zeroizing<String>> {
+        let VaultStatus::Open { document, .. } = &self.vault else {
+            return None;
+        };
+        let entry = || document.snapshot().find_entry(entry_id);
+        let field = |key: &str| document.custom_field_value(entry_id, key);
+        let value = match command {
+            CommandId::ENTRY_COPY_PASSWORD => return document.password_for_entry(entry_id),
+            CommandId::ENTRY_COPY_USERNAME => Zeroizing::new(entry()?.username.clone()),
+            CommandId::ENTRY_COPY_URL => Zeroizing::new(entry()?.url.clone()),
+            CommandId::ENTRY_COPY_NETWORK => field(KEY_SSID)?,
+            CommandId::ENTRY_COPY_NUMBER => field(KEY_NUMBER)?,
+            CommandId::ENTRY_COPY_PIN => field(KEY_PIN)?,
+            CommandId::ENTRY_COPY_SECURITY_CODE => field(KEY_CVV)?,
+            _ => return None,
+        };
+        (!value.trim().is_empty()).then_some(value)
     }
 
     pub fn vault_browser(&self) -> Option<VaultBrowserModel> {

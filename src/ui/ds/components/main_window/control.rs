@@ -298,6 +298,15 @@ pub struct Tool {
     keys: Option<&'static str>,
 }
 
+/// A chevron is as small at the end of a field that is typed in as at the end
+/// of one that is only picked: the two stand side by side.
+fn glyph_size(icon: FpIcon) -> IconSize {
+    match icon {
+        FpIcon::ChevronDown => IconSize::Chip12,
+        _ => IconSize::Standard16,
+    }
+}
+
 impl Tool {
     /// `name` says what the tool does and to what, such as "Copy password".
     /// VoiceOver reads it, and the tooltip shows it.
@@ -417,7 +426,7 @@ impl Tool {
             .rounded(px(dimension::RADIUS_MD))
             .hover(move |style| style.bg(hover))
             .child(match self.face {
-                Face::Glyph(icon) => glyph(icon, IconSize::Standard16)
+                Face::Glyph(icon) => glyph(icon, glyph_size(icon))
                     .text_color(ink)
                     .when(!self.done, |icon| {
                         icon.group_hover(GROUP, move |style| style.text_color(over))

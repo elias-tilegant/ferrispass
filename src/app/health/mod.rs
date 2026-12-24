@@ -309,7 +309,6 @@ fn is_code(entry: &VaultEntry, password: &str) -> bool {
         && password.bytes().all(|byte| byte.is_ascii_digit())
         && entry.username.trim().is_empty()
         && entry.url.trim().is_empty()
-        && !has_field(entry, logins::KEY_NETWORK)
         && matches!(classify(entry, None), EntryKind::Web(_))
 }
 

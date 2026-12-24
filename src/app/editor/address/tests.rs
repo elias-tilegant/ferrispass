@@ -2,7 +2,7 @@ use super::*;
 
 fn parts(url: &str) -> (Option<ServerProgram>, String, String) {
     let parts = ServerAddress::of(url);
-    (parts.program, parts.address, parts.port)
+    (parts.program, parts.address.to_string(), parts.port)
 }
 
 #[test]
@@ -22,6 +22,16 @@ fn an_address_comes_apart_and_goes_together_again() {
         ("ssh://[2001:db8::7]:22", Some(Ssh), "[2001:db8::7]", "22"),
         ("ssh://2001:db8::7", Some(Ssh), "2001:db8::7", ""),
         ("ssh://db02:abc", Some(Ssh), "db02:abc", ""),
+        // No port has a number like that. It stays as it is.
+        ("ssh://db02:99999", Some(Ssh), "db02:99999", ""),
+        // Only the front of an address says what it is for.
+        (
+            "ssh://db02/?next=https://other",
+            Some(Ssh),
+            "db02/?next=https://other",
+            "",
+        ),
+        ("db02/?next=ssh://other", None, "db02/?next=ssh://other", ""),
         (
             "https://db02.example:8443",
             None,
@@ -45,7 +55,7 @@ fn an_address_comes_apart_and_goes_together_again() {
 fn what_nobody_chose_is_the_usual_and_what_was_typed_goes_first() {
     let address = |program, address: &str, port: &str| ServerAddress {
         program,
-        address: address.into(),
+        address: Zeroizing::new(address.into()),
         port: port.into(),
     };
     let usual = Some(ServerProgram::Ssh);
@@ -67,6 +77,21 @@ fn a_chosen_program_replaces_the_browser() {
     let mut address = ServerAddress::of("https://db02.example/x");
     address.choose(ServerProgram::Rdp);
     assert_eq!(address.url(None), "rdp://db02.example/x");
+}
+
+/// The port of the server is not in sight while there is a website.
+#[test]
+fn a_port_does_not_come_back_with_another_address() {
+    for (website, url) in [
+        ("https://other.example", "ssh://other.example"),
+        ("https://other.example:8443", "ssh://other.example:8443"),
+    ] {
+        let mut address = ServerAddress::of("rdp://db02.example:3390");
+        address.address = Zeroizing::new(website.into());
+        assert_eq!(address.parts().port, "");
+        address.choose(ServerProgram::Ssh);
+        assert_eq!(address.url(None), url);
+    }
 }
 
 #[test]

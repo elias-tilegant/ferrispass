@@ -121,8 +121,32 @@ fn words_come_from_the_list_of_the_language() {
     }
 }
 
+/// What is left of a word when it is read out over a bad line: letters that
+/// are mixed up easily are one, and a double letter is a single one.
+fn as_heard(word: &str) -> String {
+    let word = word.to_lowercase().replace("ph", "f").replace("ie", "i");
+    let mut heard: Vec<char> = word
+        .chars()
+        .filter(|letter| *letter != 'h')
+        .map(|letter| match letter {
+            'p' => 'b',
+            'd' => 't',
+            'k' | 'q' | 'c' => 'g',
+            'v' | 'w' => 'f',
+            'n' => 'm',
+            'z' => 's',
+            'e' | 'y' => 'i',
+            'u' => 'o',
+            letter => letter,
+        })
+        .collect();
+    heard.dedup();
+    heard.into_iter().collect()
+}
+
 /// The lists are written by hand. A word that is there twice, or one that
-/// begins like another, would make a password worth less than it says.
+/// begins like another, would make a password worth less than it says. Two
+/// that sound alike would make it hard to read one out.
 #[test]
 fn the_word_lists_hold_what_the_bits_say() {
     for language in LANGUAGES {
@@ -137,6 +161,12 @@ fn the_word_lists_hold_what_the_bits_say() {
                 WordLanguage::German => assert!(first.is_ascii_uppercase(), "{word}"),
             }
             assert!(letters.all(|c| c.is_ascii_lowercase()), "{word}");
+        }
+        let mut heard = BTreeMap::new();
+        for word in &words {
+            if let Some(other) = heard.insert(as_heard(word), word) {
+                panic!("{word} and {other} sound alike");
+            }
         }
         // In this order a word stands right before the words that begin
         // with it.

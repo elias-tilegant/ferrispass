@@ -13,19 +13,23 @@ mod files;
 mod folders;
 mod kind;
 mod layout;
+mod month;
 mod password;
 mod session;
 mod step;
 #[cfg(test)]
 mod testing;
 
-pub use address::ServerProgram;
-pub use check::{LinePart, Remark, Unready, Wrong};
+pub use check::{LinePart, Remark, StillExpired, Unready, Wrong};
 pub use files::size_text;
+pub(in crate::app) use folders::folder_is_gone;
 pub use folders::{Folder, FolderList};
 pub use kind::EditKind;
 pub use layout::{Addition, REMOTE_APPS, Slot};
+pub use month::month_text;
 pub use password::{PasswordRules, roll, rolled_text, rule_kinds, strength_word, typed_text};
 pub use session::{EditSession, FormField};
 pub(in crate::app) use step::open_step;
 pub use step::{AfterRoll, OpenStep};
+
+pub use crate::app::kinds::ServerProgram;

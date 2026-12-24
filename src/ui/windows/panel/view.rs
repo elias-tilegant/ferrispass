@@ -88,6 +88,7 @@ use crate::app::actions::{
     PanelGeneratePassword, PanelLockAll, PanelMoveDown, PanelMoveUp, PanelNewEntry,
     PanelOpenAddress, PanelPrimary, PanelSelect, PanelSettings, PanelShowInApp,
 };
+use crate::app::kinds::{KEY_CVV, KEY_NUMBER, KEY_PIN, KEY_SSID};
 use crate::app::registry::{self, CommandId};
 use crate::app::services::activity::{self, ActivitySource};
 use crate::app::services::clipboard::ClipboardService;
@@ -890,7 +891,8 @@ impl PanelView {
             return;
         }
         self.close_actions(cx);
-        self.run(what.command(), PressedBy::Keys, window, cx);
+        let command = self.vm.read(cx).meant_by_keys(what.command());
+        self.run(command, PressedBy::Keys, window, cx);
     }
 
     /// A click on the card of `what`, which was drawn for the entry
@@ -926,15 +928,7 @@ impl PanelView {
                 self.copy_code(entry_id, cx);
                 return;
             }
-            Value::Password => state.password_for_entry(entry_id),
-            Value::User => entry_of(state, entry_id)
-                .map(|entry| entry.username)
-                .filter(|user| !user.trim().is_empty())
-                .map(Zeroizing::new),
-            Value::Address => entry_of(state, entry_id)
-                .map(|entry| entry.url)
-                .filter(|url| !url.trim().is_empty())
-                .map(Zeroizing::new),
+            what => state.value_copied_by(what.command(), entry_id),
         };
         match value {
             Some(value) => {
@@ -1055,8 +1049,8 @@ impl PanelView {
     }
 
     /// Hands `value` to the clipboard service, which clears it after
-    /// `clear_after`, and says so in the bar. The panel stays open. A
-    /// password or a user name copied counts as using the entry.
+    /// `clear_after`, and says so in the bar. The panel stays open. A copy
+    /// counts as using the entry, except for that of an address or a code.
     fn write(
         &mut self,
         entry_id: &str,
@@ -1077,8 +1071,12 @@ impl PanelView {
             Value::User => BarNote::CopiedUser,
             Value::Code => BarNote::CopiedCode,
             Value::Address => BarNote::CopiedAddress,
+            Value::Network => BarNote::CopiedNetwork,
+            Value::CardNumber => BarNote::CopiedCardNumber,
+            Value::Pin => BarNote::CopiedPin,
+            Value::SecurityCode => BarNote::CopiedSecurityCode,
         };
-        if matches!(what, Value::Password | Value::User) {
+        if !matches!(what, Value::Code | Value::Address) {
             self.state
                 .update(cx, |state, _| state.mark_entry_used(entry_id));
         }
@@ -1281,11 +1279,19 @@ impl PanelView {
 
 /// Whether the entry has this value at all.
 fn has_value(entry: &crate::domain::VaultEntry, what: Value) -> bool {
+    let has_field = |key: &str| {
+        let mut fields = entry.custom_fields.iter();
+        fields.any(|field| field.key == key && !field.value.trim().is_empty())
+    };
     match what {
         Value::Password => entry.has_password,
         Value::User => !entry.username.trim().is_empty(),
         Value::Code => entry.has_otp,
         Value::Address => !entry.url.trim().is_empty(),
+        Value::Network => has_field(KEY_SSID),
+        Value::CardNumber => has_field(KEY_NUMBER),
+        Value::Pin => has_field(KEY_PIN),
+        Value::SecurityCode => has_field(KEY_CVV),
     }
 }
 

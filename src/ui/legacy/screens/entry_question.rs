@@ -9,10 +9,11 @@ use gpui::{
 };
 use gpui_component::{Sizable as _, h_flex, v_flex};
 
-use crate::keepass::{Deleted, EntryField, FieldQuestion};
+use crate::keepass::{Deleted, EntryField};
 use crate::ui::app_shell::AppShell;
 use crate::ui::app_shell::entry_edit::{Asked, Choice};
 use crate::ui::palette;
+use crate::ui::vm::question_text;
 use crate::ui::widgets::interaction::{Interaction as _, Labelled as _};
 use crate::{tp, tr};
 
@@ -102,26 +103,6 @@ fn deleted_question(deleted: Deleted, cx: &mut Context<AppShell>) -> AnyElement 
             }),
         )))
         .into_any_element()
-}
-
-fn question_text(question: &FieldQuestion) -> SharedString {
-    match &question.field {
-        EntryField::Title => tr!("editor.changed.title"),
-        EntryField::Username => tr!("editor.changed.username"),
-        EntryField::Password => tr!("editor.changed.password"),
-        EntryField::Url => tr!("editor.changed.url"),
-        EntryField::Notes => tr!("editor.changed.notes"),
-        EntryField::OneTimeCode => tr!("editor.changed.one_time_code"),
-        EntryField::Expires => tr!("editor.changed.expires"),
-        EntryField::Folder => tr!("editor.changed.folder"),
-        EntryField::Extra(key) if question.removed_here => {
-            tr!("editor.changed.extra_removed_here", field = key)
-        }
-        EntryField::Extra(key) if question.theirs.is_none() => {
-            tr!("editor.changed.extra_gone", field = key)
-        }
-        EntryField::Extra(key) => tr!("editor.changed.extra", field = key),
-    }
 }
 
 fn field_question(

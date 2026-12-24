@@ -24,7 +24,7 @@ use super::document::history_cap;
 use super::merge::{Contents, history_version_digest};
 
 /// A history with these versions, given from the oldest to the newest.
-fn history_of(versions: Vec<Entry>) -> History {
+pub(crate) fn history_of(versions: Vec<Entry>) -> History {
     let mut history = History::default();
     // `add_entry` puts a version at the front.
     for version in versions.into_iter().rev() {
@@ -114,7 +114,7 @@ fn order_of_a_reversed_list(versions: &[Entry], now: Option<NaiveDateTime>) -> O
 /// the fork's `track_changes`, which puts the version in front of the others.
 pub(crate) fn archive(entry: &mut EntryMut<'_>) {
     append(entry);
-    keep_the_newest(entry, &mut Contents::default());
+    enforce_limit(entry);
 }
 
 /// Put what an entry holds now behind its earlier versions.
@@ -123,6 +123,12 @@ pub(crate) fn append(entry: &mut EntryMut<'_>) {
     let mut versions = earlier.get_entries().clone();
     versions.push(Entry::clone(entry));
     entry.history = Some(history_of(versions));
+}
+
+/// Drop the versions of an entry that are over the limit of the vault, for one
+/// that got its list in another way than by [`archive`].
+pub(crate) fn enforce_limit(entry: &mut EntryMut<'_>) {
+    keep_the_newest(entry, &mut Contents::default());
 }
 
 /// Trim every entry's history to the vault's `HistoryMaxItems`. The fork's

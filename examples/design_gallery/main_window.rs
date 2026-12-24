@@ -61,6 +61,7 @@ pub struct Samples {
     fields: editor::Fields,
     focus: [FocusHandle; 5],
     scroll: [ScrollHandle; 3],
+    lists: HangRoom,
     /// Whether a state of the editor shows a ring where the keyboard is in it.
     /// Not for somebody who goes through the window with Tab.
     pub rings: bool,
@@ -81,10 +82,17 @@ impl Samples {
             fields: editor::Fields::new(narrow, window, cx),
             focus: std::array::from_fn(|_| cx.focus_handle()),
             scroll: std::array::from_fn(|_| ScrollHandle::new()),
+            lists: HangRoom::default(),
             rings: true,
             icons: Site::ALL.map(|site| custom_icon::decode(&site_icon(site))),
             days: security::Days::new(cx),
         }
+    }
+
+    /// The input behind a field of the editor.
+    #[cfg(test)]
+    pub fn field(&self, key: &str) -> &Entity<InputState> {
+        self.fields.line(key)
     }
 
     fn website(&self, site: Site) -> EntryTile {
@@ -1051,7 +1059,7 @@ fn wifi_entry(samples: &Samples, shape: EntryShape, _: &App) -> EntryColumn {
         FieldLine::text(
             "network",
             shape,
-            ferrispass::tr!("main.edit.network"),
+            ferrispass::tr!("editor.label.network"),
             "Hausboot-5G",
         )
         .on_copy(say("Netzwerk kopieren", "Copy network"), |_, _, _| {}),

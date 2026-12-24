@@ -21,6 +21,9 @@ It opens one window, 1120 by 760. On the left is the list of pages, on the right
 | mode | 1, 2, 3, 4 | light, dark, light with more contrast, dark with more contrast |
 | text size | - and + | 13 and 15 points |
 | language | L | English and German |
+| ground | G | the patina of the app, and a neutral one |
+
+The neutral ground stands for a second color world, which the tokens do not have yet. It shows what has to stay as it is with any other ground: everything on the sheet.
 
 Up and Down move through the pages. The keys are off while a text field has focus, since they type there.
 
@@ -52,7 +55,8 @@ Each page has the component's name and its source file at the top, then the stat
 | Main window parts | Every part of the main window in each of its states, in the full entry, the narrow one and the one with labels above their values. `p2-07a-window-parts.md` says what each part is for. |
 | Main window, 1180 by 760 and 900 by 600 | The parts put together as the window, with an SAP system open. |
 | Main window, many folders, a private vault, no folders | The same window around other vaults: with more folders than the sidebar has room for, a private person's, and one without any folder. |
-| Main window, the editor | The same window while the entry is edited. |
+| Editor parts | The parts of the editor in each of their states, in the wide entry and the narrow one. |
+| Editor, ... | The window while an entry is made or edited, one page for each state, at 1180 by 760 and at 900 by 600. The entries of a private person come first. |
 | Main window, long names | The parts with words that are too long, missing, or written from right to left, in four widths of the entry. |
 | Security | The parts of the pages "Security" and "When someone leaves", put together as the pages are: what to do first, a notice with its steps in each of its tones, a page with nothing to do, and the steps after somebody has left, whose calendar opens. In the full entry, the narrow one and the one with labels above their values. `p2-10-security-parts.md` says what each part is for. |
 | glyphs | Every glyph in `icons::all()` at 12, 16 and 20 points, with its name under it. |
@@ -69,7 +73,7 @@ The captions under each state are names of components and states in English, wri
 
 The gallery starts the way the app starts: it loads the bundled fonts and sets up the Kit, the text keys and, with `ds::init`, the design system. It skips everything else the app does at start, so its own code reads no settings, opens no vault and does not touch the clipboard. The text fields on its pages are the Kit's inputs and keep the Kit's copy, cut and paste (see Limits).
 
-The mode, the text size and the language belong to the gallery. A change goes through `ds::apply` with an `Appearance` the gallery builds itself:
+The mode, the text size, the language and the ground belong to the gallery. A change goes through `ds::apply` with an `Appearance` the gallery builds itself:
 
 ```rust
 ds::apply(cx, Appearance {
@@ -94,11 +98,12 @@ The tests are in `examples/design_gallery/tests.rs`. The `[[example]]` entry in 
 - `every_component_module_has_a_page`: each page says in `Page::modules` which component modules it shows. Every `pub mod` in `src/ui/ds/components/mod.rs` is named there by some page, and no page names a module that is gone. The test reads those lists, not what a page draws. The copper count, a module written inline that only debug builds have, is no component.
 - `the_gallery_builds_no_component_of_its_own`: no code in the gallery names a color token of a component (the aliases, the brand tokens and the component tokens in `ColorSet`), the keycap, or what the components are built on: `gpui_base`, `uniform_list`, `canvas`, and the Kit's input, switch, button and spinner. The semantic tokens are left for frames and captions. Comments and strings do not count.
 - `the_gallery_reads_nothing`: no code in the gallery names `settings::load`, the app's settings or state, KeePass, `fs::`, `File::`, `env::var`, the clipboard or the pasteboard in any spelling, or the macOS accessibility settings (`a11y_prefs`, `Appearance::current`, `apply_choice`).
-- `a_composed_window_has_one_copper_surface`, `a_composed_window_rests` and `every_control_of_a_composed_window_shows_its_ring`: the windows put together from the parts, around each vault, with the entry in the editor and with the question on leaving, at both sizes, have one copper surface, draw nothing in a minute without a change, and show one focus ring at every stop of Tab.
+- `a_composed_window_has_one_copper_surface`, `a_composed_window_rests` and `every_control_of_a_composed_window_shows_its_ring`: the windows put together from the parts, around each vault and with every state of the editor, at both sizes, have one copper surface, or none while saving is not possible, draw nothing in a minute without a change, and show one focus ring at every stop of Tab, or the marked row of an open list.
+- `nothing_jumps_when_somebody_starts_to_edit`: tile, name, user and password have the same position in the reading view and in the editor, at both sizes, in both languages, and at 1180 by 760 with large text too. In a narrow entry labels and tile step 8 to the left, as the design has it.
 - `a_countdown_leaves_the_sidebar_and_the_list_alone`: while a copy counts down in the entry, the sidebar and the list are not drawn when each is a cached view.
 - `a_private_vault_says_nothing_about_work`: the samples of a private person name no SAP system, customer, company or team.
 - `the_kit_page_holds_every_glyph_the_app_draws_again`: the Kit glyphs page lists exactly the files directly under `assets/icons/`, and the drawing next to each is the Kit's, not the app's.
-- `the_keys_switch_the_page_the_mode_the_text_size_and_the_language`: Up and Down move through the pages and stop at the first, 1 to 4 pick the mode, + and - the text size, L the language.
+- `the_keys_switch_the_page_the_mode_the_text_size_and_the_language`: Up and Down move through the pages and stop at the first, 1 to 4 pick the mode, + and - the text size, L the language, G the ground.
 - `the_keys_stay_off_while_a_text_field_has_focus`: each of those keys is bound in the gallery and not inside a text field.
 - `the_sample_secret_stays_in_its_masked_field`: on the text field page, Cmd-A and Cmd-C in the field with text put its text on the clipboard of the test platform, so the keys reach a field. In the masked field that holds the sample secret, Cmd-A with Cmd-C and with Cmd-X leave the clipboard as it was and the secret in its field.
 

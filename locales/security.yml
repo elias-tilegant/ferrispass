@@ -231,6 +231,11 @@ security:
         en: Sign in
         de: Anmelden
     # An entry that does not say where.
+    # For a Wi-Fi network.
+    router:
+      title:
+        en: Change it in the router
+        de: Im Router ändern
     elsewhere:
       title:
         en: Change it where you sign in with it
@@ -246,6 +251,9 @@ security:
       the_website:
         en: the website
         de: die Website
+      the_router:
+        en: the router
+        de: der Router
       elsewhere:
         en: Save only after it has been accepted there.
         de: Erst sichern, wenn es dort angenommen wurde.

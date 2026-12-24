@@ -266,6 +266,7 @@ impl RenderOnce for EntryColumn {
                     .children(self.verbs),
             });
         let more = self.lists.as_ref().map(|room| room.begin(&scroll));
+        let holds = self.lists.clone();
         let last = self.lists.map(|room| {
             canvas(move |_, window, _| room.end(window), |_, _, _, _| {})
                 .w_full()
@@ -277,16 +278,28 @@ impl RenderOnce for EntryColumn {
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .child(
-                column()
-                    .debug_selector(|| "fp-entry-body".into())
-                    .pt(u(if edits {
-                        dimension::SPACE_16
-                    } else {
-                        dimension::SPACE_8
-                    }))
-                    .pb(u(dimension::SPACE_24))
-                    .children(self.children)
-                    .children(last),
+                div()
+                    .w_full()
+                    .min_h_full()
+                    .when_some(holds, |this, room| {
+                        this.on_scroll_wheel(move |_, _, cx| {
+                            if room.is_open() {
+                                cx.stop_propagation();
+                            }
+                        })
+                    })
+                    .child(
+                        column()
+                            .debug_selector(|| "fp-entry-body".into())
+                            .pt(u(if edits {
+                                dimension::SPACE_16
+                            } else {
+                                dimension::SPACE_8
+                            }))
+                            .pb(u(dimension::SPACE_24))
+                            .children(self.children)
+                            .children(last),
+                    ),
             );
         spoken(
             div()
@@ -318,7 +331,66 @@ mod tests {
     use gpui::TestAppContext;
 
     use super::super::super::probe;
+    use super::super::drop_list::{Hangs, hang};
     use super::*;
+
+    /// A word with its list. As with the parts, that hangs once the entry is
+    /// drawn.
+    #[derive(IntoElement)]
+    struct Hung {
+        room: HangRoom,
+        is_open: bool,
+    }
+
+    impl RenderOnce for Hung {
+        fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+            let list = div().flex_none().w(px(100.)).h(px(60.));
+            let hung = || hang(list, Hangs::Left(0.), 20., Some(&self.room));
+            let list = self.is_open.then(hung);
+            div().relative().h(px(900.)).children(list)
+        }
+    }
+
+    /// Nothing scrolls under an open list: it would slide over the bar, away
+    /// from its word.
+    #[gpui::test]
+    fn the_entry_stays_under_an_open_list(cx: &mut TestAppContext) {
+        let open = std::rc::Rc::new(std::cell::Cell::new(true));
+        let (scroll, room) = (ScrollHandle::new(), HangRoom::default());
+        let (kept, shown) = (scroll.clone(), open.clone());
+        let cx = probe::window(cx, move |_, _| {
+            let word = Hung {
+                room: room.clone(),
+                is_open: shown.get(),
+            };
+            let entry = EntryColumn::new("entry", "Entry", EntryShape::default())
+                .scroll(&kept)
+                .lists(&room)
+                .child(word);
+            div()
+                .w(px(600.))
+                .h(px(400.))
+                .child(entry)
+                .into_any_element()
+        });
+        let mut scrolled = |is_open: bool| {
+            open.set(is_open);
+            for _ in 0..2 {
+                cx.update(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                });
+            }
+            cx.simulate_event(gpui::ScrollWheelEvent {
+                position: gpui::point(px(300.), px(300.)),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-50.))),
+                ..Default::default()
+            });
+            scroll.offset().y
+        };
+        assert_eq!(scrolled(true), px(0.));
+        assert_eq!(scrolled(false), px(-50.));
+    }
 
     /// A label stays in its column however long it is, at the left edge as
     /// well, and the line grows with it. A stacked one has the whole width.

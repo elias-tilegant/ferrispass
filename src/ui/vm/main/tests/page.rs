@@ -43,6 +43,75 @@ fn page_of(entry: New) -> Window {
 
 // ------------------------------------------------------------- actions --
 
+/// A network shows its name and a card its numbers under dots, in the order of
+/// the form, whatever the file says about them. What the kind has no line for
+/// keeps the name it has in the file.
+#[test]
+fn a_network_and_a_card_have_lines_of_their_own() {
+    let lines = |entry: New| -> Vec<(String, Option<String>)> {
+        let window = page_of(entry);
+        let fields = window.entry().fields.iter();
+        let line = |field: &FieldVm| {
+            let value = match &field.value {
+                FieldValue::Text(text) => Some(text.to_string()),
+                _ => None,
+            };
+            (field.label.to_string(), value)
+        };
+        fields.map(line).collect()
+    };
+    let open = |label: &str, value: &str| (label.to_string(), Some(value.to_string()));
+    let hidden = |label: &str| (label.to_string(), None);
+    in_german(|| {
+        let network = new("Zuhause")
+            .password("pw")
+            .field("SSID", "Gartenweg-7")
+            .field("Type", "WPA2");
+        assert_eq!(
+            lines(network),
+            [
+                open("Netzwerk", "Gartenweg-7"),
+                hidden("Passwort"),
+                open("Type", "WPA2"),
+            ]
+        );
+        let card = new("Kreditkarte")
+            .field("CVV", "123")
+            .field("Holder", "Nele Weiss")
+            .field("Number", "0000111122223333")
+            .field("PIN", "0815")
+            .field("Limit", "500");
+        assert_eq!(
+            lines(card),
+            [
+                hidden("Kartennummer"),
+                hidden("Prüfnummer"),
+                hidden("PIN"),
+                open("Name auf der\u{a0}Karte", "Nele Weiss"),
+                open("Limit", "500"),
+            ]
+        );
+    });
+}
+
+/// A card is valid until a month, as it says itself.
+#[test]
+fn a_card_expires_with_a_month() {
+    in_german(|| {
+        let until = |entry: New| {
+            let window = page_of(entry.expires(at(30, 12, 0)));
+            let facts = &window.entry().facts;
+            let fact = facts.iter().find(|fact| fact.label == "Gültig bis");
+            fact.expect("a day").value.to_string()
+        };
+        let day = until(new("Portal").login("nora"));
+        let month = until(new("Karte").field("Number", "1").field("PIN", "2"));
+        assert!(day.contains("30") && day.contains("2026"), "{day}");
+        assert_eq!(month.len(), 5, "{month}");
+        assert_eq!(month.as_bytes()[2], b'/');
+    });
+}
+
 #[test]
 fn the_main_action_goes_by_the_kind_of_the_entry() {
     let sap = || {
@@ -74,6 +143,13 @@ fn the_main_action_goes_by_the_kind_of_the_entry() {
                 .field("REMOTE_CLIENT", "Cisco"),
             Some(Does::CopyPassword),
             "Passwort kopieren",
+        ),
+        (
+            new("Kreditkarte")
+                .field("Number", "0000")
+                .field("PIN", "0815"),
+            Some(Does::CopyCardNumber),
+            "Kartennummer kopieren",
         ),
         (new("Notiz").notes("Text"), None, ""),
         (new("Nur ein Name").user("nora"), None, ""),
@@ -1241,21 +1317,18 @@ fn an_entry_says_no_kind_it_does_not_have() {
                 "Nur ein Code, Privat"
             )
         );
-        for title in ["Reisepass", "Tresorfach", "Leer"] {
+        assert_eq!(
+            said("Leer"),
+            entry(ListKind::Other, None, None, "Leer, Privat")
+        );
+        // Something is written down, and nobody signs in with it.
+        for title in ["Reisepass", "Tresorfach", "Alarmanlage"] {
+            let name = format!("Notiz {title}, Privat");
             assert_eq!(
                 said(title),
-                entry(ListKind::Other, None, None, &format!("{title}, Privat"))
+                entry(ListKind::Note, Some("Notiz"), None, &name)
             );
         }
-        assert_eq!(
-            said("Alarmanlage"),
-            entry(
-                ListKind::Note,
-                Some("Notiz"),
-                None,
-                "Notiz Alarmanlage, Privat"
-            )
-        );
         assert_eq!(
             said("WLAN"),
             entry(
@@ -1284,12 +1357,12 @@ fn an_entry_says_no_kind_it_does_not_have() {
                 "WLAN",
                 "[Notizen]",
                 "Alarmanlage",
+                "Reisepass",
+                "Tresorfach",
                 "[Weitere]",
                 "Kundennummer Telekom",
                 "Leer",
                 "Nur ein Code",
-                "Reisepass",
-                "Tresorfach",
             ]
         );
     });

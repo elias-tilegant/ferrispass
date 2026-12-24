@@ -42,10 +42,11 @@ impl CommandId {
     /// Whether the command acts only on a row the user has had in view, and
     /// asks before it acts on a production system nobody picked
     /// ([`asks_first`]): every command that touches a secret, and Copy user
-    /// name, which sits on the key people press without looking. A command
-    /// that is not in the table counts as one that does.
+    /// name and Copy network, which sit on the key people press without
+    /// looking. A command that is not in the table counts as one that does.
     pub fn waits_for_the_row(self) -> bool {
-        self == Self::ENTRY_COPY_USERNAME || command(self).is_none_or(|spec| spec.touches_secret)
+        [Self::ENTRY_COPY_USERNAME, Self::ENTRY_COPY_NETWORK].contains(&self)
+            || command(self).is_none_or(|spec| spec.touches_secret)
     }
 }
 
@@ -111,7 +112,8 @@ pub struct CommandSpec {
     /// The command's word in the UI language.
     pub label: fn() -> SharedString,
     /// The shortcuts, as GPUI key strings (`cmd-shift-c`), written the way
-    /// `gpui::Keystroke` writes them back. How a key looks on a keycap is up
+    /// `gpui::Keystroke` writes them back. On some entries they run another
+    /// command, see [`keys_on`]. How a key looks on a keycap is up
     /// to whoever draws it.
     pub keys: &'static [&'static str],
     /// Where the command appears, in no particular order. A command without
@@ -120,10 +122,10 @@ pub struct CommandSpec {
     pub target: TargetKind,
     /// Whether the command can be used in this situation.
     pub enabled: fn(&CommandCtx) -> Enablement,
-    /// Whether the command reads a password or a one-time code, or hands
-    /// one on. Quick Access runs such a command, and Copy user name, only on
-    /// a row that has been in view for a moment
-    /// ([`CommandId::waits_for_the_row`]).
+    /// Whether the command reads a password, a one-time code or one of the
+    /// numbers of a card, or hands one on. Quick Access runs such a command,
+    /// Copy user name and Copy network only on a row that has been in view
+    /// for a moment ([`CommandId::waits_for_the_row`]).
     pub touches_secret: bool,
 }
 
@@ -183,7 +185,15 @@ pub enum SelectedKind {
     Sap {
         production: bool,
     },
+    /// Remote access, or a server.
     Remote,
+    /// A Wi-Fi network, which always has a name.
+    Wifi,
+    /// A card, which always has a number, with what else there is to copy.
+    Card {
+        pin: bool,
+        security_code: bool,
+    },
     Web,
 }
 
@@ -262,10 +272,40 @@ pub fn command(id: CommandId) -> Option<&'static CommandSpec> {
     commands().iter().find(|spec| spec.id == id)
 }
 
-/// The command Return runs on this entry: signing in to an SAP system, or
-/// opening a web login's website. An entry that lacks what that takes, and
-/// any other entry, copies its password; one without a password is shown in
-/// FerrisPass. So Return never promises what cannot work. Whether Return asks
+/// What the keys of `command` do on an entry of this kind. A card has other
+/// values under the keys for the user name, the password and the one-time
+/// code, and a Wi-Fi network its name under those for the user name. Whoever
+/// binds the keys of a copy asks here which one was meant.
+pub fn by_the_same_keys(command: CommandId, kind: SelectedKind) -> CommandId {
+    match (command, kind) {
+        (CommandId::ENTRY_COPY_USERNAME, SelectedKind::Wifi) => CommandId::ENTRY_COPY_NETWORK,
+        (CommandId::ENTRY_COPY_USERNAME, SelectedKind::Card { .. }) => CommandId::ENTRY_COPY_NUMBER,
+        (CommandId::ENTRY_COPY_PASSWORD, SelectedKind::Card { pin: true, .. }) => {
+            CommandId::ENTRY_COPY_PIN
+        }
+        (
+            CommandId::ENTRY_COPY_CODE,
+            SelectedKind::Card {
+                security_code: true,
+                ..
+            },
+        ) => CommandId::ENTRY_COPY_SECURITY_CODE,
+        (command, _) => command,
+    }
+}
+
+/// The keys that run `spec` on an entry of this kind, for whoever shows them.
+/// None where they run another command there, see [`by_the_same_keys`]: a
+/// network can have a user name as well, and that is copied without keys.
+pub fn keys_on(spec: &CommandSpec, kind: Option<SelectedKind>) -> &'static [&'static str] {
+    let runs = kind.map_or(spec.id, |kind| by_the_same_keys(spec.id, kind));
+    if runs == spec.id { spec.keys } else { &[] }
+}
+
+/// The command Return runs on this entry: signing in to an SAP system, opening
+/// a web login's website, or copying the number of a card. An entry that lacks
+/// what that takes, and any other entry, copies its password; one without a
+/// password is shown in FerrisPass. So Return never promises what cannot work. Whether Return asks
 /// first is [`asks_first`]'s answer for `entry.primary`, whichever command
 /// this is, opening a website too.
 pub fn primary_command(selection: &Selection) -> CommandId {
@@ -274,13 +314,14 @@ pub fn primary_command(selection: &Selection) -> CommandId {
             CommandId::ENTRY_SAP_LOGIN
         }
         SelectedKind::Web if selection.url == UrlKind::Web => CommandId::ENTRY_OPEN_WEBSITE,
+        SelectedKind::Card { .. } => CommandId::ENTRY_COPY_NUMBER,
         _ if selection.has_password => CommandId::ENTRY_COPY_PASSWORD,
         _ => CommandId::ENTRY_SHOW_IN_APP,
     }
 }
 
 /// Return's word for this entry: the word of its main action, Sign in, Open
-/// website, Copy password or Show in FerrisPass. Wherever an entry is in view,
+/// website, Copy card number, Copy password or Show in FerrisPass. Wherever an entry is in view,
 /// Return goes by this word. `entry.primary`'s own word is for lists of
 /// shortcuts, where there is no entry to name an action for.
 pub fn primary_label(selection: &Selection) -> SharedString {

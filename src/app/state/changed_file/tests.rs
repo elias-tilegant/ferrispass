@@ -701,6 +701,18 @@ fn a_question_does_not_come_up_over_other_work(cx: &mut TestAppContext) {
         assert_eq!(app.trouble(cx), Some(SaveTrouble::BothChanged));
     }
 
+    // The form of the new window lies in the window and is no overlay.
+    for is_typed_in in [true, false] {
+        app.state.update(cx, |state, _| {
+            state.ask_for_an_unsaved_form(move |_| is_typed_in);
+        });
+        app.save(cx);
+        assert_eq!(app.asks(cx), !is_typed_in);
+    }
+    app.state.update(cx, |state, cx| {
+        let _ = state.close_overlay(cx);
+    });
+
     let unsaved = app.state.read_with(cx, |state, _| state.unsaved_vaults());
     app.state
         .update(cx, |state, cx| state.save_unsaved_vault(unsaved[0], cx));

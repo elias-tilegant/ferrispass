@@ -88,6 +88,20 @@ fn summary(kind: &EntryKind) -> String {
             };
             format!("remote {} program={program}", source_name(remote.source))
         }
+        EntryKind::Server(server) => {
+            format!(
+                "server {} {}",
+                source_name(server.source),
+                server.program.name()
+            )
+        }
+        EntryKind::Wifi(wifi) => format!("wifi {}", source_name(wifi.source)),
+        EntryKind::Card(card) => format!(
+            "card {} pin={} code={}",
+            source_name(card.source),
+            if card.has_pin { "yes" } else { "no" },
+            if card.has_security_code { "yes" } else { "no" },
+        ),
         EntryKind::Web(web) => format!(
             "web {} url={}",
             source_name(web.source),
@@ -340,27 +354,285 @@ fn remote_table() {
             url: "",
             expect: "remote heuristic program=Citrix",
         },
-        // The address of a remote desktop is enough, in any case.
+        // Without an address, or with the word VPN, the name of the maker is
+        // enough. With a website it is not: see `web_table`.
+        Row {
+            title: "Citrix",
+            fields: &[],
+            tags: &[],
+            url: "citrix.nordhafen.example/vpn",
+            expect: "remote heuristic program=Citrix",
+        },
+        Row {
+            title: "AnyConnect",
+            fields: &[],
+            tags: &[],
+            url: "https://access.nordhafen.example",
+            expect: "remote heuristic program=-",
+        },
+        Row {
+            title: "GlobalProtect",
+            fields: &[],
+            tags: &[],
+            url: "https://access.nordhafen.example",
+            expect: "remote heuristic program=GlobalProtect",
+        },
+    ]);
+}
+
+#[test]
+fn server_table() {
+    // An address that says how to connect is enough, in any case.
+    check(&[
         Row {
             title: "Terminal server",
             fields: &[],
             tags: &[],
             url: "RDP://ts1.nordhafen.example",
-            expect: "remote heuristic program=-",
+            expect: "server heuristic RDP",
         },
         Row {
             title: "Lab screen",
             fields: &[],
             tags: &[],
             url: " vnc://10.0.0.5:5901",
-            expect: "remote heuristic program=-",
+            expect: "server heuristic VNC",
+        },
+        Row {
+            title: "db02",
+            fields: &[],
+            tags: &[],
+            url: "ssh://deploy@db02.example:2222",
+            expect: "server heuristic SSH",
+        },
+        // Neither is an address to connect to.
+        Row {
+            title: "db03",
+            fields: &[],
+            tags: &[],
+            url: "ssh.example.com",
+            expect: "web fallback url=yes",
+        },
+        Row {
+            title: "Files",
+            fields: &[],
+            tags: &[],
+            url: "sftp://files.example",
+            expect: "web fallback url=yes",
         },
     ]);
 }
 
 #[test]
+fn wifi_table() {
+    check(&[
+        Row {
+            title: "Home",
+            fields: &[("SSID", "Seven Gulls")],
+            tags: &[],
+            url: "",
+            expect: "wifi fields",
+        },
+        Row {
+            title: "Cabin",
+            fields: &[("SSID", "cabin"), ("Type", "WPA3")],
+            tags: &[],
+            url: "",
+            expect: "wifi fields",
+        },
+        // A guess from a word does not take it for remote access.
+        Row {
+            title: "Guests",
+            fields: &[("SSID", "Cisco-Guest")],
+            tags: &["vpn"],
+            url: "",
+            expect: "wifi fields",
+        },
+        // Without a name it is no network, and the title does not say so.
+        Row {
+            title: "Wi-Fi",
+            fields: &[("SSID", "  "), ("Type", "WPA2")],
+            tags: &[],
+            url: "",
+            expect: "web fallback url=no",
+        },
+    ]);
+}
+
+#[test]
+fn card_table() {
+    check(&[
+        Row {
+            title: "Library",
+            fields: &[("Number", "0042"), ("Holder", "A. Tern")],
+            tags: &[],
+            url: "",
+            expect: "card fields pin=no code=no",
+        },
+        Row {
+            title: "Everyday",
+            fields: &[("Number", "4000 0012"), ("CVV", "123"), ("PIN", "4711")],
+            tags: &[],
+            url: "",
+            expect: "card fields pin=yes code=yes",
+        },
+        Row {
+            title: "Everyday",
+            fields: &[("Number", "4000 0012"), ("PIN", "4711"), ("CVV", " ")],
+            tags: &[],
+            url: "",
+            expect: "card fields pin=yes code=no",
+        },
+        Row {
+            title: "Cisco card",
+            fields: &[("Number", "4000 0012"), ("CVV", "123")],
+            tags: &[],
+            url: "",
+            expect: "card fields pin=no code=yes",
+        },
+        // A login with a PIN stays one, and so does one with a number.
+        Row {
+            title: "Bank",
+            fields: &[("PIN", "4711")],
+            tags: &[],
+            url: "https://bank.example",
+            expect: "web fallback url=yes",
+        },
+        Row {
+            title: "Insurance",
+            fields: &[("Number", "0042")],
+            tags: &[],
+            url: "https://insurance.example",
+            expect: "web fallback url=yes",
+        },
+        Row {
+            title: "Insurance",
+            fields: &[("Number", " "), ("PIN", "4711"), ("Holder", "A. Tern")],
+            tags: &[],
+            url: "",
+            expect: "web fallback url=no",
+        },
+    ]);
+}
+
+#[test]
+fn the_icon_of_a_card_tells_what_its_number_is() {
+    let with_icon = |icon| VaultEntry {
+        standard_icon: icon,
+        ..entry("Library", &[(KEY_NUMBER, "0042")])
+    };
+    let is_card = |icon| matches!(classify(&with_icon(icon), None), EntryKind::Card(_));
+    assert!(is_card(Some(CARD_ICON)));
+    assert!(!is_card(Some(WIFI_ICON)));
+    assert!(!is_card(None));
+    // The icon by itself does not make a card, nor that of a network one.
+    for icon in [CARD_ICON, WIFI_ICON] {
+        let bare = VaultEntry {
+            standard_icon: Some(icon),
+            ..entry("Library", &[])
+        };
+        assert!(matches!(classify(&bare, None), EntryKind::Web(_)));
+    }
+}
+
+/// A protected field counts like any other: the numbers of a card are.
+#[test]
+fn a_protected_field_tells_the_kind_as_well() {
+    for (fields, expect) in [
+        (
+            vec![(KEY_NUMBER, "4000"), (KEY_CVV, "123")],
+            "card fields pin=no code=yes",
+        ),
+        (vec![(KEY_SSID, "Seven Gulls")], "wifi fields"),
+    ] {
+        let mut entry = entry("Everyday", &fields);
+        for field in &mut entry.custom_fields {
+            field.protected = true;
+        }
+        assert_eq!(summary(&classify(&entry, None)), expect);
+    }
+}
+
+#[test]
+fn a_note_has_something_to_read_and_nothing_to_sign_in_with() {
+    let text = VaultEntry {
+        notes: "Behind the blue door.".into(),
+        ..entry("Spare key", &[])
+    };
+    let file = VaultEntry {
+        has_files: true,
+        ..entry("Contract", &[])
+    };
+    let field = entry("Locker", &[("Place", "third row")]);
+    let tagged = VaultEntry {
+        tags: vec!["travel".into()],
+        ..text.clone()
+    };
+    for note in [&text, &file, &field, &tagged] {
+        assert!(is_note(note), "{}", note.title);
+        assert!(matches!(classify(note, None), EntryKind::Web(_)));
+    }
+
+    // Nothing in it at all.
+    for empty in [
+        entry("New", &[]),
+        entry("New", &[("Place", " ")]),
+        VaultEntry {
+            notes: " \n".into(),
+            tags: vec!["travel".into()],
+            ..entry("New", &[])
+        },
+    ] {
+        assert!(!is_note(&empty));
+    }
+
+    // Any one of these is there to sign in with.
+    let signs_in = |change: fn(&mut VaultEntry)| {
+        let mut entry = text.clone();
+        change(&mut entry);
+        !is_note(&entry)
+    };
+    assert!(signs_in(|entry| entry.username = "a.tern".into()));
+    assert!(signs_in(|entry| entry.url = "https://mail.example".into()));
+    assert!(signs_in(|entry| entry.has_password = true));
+    assert!(signs_in(|entry| entry.has_otp = true));
+    for key in ["SAP_CLIENT", KEY_REMOTE_CLIENT, KEY_SSID] {
+        let mut half = text.clone();
+        half.custom_fields = entry("", &[(key, "100")]).custom_fields;
+        assert!(!is_note(&half), "{key}");
+        half.custom_fields[0].value = " ".into();
+        assert!(is_note(&half), "an empty {key}");
+    }
+}
+
+#[test]
+fn the_numbers_of_a_card_are_the_secrets() {
+    for key in [KEY_NUMBER, KEY_CVV, KEY_PIN] {
+        assert!(is_secret(key), "{key}");
+    }
+    for key in [KEY_HOLDER, KEY_SSID, KEY_NETWORK_TYPE, "number", "SAP_HOST"] {
+        assert!(!is_secret(key), "{key}");
+    }
+}
+
+#[test]
 fn web_table() {
     check(&[
+        // Cisco and Citrix have websites as well.
+        Row {
+            title: "Cisco Webex",
+            fields: &[],
+            tags: &[],
+            url: "https://webex.example",
+            expect: "web fallback url=yes",
+        },
+        Row {
+            title: "Citrix",
+            fields: &[],
+            tags: &["shares"],
+            url: "citrix.example/login",
+            expect: "web fallback url=yes",
+        },
         Row {
             title: "Sales Portal",
             fields: &[],
@@ -638,7 +910,7 @@ fn precedence_holds_when_rules_overlap() {
             },
         ),
         (
-            "1 over 5",
+            "1 over 8",
             Some("web"),
             Row {
                 title: "Citrix",
@@ -671,7 +943,7 @@ fn precedence_holds_when_rules_overlap() {
             },
         ),
         (
-            "2 over 5",
+            "2 over 8",
             None,
             Row {
                 title: "Nordhafen VPN",
@@ -693,7 +965,7 @@ fn precedence_holds_when_rules_overlap() {
             },
         ),
         (
-            "3 over 5",
+            "3 over 8",
             None,
             Row {
                 title: "Cisco VPN",
@@ -704,7 +976,7 @@ fn precedence_holds_when_rules_overlap() {
             },
         ),
         (
-            "4 over 5",
+            "4 over 8",
             None,
             Row {
                 title: "NHP 100 Citrix",
@@ -715,7 +987,121 @@ fn precedence_holds_when_rules_overlap() {
             },
         ),
         (
+            "2 over 6",
+            None,
+            Row {
+                title: "Nordhafen",
+                fields: &[("SAP_SID", "NHP"), ("SSID", "Seven Gulls")],
+                tags: &[],
+                url: "",
+                expect: "sap fields sid=NHP client=- role=prd line=-",
+            },
+        ),
+        (
+            "3 over 6",
+            None,
+            Row {
+                title: "Harbour",
+                fields: &[("REMOTE_CLIENT", "Forti"), ("SSID", "Seven Gulls")],
+                tags: &[],
+                url: "",
+                expect: "remote fields program=Forti",
+            },
+        ),
+        (
+            "3 over 7",
+            None,
+            Row {
+                title: "Harbour",
+                fields: &[
+                    ("REMOTE_CLIENT", "Forti"),
+                    ("Number", "0042"),
+                    ("PIN", "4711"),
+                ],
+                tags: &[],
+                url: "",
+                expect: "remote fields program=Forti",
+            },
+        ),
+        (
+            "4 over 5",
+            None,
+            Row {
+                title: "NHP 100",
+                fields: &[],
+                tags: &[],
+                url: "ssh://nhp.example",
+                expect: "sap title sid=NHP client=100 role=prd line=-",
+            },
+        ),
+        (
             "5 over 6",
+            None,
+            Row {
+                title: "Router",
+                fields: &[("SSID", "Seven Gulls")],
+                tags: &[],
+                url: "ssh://10.0.0.1",
+                expect: "server heuristic SSH",
+            },
+        ),
+        (
+            "5 over 7",
+            None,
+            Row {
+                title: "Router",
+                fields: &[("Number", "0042"), ("PIN", "4711")],
+                tags: &[],
+                url: "ssh://10.0.0.1",
+                expect: "server heuristic SSH",
+            },
+        ),
+        (
+            "5 over 8",
+            None,
+            Row {
+                title: "Citrix",
+                fields: &[],
+                tags: &[],
+                url: "rdp://citrix.example",
+                expect: "server heuristic RDP",
+            },
+        ),
+        (
+            "6 over 7",
+            None,
+            Row {
+                title: "Guests",
+                fields: &[("SSID", "Seven Gulls"), ("Number", "0042"), ("PIN", "4711")],
+                tags: &[],
+                url: "",
+                expect: "wifi fields",
+            },
+        ),
+        (
+            "6 over 8",
+            None,
+            Row {
+                title: "VPN",
+                fields: &[("SSID", "Seven Gulls")],
+                tags: &[],
+                url: "",
+                expect: "wifi fields",
+            },
+        ),
+        (
+            "7 over 8",
+            None,
+            Row {
+                title: "VPN",
+                fields: &[("Number", "0042"), ("PIN", "4711")],
+                tags: &[],
+                url: "",
+                expect: "card fields pin=yes code=no",
+            },
+        ),
+        (
+            "8 over 9",
             None,
             Row {
                 title: "Sales",
@@ -951,7 +1337,8 @@ proptest::proptest! {
                     proptest::prop_assert!(!name.trim().is_empty());
                 }
             }
-            EntryKind::Web(_) => {}
+            EntryKind::Server(_) | EntryKind::Wifi(_) | EntryKind::Card(_) | EntryKind::Web(_) => {
+            }
         }
     }
 }

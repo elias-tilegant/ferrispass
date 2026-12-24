@@ -18,11 +18,12 @@ use gpui::{
     ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window,
 };
 
+use super::edit::Begin;
 use super::entry::On;
 use super::list::tile;
 use super::{MainView, on};
-use crate::app::actions::EditEntry;
 use crate::app::{EntryInVault, HideError, OpenVaultId};
+use crate::keepass::EntryField;
 use crate::tr;
 use crate::ui::ds::components::main_window::{
     EntryColumn, EntryShape, MainAction as MainButton, QuietVerb, VerbTone,
@@ -72,14 +73,20 @@ impl MainView {
 
     pub(super) fn open_security(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(window, cx);
-        self.vm.go_to_security();
-        self.another_page(window, cx);
+        let opens = |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            main.vm.go_to_security();
+            main.another_page(window, cx);
+        };
+        self.leave_then(opens, window, cx);
     }
 
     fn open_leaving(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(window, cx);
-        self.vm.go_to_leaving(self.state.read(cx));
-        self.another_page(window, cx);
+        let opens = |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            main.vm.go_to_leaving(main.state.read(cx));
+            main.another_page(window, cx);
+        };
+        self.leave_then(opens, window, cx);
     }
 
     fn another_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -257,9 +264,12 @@ impl MainView {
 
     fn run_advice(&mut self, action: MainAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
-            // The old window's editor, which begins in the title.
-            MainAction::ChangePassword | MainAction::EnterDetails => {
-                self.hand_on(&EditEntry, window, cx);
+            MainAction::ChangePassword => {
+                self.edit_shown(Begin::In(EntryField::Password), window, cx);
+            }
+            // Nothing but the day is over.
+            MainAction::EnterDetails => {
+                self.edit_shown(Begin::In(EntryField::Expires), window, cx);
             }
             MainAction::GoOn(next) => self.go_on_with(&next, window, cx),
         }

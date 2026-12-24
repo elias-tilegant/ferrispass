@@ -65,64 +65,9 @@ main.facts.earlier_versions_short    the main window: the page of an entry
 main.facts.window                    the main window: the page of an entry
 main.start.import                    the main window: a new vault
 main.start.team_vault                the main window: a new vault
-main.password.copy_previous          the main window: the editor
-main.password.digits_hint            the main window: the editor
-main.password.done                   the main window: the editor
-main.password.made_of.digits         the main window: the editor
-main.password.made_of.easy_to_type   the main window: the editor
-main.password.made_of.mixed          the main window: the editor
-main.password.made_of.sap_gui        the main window: the editor
-main.password.made_of.short          the main window: the editor
-main.password.made_of.words          the main window: the editor
-main.password.now_website            the main window: the editor
-main.password.old_is_gone            the main window: the editor
-main.password.old_stays              the main window: the editor
-main.password.old_stays_short        the main window: the editor
-main.password.strength.medium        the main window: the editor
-main.password.strength.strong        the main window: the editor
-main.password.strength.weak          the main window: the editor
-main.password.then_website           the main window: the editor
 main.edit.applies_to                 the main window: the editor
-main.edit.cancel                     the main window: the editor
-main.edit.card_number                the main window: the editor
-main.edit.changed_elsewhere          the main window: the editor
-main.edit.changes                    the main window: the editor
-main.edit.changes_short              the main window: the editor
-main.edit.close                      the main window: the editor
-main.edit.complete                   the main window: the editor
-main.edit.discard                    the main window: the editor
-main.edit.field_menu                 the main window: the editor
-main.edit.file                       the main window: the editor
-main.edit.in_days                    the main window: the editor
-main.edit.keep_editing               the main window: the editor
-main.edit.keep_editing_short         the main window: the editor
-main.edit.key_found                  the main window: the editor
-main.edit.key_is_a_code              the main window: the editor
-main.edit.kinds.card                 the main window: the editor
-main.edit.kinds.note                 the main window: the editor
-main.edit.kinds.remote_access        the main window: the editor
-main.edit.kinds.sap                  the main window: the editor
-main.edit.kinds.server               the main window: the editor
-main.edit.kinds.web                  the main window: the editor
-main.edit.kinds.wifi                 the main window: the editor
-main.edit.name                       the main window: the editor
-main.edit.network                    the main window: the editor
-main.edit.no_room                    the main window: the editor
-main.edit.not_saved                  the main window: the editor
-main.edit.one_time_code              the main window: the editor
+main.edit.not_needed                 the main window: the editor
 main.edit.only_here                  the main window: the editor
-main.edit.other_from                 the main window: the editor
-main.edit.own_field                  the main window: the editor
-main.edit.remove                     the main window: the editor
-main.edit.role                       the main window: the editor
-main.edit.save                       the main window: the editor
-main.edit.save_again                 the main window: the editor
-main.edit.save_first                 the main window: the editor
-main.edit.system_number_wrong        the main window: the editor
-main.edit.tags                       the main window: the editor
-main.edit.take_this_one              the main window: the editor
-main.edit.user_empty                 the main window: the editor
-main.edit.yours_applies              the main window: the editor
 start.welcome.title                  the first start, its welcome page
 start.welcome.text                   the first start, its welcome page
 start.welcome.create.title           the first start, its welcome page

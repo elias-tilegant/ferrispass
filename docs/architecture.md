@@ -22,7 +22,7 @@ src/
 │               a window: the form and its changes, the fields of each kind
 │               of entry, its files, the folders to choose from, which
 │               values can't be right, rules for new passwords, and what it
-│               says.
+│               says. Its window is `ui/windows/main/edit/`.
 ├── domain/     Vault types the UI renders - VaultSnapshot, VaultEntry,
 │               VaultGroup. Decrypted, and not secret-free: a protected custom
 │               field's value is cleartext here, same trust zone as the
@@ -348,6 +348,7 @@ If you're touching one of these, get a second pair of eyes:
 | File | Why |
 |---|---|
 | `src/keepass/document.rs` | Vault save path. Bug here = corrupted .kdbx files. |
+| `src/keepass/document/editing/` | Edits the file does not have yet. Bug here = a typed password is gone without a question, or counts as saved. |
 | `src/keepass/repository.rs` | Vault open + snapshot extraction. Bug here = entries showing wrong data or password leakage. |
 | `src/sync/auth.rs` | OAuth device-code flow. Bug = users sign in to attacker-controlled apps. |
 | `src/sync/tokens.rs` | Keychain interaction. Bug = refresh tokens written to disk in plaintext. |

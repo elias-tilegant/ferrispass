@@ -23,17 +23,20 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 mod changed_file;
+mod clock;
 mod editing;
 mod entry_edit;
 mod files;
 mod folders;
 mod health;
+mod live;
 mod master_key;
 mod open_steps;
 mod previous;
 
 pub(crate) use changed_file::{ChangedFile, Unmergeable};
-pub use editing::Editing;
+use editing::Unsaved;
+pub use editing::{Editing, GivenUp};
 pub use entry_edit::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryField, FieldQuestion, FieldValue, FieldWrite,
     OpenedEntry, merge_edit,
@@ -44,8 +47,9 @@ pub use health::{
     EntryPast, HeldEntry, KnownStrength, PasswordStamp, PasswordState, PasswordToEstimate,
     is_reference,
 };
+use live::LiveDatabase;
 pub(crate) use master_key::{KeyNumber, NewKey, is_wrong_key, open_with_one_of};
-pub(crate) use open_steps::OpenSince;
+use open_steps::OpenSince;
 
 /// Tag we use to mark favourites. Compared case-insensitively on read so
 /// vaults that already use "favorite" / "FAVORITE" / etc. just work.
@@ -55,6 +59,10 @@ pub const FAVORITE_TAG: &str = "Favorite";
 /// What the trash is called in the file. KeePass and KeePassXC look for it by
 /// its id, and the app has its own word for it.
 pub(super) const RECYCLE_BIN: &str = "Recycle Bin";
+/// Whether the tag is the star of an entry and no word somebody chose.
+pub fn is_star(tag: &str) -> bool {
+    tag.eq_ignore_ascii_case(FAVORITE_TAG)
+}
 
 /// A database with its custom icons decoded: the only form in which
 /// [`VaultDocument::replace_database`] takes one. A merge can bring in icons
@@ -101,7 +109,7 @@ impl DecodedDatabase {
 }
 
 pub struct VaultDocument {
-    database: Database,
+    database: LiveDatabase,
     snapshot: Arc<VaultSnapshot>,
     /// The custom icons the snapshot shows, decoded. They stay from one
     /// snapshot to the next and go away with the document.
@@ -136,10 +144,8 @@ pub struct VaultDocument {
     in_file: u64,
     /// See [`Self::has_open_step`].
     open_steps: HashMap<String, OpenSince>,
-    /// How often a merged database took the place of this one or an entry was
-    /// removed for good. An entry from before cannot be put back after that:
-    /// the files and icons it refers to may have other numbers or be gone.
-    replaced: u64,
+    /// The entries with an edit that the file does not have yet, by their ids.
+    unsaved: HashMap<String, Unsaved>,
     /// Canonical write target plus the exact bytes revision that was opened or
     /// last saved. Shared with background save payloads so a completed save
     /// advances the baseline before a queued save snapshots again.
@@ -299,7 +305,7 @@ impl VaultDocument {
         database_key: DatabaseKey,
     ) -> Self {
         Self {
-            database,
+            database: LiveDatabase::new(database),
             snapshot: Arc::new(snapshot),
             icons: CustomIcons::default(),
             keyfile_path,
@@ -312,8 +318,8 @@ impl VaultDocument {
             generation: 0,
             strengths: Strengths::default(),
             in_file: 0,
-            replaced: 0,
             open_steps: HashMap::new(),
+            unsaved: HashMap::new(),
             storage: Arc::new(Mutex::new(None)),
         }
     }
@@ -334,7 +340,7 @@ impl VaultDocument {
         revision: DiskRevision,
     ) -> Self {
         Self {
-            database,
+            database: LiveDatabase::new(database),
             snapshot: Arc::new(snapshot),
             icons: CustomIcons::default(),
             keyfile_path,
@@ -347,8 +353,8 @@ impl VaultDocument {
             generation: 0,
             strengths: Strengths::default(),
             in_file: 0,
-            replaced: 0,
             open_steps: HashMap::new(),
+            unsaved: HashMap::new(),
             storage: Arc::new(Mutex::new(Some(StorageState {
                 path: storage_path,
                 own_revision: revision.clone(),
@@ -361,6 +367,7 @@ impl VaultDocument {
     /// Current mutation generation - see the field docs. Compare two reads
     /// for equality only; the absolute value carries no meaning.
     pub fn generation(&self) -> u64 {
+        self.assert_nothing_slipped_by();
         self.generation
     }
 
@@ -373,6 +380,7 @@ impl VaultDocument {
     }
 
     pub fn snapshot(&self) -> &VaultSnapshot {
+        self.assert_nothing_slipped_by();
         &self.snapshot
     }
 
@@ -383,6 +391,16 @@ impl VaultDocument {
             self.database.config.version,
             keepass::config::DatabaseVersion::KDB4(_)
         )
+    }
+
+    /// Every change ends in [`Self::refresh_snapshot`], see [`live`]. The
+    /// tests find one that does not.
+    fn assert_nothing_slipped_by(&self) {
+        debug_assert_eq!(
+            self.database.since(),
+            live::Since::Same,
+            "the vault was changed and nobody has looked at it since"
+        );
     }
 
     /// Optional keyfile path - same reason as `password()`. `None` for
@@ -584,13 +602,19 @@ impl VaultDocument {
     /// Argon2 KDF that runs inside `Database::save`) so the foreground keeps
     /// full ownership of the live document and stays responsive while save runs.
     pub fn save_payload(&self) -> SavePayload {
+        self.assert_nothing_slipped_by();
         let expected_storage = self
             .storage
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        let mut database = self.database.clone();
+        if !self.unsaved.is_empty() {
+            // What waits for an edit to be given up is not for the file.
+            database.prune_unused_custom_icons();
+        }
         SavePayload {
-            database: self.database.clone(),
+            database,
             database_key: self.database_key.clone(),
             key_number: self.key_number,
             must_open: false,
@@ -629,9 +653,8 @@ impl VaultDocument {
     /// document's credentials or shared storage revision.
     pub(crate) fn replace_database(&mut self, merged: DecodedDatabase) {
         let DecodedDatabase { database, icons } = merged;
-        self.database = database;
+        self.database.replace(database);
         self.icons = icons;
-        self.replaced = self.replaced.wrapping_add(1);
         self.refresh_snapshot();
     }
 
@@ -700,6 +723,18 @@ impl VaultDocument {
         group_id_str: &str,
         draft: &EntryDraft,
     ) -> Result<String, MutationError> {
+        let id = self.make_entry(group_id_str, draft)?;
+        self.refresh_snapshot();
+        Ok(id)
+    }
+
+    /// The same for a caller that has something to do yet before the change is
+    /// complete.
+    fn make_entry(
+        &mut self,
+        group_id_str: &str,
+        draft: &EntryDraft,
+    ) -> Result<String, MutationError> {
         entry_edit::check_names(&draft.custom_fields, &[])?;
         let group_id =
             find_group_id(&self.database, group_id_str).ok_or(MutationError::GroupNotFound)?;
@@ -716,9 +751,10 @@ impl VaultDocument {
         for file in &draft.files {
             entry.add_attachment(file.name(), file.value());
         }
-        let id = entry.id().to_string();
-        self.refresh_snapshot();
-        Ok(id)
+        if let Some(icon) = draft.standard_icon {
+            entry.set_icon_builtin(icon);
+        }
+        Ok(entry.id().to_string())
     }
 
     /// Copy an entry into the same group and return the copy's id.
@@ -827,17 +863,12 @@ impl VaultDocument {
             .entry_mut(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
 
-        let was_starred = entry
-            .tags
-            .iter()
-            .any(|t| t.eq_ignore_ascii_case(FAVORITE_TAG));
+        let was_starred = entry.tags.iter().any(|tag| is_star(tag));
         let changed_at = next_change_time(entry.times.last_modification);
         archive(&mut entry);
         entry.edit(|entry| {
             if was_starred {
-                entry
-                    .tags
-                    .retain(|tag| !tag.eq_ignore_ascii_case(FAVORITE_TAG));
+                entry.tags.retain(|tag| !is_star(tag));
             } else {
                 entry.tags.push(FAVORITE_TAG.to_string());
             }
@@ -860,13 +891,14 @@ impl VaultDocument {
     ) -> Result<(), MutationError> {
         let group_id =
             find_group_id(&self.database, group_id_str).ok_or(MutationError::GroupNotFound)?;
+        let group = self.database.group(group_id);
+        if group.is_some_and(|group| group.is_expanded == expanded) {
+            return Ok(());
+        }
         let mut group = self
             .database
             .group_mut(group_id)
             .ok_or(MutationError::GroupNotFound)?;
-        if group.is_expanded == expanded {
-            return Ok(());
-        }
         // IsExpanded is presentation state, not group content. In particular,
         // do not make a local collapse outrank a concurrent rename during
         // merge by advancing the group's content timestamp.
@@ -887,17 +919,18 @@ impl VaultDocument {
     ) -> Result<(), MutationError> {
         let entry_id =
             find_entry_id(&self.database, entry_id_str).ok_or(MutationError::EntryNotFound)?;
-        let mut entry = self
-            .database
-            .entry_mut(entry_id)
-            .ok_or(MutationError::EntryNotFound)?;
+        let entry = self.database.entry(entry_id);
         if entry
             .as_ref()
-            .custom_icon()
+            .and_then(|entry| entry.custom_icon())
             .is_some_and(|icon| icon.data.as_slice() == bytes.as_slice())
         {
             return Ok(());
         }
+        let mut entry = self
+            .database
+            .entry_mut(entry_id)
+            .ok_or(MutationError::EntryNotFound)?;
         let changed_at = next_change_time(entry.times.last_modification);
         archive(&mut entry);
         // `set_icon_custom_new` registers a fresh `CustomIconId` and leaves
@@ -926,13 +959,14 @@ impl VaultDocument {
             find_entry_id(&self.database, entry_id_str).ok_or(MutationError::EntryNotFound)?;
         // A sync can have put it into the trash since somebody chose it.
         let target_id = self.folder_outside_trash(target_group_id_str)?;
+        let entry = self.database.entry(entry_id);
+        if entry.is_some_and(|entry| entry.parent().id() == target_id) {
+            return Ok(());
+        }
         let mut entry = self
             .database
             .entry_mut(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
-        if entry.as_ref().parent().id() == target_id {
-            return Ok(());
-        }
         // Both clocks, although the merge is content with the one for the
         // place: FerrisPass up to 0.9.5 on another device refuses to merge a
         // move that left the other clock alone.
@@ -955,13 +989,12 @@ impl VaultDocument {
     pub fn delete_entry(&mut self, entry_id_str: &str) -> Result<(), MutationError> {
         let entry_id =
             find_entry_id(&self.database, entry_id_str).ok_or(MutationError::EntryNotFound)?;
-        let recycle_bin_id = self.ensure_recycle_bin();
         let entry = self
             .database
             .entry(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
         let previous_parent = entry.parent().id();
-        if group_is_within(&self.database, previous_parent, recycle_bin_id) {
+        if self.is_in_trash(previous_parent) {
             return Ok(());
         }
         let changed_at = next_change_time(
@@ -970,6 +1003,7 @@ impl VaultDocument {
                 .last_modification
                 .max(entry.times.location_changed),
         );
+        let recycle_bin_id = self.ensure_recycle_bin();
         let mut entry = self
             .database
             .entry_mut(entry_id)
@@ -993,14 +1027,9 @@ impl VaultDocument {
             .database
             .entry_mut(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
-        let deleted_at = next_change_time(
-            entry
-                .times
-                .last_modification
-                .max(entry.times.location_changed),
-        );
+        let times = &entry.times;
+        let deleted_at = next_change_time(times.last_modification.max(times.location_changed));
         history::delete(entry);
-        self.replaced = self.replaced.wrapping_add(1);
         // `EntryTrack::remove` uses wall-clock seconds directly. A rapid edit
         // may already have advanced the entry timestamp to preserve ordering,
         // so make the tombstone monotonic as well or native merge can mistake
@@ -1018,27 +1047,15 @@ impl VaultDocument {
     pub fn restore_entry(&mut self, entry_id_str: &str) -> Result<(), MutationError> {
         let entry_id =
             find_entry_id(&self.database, entry_id_str).ok_or(MutationError::EntryNotFound)?;
-        let root_id = self.database.root().id();
-        let recycle_bin_id = self.database.recycle_bin().map(|group| group.id());
         let entry = self
             .database
             .entry(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
         let current_parent = entry.parent().id();
-        if !recycle_bin_id.is_some_and(|recycle_bin_id| {
-            group_is_within(&self.database, current_parent, recycle_bin_id)
-        }) {
+        if !self.is_in_trash(current_parent) {
             return Ok(());
         }
-        let target_id = entry
-            .previous_parent_group
-            .filter(|candidate| {
-                self.database.group(*candidate).is_some()
-                    && !recycle_bin_id.is_some_and(|recycle_bin_id| {
-                        group_is_within(&self.database, *candidate, recycle_bin_id)
-                    })
-            })
-            .unwrap_or(root_id);
+        let target_id = self.home_from_trash(entry.previous_parent_group);
         if current_parent == target_id && entry.previous_parent_group.is_none() {
             return Ok(());
         }
@@ -1059,6 +1076,13 @@ impl VaultDocument {
         entry.times.location_changed = Some(changed_at);
         self.refresh_snapshot();
         Ok(())
+    }
+
+    /// Where something in the Trash that was in `previous` goes back to.
+    fn home_from_trash(&self, previous: Option<keepass::db::GroupId>) -> keepass::db::GroupId {
+        previous
+            .filter(|group| self.database.group(*group).is_some() && !self.is_in_trash(*group))
+            .unwrap_or_else(|| self.database.root().id())
     }
 
     /// Create a new group under `parent_id_str` and return its stringified id.
@@ -1083,7 +1107,7 @@ impl VaultDocument {
             .ok_or(MutationError::GroupNotFound)?;
         let mut new_group = parent.add_group();
         new_group.name = name.to_string();
-        new_group.times.last_modification = Some(keepass::db::Times::now());
+        new_group.times.last_modification = Some(clock::now());
         let id = new_group.id().to_string();
         self.refresh_snapshot();
         Ok(id)
@@ -1103,13 +1127,14 @@ impl VaultDocument {
             return Err(MutationError::GroupNameEmpty);
         }
         let group_id = self.folder_outside_trash(group_id_str)?;
+        let group = self.database.group(group_id);
+        if group.is_some_and(|group| group.name == new_name) {
+            return Ok(());
+        }
         let mut group = self
             .database
             .group_mut(group_id)
             .ok_or(MutationError::GroupNotFound)?;
-        if group.name == new_name {
-            return Ok(());
-        }
         let changed_at = next_change_time(group.times.last_modification);
         let mut group = group.track_changes();
         group.edit(|group| group.name = new_name.to_string());
@@ -1196,13 +1221,12 @@ impl VaultDocument {
         {
             return Err(MutationError::CannotDeleteRecycleBin);
         }
-        let recycle_bin_id = self.ensure_recycle_bin();
         let group = self
             .database
             .group(group_id)
             .ok_or(MutationError::GroupNotFound)?;
         let previous_parent = group.parent().ok_or(MutationError::CannotDeleteRoot)?.id();
-        if group_is_within(&self.database, previous_parent, recycle_bin_id) {
+        if self.is_in_trash(previous_parent) {
             return Ok(());
         }
         let changed_at = next_change_time(
@@ -1211,6 +1235,7 @@ impl VaultDocument {
                 .last_modification
                 .max(group.times.location_changed),
         );
+        let recycle_bin_id = self.ensure_recycle_bin();
         let mut group = self
             .database
             .group_mut(group_id)
@@ -1272,7 +1297,7 @@ impl VaultDocument {
         if let Some(id) = self.database.recycle_bin().map(|group| group.id()) {
             if self.database.meta.recyclebin_enabled != Some(true) {
                 self.database.meta.recyclebin_enabled = Some(true);
-                self.database.meta.recyclebin_changed = Some(keepass::db::Times::now());
+                self.database.meta.recyclebin_changed = Some(clock::now());
             }
             return id;
         }
@@ -1282,7 +1307,7 @@ impl VaultDocument {
         let id = bin.id();
         self.database.meta.recyclebin_enabled = Some(true);
         self.database.meta.recyclebin_uuid = Some(id.uuid());
-        self.database.meta.recyclebin_changed = Some(keepass::db::Times::now());
+        self.database.meta.recyclebin_changed = Some(clock::now());
         id
     }
 
@@ -1296,7 +1321,13 @@ impl VaultDocument {
     fn refresh_snapshot(&mut self) {
         // After every edit: an image whose last history version was just
         // trimmed away is now unreferenced, and every mutation path ends here.
-        self.database.prune_unused_custom_icons();
+        // An edit that can still be given up brings that version back, so the
+        // image waits.
+        if self.unsaved.is_empty() {
+            self.database.prune_unused_custom_icons();
+        }
+        self.follow_the_entries();
+        self.database.is_seen();
         self.generation = self.generation.wrapping_add(1);
         self.snapshot = Arc::new(snapshot_with_icons(&self.database, &mut self.icons));
     }
@@ -1376,6 +1407,10 @@ pub struct EntryDraft {
     pub custom_fields: Vec<CustomField>,
     /// The files by their names, which are all different.
     pub files: Vec<EntryFile>,
+    /// The number of its standard icon. `None` if it has none, or a picture.
+    /// It is there to tell what the entry is, and only a new entry is given
+    /// it: an edit leaves the icon as it is.
+    pub standard_icon: Option<usize>,
 }
 
 /// The password must stay in a zeroizing container. A plain `String`
@@ -1462,7 +1497,7 @@ where
         entry.set_protected(fields::OTP, draft.otp.trim().to_string());
     }
     apply_custom_fields(entry, &draft.custom_fields);
-    entry.times.last_modification = Some(keepass::db::Times::now());
+    entry.times.last_modification = Some(clock::now());
 }
 
 /// Write the extra fields of a new entry. Empty keys are skipped - the editor
@@ -1520,7 +1555,7 @@ pub(crate) fn group_is_within(
 const MAX_TIMESTAMP_LEAD: chrono::TimeDelta = chrono::TimeDelta::seconds(5);
 
 fn next_change_time(previous: Option<chrono::NaiveDateTime>) -> chrono::NaiveDateTime {
-    let now = keepass::db::Times::now();
+    let now = clock::now();
     match previous {
         Some(previous) if now <= previous => previous
             .checked_add_signed(chrono::Duration::seconds(1))
@@ -1615,35 +1650,45 @@ impl fmt::Debug for OtpDisplay {
 /// it grouped: `JBSW Y3DP …`) is stripped, and the alphabet is
 /// upper-cased so lower-case input doesn't fail base32 decode.
 ///
+/// A link has to be one for codes by time. The other kind counts how often it
+/// was used, which the file has no place for. A key of nothing gives no codes
+/// either, although they could be worked out.
+///
 /// Also force `digits=6` when the URL doesn't pin a value: keepass-rs's
 /// missing-param default is 8, which contradicts RFC 6238 and every
 /// mainstream authenticator (Google, Authy, Microsoft) - leaving it on
 /// 8 produced codes that just don't match the server's expectation.
 fn parse_otp_value(raw: &str) -> Option<keepass::db::TOTP> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
+    const FROM_A_SECRET: &str = "otpauth://totp/?secret=";
+    const SIX_DIGITS: &str = "&digits=6";
+    let raw = raw.trim();
+    // It never grows, so no copy of the secret stays behind.
+    let room = FROM_A_SECRET.len() + raw.len() + SIX_DIGITS.len();
+    let mut url = Zeroizing::new(String::with_capacity(room));
+    if let Some((scheme, rest)) = raw.split_once("://") {
+        let kind = rest.split(['/', '?']).next().unwrap_or_default();
+        if !scheme.eq_ignore_ascii_case("otpauth") || !kind.eq_ignore_ascii_case("totp") {
+            return None;
+        }
+        // Behind a # nothing would read the number of digits.
+        url.push_str(raw.split('#').next().unwrap_or_default());
+    } else {
+        url.push_str(FROM_A_SECRET);
+        for sign in raw.chars().filter(|c| !c.is_whitespace() && *c != '-') {
+            if !sign.is_ascii_alphanumeric() && sign != '=' {
+                return None;
+            }
+            url.push(sign.to_ascii_uppercase());
+        }
     }
-    let base = if trimmed.starts_with("otpauth://") {
-        trimmed.to_string()
-    } else {
-        let normalized: String = trimmed
-            .chars()
-            .filter(|c| !c.is_whitespace() && *c != '-')
-            .flat_map(char::to_uppercase)
-            .collect();
-        format!("otpauth://totp/?secret={normalized}")
-    };
-    let url = if query_has_param(&base, "digits") {
-        base
-    } else {
-        let sep = if base.contains('?') { '&' } else { '?' };
-        format!("{base}{sep}digits=6")
-    };
+    if !query_has_param(&url, "digits") {
+        url.push_str(SIX_DIGITS);
+    }
     let key: keepass::db::TOTP = url.parse().ok()?;
     // The crate divides by the one and by a power of the other.
     let gives_codes = key.period > 0 && (1..=LONGEST_CODE).contains(&key.digits);
-    gives_codes.then_some(key)
+    let is_empty = Zeroizing::new(key.get_secret()).is_empty();
+    (gives_codes && !is_empty).then_some(key)
 }
 
 /// A code is a number below 2^31, which has ten digits.
@@ -1668,23 +1713,17 @@ const SHORTEST_KEY: usize = 16;
 /// `None` for nothing but blanks.
 pub fn check_one_time_key(raw: &str) -> Option<OneTimeKey> {
     let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
     let is_sign = |sign: &char| !sign.is_whitespace() && *sign != '-';
     let signs = raw.chars().filter(is_sign);
     let length = signs.clone().filter(|sign| *sign != '=').count();
-    if length == 0 {
-        return None;
-    }
     if matches!(length, 6 | 8) && signs.clone().all(|sign| sign.is_ascii_digit()) {
         return Some(OneTimeKey::IsACode);
     }
-    let is_link = raw.contains("://");
-    // The other kind of link counts how often it was used, which the file has
-    // no place for.
-    let by_time = !is_link || raw.starts_with("otpauth://totp");
-    let usable = by_time
-        && (is_link || length >= SHORTEST_KEY)
-        && parse_otp_value(raw).is_some_and(|key| !Zeroizing::new(key.get_secret()).is_empty());
-    Some(if usable {
+    let is_long_enough = raw.contains("://") || length >= SHORTEST_KEY;
+    Some(if is_long_enough && parse_otp_value(raw).is_some() {
         OneTimeKey::Usable
     } else {
         OneTimeKey::Unusable
@@ -2655,6 +2694,7 @@ mod tests {
                 protected: true,
             }],
             files: Vec::new(),
+            standard_icon: None,
         };
         let otp = OtpDisplay {
             code: sentinels[9].into(),
@@ -3097,8 +3137,7 @@ mod tests {
             tags: vec!["Work".to_string(), "2FA".to_string()],
             otp: Zeroizing::new(String::new()),
             expires: None,
-            custom_fields: Vec::new(),
-            files: Vec::new(),
+            ..EntryDraft::default()
         };
         let new_id = doc
             .create_entry(&root_id, &draft)
@@ -4037,6 +4076,7 @@ mod tests {
                         },
                     ],
                     files: Vec::new(),
+                    standard_icon: None,
                 },
             )
             .expect("create");
@@ -4699,6 +4739,38 @@ mod tests {
         }
     }
 
+    /// What the editor calls no key gives no code either, or the entry would
+    /// show wrong ones.
+    #[test]
+    fn a_key_that_is_none_gives_no_code() {
+        let snapshot = VaultSnapshot::new(VaultGroup::default());
+        let mut doc = VaultDocument::new(Database::new(), snapshot, "pw".into(), None);
+        let root_id = doc.database.root().id().to_string();
+        for (key, digits) in [
+            ("otpauth://totp/Mail?secret=JBSWY3DPEHPK3PXP", 6),
+            ("OTPAUTH://TOTP/Mail?secret=JBSWY3DPEHPK3PXP", 6),
+            // What stands behind a # is no part of the numbers.
+            ("otpauth://totp/Mail?secret=JBSWY3DPEHPK3PXP#here", 6),
+            ("JBSW-Y3DP ehpk-3pxp", 6),
+            ("otpauth://totp/Mail?secret=", 0),
+            ("otpauth://totp/Mail?secret=====", 0),
+            ("====", 0),
+            // Counts how often it was used instead of the time.
+            ("otpauth://hotp/Mail?secret=JBSWY3DPEHPK3PXP&counter=1", 0),
+            ("JBSWY3DPEHPK3PXP#here", 0),
+        ] {
+            let draft = EntryDraft {
+                otp: Zeroizing::new(key.into()),
+                ..EntryDraft::default()
+            };
+            let id = doc.create_entry(&root_id, &draft).expect("an entry");
+            let code = doc.totp_for_entry_at(&id, Duration::from_secs(59));
+            let code = code.map(|code| code.code).unwrap_or_default();
+            let found = code.chars().filter(char::is_ascii_digit).count();
+            assert_eq!(found, digits, "{key}");
+        }
+    }
+
     /// A user pasting just the base32 secret (e.g. "JBSWY3DPEHPK3PXP"),
     /// which most authenticator apps and many setup pages hand out, must
     /// produce a working live code. Before the bare-secret
@@ -5159,6 +5231,7 @@ mod tests {
 
             // The save drops nothing, also when more is held than allowed.
             doc.database.meta.history_max_items = Some(2);
+            doc.refresh_snapshot();
             doc.save_payload().save_to(&path).expect("save");
             assert_eq!(
                 earlier_passwords(&read_raw(&path), &id),

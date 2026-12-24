@@ -13,13 +13,16 @@ use gpui::{
 };
 
 use super::copy::Face;
+use super::edit::Begin;
 use super::list::tile;
 use super::menu::{MenuKind, with_menu};
 use super::on_screen::{Drawn, TheAdvice, TheButtons, TheEntry};
 use super::sign_in::Button;
 use super::{MainView, Told, on};
-use crate::app::actions::{EditEntry, SaveVault};
+use crate::app::actions::SaveVault;
+use crate::app::editor::OpenStep;
 use crate::app::services::one_time_code;
+use crate::keepass::EntryField;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
     EntryColumn, EntryShape, EntryTitle, EntryTop, Fact, Facts, FieldLine, FirstStep, LiveLine,
@@ -115,9 +118,20 @@ pub(super) struct On<'a> {
     pub(super) this: &'a WeakEntity<MainView>,
     pub(super) page: &'a DetailVm,
     pub(super) shape: EntryShape,
+    /// What is still to be done about a password that was changed.
+    step: Option<OpenStep>,
 }
 
 impl MainView {
+    /// Whether signing in would send a new password to an SAP system that
+    /// does not know it yet. Return in the list does not do that; the button
+    /// does.
+    pub(super) fn signs_in_too_early(&self, cx: &App) -> bool {
+        let key = self.vm.page().and_then(Page::entry).map(|page| &page.key);
+        let step = key.and_then(|key| self.state.read(cx).open_step(key.as_str()));
+        step.is_some_and(|step| step.signing_in.is_some())
+    }
+
     /// The measures of the page in the window as it is now.
     pub(super) fn shape(&self, window: &Window, cx: &App) -> EntryShape {
         let width = window.viewport_size().width;
@@ -161,7 +175,8 @@ impl On<'_> {
             }));
         vec![
             QuietVerb::new("main-edit", tr!("main.tools.edit"))
-                .on_click(self.edits())
+                .focus_handle(self.main.edit_focus.clone())
+                .on_click(self.edits(Begin::Name))
                 .into_any_element(),
             star.toggled(self.page.starred)
                 .keys("cmd-d")
@@ -184,11 +199,11 @@ impl On<'_> {
     }
 
     /// A press on a button of this page that opens the editor for its entry.
-    fn edits(&self) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    fn edits(&self, begin: Begin) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let key = self.page.key.clone();
         on(self.this, move |main, click: &ClickEvent, window, cx| {
             if main.means_what_shows(click, &key, window, cx) {
-                main.hand_on(&EditEntry, window, cx);
+                main.edit_shown(begin.clone(), window, cx);
             }
         })
     }
@@ -234,8 +249,44 @@ impl On<'_> {
                     main.back_to_the_list(click, window, cx);
                 }))
                 .busy(unsaved.trying),
-            Notice::Password(_) => verb.on_click(self.edits()),
+            Notice::Password(_) => verb.on_click(self.edits(Begin::In(EntryField::Password))),
         })
+    }
+
+    /// The new password is saved, and has to be changed where somebody signs
+    /// in with it. This stays until they say it is done, or until the lock.
+    fn open_step(&self, step: &OpenStep) -> NoticeLine {
+        let (tone, icon) = (NoticeTone::News, FpIcon::Dice);
+        let line = NoticeLine::new("main-step", self.shape, tone, icon, step.text.clone());
+        let done =
+            QuietVerb::new("main-step-done", tr!("main.password.done")).on_click(on(self.this, {
+                let key = self.page.key.clone();
+                move |main, click: &ClickEvent, window, cx| {
+                    if !main.means_what_shows(click, &key, window, cx) {
+                        return;
+                    }
+                    main.state
+                        .update(cx, |state, cx| state.finish_step(key.as_str(), cx));
+                    // The button is gone now, and its focus with it.
+                    main.leave_the_page(window, cx);
+                }
+            }));
+        if !step.has_previous {
+            return line.verb(done.focus_handle(self.main.step_focus.clone()));
+        }
+        let copy = QuietVerb::new("main-step-copy", tr!("main.password.copy_previous"))
+            .focus_handle(self.main.step_focus.clone())
+            .on_click(on(self.this, {
+                let key = self.page.key.clone();
+                move |main, click: &ClickEvent, window, cx| {
+                    if !main.means_what_shows(click, &key, window, cx) {
+                        return;
+                    }
+                    main.copy_previous(&key, window, cx);
+                    main.back_to_the_list(click, window, cx);
+                }
+            }));
+        line.verb(copy).verb(done)
     }
 
     pub(super) fn first_step(&self) -> Option<FirstStep> {
@@ -309,9 +360,14 @@ impl On<'_> {
         // A note has no button.
         let action = page.action.as_ref()?;
         // On "Security" Return does not sign in, so the button is calm there.
-        let takes_return = action.takes_return() && self.main.vm.apart().is_none();
+        // So it is while the system does not know the new password.
+        let step = self.step.as_ref();
+        let too_early = step.and_then(|step| step.signing_in.clone());
+        let is_early = too_early.is_some() && page.question.is_none();
+        let takes_return = action.takes_return() && self.main.vm.apart().is_none() && !is_early;
         let mut drawn = MainAction::new("main-action", self.shape, action.label.clone())
             .calm(!takes_return)
+            .focus_handle(self.main.action_focus.clone())
             .on_click(pressed(Button::Main));
         if let Some(second) = &page.second {
             drawn = drawn.second(
@@ -329,10 +385,13 @@ impl On<'_> {
             let asks = StateLine::confirms("main-asks", word, asks, about, says);
             Some(heard(self.this, asks))
         } else {
-            self.told().or_else(|| {
+            let told = self.told();
+            let needs = || {
                 let reason = action.reason.clone()?;
                 Some(StateLine::needs("main-needs", reason))
-            })
+            };
+            told.or_else(needs)
+                .or_else(|| too_early.map(|words| StateLine::plain("main-needs", words)))
         };
         Some(match state {
             Some(line) => drawn.state(line),
@@ -515,7 +574,7 @@ impl On<'_> {
         Some(if self.page.kind == ListKind::Note {
             NoteText::secure("main-notes", self.shape, notes).assistive(self.main.assistive)
         } else {
-            NoteText::notes("main-notes", self.shape, tr!("main.facts.notes"), notes)
+            NoteText::notes("main-notes", self.shape, tr!("editor.label.notes"), notes)
         })
     }
 }
@@ -606,6 +665,7 @@ impl PagePane {
                 this: &this,
                 page,
                 shape: main.shape(window, cx),
+                step: None,
             };
             // The page may be another one by the time this is drawn.
             match code_at(page) {
@@ -671,6 +731,7 @@ impl PagePane {
             this: &self.main,
             page,
             shape: main.shape(window, cx),
+            step: main.state.read(cx).open_step(page.key.as_str()),
         };
         let fields = (0..ids.len()).filter_map(|at| match &ticking {
             Some(line) if code == Some(at) => Some(line.clone().into_any_element()),
@@ -681,10 +742,14 @@ impl PagePane {
         });
         let mut top = EntryTop::new(on.title());
         // What to do about the password takes the place of what the entry is
-        // for. That a change is not in the file comes before both.
+        // for. That a change is not in the file comes before both, and then
+        // what is still to do elsewhere: it may be from the save before.
         let advice = main.vm.advice().map(|notice| on.advice(notice));
-        let not_saved = matches!(page.notice, Some(Notice::NotSaved(_)));
-        if let Some(notice) = page.notice.filter(|_| advice.is_none() || not_saved) {
+        let trouble = page.notice.filter(|notice| notice.is_trouble());
+        let not_saved = trouble.is_some();
+        if let (Some(step), None) = (&on.step, trouble) {
+            top = top.notice(on.open_step(step));
+        } else if let Some(notice) = page.notice.filter(|_| advice.is_none() || not_saved) {
             top = top.notice(on.notice(notice));
         }
         let about_the_file = main.vm.advice().is_some_and(|it| it.is_about_the_file());
@@ -732,6 +797,7 @@ impl Render for PagePane {
         let Some(main) = self.main.upgrade() else {
             return div().size_full();
         };
+        let form = main.update(cx, |main, cx| main.form(&self.main, window, cx));
         // Under a dialog nobody reads it.
         let view = main.read(cx);
         #[cfg(test)]
@@ -746,12 +812,14 @@ impl Render for PagePane {
             self.shown_advice
                 .shows(view.the_advice(), rests.advice, now);
         }
-        let page = match self.entry(&main, window, cx) {
-            entry @ Some(_) => entry,
-            None => {
-                self.stop_ticking();
-                super::empty::page(&main, &self.scroll, window, cx)
-            }
+        let page = if form.is_some() {
+            self.stop_ticking();
+            form
+        } else if let entry @ Some(_) = self.entry(&main, window, cx) {
+            entry
+        } else {
+            self.stop_ticking();
+            super::empty::page(&main, &self.scroll, window, cx)
         };
         div().size_full().children(page)
     }

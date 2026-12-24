@@ -3216,7 +3216,7 @@ fn entry_to_snapshot(e: &EntryRef<'_>) -> EntrySnapshot {
             modified: e.times.last_modification,
             tags: e.tags.clone(),
             custom_data: e.custom_data.clone(),
-            custom_fields: collect_custom_fields(e),
+            custom_fields: collect_custom_fields(&e.fields),
             autotype: e.autotype.clone(),
             foreground_color: e.foreground_color.clone(),
             background_color: e.background_color.clone(),

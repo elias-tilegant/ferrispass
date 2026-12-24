@@ -59,6 +59,8 @@ struct Done {
     /// Whether each folder is in the trash.
     folders: BTreeMap<String, bool>,
     overlay: Overlay,
+    /// The one in the editor.
+    edits: Option<EntryKey>,
     revealed: Option<EntryKey>,
 }
 
@@ -108,6 +110,7 @@ fn done(view: &MainView, copied: Option<String>, cx: &gpui::App) -> Done {
             .collect(),
         folders,
         overlay: state.overlay().clone(),
+        edits: view.edited(),
         revealed: view.vm.revealed(now).map(|reveal| reveal.key.clone()),
     }
 }
@@ -439,7 +442,9 @@ impl Presses {
                 }
             }
             Self::Advice => view.press_return_apart(window, cx),
-            Self::Key(_) | Self::Edit | Self::Move => {}
+            Self::Key("cmd-e") | Self::Edit => view.edit_shown(edit::Begin::Name, window, cx),
+            Self::Move => view.edit_shown(edit::Begin::Places, window, cx),
+            Self::Key(key) => unreachable!("{key} has no handler here"),
         }
     }
 }
@@ -489,8 +494,8 @@ impl App {
         if let Some(revealed) = &is.revealed {
             assert_eq!(revealed, key, "{what}");
         }
-        if let Overlay::EditEntry { entry_id } = &is.overlay {
-            assert_eq!(entry_id, key.as_str(), "{what}");
+        if let Some(edits) = &is.edits {
+            assert_eq!(edits, key, "{what}");
         }
         if press == Presses::Drop {
             let folder = reads.folder.as_ref().map(SharedString::as_str);
@@ -708,6 +713,10 @@ fn a_press_never_acts_on_what_nobody_has_seen(cx: &mut TestAppContext) {
         }
         if is.overlay != Overlay::None {
             app.close_dialog(cx);
+        }
+        if is.edits.is_some() {
+            // The list of the folders first.
+            app.keys(cx, "escape escape");
         }
     }
     for press in PRESSES {

@@ -379,7 +379,7 @@ fn plain_row(health: &VaultHealth<'_>, at: usize, says: SharedString) -> Row {
     let vault = health.vault_of(at);
     let role = match classify(entry, None) {
         EntryKind::Sap(sap) => sap.role,
-        EntryKind::Remote(_) | EntryKind::Web(_) => None,
+        _ => None,
     };
     Row {
         key: health.key(at),

@@ -144,6 +144,7 @@ mod tests {
         let (mut document, _, nord) = vault();
         for says in [None, Some(true)] {
             document.database.meta.recyclebin_enabled = says;
+            document.refresh_snapshot();
             assert!(matches!(
                 document.delete_group_permanent(&nord),
                 Err(MutationError::GroupNotInRecycleBin)

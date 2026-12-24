@@ -2,7 +2,7 @@
 
 use gpui::{App, Context, ElementId, ParentElement as _, Styled as _, Window, div};
 
-use super::{SettingsView, show_in_the_main_window, sorted, takes, words};
+use super::{SettingsView, show_over_the_main_window, sorted, takes, words};
 use crate::app::actions::RestartToUpdate;
 use crate::app::services::settings::SettingsStore;
 use crate::app::services::{system_state, terminal_command};
@@ -151,7 +151,7 @@ impl SettingsView {
             UpdateAction::Again => state.update(cx, |state, cx| state.try_update_again(cx)),
             UpdateAction::Restart => window.dispatch_action(Box::new(RestartToUpdate), cx),
             // It stands in the main window, over whatever is there.
-            UpdateAction::WhatsNew => show_in_the_main_window(cx, move |cx| {
+            UpdateAction::WhatsNew => show_over_the_main_window(cx, move |cx| {
                 state.update(cx, |state, cx| state.open_whats_new(cx));
             }),
         }

@@ -3,7 +3,9 @@ use zeroize::Zeroizing;
 use super::super::testing::editor;
 use super::super::{Addition, FormField};
 use super::*;
+use crate::app::editor::EditKind;
 use crate::keepass::EntryDraft;
+use crate::keepass::EntryField;
 
 fn file(name: &str, contents: &str) -> EntryFile {
     let contents = Zeroizing::new(contents.as_bytes().to_vec());
@@ -73,6 +75,8 @@ fn a_file_with_a_name_that_is_there_replaces_nothing() {
 #[test]
 fn a_file_has_its_line_above_the_notes() {
     let mut editor = mail();
+    editor.set_text(EntryField::Username, "alice");
+    editor.set_kind(EditKind::Login);
     let lines = editor.lines();
     let slots: Vec<_> = lines.iter().flatten().collect();
     let fields: Vec<_> = slots.iter().map(|slot| &slot.field).collect();
@@ -100,6 +104,11 @@ fn a_size_reads_as_in_the_finder() {
         (1_450_000, "1.5 MB", "1,5 MB"),
         (10_000_000, "10 MB", "10 MB"),
         (1_234_500_000, "1,234.5 MB", "1.234,5 MB"),
+        (
+            u64::MAX,
+            "18,446,744,073,709.6 MB",
+            "18.446.744.073.709,6 MB",
+        ),
     ] {
         assert_eq!(size_in(bytes, Language::English), english);
         assert_eq!(size_in(bytes, Language::German), german);

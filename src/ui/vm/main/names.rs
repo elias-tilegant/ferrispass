@@ -650,12 +650,6 @@ fn is_a_route_with_a_password(text: &str) -> bool {
     small.contains("/h/") && ["/w/", "/p/"].iter().any(|part| small.contains(part))
 }
 
-/// The scheme of an address, `ssh` or `https`, in lower case.
-pub(super) fn scheme(url: &str) -> Option<String> {
-    let (scheme, _) = url.trim().split_once("://")?;
-    Some(scheme.to_ascii_lowercase())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

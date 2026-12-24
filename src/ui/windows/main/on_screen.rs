@@ -69,7 +69,7 @@ impl<T: PartialEq> Drawn<T> {
     }
 
     /// Whether a press that began at `at` means `now`, what is there by now.
-    fn is_meant(&self, now: Option<&T>, at: Instant) -> bool {
+    pub fn is_meant(&self, now: Option<&T>, at: Instant) -> bool {
         now.is_some()
             && self.what.as_ref() == now
             && self.counts_from.is_some_and(|from| at >= from)
@@ -167,7 +167,14 @@ pub(super) struct Noticed {
 }
 
 impl MainView {
+    /// The entry on the page. While one is edited there is none: what is in the
+    /// form is not what is saved.
     pub(super) fn the_entry(&self) -> Option<TheEntry> {
+        // The form has the page, and its verbs have a way of their own
+        // (`edit/answer.rs`).
+        if self.is_editing() {
+            return None;
+        }
         let (key, in_trash, starred) = match self.vm.page()? {
             Page::Entry(page) => (&page.key, page.in_trash, page.starred),
             Page::Folder(page) => (&page.key, page.in_trash, false),
@@ -200,7 +207,7 @@ impl MainView {
 
     /// A question has its answers where that button is.
     pub(super) fn the_advice(&self) -> Option<TheAdvice> {
-        if self.vm.asks() || self.deleting.is_some() {
+        if self.vm.asks() || self.deleting.is_some() || self.is_editing() {
             return None;
         }
         Some(TheAdvice {

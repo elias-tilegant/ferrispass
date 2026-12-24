@@ -72,6 +72,7 @@ pub use sidebar::{
     Adds, EndSign, SidebarItem, SidebarRow, SidebarVm, SyncState, Zone, vaults_by_name,
 };
 pub use update_hint::UpdateHint;
+pub use words::role_word;
 
 /// A place of the window: everything, the favorites, a folder. The same type
 /// the old window has.

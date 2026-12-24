@@ -43,6 +43,55 @@ fn only_a_file_can_be_read() {
     assert_eq!(icon.name(), "Icon_");
 }
 
+/// A list that has to grow is copied, and nobody wipes the memory it had
+/// before.
+#[test]
+fn a_file_is_read_into_one_place() {
+    struct Slow {
+        left: usize,
+        given: usize,
+        place: Option<usize>,
+        was_interrupted: bool,
+    }
+    impl io::Read for Slow {
+        fn read(&mut self, room: &mut [u8]) -> io::Result<usize> {
+            let place = (room.as_ptr() as usize).wrapping_sub(self.given);
+            assert_eq!(*self.place.get_or_insert(place), place, "it has moved");
+            // A signal can come at any time, and it is no failure.
+            self.was_interrupted = !self.was_interrupted;
+            if self.was_interrupted {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let size = room.len().min(1_000).min(self.left);
+            room[..size].fill(b'x');
+            self.left -= size;
+            self.given += size;
+            Ok(size)
+        }
+    }
+
+    let slow = Slow {
+        left: 100_000,
+        given: 0,
+        place: None,
+        was_interrupted: false,
+    };
+    let contents = contents_of(slow).expect("it is read");
+    assert_eq!(*contents, vec![b'x'; 100_000]);
+}
+
+#[test]
+fn a_file_has_a_name_the_vault_can_write() {
+    for (name, expected) in [
+        ("Scan.pdf", "Scan.pdf"),
+        ("a\0b\u{7}.txt", "a_b_.txt"),
+        ("a\u{ffff}b\u{fffe}", "a_b_"),
+        ("", "_"),
+    ] {
+        assert_eq!(file(name, "x").name(), expected);
+    }
+}
+
 /// A pipe is no file, and asking must not wait for somebody to write into it.
 #[test]
 #[cfg(unix)]

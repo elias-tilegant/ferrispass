@@ -378,7 +378,7 @@ fn entries_step(counts: &Counts, since: Option<&str>, keeps_versions: bool) -> S
 fn row(vault: OpenVaultId, entry: &VaultEntry) -> Row {
     let role = match classify(entry, None) {
         EntryKind::Sap(sap) => sap.role,
-        EntryKind::Remote(_) | EntryKind::Web(_) => None,
+        _ => None,
     };
     let user = entry.username.trim();
     Row {

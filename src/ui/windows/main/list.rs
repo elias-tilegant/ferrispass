@@ -153,7 +153,7 @@ impl MainView {
                             .keys("escape")
                             .on_click(on(this, |main, _: &ClickEvent, window, cx| {
                                 main.open_security(window, cx);
-                                main.focus_list(window, cx);
+                                main.take_focus(window, cx);
                             })),
                     ),
                 )
@@ -701,7 +701,7 @@ impl RowsPane {
         };
         let drawn = drawn
             .compact(compact)
-            .selected(main.vm.selected() == Some(key))
+            .selected(main.marked_row() == Some(key))
             .ringed(main.rings(key, window))
             .list_focused(main.list_has_focus(window, cx))
             .in_list(&main.list_focus)
@@ -761,11 +761,11 @@ impl Render for RowsPane {
                 && (measured.text_size, measured.density) == (text_size, density)
         });
         let measured = (!known).then(|| Measured::of(&list.items, text_size, density));
-        let selected = main.vm.selected().and_then(|key| list.position(key));
+        let selected = main.marked_row().and_then(|key| list.position(key));
         let focus = main.list_focus.clone();
         let empty = list.keys().next().is_none();
         if let Some(measured) = measured {
-            let was_at = main.vm.selected().and_then(|key| self.seen_at(key));
+            let was_at = main.marked_row().and_then(|key| self.seen_at(key));
             let is_at = selected.map(|at| measured.edges[at]);
             // The selected row was in view and has another place now: its
             // entry got a new name, or a sync put others before it.
@@ -864,6 +864,8 @@ pub(super) fn tile(
         (None, None, ListKind::Sap) => EntryTile::new(FpIcon::TypeSap),
         (None, None, ListKind::Remote) => EntryTile::new(FpIcon::TypeRemote),
         (None, None, ListKind::Server) => EntryTile::new(FpIcon::TypeServer),
+        (None, None, ListKind::Wifi) => EntryTile::new(FpIcon::TypeWifi),
+        (None, None, ListKind::Card) => EntryTile::new(FpIcon::TypeCard),
         (None, None, ListKind::Note) => EntryTile::new(FpIcon::TypeNote),
         (None, None, ListKind::Password | ListKind::Other) => EntryTile::new(FpIcon::Key),
     };

@@ -2,8 +2,8 @@
 //! label in `locales/action.yml`; the tests check that the three agree.
 
 use super::{
-    AsksFirst, CommandCtx, CommandId, CommandSpec, Enablement, Selection, Surface, TargetKind,
-    UrlKind, primary_command,
+    AsksFirst, CommandCtx, CommandId, CommandSpec, Enablement, SelectedKind, Selection, Surface,
+    TargetKind, UrlKind, primary_command,
 };
 use crate::tr;
 
@@ -14,6 +14,10 @@ impl CommandId {
     pub const ENTRY_COPY_PASSWORD: CommandId = CommandId("entry.copy_password");
     pub const ENTRY_COPY_USERNAME: CommandId = CommandId("entry.copy_username");
     pub const ENTRY_COPY_CODE: CommandId = CommandId("entry.copy_code");
+    pub const ENTRY_COPY_NETWORK: CommandId = CommandId("entry.copy_network");
+    pub const ENTRY_COPY_NUMBER: CommandId = CommandId("entry.copy_number");
+    pub const ENTRY_COPY_PIN: CommandId = CommandId("entry.copy_pin");
+    pub const ENTRY_COPY_SECURITY_CODE: CommandId = CommandId("entry.copy_security_code");
     pub const ENTRY_COPY_URL: CommandId = CommandId("entry.copy_url");
     pub const ENTRY_OPEN_URL: CommandId = CommandId("entry.open_url");
     pub const ENTRY_SHOW_IN_APP: CommandId = CommandId("entry.show_in_app");
@@ -115,6 +119,49 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         surfaces: &[Surface::Panel, Surface::EntryMenu],
         target: TargetKind::Entry,
         enabled: with_one_time_code,
+        touches_secret: true,
+    },
+    // These four take the keys of the three above on a Wi-Fi network and on a
+    // card, see `by_the_same_keys`. The name of a network is no secret:
+    // every phone nearby lists it.
+    CommandSpec {
+        id: CommandId::ENTRY_COPY_NETWORK,
+        label_key: "action.copy_network.label",
+        label: || tr!("action.copy_network.label"),
+        keys: &["cmd-c"],
+        surfaces: &[Surface::Panel],
+        target: TargetKind::Entry,
+        enabled: wifi,
+        touches_secret: false,
+    },
+    CommandSpec {
+        id: CommandId::ENTRY_COPY_NUMBER,
+        label_key: "action.copy_number.label",
+        label: || tr!("action.copy_number.label"),
+        keys: &["cmd-c"],
+        surfaces: &[Surface::Panel],
+        target: TargetKind::Entry,
+        enabled: card,
+        touches_secret: true,
+    },
+    CommandSpec {
+        id: CommandId::ENTRY_COPY_PIN,
+        label_key: "action.copy_pin.label",
+        label: || tr!("action.copy_pin.label"),
+        keys: &["cmd-shift-c"],
+        surfaces: &[Surface::Panel],
+        target: TargetKind::Entry,
+        enabled: card_with_a_pin,
+        touches_secret: true,
+    },
+    CommandSpec {
+        id: CommandId::ENTRY_COPY_SECURITY_CODE,
+        label_key: "action.copy_security_code.label",
+        label: || tr!("action.copy_security_code.label"),
+        keys: &["alt-cmd-c"],
+        surfaces: &[Surface::Panel],
+        target: TargetKind::Entry,
+        enabled: card_with_a_security_code,
         touches_secret: true,
     },
     CommandSpec {
@@ -541,6 +588,35 @@ fn with_a_login(ctx: &CommandCtx) -> Enablement {
 
 fn with_one_time_code(ctx: &CommandCtx) -> Enablement {
     shown_if(entry(ctx).is_some_and(|selection| selection.has_otp))
+}
+
+fn wifi(ctx: &CommandCtx) -> Enablement {
+    shown_if(entry(ctx).is_some_and(|selection| selection.kind == SelectedKind::Wifi))
+}
+
+fn card(ctx: &CommandCtx) -> Enablement {
+    let is_card = |selection: &Selection| matches!(selection.kind, SelectedKind::Card { .. });
+    shown_if(entry(ctx).is_some_and(is_card))
+}
+
+fn card_with_a_pin(ctx: &CommandCtx) -> Enablement {
+    let has_pin =
+        |selection: &Selection| matches!(selection.kind, SelectedKind::Card { pin: true, .. });
+    shown_if(entry(ctx).is_some_and(has_pin))
+}
+
+fn card_with_a_security_code(ctx: &CommandCtx) -> Enablement {
+    let has_code = |selection: &Selection| {
+        let kind = selection.kind;
+        matches!(
+            kind,
+            SelectedKind::Card {
+                security_code: true,
+                ..
+            }
+        )
+    };
+    shown_if(entry(ctx).is_some_and(has_code))
 }
 
 fn with_address(ctx: &CommandCtx) -> Enablement {

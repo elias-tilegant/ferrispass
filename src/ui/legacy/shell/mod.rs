@@ -476,6 +476,9 @@ impl AppShell {
                     {
                         view.update(cx, |view, cx| view.take_focus(window, cx));
                     }
+                    // GPUI says so at the end of a frame and draws no other
+                    // one by itself. What has the focus now would not show it.
+                    cx.defer_in(window, |_, window, _| window.refresh());
                 }
             }),
             cx.subscribe_in(&keyfile_input, window, Self::on_keyfile_input_event),

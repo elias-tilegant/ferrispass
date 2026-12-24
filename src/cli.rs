@@ -1699,6 +1699,7 @@ impl EntryInput {
             expires: None,
             custom_fields: convert_custom(self.custom_fields)?,
             files: Vec::new(),
+            standard_icon: None,
         })
     }
 }

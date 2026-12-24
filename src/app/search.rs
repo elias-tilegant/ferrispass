@@ -1,20 +1,22 @@
 //! Local fuzzy entry search.
 //!
-//! Matches an entry's title, URL host, full URL, username, tags, and the
-//! names of its ancestor groups (its `group_path`) - so searching a folder
-//! name like "acme" surfaces every entry filed under that group and its
-//! subgroups. Metadata-only: never reads `password`, `notes`, or
-//! `custom_fields` - those are either secret or noisy enough that searching
-//! them would surface results the user didn't expect. The opposite of a
+//! Matches an entry's title, URL host, full URL, username, tags, the name of
+//! a Wi-Fi network, and the names of its ancestor groups (its `group_path`) -
+//! so searching a folder name like "acme" surfaces every entry filed under
+//! that group and its subgroups. Metadata-only: never reads `password`,
+//! `notes`, or any other of the `custom_fields` - those are either secret or
+//! noisy enough that searching them would surface results the user didn't
+//! expect. The number, the PIN and the security code of a card are among
+//! them, whether or not the entry protects them. The opposite of a
 //! server-side index: in-memory, per-keystroke, no plaintext metadata ever
 //! touches disk.
 //!
 //! This module decides whether an entry matches and how well its text
 //! matches. The order the app lists results in is decided by [`rank`], which
 //! puts exact identifiers, favorites and recently used entries ahead of the
-//! text score. `rank` is also the one place that looks at custom fields: the
-//! SID and client of an SAP system count as an identifier, never as text, and
-//! only when the fields are not protected.
+//! text score. `rank` looks at custom fields too: the SID and client of an SAP
+//! system count as an identifier, never as text. Neither these nor the name of
+//! a network are looked at when they are protected.
 //!
 //! Match classes by needle length, ordered by priority:
 //!
@@ -56,6 +58,7 @@ use std::cmp::Ordering;
 
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
+use crate::app::kinds::KEY_SSID;
 #[cfg(test)]
 use crate::domain::VaultSnapshot;
 use crate::domain::{VaultEntry, VaultGroup};
@@ -88,6 +91,7 @@ enum Field {
     UrlHost,
     UrlFull,
     Username,
+    Network,
     Tag,
     Group,
 }
@@ -96,7 +100,8 @@ impl Field {
     fn weight(self) -> f32 {
         match self {
             Field::Title => 1.00,
-            Field::UrlHost => 0.85,
+            // What the entry is for, in the same way.
+            Field::UrlHost | Field::Network => 0.85,
             Field::UrlFull => 0.65,
             Field::Username => 0.55,
             // Folder/group names: a deliberate categorisation signal -
@@ -181,6 +186,9 @@ struct Haystacks {
     url_host: Option<String>,
     url_full: String,
     username: String,
+    /// The name of a Wi-Fi network. Empty when it is protected, or typing it
+    /// would tell which entry has it.
+    network: String,
     tags: Vec<String>,
     /// Lowercased ancestor group names (the entry's `group_path`). Each
     /// segment is matched independently - like tags - so an entry in
@@ -194,6 +202,12 @@ fn build_haystacks(entry: &VaultEntry) -> Haystacks {
         url_host: extract_host(&entry.url),
         url_full: entry.url.to_lowercase(),
         username: entry.username.to_lowercase(),
+        network: entry
+            .custom_fields
+            .iter()
+            .find(|field| field.key == KEY_SSID && !field.protected)
+            .map(|field| field.value.trim().to_lowercase())
+            .unwrap_or_default(),
         tags: entry
             .tags
             .iter()
@@ -258,6 +272,13 @@ fn best_token_score(token: &str, h: &Haystacks, matcher: &mut Matcher) -> u32 {
         token,
         &h.username,
         Field::Username,
+        matcher,
+        needle_len,
+    ));
+    best = best.max(weighted(
+        token,
+        &h.network,
+        Field::Network,
         matcher,
         needle_len,
     ));
@@ -751,6 +772,50 @@ mod tests {
         let s = snapshot(vec![e]);
 
         assert!(ranked_entries(&s, "secretphrase").is_empty());
+    }
+
+    /// The name of a network finds it. The numbers of a card find nothing,
+    /// however the entry keeps them, and neither does a name that is protected:
+    /// what turns up would say what is in it.
+    #[test]
+    fn a_network_is_found_by_its_name_and_a_card_by_none_of_its_numbers() {
+        let field = |key: &str, value: &str, protected| CustomField {
+            key: key.into(),
+            value: value.into(),
+            protected,
+        };
+        let mut cabin = entry("a", "Cabin");
+        cabin.custom_fields = vec![field("SSID", "Seven Gulls", false)];
+        let mut hidden = entry("b", "Attic");
+        hidden.custom_fields = vec![field("SSID", "Seven Terns", true)];
+        let mut by_title = entry("c", "Gulls");
+        by_title.custom_fields = vec![field("Type", "WPA3", false)];
+        let s = snapshot(vec![cabin, hidden, by_title]);
+        for query in ["seven", "seven gulls", "sevn"] {
+            assert_eq!(ids(&ranked_entries(&s, query)), ["a"], "{query}");
+        }
+        assert_eq!(
+            ids(&ranked_entries(&s, "gulls")),
+            ["c", "a"],
+            "its title first"
+        );
+        for query in ["terns", "wpa3", "ssid"] {
+            assert!(ranked_entries(&s, query).is_empty(), "{query}");
+        }
+
+        for protected in [true, false] {
+            let mut card = entry("d", "Everyday");
+            card.custom_fields = vec![
+                field("Number", "400012345678", protected),
+                field("CVV", "987", protected),
+                field("PIN", "4711", protected),
+                field("Holder", "Tern", protected),
+            ];
+            let s = snapshot(vec![card]);
+            for query in ["400012345678", "4000", "987", "4711", "tern"] {
+                assert!(ranked_entries(&s, query).is_empty(), "{query}");
+            }
+        }
     }
 
     #[test]

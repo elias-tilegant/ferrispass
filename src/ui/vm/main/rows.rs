@@ -571,6 +571,8 @@ fn kind_head(entry: &Indexed) -> SharedString {
             .unwrap_or_else(|| tr!("main.group.systems")),
         ListKind::Web => tr!("main.kind.web"),
         ListKind::Server => tr!("main.group.servers"),
+        ListKind::Wifi => tr!("glossary.type.wifi"),
+        ListKind::Card => tr!("main.group.cards"),
         ListKind::Password => tr!("main.group.passwords"),
         ListKind::Note => tr!("main.group.notes"),
         ListKind::Other => tr!("main.group.rest"),
@@ -590,6 +592,8 @@ fn row(index: &Index, entry: &Indexed, said: Said, now: &DateTime<Local>) -> Ent
         ListKind::Remote => entry.program.clone(),
         ListKind::Web
         | ListKind::Server
+        | ListKind::Wifi
+        | ListKind::Card
         | ListKind::Password
         | ListKind::Note
         | ListKind::Other => None,

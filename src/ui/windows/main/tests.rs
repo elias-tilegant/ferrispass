@@ -8,6 +8,7 @@ mod drag;
 mod drawing;
 mod first_star;
 mod folders;
+mod into_the_form;
 mod keys_in_the_sidebar;
 mod menus;
 mod one_thing;
@@ -42,6 +43,7 @@ use crate::keepass::repository::snapshot_from_database;
 use crate::keepass::{FAVORITE_TAG, VaultDocument};
 use crate::platform::key_repeat;
 use crate::ui::vm::main::FieldId;
+use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::windows::panel::tests::{apps, launches};
 
 /// The folder does not exist, so nothing is ever written there.
@@ -58,6 +60,8 @@ pub(super) struct New {
     code: bool,
     starred: bool,
     tags: Vec<String>,
+    /// In UTC, as the file has it.
+    expires: Option<chrono::NaiveDateTime>,
     fields: Vec<(String, String, bool)>,
 }
 
@@ -96,6 +100,16 @@ impl New {
 
     pub fn tag(mut self, tag: &str) -> Self {
         self.tags.push(tag.into());
+        self
+    }
+
+    pub fn tags(mut self, tags: &[&str]) -> Self {
+        self.tags = tags.iter().map(|tag| tag.to_string()).collect();
+        self
+    }
+
+    pub fn expires(mut self, at: Option<chrono::NaiveDateTime>) -> Self {
+        self.expires = at;
         self
     }
 
@@ -143,6 +157,9 @@ impl New {
             }
         }
         entry.tags.extend(self.tags);
+        if self.expires.is_some() {
+            (entry.times.expires, entry.times.expiry) = (Some(true), self.expires);
+        }
         if self.starred {
             entry.tags.push(FAVORITE_TAG.into());
         }
@@ -491,8 +508,28 @@ impl App {
         })
     }
 
+    pub fn is_editing(&self, cx: &mut TestAppContext) -> bool {
+        self.view.read_with(cx, |view, _| view.is_editing())
+    }
+
+    /// Closes the editor, whatever is in it.
+    pub fn leave_the_editor(&self, cx: &mut TestAppContext) {
+        // What the bar asks has to have been there for a moment.
+        self.wait(cx, QUESTION_RESTS);
+        self.with(cx, |view, window, cx| {
+            view.answer(edit::Answer::Discard, None, window, cx);
+        });
+        assert!(!self.is_editing(cx));
+        self.wait(cx, QUESTION_RESTS);
+    }
+
     pub fn overlay(&self, cx: &mut TestAppContext) -> Overlay {
         self.state.read_with(cx, |state, _| state.overlay().clone())
+    }
+
+    /// The entry in the form, once it is in the vault.
+    pub fn edited(&self, cx: &mut TestAppContext) -> Option<EntryKey> {
+        self.view.read_with(cx, |view, _| view.edited())
     }
 
     /// The bounds of what carries `selector`, in the last frame.

@@ -26,6 +26,9 @@ quick:
     copy_password:
       en: Copy password
       de: Passwort kopieren
+    copy_card_number:
+      en: Copy card number
+      de: Kartennummer kopieren
     # A key or a click came too early. The next one works. For a copy, in the
     # place of the confirmation: the clipboard is as it was.
     nothing_copied:
@@ -54,6 +57,19 @@ quick:
       address:
         en: Address copied
         de: Adresse kopiert
+      # The name of a Wi-Fi network, and the three numbers of a card.
+      network:
+        en: Network copied
+        de: Netzwerk kopiert
+      card_number:
+        en: Card number copied
+        de: Kartennummer kopiert
+      pin:
+        en: PIN copied
+        de: PIN kopiert
+      security_code:
+        en: Security code copied
+        de: Prüfnummer kopiert
       # ⌘C with text selected in the search field, not the user name.
       text:
         en: Selected text copied
@@ -130,6 +146,11 @@ quick:
     nothing:
       en: There is nothing to copy in this entry.
       de: In diesem Eintrag gibt es nichts zu kopieren.
+    # The same place, for a card or a Wi-Fi network. "Actions" is the button's
+    # word, see quick.footer.actions.
+    by_actions:
+      en: Everything you can copy is under Actions.
+      de: Alles zum Kopieren steht unter Aktionen.
     # The same place, for a note. The panel never shows its text.
     note:
       en: You read the note in FerrisPass.
@@ -233,6 +254,18 @@ quick:
       address:
         en: The address couldn't be copied.
         de: Die Adresse ließ sich nicht kopieren.
+      network:
+        en: The network couldn't be copied.
+        de: Das Netzwerk ließ sich nicht kopieren.
+      card_number:
+        en: The card number couldn't be copied.
+        de: Die Kartennummer ließ sich nicht kopieren.
+      pin:
+        en: The PIN couldn't be copied.
+        de: Die PIN ließ sich nicht kopieren.
+      security_code:
+        en: The security code couldn't be copied.
+        de: Die Prüfnummer ließ sich nicht kopieren.
     # The key for a copy was pressed, and the entry has no such value.
     nothing_to_copy:
       password:
@@ -247,6 +280,18 @@ quick:
       address:
         en: No address is saved in this entry.
         de: In diesem Eintrag ist keine Adresse gespeichert.
+      network:
+        en: No network is saved in this entry.
+        de: Dieser Eintrag nennt kein Netzwerk.
+      card_number:
+        en: No card number is saved in this entry.
+        de: Eine Kartennummer fehlt in diesem Eintrag.
+      pin:
+        en: No PIN is saved in this entry.
+        de: Eine PIN fehlt in diesem Eintrag.
+      security_code:
+        en: No security code is saved in this entry.
+        de: Eine Prüfnummer fehlt in diesem Eintrag.
     sign_in_failed:
       en: SAP GUI didn't start.
       de: SAP GUI ließ sich nicht starten.

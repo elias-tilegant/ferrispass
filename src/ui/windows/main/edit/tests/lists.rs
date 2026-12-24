@@ -1,0 +1,194 @@
+//! The lists that hang in the form.
+
+use super::*;
+use crate::app::editor::EditKind;
+use crate::app::services::settings::SettingsStore;
+use crate::keepass::password_rule::RuleKind;
+use crate::ui::ds::components::main_window::{PlacePick, RuleKind as RuleRow, RulePick};
+
+impl App {
+    fn list_is_open(&self, cx: &mut TestAppContext) -> bool {
+        self.view.read_with(cx, |view, _| view.list_is_open())
+    }
+
+    fn open_places(&self, cx: &mut TestAppContext) {
+        self.with(cx, |view, window, cx| view.open_places(window, cx));
+        assert!(self.list_is_open(cx));
+    }
+
+    /// The name of the folder the form has.
+    fn folder_in_the_form(&self, cx: &mut TestAppContext) -> Option<SharedString> {
+        self.view.read_with(cx, |view, cx| {
+            let editor = view.editor.as_ref().expect("the editor is open");
+            view.folder_name(editor.session.folder(), cx)
+        })
+    }
+
+    fn kind(&self, cx: &mut TestAppContext) -> EditKind {
+        self.form(cx, |form| form.session.kind())
+    }
+}
+
+/// "Move" opens the form with the list of the places in it. The arrows go
+/// through it, and Return takes one.
+#[gpui::test]
+fn moving_opens_the_places(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    let key = app.pick(cx, "Mailbox");
+    app.dispatch(cx, &crate::app::actions::MoveEntryToGroup);
+    assert_eq!(app.overlay(cx), Overlay::None);
+    assert!(app.is_editing(cx) && app.list_is_open(cx));
+    app.keys(cx, "down enter");
+    assert!(!app.list_is_open(cx));
+    assert_eq!(app.folder_in_the_form(cx).as_deref(), Some("Bank"));
+    assert!(app.focus_of(cx, |focus| &focus.place));
+    assert_eq!(app.form(cx, |form| form.changes().len()), 1);
+    app.keys(cx, "cmd-s");
+    app.state.read_with(cx, |state, _| {
+        let vault = state.open_vault().expect("an open vault");
+        let bank = &vault.snapshot().root.groups[0];
+        assert!(bank.entries.iter().any(|entry| entry.id == key.as_str()));
+    });
+}
+
+/// Escape closes the list and nothing else.
+#[gpui::test]
+fn escape_closes_one_list_at_a_time(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    app.open_places(cx);
+    app.keys(cx, "escape");
+    assert!(!app.list_is_open(cx) && !app.asks_to_save(cx));
+    assert!(app.focus_of(cx, |focus| &focus.place));
+    app.keys(cx, "escape");
+    assert!(app.asks_to_save(cx));
+}
+
+/// A folder that is not there yet is made from the list, inside the one the
+/// keys were on, and the entry goes into it.
+#[gpui::test]
+fn a_folder_is_made_from_the_list(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    app.edit_entry(cx, "Mailbox");
+    app.open_places(cx);
+    app.keys(cx, "down shift-cmd-n");
+    assert!(
+        app.list_is_open(cx),
+        "it asks for the name in the same place"
+    );
+    app.typed(cx, "Letters");
+    app.keys(cx, "enter");
+    assert!(!app.list_is_open(cx));
+    assert_eq!(app.folder_in_the_form(cx).as_deref(), Some("Letters"));
+    app.keys(cx, "cmd-s");
+    app.state.read_with(cx, |state, _| {
+        let vault = state.open_vault().expect("an open vault");
+        let bank = &vault.snapshot().root.groups[0];
+        let letters = bank.groups.iter().find(|folder| folder.name == "Letters");
+        assert_eq!(letters.expect("the folder").entries.len(), 1);
+    });
+}
+
+/// The mouse on its way over the list does not change where a new folder
+/// goes.
+#[gpui::test]
+fn a_new_folder_goes_beside_the_entry(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Savings");
+    app.open_places(cx);
+    let home = app.at(cx, "fp-drop-row-3").expect("a folder").center();
+    app.see(cx)
+        .simulate_mouse_move(home, None, Modifiers::default());
+    app.with(cx, |view, window, cx| {
+        assert!(matches!(
+            view.editor.as_ref().and_then(|editor| editor.open.as_ref()),
+            Some(Open::Places { at: 3, .. })
+        ));
+        view.pick_place(PlacePick::NewFolder, window, cx);
+    });
+    app.typed(cx, "Cards");
+    app.keys(cx, "enter");
+    let inside = app.state.read_with(cx, |state, _| {
+        let vault = state.open_vault().expect("an open vault");
+        let bank = &vault.snapshot().root.groups[0];
+        bank.groups.iter().any(|folder| folder.name == "Cards")
+    });
+    assert!(inside);
+}
+
+/// Another kind keeps what was typed, and the arrow takes it back.
+#[gpui::test]
+fn the_kind_is_chosen_and_taken_back(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.with(cx, |view, window, cx| {
+        view.open_kinds(Some(0), window, cx);
+    });
+    app.keys(cx, "down enter");
+    assert_eq!(app.kind(cx), EditKind::Note);
+    assert!(app.focus_of(cx, |focus| &focus.kinds));
+    assert_eq!(app.value(cx, EntryField::Password), "pw-mail", "it is kept");
+    app.with(cx, |view, window, cx| {
+        view.take_change_back(&FormField::Kind, window, cx);
+    });
+    assert_eq!(app.kind(cx), EditKind::Login);
+    assert!(app.form(cx, |form| form.changes().is_empty()));
+}
+
+/// Each choice of a rule makes a password by it, and the rule is remembered
+/// for entries of this kind only.
+#[gpui::test]
+fn a_rule_is_remembered_for_its_kind(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.with(cx, |view, window, cx| {
+        view.open_rule(Some(0), window, cx);
+        view.pick_rule(RulePick::Kind(RuleRow::Digits), window, cx);
+        view.pick_rule(RulePick::Length(9), window, cx);
+    });
+    let password = app.value(cx, EntryField::Password);
+    assert_eq!(password.len(), 9);
+    assert!(password.bytes().all(|byte| byte.is_ascii_digit()));
+    assert!(app.list_is_open(cx), "there may be more to choose");
+    let rule = |cx: &mut TestAppContext, kind| {
+        cx.update(|cx| {
+            let settings = SettingsStore::handle(cx);
+            settings.read(cx).get().password_rules.get(kind).kind()
+        })
+    };
+    assert_eq!(rule(cx, EditKind::Login), RuleKind::Digits);
+    assert_ne!(rule(cx, EditKind::Server), RuleKind::Digits);
+    app.keys(cx, "escape");
+    assert!(app.focus_of(cx, |focus| &focus.rule));
+}
+
+/// The choices of a field, by keyboard.
+#[gpui::test]
+fn a_role_is_picked_from_its_list(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.edit_entry(cx, "NHQ 100");
+    let role = FormField::from(EntryField::Extra("SAP_ROLE".into()));
+    let key = Key::Field(role.clone());
+    app.with(cx, |view, window, cx| {
+        view.go_to_field(&key, window, cx);
+    });
+    app.tap(cx, "enter");
+    assert!(app.list_is_open(cx), "Return opens it");
+    app.keys(cx, "home enter");
+    assert_eq!(app.value(cx, role), "SBX");
+    assert!(app.cursor_is_in(cx, key), "the focus is back at the field");
+}
+
+/// Something else in front, or a dialog over the window: no list is left.
+#[gpui::test]
+fn a_list_does_not_wait_behind_another_window(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.open_places(cx);
+    app.see(cx).deactivate_window();
+    cx.run_until_parked();
+    assert!(!app.list_is_open(cx));
+}

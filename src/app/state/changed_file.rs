@@ -15,8 +15,9 @@
 //! 4. Only where nothing says which side is newer does the person decide. The
 //!    question comes up after their own save, and only where they see it and
 //!    nothing else is in the way: not without a visible main window, not over
-//!    an open dialog, not for a vault behind another one, and never behind the
-//!    lock. Until then the save counts as failed.
+//!    an open dialog, not while they type in an entry, not for a vault behind
+//!    another one, and never behind the lock. Until then the save counts as
+//!    failed.
 //! 5. While the question is up, no other save of the vault runs and no sync
 //!    changes it. The answer goes into the vault first and into the file
 //!    second, so whatever happens next comes on top of it.
@@ -185,7 +186,7 @@ impl AppState {
             &report,
             in_front && somebody_sees_it,
             merge.sync_after,
-            self.overlay.is_active(),
+            self.overlay.is_active() || self.has_an_unsaved_form(cx),
         );
         if plan == RemoteMergePlan::AutoMerge {
             let merged = apply_picks(
