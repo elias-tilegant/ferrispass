@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 use gpui::{Action, ClickEvent, Context, Window};
 
 use super::{MainView, Told};
-use crate::app::actions::EditEntry;
 use crate::app::services::settings::SettingsStore;
 use crate::i18n::fmt;
 use crate::keepass::MutationError;
@@ -120,7 +119,7 @@ impl MainView {
             Does::SignIn => self.sign_in(key, cx),
             Does::OpenWebsite => self.open_website(key, cx),
             Does::CopyPassword => self.copy(key, FieldId::Password, window, cx),
-            Does::Complete => self.hand_on(&EditEntry, window, cx),
+            Does::Complete => self.edit_shown(window, cx),
             Does::Restore => {
                 self.restore(key, window, cx);
             }
@@ -139,7 +138,7 @@ impl MainView {
     /// Runs a command as its key would, from the root of the window: there
     /// the entry is handed over to the old window's code (`commands.rs`).
     pub(super) fn hand_on(
-        &self,
+        &mut self,
         command: &dyn Action,
         window: &mut Window,
         cx: &mut Context<Self>,

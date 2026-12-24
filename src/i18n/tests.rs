@@ -1619,7 +1619,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 3] = [
+const MEANT_ALIKE: [&[&str]; 4] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not.
@@ -1628,6 +1628,8 @@ const MEANT_ALIKE: [&[&str]; 3] = [
     &["editor.check.missing", "msg.sap_missing_sysnr"],
     // A file and a key, and what each should have been.
     &["editor.check.no_key", "lock.error.not_a_vault"],
+    // A password that was changed elsewhere too is kept, any other value not.
+    &["main.edit.yours_applies", "main.edit.yours_applies_field"],
 ];
 
 /// How many words two texts may share at their start before they count as

@@ -21,7 +21,7 @@ src/
 │               a window: the form and its changes, the fields of each kind
 │               of entry, its files, the folders to choose from, which
 │               values can't be right, rules for new passwords, and what it
-│               says.
+│               says. Its window is `ui/windows/main/edit/`.
 ├── domain/     Vault types the UI renders - VaultSnapshot, VaultEntry,
 │               VaultGroup. Decrypted, and not secret-free: a protected custom
 │               field's value is cleartext here, same trust zone as the

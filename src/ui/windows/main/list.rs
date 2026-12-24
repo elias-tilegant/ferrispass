@@ -575,7 +575,7 @@ impl RowsPane {
         };
         let main = main.read(cx);
         let drawn = row_part(row_id("main-row", row), row, main.vault_name())
-            .selected(main.vm.selected() == Some(&row.key))
+            .selected(main.marked_row() == Some(&row.key))
             .list_focused(main.list_has_focus(window, cx))
             .in_list(&main.list_focus)
             .place(measured.places[at], measured.entries)
@@ -606,11 +606,11 @@ impl Render for RowsPane {
             Rc::ptr_eq(&measured.items, &list.items) && measured.text_size == text_size
         });
         let measured = (!known).then(|| Measured::of(&list.items, text_size));
-        let selected = main.vm.selected().and_then(|key| list.position(key));
+        let selected = main.marked_row().and_then(|key| list.position(key));
         let focus = main.list_focus.clone();
         let empty = list.rows().next().is_none();
         if let Some(measured) = measured {
-            let was_at = main.vm.selected().and_then(|key| self.seen_at(key));
+            let was_at = main.marked_row().and_then(|key| self.seen_at(key));
             let is_at = selected.map(|at| measured.edges[at]);
             // The selected row was in view and has another place now: its
             // entry got a new name, or a sync put others before it.

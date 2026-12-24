@@ -296,7 +296,18 @@ pub(crate) fn quit_waits_for_a_save(cx: &mut App) -> bool {
 /// Returns `true` when the caller must stand down. The first attempt arms the
 /// discard banner in the editor and refuses; repeating the gesture goes
 /// through, the same two-step Escape has always used.
-fn block_lifecycle_action_over_dirty_editor(window: Option<&mut Window>, cx: &mut App) -> bool {
+///
+/// The editor of the new main window asks in its own bar. It does `then` once
+/// it has an answer, so nobody has to repeat anything.
+fn block_lifecycle_action_over_dirty_editor(
+    window: Option<&mut Window>,
+    then: fn(&mut App),
+    cx: &mut App,
+) -> bool {
+    let asks = super::with_shared_shell(cx, |shell, cx| shell.unsaved_entry_holds_back(then, cx));
+    if asks == Some(true) {
+        return true;
+    }
     if super::with_shared_shell(cx, |shell, cx| shell.entry_draft_blocks_close(cx)) != Some(true) {
         return false;
     }
@@ -307,12 +318,17 @@ fn block_lifecycle_action_over_dirty_editor(window: Option<&mut Window>, cx: &mu
 
 fn request_quit(cx: &mut App) -> bool {
     if block_lifecycle_action_while_saving(None, cx)
-        || block_lifecycle_action_over_dirty_editor(None, cx)
+        || block_lifecycle_action_over_dirty_editor(None, quit_again, cx)
     {
         return false;
     }
     quit(cx);
     true
+}
+
+/// Quit, asked for a second time once the editor has its answer.
+fn quit_again(cx: &mut App) {
+    request_quit(cx);
 }
 
 /// Quit once nothing holds it back.
@@ -368,7 +384,7 @@ pub(crate) fn request_window_close(window: &mut Window, cx: &mut App) -> bool {
     if block_lifecycle_action_while_saving(Some(window), cx) {
         return false;
     }
-    if block_lifecycle_action_over_dirty_editor(Some(window), cx) {
+    if block_lifecycle_action_over_dirty_editor(Some(window), close_again, cx) {
         return false;
     }
     remember_window_geometry(window, cx);
@@ -378,6 +394,13 @@ pub(crate) fn request_window_close(window: &mut Window, cx: &mut App) -> bool {
     cx.hide();
     // Always veto the platform close. The window stays alive behind the hide.
     false
+}
+
+/// Closing the main window, once its editor has its answer.
+fn close_again(cx: &mut App) {
+    if let Some(main) = main_window(cx) {
+        let _ = main.update(cx, |_root, window, cx| request_window_close(window, cx));
+    }
 }
 
 /// The windows whose geometry was stored, on this thread, for the tests:
@@ -480,7 +503,8 @@ pub fn init(cx: &mut App) {
         if block_lifecycle_action_while_saving(None, cx) {
             return;
         }
-        if block_lifecycle_action_over_dirty_editor(None, cx) {
+        let again = |cx: &mut App| cx.dispatch_action(&RestartToUpdate);
+        if block_lifecycle_action_over_dirty_editor(None, again, cx) {
             return;
         }
         restart(cx);

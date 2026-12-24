@@ -5,6 +5,7 @@ use gpui::SharedString;
 
 use super::index::ListKind;
 use super::landscape::SystemRole;
+use crate::app::kinds::SapRole;
 use crate::tr;
 
 /// The kind of an entry: "SAP system", "Login" for one with a website, "Note"
@@ -44,6 +45,11 @@ pub(super) fn role(role: SystemRole) -> SharedString {
         SystemRole::PreProduction => tr!("main.role.pre_production"),
         SystemRole::Production => tr!("glossary.role_in_a_list.production"),
     }
+}
+
+/// The same for a role as an entry has it.
+pub fn role_word(of: SapRole) -> SharedString {
+    role(of.into())
 }
 
 /// A role as the kind of the system: "Production system".

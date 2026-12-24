@@ -1,0 +1,560 @@
+//! The editor of an entry, which stands in the place of its page.
+//!
+//! What is in the form, what counts as a change, what may be saved and every
+//! sentence about it is the model's, `app::editor`. Here is what a window
+//! adds: the inputs, the lists over them, the focus and the ways out.
+//!
+//! The rules it keeps:
+//!
+//! 1. Only what a person types goes from an input into the form. What an
+//!    input shows is never read back by itself, so a value that is only
+//!    looked at stays as it is, down to its last blank.
+//! 2. A secret is in an input only while somebody is in that field, and in a
+//!    text on the page only while its eye is open. Neither lasts longer than
+//!    the window is in front with nothing over it.
+//! 3. The fields stay where they are while somebody types. The form is laid
+//!    out anew when they are done with a field, or after a press.
+//! 4. A value is judged when the cursor leaves its field.
+//! 5. Whoever would lose something is asked before the editor closes, and
+//!    then gets where they wanted to go ([`MainView::leave_then`]). A lock
+//!    that comes by itself asks nobody.
+
+mod boxes;
+mod dates;
+mod draw;
+mod fields;
+mod leave;
+mod lists;
+mod save;
+
+use std::cell::Cell;
+use std::time::Instant;
+
+use gpui::{
+    AppContext as _, Context, Entity, FocusHandle, ScrollHandle, SharedString, Subscription, Task,
+    Window,
+};
+use gpui_component::input::InputState;
+use zeroize::Zeroizing;
+
+use super::MainView;
+use crate::app::EditorState;
+use crate::app::editor::{EditKind, EditSession, FormField, Slot};
+use crate::app::read::SnapshotId;
+use crate::app::services::settings::SettingsStore;
+use crate::i18n::current_language;
+use crate::keepass::password_rule::PasswordRule;
+use crate::keepass::{Deleted, EntryField, FieldQuestion};
+use crate::ui::ds::components::main_window::HangRoom;
+use crate::ui::vm::main::EntryKey;
+use boxes::FieldBox;
+use leave::Then;
+use lists::Open;
+use save::Saving;
+
+/// What can have the cursor. An own field goes by a number that it keeps: its
+/// row changes when another one is removed, and its name when somebody types.
+#[derive(Clone, PartialEq, Eq)]
+enum Key {
+    Field(FormField),
+    OwnName(usize),
+    OwnValue(usize),
+}
+
+impl From<EntryField> for Key {
+    fn from(field: EntryField) -> Self {
+        Self::Field(field.into())
+    }
+}
+
+/// A field as it stands on the page.
+struct Shown {
+    slot: Slot,
+    /// The number of an own field.
+    number: Option<usize>,
+}
+
+/// An own field: its number, and what it was found by the last time.
+struct Own {
+    number: usize,
+    row: usize,
+    name: String,
+}
+
+/// The form and everything around it.
+pub(super) struct Editor {
+    /// Which editor of this view it is, for what comes back later.
+    number: usize,
+    session: EditSession,
+    /// The entry, once it is in the vault.
+    entry: Option<EntryKey>,
+    state: EditorState,
+    /// What the vault had for the last save of this editor.
+    saving: Option<Saving>,
+
+    /// The fields as they were laid out last.
+    lines: Vec<Vec<Shown>>,
+    boxes: Vec<FieldBox>,
+    own: Vec<Own>,
+    /// How many boxes and own fields there have been.
+    numbers: usize,
+    /// What each field was called when it was last on the page, for one that
+    /// was removed.
+    labels: Vec<(FormField, SharedString)>,
+
+    /// The field somebody is in, and the last one somebody was in.
+    cursor: Option<Key>,
+    last: Option<Key>,
+    /// The field to scroll to once it is drawn.
+    bring: Cell<Option<usize>>,
+    /// The fields the cursor has left with something wrong in them.
+    judged: Vec<Key>,
+    /// The secret whose eye is open, and the other version whose is.
+    shown: Option<Key>,
+    other_shown: Option<EntryField>,
+    /// A date nobody can read. The form still has the one before it.
+    odd_date: Option<Zeroizing<String>>,
+    /// The hidden secret somebody has begun to replace, as it was.
+    replaced: Option<(Key, Zeroizing<String>)>,
+
+    /// The password before the die was thrown, for ⌘Z.
+    before_roll: Option<Zeroizing<String>>,
+    /// Nothing was typed since the last roll.
+    rolled_last: bool,
+    rule: PasswordRule,
+
+    open: Option<Open>,
+    /// Where somebody wants to go, while they are asked whether to save.
+    asks: Option<Then>,
+    questions: Vec<FieldQuestion>,
+    /// The entry was deleted while it was edited.
+    deleted: Option<Deleted>,
+    /// From when on a press answers one of these three. One that was on its
+    /// way when the question came up does not.
+    answers_from: Option<Instant>,
+    /// Why nothing was saved, for what the model calls an error.
+    refused: Option<SharedString>,
+    /// Something was changed since the last save.
+    touched: bool,
+
+    room: HangRoom,
+    scroll: ScrollHandle,
+    folder_search: Entity<InputState>,
+    focus: Handles,
+    /// Whether the page was narrow when the inputs got their gray words.
+    narrow: Option<bool>,
+    /// What the vault says about the choices: the lines of its systems, and
+    /// whether somebody works with servers and systems here.
+    system_lines: Vec<SharedString>,
+    works: bool,
+    _hides: Option<Task<()>>,
+    _searches: Subscription,
+}
+
+/// The focus of everything in the editor that opens a list or is one. The
+/// fields have their own.
+struct Handles {
+    kinds: FocusHandle,
+    kind_list: FocusHandle,
+    place: FocusHandle,
+    place_list: FocusHandle,
+    die: FocusHandle,
+    rule: FocusHandle,
+    rule_list: FocusHandle,
+    pick_list: FocusHandle,
+    keep: FocusHandle,
+    save: FocusHandle,
+}
+
+impl Handles {
+    fn new(cx: &mut Context<MainView>) -> Self {
+        let focus = || cx.focus_handle();
+        Self {
+            kinds: focus(),
+            kind_list: focus(),
+            place: focus(),
+            place_list: focus(),
+            die: focus(),
+            rule: focus(),
+            rule_list: focus(),
+            pick_list: focus(),
+            keep: focus(),
+            save: focus(),
+        }
+    }
+}
+
+impl Editor {
+    fn new(
+        number: usize,
+        session: EditSession,
+        rule: PasswordRule,
+        window: &mut Window,
+        cx: &mut Context<MainView>,
+    ) -> Self {
+        let folder_search = cx.new(|cx| InputState::new(window, cx));
+        let searches = cx.subscribe_in(&folder_search, window, |main, _, event, window, cx| {
+            main.folder_was_typed(event, window, cx);
+        });
+        Self {
+            number,
+            session,
+            entry: None,
+            state: EditorState::InFile,
+            saving: None,
+            lines: Vec::new(),
+            boxes: Vec::new(),
+            own: Vec::new(),
+            numbers: 0,
+            labels: Vec::new(),
+            cursor: None,
+            last: None,
+            bring: Cell::new(None),
+            judged: Vec::new(),
+            shown: None,
+            other_shown: None,
+            odd_date: None,
+            replaced: None,
+            before_roll: None,
+            rolled_last: false,
+            rule,
+            open: None,
+            asks: None,
+            questions: Vec::new(),
+            deleted: None,
+            answers_from: None,
+            refused: None,
+            touched: false,
+            room: HangRoom::default(),
+            scroll: ScrollHandle::new(),
+            folder_search,
+            focus: Handles::new(cx),
+            narrow: None,
+            system_lines: Vec::new(),
+            works: false,
+            _hides: None,
+            _searches: searches,
+        }
+    }
+
+    /// Lays the fields out as the form has them now. The numbers of the own
+    /// fields go along with them.
+    fn lay_out(&mut self, vault: Option<SnapshotId>) {
+        self.entry = vault
+            .zip(self.session.entry_id())
+            .map(|(vault, id)| EntryKey::new(vault.session(), id));
+        let lines = self.session.lines();
+        let own = lines.iter().flatten();
+        let own: Vec<_> = own
+            .filter_map(|slot| Some((slot.own?, slot.label.clone())))
+            .collect();
+        self.own = follow(std::mem::take(&mut self.own), &own, &mut self.numbers);
+        let number = |slot: &Slot| {
+            let own = self.own.iter().find(|own| Some(own.row) == slot.own)?;
+            Some(own.number)
+        };
+        self.lines = lines
+            .into_iter()
+            .map(|line| {
+                line.into_iter()
+                    .map(|slot| Shown {
+                        number: number(&slot),
+                        slot,
+                    })
+                    .collect()
+            })
+            .collect();
+        for shown in self.lines.iter().flatten() {
+            let label = SharedString::from(shown.slot.label.clone());
+            let known = self
+                .labels
+                .iter_mut()
+                .find(|(field, _)| *field == shown.slot.field);
+            match known {
+                Some((_, known)) => *known = label,
+                None => self.labels.push((shown.slot.field.clone(), label)),
+            }
+        }
+    }
+
+    fn name() -> Key {
+        EntryField::Title.into()
+    }
+
+    /// The row of an own field.
+    fn row(&self, number: usize) -> Option<usize> {
+        let own = self.own.iter().find(|own| own.number == number)?;
+        Some(own.row)
+    }
+
+    /// What a field holds, as its input shows it.
+    fn text(&self, key: &Key) -> Zeroizing<String> {
+        let extra = |number| {
+            let row = self.row(number)?;
+            self.session.fields().custom_fields.get(row)
+        };
+        match key {
+            Key::Field(FormField::Entry(EntryField::Expires)) => match &self.odd_date {
+                Some(typed) => typed.clone(),
+                None => {
+                    let day = self.session.valid_until();
+                    let day = day.map(|day| dates::written(day, current_language()));
+                    Zeroizing::new(day.unwrap_or_default())
+                }
+            },
+            Key::Field(field) => self.session.text(field.clone()),
+            Key::OwnName(number) => {
+                let name = extra(*number).map(|extra| extra.key.clone());
+                Zeroizing::new(name.unwrap_or_default())
+            }
+            Key::OwnValue(number) => {
+                let value = extra(*number).map(|extra| extra.value.clone());
+                Zeroizing::new(value.unwrap_or_default())
+            }
+        }
+    }
+
+    /// Everything that differs from the file. A date nobody can read is in no
+    /// form yet, and still something somebody typed.
+    fn changes(&self) -> Vec<FormField> {
+        let mut changes = self.session.changes();
+        let date = FormField::from(EntryField::Expires);
+        if self.odd_date.is_some() && !changes.contains(&date) {
+            changes.push(date);
+        }
+        changes
+    }
+
+    /// Whether closing the editor now would lose something. What was saved
+    /// and is not in the file yet stays in the vault, and a new entry has a
+    /// name from the search that nobody typed in here.
+    fn would_lose(&self) -> bool {
+        self.touched && (self.session.is_unsaved() || !self.changes().is_empty())
+    }
+}
+
+/// The own fields at `rows`, each with its row and its name, with the numbers
+/// they had. The name tells most of them. One that got another name is the
+/// one that is left over.
+fn follow(mut known: Vec<Own>, rows: &[(usize, String)], numbers: &mut usize) -> Vec<Own> {
+    let mut found: Vec<Option<usize>> = vec![None; rows.len()];
+    type Test = fn(&Own, &(usize, String)) -> bool;
+    let tests: [Test; 3] = [
+        |own, (row, name)| own.row == *row && own.name == *name,
+        |own, (_, name)| own.name == *name,
+        |_, _| true,
+    ];
+    for is_it in tests {
+        for (found, row) in found.iter_mut().zip(rows) {
+            if found.is_none()
+                && let Some(at) = known.iter().position(|own| is_it(own, row))
+            {
+                *found = Some(known.remove(at).number);
+            }
+        }
+    }
+    rows.iter()
+        .zip(found)
+        .map(|((row, name), number)| Own {
+            number: number.unwrap_or_else(|| {
+                *numbers += 1;
+                *numbers
+            }),
+            row: *row,
+            name: name.clone(),
+        })
+        .collect()
+}
+
+impl MainView {
+    /// The entry that is edited, once it is in the vault.
+    pub(super) fn edited(&self) -> Option<EntryKey> {
+        self.editor.as_ref()?.entry.clone()
+    }
+
+    pub(super) fn is_editing(&self) -> bool {
+        self.editor.is_some()
+    }
+
+    /// Whether the cursor is in a field of the form.
+    pub(super) fn is_typing(&self) -> bool {
+        let editor = self.editor.as_ref();
+        editor.is_some_and(|editor| editor.cursor.is_some())
+    }
+
+    /// Opens the entry that is shown in the editor, with the cursor at the end
+    /// of its name.
+    pub(super) fn edit_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_editing() {
+            return;
+        }
+        let Some(key) = self.live_or_say(cx) else {
+            return;
+        };
+        let Some(session) = self.state.read(cx).open_editor(key.as_str()) else {
+            return;
+        };
+        // The page is about this entry from now on, also when the list goes on
+        // to another one by itself.
+        self.vm.pick(&key);
+        self.begin(session, window, cx);
+    }
+
+    /// The same, with the list of the places open.
+    pub(super) fn move_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit_shown(window, cx);
+        if self.is_editing() {
+            self.open_places(window, cx);
+        }
+    }
+
+    /// A new entry, once the one that is edited is closed. `with_a_password`
+    /// has one made for it at once.
+    pub(crate) fn begin_new_entry(
+        &mut self,
+        with_a_password: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let begins = move |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            main.edit_new(window, cx);
+            if with_a_password && main.is_editing() {
+                main.roll(window, cx);
+                main.go_to_field(&Editor::name(), window, cx);
+            }
+        };
+        self.leave_then(begins, window, cx);
+    }
+
+    /// Opens an empty form, with what was searched for as its name and the
+    /// folder that is shown as its place.
+    fn edit_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (title, folder) = self.of_a_new_entry();
+        let folder = folder.unwrap_or_else(|| self.top_folder(cx));
+        let session = self
+            .state
+            .read(cx)
+            .open_new_editor(EditKind::Login, &folder);
+        let Some(mut session) = session else {
+            return;
+        };
+        if !title.is_empty() {
+            session.set_text(EntryField::Title, &title);
+        }
+        self.begin(session, window, cx);
+    }
+
+    /// The id of the vault itself, for an entry without a folder.
+    fn top_folder(&self, cx: &gpui::App) -> String {
+        let vault = self.state.read(cx).open_vault();
+        vault.map_or_else(String::new, |vault| vault.snapshot().root.id.clone())
+    }
+
+    fn begin(&mut self, mut session: EditSession, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu(window, cx);
+        self.hide_secrets(cx);
+        self.told = None;
+        self.deleting = None;
+        self.vm.answer_no();
+        self.editors += 1;
+        let rule = self.rule_for(session.kind(), cx);
+        // An edit of this entry may still wait for its file.
+        let state = self.state.read(cx).editor_state(&mut session);
+        let mut editor = Editor::new(self.editors, session, rule, window, cx);
+        editor.state = state;
+        editor.learn(self.state.read(cx));
+        self.editor = Some(editor);
+        self.lay_out_form(window, cx);
+        self.go_to_field(&Editor::name(), window, cx);
+        self.settle(window, cx);
+        self.draw_all(cx);
+    }
+
+    /// The rule for the next password of an entry of this kind.
+    fn rule_for(&self, kind: EditKind, cx: &mut Context<Self>) -> PasswordRule {
+        let settings = SettingsStore::handle(cx);
+        settings.read(cx).get().password_rules.get(kind)
+    }
+
+    /// The form changed by something else than typing.
+    fn form_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editor) = &mut self.editor {
+            editor.touched = true;
+            editor.refused = None;
+        }
+        self.lay_out_form(window, cx);
+    }
+
+    /// Lays the form out and brings the inputs in line with it.
+    fn lay_out_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let narrow = self.shape(window, cx).narrow();
+        if let Some(editor) = &mut self.editor {
+            editor.lay_out(self.session);
+            editor.renew_boxes(window, cx);
+            editor.say_in_gray(narrow, window, cx);
+        }
+        self.draw_page(cx);
+    }
+
+    fn draw_page(&self, cx: &mut Context<Self>) {
+        self.page_pane.update(cx, |_, cx| cx.notify());
+    }
+
+    /// Lets go of the form. Whatever takes its place is drawn with the next
+    /// frame.
+    fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor = None;
+        self.settle(window, cx);
+        self.draw_all(cx);
+    }
+
+    /// The state changed while the form is open: a save got to the file or did
+    /// not.
+    pub(super) fn editor_hears(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.look_at_the_save(window, cx);
+        self.draw_page(cx);
+    }
+
+    /// Something lies over the window, or another app is in front.
+    pub(super) fn cover_the_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor.is_none() {
+            return;
+        }
+        self.hide_in_the_editor(cx);
+        self.close_list(false, window, cx);
+    }
+
+    /// Where the entry the page shows is, for the row that is marked in the
+    /// list. A new entry has none.
+    pub(super) fn marked_row(&self) -> Option<&EntryKey> {
+        match &self.editor {
+            Some(editor) => editor.entry.as_ref(),
+            None => self.vm.selected(),
+        }
+    }
+
+    /// ⌘Z. A throw of the die comes back at once. What was typed is the
+    /// input's to take back, and a secret that was replaced is there again
+    /// once nothing of the new one is left.
+    pub(super) fn undo_in_the_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.undo_roll(window, cx) {
+            return true;
+        }
+        cx.defer_in(window, |main, _, cx| main.undone_in_a_secret(cx));
+        false
+    }
+
+    /// Puts the cursor into a field, at its end.
+    fn go_to_field(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editor) = &mut self.editor {
+            editor.go_to(key, window, cx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

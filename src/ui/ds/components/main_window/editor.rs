@@ -49,6 +49,7 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, tabular_figures, u};
+use crate::ui::widgets::secret_input::protected_context_menu;
 
 /// The text in a field starts this far from its edge, in pixels, and so the
 /// field starts this far before the axis.
@@ -369,6 +370,7 @@ pub struct EditField {
     name: SharedString,
     content: Content,
     identifier: bool,
+    uncopied: bool,
     look: FieldLook,
     /// The style of the name of the entry.
     style: Option<TextStyle>,
@@ -425,6 +427,7 @@ impl EditField {
             name,
             content,
             identifier: false,
+            uncopied: false,
             look: FieldLook::default(),
             style: None,
             wrong: false,
@@ -446,6 +449,13 @@ impl EditField {
     /// A host or a number, in mono.
     pub fn identifier(mut self) -> Self {
         self.identifier = true;
+        self
+    }
+
+    /// A secret that can be seen while it is typed. Copy and Cut do nothing in
+    /// this field, or it would stay on the clipboard.
+    pub fn uncopied(mut self) -> Self {
+        self.uncopied = true;
         self
     }
 
@@ -590,8 +600,10 @@ impl RenderOnce for EditField {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let list = self.picks.take().and_then(|picks| {
             let chevron = picks.chevron(&self.id, &self.name).in_field();
-            self.ends.push(chevron.into_any_element());
-            picks.list(&self.id, self.name.clone(), self.width, window, cx)
+            // What takes the field away is the last.
+            let at = if picks.is_menu() { 0 } else { self.ends.len() };
+            self.ends.insert(at, chevron.into_any_element());
+            picks.list(&self.id, self.name.clone(), self.width, None, window, cx)
         });
         let empty = match &self.content {
             Content::Text(state) => state.read(cx).value().is_empty(),
@@ -621,8 +633,15 @@ impl RenderOnce for EditField {
                 let input = input
                     .p_0()
                     .text_style(style)
-                    .when(ghost, |input| input.font_weight(FontWeight::NORMAL));
+                    .when(ghost, |input| input.font_weight(FontWeight::NORMAL))
+                    .when(self.uncopied, |input| {
+                        input.context_menu(|_, _, _| protected_context_menu().into())
+                    });
                 let input = div()
+                    .when(self.uncopied, |this| {
+                        this.capture_action(|_: &input::Copy, _, cx| cx.stop_propagation())
+                            .capture_action(|_: &input::Cut, _, cx| cx.stop_propagation())
+                    })
                     .relative()
                     .text_style(style)
                     .child(input)
@@ -1027,7 +1046,7 @@ impl RenderOnce for SelectField {
         let id = press.id.clone();
         let list = self
             .picks
-            .and_then(|picks| picks.list(&id, press.name.clone(), self.width, window, cx));
+            .and_then(|picks| picks.list(&id, press.name.clone(), self.width, None, window, cx));
         let undo = self.change.tool(&id, &press.name);
         // Under everything the field shows and beside its arrow, not around
         // it: VoiceOver does not look for a button inside of a pick.

@@ -29,13 +29,14 @@ use super::super::die::Die;
 use super::EntryShape;
 use super::control::{Press, QuietVerb, Tool, VerbSize, VerbTone, outside_ring};
 use super::drop_list::{Hands, HangRoom, Hangs, cover, hang};
+use super::edit_picks::Picks;
 use super::edit_rule::{Hung, RuleHandler, RuleList, RulePick};
 use super::editor::{
     CLOSE, Change, EditField, EditPart, Framed, HiddenField, INSET, MakeInput, close_ring, ends,
     frame, sized,
 };
 use super::field_line::{DOT_GAP, DOTS, card_number, dots_with_room, secret_colors};
-use super::name::tip;
+use super::name::{tip, wrapped};
 use super::nodes::spoken;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
@@ -144,6 +145,7 @@ pub struct PasswordField {
     wrong: bool,
     change: Change,
     tools: Vec<AnyElement>,
+    menu: Option<Picks>,
     rule: Option<RuleList>,
     ringed: (bool, bool),
     room: Option<HangRoom>,
@@ -183,6 +185,7 @@ impl PasswordField {
             wrong: false,
             change: Change::None,
             tools: Vec::new(),
+            menu: None,
             rule: None,
             ringed: (false, false),
             room: None,
@@ -296,6 +299,13 @@ impl PasswordField {
     /// See [`EditField::tool`]. It stands behind the eye.
     pub fn tool(mut self, tool: Tool) -> Self {
         self.tools.push(tool.in_field().into_any_element());
+        self
+    }
+
+    /// What can be done with the field, [`Picks::menu`]. It stands behind the
+    /// eye.
+    pub fn menu(mut self, menu: Picks) -> Self {
+        self.menu = Some(menu);
         self
     }
 
@@ -681,7 +691,13 @@ impl RenderOnce for PasswordField {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let rule = self.rule.take();
         let eye = self.eye().map(IntoElement::into_any_element);
-        let own = std::mem::take(&mut self.tools);
+        let mut own = std::mem::take(&mut self.tools);
+        let menu = self.menu.take().and_then(|menu| {
+            let dots = menu.chevron(&self.id, &self.label).in_field();
+            own.insert(0, dots.into_any_element());
+            let below = Some(dimension::SPACE_6);
+            menu.list(&self.id, self.label.clone(), None, below, window, cx)
+        });
         let roll = self.roll(window, cx).map(IntoElement::into_any_element);
         let chevron = self.chevron(rule.is_some(), window, cx);
         let chevron = chevron.map(IntoElement::into_any_element);
@@ -734,17 +750,21 @@ impl RenderOnce for PasswordField {
             })
             .child(field)
             .children(list)
+            // The field may have taken a second line.
+            .children(menu.map(|menu| div().absolute().left_0().right_0().bottom_0().child(menu)))
     }
 }
 
-/// The password that was saved elsewhere while the same one was changed here,
-/// under its field. It is hidden and has an eye of its own.
+/// The value that was saved elsewhere while the same field was changed here,
+/// under its field. A secret is hidden and has an eye of its own.
 #[derive(IntoElement)]
 pub struct OtherVersion {
     id: ElementId,
     shape: EntryShape,
     words: SharedString,
     field: SharedString,
+    /// The value, if it is no secret.
+    open: Option<SharedString>,
     secret: Option<(Zeroizing<String>, MadeOf)>,
     number: bool,
     assistive: bool,
@@ -767,12 +787,20 @@ impl OtherVersion {
             shape,
             words: words.into(),
             field: field.into(),
+            open: None,
             secret: None,
             number: false,
             assistive: false,
             on_eye: None,
             take: take.size(VerbSize::Field).tone(VerbTone::Primary),
         }
+    }
+
+    /// The value is no secret, and there are no dots: a user, an address. It
+    /// is empty where `words` say everything.
+    pub fn open(mut self, value: impl Into<SharedString>) -> Self {
+        self.open = Some(value.into());
+        self
     }
 
     /// See [`PasswordField::revealed`].
@@ -812,7 +840,7 @@ impl RenderOnce for OtherVersion {
             .map(|(secret, made_of)| as_number(secret, made_of, number));
         // "Password, from 10:41" is what the eye shows.
         let name = format!("{}, {}", self.field, self.words);
-        let state = if self.secret.is_some() {
+        let state = if self.secret.is_some() || self.open.is_some() {
             name.clone()
         } else {
             format!("{name}, {}", tr!("a11y.hidden"))
@@ -821,8 +849,10 @@ impl RenderOnce for OtherVersion {
             .secret
             .as_ref()
             .filter(|_| self.assistive)
-            .map(|(secret, _)| SharedString::from(secret.as_str().to_string()));
-        let eye = self.on_eye.map(|handler| {
+            .map(|(secret, _)| SharedString::from(secret.as_str().to_string()))
+            .or_else(|| self.open.clone().filter(|value| !value.is_empty()));
+        let on_eye = self.on_eye.filter(|_| self.open.is_none());
+        let eye = on_eye.map(|handler| {
             let (icon, words) = if self.secret.is_some() {
                 (FpIcon::EyeOff, tr!("main.field.hide", field = name))
             } else {
@@ -832,11 +862,17 @@ impl RenderOnce for OtherVersion {
                 .in_field()
                 .on_click(move |event, window, cx| handler(event, window, cx))
         });
-        let shown = match &self.secret {
-            Some((secret, made_of)) => shown_secret(secret, *made_of, colors),
-            None if shape.stacked() => dots_with_room(FEW, 3., colors),
-            None if shape.narrow() => dots_with_room(DOTS, CLOSE, colors),
-            None => dots_with_room(DOTS, DOT_GAP, colors),
+        let shown = match (&self.secret, self.open) {
+            (_, Some(value)) => div()
+                .debug_selector(|| "fp-other-open".into())
+                .min_w(px(0.))
+                .text_style(TextStyle::Body)
+                .text_color(colors.text_primary.hsla)
+                .child(wrapped(value)),
+            (Some((secret, made_of)), _) => shown_secret(secret, *made_of, colors),
+            _ if shape.stacked() => dots_with_room(FEW, 3., colors),
+            _ if shape.narrow() => dots_with_room(DOTS, CLOSE, colors),
+            _ => dots_with_room(DOTS, DOT_GAP, colors),
         };
         let before = if shape.stacked() {
             dimension::SPACE_6
@@ -1469,6 +1505,27 @@ mod tests {
             // It never starts left of the column.
             assert!(list.left() >= px(0.), "{step:?}: {list:?}");
         }
+    }
+
+    /// A value that is no secret stands there openly, and there is no eye.
+    #[gpui::test]
+    fn the_other_version_of_a_user(cx: &mut TestAppContext) {
+        let said = heard::of(cx, |_, _| {
+            let take = QuietVerb::new("take", "Take this one").on_click(|_, _, _| {});
+            OtherVersion::new("other", EntryShape::default(), "From 10:41", "User", take)
+                .open("mira@example.org")
+                .on_eye(|_, _, _| {})
+                .into_any_element()
+        });
+        let names = heard::names(&said);
+        assert!(names.contains(&"User, From 10:41"), "{names:?}");
+        assert!(
+            !names.iter().any(|name| name.starts_with("Show")),
+            "{names:?}"
+        );
+        let read = said.iter().flat_map(|node| node.texts());
+        let read: Vec<_> = read.collect();
+        assert!(read.iter().any(|text| text.contains("mira@")), "{read:?}");
     }
 
     /// The other version says when it is from and that it is hidden, its eye

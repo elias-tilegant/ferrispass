@@ -71,36 +71,14 @@ main.facts.earlier_versions_short    the main window: the page of an entry
 main.facts.window                    the main window: the page of an entry
 main.start.import                    the main window: a new vault
 main.start.team_vault                the main window: a new vault
-main.password.copy_previous          the main window: the editor
-main.password.done                   the main window: the editor
 main.edit.applies_to                 the main window: the editor
-main.edit.cancel                     the main window: the editor
 main.edit.card_number                the main window: the editor
-main.edit.changes                    the main window: the editor
-main.edit.changes_short              the main window: the editor
-main.edit.close                      the main window: the editor
-main.edit.discard                    the main window: the editor
-main.edit.field_menu                 the main window: the editor
-main.edit.in_days                    the main window: the editor
-main.edit.keep_editing               the main window: the editor
-main.edit.keep_editing_short         the main window: the editor
-main.edit.key_empty                  the main window: the editor
-main.edit.key_empty_short            the main window: the editor
 main.edit.kinds.card                 the main window: the editor
 main.edit.kinds.wifi                 the main window: the editor
-main.edit.name                       the main window: the editor
 main.edit.name_on_card               the main window: the editor
 main.edit.network                    the main window: the editor
 main.edit.network_empty              the main window: the editor
 main.edit.not_needed                 the main window: the editor
 main.edit.only_here                  the main window: the editor
 main.edit.pin                        the main window: the editor
-main.edit.remove                     the main window: the editor
-main.edit.save                       the main window: the editor
-main.edit.save_again                 the main window: the editor
-main.edit.save_first                 the main window: the editor
 main.edit.security_code              the main window: the editor
-main.edit.user_empty                 the main window: the editor
-main.edit.website_empty              the main window: the editor
-main.edit.yours_applies              the main window: the editor
-entry.sap.server_empty               the main window: the editor

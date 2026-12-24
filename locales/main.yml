@@ -632,6 +632,10 @@ main:
     symbols:
       en: Symbols
       de: Sonderzeichen
+    # What the head of the list calls it, once it is copied.
+    previous:
+      en: Previous password
+      de: Voriges Passwort
     copy_previous:
       en: Copy the previous one
       de: Voriges kopieren
@@ -700,6 +704,20 @@ main:
     field_menu:
       en: Rename, hide, remove
       de: Umbenennen, verbergen, entfernen
+    # The rows of that menu. A field that is hidden has "Always show" instead.
+    own:
+      rename:
+        en: Rename
+        de: Umbenennen
+      hide:
+        en: Hide
+        de: Verbergen
+      always_show:
+        en: Always show
+        de: Immer zeigen
+      remove:
+        en: Remove
+        de: Entfernen
     # The chevron at a field somebody types in, with what is often there.
     suggestions:
       en: "Suggestions: %{field}"
@@ -707,7 +725,20 @@ main:
     remove:
       en: Remove %{field}
       de: "%{field} entfernen"
+    # What stands where a field was that somebody took away.
+    removed:
+      en: Removed
+      de: Entfernt
+    removed_one:
+      en: "%{name} removed"
+      de: "%{name} entfernt"
     # What the empty fields say.
+    field_name_empty:
+      en: Name of the field
+      de: Name des Feldes
+    folder_name_empty:
+      en: Name of the folder
+      de: Name des Ordners
     website_empty:
       en: Address, if there is one
       de: Adresse, wenn es eine gibt
@@ -810,6 +841,28 @@ main:
     yours_applies:
       en: "If you save, your password applies.\nThe other one stays under Earlier versions."
       de: "Wenn du sicherst, gilt dein Passwort.\nDas andere bleibt unter Frühere Versionen."
+    yours_applies_field:
+      en: If you save, your value applies.
+      de: Wenn du sicherst, gilt dein Wert.
+    # Why "Save" cannot save yet.
+    nothing_changed:
+      en: Nothing changed yet
+      de: Noch nichts geändert
+    on_its_way:
+      en: Saving…
+      de: Wird gesichert…
+    no_name:
+      en: The name is still missing
+      de: Der Name fehlt noch
+    no_field_name:
+      en: This field needs a name.
+      de: Das Feld braucht einen Namen.
+    odd_date:
+      en: "Write the date like this: %{example}"
+      de: "Schreib das Datum so: %{example}"
+    folder_gone:
+      en: This folder is no longer there. Choose another one.
+      de: Diesen Ordner gibt es nicht mehr. Wähle einen anderen.
 # The question before the first sign-in to a production system since the
 # vault was unlocked. "SAP client" is a word of SAP entries. The system comes
 # with the folders it is in, "Nordhafen AG, SAP, NHP": two customers can both

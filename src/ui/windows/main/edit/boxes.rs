@@ -1,0 +1,763 @@
+//! The inputs of the form, one for each field somebody can type in.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::{
+    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _, Pixels,
+    SharedString, Subscription, Window, px,
+};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
+use zeroize::{Zeroize as _, Zeroizing};
+
+use super::{Editor, Key, MainView, dates};
+use crate::app::editor::{EditKind, FormField};
+use crate::app::kinds::{KEY_ROLE, KEY_SID};
+use crate::i18n::current_language;
+use crate::keepass::EntryField;
+use crate::launch::sap::KEY_HOST;
+use crate::platform::key_repeat;
+use crate::tr;
+use crate::ui::widgets::secret_input::SecretInput;
+
+/// The room a field keeps from the edges of the entry when it is brought into
+/// view.
+const CLEAR: f32 = 24.;
+
+/// The rows of the notes at least, and of an entry that is a note, and how
+/// far both grow before they scroll.
+const ROWS: usize = 2;
+const ROWS_ALONE: usize = 9;
+const ROWS_MOST: usize = 40;
+
+/// What somebody types into, or what opens a list.
+pub(super) enum Body {
+    Line(Entity<InputState>),
+    Area(Entity<TextareaState>),
+    Pick(FocusHandle),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sort {
+    Line,
+    Area(usize),
+    Pick,
+}
+
+/// One field that can have the cursor.
+pub(super) struct FieldBox {
+    pub key: Key,
+    /// For the ids of its elements.
+    pub id: usize,
+    pub body: Body,
+    /// The focus of what opens its list or its menu.
+    pub tool: FocusHandle,
+    sort: Sort,
+    /// It holds a secret, so its input is empty unless somebody is in it.
+    pub secret: bool,
+    /// The input of a secret has had something in it since somebody went in.
+    has_text: bool,
+    /// Where the caret was when its field was last brought into view.
+    caret: usize,
+    /// Where the field was drawn last.
+    pub seen: Rc<Cell<Option<Bounds<Pixels>>>>,
+    _events: Vec<Subscription>,
+}
+
+impl FieldBox {
+    fn new(
+        key: Key,
+        id: usize,
+        sort: Sort,
+        secret: bool,
+        window: &mut Window,
+        cx: &mut Context<MainView>,
+    ) -> Self {
+        let (body, events) = match sort {
+            Sort::Line => {
+                let state = cx.new(|cx| InputState::new(window, cx).masked(secret));
+                if secret {
+                    SecretInput::made_masked(&state, cx);
+                }
+                let events = cx.subscribe_in(&state, window, move |main, _, event, window, cx| {
+                    main.box_told(id, event, window, cx);
+                });
+                (Body::Line(state), vec![events])
+            }
+            Sort::Area(rows) => {
+                let state = cx.new(|cx| TextareaState::new(window, cx).auto_grow(rows, ROWS_MOST));
+                let events = cx.subscribe_in(&state, window, move |main, _, event, window, cx| {
+                    main.box_told(id, event, window, cx);
+                });
+                // The arrow keys move the caret out of view, and only the
+                // input knows.
+                let moves = cx.observe(&state, move |main, state, cx| {
+                    let caret = state.read(cx).cursor();
+                    main.caret_is_at(id, caret);
+                });
+                (Body::Area(state), vec![events, moves])
+            }
+            Sort::Pick => (Body::Pick(cx.focus_handle()), Vec::new()),
+        };
+        Self {
+            key,
+            id,
+            body,
+            tool: cx.focus_handle(),
+            sort,
+            secret,
+            has_text: false,
+            caret: 0,
+            seen: Rc::default(),
+            _events: events,
+        }
+    }
+
+    pub fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match &self.body {
+            Body::Line(state) => state.focus_handle(cx),
+            Body::Area(state) => state.focus_handle(cx),
+            Body::Pick(focus) => focus.clone(),
+        }
+    }
+
+    /// Somebody has begun to type another secret.
+    pub fn has_text(&self) -> bool {
+        self.has_text
+    }
+
+    /// The input of a field of one line.
+    pub fn line(&self) -> Option<&Entity<InputState>> {
+        match &self.body {
+            Body::Line(state) => Some(state),
+            _ => None,
+        }
+    }
+
+    fn typed(&self, cx: &App) -> Zeroizing<String> {
+        let text = match &self.body {
+            Body::Line(state) => state.read(cx).value(),
+            Body::Area(state) => state.read(cx).value(),
+            Body::Pick(_) => SharedString::default(),
+        };
+        Zeroizing::new(text.to_string())
+    }
+
+    fn put(&self, text: &str, window: &mut Window, cx: &mut App) {
+        let text = text.to_string();
+        match &self.body {
+            Body::Line(state) => {
+                state.update(cx, |state, cx| state.set_value(text, window, cx));
+            }
+            Body::Area(state) => {
+                state.update(cx, |state, cx| state.set_value(text, window, cx));
+            }
+            Body::Pick(_) => {}
+        }
+    }
+
+    fn say_in_gray(&self, words: SharedString, window: &mut Window, cx: &mut App) {
+        match &self.body {
+            Body::Line(state) if *state.read(cx).presentation().placeholder() != words => {
+                state.update(cx, |state, cx| state.set_placeholder(words, window, cx));
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Editor {
+    pub(super) fn at(&self, key: &Key) -> Option<&FieldBox> {
+        self.boxes.iter().find(|field| field.key == *key)
+    }
+
+    pub(super) fn has(&self, key: &Key) -> bool {
+        self.at(key).is_some()
+    }
+
+    fn at_mut(&mut self, key: &Key) -> Option<&mut FieldBox> {
+        self.boxes.iter_mut().find(|field| field.key == *key)
+    }
+
+    /// Every field of the page that can have the cursor, in its order.
+    fn wanted(&self) -> Vec<(Key, Sort, bool)> {
+        let mut wanted = vec![(EntryField::Title.into(), Sort::Line, false)];
+        for shown in self.lines.iter().flatten() {
+            if let Some(number) = shown.number {
+                wanted.push((Key::OwnName(number), Sort::Line, false));
+                let key = Key::OwnValue(number);
+                let secret = self.is_hidden(&key);
+                // A line would lose the breaks.
+                let sort = if !secret && self.text(&key).contains('\n') {
+                    Sort::Area(1)
+                } else {
+                    Sort::Line
+                };
+                wanted.push((key, sort, secret));
+                continue;
+            }
+            let field = &shown.slot.field;
+            let sort = match field {
+                FormField::File(_) | FormField::Kind => continue,
+                FormField::ConnectWith => Sort::Pick,
+                FormField::Entry(EntryField::Extra(name)) if name == KEY_ROLE => Sort::Pick,
+                FormField::Entry(EntryField::Notes) => Sort::Area(match self.session.kind() {
+                    EditKind::Note => ROWS_ALONE,
+                    _ => ROWS,
+                }),
+                _ => Sort::Line,
+            };
+            let key = Key::Field(field.clone());
+            let secret = sort == Sort::Line && self.is_hidden(&key);
+            wanted.push((key, sort, secret));
+        }
+        wanted
+    }
+
+    /// Whether a field is hidden until its eye is opened.
+    pub(super) fn is_secret(&self, key: &Key) -> bool {
+        let extras = &self.session.fields().custom_fields;
+        match key {
+            Key::Field(FormField::Entry(EntryField::Password | EntryField::OneTimeCode)) => true,
+            Key::Field(FormField::Entry(EntryField::Extra(name))) => {
+                let extra = extras.iter().find(|extra| extra.key == *name);
+                extra.is_some_and(|extra| extra.protected)
+            }
+            Key::OwnValue(number) => {
+                let extra = self.row(*number).and_then(|row| extras.get(row));
+                extra.is_some_and(|extra| extra.protected)
+            }
+            _ => false,
+        }
+    }
+
+    /// The same for the field as it is now. A key for one-time codes can be
+    /// seen while it is typed, and as long as something is wrong with it.
+    fn is_hidden(&self, key: &Key) -> bool {
+        let code = Key::from(EntryField::OneTimeCode);
+        if *key != code {
+            return self.is_secret(key);
+        }
+        if self.cursor.as_ref() == Some(key) {
+            return self.at(key).is_some_and(|field| field.secret);
+        }
+        !self.text(key).is_empty() && !self.is_wrong(key)
+    }
+
+    /// The inputs the page needs now, those that were there with what they
+    /// have. Then each shows what the form has.
+    pub(super) fn renew_boxes(&mut self, window: &mut Window, cx: &mut Context<MainView>) {
+        let mut before = std::mem::take(&mut self.boxes);
+        for (key, sort, secret) in self.wanted() {
+            let known = before
+                .iter()
+                .position(|field| field.key == key && field.sort == sort && field.secret == secret);
+            let field = match known {
+                Some(at) => before.remove(at),
+                None => {
+                    self.numbers += 1;
+                    FieldBox::new(key, self.numbers, sort, secret, window, cx)
+                }
+            };
+            self.boxes.push(field);
+        }
+        for at in 0..self.boxes.len() {
+            let text = self.text(&self.boxes[at].key);
+            let field = &mut self.boxes[at];
+            let typed = field.typed(cx);
+            if *typed == *text {
+                continue;
+            }
+            if !field.secret {
+                field.put(&text, window, cx);
+            } else if field.has_text || !typed.is_empty() {
+                // Another secret took the place of the one that was typed.
+                field.put("", window, cx);
+                field.has_text = false;
+            }
+        }
+    }
+
+    /// What stands in gray in the empty fields.
+    pub(super) fn say_in_gray(
+        &mut self,
+        narrow: bool,
+        window: &mut Window,
+        cx: &mut Context<MainView>,
+    ) {
+        self.narrow = Some(narrow);
+        for field in &self.boxes {
+            let words = self.gray(&field.key, narrow);
+            field.say_in_gray(words, window, cx);
+        }
+    }
+
+    fn gray(&self, key: &Key, narrow: bool) -> SharedString {
+        let Key::Field(field) = key else {
+            return match key {
+                Key::OwnName(_) => tr!("main.edit.field_name_empty"),
+                _ => SharedString::default(),
+            };
+        };
+        if let Some(proposed) = self.session.proposed(field) {
+            return proposed.into();
+        }
+        let is_login = self.session.kind() == EditKind::Login;
+        match field {
+            FormField::Entry(EntryField::Title) => tr!("main.edit.name"),
+            FormField::Entry(EntryField::Url) if is_login => tr!("main.edit.website_empty"),
+            FormField::Entry(EntryField::Username) if is_login => tr!("main.edit.user_empty"),
+            FormField::Entry(EntryField::Password) if narrow => tr!("main.password.empty_short"),
+            FormField::Entry(EntryField::Password) => tr!("main.password.empty"),
+            FormField::Entry(EntryField::OneTimeCode) if narrow => {
+                tr!("main.edit.key_empty_short")
+            }
+            FormField::Entry(EntryField::OneTimeCode) => tr!("main.edit.key_empty"),
+            FormField::Entry(EntryField::Extra(name)) if name == KEY_HOST => {
+                tr!("entry.sap.server_empty")
+            }
+            _ => SharedString::default(),
+        }
+    }
+
+    // ------------------------------------------------------------ typing --
+
+    /// Takes over what stands in the input `id` now.
+    pub(super) fn take_from(&mut self, id: usize, window: &mut Window, cx: &mut Context<MainView>) {
+        let Some(at) = self.boxes.iter().position(|field| field.id == id) else {
+            return;
+        };
+        let text = self.boxes[at].typed(cx);
+        let key = self.boxes[at].key.clone();
+        if self.boxes[at].secret {
+            // Return in an empty input says that it changed, and the hidden
+            // secret is still there.
+            if text.is_empty() && !self.boxes[at].has_text {
+                return;
+            }
+            if !self.boxes[at].has_text {
+                self.replaced = Some((key.clone(), self.text(&key)));
+            }
+            self.boxes[at].has_text = !text.is_empty();
+        }
+        if *self.text(&key) == *text {
+            return;
+        }
+        self.write(&key, &text);
+        // The model keeps the digits of a port, and an SID in capitals.
+        let kept = match &key {
+            Key::Field(FormField::Port) => true,
+            Key::Field(FormField::Entry(EntryField::Extra(name))) => name == KEY_SID,
+            _ => false,
+        };
+        if kept && let Some(state) = self.boxes[at].line().cloned() {
+            let now = self.text(&key);
+            if *now != *text {
+                put_beside_the_cursor(&state, &text, &now, window, cx);
+            }
+        }
+        self.touched = true;
+        self.refused = None;
+        self.asks = None;
+        self.rolled_last = false;
+        if key == EntryField::Password.into() {
+            self.before_roll = None;
+        }
+        // What is right by now says so at once. What went wrong waits until
+        // the cursor leaves.
+        let judged = std::mem::take(&mut self.judged);
+        self.judged = judged
+            .into_iter()
+            .filter(|judged| *judged != key || self.is_wrong(judged))
+            .collect();
+    }
+
+    /// Writes `text` into the form.
+    fn write(&mut self, key: &Key, text: &str) {
+        let extra = |editor: &Self, number| {
+            let row = editor.row(number)?;
+            Some((row, editor.session.fields().custom_fields.get(row)?.clone()))
+        };
+        match key {
+            Key::Field(FormField::Entry(EntryField::Expires)) => self.write_date(text),
+            Key::Field(field) => {
+                let rows = |editor: &Self| -> Vec<String> {
+                    let extras = editor.session.fields().custom_fields.iter();
+                    extras.map(|extra| extra.key.clone()).collect()
+                };
+                let before = rows(self);
+                self.session.set_text(field.clone(), text);
+                // An extra field that is empty is none, and the rows below
+                // move up.
+                if rows(self).len() < before.len()
+                    && let FormField::Entry(EntryField::Extra(name)) = field
+                    && let Some(gone) = before.iter().position(|row| row == name)
+                {
+                    for own in self.own.iter_mut().filter(|own| own.row > gone) {
+                        own.row -= 1;
+                    }
+                }
+            }
+            Key::OwnName(number) => {
+                if let Some((row, mut field)) = extra(self, *number) {
+                    field.key = text.to_string();
+                    self.session.set_extra(row, field);
+                    for own in self.own.iter_mut().filter(|own| own.number == *number) {
+                        own.name = text.to_string();
+                    }
+                }
+            }
+            Key::OwnValue(number) => {
+                if let Some((row, mut field)) = extra(self, *number) {
+                    field.value.zeroize();
+                    field.value = text.to_string();
+                    self.session.set_extra(row, field);
+                }
+            }
+        }
+    }
+
+    fn write_date(&mut self, text: &str) {
+        self.odd_date = None;
+        if text.trim().is_empty() {
+            self.session.set_valid_until(None);
+        } else if let Some(day) = dates::day(text, current_language()) {
+            self.session.set_valid_until(Some(day));
+        } else {
+            self.odd_date = Some(Zeroizing::new(text.to_string()));
+        }
+    }
+
+    /// Whether something in the field has to be put right before a save.
+    pub(super) fn is_wrong(&self, key: &Key) -> bool {
+        match key {
+            Key::Field(FormField::Entry(EntryField::Expires)) => self.odd_date.is_some(),
+            Key::Field(FormField::Entry(field)) => self.session.wrong(field).is_some(),
+            Key::Field(_) | Key::OwnValue(_) => false,
+            Key::OwnName(number) => {
+                let row = self.row(*number);
+                let extras = &self.session.fields().custom_fields;
+                let extra = row.and_then(|row| extras.get(row));
+                extra.is_some_and(|extra| extra.key.trim().is_empty() && !extra.value.is_empty())
+            }
+        }
+    }
+
+    pub(super) fn judge(&mut self, key: &Key) {
+        if self.is_wrong(key) && !self.judged.contains(key) {
+            self.judged.push(key.clone());
+        }
+    }
+
+    /// The cursor leaves the input `id`.
+    fn leave(&mut self, id: usize, window: &mut Window, cx: &mut Context<MainView>) {
+        // A letter of two keys that never got its second one stands in the
+        // input, and nobody was told.
+        self.take_from(id, window, cx);
+        let Some(at) = self.boxes.iter().position(|field| field.id == id) else {
+            return;
+        };
+        let key = self.boxes[at].key.clone();
+        if self.cursor.as_ref() == Some(&key) {
+            self.cursor = None;
+        }
+        if self.boxes[at].secret {
+            self.boxes[at].has_text = false;
+            self.boxes[at].put("", window, cx);
+            self.replaced = None;
+        }
+        self.judge(&key);
+        // The name of an own field stands before its value, so nobody is told
+        // about it before they were there.
+        if let Key::OwnValue(number) = key {
+            self.judge(&Key::OwnName(number));
+        }
+    }
+
+    // --------------------------------------------------------- the cursor --
+
+    /// Puts the cursor into a field: at the end of a name, and into a secret
+    /// that shows so that it can be changed.
+    pub(super) fn go_to(&mut self, key: &Key, window: &mut Window, cx: &mut Context<MainView>) {
+        let shows = self.shown.as_ref() == Some(key);
+        let text = self.text(key);
+        let Some(field) = self.at_mut(key) else {
+            return;
+        };
+        if field.secret && shows && !text.is_empty() && !text.contains('\n') && !field.has_text {
+            field.put(&text, window, cx);
+            field.has_text = true;
+        }
+        match &field.body {
+            Body::Line(state) => state.update(cx, |state, cx| {
+                let end = state.value().len();
+                state.set_selected_range(end..end, cx);
+                state.focus(window, cx);
+            }),
+            Body::Area(state) => state.update(cx, |state, cx| state.focus(window, cx)),
+            Body::Pick(focus) => window.focus(focus, cx),
+        }
+    }
+
+    /// Puts the cursor back to where it was last, or into the name.
+    pub(super) fn go_to_the_last(&mut self, window: &mut Window, cx: &mut Context<MainView>) {
+        let last = self.last.clone().filter(|key| self.has(key));
+        self.go_to(&last.unwrap_or_else(Self::name), window, cx);
+    }
+
+    /// The field after the one with the input `id`, for Return.
+    pub(super) fn after(&self, id: usize) -> Option<Key> {
+        let at = self.boxes.iter().position(|field| field.id == id)?;
+        let mut rest = self.boxes[at + 1..].iter();
+        let next = rest.find(|field| !matches!(field.body, Body::Pick(_)))?;
+        Some(next.key.clone())
+    }
+
+    /// Scrolls so far that the field somebody went to can be seen, and in one
+    /// of many lines the caret. Runs once the page is laid out and says
+    /// whether it moved.
+    pub(super) fn bring_into_view(&self, cx: &App) -> bool {
+        let Some(id) = self.bring.take() else {
+            return false;
+        };
+        let Some(field) = self.boxes.iter().find(|field| field.id == id) else {
+            return false;
+        };
+        let caret = match &field.body {
+            Body::Area(state) => state.read(cx).cursor_layout().map(|(caret, _)| caret),
+            _ => None,
+        };
+        let Some(seen) = caret.or_else(|| field.seen.get()) else {
+            return false;
+        };
+        let page = self.scroll.bounds();
+        let over = page.top() + px(CLEAR) - seen.top();
+        let under = seen.bottom() + px(CLEAR) - page.bottom();
+        let mut offset = self.scroll.offset();
+        let before = offset.y;
+        if over > px(0.) {
+            offset.y = (offset.y + over).min(px(0.));
+        } else if under > px(0.) {
+            offset.y = (offset.y - under).max(-self.scroll.max_offset().y);
+        }
+        self.scroll.set_offset(offset);
+        offset.y != before
+    }
+
+    // ----------------------------------------------------------- the eye --
+
+    /// Opens the eye of a secret, or closes it. The cursor stays where it is.
+    fn toggle_eye(&mut self, key: &Key, window: &mut Window, cx: &mut Context<MainView>) {
+        self.shown = (self.shown.as_ref() != Some(key)).then(|| key.clone());
+        let is_in = self.cursor.as_ref() == Some(key);
+        if is_in && self.shown.is_some() {
+            // The input under the dots has to have what shows.
+            self.go_to(key, window, cx);
+        }
+    }
+
+    /// Puts dots over what is typed into a secret, unless its eye is open.
+    fn mask(&self, window: &mut Window, cx: &mut Context<MainView>) {
+        for field in self.boxes.iter().filter(|field| field.secret) {
+            let Some(state) = field.line() else {
+                continue;
+            };
+            let masked = self.shown.as_ref() != Some(&field.key);
+            if state.read(cx).presentation().is_masked() != masked {
+                state.update(cx, |state, cx| state.set_masked(masked, window, cx));
+            }
+        }
+    }
+
+    /// Nothing secret shows any more. What somebody is typing stays, under
+    /// dots.
+    pub(super) fn hide(&mut self) {
+        self.shown = None;
+        self.other_shown = None;
+        self._hides = None;
+    }
+}
+
+/// Puts `now` into an input that has `text`, and the cursor behind as many
+/// letters that stayed as were before it.
+fn put_beside_the_cursor(
+    state: &Entity<InputState>,
+    text: &str,
+    now: &str,
+    window: &mut Window,
+    cx: &mut Context<MainView>,
+) {
+    state.update(cx, |state, cx| {
+        let before = text.get(..state.cursor()).unwrap_or(text);
+        let gone = text.len().saturating_sub(now.len());
+        let at = if gone == 0 {
+            before.len()
+        } else {
+            before.bytes().filter(u8::is_ascii_digit).count()
+        };
+        state.set_value(now.to_string(), window, cx);
+        state.set_selected_range(at..at, cx);
+    });
+}
+
+impl MainView {
+    fn box_told(
+        &mut self,
+        id: usize,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        match event {
+            InputEvent::Change => editor.take_from(id, window, cx),
+            InputEvent::Focus => {
+                let field = editor.boxes.iter().find(|field| field.id == id);
+                editor.cursor = field.map(|field| field.key.clone());
+                editor.last = editor.cursor.clone();
+                editor.bring.set(Some(id));
+            }
+            InputEvent::Blur => {
+                editor.leave(id, window, cx);
+                self.lay_out_form(window, cx);
+            }
+            // One that is held down goes on by one field and no further.
+            InputEvent::PressEnter { .. } if key_repeat::is_a_repeat() => return,
+            InputEvent::PressEnter { .. } => {
+                let field = editor.boxes.iter().find(|field| field.id == id);
+                let is_line = field.is_some_and(|field| field.line().is_some());
+                if is_line && let Some(next) = editor.after(id) {
+                    editor.go_to(&next, window, cx);
+                }
+            }
+        }
+        // The gray name follows what is typed elsewhere.
+        if let Some(editor) = &mut self.editor
+            && let Some(narrow) = editor.narrow
+        {
+            editor.say_in_gray(narrow, window, cx);
+        }
+        self.draw_page(cx);
+    }
+
+    fn caret_is_at(&mut self, id: usize, caret: usize) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        let field = editor.boxes.iter_mut().find(|field| field.id == id);
+        if let Some(field) = field
+            && std::mem::replace(&mut field.caret, caret) != caret
+            && editor.cursor.as_ref() == Some(&field.key)
+        {
+            editor.bring.set(Some(id));
+        }
+    }
+
+    /// The page is about to be drawn in this shape. An empty field says less in
+    /// a narrow one, and the dots are over a secret before anybody sees it.
+    pub(super) fn editor_is_drawn(
+        &mut self,
+        narrow: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        if editor.narrow != Some(narrow) {
+            editor.say_in_gray(narrow, window, cx);
+        }
+        editor.mask(window, cx);
+    }
+
+    pub(super) fn toggle_eye(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editor) = &mut self.editor {
+            editor.toggle_eye(key, window, cx);
+        }
+        self.hide_after_a_while(window, cx);
+        self.draw_page(cx);
+    }
+
+    /// Somebody goes into a secret that shows, to change it.
+    pub(super) fn edit_what_shows(
+        &mut self,
+        key: &Key,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.go_to_field(key, window, cx);
+        self.draw_page(cx);
+    }
+
+    /// Somebody deleted a secret they do not see. All of it is gone.
+    pub(super) fn clear_secret(&mut self, key: &Key, cx: &mut Context<Self>) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        editor.replaced = Some((key.clone(), editor.text(key)));
+        editor.write(key, "");
+        editor.touched = true;
+        editor.rolled_last = false;
+        editor.asks = None;
+        editor.before_roll = None;
+        self.draw_page(cx);
+    }
+
+    /// A secret that shows is hidden again after the time it has in the
+    /// reading view, unless somebody is changing it.
+    pub(super) fn hide_after_a_while(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        if editor.shown.is_none() && editor.other_shown.is_none() {
+            editor._hides = None;
+            return;
+        }
+        let time = crate::ui::vm::main::SHOWN_BY_BUTTON;
+        editor._hides = Some(cx.spawn_in(window, async move |main, cx| {
+            cx.background_executor().timer(time).await;
+            let _ = main.update_in(cx, |main, window, cx| {
+                let Some(editor) = &mut main.editor else {
+                    return;
+                };
+                if editor.shown.is_some() && editor.shown == editor.cursor {
+                    main.hide_after_a_while(window, cx);
+                    return;
+                }
+                main.hide_in_the_editor(cx);
+            });
+        }));
+    }
+
+    pub(super) fn hide_in_the_editor(&mut self, cx: &mut Context<Self>) {
+        if let Some(editor) = &mut self.editor {
+            editor.hide();
+        }
+        self.draw_page(cx);
+    }
+
+    /// ⌘Z in a secret that somebody has begun to replace. The input takes
+    /// back what was typed, and with the last of it the secret is there again
+    /// as it was.
+    pub(super) fn undone_in_a_secret(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        let Some((key, _)) = &editor.replaced else {
+            return;
+        };
+        let key = key.clone();
+        let is_empty = editor
+            .at(&key)
+            .is_some_and(|field| field.typed(cx).is_empty());
+        if is_empty && let Some((_, was)) = editor.replaced.take() {
+            editor.write(&key, &was);
+            if let Some(field) = editor.at_mut(&key) {
+                field.has_text = false;
+            }
+            self.draw_page(cx);
+        }
+    }
+}

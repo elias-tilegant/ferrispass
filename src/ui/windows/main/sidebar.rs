@@ -67,8 +67,12 @@ impl MainView {
             SidebarItem::Vault { path, .. } => {
                 let open = self.host.open_vault.clone();
                 let path = path.clone();
-                // It ends in this view again, once the vault is another one.
-                window.defer(cx, move |window, cx| open(path, window, cx));
+                let opens = move |_: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    // It ends in this view again, once the vault is another
+                    // one.
+                    window.defer(cx, move |window, cx| open(path, window, cx));
+                };
+                self.leave_then(opens, window, cx);
             }
         }
         self.sidebar_pane.update(cx, |_, cx| cx.notify());
@@ -237,9 +241,16 @@ impl Render for SidebarPane {
                 Tool::drawn("main-lock", chest, tr!("main.sidebar.lock_all"))
                     .keys("cmd-l")
                     .on_click(on(&this, |main, click: &ClickEvent, window, cx| {
-                        // Locking takes this view down, so it has to be over.
                         let (lock, click) = (main.host.lock.clone(), click.clone());
-                        window.defer(cx, move |window, cx| lock(&click, window, cx));
+                        let locks =
+                            move |_: &mut MainView,
+                                  window: &mut Window,
+                                  cx: &mut Context<MainView>| {
+                                // Locking takes this view down, so it has to be
+                                // over.
+                                window.defer(cx, move |window, cx| lock(&click, window, cx));
+                            };
+                        main.leave_then(locks, window, cx);
                     })),
             );
         if !main.starts() {

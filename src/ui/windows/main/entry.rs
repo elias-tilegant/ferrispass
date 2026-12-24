@@ -17,7 +17,8 @@ use super::list::tile;
 use super::menu::{MenuKind, with_menu};
 use super::sign_in::Button;
 use super::{MainView, Told, on};
-use crate::app::actions::{EditEntry, SaveVault};
+use crate::app::actions::SaveVault;
+use crate::app::editor::OpenStep;
 use crate::app::services::one_time_code;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
@@ -99,9 +100,20 @@ struct On<'a> {
     this: &'a WeakEntity<MainView>,
     page: &'a DetailVm,
     shape: EntryShape,
+    /// What is still to be done about a password that was changed.
+    step: Option<OpenStep>,
 }
 
 impl MainView {
+    /// Whether signing in would send a new password to an SAP system that
+    /// does not know it yet. Return in the list does not do that; the button
+    /// does.
+    pub(super) fn signs_in_too_early(&self, cx: &App) -> bool {
+        let key = self.vm.page().and_then(Page::entry).map(|page| &page.key);
+        let step = key.and_then(|key| self.state.read(cx).open_step(key.as_str()));
+        step.is_some_and(|step| step.signing_in.is_some())
+    }
+
     /// The measures of the page in the window as it is now.
     pub(super) fn shape(&self, window: &Window, cx: &App) -> EntryShape {
         let width = window.viewport_size().width;
@@ -145,6 +157,7 @@ impl On<'_> {
             }));
         vec![
             QuietVerb::new("main-edit", tr!("main.tools.edit"))
+                .focus_handle(self.main.edit_focus.clone())
                 .on_click(self.edits())
                 .into_any_element(),
             star.toggled(self.page.starred)
@@ -172,7 +185,7 @@ impl On<'_> {
         let key = self.page.key.clone();
         on(self.this, move |main, click: &ClickEvent, window, cx| {
             if main.means_what_shows(click, &key, window, cx) {
-                main.hand_on(&EditEntry, window, cx);
+                main.edit_shown(window, cx);
             }
         })
     }
@@ -220,6 +233,42 @@ impl On<'_> {
                 .busy(unsaved.trying),
             Notice::Password(_) => verb.on_click(self.edits()),
         })
+    }
+
+    /// The new password is saved, and has to be changed where somebody signs
+    /// in with it. This stays until they say it is done, or until the lock.
+    fn open_step(&self, step: &OpenStep) -> NoticeLine {
+        let (tone, icon) = (NoticeTone::News, FpIcon::Dice);
+        let line = NoticeLine::new("main-step", self.shape, tone, icon, step.text.clone());
+        let done =
+            QuietVerb::new("main-step-done", tr!("main.password.done")).on_click(on(self.this, {
+                let key = self.page.key.clone();
+                move |main, click: &ClickEvent, window, cx| {
+                    if !main.means_what_shows(click, &key, window, cx) {
+                        return;
+                    }
+                    main.state
+                        .update(cx, |state, cx| state.finish_step(key.as_str(), cx));
+                    // The button is gone now, and its focus with it.
+                    main.leave_the_page(window, cx);
+                }
+            }));
+        if !step.has_previous {
+            return line.verb(done.focus_handle(self.main.step_focus.clone()));
+        }
+        let copy = QuietVerb::new("main-step-copy", tr!("main.password.copy_previous"))
+            .focus_handle(self.main.step_focus.clone())
+            .on_click(on(self.this, {
+                let key = self.page.key.clone();
+                move |main, click: &ClickEvent, window, cx| {
+                    if !main.means_what_shows(click, &key, window, cx) {
+                        return;
+                    }
+                    main.copy_previous(&key, window, cx);
+                    main.back_to_the_list(click, window, cx);
+                }
+            }));
+        line.verb(copy).verb(done)
     }
 
     fn first_step(&self) -> Option<FirstStep> {
@@ -278,9 +327,13 @@ impl On<'_> {
         } else {
             (Button::Main, Button::Second)
         };
+        let too_early = self.step.as_ref().and_then(|step| step.signing_in.clone());
         // Return in the list never deletes for good, so that answer is calm.
+        let takes_return = action.is_some_and(EntryAction::takes_return);
+        let is_calm = asks || !takes_return || too_early.is_some() && page.question.is_none();
         let mut drawn = MainAction::new("main-action", self.shape, label)
-            .calm(asks || !action.is_some_and(EntryAction::takes_return))
+            .calm(is_calm)
+            .focus_handle(self.main.action_focus.clone())
             .on_click(pressed(main_button));
         let second = if asks {
             Some(tr!("common.cancel"))
@@ -328,9 +381,10 @@ impl On<'_> {
             match told {
                 Some(Told::HandedOver(words)) => Some(StateLine::told("main-told", words.clone())),
                 Some(Told::Failed(words)) => Some(StateLine::asks("main-failed", words.clone())),
-                None => action
-                    .and_then(|action| action.reason.clone())
-                    .map(|reason| StateLine::needs("main-needs", reason)),
+                None => match action.and_then(|action| action.reason.clone()) {
+                    Some(reason) => Some(StateLine::needs("main-needs", reason)),
+                    None => too_early.map(|words| StateLine::plain("main-needs", words)),
+                },
             }
         };
         Some(match state {
@@ -554,6 +608,7 @@ impl PagePane {
                 this: &this,
                 page,
                 shape: main.shape(window, cx),
+                step: None,
             };
             // The page may be another one by the time this is drawn.
             match code_at(page) {
@@ -616,6 +671,7 @@ impl PagePane {
             this: &self.main,
             page,
             shape: main.shape(window, cx),
+            step: main.state.read(cx).open_step(page.key.as_str()),
         };
         let fields = (0..ids.len()).filter_map(|at| match &ticking {
             Some(line) if code == Some(at) => Some(line.clone().into_any_element()),
@@ -625,7 +681,11 @@ impl PagePane {
             ),
         });
         let mut top = EntryTop::new(on.title());
-        if let Some(notice) = page.notice {
+        // That something is not in the file yet comes first. There is no step
+        // before it is.
+        if let Some(step) = &on.step {
+            top = top.notice(on.open_step(step));
+        } else if let Some(notice) = page.notice {
             top = top.notice(on.notice(notice));
         }
         if let Some(first) = on.first_step() {
@@ -674,12 +734,15 @@ impl Render for PagePane {
         let Some(main) = self.main.upgrade() else {
             return div().size_full();
         };
-        let page = match self.entry(&main, window, cx) {
-            entry @ Some(_) => entry,
-            None => {
-                self.stop_ticking();
-                super::empty::page(&main, &self.scroll, window, cx)
-            }
+        let form = main.update(cx, |main, cx| main.form(&self.main, window, cx));
+        let page = if form.is_some() {
+            self.stop_ticking();
+            form
+        } else if let entry @ Some(_) = self.entry(&main, window, cx) {
+            entry
+        } else {
+            self.stop_ticking();
+            super::empty::page(&main, &self.scroll, window, cx)
         };
         div().size_full().children(page)
     }

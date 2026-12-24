@@ -1,0 +1,248 @@
+//! Saving, and what can stand in its way.
+
+use super::*;
+use crate::app::EditorState;
+use crate::app::actions::EditEntry;
+use crate::ui::vm::question::QUESTION_RESTS;
+use crate::ui::windows::panel::tests::launches;
+
+/// The form closes once the file has it, and the page shows the entry.
+#[gpui::test]
+fn a_change_is_saved_and_shown(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    let key = app.edit_entry(cx, "Mailbox");
+    app.typed(cx, " 2");
+    app.keys(cx, "cmd-s");
+    assert!(!app.is_editing(cx));
+    assert_eq!(app.shown(cx), Some(key));
+    assert_eq!(saved.titles(), ["Alarm", "Mailbox 2", "Savings"]);
+    assert!(app.is_focused(cx, |view| view.edit_focus.clone()));
+}
+
+#[gpui::test]
+fn a_new_entry_is_saved_and_shown(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    app.keys(cx, "cmd-n");
+    app.typed(cx, "Library");
+    app.go(cx, EntryField::Password);
+    app.typed(cx, "pw-books");
+    app.keys(cx, "cmd-s");
+    assert!(!app.is_editing(cx));
+    assert_eq!(app.shown(cx), Some(app.id(cx, "Library")));
+    assert_eq!(saved.titles(), ["Alarm", "Library", "Mailbox", "Savings"]);
+}
+
+/// The button says why it is calm, and ⌘S goes to the field it is about.
+#[gpui::test]
+fn a_save_that_cannot_be_goes_to_the_reason(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.keys(cx, "cmd-n");
+    app.go(cx, EntryField::Username);
+    app.typed(cx, "nora");
+    app.keys(cx, "cmd-s");
+    assert!(app.cursor_is_in(cx, EntryField::Title));
+    assert!(app.is_editing(cx));
+    app.keys(cx, "cmd-backspace escape cmd-backspace");
+    assert!(!app.is_editing(cx));
+
+    app.edit_entry(cx, "Mailbox");
+    app.with(cx, |view, window, cx| {
+        view.add_field(crate::app::editor::Addition::ValidUntil, window, cx);
+    });
+    app.typed(cx, "soon");
+    app.go(cx, EntryField::Title);
+    app.typed(cx, "X");
+    app.keys(cx, "cmd-s");
+    assert!(app.cursor_is_in(cx, EntryField::Expires));
+    assert_eq!(app.input(cx, EntryField::Expires), "soon");
+    assert_eq!(app.titles(cx), ["Alarm", "Mailbox", "Savings"]);
+
+    app.keys(cx, "escape cmd-backspace");
+    app.edit_entry(cx, "Mailbox");
+    app.keys(cx, "cmd-s");
+    assert!(app.is_editing(cx), "there is nothing to save");
+}
+
+/// Nothing is lost when the file cannot be written: the form stays, says so,
+/// and takes the next try or gives up.
+#[gpui::test]
+fn a_failed_save_keeps_the_form(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    app.keys(cx, "cmd-s");
+    assert!(matches!(
+        app.form(cx, |form| form.state),
+        EditorState::NotSaved(_)
+    ));
+    assert!(app.form(cx, Editor::failure).is_some());
+    assert_eq!(app.form(cx, |form| form.changes().len()), 1);
+
+    // "Close" leaves the change in the open vault, and does not ask.
+    app.with(cx, |view, window, cx| view.close_unsaved(window, cx));
+    assert!(!app.is_editing(cx));
+    assert_eq!(app.titles(cx), ["Alarm", "MailboxX", "Savings"]);
+
+    app.edit_entry(cx, "Alarm");
+    app.typed(cx, "Y");
+    app.keys(cx, "cmd-s");
+    app.with(cx, |view, window, cx| view.discard_changes(window, cx));
+    assert!(!app.is_editing(cx));
+    assert_eq!(app.titles(cx), ["Alarm", "MailboxX", "Savings"]);
+}
+
+/// What did not get into the file is still a change when the entry is opened
+/// again. It can go, and it can stay.
+#[gpui::test]
+fn what_is_not_in_the_file_is_still_a_change(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    app.keys(cx, "cmd-s");
+    app.with(cx, |view, window, cx| view.close_unsaved(window, cx));
+    app.edit_entry(cx, "MailboxX");
+    assert_eq!(app.form(cx, |form| form.changes().len()), 1);
+    assert!(
+        app.form(cx, Editor::failure).is_some(),
+        "it says so at once"
+    );
+    app.keys(cx, "escape");
+    assert!(!app.is_editing(cx), "nothing was typed here");
+    app.edit_entry(cx, "MailboxX");
+    app.with(cx, |view, window, cx| view.discard_changes(window, cx));
+    assert_eq!(app.titles(cx), ["Alarm", "Mailbox", "Savings"]);
+}
+
+/// The same field was changed elsewhere: the form says so and shows both, and
+/// a press that was on its way is no answer.
+#[gpui::test]
+fn a_change_from_elsewhere_is_asked_about(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    for takes_it in [false, true] {
+        app.unlock(cx, "Other", family());
+        let key = app.edit_entry(cx, "Mailbox");
+        app.go(cx, EntryField::Username);
+        app.typed(cx, "1");
+        app.edit(cx, &key, |mine| mine.username = "elsewhere".into());
+        app.keys(cx, "cmd-s");
+        assert_eq!(app.form(cx, |form| form.questions.len()), 1);
+        app.keys(cx, "cmd-s");
+        assert_eq!(app.form(cx, |form| form.questions.len()), 1, "too early");
+        app.wait(cx, QUESTION_RESTS);
+        if takes_it {
+            app.with(cx, |view, window, cx| {
+                view.take_the_other(&EntryField::Username, window, cx);
+            });
+            assert_eq!(app.value(cx, EntryField::Username), "elsewhere");
+        } else {
+            app.keys(cx, "cmd-s");
+            let user = app.state.update(cx, |state, _| {
+                let opened = state.document_for_test().open_entry(key.as_str());
+                opened.expect("the entry").fields().username.clone()
+            });
+            assert_eq!(user, "nora@example.org1");
+        }
+    }
+}
+
+/// The entry went to the trash meanwhile: a second save brings it back.
+#[gpui::test]
+fn a_deleted_entry_comes_back(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    let key = app.edit_entry(cx, "Savings");
+    app.typed(cx, "X");
+    app.state.update(cx, |state, cx| {
+        state.delete_entry(key.as_str(), cx).expect("it is deleted");
+    });
+    cx.run_until_parked();
+    assert!(app.is_editing(cx), "what is in the form is not lost");
+    app.keys(cx, "cmd-s");
+    assert!(app.form(cx, |form| form.deleted.is_some()));
+    app.wait(cx, QUESTION_RESTS);
+    app.keys(cx, "cmd-s");
+    assert!(!app.is_editing(cx));
+    assert_eq!(app.in_trash(cx, &key), Some(false));
+    assert_eq!(app.titles(cx), ["Alarm", "Mailbox", "SavingsX"]);
+    assert!(app.says(cx).is_some(), "it says where the entry is");
+}
+
+/// After a new password the page says where else to change it, with the way
+/// to the one before.
+#[gpui::test]
+fn a_rolled_password_leaves_a_step_open(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    let key = app.edit_entry(cx, "Mailbox");
+    app.with(cx, |view, window, cx| view.roll(window, cx));
+    let rolled = app.value(cx, EntryField::Password);
+    app.keys(cx, "cmd-s");
+    assert!(!app.is_editing(cx));
+    assert!(app.is_focused(cx, |view| view.action_focus.clone()));
+    let step = |cx: &mut TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| state.open_step(key.as_str()))
+    };
+    assert!(step(cx).is_some_and(|step| step.has_previous));
+    app.with(cx, |view, window, cx| view.copy_previous(&key, window, cx));
+    assert_eq!(app.copied().as_deref(), Some("pw-mail"));
+    app.view.read_with(cx, |view, _| {
+        let (copied, _) = view.copy_elsewhere().expect("the head says so");
+        assert_eq!(copied.label, crate::tr!("main.password.previous"));
+        let at_the_line = view.copy_at(&key, &crate::ui::vm::main::FieldId::Password);
+        assert!(!at_the_line.1, "the new one was not copied");
+    });
+    app.wait(cx, QUESTION_RESTS);
+    app.with(cx, |view, window, cx| view.focus_list(window, cx));
+    app.keys(cx, "cmd-shift-c");
+    assert_eq!(app.copied().as_deref(), Some(rolled.as_str()));
+
+    // "Done" stands beside the button that copies the one before.
+    app.with(cx, |view, window, cx| {
+        let focus = view.step_focus.clone();
+        window.focus(&focus, cx);
+    });
+    app.keys(cx, "tab");
+    app.tap(cx, "enter");
+    assert_eq!(step(cx), None);
+    assert!(app.list_has_focus(cx));
+}
+
+/// SAP GUI would get a password the system does not know yet, so Return in
+/// the list does not sign in. A press on the button does.
+#[gpui::test]
+fn return_does_not_sign_in_with_a_password_nobody_knows_yet(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, consultant());
+    let app = &saved.app;
+    app.edit_entry(cx, "NHQ 100");
+    app.with(cx, |view, window, cx| view.roll(window, cx));
+    app.keys(cx, "cmd-s");
+    assert!(app.is_focused(cx, |view| view.step_focus.clone()));
+    // The button came up where the bar was. A second press on "Save" is none
+    // on it.
+    app.click_on(cx, "fp-main-action");
+    assert!(launches().is_empty());
+    app.wait(cx, QUESTION_RESTS);
+    app.with(cx, |view, window, cx| view.focus_list(window, cx));
+    app.tap(cx, "enter");
+    assert!(launches().is_empty());
+    app.click_on(cx, "fp-main-action");
+    assert_eq!(launches().len(), 1, "the button is pressed on purpose");
+}
+
+/// An entry of the trash is not edited, and the list says why.
+#[gpui::test]
+fn an_entry_in_the_trash_is_not_edited(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    let key = app.pick(cx, "Mailbox");
+    app.keys(cx, "cmd-backspace");
+    app.with(cx, |view, window, cx| {
+        view.go_to(crate::ui::vm::main::Place::Trash, window, cx);
+        view.pick(&key, window, cx);
+    });
+    app.dispatch(cx, &EditEntry);
+    assert!(!app.is_editing(cx));
+    assert!(app.says(cx).is_some());
+}

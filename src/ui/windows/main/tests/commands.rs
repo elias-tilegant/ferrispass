@@ -57,10 +57,14 @@ fn close(app: &App, cx: &mut TestAppContext, _: &EntryKey) {
         state.close_overlay(cx);
     });
     cx.run_until_parked();
+    if app.is_editing(cx) {
+        app.leave_the_editor(cx);
+    }
 }
 
 fn is_edited(app: &App, cx: &mut TestAppContext, key: &EntryKey) -> bool {
-    matches!(app.overlay(cx), Overlay::EditEntry { entry_id, .. } if entry_id == key.as_str())
+    let edited = app.view.read_with(cx, |view, _| view.edited());
+    edited.as_ref() == Some(key) && app.overlay(cx) == Overlay::None
 }
 
 fn starred(app: &App, cx: &mut TestAppContext, key: &EntryKey) -> bool {
@@ -435,7 +439,8 @@ fn a_new_entry_begins_with_what_was_searched_for(cx: &mut TestAppContext) {
     let begins = app.view.read_with(cx, |view, _| view.of_a_new_entry());
     assert_eq!(begins.0.as_ref(), "zzq");
     app.dispatch(cx, &NewEntry);
-    assert_eq!(app.overlay(cx), Overlay::AddEntry);
+    assert!(app.is_editing(cx));
+    assert_eq!(app.overlay(cx), Overlay::None);
 }
 
 /// While a dialog lies over the window, or no vault is open, the commands of

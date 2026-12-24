@@ -30,16 +30,17 @@ AppShell                 the root of the window: dialogs, the old screens, the l
 | `list.rs`, `sidebar.rs`, `entry.rs`, `empty.rs` | One pane each. `empty.rs` has the pages without an entry |
 | `copy.rs`, `sign_in.rs` | Copying and showing a value; the main button and what changes an entry |
 | `menu.rs` | The two menus: the kinds of the list, and what else can be done with an entry |
+| `edit/` | The editor, in the place of the page, see [entry-editor.md](entry-editor.md) |
 | `title.rs`, `switch.rs` | The title bar that is not drawn, the smallest size, the switch |
 
-`src/ui/legacy/shell/new_window.rs` puts the view into the old window. `MainView` never asks the shell for anything. What it needs of it, the lock, the editor and another vault, comes in as functions when it is made.
+`src/ui/legacy/shell/new_window.rs` puts the view into the old window. `MainView` never asks the shell for anything. What it needs of it, the lock, another vault and the dialog that chooses files, comes in as functions when it is made.
 
 ### Two selections, one that counts
 
-The old window keeps its selection in `AppState`, and its editor and Auto-Type act on that one. The new window has a selection of its own in the model. While both exist, the model's is the one people see, so it is the one every command means:
+The old window keeps its selection in `AppState`, and its Auto-Type acts on that one. The new window has a selection of its own in the model. While both exist, the model's is the one people see, so it is the one every command means:
 
-- What the view does itself (copy, show, star, delete, take back, duplicate, sign in) takes the entry by its key.
-- What the old code still does (edit, move, type into another window) takes the entry over first: `hand_over` sets the old selection to the entry that is shown, and only then the command goes on. An entry in the trash is not handed over, and the command ends there.
+- What the view does itself (copy, show, edit, move, star, delete, take back, duplicate, sign in) takes the entry by its key.
+- What the old code still does (type into another window) takes the entry over first: `hand_over` sets the old selection to the entry that is shown, and only then the command goes on. An entry in the trash is not handed over, and the command ends there.
 - A request from outside, "Show in FerrisPass" or an entry that was just made, arrives through `take_show_request`, once.
 
 Under a dialog the commands are the old window's again, and its selection is on an entry nobody sees. `src/ui/legacy/shell/commands.rs` puts every command on the root and says for each whether it is about an entry. Those that are end there with a word about the dialog. `no_command_acts_on_an_entry_under_a_dialog` runs whatever command the root has, so a new one has to follow the rule or give a reason in the test.
@@ -111,7 +112,7 @@ The keys that copy, show, change or type an entry do nothing to one in the trash
 
 ## What it does not do yet
 
-These still have their old shape. The editor with its toasts, the dialog for a folder and the vault switcher lie over the new window. Settings, a sync conflict and connecting a team vault take its place, below a strip as high as a title bar that moves the window. Above the settings the strip has the color of the ground.
+These still have their old shape. The dialog for a folder and the vault switcher lie over the new window. Settings, a sync conflict and connecting a team vault take its place, below a strip as high as a title bar that moves the window. Above the settings the strip has the color of the ground.
 
 A window that was saved smaller than 900 x 600, which the old one allows, opens at that size and in its place.
 
@@ -119,12 +120,12 @@ A failed save says what is wrong on the page of an entry. While no entry is show
 
 Not there, and therefore not drawn. The old window has these:
 
-- making, renaming and deleting folders, and bringing back a deleted one
+- renaming and deleting folders, bringing back a deleted one, and making one anywhere but in the list of places of the editor
 - adding a vault that was not open before, from a file or from SharePoint; the vault switcher has only those that are known
 - the button for an update; the settings have it
 - a menu with the right mouse button, on an entry and on a folder
-- the tags of an entry, the list of entries with a one-time code, and how strong a password is
-- dragging an entry to a folder; "Move" in the menu opens the editor
+- the tags of an entry and how strong its password is, while it is not edited; the list of entries with a one-time code
+- dragging an entry to a folder; "Move" in the menu opens the list of places
 
 And these neither window has:
 

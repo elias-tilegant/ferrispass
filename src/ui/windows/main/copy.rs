@@ -14,6 +14,7 @@ use gpui::{App, ClickEvent, Context, SharedString, Task, Window};
 use zeroize::Zeroizing;
 
 use super::MainView;
+use crate::app::PreviousCopy;
 use crate::app::services::clipboard::ClipboardService;
 use crate::app::services::one_time_code::{self, Copying, Waiting};
 use crate::app::services::settings::SettingsStore;
@@ -28,7 +29,10 @@ use crate::ui::vm::panel::{PanelError, Value};
 /// A copy this window made, until it is gone from the clipboard.
 pub(super) struct Copied {
     pub key: EntryKey,
-    pub field: FieldId,
+    /// Where on the page the value stands. `None` for one that is not on it,
+    /// the password an entry had before: the head of the list speaks of that
+    /// one, or the line of the new password would claim to be copied.
+    pub field: Option<FieldId>,
     /// The name of the field, for the sentence about it.
     pub label: SharedString,
     /// When the service clears it. `None` for a copy the settings keep: a
@@ -62,18 +66,23 @@ impl MainView {
     /// and whether it was made this moment.
     pub(super) fn copy_at(&self, key: &EntryKey, field: &FieldId) -> (Face, bool) {
         match &self.copied {
-            Some(copied) if copied.key == *key && copied.field == *field => {
+            Some(copied) if copied.key == *key && copied.field.as_ref() == Some(field) => {
                 (self.face, copied.flash)
             }
             _ => (Face::Nothing, false),
         }
     }
 
-    /// The copy the head of the list speaks about: one of an entry that is
-    /// not shown any more.
+    /// The copy the head of the list speaks about: one that no line of the
+    /// page can tell about.
     pub(super) fn copy_elsewhere(&self) -> Option<(&Copied, Face)> {
         let copied = self.copied.as_ref()?;
-        (self.vm.copy_shown(&copied.key) == CopyShown::InTheListHead).then_some((copied, self.face))
+        (!self.is_at_its_field(copied)).then_some((copied, self.face))
+    }
+
+    /// Whether the page has the line that `copied` was made from.
+    fn is_at_its_field(&self, copied: &Copied) -> bool {
+        copied.field.is_some() && self.vm.copy_shown(&copied.key) == CopyShown::AtTheField
     }
 
     pub(super) fn waits_for_code(&self) -> bool {
@@ -125,8 +134,9 @@ impl MainView {
         let line = self
             .copied
             .as_ref()
-            .filter(|copied| self.vm.copy_shown(&copied.key) == CopyShown::AtTheField)
-            .and_then(|copied| self.page_pane.read(cx).line_focus(&copied.field).cloned());
+            .filter(|copied| self.is_at_its_field(copied))
+            .and_then(|copied| copied.field.as_ref())
+            .and_then(|field| self.page_pane.read(cx).line_focus(field).cloned());
         self.clock.update(cx, |clock, cx| clock.clear_now(cx));
         match line {
             Some(line) if window.last_input_was_keyboard() => window.focus(&line, cx),
@@ -294,12 +304,50 @@ impl MainView {
             self.fail_to_copy(key, None, &field, cx);
             return;
         }
-        self.own_copies += 1;
         if matches!(field, FieldId::Password | FieldId::User) {
             self.state
                 .update(cx, |state, _| state.mark_entry_used(key.as_str()));
         }
         let label = self.label_of(key, &field);
+        self.was_copied(key, Some(field), label, clears_after, cx);
+    }
+
+    /// Copies the password `key` had before the one it has now.
+    pub(super) fn copy_previous(
+        &mut self,
+        key: &EntryKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.acted(window, cx);
+        self.stop_waiting(cx);
+        let done = self.state.update(cx, |state, cx| {
+            state.copy_previous_password(key.as_str(), cx)
+        });
+        match done {
+            PreviousCopy::Copied { clear_after } => {
+                let label = tr!("main.password.previous");
+                self.was_copied(key, None, label, clear_after, cx);
+            }
+            PreviousCopy::NothingToCopy => {
+                self.say(PanelError::NothingToCopy(Value::Password).text(), cx);
+            }
+            PreviousCopy::Failed => {
+                self.say(PanelError::CopyFailed(Value::Password).text(), cx);
+            }
+        }
+    }
+
+    /// The clipboard has it, and the window says so until it is cleared.
+    fn was_copied(
+        &mut self,
+        key: &EntryKey,
+        field: Option<FieldId>,
+        label: SharedString,
+        clears_after: Option<Duration>,
+        cx: &mut Context<Self>,
+    ) {
+        self.own_copies += 1;
         self.face = match clears_after {
             Some(time) => Face::Running(time.as_secs() + u64::from(time.subsec_nanos() > 0)),
             None => Face::Kept,
@@ -475,7 +523,7 @@ impl MainView {
     /// and not with the button that was clicked. Somebody who came with Tab
     /// stays where they are.
     pub(super) fn back_to_the_list(
-        &self,
+        &mut self,
         click: &ClickEvent,
         window: &mut Window,
         cx: &mut Context<Self>,

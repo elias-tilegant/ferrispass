@@ -2,14 +2,14 @@
 //!
 //! While the switch for it is on (`ui::windows::main`), the shell draws
 //! [`MainView`] in the place of the old list and entry. Everything else is
-//! still drawn by the old screens. Dialogs, the editor among them, lie over
-//! the view. Settings, a conflict and the lock screen take its place. They
-//! know nothing of a window without a title bar, so they stand below a strip
-//! that is as high as one.
+//! still drawn by the old screens. Dialogs lie over the view, and the editor
+//! of an entry is the view's own. Settings, a conflict and the lock screen
+//! take its place. They know nothing of a window without a title bar, so they
+//! stand below a strip that is as high as one.
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, prelude::FluentBuilder as _};
+use gpui::{AnyElement, PathPromptOptions, prelude::FluentBuilder as _};
 use gpui_component::FocusTrapElement as _;
 
 use super::*;
@@ -25,7 +25,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<MainView> {
-        let (locks, starts) = (cx.weak_entity(), cx.weak_entity());
+        let locks = cx.weak_entity();
         let state = self.state.clone();
         let host = Host {
             lock: Rc::new(move |click, window, cx| {
@@ -34,10 +34,18 @@ impl AppShell {
             open_vault: Rc::new(move |path, _, cx| {
                 state.update(cx, |state, cx| state.request_password(path, cx));
             }),
-            new_entry: Rc::new(move |title, folder, window, cx| {
-                let _ = starts.update(cx, |shell, cx| {
-                    shell.begin_entry(title, folder, window, cx);
+            choose_files: Rc::new(|_, cx| {
+                let chosen = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: true,
+                    prompt: None,
                 });
+                cx.background_spawn(async move {
+                    // No answer and an error are the same here: no file.
+                    let chosen = chosen.await.ok().and_then(Result::ok).flatten();
+                    chosen.unwrap_or_default()
+                })
             }),
             focus: self.focus_handle.clone(),
         };
@@ -136,30 +144,43 @@ impl AppShell {
             .child(div().flex_1().min_h(px(0.)).w_full().child(screen))
             .into_any_element()
     }
-
-    /// Opens the editor for a new entry, as Cmd+N does, with a title in it
-    /// and in the folder the new view shows.
-    fn begin_entry(
+    /// A new entry in the new view, for a command that ran while something lay
+    /// over it. The old editor is out of reach from there.
+    pub(super) fn new_entry_in_the_view(
         &mut self,
-        title: SharedString,
-        folder: Option<String>,
+        with_a_password: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        self.on_action_new_entry(&NewEntry, window, cx);
-        if !matches!(self.state.read(cx).overlay(), Overlay::AddEntry) {
-            return;
-        }
-        if !title.is_empty() {
-            self.new_entry_title_input
-                .update(cx, |input, cx| input.set_value(title, window, cx));
-        }
-        // Without a folder of its own the editor would take the one the old
-        // selection is on, which nobody sees.
-        self.new_entry_target_group_id = folder.or_else(|| {
-            let browser = self.state.read(cx).vault_browser()?;
-            Some(browser.snapshot.root.id.clone())
+    ) -> bool {
+        let Some(view) = self.main_view.clone() else {
+            return false;
+        };
+        self.state.update(cx, |state, cx| state.close_overlay(cx));
+        view.update(cx, |view, cx| {
+            view.begin_new_entry(with_a_password, window, cx);
         });
-        cx.notify();
+        true
+    }
+
+    /// Whether the editor of the new view has something to lose. It asks in
+    /// its bar then, and does `then` once it has an answer.
+    pub(crate) fn unsaved_entry_holds_back(
+        &mut self,
+        then: fn(&mut App),
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let view = self.main_view.clone();
+        view.is_some_and(|view| view.update(cx, |view, cx| view.holds_back(then, cx)))
+    }
+
+    /// The gate in front of what takes the vault from the screen, with either
+    /// editor. The one of the new view stays open under the settings and the
+    /// other dialogs, so only these ask it.
+    pub(super) fn draft_keeps_the_vault(
+        &mut self,
+        then: fn(&mut App),
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.entry_draft_blocks_close(cx) || self.unsaved_entry_holds_back(then, cx)
     }
 }

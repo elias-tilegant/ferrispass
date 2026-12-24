@@ -3,9 +3,15 @@
 //! They hang on the root of the window, so they work wherever the focus is,
 //! and they come before the commands of the old window, which are on the same
 //! element. A command means the entry that is shown and no other. What the
-//! view does itself ends here. What the old code still does, the editor for
-//! one, works on a selection of its own: that one is set to the entry that is
-//! shown first, and only then the command goes on ([`MainView::hand_over`]).
+//! view does itself ends here. What the old code still does, typing into
+//! another app for one, works on a selection of its own: that one is set to
+//! the entry that is shown first, and only then the command goes on
+//! ([`MainView::hand_over`]).
+//!
+//! While an entry is edited, the commands that use or change it do nothing.
+//! Those that lead away from it wait until nothing can be lost, and the ones
+//! that take the vault from the screen are caught on their way down
+//! ([`before_leaving`]).
 //!
 //! Return, Escape and the arrow keys have a second meaning on the element
 //! that has the focus: Return presses the button, and the arrows move in a
@@ -25,10 +31,12 @@ use gpui_component::input;
 
 use super::{MainView, menu::OpenMenu};
 use crate::app::actions::{
-    APP_CONTEXT, CopyCode, CopyPassword, CopyUrl, CopyUsername, CopyUsernameFormerKey, DeleteEntry,
-    DuplicateEntry, EditEntry, FocusSearch, MAIN_CONTEXT, MainCopyInField, MainEscape, MainFirst,
-    MainLast, MainMoveDown, MainMoveUp, MainPrimary, MainShowPassword, MainToggleSidebar,
-    MainToggleStar, MainUndo, MoveEntryToGroup, NewEntry, PerformAutoTypeForSelected,
+    APP_CONTEXT, AddSharePointVault, CopyCode, CopyPassword, CopyUrl, CopyUsername,
+    CopyUsernameFormerKey, DeleteEntry, DuplicateEntry, EditEntry, FocusSearch, GeneratePassword,
+    LockVault, MAIN_CONTEXT, MainCopyInField, MainEscape, MainFirst, MainLast, MainMoveDown,
+    MainMoveUp, MainPrimary, MainShowPassword, MainToggleSidebar, MainToggleStar, MainUndo,
+    MoveEntryToGroup, NewEntry, OpenAddVault, OpenConnect, OpenReconnect, OpenVault,
+    OpenVaultSwitcher, PerformAutoTypeForSelected, SaveVault,
 };
 use crate::platform::key_repeat;
 use crate::tr;
@@ -104,7 +112,8 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
         let selected = main
             .search
             .update(cx, |search, _| !search.selected_value().is_empty());
-        if selected && main.search_has_focus(window, cx) {
+        // So it does in a field of the form.
+        if main.is_editing() || selected && main.search_has_focus(window, cx) {
             return Then::GoesOn;
         }
         main.copy_by_key(FieldId::User, window, cx);
@@ -122,10 +131,21 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
         Then::Done
     });
     let root = on(root, view, |main, _: &DeleteEntry, window, cx| {
-        main.delete_by_key(window, cx);
+        if main.asks_to_save() {
+            main.discard_changes(window, cx);
+        } else {
+            main.delete_by_key(window, cx);
+        }
         Then::Done
     });
     let root = on(root, view, |main, _: &MainUndo, window, cx| {
+        if main.is_editing() {
+            return if main.undo_in_the_editor(window, cx) {
+                Then::Done
+            } else {
+                Then::GoesOn
+            };
+        }
         main.undo_delete(window, cx);
         Then::Done
     });
@@ -134,6 +154,9 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
     let undoes = view.clone();
     let root = root.capture_action(move |_: &input::Undo, window, cx| {
         let taken = undoes.update(cx, |main, cx| {
+            if main.is_editing() {
+                return main.undo_in_the_editor(window, cx);
+            }
             let entry_first = main.undo_means_the_entry(window, cx);
             if entry_first {
                 main.close_menu(window, cx);
@@ -150,22 +173,40 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
         Then::Done
     });
 
-    // The editor and the typing into another window are the old code's.
-    let root = on(root, view, |main, _: &EditEntry, _, cx| main.hand_over(cx));
-    let root = on(root, view, |main, _: &MoveEntryToGroup, _, cx| {
-        main.hand_over(cx)
+    let root = on(root, view, |main, _: &EditEntry, window, cx| {
+        main.edit_shown(window, cx);
+        Then::Done
     });
+    let root = on(root, view, |main, _: &MoveEntryToGroup, window, cx| {
+        main.move_shown(window, cx);
+        Then::Done
+    });
+    let root = on(root, view, |main, _: &NewEntry, window, cx| {
+        main.begin_new_entry(false, window, cx);
+        Then::Done
+    });
+    let root = on(root, view, |main, _: &GeneratePassword, window, cx| {
+        main.begin_new_entry(true, window, cx);
+        Then::Done
+    });
+    let root = on(root, view, |main, _: &SaveVault, window, cx| {
+        if !main.is_editing() {
+            return Then::GoesOn;
+        }
+        main.save_entry(window, cx);
+        Then::Done
+    });
+    let root = before_leaving::<LockVault>(root, view);
+    let root = before_leaving::<OpenVault>(root, view);
+    let root = before_leaving::<OpenVaultSwitcher>(root, view);
+    let root = before_leaving::<OpenAddVault>(root, view);
+    let root = before_leaving::<OpenConnect>(root, view);
+    let root = before_leaving::<OpenReconnect>(root, view);
+    let root = before_leaving::<AddSharePointVault>(root, view);
+
+    // The typing into another window is the old code's.
     let root = on(root, view, |main, _: &PerformAutoTypeForSelected, _, cx| {
         main.hand_over(cx)
-    });
-    let starts = view.clone();
-    let root = root.on_action(move |_: &NewEntry, window, cx| {
-        starts.update(cx, |main, cx| main.close_menu(window, cx));
-        // The shell reads this view on the way, so it is not lent out.
-        let main = starts.read(cx);
-        let (title, folder) = main.of_a_new_entry();
-        let new_entry = main.host.new_entry.clone();
-        new_entry(title, folder, window, cx);
     });
 
     let types = view.clone();
@@ -197,6 +238,17 @@ fn on<A: Action>(
     })
 }
 
+/// A command that takes the vault from the screen. It waits while an entry is
+/// edited and something could be lost.
+fn before_leaving<A: Action>(root: Div, view: &Entity<MainView>) -> Div {
+    let view = view.clone();
+    root.capture_action(move |command: &A, window, cx| {
+        if view.update(cx, |main, cx| main.holds_command(command, window, cx)) {
+            cx.stop_propagation();
+        }
+    })
+}
+
 /// A key that means the open menu while there is one.
 fn in_menus<A: Action>(
     root: Div,
@@ -214,9 +266,11 @@ fn in_menus<A: Action>(
 
 impl MainView {
     /// Whether the keyboard is where a letter starts a search: in the list,
-    /// or nowhere but in the window itself.
+    /// or nowhere but in the window itself. Beside the form it has to be in
+    /// the list.
     fn keys_are_free(&self, window: &Window) -> bool {
-        self.list_focus.is_focused(window) || self.host.focus.is_focused(window)
+        self.list_focus.is_focused(window)
+            || !self.is_editing() && self.host.focus.is_focused(window)
     }
 
     /// Whether the arrow keys and Return mean the list, and not a button or a
@@ -224,7 +278,7 @@ impl MainView {
     fn keys_mean_the_list(&self, window: &Window, cx: &gpui::App) -> bool {
         self.keys_are_free(window)
             || self.search_has_focus(window, cx)
-            || window.focused(cx).is_none()
+            || !self.is_editing() && window.focused(cx).is_none()
     }
 
     fn step(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) -> Then {
@@ -235,8 +289,11 @@ impl MainView {
         if !self.keys_mean_the_list(window, cx) {
             return Then::GoesOn;
         }
-        self.vm.step(delta);
-        self.stepped(window, cx);
+        let steps = move |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            main.vm.step(delta);
+            main.stepped(window, cx);
+        };
+        self.leave_then(steps, window, cx);
         Then::Done
     }
 
@@ -249,12 +306,15 @@ impl MainView {
         if !self.keys_mean_the_list(window, cx) {
             return Then::GoesOn;
         }
-        if last {
-            self.vm.pick_last();
-        } else {
-            self.vm.pick_first();
-        }
-        self.stepped(window, cx);
+        let steps = move |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            if last {
+                main.vm.pick_last();
+            } else {
+                main.vm.pick_first();
+            }
+            main.stepped(window, cx);
+        };
+        self.leave_then(steps, window, cx);
         Then::Done
     }
 
@@ -279,12 +339,18 @@ impl MainView {
             self.run_menu_row(kind, at, window, cx);
             return Then::Done;
         }
-        if !self.keys_mean_the_list(window, cx) {
+        // The field has heard of it and goes on to the next one.
+        if self.is_typing() {
+            return Then::Done;
+        }
+        if self.is_editing() || !self.keys_mean_the_list(window, cx) {
             return Then::GoesOn;
         }
         // Nothing is deleted for good by Return in the list. That answer has a
-        // button of its own.
-        if self.deleting.is_none() {
+        // button of its own. A question that shows is about what somebody has
+        // just pressed.
+        let answers = self.vm.asks() || !self.signs_in_too_early(cx);
+        if self.deleting.is_none() && answers {
             let now = cx.background_executor().now();
             self.press(PressedBy::Return, now, window, cx);
         }
@@ -293,18 +359,24 @@ impl MainView {
 
     /// Escape takes back one thing at a time.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Then {
+        // One that is held would answer the question it has just asked.
+        if self.is_editing() && key_repeat::is_a_repeat() {
+            return Then::Done;
+        }
         let step = esc(EscState {
             waiting_for_code: self.waits_for_code(),
-            popover: self.menu.is_some(),
-            question: self.vm.asks() || self.deleting.is_some(),
-            editing: false,
-            changed: false,
+            popover: self.menu.is_some() || self.list_is_open(),
+            question: self.asks_to_save() || self.vm.asks() || self.deleting.is_some(),
+            editing: self.is_editing() && !self.search_has_focus(window, cx),
+            changed: self.has_unsaved_entry(),
             searching: self.vm.is_searching(),
             in_list: self.keys_are_free(window) || self.start_focus.is_focused(window),
         });
         match step {
             EscStep::StopWaiting => self.stop_waiting(cx),
+            EscStep::ClosePopover if self.list_is_open() => self.close_list(true, window, cx),
             EscStep::ClosePopover => self.close_menu(window, cx),
+            EscStep::AnswerNo if self.is_editing() => self.keep_editing(window, cx),
             EscStep::AnswerNo => {
                 self.deleting = None;
                 self.vm.answer_no();
@@ -313,19 +385,21 @@ impl MainView {
             }
             EscStep::ClearSearch => {
                 self.clear_search(window, cx);
-                self.focus_list(window, cx);
+                self.take_focus(window, cx);
             }
-            EscStep::GoToList => self.focus_list(window, cx),
-            EscStep::LeaveEditor | EscStep::AskToSave | EscStep::Nothing => {}
+            EscStep::GoToList => self.take_focus(window, cx),
+            EscStep::LeaveEditor | EscStep::AskToSave => self.leave_editor(window, cx),
+            EscStep::Nothing => {}
         }
         Then::Done
     }
 
-    /// The entry that is shown, for a key that uses or changes it. With one
+    /// The entry that is shown, for a key that uses or changes it. While it is
+    /// edited there is none: what is in the form is not what is saved. With one
     /// that is in the trash no such key does anything, and the head of the
     /// list says why. The buttons on its page do what they say.
     pub(super) fn live_or_say(&mut self, cx: &mut Context<Self>) -> Option<EntryKey> {
-        if !self.means_this_page(cx.background_executor().now()) {
+        if self.is_editing() || !self.means_this_page(cx.background_executor().now()) {
             return None;
         }
         let page = self.vm.page().and_then(Page::entry)?;

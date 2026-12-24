@@ -129,9 +129,9 @@ fn a_return_from_a_dialog_ends_with_it(cx: &mut TestAppContext) {
     assert!(on_the_button);
     app.repeat(cx, "enter", 5);
     app.up(cx, "enter");
-    assert_eq!(app.overlay(cx), Overlay::None, "no entry was begun");
+    assert!(!app.is_editing(cx), "no entry was begun");
     app.tap(cx, "enter");
-    assert_eq!(app.overlay(cx), Overlay::AddEntry, "a new press begins one");
+    assert!(app.is_editing(cx), "a new press begins one");
 }
 
 // ------------------------------------------------- a key on the button --
@@ -392,27 +392,24 @@ fn the_list_has_the_keyboard_after_an_answer(cx: &mut TestAppContext) {
 }
 
 /// A form comes up while Return is still down, with the keyboard in its first
-/// field. That Return does not save what nobody has looked at yet.
+/// field. That Return does not save what nobody has looked at yet. In the form
+/// of an entry it goes on to the next field, and that only once.
 #[gpui::test]
 fn a_held_return_saves_no_form(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
-    let key = app.pick(cx, "NHD 200");
+    app.pick(cx, "NHD 200");
     let group_id = app.state.read_with(cx, |state, _| {
         let vault = state.open_vault().expect("an open vault");
         vault.snapshot().root.groups[0].id.clone()
     });
-    let entry = Overlay::EditEntry {
-        entry_id: key.as_str().to_string(),
-    };
     app.open_dialog(cx);
     app.down(cx, "enter");
     app.close_dialog(cx);
     app.dispatch(cx, &EditEntry);
     app.repeat(cx, "enter", 5);
     app.up(cx, "enter");
-    assert_eq!(app.overlay(cx), entry);
-    app.tap(cx, "enter");
-    assert_eq!(app.overlay(cx), Overlay::None, "a new press saves it");
+    assert!(app.is_editing(cx), "Return never saves an entry");
+    app.leave_the_editor(cx);
 
     app.open_dialog(cx);
     app.down(cx, "enter");

@@ -6,7 +6,8 @@
 //!     SidebarPane          the places and the vaults
 //!     ListPane             search, copy thread, head of the list
 //!     RowsPane             the rows under it, a virtual list
-//!     PagePane             the entry, or what stands there without one
+//!     PagePane             the entry, its editor, or what stands there
+//!                          without one
 //! ```
 //!
 //! What is shown is worked out in `ui::vm::main`, what it looks like in
@@ -39,9 +40,13 @@
 //! 7. A question is about the entry that is shown. When another one takes
 //!    its place, by whatever way, the question goes, and an answer that was
 //!    on its way does nothing ([`MainView::settle`]).
+//! 8. While an entry is edited, whatever leads away from it goes through
+//!    [`MainView::leave_then`], which asks before anything typed is lost
+//!    (`edit.rs`).
 
 mod commands;
 mod copy;
+mod edit;
 mod empty;
 mod entry;
 mod list;
@@ -62,9 +67,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, SharedString,
-    StyleRefinement, Styled as _, Subscription, Task, WeakEntity, Window, div, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle,
+    Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point,
+    Render, SharedString, StyleRefinement, Styled as _, Subscription, Task, WeakEntity, Window,
+    div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 
@@ -86,6 +92,7 @@ use crate::ui::vm::question::{QUESTION_RESTS, Question};
 
 use super::press::{Began, Presses};
 use copy::{Copied, Face, WaitingCode};
+use edit::Editor;
 use list::{ListPane, RowsPane};
 use menu::OpenMenu;
 use sidebar::SidebarPane;
@@ -101,8 +108,8 @@ type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// A function of the shell that shows the vault at a path.
 type OpenVault = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 
-/// A function of the shell that starts an entry with a title and a folder.
-type NewEntryAt = Rc<dyn Fn(SharedString, Option<String>, &mut Window, &mut App)>;
+/// Asks for files, and has the paths of those that were chosen.
+type ChooseFiles = Rc<dyn Fn(&mut Window, &mut App) -> Task<Vec<PathBuf>>>;
 
 /// What the window around the view does for it.
 #[derive(Clone)]
@@ -113,9 +120,9 @@ pub struct Host {
     /// Shows another vault: the one that is unlocked already, or the lock
     /// screen of one that is not.
     pub open_vault: OpenVault,
-    /// Starts a new entry with this title, in this folder of the vault or in
-    /// its first one.
-    pub new_entry: NewEntryAt,
+    /// Asks which files to add to an entry. A test has its own, since the
+    /// real one is a panel of macOS.
+    pub choose_files: ChooseFiles,
     /// The focus of the window itself, which it has when nothing in it does.
     pub focus: FocusHandle,
 }
@@ -126,6 +133,12 @@ pub struct MainView {
     host: Host,
     vm: MainWindowVm,
     search: Entity<InputState>,
+    window: AnyWindowHandle,
+
+    /// The form, while an entry is edited or a new one is made. How many
+    /// there have been tells one from the next.
+    editor: Option<Editor>,
+    editors: usize,
 
     /// The list, which has the keyboard unless something else took it.
     list_focus: FocusHandle,
@@ -134,6 +147,11 @@ pub struct MainView {
     /// The one button of the page of a new vault, which has no list.
     start_focus: FocusHandle,
     menu_focus: FocusHandle,
+    /// The buttons of the page that get the keyboard once an entry is saved:
+    /// "Edit", what is still to do elsewhere, and the main action.
+    edit_focus: FocusHandle,
+    step_focus: FocusHandle,
+    action_focus: FocusHandle,
 
     /// Which row of each zone the keys are on, once they have moved.
     cursors: [Option<usize>; 3],
@@ -272,10 +290,16 @@ impl MainView {
             host,
             vm: MainWindowVm::default(),
             search,
+            window: this_window,
+            editor: None,
+            editors: 0,
             list_focus,
             zone_focus: std::array::from_fn(|_| cx.focus_handle()),
             start_focus: cx.focus_handle(),
             menu_focus,
+            edit_focus: cx.focus_handle(),
+            step_focus: cx.focus_handle(),
+            action_focus: cx.focus_handle(),
             cursors: [None; 3],
             sidebar_shown: true,
             buttons: None,
@@ -337,10 +361,19 @@ impl MainView {
             // looked after: no secret, no menu, no copy that waits.
             self.hide_secrets(cx);
             self.close_menu(window, cx);
+            self.cover_the_editor(window, cx);
         }
+        self.editor_hears(window, cx);
+        // An entry the editor has just made is asked for as well.
+        let edited = self.edited();
+        let own = edited.is_some_and(|key| asked.as_deref() == Some(key.as_str()));
         if let Some(id) = &asked {
-            self.vm
-                .show_entry(self.state.read(cx), &Self::surroundings(), id);
+            if self.is_editing() && !own {
+                self.leave_for(id.clone(), window, cx);
+            } else {
+                self.vm
+                    .show_entry(self.state.read(cx), &Self::surroundings(), id);
+            }
         }
         self.settle(window, cx);
         self.search_follows(window, cx);
@@ -360,6 +393,7 @@ impl MainView {
     /// The vault is locked, or another one is shown. Nothing of it stays
     /// here, neither what was typed nor what was shown.
     fn forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor = None;
         self.vm.refresh(self.state.read(cx), &Self::surroundings());
         self.close_menu(window, cx);
         self.presses = Presses::default();
@@ -392,6 +426,7 @@ impl MainView {
             self.settle(window, cx);
         } else {
             self.vm.hide_secret();
+            self.cover_the_editor(window, cx);
         }
         self.page_pane.update(cx, |page, _| page.stop_ticking());
         self.draw_rows(cx);
@@ -550,28 +585,45 @@ impl MainView {
 
     fn go_to(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(window, cx);
-        self.vm.go_to(place);
-        self.acted(window, cx);
-        self.search_follows(window, cx);
-        self.rows_pane.update(cx, |rows, _| rows.begin_again());
+        let goes = |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            main.vm.go_to(place);
+            main.acted(window, cx);
+            main.search_follows(window, cx);
+            main.rows_pane.update(cx, |rows, _| rows.begin_again());
+        };
+        self.leave_then(goes, window, cx);
     }
 
     /// Picks an entry of the list: a click on its row, or a link to it.
     fn pick(&mut self, key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) {
-        self.vm.pick(key);
-        self.acted(window, cx);
+        if self.edited().as_ref() == Some(key) {
+            return;
+        }
+        let key = key.clone();
+        let picks = move |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            main.vm.pick(&key);
+            main.acted(window, cx);
+        };
+        self.leave_then(picks, window, cx);
     }
 
     /// Shows an entry of a link: in the list when it is in there, or else
     /// among all of them.
     fn show_entry(&mut self, key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) {
-        self.vm
-            .show_entry(self.state.read(cx), &Self::surroundings(), key.as_str());
-        self.acted(window, cx);
-        self.draw_all(cx);
-        self.search_follows(window, cx);
-        self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
-        self.focus_list(window, cx);
+        self.leave_for(key.as_str().to_string(), window, cx);
+    }
+
+    fn leave_for(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let shows = move |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            main.vm
+                .show_entry(main.state.read(cx), &Self::surroundings(), &id);
+            main.acted(window, cx);
+            main.draw_all(cx);
+            main.search_follows(window, cx);
+            main.rows_pane.update(cx, |rows, _| rows.bring_into_view());
+            main.focus_list(window, cx);
+        };
+        self.leave_then(shows, window, cx);
     }
 
     fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -669,9 +721,10 @@ impl MainView {
     }
 
     /// The window has nothing that takes the keyboard: the vault was just
-    /// unlocked, or a dialog closed. The list takes it.
-    pub fn take_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_shown() {
+    /// unlocked, or a dialog closed. The list takes it, or the form if there
+    /// is one.
+    pub fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_shown() && !self.focus_the_editor(window, cx) {
             self.focus_list(window, cx);
         }
     }

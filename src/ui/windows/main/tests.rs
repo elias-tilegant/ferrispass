@@ -425,6 +425,16 @@ impl App {
         })
     }
 
+    pub fn is_editing(&self, cx: &mut TestAppContext) -> bool {
+        self.view.read_with(cx, |view, _| view.is_editing())
+    }
+
+    /// Closes the editor, whatever is in it.
+    pub fn leave_the_editor(&self, cx: &mut TestAppContext) {
+        self.with(cx, |view, window, cx| view.discard_changes(window, cx));
+        assert!(!self.is_editing(cx));
+    }
+
     pub fn overlay(&self, cx: &mut TestAppContext) -> Overlay {
         self.state.read_with(cx, |state, _| state.overlay().clone())
     }

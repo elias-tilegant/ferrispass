@@ -62,6 +62,7 @@ pub use rows::{
 };
 pub use rules::{CopyShown, EscState, EscStep, esc};
 pub use sidebar::{EndSign, SidebarItem, SidebarRow, SidebarVm, SyncState, Zone};
+pub use words::role_word;
 
 /// A place of the window: everything, the favorites, a folder. The same type
 /// the old window has.

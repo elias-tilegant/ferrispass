@@ -1,0 +1,57 @@
+# The entry editor in the new window
+
+An entry is edited where it is read: the form stands in the place of the page, in the same column, with the list beside it. It is the first editor of FerrisPass that knows every kind of entry, says how many changes there are and takes each of them back.
+
+It comes with the new main window, so it is in debug builds only, see [p2-07d-main-window.md](p2-07d-main-window.md). The old window keeps its dialog until it goes. From the new one the dialog cannot be reached any more.
+
+## Who does what
+
+| Where | Has |
+|---|---|
+| `src/app/editor/`, `src/app/state/editor.rs` | What is in the form, what is a change, what may be saved, and every sentence about it |
+| `src/ui/ds/components/main_window/edit*.rs`, `editor.rs` | The parts, each in every state in the gallery |
+| `src/ui/windows/main/edit/` | The inputs, the lists, the focus and the ways out |
+
+The window decides nothing a second time. A word that stands in the form and in the reading view is the model's.
+
+| File in `src/ui/windows/main/edit/` | Has |
+|---|---|
+| `mod.rs` | `Editor`, how it opens, and how the form is laid out |
+| `boxes.rs` | One input for each field, what goes from it into the form, and the eye |
+| `draw.rs`, `fields.rs` | The page: the bar, the kind and the place, the lines with their marks |
+| `lists.rs` | Everything that opens: kinds, places, the rule for a password, choices, the menu of a field |
+| `save.rs` | Save, its answers, and what the page does after it |
+| `leave.rs` | The ways out |
+| `dates.rs` | A date as the language writes it |
+
+## What it promises
+
+- **Nothing typed is gone without an answer.** Another entry, an arrow in the list, a place, a new entry, the lock, another vault, closing the window, Quit and the restart for an update all ask "Save first?" when something would be lost, and go where the person wanted to once it is answered. What lies over the form closes for the question. The lock that comes by itself asks nobody, as before.
+- **An answer is one that was given to the question.** When a save finds that a field was changed elsewhere or that the entry was deleted, a press in the first 300 ms after it answers nothing. A held Return goes on by one field, and a held Escape does nothing.
+- **What an input shows is not what is saved.** Only typing goes from an input into the form. A value somebody only looked at stays as it is, down to its last blank.
+- **A secret is in an input only while somebody is in that field.** Before that the field shows dots that say nothing about its length. Typing over them replaces the secret, and Command-Z brings it back. Copy and Cut do nothing there, also while its eye is open.
+- **Whatever two keys make is a letter like any other.** An accent on a German keyboard waits for the next key. Over a hidden password it replaces it, under a dot from the first key on, and one that waits in vain counts when the cursor leaves or with Command-S.
+- **The form does not move under the hands.** Its lines are laid out anew when the cursor leaves a field or after a press, never while somebody types.
+- **Every key the drawings name works.** Return goes to the next field and never saves. Command-S saves, also from the question. A Save that cannot be goes to the field that is missing or wrong.
+
+A random test does anything of this in any order and compares the vault, the file and the inputs after each step (`tests/random.rs`).
+
+## After a new password
+
+The page says that the password still has to be changed on the website or in the system, and copies the one before for it. It stays until "Done" or the lock. For an SAP system Return in the list does not sign in while it stands, because SAP GUI would send a password the system does not know yet; the button still does.
+
+The copy of the previous password goes through the clipboard service like every other. The head of the list says that it is the previous one, and the line of the password does not claim to have been copied.
+
+## What it does not do yet
+
+- Attachments are added with the file dialog, not by dropping them on the form.
+- "Take from a message" and "Connect first" are drawn and not built.
+- Wi-Fi and cards get kinds of their own.
+
+## To try on a Mac
+
+- The file dialog for an attachment, with one file, with several, and closed without one.
+- An accent, an umlaut and the accent key twice over a hidden password, with a German keyboard.
+- VoiceOver through a form with a wrong value, a question and a failed save.
+- Quit from the menu bar, Command-Q, Command-W and a restart for an update with an unsaved entry.
+- Closing the lid with an unsaved entry: the vault locks and asks nothing.

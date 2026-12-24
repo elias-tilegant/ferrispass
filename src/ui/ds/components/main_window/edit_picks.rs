@@ -4,6 +4,9 @@
 //! A [`SelectField`](super::SelectField) takes nothing but one of them. In an
 //! [`EditField`](super::EditField) they are only offered, behind a chevron:
 //! somebody can type another one.
+//!
+//! What can be done with a field, such as another name for it, has the same
+//! list, behind three dots.
 
 use std::rc::Rc;
 
@@ -22,12 +25,17 @@ const BELOW: f32 = super::editor::FIELD + dimension::SPACE_6;
 /// The width of a list under a field that takes the room there is, in points.
 const WIDE: f32 = 240.;
 
+/// The width of a menu, in points.
+const MENU: f32 = 180.;
+
 type OpenHandler = Rc<dyn Fn(Option<usize>, &mut Window, &mut App)>;
 
 /// The choices of a field and the list with them.
 #[derive(Default)]
 pub struct Picks {
-    choices: Vec<SharedString>,
+    choices: Vec<(Sign, SharedString)>,
+    /// What VoiceOver reads for the three dots of a menu.
+    menu: Option<SharedString>,
     chosen: Option<usize>,
     open: Option<usize>,
     room: Option<HangRoom>,
@@ -43,8 +51,26 @@ impl Picks {
         chosen: Option<usize>,
     ) -> Self {
         Self {
-            choices: choices.into_iter().map(Into::into).collect(),
+            choices: choices
+                .into_iter()
+                .map(|words| (Sign::Check, words.into()))
+                .collect(),
             chosen,
+            ..Self::default()
+        }
+    }
+
+    /// What can be done with the field. `name` says what is in the menu.
+    pub fn menu(
+        name: impl Into<SharedString>,
+        rows: impl IntoIterator<Item = (FpIcon, SharedString)>,
+    ) -> Self {
+        Self {
+            choices: rows
+                .into_iter()
+                .map(|(icon, words)| (Sign::Glyph(icon), words))
+                .collect(),
+            menu: Some(name.into()),
             ..Self::default()
         }
     }
@@ -90,6 +116,10 @@ impl Picks {
         self
     }
 
+    pub(super) fn is_menu(&self) -> bool {
+        self.menu.is_some()
+    }
+
     pub(super) fn is_open(&self) -> bool {
         self.open.is_some()
     }
@@ -109,15 +139,18 @@ impl Picks {
         }
     }
 
-    /// The chevron at the end of the field `id`, whose own value is typed.
+    /// The chevron at the end of the field `id`, whose own value is typed, or
+    /// the three dots.
     pub(super) fn chevron(&self, id: &ElementId, name: &str) -> Tool {
         let toggles = self.toggles();
-        let tool = Tool::new(
-            (id.clone(), "picks"),
-            FpIcon::ChevronDown,
-            tr!("main.edit.suggestions", field = name),
-        )
-        .expanded(self.is_open());
+        let (icon, says) = match &self.menu {
+            Some(says) => (FpIcon::More, says.clone()),
+            None => (
+                FpIcon::ChevronDown,
+                tr!("main.edit.suggestions", field = name),
+            ),
+        };
+        let tool = Tool::new((id.clone(), "picks"), icon, says).expanded(self.is_open());
         // The press that closes the list must not open it again.
         let tool = if self.is_open() {
             tool
@@ -130,20 +163,28 @@ impl Picks {
         }
     }
 
-    /// The list under the field `id`, which is `width` points wide.
+    /// The list under the field `id`, which is `width` points wide. A menu
+    /// hangs at the end of the field, where its dots are.
     pub(super) fn list(
         self,
         id: &ElementId,
         name: SharedString,
         width: Option<f32>,
+        below: Option<f32>,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Div> {
         let at = self.open?;
-        let rows =
-            self.choices.into_iter().enumerate().map(|(row, words)| {
-                DropRow::new(Sign::Check, words).chosen(Some(row) == self.chosen)
-            });
+        let is_menu = self.menu.is_some();
+        let rows = self.choices.into_iter().enumerate().map(|(row, choice)| {
+            let (sign, words) = choice;
+            let row_of_it = DropRow::new(sign, words);
+            if is_menu {
+                row_of_it
+            } else {
+                row_of_it.chosen(Some(row) == self.chosen)
+            }
+        });
         let mut hands = self.hands;
         if let Some(handler) = self.on_open {
             hands.on_close = Some(Rc::new(move |window, cx| handler(None, window, cx)));
@@ -151,7 +192,7 @@ impl Picks {
         let list = DropList {
             id: (id.clone(), "list").into(),
             name,
-            width: width.unwrap_or(WIDE),
+            width: if is_menu { MENU } else { width.unwrap_or(WIDE) },
             style: TextStyle::Body,
             rows: rows.collect(),
             at,
@@ -161,8 +202,15 @@ impl Picks {
             hands,
         };
         let list = list.build(window, cx);
-        // The box it hangs in starts inside the edge of the field.
-        Some(hang(list, Hangs::Left(1.), BELOW, self.room.as_ref()))
+        // The box it hangs in starts inside the edge of the field, unless it
+        // is the whole field.
+        let hangs = match (is_menu, below) {
+            (true, Some(_)) => Hangs::Right(0.),
+            (true, None) => Hangs::Right(1.),
+            (false, _) => Hangs::Left(1.),
+        };
+        let below = below.unwrap_or(BELOW);
+        Some(hang(list, hangs, below, self.room.as_ref()))
     }
 }
 
@@ -175,7 +223,9 @@ mod tests {
     };
 
     use super::*;
-    use crate::ui::ds::components::main_window::{EditField, SelectField};
+    use crate::ui::ds::components::main_window::{
+        EditField, EntryShape, PasswordField, SelectField,
+    };
     use crate::ui::ds::components::probe;
     use gpui_component::input::InputState;
 
@@ -211,6 +261,47 @@ mod tests {
             cx.simulate_click(field.center(), Modifiers::default());
             assert_eq!(*told.borrow(), [says]);
             assert_eq!(cx.debug_bounds("fp-drop-list").is_some(), open.is_some());
+        }
+    }
+
+    /// A menu ends where its field does, and nothing in it is chosen.
+    #[gpui::test]
+    fn a_menu_hangs_under_its_dots(cx: &mut TestAppContext) {
+        for hidden in [false, true] {
+            let told = Told::default();
+            let heard = told.clone();
+            let cx = probe::window(cx, move |window, cx| {
+                let state = window.use_keyed_state("state", cx, InputState::new);
+                let tell = heard.clone();
+                let rows = [
+                    (FpIcon::Tag, "Rename".into()),
+                    (FpIcon::EyeOff, "Hide".into()),
+                ];
+                let menu = Picks::menu("Rename, hide", rows)
+                    .open(Some(0))
+                    .on_pick(move |at, _, _| tell.borrow_mut().push(at.to_string()));
+                let field = if hidden {
+                    PasswordField::new("own", "Own", EntryShape::default())
+                        .menu(menu)
+                        .into_any_element()
+                } else {
+                    let field = EditField::new("own", "Own", &state);
+                    field.picks(menu).into_any_element()
+                };
+                div().w(px(400.)).child(field).into_any_element()
+            });
+            let field = if hidden {
+                "fp-edit-password"
+            } else {
+                "fp-edit-field"
+            };
+            let field = cx.debug_bounds(field).expect("the field");
+            let list = cx.debug_bounds("fp-drop-list").expect("the list");
+            assert_eq!(list.right(), field.right(), "hidden: {hidden}");
+            assert!(list.top() > field.bottom(), "{list:?} under {field:?}");
+            let row = cx.debug_bounds("fp-drop-row-1").expect("a row");
+            cx.simulate_click(row.center(), Modifiers::default());
+            assert_eq!(*told.borrow(), ["1"]);
         }
     }
 
