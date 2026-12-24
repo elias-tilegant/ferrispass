@@ -4,8 +4,12 @@ _version: 2
 editor:
   # Instead of the editor, for an entry with very much in it.
   too_much:
-    en: This entry has too many fields or too much text to be edited here.
-    de: Dieser Eintrag hat zu viele Felder oder zu viel Text, um ihn hier zu bearbeiten.
+    en: There is too much in this entry to edit it here.
+    de: In diesem Eintrag steht zu viel, um ihn hier zu bearbeiten.
+  # Instead of a copy of the entry.
+  files_too_large:
+    en: The files of this entry are too large together to be copied.
+    de: Die Dateien dieses Eintrags sind zusammen zu groß, um sie zu kopieren.
   # The same field was changed here and elsewhere. One sentence, and two
   # buttons that say which value stays.
   changed:

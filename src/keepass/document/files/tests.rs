@@ -1,4 +1,6 @@
 use super::*;
+use crate::keepass::MutationError;
+use crate::keepass::repository::snapshot_from_database;
 
 fn file(name: &str, contents: &str) -> EntryFile {
     let contents = Zeroizing::new(contents.as_bytes().to_vec());
@@ -68,6 +70,75 @@ fn a_second_file_with_a_name_gets_another_one() {
         let file = file(name, "x").with_free_name(taken.iter().copied());
         assert_eq!(file.name(), expected);
     }
+}
+
+/// A vault with an entry that has one file under many names. Other programs
+/// write a file only once, whoever has it.
+fn one_file_under(names: usize, size: usize) -> (VaultDocument, String) {
+    let mut database = keepass::Database::new();
+    let entry = database.root_mut().add_entry().id();
+    for name in 0..names {
+        let mut entry = database.entry_mut(entry).expect("the entry");
+        let contents = Value::protected(vec![b'x'; size]);
+        entry.add_attachment(format!("{name}.pdf"), contents);
+        if name % 10 == 9 {
+            database.share_equal_attachments();
+        }
+    }
+    database.share_equal_attachments();
+    let snapshot = snapshot_from_database(&database);
+    let document = VaultDocument::new(database, snapshot, "pw".into(), None);
+    (document, entry.to_string())
+}
+
+/// An editor that copied it for each name would need more memory than the Mac
+/// has.
+#[test]
+fn a_file_under_many_names_is_copied_once() {
+    let (document, entry) = one_file_under(30, 100);
+    let id = crate::keepass::document::find_entry_id(document.database(), &entry);
+    let files = document.held_files(id.expect("the entry"));
+    assert_eq!(files.len(), 30);
+    for file in &files {
+        assert!(Arc::ptr_eq(&file.contents, &files[0].contents));
+    }
+}
+
+/// The library keeps a copy of its own for each name of a new entry, and so
+/// does the file.
+#[test]
+fn files_that_are_too_large_together_are_neither_edited_nor_copied() {
+    let half = MAX_FILES_OF_AN_ENTRY / 2;
+    assert!(!are_too_large([half, half].into_iter()));
+    assert!(are_too_large([half, half, 1].into_iter()));
+    assert!(are_too_large([u64::MAX, u64::MAX].into_iter()));
+
+    // Fifty times this is what an entry can have.
+    let (mut document, entry) = one_file_under(51, 20_000_000);
+    let opened = document.open_entry(&entry).expect("the entry");
+    assert!(opened.is_too_much_to_edit());
+    let copied = document.duplicate_entry(&entry, " copy");
+    assert!(matches!(copied, Err(MutationError::FilesTooLarge)));
+    assert_eq!(document.snapshot().entries_recursive().len(), 1);
+}
+
+/// Ten times the files take ten times as long and not a hundred times, in an
+/// edit that is about something else.
+#[test]
+fn many_files_nobody_touched_are_not_compared_with_each_other() {
+    let best_of_five = |count: usize| {
+        let files: Vec<_> = (0..count)
+            .map(|number| file(&number.to_string(), ""))
+            .collect();
+        let ask = || {
+            let start = std::time::Instant::now();
+            assert!(merge_files(&files, &files.clone(), &files).is_empty());
+            start.elapsed()
+        };
+        (0..5).map(|_| ask()).min().expect("five rounds")
+    };
+    let (many, more) = (best_of_five(1_000), best_of_five(10_000));
+    assert!(more < 40 * many, "{more:?} after {many:?}");
 }
 
 #[test]

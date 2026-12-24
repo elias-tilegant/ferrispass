@@ -1036,11 +1036,12 @@ fn a_question_shows_the_start_of_a_long_value(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_entry_with_too_much_in_it_stays_out_of_the_editor(cx: &mut TestAppContext) {
     let app = bench(cx);
-    for (fields, tags, letters, opens) in [
-        (1_000, 1_000, 1, true),
-        (1_001, 1, 1, false),
-        (1, 1_001, 1, false),
-        (1, 1, 2_000_000, false),
+    for (fields, tags, files, letters, opens) in [
+        (1_000, 1_000, 1_000, 1, true),
+        (1_001, 1, 1, 1, false),
+        (1, 1_001, 1, 1, false),
+        (1, 1, 1_001, 1, false),
+        (1, 1, 1, 2_000_000, false),
     ] {
         app.state.update(cx, |state, cx| {
             let _ = state.close_overlay(cx);
@@ -1052,11 +1053,19 @@ fn an_entry_with_too_much_in_it_stays_out_of_the_editor(cx: &mut TestAppContext)
             entry.custom_fields = (0..fields)
                 .map(|number| field(&format!("Field {number}"), "", false))
                 .collect();
+            let file = |number| EntryFile::new(&format!("{number}.txt"), Zeroizing::default());
+            entry.files = (0..files)
+                .map(|number| file(number).expect("it is small"))
+                .collect();
         });
         app.in_shell(cx, |shell, window, cx| {
             shell.begin_edit_selected_entry(window, cx);
         });
-        assert_eq!(app.editor_is_open(cx), opens, "{fields}, {tags}, {letters}");
+        assert_eq!(
+            app.editor_is_open(cx),
+            opens,
+            "{fields}, {tags}, {files}, {letters}"
+        );
         assert_eq!(
             app.fields(cx).custom_fields.len(),
             fields,

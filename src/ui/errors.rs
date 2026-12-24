@@ -36,6 +36,7 @@ pub fn mutation_message(error: &MutationError) -> String {
             "This group has too many levels for the Trash. Delete the groups inside it first."
                 .into()
         }
+        MutationError::FilesTooLarge => tr!("editor.files_too_large").to_string(),
         MutationError::FieldNameTwice => {
             "Two extra fields have the same name. Give one of them another one.".into()
         }
@@ -67,6 +68,7 @@ mod tests {
             MutationError::FieldNameTwice,
             MutationError::GroupTooDeep,
             MutationError::GroupTooDeepForRecycleBin,
+            MutationError::FilesTooLarge,
         ] {
             let message = mutation_message(&error);
             assert!(message.ends_with('.'), "{error:?} is not a sentence");

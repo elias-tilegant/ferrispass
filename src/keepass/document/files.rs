@@ -4,6 +4,7 @@
 //! such a number can be another one after a merge, and what it stood for can
 //! be gone.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read as _;
 use std::path::Path;
@@ -13,7 +14,7 @@ use keepass::db::{EntryId, Value};
 use zeroize::Zeroizing;
 
 use super::VaultDocument;
-use crate::keepass::limits::MAX_NEW_FILE_BYTES;
+use crate::keepass::limits::{MAX_FILES_OF_AN_ENTRY, MAX_NEW_FILE_BYTES};
 
 #[cfg(test)]
 mod tests;
@@ -158,6 +159,11 @@ pub(super) fn merge_files(
     mine: &[EntryFile],
     current: &[EntryFile],
 ) -> FileWrites {
+    // Most edits are about something else, and an entry can have a hundred
+    // thousand files.
+    if opened == mine {
+        return FileWrites::default();
+    }
     let (removed, kept): (Vec<_>, Vec<_>) = current
         .iter()
         .partition(|file| opened.contains(file) && !mine.contains(file));
@@ -176,22 +182,35 @@ pub(super) fn merge_files(
     writes
 }
 
+/// How much it would take to write `sizes`, each of a file of one entry, once
+/// more. That is once for each name, also where the vault has one file under
+/// many.
+pub(super) fn are_too_large(sizes: impl Iterator<Item = u64>) -> bool {
+    sizes.fold(0, u64::saturating_add) > MAX_FILES_OF_AN_ENTRY
+}
+
 /// The vault has them in no order.
 pub(super) fn sort(files: &mut [EntryFile]) {
     files.sort_by(|one, other| one.name.cmp(&other.name));
 }
 
 impl VaultDocument {
-    /// The files an entry has, whatever their size.
+    /// The files an entry has, whatever their size. A vault can have one file
+    /// under a hundred thousand names, and its contents are copied once.
     pub(super) fn held_files(&self, entry_id: EntryId) -> Vec<EntryFile> {
         let Some(entry) = self.database.entry(entry_id) else {
             return Vec::new();
         };
+        let mut copies = HashMap::new();
         let mut files: Vec<EntryFile> = entry
             .named_attachments()
-            .map(|(name, attachment)| EntryFile {
-                name: name.to_string(),
-                contents: Arc::new(Zeroizing::new(attachment.data.get().clone())),
+            .map(|(name, attachment)| {
+                let copy = || Arc::new(Zeroizing::new(attachment.data.get().clone()));
+                let contents = copies.entry(attachment.id()).or_insert_with(copy);
+                EntryFile {
+                    name: name.to_string(),
+                    contents: Arc::clone(contents),
+                }
             })
             .collect();
         sort(&mut files);

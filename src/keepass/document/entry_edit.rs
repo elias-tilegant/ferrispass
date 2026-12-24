@@ -21,7 +21,7 @@ use chrono::NaiveDateTime;
 use keepass::db::{EntryId, GroupId, Times, fields};
 use zeroize::Zeroizing;
 
-use super::files::{FileWrites, merge_files};
+use super::files::{EntryFile, FileWrites, are_too_large, merge_files};
 use super::{
     EntryDraft, MutationError, VaultDocument, archive_and_move, find_entry_id, find_group_id,
     group_is_within, next_change_time,
@@ -182,10 +182,10 @@ impl OpenedEntry {
 
     /// Whether an editor should leave this entry alone. An editor draws its
     /// text fields all at once and goes over the whole draft with every key,
-    /// and a file can hold a hundred thousand fields or tags or a hundred
-    /// million letters in one entry.
+    /// and a vault can hold a hundred thousand fields, tags or files or a
+    /// hundred million letters in one entry.
     pub fn is_too_much_to_edit(&self) -> bool {
-        /// Extra fields, and tags.
+        /// Extra fields, tags, and files.
         const MOST_FIELDS: usize = 1_000;
         const MOST_TEXT: usize = 1_000_000;
         let EntryDraft {
@@ -198,16 +198,19 @@ impl OpenedEntry {
             otp,
             expires: _,
             custom_fields,
-            files: _,
+            files,
         } = &self.fields;
         let texts = [title, username, &**password, url, notes, &**otp];
         let extra = custom_fields
             .iter()
             .flat_map(|field| [&field.key, &field.value]);
         let text = texts.into_iter().chain(tags).chain(extra);
-        custom_fields.len() > MOST_FIELDS
-            || tags.len() > MOST_FIELDS
-            || text.map(String::len).sum::<usize>() > MOST_TEXT
+        let text = text.map(String::len);
+        let names = files.iter().map(|file| file.name().len());
+        let counts = [custom_fields.len(), tags.len(), files.len()];
+        counts.into_iter().any(|count| count > MOST_FIELDS)
+            || text.chain(names).sum::<usize>() > MOST_TEXT
+            || are_too_large(files.iter().map(EntryFile::size))
     }
 
     /// The person has answered `question`, and `took_other` says how. From

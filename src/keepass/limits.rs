@@ -15,6 +15,12 @@ pub(crate) const MAX_KDBX_BYTES: u64 = 250_000_000;
 /// be larger.
 pub(crate) const MAX_NEW_FILE_BYTES: u64 = 10_000_000;
 
+/// The files of an entry can have this much together, each counted once for
+/// each name it has there, when the entry is edited or copied. No vault that
+/// was filled with files one by one comes near it. A small vault can have one
+/// file of a hundred megabytes under a hundred thousand names.
+pub(crate) const MAX_FILES_OF_AN_ENTRY: u64 = 1_000_000_000;
+
 const VERSION_HEADER_LEN: usize = 12;
 const KDB_HEADER_LEN: usize = 124;
 

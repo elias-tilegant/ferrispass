@@ -773,6 +773,11 @@ impl VaultDocument {
             .fields
             .get(fields::TITLE)
             .is_some_and(|value| value.is_protected());
+        let sizes = source.named_attachments();
+        let sizes = sizes.map(|(_, attachment)| attachment.data.get().len() as u64);
+        if files::are_too_large(sizes) {
+            return Err(MutationError::FilesTooLarge);
+        }
         let attachments: Vec<(String, keepass::db::Value<Vec<u8>>)> = source
             .named_attachments()
             .map(|(name, attachment)| (name.to_string(), attachment.data.clone()))
@@ -1622,6 +1627,8 @@ pub enum MutationError {
     GroupTooDeep,
     #[error("the group has too many levels to go into the recycle bin")]
     GroupTooDeepForRecycleBin,
+    #[error("the files of the entry are too large together to be copied")]
+    FilesTooLarge,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
