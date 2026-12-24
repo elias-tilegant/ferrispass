@@ -39,7 +39,7 @@ impl SecretKeys {
 impl StartView {
     /// The caret is in a field for a secret, and somebody sees that field. A
     /// file that is held over the window covers it.
-    fn types_a_secret(&self, window: &Window, cx: &gpui::App) -> bool {
+    pub(super) fn types_a_secret(&self, window: &Window, cx: &gpui::App) -> bool {
         let is_in = |field| Self::is_focused(field, window, cx);
         match self.page {
             _ if self.held.is_some() => false,

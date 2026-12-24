@@ -110,6 +110,35 @@ fn every_way_out_gives_the_keys_back(cx: &mut TestAppContext) {
     }
 }
 
+/// A page can begin anew with the caret where it was, as the lock screen does
+/// after a lock. GPUI has nothing to say about that then, and the first letter
+/// must not wait for it.
+#[gpui::test]
+fn the_keys_are_protected_with_the_caret(cx: &mut TestAppContext) {
+    let begins_anew = |app: &Start, cx: &mut TestAppContext, page: &str| {
+        app.at_once(cx, |view, window, cx| {
+            secure_input::release_all(cx);
+            view.round += 1;
+            view.follow(window, cx);
+            assert!(view.types_a_secret(window, cx), "{page}");
+            assert!(secure_input::held(cx), "{page}: before the next picture");
+        });
+    };
+    for (n, typing) in ALL.into_iter().enumerate() {
+        let app = start(cx);
+        typing.begin(&app, cx, &format!("Von vorn {n}"));
+        begins_anew(&app, cx, &format!("{typing:?}"));
+        app.close(cx);
+    }
+    let app = start(cx);
+    let file = home().join("Noch einmal.kdbx");
+    fs::write(&file, b"some vault").unwrap();
+    cx.update(|cx| incoming::open(file, cx));
+    cx.run_until_parked();
+    app.type_text(cx, "half");
+    begins_anew(&app, cx, "the lock screen");
+}
+
 /// Where macOS refuses, the page says so, and no longer than that.
 #[gpui::test]
 fn a_refusal_is_on_the_page_while_it_lasts(cx: &mut TestAppContext) {
