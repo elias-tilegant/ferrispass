@@ -30,6 +30,7 @@ use crate::ui::ds::components::main_window::{
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
+use crate::ui::shown::{line, line_of_a_secret};
 use crate::ui::vm::main::{field_name, file_name, role_word};
 use crate::ui::widgets::secret_input::SecretInput;
 use crate::{tp, tr};
@@ -253,7 +254,7 @@ impl Form<'_> {
                 let value = if is_role {
                     self.role().map(role_word).unwrap_or_default()
                 } else {
-                    SharedString::from(self.editor.session.text(field.clone()).to_string())
+                    SharedString::from(line(&self.editor.session.text(field.clone())))
                 };
                 let mut pick = SelectField::new(("edit", place.id), name, value)
                     .production(is_role && role.or(self.role()) == Some(SapRole::Prd))
@@ -720,7 +721,8 @@ impl Form<'_> {
             }
             _ => theirs.text.clone(),
         });
-        let text = text.filter(|text| !text.is_empty());
+        // The entry can have grown without end elsewhere.
+        let text = text.filter(|text| !text.is_empty()).map(line_of_a_secret);
         let there = match &text {
             Some(_) => tr!("editor.changed.there"),
             None => tr!("editor.changed.there_empty"),

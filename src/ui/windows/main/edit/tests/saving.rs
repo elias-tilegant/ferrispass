@@ -6,6 +6,7 @@ use super::*;
 use crate::app::EditorState;
 use crate::app::actions::EditEntry;
 use crate::keepass::EntryDraft;
+use crate::ui::ds::components::main_window::heard;
 use crate::ui::windows::panel::tests::launches;
 
 /// The form closes once the file has it, and the page shows the entry.
@@ -242,6 +243,32 @@ fn a_change_from_elsewhere_is_asked_about(cx: &mut TestAppContext) {
             assert_eq!(user, "nora@example.org1");
         }
     }
+}
+
+/// An entry can grow without end elsewhere while its form is open. A text is
+/// laid out whole, so the form draws the start of it, and takes all of it.
+#[gpui::test]
+fn a_long_value_from_elsewhere_shows_its_start(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    let key = app.edit_entry(cx, "Mailbox");
+    app.go(cx, EntryField::Username);
+    app.typed(cx, "1");
+    let long = "elsewhere ".repeat(20_000);
+    app.edit(cx, &key, |mine| mine.username.clone_from(&long));
+    app.keys(cx, "cmd-s");
+    assert_eq!(app.form(cx, |form| form.questions.len()), 1);
+    let said = heard::again(&mut app.see(cx));
+    let longest = said
+        .iter()
+        .map(|it| it.name.len().max(it.value.len()))
+        .max();
+    assert!(longest.expect("the form says something") < 2_000);
+    app.wait(cx, QUESTION_RESTS);
+    app.with(cx, |view, window, cx| {
+        let other = Answer::TakeOther(EntryField::Username);
+        view.answer(other, None, window, cx);
+    });
+    assert_eq!(app.value(cx, EntryField::Username), long);
 }
 
 /// The name and the folder stand over the fields, so what is asked about them
