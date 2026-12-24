@@ -15,7 +15,7 @@ use crate::i18n::{Language, shown_in};
 use crate::ui::ds::components::main_window::heard;
 use crate::ui::ds::components::security::DayPicked;
 use crate::ui::ds::{self, A11yPrefs, Appearance};
-use crate::ui::vm::main::Apart;
+use crate::ui::vm::main::{Apart, EndDoes};
 use crate::ui::windows::panel::tests::run_in_own_home;
 
 const LEAVES: &str = "When someone leaves the team";
@@ -80,6 +80,19 @@ impl App {
     fn calendar_is_open(&self, cx: &mut TestAppContext) -> bool {
         self.view
             .read_with(cx, |view, cx| view.security.day.read(cx).is_open())
+    }
+
+    /// Whether the field for the last day has one. Without one there is no
+    /// calendar.
+    fn holds_a_day(&self, cx: &mut TestAppContext) -> bool {
+        self.with(cx, |view, window, cx| {
+            view.security.day.update(cx, |field, cx| {
+                field.open(window, cx);
+                let opens = field.is_open();
+                field.close(window, cx);
+                opens
+            })
+        })
     }
 
     fn open_calendar(&self, cx: &mut TestAppContext) {
@@ -197,7 +210,8 @@ fn no_day_is_picked_under_a_dialog(cx: &mut TestAppContext) {
 }
 
 /// Its page goes while the keyboard is in the search. The keyboard stays
-/// there: only what had it in the calendar gives it back.
+/// there: only what had it in the calendar gives it back, and at once. A key
+/// can come before the next frame.
 #[gpui::test]
 fn a_calendar_that_goes_takes_no_keyboard(cx: &mut TestAppContext) {
     let app = App::someone_leaves(cx, "Goes");
@@ -212,9 +226,12 @@ fn a_calendar_that_goes_takes_no_keyboard(cx: &mut TestAppContext) {
 
     app.leave(cx);
     app.open_calendar(cx);
-    app.with(cx, |view, window, cx| view.open_security(window, cx));
+    let at_once = app.with(cx, |view, window, cx| {
+        view.open_security(window, cx);
+        view.list_focus.is_focused(window)
+    });
+    assert!(at_once, "it was in the calendar");
     assert!(!app.calendar_is_open(cx));
-    assert!(app.list_has_the_keyboard(cx), "it was in the calendar");
 }
 
 // --------------------------------------------------------- another vault --
@@ -425,23 +442,75 @@ fn the_rows_of_a_vault_go_with_it(cx: &mut TestAppContext) {
     assert!(app.row_of(cx, &first).y < list.top() + px(90.));
 }
 
-/// Nothing goes on after a lock: neither the rows nor the wait for the moment
-/// an entry expires.
+/// Nothing goes on after a lock: neither the rows nor the last day, nor the
+/// wait for the moment an entry expires.
 #[gpui::test]
 fn nothing_is_kept_of_a_locked_vault(cx: &mut TestAppContext) {
     let app = App::someone_leaves(cx, "Locked");
     app.open_calendar(cx);
     app.keys(cx, "enter");
     assert!(app.last_day(cx).is_some());
+    assert!(app.holds_a_day(cx));
     app.view.read_with(cx, |view, cx| {
         assert!(view.security.ends.is_some());
         assert!(view.rows_pane.read(cx).holds_rows());
     });
     app.lock(cx);
+    assert!(!app.holds_a_day(cx));
     app.view.read_with(cx, |view, cx| {
         assert!(view.security.ends.is_none());
         assert!(!view.rows_pane.read(cx).holds_rows());
     });
+}
+
+/// The page can be about another vault than the one on the screen, and it can
+/// go away by itself: nobody else reads that vault any more, or it is gone. The
+/// day goes with it. The calendar is closed on the way back, and the keyboard
+/// is in the list, not on a row that is not there.
+#[gpui::test]
+fn the_last_day_goes_with_its_page(cx: &mut TestAppContext) {
+    // Removing a vault writes the list of vaults.
+    if !run_in_own_home(module_path!(), "the_last_day_goes_with_its_page") {
+        return;
+    }
+    let app = open_locked(cx);
+    let [ash, _] = app.two_shared_ones(cx);
+    let not_shared = |cx: &mut TestAppContext| {
+        AppState::share_no_more_for_test(&path("Ash"));
+        app.state.update(cx, |_, cx| cx.notify());
+    };
+    for way in ["left", "not shared", "not shared, closed", "removed"] {
+        AppState::share_for_test(&path("Ash"));
+        app.go_to_security(cx);
+        app.with(cx, |view, window, cx| {
+            view.press_end(EndDoes::SomeoneLeaves(ash), &click(), window, cx);
+        });
+        assert_eq!(app.vault_name(cx), "Birch");
+        assert!(!app.calendar_is_open(cx), "{way}");
+        app.open_calendar(cx);
+        match way {
+            "left" => {
+                app.keys(cx, "enter");
+                assert!(app.holds_a_day(cx));
+                app.keys(cx, "escape");
+            }
+            "not shared" => not_shared(cx),
+            "not shared, closed" => {
+                // The keyboard is on the field then.
+                app.keys(cx, "escape");
+                assert!(!app.calendar_is_open(cx) && app.is_leaving(cx));
+                not_shared(cx);
+            }
+            _ => app.state.update(cx, |state, cx| {
+                state.remove_vault(&path("Ash"), cx).expect("it goes");
+            }),
+        }
+        cx.run_until_parked();
+        assert!(!app.is_leaving(cx), "{way}");
+        assert!(app.list_has_the_keyboard(cx), "{way}");
+        assert!(!app.holds_a_day(cx), "{way}");
+        assert_eq!(app.vault_name(cx), "Birch");
+    }
 }
 
 // --------------------------------------------------- its row in the sidebar --

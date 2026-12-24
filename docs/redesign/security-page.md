@@ -138,6 +138,7 @@ Every rule was taken out once, and each time a test failed. Among them:
 | Nothing is done on "When someone leaves" before it is in the file | `nothing_is_done_before_it_is_in_the_file` |
 | A password that is taken away or replaced loses its check mark | `a_password_that_was_taken_away_is_not_called_saved`, `a_password_from_elsewhere_ends_the_check_mark` |
 | A password younger than the date is not called expired | `the_overview_does_not_call_a_new_password_expired`, `a_password_younger_than_the_date_did_not_expire` |
+| The last day goes with its row | `the_last_day_goes_with_its_page`, `nothing_is_kept_of_a_locked_vault` |
 | From another place a visit begins | `from_another_place_a_visit_begins` |
 | No name, user, path or day in a log | `a_log_does_not_say_what_the_page_knows`, `a_log_does_not_say_who_has_left` |
 

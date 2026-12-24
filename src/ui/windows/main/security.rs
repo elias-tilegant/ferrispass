@@ -14,8 +14,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, IntoElement as _,
-    ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window,
+    AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, Focusable as _,
+    IntoElement as _, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window,
 };
 
 use super::entry::On;
@@ -42,6 +42,8 @@ use crate::ui::vm::security::{
 pub(super) struct Kept {
     /// The last day of somebody who leaves.
     pub(super) day: Entity<DayField>,
+    /// The vault the row with that day was about, while it is on the page.
+    asks_about: Option<OpenVaultId>,
     /// Waits for the moment the pages say something else by themselves.
     pub(super) ends: Option<Task<()>>,
     _picked: Subscription,
@@ -55,6 +57,7 @@ impl Kept {
         });
         Self {
             day,
+            asks_about: None,
             ends: None,
             _picked: picked,
         }
@@ -68,6 +71,18 @@ impl Kept {
     /// Closes the calendar. If that had the keyboard, its row has it then.
     pub fn close(&self, window: &mut Window, cx: &mut Context<MainView>) {
         self.day.update(cx, |day, cx| day.close(window, cx));
+    }
+
+    /// The row with the last day is gone, by a lock or because somebody went
+    /// on. Nothing of the day stays behind, and the calendar does not come up
+    /// with the row the next time. Returns whether the row had the keyboard.
+    pub fn forget_the_day(&mut self, window: &mut Window, cx: &mut Context<MainView>) -> bool {
+        self.asks_about = None;
+        self.close(window, cx);
+        self.day.update(cx, |day, cx| {
+            day.forget(cx);
+            day.focus_handle(cx).is_focused(window)
+        })
     }
 }
 
@@ -174,10 +189,10 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(Apart::Leaving(vault)) = self.vm.apart() else {
+        let Some(vault) = self.asks_for_a_day() else {
             return;
         };
-        if !self.asks_for_a_day() || !self.sees_the_vault(cx) {
+        if !self.sees_the_vault(cx) {
             return;
         }
         let done = self
@@ -198,25 +213,24 @@ impl MainView {
         }
     }
 
-    /// Whether the row with the last day is on the page.
-    fn asks_for_a_day(&self) -> bool {
-        matches!(self.vm.apart(), Some(Apart::Leaving(_)))
-            && matches!(self.vm.page(), Some(Page::Apart))
+    /// The vault the row with the last day is about, while it is on the page.
+    fn asks_for_a_day(&self) -> Option<OpenVaultId> {
+        match (self.vm.apart(), self.vm.page()) {
+            (Some(Apart::Leaving(vault)), Some(Page::Apart)) => Some(vault),
+            _ => None,
+        }
     }
 
-    /// Closes the calendar once its row is gone, so that it does not come up
-    /// with the row the next time, and waits until an entry expires or a day
-    /// begins. The number in the sidebar goes by that, so it waits wherever
-    /// the window is.
+    /// Forgets the last day once its row is gone, and waits until an entry
+    /// expires or a day begins. The number in the sidebar goes by that, so it
+    /// waits wherever the window is.
     pub(super) fn care_settled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.security.is_open(cx) && !self.asks_for_a_day() {
-            let focused = window.focused(cx);
-            self.security.close(window, cx);
-            if window.focused(cx) != focused {
-                // The calendar gave the keyboard to its row, which is gone.
-                self.take_focus(window, cx);
-            }
+        let (before, now) = (self.security.asks_about, self.asks_for_a_day());
+        let is_gone = before.is_some() && before != now;
+        if is_gone && self.security.forget_the_day(window, cx) {
+            self.take_focus(window, cx);
         }
+        self.security.asks_about = now;
         let until = self.vm.good_until();
         self.security.ends = until.map(|until| {
             let wait = until - chrono::Utc::now();

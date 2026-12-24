@@ -456,7 +456,7 @@ impl MainView {
         if self.carrying.take().is_some() {
             self.vm.fold_back();
         }
-        self.security.close(window, cx);
+        self.security.forget_the_day(window, cx);
         if let Some(field) = &self.naming {
             field
                 .input
