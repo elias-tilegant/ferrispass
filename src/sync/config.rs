@@ -204,7 +204,7 @@ impl SyncConfig {
             && now().unwrap_or_else(|| PathBuf::from(&self.remote_url)) == file
     }
 
-    fn is_of_remote_file(&self, drive_id: &str, item_id: &str) -> bool {
+    pub(super) fn is_of_remote_file(&self, drive_id: &str, item_id: &str) -> bool {
         self.provider == SyncProvider::SharePoint
             && self.drive_id == drive_id
             && self.item_id == item_id

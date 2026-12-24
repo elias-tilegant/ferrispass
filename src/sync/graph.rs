@@ -606,12 +606,12 @@ fn send_metadata(request: reqwest::RequestBuilder) -> Result<String, GraphError>
     })
 }
 
+/// The error says what kind it is and where, and nothing of the answer. That can
+/// have an address that opens a file without a sign-in, and serde quotes values.
 fn parse_json<T: for<'de> Deserialize<'de>>(body: &str) -> Result<T, GraphError> {
     serde_json::from_str(body).map_err(|e| {
-        GraphError::Parse(format!(
-            "{e}\nbody: {}",
-            truncate_text(body, MAX_ERROR_BODY_BYTES)
-        ))
+        let (kind, line, column) = (e.classify(), e.line(), e.column());
+        GraphError::Parse(format!("{kind:?} error at line {line}, column {column}"))
     })
 }
 

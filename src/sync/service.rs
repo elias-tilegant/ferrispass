@@ -336,9 +336,10 @@ pub enum NotCopied {
     Before(#[from] ServiceError),
     #[error(transparent)]
     NotMade(#[from] NotMade),
-    /// The copy was made, the settings or the sign-in could not be stored, and
-    /// then the copy could not be deleted.
-    #[error("{why}. The copy is still in OneDrive, and nothing leads to it")]
+    /// The copy was made, and the settings or the sign-in could not be stored.
+    /// The copy was not deleted then, or nobody knows whether it was, or somebody
+    /// else can have made it. The vault is as it was.
+    #[error("{why}. The copy can still be in OneDrive, and this vault does not lead to it")]
     CopyStays {
         why: Box<ServiceError>,
         web_url: String,
@@ -360,11 +361,11 @@ pub fn copy_to_onedrive(
     local_bytes: &Arc<Vec<u8>>,
     token: &AccessToken,
 ) -> Result<SyncConfig, NotCopied> {
-    let has_none = |found: Option<SyncConfig>| match found {
+    let has_none = |found: &Option<SyncConfig>| match found {
         Some(_) => Err(already_configured(local_path)),
         None => Ok(()),
     };
-    has_none(config::load(local_path).map_err(ServiceError::from)?)?;
+    has_none(&config::load(local_path).map_err(ServiceError::from)?)?;
     let user = graph::me(token).map_err(ServiceError::from)?;
     let copy = new_file::make(name, local_bytes, token)?;
     let config = SyncConfig {
@@ -384,23 +385,32 @@ pub fn copy_to_onedrive(
         remote_bookmark: None,
         uploaded_local_revision: Some(config::local_revision(local_bytes)),
     };
+    let mut found = None;
     let tied = super::lock::held(super::lock::INTERACTIVE, || {
         // Another FerrisPass can have connected it while this one sent it.
-        let found = config::load_unlocked(local_path).map_err(PublishFailure::rolled_back)?;
-        has_none(found).map_err(PublishFailure::rolled_back)?;
+        found = config::load_unlocked(local_path).map_err(PublishFailure::rolled_back)?;
+        has_none(&found).map_err(PublishFailure::rolled_back)?;
         write_binding(&config, None, &token.refresh_token)
     })
     .unwrap_or_else(|reason| Err(PublishFailure::rolled_back(ConfigError::from(reason))));
     match tied {
         Ok(()) => Ok(config),
         Err(failure) if failure.keep_vault => Err(NotCopied::WithoutSignIn(failure.error)),
-        Err(failure) => Err(match new_file::take_back(&copy, token) {
-            Ok(()) => failure.error.into(),
-            Err(_) => NotCopied::CopyStays {
-                why: Box::new(failure.error),
-                web_url: copy.web_url,
-            },
-        }),
+        Err(failure) => {
+            // That one can have sent the same vault, and what was found is its
+            // copy.
+            let is_theirs =
+                found.is_some_and(|it| it.is_of_remote_file(&copy.drive_id, &copy.item_id));
+            let is_as_before =
+                is_theirs || (copy.is_ours && new_file::take_back(&copy, token).is_ok());
+            Err(match is_as_before {
+                true => failure.error.into(),
+                false => NotCopied::CopyStays {
+                    why: Box::new(failure.error),
+                    web_url: copy.web_url,
+                },
+            })
+        }
     }
 }
 

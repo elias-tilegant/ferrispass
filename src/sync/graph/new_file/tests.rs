@@ -34,11 +34,13 @@ struct OneDrive {
     asked: RefCell<Vec<String>>,
     /// Which requests have a trouble, counted from 0.
     odd: RefCell<BTreeMap<usize, Odd>>,
-    /// Somebody else makes a file of this name before the request of this number.
-    meanwhile: Cell<Option<usize>>,
+    /// Somebody else makes a file of this name before the request of this number,
+    /// with these bytes.
+    meanwhile: Cell<Option<(usize, &'static str)>>,
 }
 
-const THEIRS: &str = "their vault";
+/// As long as "ours".
+const THEIRS: &str = "hers";
 
 fn one_drive() -> (Rc<OneDrive>, Serving) {
     let test = std::thread::current().name().unwrap().to_owned();
@@ -60,11 +62,15 @@ fn taken() -> (u16, String) {
     (409, said.into())
 }
 
+fn item(name: &str, size: usize) -> String {
+    format!(r#"{{"id": "{name}", "webUrl": "https://web", "eTag": "v1", "size": {size}}}"#)
+}
+
 impl OneDrive {
     fn serve(&self, asked: &Asked) -> (u16, String) {
         let number = self.asked.borrow().len();
-        if self.meanwhile.get() == Some(number) {
-            self.has(NAME, THEIRS);
+        if let Some((_, bytes)) = self.meanwhile.get().filter(|(at, _)| *at == number) {
+            self.has(NAME, bytes);
         }
         let odd = self.odd.borrow().get(&number).copied();
         if let Some(Odd::Refused(status)) = odd {
@@ -138,12 +144,10 @@ impl OneDrive {
             }
             ("GET", path) if path == name => {
                 log("look".into());
-                match self.files.borrow().contains_key(NAME) {
-                    true => (
-                        200,
-                        format!(r#"{{"id": "{NAME}", "webUrl": "https://web"}}"#),
-                    ),
-                    false => (404, "{}".into()),
+                assert!(asked.url.ends_with("?$select=id,webUrl,eTag,size"));
+                match self.file() {
+                    Some(file) => (200, item(NAME, file.len())),
+                    None => (404, "{}".into()),
                 }
             }
             ("POST", path) if path == format!("{name}:/createUploadSession") => {
@@ -196,8 +200,7 @@ impl OneDrive {
             return taken();
         }
         self.has(&name, &arrived);
-        let made = format!(r#"{{"id": "{name}", "webUrl": "https://web", "eTag": "v1"}}"#);
-        (201, made)
+        (201, item(&name, all))
     }
 
     fn has(&self, name: &str, bytes: &str) {
@@ -265,6 +268,7 @@ fn a_new_file_goes_into_the_folder() {
             item_id: NAME.into(),
             web_url: "https://web".into(),
             etag: "v1".into(),
+            is_ours: true,
         }
     );
     assert_eq!(there.file().unwrap(), "our vault");
@@ -308,7 +312,7 @@ fn a_file_of_the_same_name_stays_as_it_is() {
     // Somebody else is faster, before the session or during it.
     for (at, ends) in [(3, "POST session"), (4, "PUT 0-3/4, DELETE")] {
         let (there, _server) = one_drive();
-        there.meanwhile.set(Some(at));
+        there.meanwhile.set(Some((at, THEIRS)));
         assert!(matches!(makes("ours"), Err(NotMade::NameIsTaken)));
         assert!(there.asked().ends_with(ends));
         assert_eq!(there.file().unwrap(), THEIRS);
@@ -342,7 +346,7 @@ fn whatever_goes_wrong_nobody_hears_something_untrue() {
         if let Some(then) = then {
             there.is_odd(then, Odd::Refused(500));
         }
-        there.meanwhile.set(meanwhile);
+        there.meanwhile.set(meanwhile.map(|at| (at, THEIRS)));
         let result = makes("ours");
         let file = there.file();
         let is_ours = file.as_deref() == Some("ours");
@@ -355,6 +359,7 @@ fn whatever_goes_wrong_nobody_hears_something_untrue() {
             Err(NotMade::NameIsTaken) => "taken",
             Err(NotMade::NoRoom) => "no room",
             Err(NotMade::Nothing(_)) => "nothing",
+            Err(odd) => panic!("{odd}"),
         };
         if what != "nobody knows" {
             assert_eq!(is_ours, what == "made", "{case}");
@@ -377,9 +382,11 @@ fn whoever_gets_no_answer_at_the_end_looks() {
         }
         (makes("ours"), there.asked())
     };
-    // It is there, and with the version that has these bytes.
+    // It is there, and with the version it had before its bytes were looked at.
+    // Nobody knows who has made it.
     let (made, asked) = makes_with(&[(4, Odd::Unanswered(0))]);
-    assert_eq!(made.unwrap().etag, "1");
+    let made = made.unwrap();
+    assert_eq!((&*made.etag, made.is_ours), ("v1", false));
     assert!(asked.ends_with("PUT 0-3/4, DELETE, GET look, GET content"));
     // It is not, and it can't come any more.
     let (made, _) = makes_with(&[(4, Odd::Refused(0))]);
@@ -391,6 +398,92 @@ fn whoever_gets_no_answer_at_the_end_looks() {
     }
     let (made, _) = makes_with(&[(4, Odd::Unanswered(0)), (7, Odd::Refused(0))]);
     assert!(matches!(made, Err(NotMade::NobodyKnows)), "{made:?}");
+}
+
+/// Something else has the name by then: a folder, or a file that nobody wants to
+/// download.
+#[test]
+fn a_file_of_another_size_is_not_looked_into() {
+    let (there, _server) = one_drive();
+    there.meanwhile.set(Some((4, "another vault")));
+    there.is_odd(4, Odd::Refused(423));
+    assert!(matches!(makes("ours"), Err(NotMade::NameIsTaken)));
+    assert!(there.asked().ends_with("DELETE, GET look"));
+}
+
+#[test]
+fn a_name_that_is_none_and_a_vault_without_content_are_not_sent() {
+    let _server = fake::serve(|asked| panic!("{} {}", asked.method, asked.url));
+    let long = |length: usize| format!("{}.kdbx", "ä".repeat(length - 5));
+    let odd = [
+        "",
+        ".",
+        "..",
+        "a/b.kdbx",
+        "a\\b.kdbx",
+        "a:b",
+        "a*b",
+        "a?b",
+        "a|b",
+        "<a",
+        "a>",
+        "\"a\"",
+        " a.kdbx",
+        "a.kdbx ",
+        "a.",
+        "a\nb",
+        "~a.kdbx",
+        "~$a.kdbx",
+        ".lock",
+        "Desktop.ini",
+        "CON",
+        "nul.kdbx",
+        "Com1.kdbx",
+        "lpt0",
+        "a_VTI_b.kdbx",
+        &long(256),
+    ];
+    for name in odd {
+        assert!(!is_name_allowed(name), "{name:?}");
+        let made = make(name, &Arc::new(b"ours".to_vec()), &token());
+        assert!(matches!(made, Err(NotMade::NameNotAllowed)), "{name:?}");
+    }
+    for name in [
+        NAME,
+        "a.b.kdbx",
+        ".haus.kdbx",
+        "Tresor (2) #1 100%.kdbx",
+        "Übung & Co.kdbx",
+        "con-to.kdbx",
+        "com.kdbx",
+        "com10.kdbx",
+        "lock",
+        "a~b.kdbx",
+        &long(255),
+    ] {
+        assert!(is_name_allowed(name), "{name:?}");
+    }
+    assert!(matches!(makes(""), Err(NotMade::NoContent)));
+}
+
+/// Microsoft says `null` where it knows nothing.
+#[test]
+fn an_answer_without_an_address_or_a_version_is_one() {
+    let nothing = r#"{"id": "f", "webUrl": null, "eTag": null, "size": null}"#;
+    let (there, server) = one_drive();
+    drop(server);
+    let there_too = there.clone();
+    let _server = fake::serve(move |asked| match there_too.serve(asked) {
+        (201, _) => (201, nothing.into()),
+        answer => answer,
+    });
+    let made = makes("ours").unwrap();
+    assert_eq!((&*made.web_url, &*made.etag, made.is_ours), ("", "", true));
+    let _server = fake::serve(move |asked| match asked.url.contains("Haus") {
+        true => (200, nothing.into()),
+        false => (200, r#"{"id": "drive", "folder": {}}"#.into()),
+    });
+    assert!(matches!(makes("ours"), Err(NotMade::NameIsTaken)));
 }
 
 #[test]
@@ -406,6 +499,11 @@ fn it_goes_into_no_other_folder() {
         });
         assert!(matches!(makes("ours"), Err(NotMade::Nothing(_))));
     }
+    // There is no room for it.
+    let (there, _server) = one_drive();
+    there.has_folder.set(false);
+    there.is_odd(2, Odd::Refused(507));
+    assert!(matches!(makes("ours"), Err(NotMade::NoRoom)));
     // Another device has just made it.
     let (there, _server) = one_drive();
     there.has_folder.set(false);
@@ -443,6 +541,46 @@ fn no_error_has_the_address_of_the_session() {
     });
     let text = format!("{:?}", makes("ours").unwrap_err());
     assert!(!text.contains("up.example"), "{text}");
+
+    // A proxy says no and repeats what it was asked for.
+    for code in ["accessDenied", SESSION] {
+        let (there, server) = one_drive();
+        drop(server);
+        let said = format!(r#"{{"error": {{"code": "{code}", "message": "PUT {SESSION}"}}}}"#);
+        let _server = fake::serve(move |asked| match asked.method.as_str() {
+            "PUT" => (403, said.clone()),
+            _ => there.serve(asked),
+        });
+        let text = format!("{:?}", makes("ours").unwrap_err());
+        assert!(
+            text.contains("403") && !text.contains("up.example"),
+            "{text}"
+        );
+        assert_eq!(text.contains("accessDenied"), code != SESSION, "{text}");
+    }
+}
+
+/// What Microsoft says about a file has an address that opens it without a
+/// sign-in.
+#[test]
+fn an_answer_that_nobody_understands_is_not_repeated() {
+    for odd in [
+        r#"{"id": 5, "@microsoft.graph.downloadUrl": "https://down.example"}"#,
+        r#"{"@microsoft.graph.downloadUrl": "https://down.example"}"#,
+        r#"{"id": "f", "size": "https://down.example"}"#,
+        r#""https://down.example""#,
+        r#"{"id": "https://down.example"#,
+    ] {
+        let _server = fake::serve(move |asked| match asked.url.contains("Haus") {
+            true => (200, odd.into()),
+            false => (200, r#"{"id": "drive", "folder": {}}"#.into()),
+        });
+        let error = makes("ours").unwrap_err();
+        for text in [format!("{error}"), format!("{error:?}")] {
+            assert!(text.contains("error at line 1, column "), "{text}");
+            assert!(!text.contains("down.example"), "{text}");
+        }
+    }
 }
 
 #[test]
@@ -476,30 +614,93 @@ fn the_vault_and_its_copy_are_tied() {
 #[test]
 fn a_copy_that_nothing_leads_to_goes_again() {
     let gone = "PUT 0-3/4, DELETE file";
-    for (changed, odd, is_gone) in [
-        (false, None, true),
-        (true, None, false),
-        (false, Some(Odd::Refused(500)), false),
-        (false, Some(Odd::Refused(0)), false),
+    for (changed, odd, is_gone, is_known) in [
+        (false, None, true, true),
+        (true, None, false, false),
+        (false, Some(Odd::Refused(500)), false, false),
+        (false, Some(Odd::Refused(0)), false, false),
+        // It is gone, and the answer got lost.
+        (false, Some(Odd::Unanswered(0)), true, false),
     ] {
         let (there, _server) = one_drive();
         let (keychain, local) = (empty(), Local::new());
         keychain.set_odd(&there.account, Some(Refusal::Refuses));
         if changed {
-            there.meanwhile.set(Some(6));
+            there.meanwhile.set(Some((6, THEIRS)));
         }
         if let Some(odd) = odd {
             there.is_odd(6, odd);
         }
         let error = local.copies().unwrap_err();
-        assert_eq!(matches!(error, NotCopied::Before(_)), is_gone, "{error}");
+        assert_eq!(matches!(error, NotCopied::Before(_)), is_known, "{error}");
         if let NotCopied::CopyStays { web_url, .. } = &error {
             assert_eq!(web_url, "https://web");
+            assert!(error.to_string().contains("can still be in OneDrive"));
         }
         assert_eq!(there.file().is_none(), is_gone);
-        assert_eq!(there.asked().ends_with(gone), odd.is_none());
+        let is_asked = !matches!(odd, Some(Odd::Refused(_)));
+        assert_eq!(there.asked().ends_with(gone), is_asked);
         assert_eq!(local.settings(), None);
         assert!(keychain.entries().is_empty());
+    }
+
+    // Somebody has deleted it already.
+    let (there, server) = one_drive();
+    drop(server);
+    let (keychain, local) = (empty(), Local::new());
+    keychain.set_odd(&there.account, Some(Refusal::Refuses));
+    let there_too = there.clone();
+    let _server = fake::serve(move |asked| match asked.method.as_str() {
+        "DELETE" => (404, "{}".into()),
+        _ => there_too.serve(asked),
+    });
+    let error = local.copies().unwrap_err();
+    assert!(matches!(error, NotCopied::Before(_)), "{error}");
+}
+
+/// Two of the same vault are sent at the same time, and the second one finds the
+/// file of the first. It never deletes that.
+#[test]
+fn the_same_bytes_can_be_the_copy_of_somebody_else() {
+    // It got no answer, or one that nobody knows.
+    for status in [0, 423, 503] {
+        // Another Mac made it, and the keychain takes nothing here.
+        let (there, _server) = one_drive();
+        let (keychain, local) = (empty(), Local::new());
+        keychain.set_odd(&there.account, Some(Refusal::Refuses));
+        there.meanwhile.set(Some((5, "ours")));
+        there.is_odd(5, Odd::Refused(status));
+        let error = local.copies().unwrap_err();
+        assert!(matches!(error, NotCopied::CopyStays { .. }), "{error}");
+        assert_eq!(there.file().unwrap(), "ours", "{status}");
+        assert!(there.asked().ends_with("GET look, GET content"));
+        assert_eq!(local.settings(), None);
+
+        // Another FerrisPass on this one, which has tied both together.
+        let (there, server) = one_drive();
+        drop(server);
+        let (keychain, local) = (empty(), Local::new());
+        let theirs = SyncConfig {
+            provider: config::SyncProvider::SharePoint,
+            drive_id: "drive".into(),
+            item_id: NAME.into(),
+            ..SyncConfig::new_icloud(local.path(), "/v".into(), "b".into(), "r".into())
+        };
+        there.meanwhile.set(Some((5, "ours")));
+        there.is_odd(5, Odd::Refused(status));
+        let (there_too, connects) = (there.clone(), theirs.clone());
+        let _server = fake::serve(move |asked| {
+            if asked.method == "PUT" {
+                config::save(&connects).unwrap();
+            }
+            there_too.serve(asked)
+        });
+        let error = local.copies().unwrap_err();
+        assert!(matches!(error, NotCopied::Before(_)), "{error}");
+        assert_eq!(there.file().unwrap(), "ours", "{status}");
+        assert_eq!(local.settings(), Some(theirs));
+        assert!(keychain.entries().is_empty());
+        config::delete(&local.path()).unwrap();
     }
 }
 
@@ -556,6 +757,7 @@ fn without_a_version_nothing_is_deleted() {
         item_id: "file".into(),
         web_url: String::new(),
         etag: String::new(),
+        is_ours: true,
     };
     assert!(take_back(&copy, &token()).is_err());
 }

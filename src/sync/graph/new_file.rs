@@ -8,7 +8,9 @@
 //!     `nameAlreadyExists`. For a simple upload it does not.
 //!   - An answer that nobody knows counts as "nothing was made". If the last
 //!     part was sent by then, the file can be there all the same. So the session
-//!     is ended, and what lies there now is compared with what was sent.
+//!     is ended, and what lies there now is compared with what was sent. The
+//!     same bytes can come from another Mac that has the same vault. So such a
+//!     file is good to sync with, and never deleted from here.
 //!
 //! <https://learn.microsoft.com/graph/api/driveitem-createuploadsession>
 
@@ -42,10 +44,19 @@ pub struct NewFile {
     /// The version with the bytes that were sent. Empty if Microsoft did not say
     /// it. Asking for it later could give the one of somebody else's change.
     pub etag: String,
+    /// Microsoft has said that this call made it. Otherwise it was found by its
+    /// bytes, and can be the copy of somebody who has sent the same vault.
+    pub is_ours: bool,
 }
 
 #[derive(Debug, Error)]
 pub enum NotMade {
+    /// See [`is_name_allowed`]. Nothing was sent.
+    #[error("OneDrive takes no file with this name")]
+    NameNotAllowed,
+    /// Nothing was sent.
+    #[error("the vault has no content")]
+    NoContent,
     /// The file that has the name is as it was.
     #[error("OneDrive already has a file with this name")]
     NameIsTaken,
@@ -59,14 +70,40 @@ pub enum NotMade {
     NobodyKnows,
 }
 
+/// Whether OneDrive takes a file with this name. Without a name, or with one like
+/// `..`, the address of the file would lead somewhere else.
+///
+/// <https://support.microsoft.com/office/64883a5d-228e-48f5-b3d2-eb39e07630fa>
+/// <https://learn.microsoft.com/graph/onedrive-addressing-driveitems>
+pub fn is_name_allowed(name: &str) -> bool {
+    let is_too_long = name.encode_utf16().count() > 255;
+    let has_odd_sign = name.contains(|c: char| c.is_control() || "\"*:<>?/\\|".contains(c));
+    let has_odd_end = name.trim() != name || name.starts_with('~') || name.ends_with('.');
+    let name = name.to_ascii_lowercase();
+    // Windows takes some for a device, whatever comes after the dot.
+    let stem = name.split('.').next().unwrap_or_default();
+    let port = (stem.strip_prefix("com")).or_else(|| stem.strip_prefix("lpt"));
+    let is_device = matches!(stem, "con" | "prn" | "aux" | "nul")
+        || port.is_some_and(|port| matches!(port.as_bytes(), [b'0'..=b'9']));
+    let is_reserved =
+        is_device || matches!(&*name, "" | ".lock" | "desktop.ini") || name.contains("_vti_");
+    !(is_too_long || has_odd_sign || has_odd_end || is_reserved)
+}
+
 /// Makes the file `name` with `bytes` in the folder [`FOLDER`].
 pub fn make(name: &str, bytes: &Arc<Vec<u8>>, token: &AccessToken) -> Result<NewFile, NotMade> {
+    if !is_name_allowed(name) {
+        return Err(NotMade::NameNotAllowed);
+    }
+    if bytes.is_empty() {
+        return Err(NotMade::NoContent);
+    }
     ensure_vault_size(bytes.len(), MAX_VAULT_CONTENT_BYTES)?;
     let drive: HasId = parse_json(&http_get(
         &format!("{GRAPH_BASE}/me/drive?$select=id"),
         token,
     )?)?;
-    let folder = folder(&drive.id, token)?;
+    let folder = folder(&drive.id, token).map_err(not_made)?;
     let place = Place {
         address: format!(
             "{GRAPH_BASE}/drives/{}/items/{folder}:/{}:",
@@ -80,12 +117,12 @@ pub fn make(name: &str, bytes: &Arc<Vec<u8>>, token: &AccessToken) -> Result<New
         return Err(NotMade::NameIsTaken);
     }
     let session = place.begin(name).map_err(not_made)?;
-    let (is_all_sent, error) = match send(&session, bytes) {
-        Ok(made) => return Ok(place.file(made, None)),
-        Err(failed) => failed,
+    let (is_all_sent, why) = match send(&session, bytes) {
+        Ok(made) => return Ok(place.file(made, true)),
+        Err((is_all_sent, error)) => (is_all_sent, without_text(not_made(error))),
     };
     let is_over = end(&session);
-    match not_made(error) {
+    match why {
         // Without the last part there is no file.
         why @ (NotMade::Nothing(_) | NotMade::NoRoom) if is_all_sent => {
             place.what_is_there(bytes, is_over, why)
@@ -95,7 +132,9 @@ pub fn make(name: &str, bytes: &Arc<Vec<u8>>, token: &AccessToken) -> Result<New
 }
 
 /// Deletes a file that was just made, if nobody has changed it since. Microsoft
-/// keeps it in the recycle bin.
+/// keeps it in the recycle bin. Only for one that [is ours](NewFile::is_ours).
+///
+/// After an error it can be gone all the same: the answer can have got lost.
 pub fn take_back(file: &NewFile, token: &AccessToken) -> Result<(), GraphError> {
     if file.etag.is_empty() {
         return Err(GraphError::MissingField("eTag"));
@@ -106,7 +145,8 @@ pub fn take_back(file: &NewFile, token: &AccessToken) -> Result<(), GraphError> 
         .delete(format!("{GRAPH_BASE}/drives/{drive}/items/{item}"))
         .bearer_auth(&token.access_token)
         .header(reqwest::header::IF_MATCH, &file.etag);
-    send_metadata(request).map(drop)
+    // Without it there is nothing to delete.
+    if_there(send_metadata(request)).map(drop)
 }
 
 /// The two refusals that Microsoft documents. Anything else is just an error.
@@ -120,9 +160,24 @@ fn not_made(error: GraphError) -> NotMade {
     }
 }
 
+/// For an answer from the address of a [`Session`]. Whoever answers there, also a
+/// proxy on the way, can repeat the address in it. So only the code stays.
+fn without_text(why: NotMade) -> NotMade {
+    match why {
+        NotMade::Nothing(GraphError::Status { status, body }) => {
+            let body = code(&body);
+            NotMade::Nothing(GraphError::Status { status, body })
+        }
+        why => why,
+    }
+}
+
+/// What Microsoft calls the error. That is one word.
 fn code(body: &str) -> String {
     let said: Value = serde_json::from_str(body).unwrap_or_default();
-    said["error"]["code"].as_str().unwrap_or_default().into()
+    let code = said["error"]["code"].as_str();
+    let is_word = |code: &&str| code.bytes().all(|byte| byte.is_ascii_alphanumeric());
+    code.filter(is_word).unwrap_or_default().into()
 }
 
 #[derive(Deserialize)]
@@ -186,10 +241,10 @@ fn post(url: &str, body: &Value, token: &AccessToken) -> Result<String, GraphErr
 #[serde(rename_all = "camelCase")]
 struct Made {
     id: String,
-    #[serde(default)]
-    web_url: String,
-    #[serde(default, rename = "eTag")]
-    etag: String,
+    web_url: Option<String>,
+    #[serde(rename = "eTag")]
+    etag: Option<String>,
+    size: Option<u64>,
 }
 
 /// Where whoever has it can send the file, without signing in. So it is as
@@ -206,8 +261,10 @@ struct Place<'a> {
 impl Place<'_> {
     fn look(&self) -> Result<Option<Made>, GraphError> {
         let address = self.address.trim_end_matches(':');
-        let answer = http_get(&format!("{address}?$select=id,webUrl"), self.token);
-        if_there(answer)?.map(|body| parse_json(&body)).transpose()
+        let address = format!("{address}?$select=id,webUrl,eTag,size");
+        if_there(http_get(&address, self.token))?
+            .map(|body| parse_json(&body))
+            .transpose()
     }
 
     fn begin(&self, name: &str) -> Result<Session, GraphError> {
@@ -220,18 +277,17 @@ impl Place<'_> {
             "item": { "@microsoft.graph.conflictBehavior": "fail", "name": name },
         });
         let url = format!("{}/createUploadSession", self.address);
-        let body = post(&url, &what, self.token)?;
-        let begun = serde_json::from_str::<Begun>(&body);
-        let begun = begun.map_err(|_| GraphError::MissingField("uploadUrl"))?;
+        let begun: Begun = parse_json(&post(&url, &what, self.token)?)?;
         Ok(Session(begun.upload_url))
     }
 
-    fn file(&self, made: Made, etag: Option<String>) -> NewFile {
+    fn file(&self, made: Made, is_ours: bool) -> NewFile {
         NewFile {
             drive_id: self.drive_id.clone(),
             item_id: made.id,
-            web_url: made.web_url,
-            etag: etag.unwrap_or(made.etag),
+            web_url: made.web_url.unwrap_or_default(),
+            etag: made.etag.unwrap_or_default(),
+            is_ours,
         }
     }
 
@@ -243,9 +299,14 @@ impl Place<'_> {
             Ok(None) if is_over => return Err(why),
             _ => return Err(NotMade::NobodyKnows),
         };
-        // An encrypted vault has the bytes of no other one.
+        if found.size.is_some_and(|size| size != bytes.len() as u64) {
+            return Err(NotMade::NameIsTaken);
+        }
+        // Two vaults never have the same bytes, but two Macs can have the same
+        // vault. The version was asked for before the bytes: if somebody changes
+        // the file in between, they are others.
         match download_content(&self.drive_id, &found.id, self.token) {
-            Ok((there, etag)) if there == bytes => Ok(self.file(found, Some(etag))),
+            Ok((there, _)) if there == bytes => Ok(self.file(found, false)),
             Ok(_) => Err(NotMade::NameIsTaken),
             Err(_) => Err(NotMade::NobodyKnows),
         }
@@ -271,8 +332,7 @@ fn send(session: &Session, bytes: &Arc<Vec<u8>>) -> Result<Made, (bool, GraphErr
             .body(all.slice(sent..end));
         let answer = send_metadata(request).map_err(failed)?;
         if is_last {
-            return serde_json::from_str(&answer)
-                .map_err(|_| failed(GraphError::MissingField("id")));
+            return parse_json(&answer).map_err(failed);
         }
         sent = end;
     }
