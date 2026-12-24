@@ -410,6 +410,10 @@ vault_settings:
     unlocked_again:
       en: The vault “%{vault}” was unlocked again and stays in the list.
       de: Der Tresor „%{vault}“ wurde wieder entsperrt und bleibt in der Liste.
+    # The same while the password is still being checked.
+    being_unlocked:
+      en: The vault “%{vault}” is being unlocked again and stays in the list.
+      de: Der Tresor „%{vault}“ wird gerade wieder entsperrt und bleibt in der Liste.
     sync_is_off:
       en: It no longer syncs.
       de: Abgeglichen wird er nicht mehr.

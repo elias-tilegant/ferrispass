@@ -442,6 +442,36 @@ fn whoever_unlocks_it_again_meanwhile_keeps_it(cx: &mut TestAppContext) {
     assert_eq!(take_notice(cx), None);
 }
 
+/// Somebody types the password again while the settings of the sync are deleted.
+/// The vault stays, with its notes, whether or not the password is right.
+#[gpui::test]
+fn a_vault_that_is_just_being_unlocked_stays(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "a_vault_that_is_just_being_unlocked_stays") {
+        return;
+    }
+    let app = bench(&["one"], cx);
+    let one = app.path("one");
+    app.store_everything("one", cx);
+    notes::save(&one, &some_notes()).expect("kept");
+    app.open("one", cx);
+    assert_eq!(app.start("one", cx), Ok(()));
+    app.state.update(cx, |state, cx| {
+        state.request_password(one.clone(), cx);
+        state.begin_open(one.clone(), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(app.listed(cx), ["one"]);
+    assert_eq!(notes::load(&one).expect("notes"), some_notes());
+    let notice = app.state.update(cx, |state, _| {
+        state.take_pending_notice().expect("it says so")
+    });
+    assert_eq!(
+        notice,
+        "The vault “one” is being unlocked again and stays in the list. \
+         It no longer syncs. Touch ID is already off for it."
+    );
+}
+
 /// Whoever is even faster and connects it anew keeps that as well, and Touch ID
 /// too. There is nothing to say then.
 #[gpui::test]

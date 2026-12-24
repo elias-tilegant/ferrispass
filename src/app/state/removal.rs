@@ -127,6 +127,10 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let failure = sync_data_is_gone.await;
             let _ = this.update(cx, |state, cx| {
+                let is_opening = matches!(
+                    &state.vault,
+                    VaultStatus::Opening { path } if *path == target
+                );
                 if failure.is_some() {
                     let vault = state.name_in_the_list(&target);
                     let stays = crate::tr!("vault_settings.remove.sync_stays", vault = vault);
@@ -137,7 +141,7 @@ impl AppState {
                         stays.into()
                     };
                     state.leave_pending_notice(notice);
-                } else if state.vault_session_id_for(&target).is_none() {
+                } else if !is_opening && state.vault_session_id_for(&target).is_none() {
                     if state.forget_notes_about(&target).is_ok() {
                         state.remove_recent(&target, cx);
                     } else {
@@ -153,7 +157,8 @@ impl AppState {
                         state.leave_pending_notice(says.join(" "));
                     }
                 } else {
-                    // Unlocked again meanwhile, it stays: somebody wants it.
+                    // Unlocked again meanwhile, or about to be, it stays:
+                    // somebody wants it.
                     // The unlock can have read the settings of the sync just
                     // before they went. If there are some again, or are about
                     // to be, somebody has connected it anew.
@@ -166,10 +171,11 @@ impl AppState {
                     let touch_id_is_off = used_touch_id && !state.uses_touch_id(&target);
                     if sync_is_off || touch_id_is_off {
                         let vault = state.name_in_the_list(&target);
-                        let mut says = vec![crate::tr!(
-                            "vault_settings.remove.unlocked_again",
-                            vault = vault
-                        )];
+                        let mut says = vec![if is_opening {
+                            crate::tr!("vault_settings.remove.being_unlocked", vault = vault)
+                        } else {
+                            crate::tr!("vault_settings.remove.unlocked_again", vault = vault)
+                        }];
                         if sync_is_off {
                             says.push(crate::tr!("vault_settings.remove.sync_is_off"));
                         }
