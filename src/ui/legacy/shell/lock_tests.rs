@@ -599,3 +599,67 @@ fn a_save_that_fails_after_the_lock_waits_for_the_next_window(cx: &mut TestAppCo
     app.open_window(cx);
     assert_eq!(take_error_notice(), None);
 }
+
+/// Return presses the one button there is, the way out needs a click, and
+/// Escape takes the question back. A held Return does nothing.
+#[gpui::test]
+fn return_never_gives_the_changes_up(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    app.unlock(cx);
+    lock_over_a_save_that_fails(&app, cx);
+    let keys = |cx: &mut TestAppContext, keys: &str| {
+        gpui::VisualTestContext::from_window(main, cx).simulate_keystrokes(keys);
+        cx.run_until_parked();
+    };
+    let armed = |cx: &mut TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| state.discard_deferred_armed())
+    };
+    let waits = |cx: &mut TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| state.failed_save_behind_the_lock().is_some())
+    };
+    keys(cx, "enter");
+    assert!(waits(cx), "another try, which fails as well");
+    assert!(!armed(cx));
+
+    let mut window = gpui::VisualTestContext::from_window(main, cx);
+    let arm = window
+        .debug_bounds("locked-discard-arm")
+        .expect("the way out");
+    window.simulate_click(arm.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(armed(cx));
+    keys(cx, "enter enter");
+    assert!(waits(cx) && armed(cx), "Return does not answer it");
+    keys(cx, "escape");
+    assert!(!armed(cx));
+    assert!(waits(cx));
+}
+
+/// While a lock waits for a save, nothing leads to another vault: neither the
+/// switcher nor a file.
+#[gpui::test]
+fn a_waiting_lock_opens_no_other_vault(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    app.unlock(cx);
+    lock_over_a_save_that_fails(&app, cx);
+    for (action, says) in [
+        (
+            Box::new(OpenVaultSwitcher) as Box<dyn gpui::Action>,
+            "the switcher",
+        ),
+        (Box::new(OpenVault), "a file"),
+        (Box::new(OpenAddVault), "adding a vault"),
+        (Box::new(AddSharePointVault), "SharePoint"),
+    ] {
+        let mut window = gpui::VisualTestContext::from_window(main, cx);
+        window.update(|window, cx| window.dispatch_action(action, cx));
+        cx.run_until_parked();
+        let overlay = app.state.read_with(cx, |state, _| state.overlay().clone());
+        assert_eq!(overlay, crate::app::Overlay::None, "{says}");
+        assert!(!cx.did_prompt_for_paths(), "{says}");
+    }
+}

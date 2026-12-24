@@ -412,6 +412,13 @@ impl AppShell {
         false
     }
 
+    /// Whether nothing may lead to another vault now: while a lock waits for a
+    /// save, since only that one matters and no other can be opened, and until
+    /// the draft in the editor is settled.
+    pub(super) fn stays_with_this_vault(&mut self, cx: &mut Context<Self>) -> bool {
+        self.waiting_lock(cx).is_some() || self.entry_draft_blocks_close(cx)
+    }
+
     /// Close the entry editor, asking first if there is anything to lose.
     /// Shared by the Cancel button and the Escape key so both behave the same.
     pub(crate) fn request_close_entry_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -120,6 +120,34 @@ lock:
   secure_input_refused:
     en: Other apps could read what you type into this field. macOS refused to protect it.
     de: Andere Apps könnten mitlesen, was du in dieses Feld tippst. macOS hat den Schutz abgelehnt.
+  # While a change is not in its file yet: the lock waits for the save, and
+  # nobody can see the vault. Why a save failed is in save.yml.
+  waiting:
+    saving:
+      en: Saving your last changes…
+      de: Deine letzten Änderungen werden gesichert …
+    slow:
+      en: This takes longer than usual. The place the vault is stored in may not be answering.
+      de: Das dauert länger als sonst. Vielleicht antwortet der Speicherort des Tresors nicht.
+    # The quiet way out, and the question it asks first.
+    discard:
+      en: Discard changes…
+      de: Änderungen verwerfen …
+    lost:
+      one:
+        en: The changes that aren't saved are lost for good.
+        de: Die nicht gesicherten Änderungen gehen endgültig verloren.
+      other:
+        en: The changes that aren't saved are lost for good, in %{count} vaults.
+        de: Die nicht gesicherten Änderungen gehen endgültig verloren, in %{count} Tresoren.
+    discard_now:
+      en: Yes, discard them
+      de: Ja, verwerfen
+    # A save is replacing the file at this moment. One that never ends can
+    # only be left by quitting FerrisPass by force.
+    publishing:
+      en: The file is being written right now, and that can't be stopped. If its storage no longer answers, only Force Quit in macOS helps. The changes may be in the file by then.
+      de: Die Datei wird gerade geschrieben, das lässt sich nicht abbrechen. Antwortet ihr Speicherort nicht mehr, hilft nur, FerrisPass in macOS sofort zu beenden. Die Änderungen können dann schon in der Datei sein.
   choose_vault:
     en: Choose another vault
     de: Anderen Tresor wählen

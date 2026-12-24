@@ -5,6 +5,7 @@
 //! a window.
 
 pub mod lock;
+pub mod lock_waits;
 pub mod main;
 pub mod panel;
 pub mod question;

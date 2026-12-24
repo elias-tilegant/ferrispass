@@ -47,7 +47,7 @@ use crate::ui::widgets::secret_input::SecretInput;
 /// How wide the content is, in points at text size 13.
 const CONTENT_WIDTH: f32 = 440.0;
 /// The one button.
-const BUTTON_WIDTH: f32 = 320.0;
+pub(super) const BUTTON_WIDTH: f32 = 320.0;
 /// The password field and everything that belongs to it.
 const FIELD_WIDTH: f32 = 360.0;
 /// Both of them while the button also allows a cost, which takes a longer
@@ -85,7 +85,7 @@ pub fn render(
     .after(shell.ride())
     .width(place.figure);
     let footer = footer(&screen, shell, cx);
-    let heading = heading(&screen.vault, Some(&screen.path), cx);
+    let heading = spoken_heading(Some((&screen.vault, &screen.path)), cx);
     let action = match &screen.stage {
         Stage::Confirm(way) => pending(
             match way {
@@ -125,7 +125,7 @@ pub fn leaving(
     cx: &Context<AppShell>,
 ) -> AnyElement {
     let place = place(window);
-    let heading = wake_up.text(heading(vault, None, cx), cx);
+    let heading = wake_up.text(heading(title(cx), Some(name(vault, cx))), cx);
     let scene = frame()
         .child(content(&place, wake_up.figure(place.figure, cx), heading))
         .child(strip());
@@ -133,19 +133,19 @@ pub fn leaving(
 }
 
 /// The content above the strip.
-fn frame() -> Div {
+pub(super) fn frame() -> Div {
     div().size_full().flex().flex_col()
 }
 
 /// Where the figure stands, in points at text size 13.
-struct Place {
+pub(super) struct Place {
     above: f32,
     /// How wide the figure is.
-    figure: f32,
+    pub(super) figure: f32,
 }
 
 /// The place of the figure in this window, the same for every state.
-fn place(window: &Window) -> Place {
+pub(super) fn place(window: &Window) -> Place {
     place_in(window.viewport_size().height / u(1.0).to_pixels(window.rem_size()))
 }
 
@@ -163,7 +163,7 @@ fn place_in(height: f32) -> Place {
 }
 
 /// The figure and the heading in their place. What a state adds follows.
-fn content(place: &Place, figure: impl IntoElement, heading: Div) -> Div {
+pub(super) fn content(place: &Place, figure: impl IntoElement, heading: Div) -> Div {
     div()
         .flex()
         .flex_col()
@@ -177,42 +177,50 @@ fn content(place: &Place, figure: impl IntoElement, heading: Div) -> Div {
         .child(heading)
 }
 
-/// The title and the vault's name. With a `path` they are nodes, and the
-/// name shows the path of its file to the pointer that rests on it.
-fn heading(vault: &SharedString, path: Option<&SharedString>, cx: &Context<AppShell>) -> Div {
-    let colors = cx.ds().colors;
-    let title = tr!("lock.title");
-    let title_text = div()
+/// The title and the vault's name, as nodes. The name shows the path of its
+/// file to the pointer that rests on it.
+pub(super) fn spoken_heading(
+    vault: Option<(&SharedString, &SharedString)>,
+    cx: &Context<AppShell>,
+) -> Div {
+    let title = title(cx)
+        .id("lock-title")
+        .role(Role::Heading)
+        .aria_label(tr!("lock.title"))
+        .aria_level(1);
+    let name = vault.map(|(vault, path)| {
+        name(vault, cx)
+            .id("lock-vault")
+            .debug_selector(|| "lock-vault".into())
+            .role(Role::Label)
+            .aria_value(vault.clone())
+            .labelled(path.clone())
+    });
+    heading(title, name)
+}
+
+fn title(cx: &Context<AppShell>) -> Div {
+    div()
         .text_style(TextStyle::Display)
-        .text_color(colors.text_primary.hsla)
-        .child(title.clone());
-    let name = div()
+        .text_color(cx.ds().colors.text_primary.hsla)
+        .child(tr!("lock.title"))
+}
+
+fn name(vault: &SharedString, cx: &Context<AppShell>) -> Div {
+    div()
         .max_w_full()
         .truncate()
         .text_style(TextStyle::Body)
-        .text_color(colors.text_secondary.hsla)
-        .child(vault.clone());
+        .text_color(cx.ds().colors.text_secondary.hsla)
+        .child(vault.clone())
+}
+
+fn heading(title: impl IntoElement, name: Option<impl IntoElement>) -> Div {
     column(CONTENT_WIDTH)
         .pt(u(dimension::SPACE_24))
         .gap(u(dimension::SPACE_8))
-        .map(|this| match path {
-            Some(path) => this
-                .child(
-                    title_text
-                        .id("lock-title")
-                        .role(Role::Heading)
-                        .aria_label(title)
-                        .aria_level(1),
-                )
-                .child(
-                    name.id("lock-vault")
-                        .debug_selector(|| "lock-vault".into())
-                        .role(Role::Label)
-                        .aria_value(vault.clone())
-                        .labelled(path.clone()),
-                ),
-            None => this.child(title_text).child(name),
-        })
+        .child(title)
+        .children(name)
 }
 
 /// A centered column that never gives way to the space around it.
@@ -227,12 +235,12 @@ fn column(width: f32) -> Div {
 }
 
 /// What stands below the name.
-fn action() -> Div {
+pub(super) fn action() -> Div {
     column(CONTENT_WIDTH).pt(u(dimension::SPACE_32))
 }
 
 /// One line where the button was.
-fn pending(sentence: SharedString, cx: &Context<AppShell>) -> Div {
+pub(super) fn pending(sentence: SharedString, cx: &Context<AppShell>) -> Div {
     action().child(
         div()
             .id("lock-pending")
@@ -381,7 +389,7 @@ fn said(ask: &Ask) -> Option<Said> {
 }
 
 /// The id of a sentence, how it looks, and the sentence.
-type Said = (&'static str, NoteTone, SharedString);
+pub(super) type Said = (&'static str, NoteTone, SharedString);
 
 /// The sentences right below the password field, which is `width` wide. One
 /// about the key file stands at the field for that.
@@ -512,7 +520,7 @@ fn another_vault(
 
 /// What there is to say, in the middle below the button. Two sentences begin
 /// at the same edge.
-fn said_below(said: impl IntoIterator<Item = Said>, cx: &Context<AppShell>) -> Div {
+pub(super) fn said_below(said: impl IntoIterator<Item = Said>, cx: &Context<AppShell>) -> Div {
     column(FIELD_WIDTH).pt(u(dimension::SPACE_12)).child(
         div()
             .flex()
@@ -543,7 +551,7 @@ fn aside(id: &'static str, sentence: SharedString, cx: &Context<AppShell>) -> Di
 
 /// The strip at the bottom of the window. It keeps its place while it is
 /// empty, so the content above it does not move either.
-fn strip() -> Div {
+pub(super) fn strip() -> Div {
     div()
         .flex()
         .flex_none()

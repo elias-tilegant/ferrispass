@@ -78,6 +78,17 @@ impl AppState {
         Some(held.document.database_key())
     }
 
+    /// The files of the vaults that wait behind the lock with changes. The
+    /// one the screen there speaks of comes first.
+    pub(crate) fn vaults_behind_the_lock(&self) -> Vec<PathBuf> {
+        let speaks_of = self.failed_session_behind_the_lock();
+        let mut held: Vec<_> = self.deferred_lock_sessions.iter().collect();
+        held.sort_by_key(|(session, _)| (Some(**session) != speaks_of, session.0));
+        held.into_iter()
+            .map(|(_, held)| held.path.clone())
+            .collect()
+    }
+
     /// Whether a vault with unsaved changes waits behind the lock, so that
     /// whoever leaves the lock screen comes back to it.
     pub fn changes_wait_behind_the_lock(&self) -> bool {

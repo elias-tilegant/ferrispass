@@ -356,7 +356,8 @@ fn the_sheet_goes_with_its_vault(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!app.is_open(cx));
     // The screen says all of it there.
-    assert!(app.bounds("status-save-failed", cx).is_some());
+    assert!(app.bounds("locked-waiting", cx).is_some());
+    assert!(app.bounds("status-save-failed", cx).is_none());
     assert!(app.bounds("status-save-help", cx).is_none());
     assert!(app.button(&tr!("save.what_to_do"), cx).is_none());
 }

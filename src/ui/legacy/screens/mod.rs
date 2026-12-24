@@ -5,6 +5,7 @@ pub mod add_vault;
 pub mod conflict;
 pub mod connect;
 pub mod entry_question;
+pub mod lock_waits;
 pub mod not_saved;
 pub mod settings;
 pub mod sync_settings;

@@ -12,7 +12,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.entry_draft_blocks_close(cx) {
+        if self.stays_with_this_vault(cx) {
             return;
         }
         self.prompt_for_vault_path(window, cx);
@@ -26,7 +26,7 @@ impl AppShell {
     ) {
         // Opening the switcher replaces the entry editor, so the draft has
         // to be settled first.
-        if self.entry_draft_blocks_close(cx) {
+        if self.stays_with_this_vault(cx) {
             return;
         }
         // Toggle: ⌘O while the switcher is already open closes it. Same
@@ -54,7 +54,7 @@ impl AppShell {
     ) {
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
-        if self.entry_draft_blocks_close(cx) {
+        if self.stays_with_this_vault(cx) {
             return;
         }
         self.state
@@ -96,6 +96,16 @@ impl AppShell {
                 .any(|context| context.contains("Input"));
             if !in_a_field && !key_repeat::is_a_repeat() {
                 cx.propagate();
+            }
+            return;
+        }
+        // Over a vault that waits behind the lock Return presses the one
+        // button, unless the focus is on another.
+        if self.waiting_lock(cx).is_some() {
+            if !self.focus_handle.is_focused(window) {
+                cx.propagate();
+            } else if !key_repeat::is_a_repeat() {
+                self.help_the_waiting_save(window, cx);
             }
             return;
         }
@@ -213,6 +223,10 @@ impl AppShell {
         }
         let closed = self.state.update(cx, |state, cx| state.close_overlay(cx));
         if closed {
+            return;
+        }
+        if self.waiting_lock(cx).is_some() {
+            self.ask_to_discard(false, window, cx);
             return;
         }
         self.cancel_unlock(window, cx);
@@ -335,7 +349,7 @@ impl AppShell {
     ) {
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
-        if self.entry_draft_blocks_close(cx) {
+        if self.stays_with_this_vault(cx) {
             return;
         }
         self.picker_query_input

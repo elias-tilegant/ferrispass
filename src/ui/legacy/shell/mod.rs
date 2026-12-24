@@ -36,6 +36,7 @@ use crate::{
 };
 pub use lock_screen::LockScreen;
 use lock_screen::{Leaving, LockParts, LockVisit};
+pub use lock_waits::WaitingLock;
 
 /// Which section of the unified Settings overlay is currently active.
 /// Lives in AppShell because it's UI-local state - not worth persisting,
@@ -68,6 +69,7 @@ mod handlers;
 mod inputs;
 mod lock;
 mod lock_screen;
+mod lock_waits;
 mod new_window;
 mod render;
 mod secrets;

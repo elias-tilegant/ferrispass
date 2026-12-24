@@ -188,7 +188,7 @@ impl AppShell {
 
     /// The name of the vault at `path`, told apart from the other vaults the
     /// app knows.
-    fn shown_vault_name(&self, path: &std::path::Path, cx: &App) -> SharedString {
+    pub(super) fn shown_vault_name(&self, path: &std::path::Path, cx: &App) -> SharedString {
         let state = self.state.read(cx);
         let unlocked = state.unlocked_paths();
         let recent = state.recents().iter().map(|recent| recent.path.as_path());
