@@ -5,6 +5,7 @@ use crate::app::services::settings::{SettingsStore, keep_in_memory};
 use crate::app::start::purpose::Way;
 use crate::app::unlock::failure::UnlockFailure;
 use crate::keepass::VaultDocument;
+use crate::keepass::damaged_files::{PASSWORD, file_with_an_unreadable_color};
 use crate::keepass::limits::KdfCost;
 
 const FRONT: &str = "/nonexistent/ferrispass-another/Vorn.kdbx";
@@ -314,6 +315,24 @@ async fn the_lock_screen_beside_the_main_window(cx: &mut TestAppContext) {
     assert!(!unlocked(&app, cx));
     assert_eq!((app.step(cx), app.to_show(cx)), (Step::Over, None));
     assert!(!app.watched(cx), "and there is nothing left to lock");
+}
+
+/// Somebody shares a vault that no password opens. The page says so, and what
+/// is in front stays as it is.
+#[gpui::test]
+fn a_damaged_vault_beside_the_main_window_is_not_a_wrong_password(cx: &mut TestAppContext) {
+    let vault = old_vault("Daneben beschädigt");
+    fs::write(&vault, file_with_an_unreadable_color("a word from inside")).unwrap();
+    let app = beside(Way::Join, cx);
+    let join = app.act(cx, |service, _| service.joining()).unwrap();
+    join.update(cx, |_, cx| cx.emit(joined(&vault)));
+    cx.run_until_parked();
+    let _opening = app.unlock(PASSWORD, cx);
+    cx.run_until_parked();
+    assert_eq!(app.failure(cx), Some(UnlockFailure::Damaged));
+    assert_eq!(app.step(cx), Step::Unlock);
+    app.front_is_as_it_was(cx);
+    assert!(app.act(cx, FirstStartService::back), "and a way out");
 }
 
 /// The page that asks for a password is something to lock, also when no vault

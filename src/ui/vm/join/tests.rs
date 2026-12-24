@@ -137,6 +137,9 @@ fn the_code_counts_down_and_runs_out() {
     let first = page(&join, 30);
     assert!(first.code == good("noch 15 Minuten gültig"));
     assert!(first.text.contains(" „microsoft.com/devicelogin“ "));
+    // The page names what the browser opens.
+    let name = page_name("https:\\\\microsoft.com\\devicelogin");
+    assert_eq!(name, "microsoft.com/devicelogin");
     assert!(page(&join, 899).code == good("noch 1 Minute gültig"));
     assert!(page(&join, 900).code == CodeIs::Over);
 

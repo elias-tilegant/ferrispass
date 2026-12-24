@@ -69,13 +69,15 @@ impl From<DatabaseOpenError> for Unmergeable {
                 | LimitExceeded::Iterations
                 | LimitExceeded::Lanes
                 | LimitExceeded::AesRounds => SaveTrouble::FileTooCostly,
+                LimitExceeded::Contents => SaveTrouble::FileTooMuch,
+                LimitExceeded::Depth => SaveTrouble::FileTooDeep,
             },
             // Also half of a file that a cloud folder is still writing.
             _ => SaveTrouble::NoVault,
         };
         Self {
             trouble,
-            message: error.to_string(),
+            message: repository::open_error_text(&error),
         }
     }
 }
@@ -126,7 +128,7 @@ impl VaultDocument {
         }
     }
 
-    fn open_changed_file(
+    pub(in crate::keepass) fn open_changed_file(
         bytes: &[u8],
         key: DatabaseKey,
         known: CustomIcons,
@@ -166,6 +168,8 @@ impl VaultDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keepass::damaged_files;
+    use keepass::error::LimitError;
 
     /// A limit says what somebody can change in the file. "Damaged" is only
     /// what nobody can read.
@@ -185,7 +189,26 @@ mod tests {
         ] {
             assert_eq!(trouble(limit), expected, "{limit:?}");
         }
+        for (limit, expected) in [
+            (LimitError::TooLarge, SaveTrouble::FileTooMuch),
+            (LimitError::TooDeep, SaveTrouble::FileTooDeep),
+        ] {
+            let trouble = Unmergeable::from(DatabaseOpenError::Limit(limit)).trouble;
+            assert_eq!(trouble, expected, "{limit:?}");
+        }
         let damaged = Unmergeable::from(DatabaseOpenError::UnexpectedEof);
         assert_eq!(damaged.trouble, SaveTrouble::NoVault);
+    }
+
+    /// The library can quote the text it stumbled over.
+    #[test]
+    fn a_message_has_nothing_from_inside_a_vault() {
+        let file = damaged_files::file_with_an_unreadable_color("a word from inside");
+        let key = DatabaseKey::new().with_password(damaged_files::PASSWORD);
+        let error = repository::parse_database_bytes(&file, key).expect_err("a damaged file");
+        assert!(error.to_string().contains("a word from inside"));
+        let damaged = Unmergeable::from(error);
+        assert_eq!(damaged.trouble, SaveTrouble::NoVault);
+        assert!(!damaged.message.contains("a word from inside"));
     }
 }

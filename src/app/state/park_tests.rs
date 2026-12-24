@@ -34,7 +34,7 @@ fn conflict_state_debug_omits_databases_and_remote_revision() {
         remote_db: local_db.clone(),
         local_db,
         remote_etag: etag_secret.into(),
-        report: ConflictReport::default(),
+        report: Arc::default(),
         picks: crate::keepass::merge::Resolutions::default(),
         base_generation: 7,
         session: sync_session_of(VaultSessionId::next()),
@@ -1966,4 +1966,54 @@ fn a_merge_copies_the_open_vault_after_the_decrypt(cx: &mut gpui::TestAppContext
         assert_eq!(conflict.local_db.iter_all_entries().count(), 2);
         assert_eq!(Some(conflict.base_generation), before);
     });
+}
+
+/// No password opens a file that is damaged, so nobody is sent to look for
+/// another one.
+#[gpui::test]
+fn a_damaged_file_in_the_cloud_is_not_another_password(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    let path = PathBuf::from("/nonexistent/ferrispass-merge-tests/work.kdbx");
+    let vault = Database::with_config(keepass::config::DatabaseConfig {
+        kdf_config: keepass::config::KdfConfig::Aes { rounds: 1_000 },
+        ..Default::default()
+    });
+    let file = |password: &str| {
+        let key = keepass::DatabaseKey::new().with_password(password);
+        let mut file = Vec::new();
+        vault.save(&mut file, key).expect("the file in the cloud");
+        file
+    };
+    let mut damaged = file("pw");
+    *damaged.last_mut().expect("a file") ^= 1;
+    let mut without_its_end = file("pw");
+    without_its_end.truncate(without_its_end.len() - 8);
+
+    for (file, is_another_password) in [
+        (file("another"), true),
+        (damaged, false),
+        (without_its_end, false),
+    ] {
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            let snapshot = VaultSnapshot::new(VaultGroup::default());
+            let document = VaultDocument::new(vault.clone(), snapshot, "pw".to_string(), None);
+            state.open_for_test(path.clone(), document);
+            state.sync = Some(fake_binding_for("a@example.invalid", path.clone(), "item"));
+            let session = sync_session(state, &path);
+            state.handle_remote_conflict_for(&path, session, file, "etag-1".into(), true, cx);
+        });
+        cx.run_until_parked();
+        state.read_with(cx, |state, _| match &state.sync_status {
+            SyncStatus::Question { about, .. } => {
+                assert_eq!(*about, SyncQuestion::OtherPassword);
+                assert!(is_another_password, "the file is damaged");
+            }
+            SyncStatus::Failed(message) => {
+                assert!(!is_another_password, "{message}");
+                assert!(message.contains("is damaged"), "{message}");
+            }
+            status => panic!("the file does not open: {status:?}"),
+        });
+    }
 }

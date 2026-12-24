@@ -4,6 +4,8 @@
 use super::*;
 use crate::app::services::settings::{SettingsStore, keep_in_memory};
 use crate::app::unlock::failure::UnlockFailure;
+use crate::keepass::create::create_vault;
+use crate::keepass::damaged_files::{PASSWORD, file_with_an_unreadable_color};
 use crate::keepass::limits::{Argon2Variant, KdfCost};
 
 /// More than FerrisPass accepts without asking.
@@ -86,6 +88,29 @@ fn a_lock_empties_the_lock_screen(cx: &mut TestAppContext) {
     cx.update(|cx| lock_all(LockReason::Session, cx));
     cx.run_until_parked();
     app.begins_anew(cx, &file);
+}
+
+/// It is not called a wrong password. The field stays, because the page says
+/// to put a good copy back, and that one opens here.
+#[gpui::test]
+fn a_damaged_file_says_so_and_a_good_copy_opens(cx: &mut TestAppContext) {
+    let app = start(cx);
+    let copy = home().join("Gute Kopie.kdbx");
+    fs::create_dir_all(home()).unwrap();
+    create_vault(&copy, "Beschädigt", String::from(PASSWORD).into()).expect("a good copy");
+    let file = no_vault("Beschädigt");
+    fs::write(&file, file_with_an_unreadable_color("a word from inside")).unwrap();
+    app.opens(cx, &file);
+    app.sends(cx, PASSWORD);
+    assert_eq!(app.error(cx), Some(UnlockFailure::Damaged));
+    app.on(cx, Step::Unlock);
+    let wrong = app.view.read_with(cx, |view, _| view.lock.wrong_passwords);
+    assert_eq!(wrong, 0);
+
+    fs::copy(&copy, &file).unwrap();
+    app.sends(cx, PASSWORD);
+    let is_open = |state: &AppState, _: &App| state.is_unlocked_path(&file);
+    assert!(app.state.read_with(cx, is_open));
 }
 
 /// The password of one vault does not get to another one, and choosing the

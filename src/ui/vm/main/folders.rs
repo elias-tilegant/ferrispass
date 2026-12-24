@@ -9,7 +9,7 @@
 
 use gpui::SharedString;
 
-use super::index::{Folder, Index};
+use super::index::Index;
 use super::{EntryKey, MainWindowVm, Place, SidebarItem};
 use crate::app::AppState;
 use crate::app::read::VaultStanding;
@@ -244,7 +244,7 @@ impl MainWindowVm {
         } else {
             all_ids(vault.snapshot().find_group(key.as_str())?, &mut holds);
             holds.sort_unstable();
-            match index.deleted.iter().find(|folder| folder.key == *key) {
+            match index.deleted_folder(key) {
                 Some(folder) => (folder.name(), None),
                 None => {
                     let folder = &index.folders[index.at_key(key)?];
@@ -278,7 +278,7 @@ impl Index {
     /// in the trash has it only to ask whether to delete it for good, in a
     /// vault without a trash.
     pub fn folder_page(&self, key: &EntryKey, vault: SharedString) -> Option<FolderPage> {
-        if let Some(deleted) = self.deleted.iter().find(|folder| folder.key == *key) {
+        if let Some(deleted) = self.deleted_folder(key) {
             return Some(FolderPage {
                 key: key.clone(),
                 name: deleted.name(),
@@ -303,8 +303,9 @@ impl Index {
 
     /// Where the live folder with this key stands. The vault itself is none.
     fn at_key(&self, key: &EntryKey) -> Option<usize> {
-        let is_it = |folder: &Folder| folder.depth > 0 && self.key(&folder.id) == *key;
-        self.folders.iter().position(is_it)
+        let at = self.place_of_folder(key.as_str())?;
+        let folder = &self.folders[at];
+        (folder.depth > 0 && self.key(&folder.id) == *key).then_some(at)
     }
 
     /// Whether what `key` is about is in the trash. `None` when it is gone, and
@@ -313,7 +314,7 @@ impl Index {
         if let Some(entry) = self.get(key) {
             return Some(entry.in_trash);
         }
-        if self.deleted.iter().any(|folder| folder.key == *key) {
+        if self.deleted_folder(key).is_some() {
             return Some(true);
         }
         self.at_key(key)
@@ -336,7 +337,7 @@ impl Index {
     /// the vault itself.
     pub fn way_to(&self, id: &str) -> Vec<usize> {
         let mut way = Vec::new();
-        let mut at = self.folders.iter().position(|folder| folder.id == id);
+        let mut at = self.place_of_folder(id);
         while let Some(here) = at.filter(|at| self.folders[*at].depth > 0) {
             way.push(here);
             at = self.folders[here].parent;

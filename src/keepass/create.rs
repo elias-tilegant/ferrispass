@@ -80,6 +80,8 @@ impl From<SaveTrouble> for CreateError {
             | SaveTrouble::NoVault
             | SaveTrouble::CostQuestion
             | SaveTrouble::FileTooLarge
+            | SaveTrouble::FileTooMuch
+            | SaveTrouble::FileTooDeep
             | SaveTrouble::FileTooCostly
             | SaveTrouble::SecondName => Self::NameTaken,
             SaveTrouble::NotAllowed => Self::NotAllowed,
@@ -88,6 +90,7 @@ impl From<SaveTrouble> for CreateError {
             SaveTrouble::InUse
             | SaveTrouble::Unconfirmed
             | SaveTrouble::TooLarge
+            | SaveTrouble::TooMuch
             | SaveTrouble::OldFormat
             | SaveTrouble::Other => Self::Other,
         }

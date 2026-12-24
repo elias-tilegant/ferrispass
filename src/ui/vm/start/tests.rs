@@ -178,14 +178,20 @@ fn a_shared_vault_that_is_only_shown_is_not_sent_to_another_app() {
 fn a_name_that_cannot_be_shown_leaves_no_hole() {
     let folders = Folders::new("/Users/anna".into(), true);
     let file = Path::new("/Users/anna/\u{202e}/\u{202e}.kdbx");
-    assert_eq!(german(|| way(file, &folders)), "Benutzerordner");
     assert_eq!(german(|| vault_name(file)), "Tresor ohne Namen");
     let said = german(|| new_file_sentence(file, &folders));
     assert_eq!(said, "„.kdbx“ liegt dann in einem Ordner ohne Namen.");
-    let mut start = start();
-    start.take_file(Path::new("/Users/anna/\u{202e}"));
-    let said = german(|| file_trouble(&start)).unwrap();
-    assert!(said.starts_with("Das ist keine KeePass-Datei"), "{said}");
+    for unseen in ["\u{202e}", "\u{200b}", "\u{3164} ", "\u{200d}\u{fe0f}"] {
+        let folder = Path::new("/Users/anna").join(unseen);
+        let file = folder.join("Haus.kdbx");
+        assert_eq!(german(|| way(&file, &folders)), "Benutzerordner");
+        let said = german(|| new_file_sentence(&file, &folders));
+        assert_eq!(said, "„Haus.kdbx“ liegt dann in einem Ordner ohne Namen.");
+        let mut start = start();
+        start.take_file(&folder);
+        let said = german(|| file_trouble(&start)).unwrap();
+        assert!(said.starts_with("Das ist keine KeePass-Datei"), "{said}");
+    }
 }
 
 #[test]

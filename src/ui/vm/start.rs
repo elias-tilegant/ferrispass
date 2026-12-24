@@ -19,6 +19,7 @@ use crate::app::start::flow::{Contents, FileTrouble, FirstStart, Judged, Step, V
 use crate::app::start::recall::Mark;
 use crate::app::start::{Folders, Place, Start};
 use crate::app::unlock::failure::UnlockFailure;
+use crate::domain::shows_nothing_alone;
 use crate::keepass::create::CreateError;
 use crate::keepass::master_password::{TooEasy, WORDS};
 use crate::ui::vm::panel::{display_untrusted, vault_name};
@@ -50,6 +51,11 @@ fn folder_name(start: Start, depth: usize, name: &str) -> SharedString {
     }
 }
 
+/// Whether nobody could see anything where `name` stands.
+fn is_a_gap(name: &str) -> bool {
+    name.chars().all(shows_nothing_alone)
+}
+
 fn name_of_the_file(file: &Path) -> SharedString {
     display_untrusted(&file.file_name().unwrap_or_default().to_string_lossy())
 }
@@ -66,7 +72,7 @@ fn where_it_is(file: &Path, folders: &Folders) -> SharedString {
         };
     };
     let folder = folder_name(start, names.len() - 1, name);
-    if folder.trim().is_empty() {
+    if is_a_gap(&folder) {
         return tr!("start.where.no_name");
     }
     match start {
@@ -88,7 +94,7 @@ pub fn way(file: &Path, folders: &Folders) -> SharedString {
         Start::Computer => None,
     };
     let names = (names.iter().enumerate()).map(|(depth, name)| folder_name(start, depth, name));
-    let names = names.filter(|name| !name.trim().is_empty());
+    let names = names.filter(|name| !is_a_gap(name));
     let all: Vec<SharedString> = first.into_iter().chain(names).collect();
     match all.is_empty() {
         true => "/".into(),
@@ -398,7 +404,7 @@ pub fn sheet_page(start: &FirstStart) -> Option<SheetPage> {
 pub fn file_trouble(start: &FirstStart) -> Option<SharedString> {
     Some(match start.file_trouble()? {
         FileTrouble::NotKeePass(file) => match display_untrusted(file) {
-            name if name.trim().is_empty() => tr!("lock.error.not_a_vault"),
+            name if is_a_gap(&name) => tr!("lock.error.not_a_vault"),
             name => tr!("start.existing.not_keepass", file = name),
         },
         FileTrouble::NotFetched { from_icloud: true } => tr!("start.existing.not_fetched"),

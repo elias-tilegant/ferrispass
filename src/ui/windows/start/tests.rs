@@ -694,6 +694,39 @@ fn the_browser_opens_once(cx: &mut TestAppContext) {
     assert!(app.view.read_with(cx, |view, _| view.clock.is_none()));
 }
 
+/// What the browser gets on the way to a sign-in at `address`, as JSON has it.
+fn sign_in_opens(cx: &mut TestAppContext, address: &'static str) -> Option<String> {
+    let _server = http::fake::serve(move |request| {
+        if request.url.contains("devicecode") {
+            let code = r#"{"user_code": "KTRW4HPQ", "device_code": "d", "interval": 5,
+                "expires_in": 900, "verification_uri": "ADDRESS"}"#;
+            return (200, code.replace("ADDRESS", address));
+        }
+        (400, r#"{"error": "authorization_pending"}"#.into())
+    });
+    let app = start(cx);
+    app.keys(cx, "3");
+    app.with(cx, |view, _, cx| view.join_act(cx, Join::no_link));
+    app.keys(cx, "enter");
+    assert_eq!(app.page(cx), Page::Join(JoinPage::Code));
+    cx.opened_url()
+}
+
+/// macOS reads this one as an address at `evil.example`, a browser does not.
+#[gpui::test]
+fn the_sign_in_opens_as_the_app_has_read_it(cx: &mut TestAppContext) {
+    let opens = sign_in_opens(cx, r"https://microsoft.com\\@evil.example");
+    assert_eq!(
+        opens.as_deref(),
+        Some("https://microsoft.com/@evil.example")
+    );
+}
+
+#[gpui::test]
+fn a_sign_in_without_https_does_not_open(cx: &mut TestAppContext) {
+    assert_eq!(sign_in_opens(cx, "http://microsoft.com/devicelogin"), None);
+}
+
 /// Between the browser and the vault there is a page of its own, and Return
 /// asks once more on it.
 #[gpui::test]
