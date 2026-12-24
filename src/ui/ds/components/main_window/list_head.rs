@@ -396,6 +396,14 @@ pub enum Voice {
     /// What happened, with what to do about it: "3 new since 9:10" and
     /// "Show". VoiceOver reads it out when it comes up and when it changes.
     News(SharedString, Option<Box<QuietVerb>>),
+    /// What is wrong, in a few words, and stays so until somebody does
+    /// something: "Not saved: disk full" and "What to do".
+    Trouble {
+        words: SharedString,
+        /// What VoiceOver reads out, which has room for all of it.
+        says: SharedString,
+        verb: Box<QuietVerb>,
+    },
     /// A copy that counts down, while its own line is not on the screen.
     Copied {
         /// The time it has left: "Password copied, 7 s left".
@@ -539,6 +547,14 @@ impl RenderOnce for VoiceLine {
             }
             Voice::News(words, verb) => {
                 read_out(line, self.id, words.clone(), words, verb, surface).into_any_element()
+            }
+            Voice::Trouble { words, says, verb } => {
+                let sign = glyph(FpIcon::StatusDanger, IconSize::Chip12)
+                    .flex_none()
+                    .mr(u(dimension::SPACE_6 - dimension::SPACE_16))
+                    .text_color(colors.status_danger_text.hsla);
+                let line = line.text_color(colors.text_primary.hsla).child(sign);
+                read_out(line, self.id, words, says, Some(verb), surface).into_any_element()
             }
             Voice::Copied { words, says, clear } => {
                 read_out(line, self.id, words, says, Some(clear), surface).into_any_element()

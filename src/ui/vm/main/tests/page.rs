@@ -662,6 +662,22 @@ fn a_failed_save_says_why_and_offers_what_can_help() {
     }
 }
 
+/// Without an entry on the page the list says it, and never both do.
+#[test]
+fn a_failed_save_is_said_once() {
+    let mut window = page_of(new("WLAN").password("pw"));
+    assert_eq!(window.vm.unsaved(), None);
+    window.state.fail_save_for_test(SaveTrouble::NoRoom);
+    window.refresh();
+    assert!(window.entry().notice.is_some());
+    assert_eq!(window.vm.unsaved_beside_the_page(), None);
+    window.vm.go_to(Place::Favorites);
+    window.refresh();
+    assert!(window.vm.page().and_then(Page::entry).is_none());
+    let unsaved = window.vm.unsaved_beside_the_page().expect("said here");
+    assert_eq!(unsaved.trouble, SaveTrouble::NoRoom);
+}
+
 /// FerrisPass tries again by itself, every few seconds at first. The page and
 /// the foot of the sidebar keep what they say meanwhile, or the main button
 /// would jump with every try.

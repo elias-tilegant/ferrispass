@@ -22,6 +22,7 @@ use crate::app::actions::{MainToggleSidebar, NewEntry};
 use crate::app::kinds::Sid;
 use crate::app::services::copy_clock::CopyClock;
 use crate::domain::FaviconImage;
+use crate::keepass::SaveTrouble;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
     Announcement, ENTRY_ROW_GAP, EntryList, EntryRow, EntryTile, FOLD, GROUP_HEAD,
@@ -32,6 +33,7 @@ use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{Density, EntryKey, EntryRow as RowVm, FolderRow, ListItem, ListKind};
+use crate::ui::vm::save;
 use crate::{tp, tr};
 
 /// What the second line of the head says, at most one thing at a time.
@@ -44,6 +46,8 @@ pub(super) enum Says<'a> {
     WaitsForCode,
     /// A copy of an entry that is not shown any more.
     Copied(&'a Copied, Face),
+    /// The last save failed, and no entry is shown whose page says so.
+    NotSaved(SaveTrouble),
     /// Where the search went.
     Scope(&'a SharedString),
 }
@@ -64,6 +68,9 @@ impl MainView {
             && face != Face::Nothing
         {
             return Some(Says::Copied(copied, face));
+        }
+        if let Some(unsaved) = self.vm.unsaved_beside_the_page() {
+            return Some(Says::NotSaved(unsaved.trouble));
         }
         // Where it went says the page, when it found nothing.
         let list = self.vm.list().filter(|list| !list.found_nothing())?;
@@ -104,6 +111,20 @@ impl MainView {
             Says::Copied(_, Face::Cleared) => Voice::News(tr!("main.head.cleared"), None),
             Says::Copied(copied, _) => {
                 Voice::News(tr!("main.head.copied_kept", field = copied.label), None)
+            }
+            Says::NotSaved(trouble) => {
+                let text = save::not_saved(trouble, false);
+                let help = save::InTheBar::of(trouble).label();
+                Voice::Trouble {
+                    words: text.in_short,
+                    says: text.said,
+                    verb: Box::new(
+                        QuietVerb::new("main-save-help", help)
+                            .on_click(on(this, |main, _, window, cx| {
+                                main.about_the_failed_save(window, cx)
+                            })),
+                    ),
+                }
             }
             Says::Scope(words) => Voice::Words(words.clone()),
         })

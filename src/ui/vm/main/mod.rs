@@ -877,6 +877,17 @@ impl MainWindowVm {
     }
 
     /// Whether an entry that is not in the trash is a favorite.
+    /// Why the last save failed. The changes are in memory only.
+    pub fn unsaved(&self) -> Option<Unsaved> {
+        self.page.as_ref().and_then(|(key, _)| key.unsaved)
+    }
+
+    /// The same while the page does not say it, because it shows no entry.
+    pub fn unsaved_beside_the_page(&self) -> Option<Unsaved> {
+        let on_the_page = self.page().and_then(Page::entry).is_some();
+        self.unsaved().filter(|_| !on_the_page)
+    }
+
     pub fn has_favorites(&self) -> bool {
         self.index.as_ref().is_some_and(|index| {
             index.entries[..index.live]

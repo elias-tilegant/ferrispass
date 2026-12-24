@@ -23,6 +23,7 @@ use crate::ui::ds::components::main_window::{
 };
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::vm::main::{Adds, EndSign, Place, SidebarItem, SidebarRow, SyncState, Zone};
+use crate::ui::vm::save::InTheBar;
 
 pub(super) struct SidebarPane {
     main: WeakEntity<MainView>,
@@ -132,6 +133,21 @@ impl MainView {
         self.draw_sidebar(cx);
     }
 
+    /// What to do about a save that failed: the sheet that says all of it, or
+    /// the question when the same thing was changed twice.
+    pub(super) fn about_the_failed_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(unsaved) = self.vm.unsaved() else {
+            return;
+        };
+        match InTheBar::of(unsaved.trouble) {
+            InTheBar::WhatToDo => {
+                let advice = self.host.save_advice.clone();
+                window.defer(cx, move |window, cx| advice(window, cx));
+            }
+            InTheBar::Choose => window.dispatch_action(Box::new(SaveVault), cx),
+        }
+    }
+
     /// What a press on the line of the sync does. `None` while there is
     /// nothing to do but wait.
     fn sync_press(state: SyncState) -> Option<fn(&mut Self, &mut Window, &mut Context<Self>)> {
@@ -143,7 +159,7 @@ impl MainView {
             SyncState::SignInNeeded => {
                 |_, window, cx| window.dispatch_action(Box::new(OpenReconnect), cx)
             }
-            SyncState::NotSaved => |_, window, cx| window.dispatch_action(Box::new(SaveVault), cx),
+            SyncState::NotSaved => Self::about_the_failed_save,
             SyncState::DecisionNeeded => |main, _, cx| {
                 main.state
                     .update(cx, |state, cx| state.open_overlay(Overlay::Conflict, cx));

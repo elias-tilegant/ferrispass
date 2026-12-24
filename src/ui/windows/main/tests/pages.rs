@@ -1,5 +1,6 @@
 //! What stands in the window when no entry does, and what a press there does.
 
+use super::super::list::Says;
 use super::*;
 
 /// A household has no word of a customer or a system anywhere, and a vault
@@ -241,6 +242,49 @@ impl OldWindow {
     fn see(&self, cx: &mut TestAppContext) -> VisualTestContext {
         VisualTestContext::from_window(self.0, cx)
     }
+}
+
+/// Without an entry on the page the head of the list says why the last save
+/// failed, also with the sidebar hidden, and leads to the sheet with all of
+/// it. The foot of the sidebar leads there too.
+#[gpui::test]
+fn a_failed_save_is_said_where_no_entry_is_shown(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let key = app.id(cx, "Ticket portal");
+    let trouble = |cx: &mut TestAppContext| {
+        app.with(cx, |view, _, cx| {
+            matches!(view.says(cx), Some(Says::NotSaved(_)))
+        })
+    };
+    assert!(!trouble(cx));
+    // The folder of the vault does not exist.
+    app.edit(cx, &key, |draft| draft.username = "n.weiss2".into());
+    assert_eq!(app.shown(cx), None);
+    assert!(trouble(cx));
+    let leads_to_the_sheet = |cx: &mut TestAppContext, part| {
+        let there = app.at(cx, part).expect(part);
+        // The button is at the end of the line.
+        app.click(cx, point(there.right() - px(16.), there.center().y));
+        assert_eq!(app.overlay(cx), Overlay::NotSaved, "{part}");
+        assert!(app.at(cx, "not-saved").is_some(), "{part}");
+        assert!(app.at(cx, "fp-main-window").is_some(), "{part}: over it");
+        app.keys(cx, "escape");
+        assert_eq!(app.overlay(cx), Overlay::None, "{part}");
+        let listens = app.with(cx, |view, window, _| view.list_focus.is_focused(window));
+        assert!(listens, "{part}: the keyboard is back");
+    };
+    leads_to_the_sheet(cx, "fp-sync-line");
+    app.keys(cx, "ctrl-cmd-s");
+    assert!(
+        app.at(cx, "fp-sync-line").is_none(),
+        "the sidebar is hidden"
+    );
+    assert!(trouble(cx));
+    leads_to_the_sheet(cx, "fp-list-voice");
+    // The page of an entry has room for all of it.
+    app.pick(cx, "Mailbox");
+    assert!(!trouble(cx), "said once");
+    assert!(app.at(cx, "fp-notice").is_some());
 }
 
 /// The page says why the last save failed and has the button for another try.

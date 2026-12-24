@@ -105,6 +105,9 @@ type OpenVault = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 /// A function of the shell that starts an entry with a title and a folder.
 type NewEntryAt = Rc<dyn Fn(SharedString, Option<String>, &mut Window, &mut App)>;
 
+/// A function of the shell that needs no more than the window.
+type Shows = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// What the window around the view does for it.
 #[derive(Clone)]
 pub struct Host {
@@ -117,6 +120,8 @@ pub struct Host {
     /// Starts a new entry with this title, in this folder of the vault or in
     /// its first one.
     pub new_entry: NewEntryAt,
+    /// Opens the sheet that says what to do about a failed save.
+    pub save_advice: Shows,
     /// The focus of the window itself, which it has when nothing in it does.
     pub focus: FocusHandle,
 }
