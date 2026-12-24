@@ -13,8 +13,13 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if matches!(event, InputEvent::PressEnter { .. }) {
-            self.submit_password(window, cx);
+        match event {
+            InputEvent::Change => {
+                self.state
+                    .update(cx, |state, _| state.held_changed(Held::TypedInMain));
+            }
+            InputEvent::PressEnter { .. } => self.submit_password(window, cx),
+            _ => {}
         }
     }
 

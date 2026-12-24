@@ -247,11 +247,11 @@ impl AppState {
             || self.is_held(Held::Unlock)
     }
 
-    /// `true` when a master password on a page or in a field was there `window`
-    /// ago, for the same check: whoever has just begun to type is back.
-    pub(crate) fn has_shown_a_secret_for(&self, window: std::time::Duration) -> bool {
+    /// `true` when nobody has touched a master password on a page or in a field
+    /// for `window`, for the same check: whoever is typing one is back.
+    pub(crate) fn has_left_a_secret_for(&self, window: std::time::Duration) -> bool {
         (self.held_elsewhere.iter())
-            .any(|(held, since)| held.is_in_sight() && !is_within(Some(*since), window))
+            .any(|(held, touched)| held.is_in_sight() && !is_within(Some(*touched), window))
     }
 
     /// Whether the deferred-lock screen may offer "Discard changes and

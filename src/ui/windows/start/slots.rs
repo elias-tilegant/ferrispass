@@ -66,6 +66,7 @@ impl StartView {
             return false;
         }
         let held = key.keystroke.modifiers;
+        self.somebody_types(cx);
         self.recall(window, cx, |recall| {
             if held.platform || held.alt {
                 recall.clear_word();
@@ -78,6 +79,7 @@ impl StartView {
 
     fn typed(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.slots.forget();
+        self.somebody_types(cx);
         if self.recall(window, cx, |recall| recall.type_text(text)) == Some(Typed::Check) {
             self.check(window, cx);
         }

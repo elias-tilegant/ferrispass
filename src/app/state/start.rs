@@ -234,6 +234,16 @@ impl AppState {
         }
     }
 
+    /// Somebody has changed it, so it was not left behind. Nothing else is
+    /// different, and nobody has to hear of it.
+    pub(crate) fn held_changed(&mut self, what: Held) {
+        for (held, touched) in &mut self.held_elsewhere {
+            if *held == what {
+                *touched = wall_clock();
+            }
+        }
+    }
+
     pub(super) fn is_held(&self, what: Held) -> bool {
         self.held_elsewhere.iter().any(|(held, _)| *held == what)
     }

@@ -440,18 +440,31 @@ fn a_wake_up_takes_nothing_from_a_user_who_is_back(cx: &mut TestAppContext) {
             state.request_password(vault("Work"), cx);
             state.set_held(held, true, cx);
         });
-        for (later, stays) in [(0, true), (4, true), (3600, !goes)] {
+        for (later, stays) in [(0, true), (4, true), (4, true), (3600, !goes)] {
             wall_clock_for_test::move_forward(Duration::from_secs(later));
             app.session.wake();
             cx.run_until_parked();
             assert_eq!(app.is_empty(cx), !stays, "{held:?} after {later}");
+            // The next letter.
+            app.state.update(cx, |state, _| state.held_changed(held));
         }
         app.state
             .update(cx, |state, cx| state.set_held(held, false, cx));
     }
+
+    // An unlock that has just begun, with a password in the other window that
+    // was there before the sleep.
+    app.state
+        .update(cx, |state, cx| state.set_held(Held::Typed, true, cx));
+    wall_clock_for_test::move_forward(Duration::from_secs(3600));
     app.state
         .update(cx, |state, cx| state.begin_open(vault("Work"), cx));
     cx.run_until_parked();
+    app.session.wake();
+    cx.run_until_parked();
+    app.state.read_with(cx, |state, _| {
+        assert!(matches!(state.vault_status(), VaultStatus::Opening { .. }));
+    });
 
     // The same unlock, but begun before the Mac went to sleep: the vault must
     // not open behind the locked screen.

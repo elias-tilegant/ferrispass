@@ -436,6 +436,50 @@ fn a_mac_that_wakes_up_finds_nothing_on_a_page(cx: &mut TestAppContext) {
     }
 }
 
+/// A report that comes late takes nothing from somebody who is typing, however
+/// long that takes.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn whoever_types_a_password_is_there(cx: &mut TestAppContext) {
+    let macos = cx.update(lock::fake_session_lock::FakeSessionLock::install);
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    let later = |cx: &mut TestAppContext| {
+        wall_clock_for_test::move_forward(Duration::from_secs(4));
+        macos.wake();
+        cx.run_until_parked();
+    };
+    app.up_to_the_words(cx, "Langsam");
+    for key in ["a", "b", "backspace", "backspace"] {
+        app.keys(cx, key);
+        later(cx);
+        assert!(app.flow(cx, FirstStart::holds_a_secret), "{key}");
+        app.on(cx, Step::Confirm);
+    }
+    app.keys(cx, "escape");
+    app.with(cx, |view, _, cx| view.act(cx, FirstStart::make_up_own));
+    for (step, field) in [(Step::Own, 0), (Step::Confirm, 1), (Step::Unlock, 2)] {
+        if step == Step::Unlock {
+            cx.update(|cx| lock::lock_all(lock::LockReason::Key, cx));
+            let file = home().join("Langsam geöffnet.kdbx");
+            fs::write(&file, b"some vault").unwrap();
+            cx.update(|cx| incoming::open(file, cx));
+            cx.run_until_parked();
+        }
+        app.on(cx, step);
+        let mut typed = String::new();
+        for part in ["regen tuba ", "blechdach ", "sieben"] {
+            app.type_text(cx, part);
+            typed.push_str(part);
+            later(cx);
+            assert_eq!(app.secrets(cx)[field], typed, "{step:?}");
+        }
+        if step == Step::Own {
+            app.keys(cx, "enter");
+        }
+    }
+}
+
 /// The words to copy down are the old ones once the settings have changed the
 /// master password. Somebody would write them on the sheet.
 #[gpui::test]

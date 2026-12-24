@@ -422,6 +422,7 @@ impl StartView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.somebody_types(cx);
         match self.page {
             Page::Step(Step::Place) if field == &self.name => {
                 if text != self.flow(cx).typed_name() {
@@ -457,6 +458,15 @@ impl StartView {
             }
             _ => {}
         }
+    }
+
+    /// What is typed on this page was not left behind before the Mac slept.
+    fn somebody_types(&self, cx: &mut Context<Self>) {
+        let typed = match self.page {
+            Page::Step(Step::Unlock) => Held::Typed,
+            _ => Held::NewPassword,
+        };
+        self.state.update(cx, |state, _| state.held_changed(typed));
     }
 
     /// A key that is still down from the page before does nothing on this one.

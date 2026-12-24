@@ -2460,6 +2460,7 @@ mod locked_again {
     use super::*;
     use crate::app::services::activity;
     use crate::app::services::lock::fake_session_lock::FakeSessionLock;
+    use crate::app::time::wall_clock_for_test::move_forward;
     use crate::ui::ds::components::ferris::drawings::{asleep, eyes_open};
     use std::time::SystemTime;
 
@@ -2617,14 +2618,25 @@ mod locked_again {
         macos.lock();
         cx.run_until_parked();
         on_lock_screen(&lock.state, &lock.path, cx);
-        crate::app::time::wall_clock_for_test::move_forward(Duration::from_secs(3600));
+        move_forward(Duration::from_secs(3600));
 
-        cx.simulate_input(lock.handle(), "p");
+        // However long it takes, as long as somebody types.
+        for letters in 1..4 {
+            cx.simulate_input(lock.handle(), "p");
+            move_forward(Duration::from_secs(4));
+            macos.wake();
+            cx.run_until_parked();
+            on_lock_screen(&lock.state, &lock.path, cx);
+            assert_eq!(lock.typed(cx), letters, "the password is typed on");
+            assert!(password_is_protected(&lock, cx));
+        }
+        // The caret that blinks in the field is nobody who types.
+        move_forward(Duration::from_secs(3600));
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
         macos.wake();
         cx.run_until_parked();
-        on_lock_screen(&lock.state, &lock.path, cx);
-        assert_eq!(lock.typed(cx), 1, "the password is typed on");
-        assert!(password_is_protected(&lock, cx));
+        assert_eq!(lock.typed(cx), 0, "it was there before the sleep");
 
         lock.state
             .update(cx, |state, cx| state.begin_open(lock.path.clone(), cx));
