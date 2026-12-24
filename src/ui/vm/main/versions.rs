@@ -17,16 +17,22 @@ use gpui::SharedString;
 
 use super::detail::{self, DetailVm, Fact, FieldId, label_elsewhere};
 use super::index::{Index, Indexed, ListKind};
+use super::names;
 use super::{EntryKey, MainWindowVm, Page, Reveal, RevealBy, Surroundings};
 use crate::app::read::{OpenVault, SnapshotId};
 use crate::i18n::fmt;
-use crate::keepass::{Costs, Difference, EntryVersions, HistorySeen, VersionPart};
+use crate::keepass::{
+    Costs, Difference, EntryVersions, FAVORITE_TAG, HistorySeen, VersionPart, WholeVersion,
+};
 use crate::ui::vm::question::Question;
 use crate::{tp, tr};
 
 /// How many versions the list has at first, and how many come with each press
 /// on the verb below it. KeePass keeps ten, and a vault can keep them all.
 const AT_ONCE: usize = 100;
+
+/// How many tags or files a line names.
+const NAMED: usize = 5;
 
 /// Which of the two is open, and what it was read from.
 pub(super) struct Versions {
@@ -104,11 +110,23 @@ pub enum Shows {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct VersionList {
+    pub now: NowLine,
     pub rows: Vec<VersionLine>,
     /// How many older ones there are besides.
     pub left_out: usize,
     /// Why the list is another one than a moment ago.
     pub changed: bool,
+}
+
+/// The entry as it is, over its versions. With it every line reads as what
+/// the entry was at that time, and not as something done then.
+#[derive(Clone, PartialEq, Eq)]
+pub struct NowLine {
+    pub day: SharedString,
+    pub time: Option<SharedString>,
+    pub what: SharedString,
+    /// The line for VoiceOver.
+    pub says: SharedString,
 }
 
 /// One version in the list.
@@ -429,14 +447,34 @@ fn only_to_read(page: DetailVm) -> DetailVm {
     }
 }
 
+/// Day and time for one line of the list.
+fn when(at: Option<DateTime<Utc>>, now: DateTime<Local>) -> (SharedString, Option<SharedString>) {
+    let Some(at) = at else {
+        return (tr!("versions.no_date"), None);
+    };
+    let time = fmt::time(&at.with_timezone(&now.timezone()));
+    (day(at, now), Some(time.into()))
+}
+
+fn now_line(changed_at: Option<DateTime<Utc>>, now: DateTime<Local>) -> NowLine {
+    let what = tr!("versions.as_it_is");
+    let (day, time) = when(changed_at, now);
+    let parts = [Some(&what), Some(&day), time.as_ref()];
+    let parts: Vec<&str> = parts.into_iter().flatten().map(|it| it.as_ref()).collect();
+    NowLine {
+        says: parts.join(", ").into(),
+        day,
+        time,
+        what,
+    }
+}
+
 fn list(read: &EntryVersions, kind: ListKind, changed: bool, around: &Surroundings) -> VersionList {
     let rows = read.list.iter().map(|version| {
         let what = words(&version.changed_after, kind);
         let what = what.unwrap_or_else(|| tr!("versions.nothing"));
-        let made = version.changed_at;
-        let time = made.map(|at| fmt::time(&at.with_timezone(&around.now.timezone())).into());
-        let day = made.map_or_else(|| tr!("versions.no_date"), |at| day(at, around.now));
-        let as_of = as_of(made, around.now);
+        let (day, time) = when(version.changed_at, around.now);
+        let as_of = as_of(version.changed_at, around.now);
         VersionLine {
             number: version.number,
             says: tr!("versions.row", as_of = as_of, what = what),
@@ -447,6 +485,7 @@ fn list(read: &EntryVersions, kind: ListKind, changed: bool, around: &Surroundin
     });
     let rows: Vec<_> = rows.collect();
     VersionList {
+        now: now_line(read.changed_at, around.now),
         left_out: read.count - rows.len(),
         rows,
         changed,
@@ -487,12 +526,29 @@ fn one(
             Fact::text(tr!("glossary.one_time_code"), tr!("versions.code_is_there")),
         );
     }
+    page.facts.extend(tags_and_files(&version));
     let page = DetailVm {
         what: Some(as_of(version.times.changed_at, around.now)),
         ..only_to_read(page)
     };
     let back = way_back(&version.changes, version.costs, now, entry.kind, versions);
     Some((page, back))
+}
+
+/// The page of the entry has no line for them. Here somebody reads that they
+/// would change, and wants to know which there were.
+fn tags_and_files(version: &WholeVersion) -> impl Iterator<Item = Fact> {
+    let tags = version.entry.tags.iter();
+    let tags = tags.filter(|tag| !tag.eq_ignore_ascii_case(FAVORITE_TAG));
+    let named = |names: Vec<&String>| {
+        let shown = names.iter().take(NAMED);
+        let shown = shown.map(|name| names::name(name)).collect();
+        enumerated(shown, names.len().saturating_sub(NAMED))
+    };
+    let tags = named(tags.collect()).map(|tags| Fact::text(tr!("versions.part.tags"), tags));
+    let files = named(version.files.iter().collect());
+    let files = files.map(|files| Fact::text(tr!("versions.part.files"), files));
+    tags.into_iter().chain(files)
 }
 
 fn way_back(
@@ -509,11 +565,11 @@ fn way_back(
         return WayBack::None(tr!("versions.same"));
     };
     if versions.asks.is_some() {
-        let now = tr!("versions.loses_now");
-        return WayBack::Asks(match costs.older {
-            0 => now,
-            others => format!("{now} {}", tp!("versions.loses_others", others)).into(),
-        });
+        let lost = match costs.older {
+            0 => tr!("versions.loses_now"),
+            others => tp!("versions.loses_others", others),
+        };
+        return WayBack::Asks(format!("{} {lost}", tr!("versions.keeps_none")).into());
     }
     let changes = tr!("versions.changes", parts = parts);
     if costs.loses_now {
@@ -534,7 +590,7 @@ fn way_back(
     }
 }
 
-/// "Password, user and 2 more", or `None` if nothing is different.
+/// "Password, User and 2 more", or `None` if nothing is different.
 fn words(difference: &Difference, kind: ListKind) -> Option<SharedString> {
     let mut parts: Vec<SharedString> = Vec::new();
     for part in &difference.parts {
@@ -544,7 +600,12 @@ fn words(difference: &Difference, kind: ListKind) -> Option<SharedString> {
             parts.push(word);
         }
     }
-    let last = match difference.more {
+    enumerated(parts, difference.more)
+}
+
+/// "Password, User and 2 more", or `None` for nothing.
+fn enumerated(mut parts: Vec<SharedString>, more: usize) -> Option<SharedString> {
+    let last = match more {
         0 => parts.pop()?,
         more => tp!("versions.more", more),
     };

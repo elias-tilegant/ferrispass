@@ -3,7 +3,7 @@
 //!
 //! The day stands where labels stand, once for all versions of one day, and
 //! what somebody looks for starts on the axis, behind the time. A row opens
-//! its version.
+//! its version. Over them stands the entry as it is, which opens nothing.
 //!
 //! The rows are one stop for Tab. The caller keeps a focus handle for each of
 //! them and says which one is the stop; the arrow keys go from one to the
@@ -53,6 +53,14 @@ pub struct VersionRow {
     pub focus: FocusHandle,
 }
 
+/// The entry as it is, in the words of [`VersionRow`].
+pub struct NowRow {
+    pub day: SharedString,
+    pub time: Option<SharedString>,
+    pub what: SharedString,
+    pub says: SharedString,
+}
+
 type OnOpen = Rc<dyn Fn(usize, &ClickEvent, &mut Window, &mut App)>;
 type OnPress = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type OnMove = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -64,6 +72,7 @@ pub struct VersionRows {
     shape: EntryShape,
     name: SharedString,
     heads: [SharedString; 2],
+    now: Option<NowRow>,
     rows: Vec<VersionRow>,
     stop: usize,
     left_out: Option<(SharedString, QuietVerb)>,
@@ -87,6 +96,7 @@ impl VersionRows {
             shape,
             name: name.into(),
             heads,
+            now: None,
             rows: Vec::new(),
             stop: 0,
             left_out: None,
@@ -94,6 +104,12 @@ impl VersionRows {
             on_open: None,
             on_move: None,
         }
+    }
+
+    /// The first line, which is no version.
+    pub fn now(mut self, now: NowRow) -> Self {
+        self.now = Some(now);
+        self
     }
 
     pub fn rows(mut self, rows: impl IntoIterator<Item = VersionRow>) -> Self {
@@ -139,7 +155,9 @@ impl RenderOnce for VersionRows {
         let stop = self.stop.min(count.saturating_sub(1));
         // Every row keeps the room of the longest time, so that the words of
         // all of them start at one place.
+        let now = self.now.as_ref().and_then(|now| now.time.clone());
         let times = self.rows.iter().filter_map(|row| row.time.clone());
+        let times = times.chain(now);
         let longest = times.max_by_key(|time| time.chars().count());
         let time_room = move |time: Option<SharedString>| {
             div()
@@ -172,8 +190,53 @@ impl RenderOnce for VersionRows {
             Hairline::None,
             cx,
         );
-        let handles: Vec<FocusHandle> = self.rows.iter().map(|row| row.focus.clone()).collect();
+        // The text starts so far down that one line stands in the middle of the
+        // row, and a second one makes the row higher.
+        let above = (ROW - TEXT) / 2.;
+        let row_of = move || {
+            div()
+                .relative()
+                .flex()
+                .w_full()
+                .min_h(u(ROW - 1.))
+                .py(u(if stacked {
+                    dimension::SPACE_4
+                } else {
+                    above - 0.5
+                }))
+                .gap(u(dimension::SPACE_12))
+        };
+        let day_of = move |day: &SharedString, time: &Option<SharedString>| match time {
+            Some(time) if stacked => format!("{day}, {time}").into(),
+            _ => day.clone(),
+        };
+        let to_the_day = (ROW - TextStyle::Callout.line_height()) / 2. + 0.5;
         let mut day_before: Option<SharedString> = None;
+        let before = usize::from(self.now.is_some());
+        let now = self.now.map(|now| {
+            let day = day_of(&now.day, &now.time);
+            day_before = Some(now.day);
+            let row = row_of()
+                .debug_selector(|| "fp-version-now".into())
+                .text_color(colors.text_secondary.hsla)
+                .when(!stacked, |this| this.child(time_room(now.time)))
+                .child(wrapped(now.what).flex_1().min_w(px(0.)));
+            let row = row
+                .id((self.id.clone(), "now"))
+                .role(Role::ListItem)
+                .aria_label(now.says)
+                .aria_position_in_set(1)
+                .aria_size_of_set(before + count);
+            line(
+                shape,
+                Some(label(shape, day)),
+                to_the_day,
+                div().child(spoken(row)),
+                Hairline::Above,
+                cx,
+            )
+        });
+        let handles: Vec<FocusHandle> = self.rows.iter().map(|row| row.focus.clone()).collect();
         let rows: Vec<_> = self
             .rows
             .into_iter()
@@ -181,10 +244,7 @@ impl RenderOnce for VersionRows {
             .map(|(at, row)| {
                 let is_new_day = day_before.as_ref() != Some(&row.day);
                 day_before = Some(row.day.clone());
-                let day = match &row.time {
-                    Some(time) if stacked => format!("{}, {time}", row.day).into(),
-                    _ => row.day.clone(),
-                };
+                let day = day_of(&row.day, &row.time);
                 let ringed = row.focus.is_focused(window) && window.last_input_was_keyboard();
                 let number = row.number;
                 let open = self.on_open.clone();
@@ -202,22 +262,9 @@ impl RenderOnce for VersionRows {
                     .right(px(-REACH))
                     .rounded(px(dimension::RADIUS_MD))
                     .group_hover("fp-version", move |style| style.bg(hover));
-                // The text starts so far down that one line stands in the
-                // middle of the row, and a second one makes the row higher.
-                let above = (ROW - TEXT) / 2.;
-                let body = div()
+                let body = row_of()
                     .debug_selector(move || format!("fp-version-{at}"))
                     .group("fp-version")
-                    .relative()
-                    .flex()
-                    .w_full()
-                    .min_h(u(ROW - 1.))
-                    .py(u(if stacked {
-                        dimension::SPACE_4
-                    } else {
-                        above - 0.5
-                    }))
-                    .gap(u(dimension::SPACE_12))
                     .child(light)
                     .when(!stacked, |this| {
                         this.child(time_room(row.time).text_color(colors.text_secondary.hsla))
@@ -255,8 +302,8 @@ impl RenderOnce for VersionRows {
                     body.id(id.clone())
                         .role(Role::ListItem)
                         .aria_label(row.says)
-                        .aria_position_in_set(at + 1)
-                        .aria_size_of_set(count)
+                        .aria_position_in_set(before + at + 1)
+                        .aria_size_of_set(before + count)
                         .track_focus(&row.focus.clone().tab_stop(at == stop)),
                     row.focus,
                 )
@@ -270,7 +317,7 @@ impl RenderOnce for VersionRows {
                 let drawn = line(
                     shape,
                     shown.then(|| label(shape, day)),
-                    (ROW - TextStyle::Callout.line_height()) / 2. + 0.5,
+                    to_the_day,
                     div().child(spoken(button)),
                     Hairline::Above,
                     cx,
@@ -279,18 +326,22 @@ impl RenderOnce for VersionRows {
             })
             .collect();
         let left_out = self.left_out.map(|(words, verb)| {
-            let row = div()
-                .flex()
-                .w_full()
-                .min_h(u(ROW - 1.))
-                .items_center()
-                .justify_between()
-                .gap(u(dimension::SPACE_12))
+            let row = row_of()
+                .debug_selector(|| "fp-versions-left-out".into())
                 .text_color(colors.text_secondary.hsla)
-                .child(wrapped(words).min_w(px(0.)))
-                // The word of a verb ends at the edge, not its box.
-                .child(div().flex_none().mr(u(-dimension::SPACE_8)).child(verb));
-            line(shape, None, 0., row, Hairline::Above, cx)
+                .child(wrapped(words).flex_1().min_w(px(0.)))
+                .child(
+                    // The word of a verb ends at the edge and not its box,
+                    // and the box does not make the row higher.
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .h(u(TEXT))
+                        .mr(u(-dimension::SPACE_8))
+                        .child(verb),
+                );
+            line(shape, None, 0., div().child(row), Hairline::Above, cx)
         });
         let on_move = self.on_move;
         spoken(
@@ -318,6 +369,7 @@ impl RenderOnce for VersionRows {
         .w_full()
         .text_style(TextStyle::Body)
         .child(heads)
+        .children(now)
         .children(rows)
         .children(left_out)
     }
@@ -340,6 +392,16 @@ mod tests {
         ("10/28/2026", Some("16:10"), "Notes"),
         ("no date", None, "Customer number"),
     ];
+
+    /// Later on the day of the first version.
+    fn now() -> NowRow {
+        NowRow {
+            day: "today".into(),
+            time: Some("17:05".into()),
+            what: "Current version".into(),
+            says: "Current version, today, 17:05".into(),
+        }
+    }
 
     fn rows(focus: &[FocusHandle]) -> Vec<VersionRow> {
         let rows = DAYS.iter().zip(focus).enumerate();
@@ -380,6 +442,7 @@ mod tests {
                 ["As of".into(), "Changed after that".into()],
                 &page,
             )
+            .now(now())
             .rows(rows(&handles))
             .on_open(move |number, _, _, _| open.borrow_mut().push(number))
             .left_out("2 older ones", QuietVerb::new("more", "Show more"));
@@ -413,10 +476,12 @@ mod tests {
                 let whole = at(cx, "whole");
                 let value = at(cx, "fp-field-value");
                 let rows = [
+                    "fp-version-now",
                     "fp-version-0",
                     "fp-version-1",
                     "fp-version-2",
                     "fp-version-3",
+                    "fp-versions-left-out",
                 ]
                 .map(|row| at(cx, row));
                 let label = at(cx, "fp-label User");
@@ -425,8 +490,8 @@ mod tests {
                     assert_eq!(row.right(), whole.right(), "{case}: the edge");
                     assert_eq!(row.size.height, rows[0].size.height, "{case}: the height");
                 }
-                let steps = [0, 1, 2].map(|at| rows[at + 1].top() - rows[at].top());
-                assert_eq!(steps, [steps[0]; 3], "{case}: one step");
+                let steps = [0, 1, 2, 3, 4].map(|at| rows[at + 1].top() - rows[at].top());
+                assert_eq!(steps, [steps[0]; 5], "{case}: one step");
                 for day in ["fp-label today", "fp-label 10/28/2026", "fp-label no date"] {
                     assert_eq!(at(cx, day).right(), label.right(), "{case}: {day}");
                 }
@@ -434,7 +499,7 @@ mod tests {
                 let day = at(cx, "fp-label 10/28/2026").top();
                 let unit = cx.update(|window, _| u(1.).to_pixels(window.rem_size()));
                 let day = day + unit * (TextStyle::Callout.line_height() / 2.);
-                let off = day - rows[2].center().y;
+                let off = day - rows[3].center().y;
                 assert!(
                     off.abs() <= px(1.),
                     "{case}: the day is level with its row, not {off:?}"
@@ -449,7 +514,7 @@ mod tests {
     fn a_narrow_page_puts_the_day_over_the_words(cx: &mut TestAppContext) {
         let (cx, ..) = list(cx, 300., 13.);
         let whole = at(cx, "whole");
-        for row in ["fp-version-0", "fp-version-3"] {
+        for row in ["fp-version-now", "fp-version-0", "fp-version-3"] {
             let row = at(cx, row);
             assert_eq!((row.left(), row.right()), (whole.left(), whole.right()));
         }
@@ -460,17 +525,26 @@ mod tests {
     #[gpui::test]
     fn a_click_and_return_open_the_version_of_the_row(cx: &mut TestAppContext) {
         let (cx, opened, focus) = list(cx, 620., 13.);
-        let middle = at(cx, "fp-version-1").center();
-        cx.simulate_click(middle, Modifiers::default());
-        assert_eq!(*opened.borrow(), [1]);
+        for (row, came) in [("fp-version-now", &[][..]), ("fp-version-1", &[1])] {
+            let middle = at(cx, row).center();
+            cx.simulate_click(middle, Modifiers::default());
+            assert_eq!(*opened.borrow(), came, "a click on {row}");
+        }
         cx.simulate_keystrokes("tab");
         cx.update(|window, cx| window.focus(&focus[0], cx));
+        cx.simulate_keystrokes("up");
+        heard::press(cx, "enter");
+        assert_eq!(*opened.borrow(), [1, 0], "no key goes above the versions");
         cx.simulate_keystrokes("down down up end home end");
         heard::press(cx, "enter");
-        assert_eq!(*opened.borrow(), [1, 3], "the keyboard is on the last row");
+        assert_eq!(
+            *opened.borrow(),
+            [1, 0, 3],
+            "the keyboard is on the last row"
+        );
         cx.simulate_keystrokes("down");
         heard::press(cx, "space");
-        assert_eq!(*opened.borrow(), [1, 3, 3], "and stays there");
+        assert_eq!(*opened.borrow(), [1, 0, 3, 3], "and stays there");
     }
 
     /// Tab comes to one row of the list and not to each of them.
@@ -505,6 +579,7 @@ mod tests {
                 ["As of".into(), "Changed after that".into()],
                 &page,
             )
+            .now(now())
             .rows(rows(&focus))
             .on_open(|_, _, _, _| {})
             .into_any_element()
@@ -512,6 +587,7 @@ mod tests {
         let names = heard::names(&said);
         for says in [
             "Earlier versions",
+            "Current version, today, 17:05",
             "today: Password",
             "today: Password and website",
             "no date: Customer number",

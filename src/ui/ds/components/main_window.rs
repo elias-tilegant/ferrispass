@@ -98,4 +98,4 @@ pub use sidebar::{
 };
 pub use system_line::{SystemLine, SystemRole, SystemStop};
 pub use tile::{EntryTile, TileLetter};
-pub use version_rows::{VersionRow, VersionRows};
+pub use version_rows::{NowRow, VersionRow, VersionRows};

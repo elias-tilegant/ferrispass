@@ -466,10 +466,21 @@ impl Texts {
         self.entry(page);
         match shows {
             Shows::List(VersionList {
+                now,
                 rows,
                 left_out: _,
                 changed: _,
             }) => {
+                let NowLine {
+                    day,
+                    time,
+                    what,
+                    says,
+                } = now;
+                self.may_say(time);
+                [day, what, says]
+                    .into_iter()
+                    .for_each(|text| self.say(text));
                 for row in rows {
                     let VersionLine {
                         number: _,

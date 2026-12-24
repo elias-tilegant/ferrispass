@@ -74,7 +74,8 @@ pub use sidebar::{
 };
 pub use update_hint::UpdateHint;
 pub use versions::{
-    BringsBack, OneVersion, Shows, TheVersions, VersionLine, VersionList, VersionsPage, WayBack,
+    BringsBack, NowLine, OneVersion, Shows, TheVersions, VersionLine, VersionList, VersionsPage,
+    WayBack,
 };
 
 /// A place of the window: everything, the favorites, a folder. The same type

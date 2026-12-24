@@ -6,7 +6,9 @@ The core is `src/keepass/document/versions.rs`, the model `src/ui/vm/main/versio
 
 ## The list
 
-Newest first, a line for each version: when it was made, and what was different in the version after it. "Password and Website" is what somebody looks for who misses a password, and a date alone would not tell. At most three parts are named, those somebody signs in with first, and the rest is a number.
+The entry as it is stands on top, with the time of its last change. It opens nothing, and with it every line below reads as a state and not as something done at that time.
+
+Below it the versions, newest first: when each was made, and what was different in the version after it. "Password and Website" is what somebody looks for who misses a password, and a date alone would not tell. At most three parts are named, those somebody signs in with first, and the rest is a number.
 
 - A part is different when its value is. What programs write by themselves is not: an access time, the protection of a usual field, a field that is empty in one and missing in the other, tags in another order, marks of FerrisPass.
 - The names of own fields are named, values never. `EntryVersions` holds none, and its `Debug` prints no name either.
@@ -15,16 +17,17 @@ Newest first, a line for each version: when it was made, and what was different 
 
 ## One version
 
-It looks like the page of the entry: the same lines on the same axis, secrets covered. It is not the entry, so it does less.
+It looks like the page of the entry: its title and icon of then, the same lines on the same axis, secrets covered. It is not the entry, so it does less.
 
 - Only the button of a line copies. A click on the value does nothing, and no key copies, edits, deletes or signs in while a version or the list is open.
 - The eye shows a secret for 60 seconds, and a lock, another window in front, another version or the way back cover it.
 - A copy goes the way of every copy and is cleared like one. It says so at its line, and in the head of the list once the version is closed ("Password (earlier) copied"). The password of today never says that it was copied. The entry does not count as used.
+- Its tags and the names of its files stand below, although the page of the entry has no line for them yet. Otherwise "Changes: Files" would not say which.
 - A one-time code is not shown from an old key, because nobody could tell it from the one of today. The page says that there is one.
 
 ## Bringing it back
 
-`VaultDocument::bring_back` writes what the version holds onto the entry: title, user, password, address, notes, own fields, one-time key, passkey, expiry, files, tags, star, icon, Auto-Type, colors and the data of other programs. The folder stays, because a version remembers one that can be gone by now. The marks of FerrisPass stay too: they say something about the entry of today.
+`VaultDocument::bring_back` writes what the version holds onto the entry: title, user, password, address, notes, own fields, one-time key, passkey, expiry, files, tags, icon, Auto-Type, colors and the data of other programs. The folder stays, because a version remembers one that can be gone by now. The star stays like it: both say where the entry is found, and who wants an old password back does not want to lose it from the favorites. So the list can name the star, and the page never does. A version that differs in nothing else has no button. The marks of FerrisPass stay too: they say something about the entry of today.
 
 - The entry as it is becomes the newest earlier version first, so nothing is lost and the same way leads back. In a list that is full, the version that comes back makes room and not the oldest.
 - The page says before the click what will change, and when the vault keeps fewer versions than there are, how many go.

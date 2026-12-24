@@ -9,7 +9,8 @@
 //! [`VaultDocument::bring_back`] writes what a version holds onto the entry
 //! field by field. A version also remembers the folder the entry was in when
 //! it was made, which can be gone by now, so a version never takes the place
-//! of the entry as a whole.
+//! of the entry as a whole. The star stays as it is too: like the folder it
+//! says where somebody finds the entry, and not what is in it.
 
 use std::collections::BTreeSet;
 
@@ -49,6 +50,7 @@ pub enum VersionPart<Name = String> {
     Expires,
     Files,
     Tags,
+    /// Only between two versions, like [`Self::Folder`].
     Star,
     Icon,
     /// The entry was put into another folder. Only between two versions: a
@@ -162,6 +164,9 @@ impl std::fmt::Debug for HistorySeen {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntryVersions {
     pub seen: HistorySeen,
+    /// Since when the entry is as it is now. `None` when the file does not
+    /// say.
+    pub changed_at: Option<DateTime<Utc>>,
     /// Newest first, and no more than were asked for.
     pub list: Vec<EntryVersion>,
     /// How many the entry has.
@@ -182,15 +187,31 @@ pub struct EntryVersion {
 }
 
 /// What one earlier version holds, and what bringing it back would do.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct WholeVersion {
     /// As the entry of today is read, with its id, its folder and whether it
     /// is in the trash.
     pub entry: VaultEntry,
     pub times: EntryTimes,
-    /// What of the entry would change. Its folder never does.
+    /// The names of its files, in the order of the alphabet.
+    pub files: Vec<String>,
+    /// What of the entry would change. Its folder and its star never do.
     pub changes: Difference,
     pub costs: Costs,
+}
+
+/// The name of a file is the person's own text, like that of a field.
+impl std::fmt::Debug for WholeVersion {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("WholeVersion")
+            .field("entry", &self.entry)
+            .field("times", &self.times)
+            .field("files", &self.files.len())
+            .field("changes", &self.changes)
+            .field("costs", &self.costs)
+            .finish()
+    }
 }
 
 /// What a vault with a limit for its histories lets go of when a version is
@@ -245,6 +266,7 @@ impl VaultDocument {
         });
         Some(EntryVersions {
             seen: seen(&entry),
+            changed_at: made_at(&entry),
             list: list.collect(),
             count,
         })
@@ -267,6 +289,9 @@ impl VaultDocument {
             &mut CustomIcons::default(),
         );
         read.group_path.clone_from(&today.group_path);
+        let files = version.named_attachments();
+        let mut files: Vec<_> = files.map(|(name, _)| name.to_string()).collect();
+        files.sort_unstable();
         Some(WholeVersion {
             entry: read,
             times: EntryTimes {
@@ -274,7 +299,8 @@ impl VaultDocument {
                 expires_at: expires_at(&version.times),
                 earlier_versions: 0,
             },
-            changes: Difference::of(&differing(&version, &entry)),
+            files,
+            changes: Difference::of(&to_bring_back(&version, &entry)),
             costs: costs(&entry, number),
         })
     }
@@ -300,7 +326,7 @@ impl VaultDocument {
 
     /// Gives an entry back what its version `number` holds, as one change:
     /// what it holds now is its newest earlier version afterwards, so the same
-    /// way leads back. The folder stays.
+    /// way leads back. The folder and the star stay.
     ///
     /// `seen` is what the list was read from. When the entry is another one by
     /// now, nothing is written: the number would mean another version, and
@@ -322,7 +348,7 @@ impl VaultDocument {
         let Some(version) = nth(&entry, number).filter(|_| seen(&entry) == seen_as) else {
             return Ok(BroughtBack::Changed);
         };
-        let changes = differing(&version, &entry);
+        let changes = to_bring_back(&version, &entry);
         if changes.is_empty() {
             return Ok(BroughtBack::IsTheSame);
         }
@@ -378,7 +404,10 @@ impl VaultDocument {
         entry.custom_data = custom_data;
         entry.fields = version.fields;
         entry.autotype = version.autotype;
-        entry.tags = version.tags;
+        let mut tags = version.tags;
+        tags.retain(|tag| !is_star(tag));
+        tags.extend(entry.tags.iter().filter(|tag| is_star(tag)).cloned());
+        entry.tags = tags;
         entry.foreground_color = version.foreground_color;
         entry.background_color = version.background_color;
         entry.override_url = version.override_url;
@@ -417,6 +446,16 @@ fn made_at(version: &Entry) -> Option<DateTime<Utc>> {
 fn costs(entry: &EntryRef<'_>, number: usize) -> Costs {
     let (loses_now, older) = history::lost_by_bringing_back(entry, number);
     Costs { loses_now, older }
+}
+
+/// What of `entry` is another one once it holds what `version` holds.
+fn to_bring_back<'a>(
+    version: &'a EntryRef<'_>,
+    entry: &'a EntryRef<'_>,
+) -> BTreeSet<VersionPart<&'a str>> {
+    let mut parts = differing(version, entry);
+    parts.remove(&VersionPart::Star);
+    parts
 }
 
 /// The parts that are not the same in two versions of one entry. What
@@ -482,11 +521,15 @@ fn part_of(key: &str) -> VersionPart<&str> {
     }
 }
 
+fn is_star(tag: &str) -> bool {
+    tag.eq_ignore_ascii_case(FAVORITE_TAG)
+}
+
 /// The tags in no order, and whether the star is among them.
 fn tags_and_star(entry: &Entry) -> (BTreeSet<&str>, bool) {
     let mut tags: BTreeSet<&str> = entry.tags.iter().map(String::as_str).collect();
     let all = tags.len();
-    tags.retain(|tag| !tag.eq_ignore_ascii_case(FAVORITE_TAG));
+    tags.retain(|tag| !is_star(tag));
     let starred = tags.len() < all;
     (tags, starred)
 }

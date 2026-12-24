@@ -18,7 +18,7 @@ use super::entry::{On, PagePane, body, heard};
 use super::{MainView, Told, on};
 use crate::keepass::{BroughtBack, HistorySeen};
 use crate::ui::ds::components::main_window::{
-    EntryColumn, EntryTop, FieldLine, MainAction, Notice, NoticeTone, QuietVerb, StateLine,
+    EntryColumn, EntryTop, FieldLine, MainAction, Notice, NoticeTone, NowRow, QuietVerb, StateLine,
     VersionRow, VersionRows,
 };
 use crate::ui::ds::icons::FpIcon;
@@ -531,6 +531,12 @@ impl On<'_> {
             heads,
             pane.scroll_handle(),
         )
+        .now(NowRow {
+            day: list.now.day.clone(),
+            time: list.now.time.clone(),
+            what: list.now.what.clone(),
+            says: list.now.says.clone(),
+        })
         .rows(lines)
         .stop(stop)
         .on_move(move |at, _, cx| {
@@ -595,7 +601,9 @@ impl PagePane {
         let news = |id: &'static str, words| {
             Notice::new(id, on.shape, NoticeTone::News, FpIcon::Clock, words)
         };
-        let mut top = EntryTop::new(on.title());
+        // Ochre is for the word for a production system, which is not here.
+        let what = shown.page.what.clone().unwrap_or_default();
+        let mut top = EntryTop::new(on.title().what(what));
         let back = on.back(&self.versions.back);
         let content = match &shown.shows {
             Shows::List(list) => {

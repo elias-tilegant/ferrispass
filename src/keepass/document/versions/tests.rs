@@ -273,11 +273,6 @@ fn changes() -> Vec<(&'static str, Change, VersionPart)> {
             Part::Tags,
         ),
         (
-            "a star",
-            |entry| entry.tags.push(FAVORITE_TAG.into()),
-            Part::Star,
-        ),
-        (
             "another built-in icon",
             |entry| entry.set_icon_builtin(3),
             Part::Icon,
@@ -453,6 +448,48 @@ fn a_move_into_another_folder_is_named_and_is_nothing_to_bring_back() {
     assert_eq!(bring_back(&mut document, &id, 0), BroughtBack::IsTheSame);
 }
 
+/// Like its folder, the star says where somebody finds the entry. Who wants
+/// last year's password back does not want the entry to leave the favorites,
+/// or to turn up there again.
+#[test]
+fn the_star_stays_as_it_is_today() {
+    let tags = |own: &str, star: Option<&str>| -> Vec<String> {
+        let own = std::iter::once(own);
+        own.chain(star).map(ToString::to_string).collect()
+    };
+    // Another program may write the word in its own way.
+    let ways = [None, Some(FAVORITE_TAG), Some("favorite")];
+    for (case, (then, now)) in ways
+        .iter()
+        .flat_map(|then| ways.iter().map(move |now| (*then, *now)))
+        .enumerate()
+    {
+        for other_tags in [true, false] {
+            let (mut document, id) = grown(&[]);
+            edit(&mut document, &id, |entry| {
+                entry.tags = tags("home", then);
+                history::append(entry);
+                entry.tags = tags(if other_tags { "books" } else { "home" }, now);
+                entry.times.last_modification = Some(at(1));
+            });
+            let named = &listed(&document, &id).list[0].changed_after.parts;
+            let is_named = named.contains(&VersionPart::Star);
+            assert_eq!(is_named, then.is_some() != now.is_some(), "{case}");
+            let changes = document.version(&id, 0).expect("the version").changes;
+            let came = bring_back(&mut document, &id, 0);
+            if other_tags {
+                assert_eq!(changes.parts, [VersionPart::Tags], "{case}");
+                assert_eq!(came, BroughtBack::Done, "{case}");
+            } else {
+                assert!(changes.is_empty(), "{case}: nothing to bring back");
+                assert_eq!(came, BroughtBack::IsTheSame, "{case}");
+            }
+            let entry = document.database.entry(entry_id(&id)).expect("it");
+            assert_eq!(entry.tags, tags("home", now), "{case}");
+        }
+    }
+}
+
 #[test]
 fn the_list_is_as_long_as_it_was_asked_for() {
     let (mut document, id) = grown(&[]);
@@ -477,14 +514,17 @@ fn the_list_is_as_long_as_it_was_asked_for() {
 fn a_time_is_shown_as_the_file_has_it_or_not_at_all() {
     let (mut document, id) = grown(&[|_| {}, |_| {}, |_| {}]);
     let future = at(60 * 24 * 365 * 400);
+    assert_eq!(listed(&document, &id).changed_at, Some(at(3).and_utc()));
     edit(&mut document, &id, |entry| {
         let earlier = entry.history.take().expect("a history");
         let mut versions = earlier.get_entries().clone();
         versions[0].times.last_modification = None;
         versions[1].times.last_modification = Some(Times::epoch());
         versions[2].times.last_modification = Some(future);
+        entry.times.last_modification = Some(Times::epoch());
         entry.history = Some(history::history_of(versions));
     });
+    assert_eq!(listed(&document, &id).changed_at, None);
     let times: Vec<_> = listed(&document, &id)
         .list
         .iter()
@@ -508,6 +548,7 @@ fn a_version_is_read_like_the_entry_of_today() {
     assert!(!version.entry.in_recycle_bin && version.entry.has_otp);
     assert_eq!(version.times.expires_at, Some(at(90_000).and_utc()));
     assert_eq!(version.times.changed_at, Some(at(0).and_utc()));
+    assert_eq!(version.files, ["receipt.txt"]);
     // What is covered in it has no value here either.
     let shown = format!("{:?}", version.entry);
     assert!(!shown.contains("pw-one") && !shown.contains("0815"));
@@ -841,9 +882,15 @@ fn it_is_in_the_file_as_well() {
 
 #[test]
 fn nothing_prints_a_name_or_a_value() {
-    let (document, id) = grown(&[|entry| entry.set_unprotected("My own name", "secret")]);
-    let printed = format!("{:?}", listed(&document, &id));
-    assert!(!printed.contains("My own name") && !printed.contains("secret"));
+    let (document, id) = grown(&[|entry| {
+        entry.set_unprotected("My own name", "secret");
+        entry.add_attachment("My own file.pdf", Value::protected(vec![1]));
+    }]);
+    let whole = document.version(&id, 0).expect("the version");
+    let printed = format!("{:?} {whole:?}", listed(&document, &id));
+    for text in ["My own", "secret", "receipt"] {
+        assert!(!printed.contains(text), "a text of the entry is printed");
+    }
 }
 
 // ------------------------------------------------------------- random --

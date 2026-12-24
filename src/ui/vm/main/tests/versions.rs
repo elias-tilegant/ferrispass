@@ -3,6 +3,7 @@
 
 use super::super::versions::{BringsBack, OneVersion, Shows, VersionList, WayBack};
 use super::*;
+use crate::custom_icon::tests::png;
 use crate::keepass::append_version;
 
 /// The bookshop as a household has it for years: with a new password now and
@@ -56,6 +57,12 @@ impl Window {
             Shows::List(list) => list,
             Shows::One(_) => panic!("the list"),
         }
+    }
+
+    fn as_it_is(&self) -> String {
+        let now = &self.versions().now;
+        let time = now.time.as_deref().unwrap_or("-");
+        format!("{} | {time} | {}", now.day, now.what)
     }
 
     fn version(&self) -> (&DetailVm, &OneVersion) {
@@ -132,6 +139,65 @@ fn a_line_says_when_it_was_and_what_was_different_after_it() {
     );
 }
 
+/// The first line says since when the entry is as it is. It is no version, so
+/// it has no number and is not counted.
+#[test]
+fn the_entry_as_it_is_stands_over_its_versions() {
+    let mut window = open_shop();
+    window.open_versions();
+    let late = clock(at(23, 0, 1));
+    assert_eq!(
+        window.as_it_is(),
+        format!("today | {late} | Current version")
+    );
+    assert_eq!(
+        window.versions().now.says,
+        format!("Current version, today, {late}")
+    );
+    assert_eq!(window.versions().rows.len(), 3);
+    window.change(|document| {
+        change_shop(document, |mut entry| entry.times.last_modification = None);
+    });
+    let german = in_german(|| {
+        window.refresh();
+        (window.as_it_is(), window.versions().now.says.clone())
+    });
+    assert_eq!(german.0, "ohne Datum | - | Jetziger Stand");
+    assert_eq!(german.1, "Jetziger Stand, ohne Datum");
+}
+
+/// The head of a version is the version: what the entry was called then, and
+/// its picture. The list is about the entry of today.
+#[test]
+fn the_head_shows_the_title_and_the_picture_of_then() {
+    let mut window = open_shop();
+    window.change(|document| {
+        change_shop(document, |mut entry| {
+            step(&mut entry, at(23, 9, 0), |entry| {
+                entry.set_icon_custom_new(png(32, 32));
+            });
+            step(&mut entry, at(23, 10, 0), |entry| {
+                entry.set_unprotected(fields::TITLE, "Lesestoff");
+                entry.set_icon_none();
+            });
+        });
+    });
+    window.refresh();
+    window.open_versions();
+    assert_eq!(window.versions().rows[0].what, "Title and Icon");
+    let head = |window: &Window| {
+        let page = &window.vm.versions().expect("the versions").page;
+        (page.title.to_string(), page.icon.is_some())
+    };
+    assert_eq!(head(&window), ("Lesestoff".into(), false));
+    for (number, picture) in [(0, true), (1, false)] {
+        window.open_version(number);
+        assert_eq!(head(&window), ("Buchladen".into(), picture), "{number}");
+        window.vm.leave_version();
+        window.refresh();
+    }
+}
+
 /// The day goes by the clock on the wall, and the words change at midnight.
 #[test]
 fn today_is_yesterday_after_midnight() {
@@ -182,6 +248,45 @@ fn a_version_shows_what_it_holds_and_what_would_change() {
         says,
         "Changes: Password, User, Website and 3 more. The entry as it is now becomes an earlier \
          version."
+    );
+}
+
+/// "Changes: Files" alone would not say which. Names only, and no more of
+/// them than a line holds.
+#[test]
+fn a_version_names_its_tags_and_files() {
+    let mut window = open_shop();
+    window.change(|document| {
+        change_shop(document, |mut entry| {
+            entry.tags = vec!["books".into(), "favorite".into(), "winter".into()];
+            for number in 1..=7 {
+                let file = ::keepass::db::Value::protected(b"what is in it".to_vec());
+                entry.add_attachment(format!("page {number}.pdf"), file);
+            }
+            step(&mut entry, at(23, 9, 0), |entry| {
+                entry.tags.clear();
+                for number in 1..=7 {
+                    entry.remove_attachment_by_name(&format!("page {number}.pdf"));
+                }
+            });
+        });
+    });
+    window.refresh();
+    window.open_versions();
+    window.open_version(0);
+    let (page, _) = window.version();
+    let facts: Vec<_> = page.facts.iter().collect();
+    let facts = facts
+        .iter()
+        .map(|fact| format!("{}: {}", fact.label, fact.value));
+    let facts: Vec<_> = facts.collect();
+    assert_eq!(
+        facts,
+        [
+            "One-time code: set up",
+            "Tags: books and winter",
+            "Files: page 1.pdf, page 2.pdf, page 3.pdf, page 4.pdf, page 5.pdf and 2 more",
+        ]
     );
 }
 
@@ -267,15 +372,78 @@ fn the_question_names_what_is_lost() {
     assert!(
         one.back
             == WayBack::Asks(
-                "Bringing it back loses the entry as it is now, because this vault keeps no \
-                 earlier versions. 2 other versions are lost too."
+                "This vault keeps no earlier versions. The entry as it is now and 2 other \
+                 versions will be lost."
                     .into()
             )
     );
     assert!(window.vm.asks());
+    let german = in_german(|| {
+        window.around.now = at(23, 12, 0);
+        window.refresh();
+        match &window.version().1.back {
+            WayBack::Asks(says) => says.clone(),
+            _ => panic!("it asks"),
+        }
+    });
+    assert_eq!(
+        german,
+        "Dieser Tresor hebt keine früheren Versionen auf. Der jetzige Stand und 2 andere \
+         Versionen gehen dabei verloren."
+    );
     window.vm.answer_no();
     window.refresh();
     assert!(matches!(window.version().1.back, WayBack::Offered { .. }));
+}
+
+#[test]
+fn with_one_version_only_the_entry_as_it_is_would_be_lost() {
+    let mut document = household();
+    change_shop(&mut document, |mut entry| {
+        step(&mut entry, at(22, 9, 0), |entry| {
+            entry.set_protected(fields::PASSWORD, "pw-second");
+        });
+    });
+    document.synced_for_test(|database| database.meta.history_max_items = Some(0));
+    let mut window = open(document);
+    window.pick("Buchladen");
+    window.open_versions();
+    window.open_version(0);
+    window.vm.press_bring_back(Instant::now());
+    window.refresh();
+    assert!(
+        window.version().1.back
+            == WayBack::Asks(
+                "This vault keeps no earlier versions. The entry as it is now will be lost.".into()
+            )
+    );
+}
+
+/// The star says where the entry is found. It is a line in the list, and
+/// nothing that comes back.
+#[test]
+fn the_star_is_named_in_the_list_only() {
+    let mut window = open_shop();
+    window.change(|document| {
+        change_shop(document, |mut entry| {
+            step(&mut entry, at(23, 9, 0), |entry| {
+                entry.tags.push("favorite".into());
+            });
+        });
+    });
+    window.refresh();
+    window.open_versions();
+    assert_eq!(window.versions().rows[0].what, "Favorite");
+    window.open_version(0);
+    let same = "The entry is like this now as well.";
+    assert!(window.version().1.back == WayBack::None(same.into()));
+    window.vm.leave_version();
+    window.refresh();
+    window.open_version(1);
+    let WayBack::Offered { says, .. } = &window.version().1.back else {
+        panic!("it can come back");
+    };
+    assert!(says.starts_with("Changes: Kundennummer. "));
 }
 
 #[test]
@@ -306,4 +474,17 @@ fn a_long_name_of_a_field_is_cut_like_everywhere() {
     window.refresh();
     window.open_versions();
     assert!(window.versions().rows[0].what.chars().count() < 250);
+    // The names of files and tags as well, however long they are.
+    window.change(|document| {
+        change_shop(document, |mut entry| {
+            entry.tags = vec![long.clone()];
+            entry.add_attachment(long.clone(), ::keepass::db::Value::protected(vec![1]));
+            step(&mut entry, at(23, 9, 30), |entry| entry.tags.clear());
+        });
+    });
+    window.refresh();
+    window.open_version(0);
+    let (page, _) = window.version();
+    let longest = page.facts.iter().map(|fact| fact.value.chars().count());
+    assert!(longest.max().is_some_and(|longest| longest < 250));
 }

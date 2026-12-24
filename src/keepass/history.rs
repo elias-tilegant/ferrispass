@@ -126,8 +126,8 @@ pub(crate) fn place_of(entry: &Entry, number: usize) -> Option<usize> {
 
 /// Archive what an entry holds now, before it gets back what its earlier
 /// version `number` holds. In a history that is full that version makes room,
-/// and not the oldest: the entry holds the same from then on, so nothing is
-/// gone.
+/// and not the oldest: the entry holds the same from then on, all but where it
+/// is found, so nothing is gone.
 pub(crate) fn archive_before_bringing_back(entry: &mut EntryMut<'_>, number: usize) {
     let at = place_of(entry, number);
     append(entry);
