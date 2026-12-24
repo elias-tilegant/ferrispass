@@ -206,6 +206,35 @@ fn whatever_is_asked_is_on_the_page(cx: &mut TestAppContext) {
     }
 }
 
+/// The question whether to delete an entry for good comes first. The button of
+/// a step stands over it, and signs in nowhere until it is answered.
+#[gpui::test]
+fn nothing_signs_in_while_an_entry_may_be_deleted(cx: &mut TestAppContext) {
+    let app = open(cx, a_vault(false, File::HasIt));
+    app.go_to_security(cx);
+    for title in ["NHQ 100", "NHP 100"] {
+        let key = app.pick(cx, title);
+        app.wait(cx, Duration::from_secs(2));
+        // The last quiet verb of the page is that of the step.
+        let step = app.at(cx, "fp-quiet-verb").expect("the button").center();
+        app.keys(cx, "cmd-backspace");
+        app.wait(cx, Duration::from_secs(2));
+        app.click(cx, step);
+        assert!(launches().is_empty(), "{title}");
+        app.view.read_with(cx, |view, _| {
+            assert!(!view.vm.asks(), "one question at a time: {title}");
+            assert!(view.asks_to_delete(&key), "{title}");
+        });
+        app.open_menu(cx, MenuKind::Row);
+        app.choose(cx, CommandId::ENTRY_PRIMARY);
+        assert!(launches().is_empty(), "{title}");
+        assert!(!app.asks(cx), "{title}");
+        app.keys(cx, "escape");
+        assert!(!app.view.read_with(cx, |view, _| view.asks_to_delete(&key)));
+        assert_eq!(app.shown(cx).as_ref(), Some(&key), "{title}");
+    }
+}
+
 /// A folder that is to go for good is asked about on a page of its own, also
 /// when "Security" is there.
 #[gpui::test]

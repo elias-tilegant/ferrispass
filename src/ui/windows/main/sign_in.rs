@@ -41,6 +41,10 @@ impl MainView {
         if !self.means_the_buttons(at, window, cx) {
             return;
         }
+        if self.deleting.is_some() {
+            // One question at a time, and this one has its own buttons.
+            return self.show_question(cx);
+        }
         self.press_main(by, at, window, cx);
     }
 
