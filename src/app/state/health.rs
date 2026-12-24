@@ -336,12 +336,6 @@ impl AppState {
         self.open_document(vault).map(|(path, _)| path)
     }
 
-    /// An entry of any open vault, also one that is not on screen.
-    pub fn entry_in(&self, key: &EntryInVault) -> Option<&VaultEntry> {
-        let (_, document) = self.open_document(key.vault)?;
-        document.snapshot().find_entry(&key.id)
-    }
-
     fn open_document(&self, vault: OpenVaultId) -> Option<(&Path, &VaultDocument)> {
         self.open_documents()
             .into_iter()

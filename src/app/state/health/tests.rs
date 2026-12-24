@@ -70,6 +70,12 @@ impl AppState {
         }
     }
 
+    /// An entry of any open vault, also one that is not on screen.
+    pub(crate) fn entry_in(&self, key: &EntryInVault) -> Option<&VaultEntry> {
+        let (_, document) = self.open_document(key.vault)?;
+        document.snapshot().find_entry(&key.id)
+    }
+
     pub(crate) fn lock_for_test(&mut self) {
         self.lock_vault_now();
     }
