@@ -1863,14 +1863,19 @@ pub const NAME_MAX: usize = 60;
 /// at the start of a long text: there can be a hundred million characters that
 /// are left out.
 pub fn display_untrusted(text: &str) -> SharedString {
-    let mut chars = start_of(text)
-        .chars()
-        .filter(|c| !c.is_control() && !turns_direction(*c));
-    let mut shown: String = chars.by_ref().take(NAME_MAX).collect();
-    if chars.next().is_some() || whole(text).is_none() {
+    let read = as_it_reads(start_of(text));
+    let mut shown: String = read.chars().take(NAME_MAX).collect();
+    if shown.len() < read.len() || whole(text).is_none() {
         shown.push('\u{2026}');
     }
     shown.into()
+}
+
+/// The same without the cut, for the paper: a name has to be whole there.
+pub fn as_it_reads(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control() && !turns_direction(*c))
+        .collect()
 }
 
 /// The marks that turn the writing direction around, so that a name could

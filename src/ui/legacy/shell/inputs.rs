@@ -1,6 +1,7 @@
 //! Input field events, the vault switcher, and picking a vault file.
 
 use super::*;
+use crate::app::start::Folders;
 use crate::platform::key_repeat;
 use crate::ui::vm::switcher::Stop;
 
@@ -236,6 +237,20 @@ impl AppShell {
         self.select_vault_path(path, window, cx);
     }
 
+    /// A vault file was opened in the Finder or dropped on the window. An
+    /// entry that is not saved yet goes first, as with every other way out of
+    /// the vault on screen.
+    pub(crate) fn open_vault_from_outside(
+        &mut self,
+        file: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.entry_draft_blocks_close(cx) {
+            self.open_recent(file, window, cx);
+        }
+    }
+
     pub(super) fn select_vault_path(
         &mut self,
         path: PathBuf,
@@ -270,7 +285,9 @@ impl AppShell {
         // Choosing the vault that is on the lock screen already begins anew
         // as well.
         self.visit = LockVisit::default();
-        self.state
-            .update(cx, |state, cx| state.request_password(path, cx));
+        let copies = Folders::here().on_this_mac();
+        self.state.update(cx, |state, cx| {
+            state.open_vault_file(path, &copies, cx);
+        });
     }
 }

@@ -5,6 +5,7 @@
 //! rules can be tested without a window.
 
 pub mod after_leave;
+pub mod join;
 pub mod lock;
 pub mod lock_waits;
 pub mod main;
@@ -13,4 +14,5 @@ pub mod question;
 pub mod save;
 pub mod security;
 pub mod settings;
+pub mod start;
 pub mod switcher;

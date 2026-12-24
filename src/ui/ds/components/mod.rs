@@ -70,6 +70,7 @@ pub mod search_group;
 pub mod search_line;
 pub mod secret_field;
 pub mod security;
+pub mod settings;
 pub mod shortcut;
 pub mod switch;
 pub mod text_field;

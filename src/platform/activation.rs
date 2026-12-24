@@ -18,12 +18,20 @@
 
 #![forbid(unsafe_code)]
 
-use gpui::Window;
+use gpui::{App, Window};
 
 /// Shows the panel's window, made with `show: false`, and gives it the
 /// keyboard. A hidden FerrisPass stays hidden.
 pub fn show_panel(window: &mut Window) {
     system::show_panel(window);
+}
+
+/// Puts FerrisPass in front of the other apps. To bring one of its windows to
+/// the front does not do that: it is in front of the others of FerrisPass then.
+pub fn come_forward(cx: &App) {
+    #[cfg(test)]
+    fake::note_that_it_came_forward();
+    cx.activate(true);
 }
 
 // AppKit can observe a window through a runtime subclass. Match the
@@ -75,12 +83,22 @@ use fake as system;
 /// so it can look at the panel before macOS has given it the keyboard.
 #[cfg(test)]
 pub(crate) mod fake {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use gpui::{AnyWindowHandle, Window};
 
     thread_local! {
         static SHOWN: RefCell<Vec<AnyWindowHandle>> = const { RefCell::new(Vec::new()) };
+        static CAME_FORWARD: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Whether the app was put in front of the others since the last call.
+    pub(crate) fn came_forward() -> bool {
+        CAME_FORWARD.take()
+    }
+
+    pub(super) fn note_that_it_came_forward() {
+        CAME_FORWARD.set(true);
     }
 
     pub(crate) fn reset() {

@@ -8,6 +8,7 @@ use super::services::lock::{self, LockReason};
 use super::services::settings::SettingsStore;
 use super::services::terminal_command;
 use super::state::QuitWaits;
+use crate::platform::activation;
 use crate::tr;
 
 pub const APP_CONTEXT: &str = "FerrisPass";
@@ -28,6 +29,9 @@ const PANEL_FIELD_CONTEXT: &str = "Panel > Input";
 /// arrows are bound on its field as well, where the Kit has some of its own.
 pub const SWITCHER_CONTEXT: &str = "VaultSwitcher";
 const SWITCHER_FIELD_CONTEXT: &str = "VaultSwitcher > Input";
+
+/// The key context of the settings while they are a window of their own.
+pub const SETTINGS_CONTEXT: &str = "Settings";
 
 /// The key context of the main window in its new shape, while a vault shows
 /// in it and nothing covers it. The window's root has it beside
@@ -221,6 +225,13 @@ pub struct PanelSelect {
     pub number: u8,
 }
 
+/// Show the page with this number, 1 to 9, in the settings.
+#[derive(Clone, PartialEq, Default, Debug, gpui::Action)]
+#[action(namespace = ferrispass, no_json)]
+pub struct SettingsSelect {
+    pub number: u8,
+}
+
 /// The main window, for the app-level handlers that act on a window.
 ///
 /// They act on this one and never on whichever window is key: with the quick
@@ -261,6 +272,24 @@ pub(crate) fn notify_main_window(
             window.push_notification(message, cx);
         });
     }
+}
+
+/// Says why nobody can quit or close the main window yet, in that window. It
+/// comes to the front for it: the settings can lie over it, or another app
+/// while somebody presses the red button. Whoever tries again without having
+/// read that loses something.
+fn say_what_holds_it_back(window: Option<&mut Window>, message: SharedString, cx: &mut App) {
+    if let Some(window) = window {
+        window.activate_window();
+        activation::come_forward(cx);
+        window.push_notification(message, cx);
+        return;
+    }
+    if let Some(main) = main_window(cx) {
+        let _ = main.update(cx, |_, window, _| window.activate_window());
+        activation::come_forward(cx);
+    }
+    notify_main_window(None, message, cx);
 }
 
 /// Open the "New group" modal targeting the database root. Dispatched by
@@ -311,7 +340,7 @@ fn block_lifecycle_action_while_saving(window: Option<&mut Window>, cx: &mut App
         },
     };
 
-    notify_main_window(window, message, cx);
+    say_what_holds_it_back(window, message.into(), cx);
     true
 }
 
@@ -335,7 +364,7 @@ fn block_lifecycle_action_over_dirty_editor(window: Option<&mut Window>, cx: &mu
         return false;
     }
     let message = "This entry has unsaved changes. Save it, or repeat this to discard it.";
-    notify_main_window(window, message, cx);
+    say_what_holds_it_back(window, message.into(), cx);
     true
 }
 
@@ -456,6 +485,9 @@ pub(crate) fn quit_from_anywhere(cx: &mut App) -> bool {
 /// window in front. The panel may be the window this runs in, so it closes
 /// right after.
 pub(crate) fn close_main_window(cx: &mut App) {
+    if crate::ui::windows::settings::close_in_front(cx) {
+        return;
+    }
     if let Some(main) = main_window(cx) {
         let closed = main.update(cx, |_root, window, cx| {
             let key = window.is_window_active();
@@ -476,6 +508,9 @@ pub(crate) fn close_main_window(cx: &mut App) {
 /// Cmd+M: minimize the main window while it is the key window. With the quick
 /// access panel in front it does nothing; the panel is not minimized either.
 pub(crate) fn minimize_main_window(cx: &mut App) {
+    if crate::ui::windows::settings::minimize_in_front(cx) {
+        return;
+    }
     if let Some(main) = main_window(cx) {
         let _ = main.update(cx, |_root, window, _cx| {
             if window.is_window_active() {
@@ -570,6 +605,7 @@ pub fn init(cx: &mut App) {
     bind_switcher_keys(cx);
     if crate::ui::windows::main::new_main_window() {
         bind_main_window_keys(cx);
+        bind_settings_keys(cx);
     }
 
     install_app_menus(cx);
@@ -690,6 +726,21 @@ pub fn bind_main_window_keys(cx: &mut App) {
         KeyBinding::new("cmd-c", MainCopyInField, Some(MAIN_FIELD_CONTEXT)),
     ]);
     crate::ui::ds::components::security::bind_keys(cx);
+}
+
+/// The keys of the settings window, and what brings it back to the front from
+/// the menu while it is not the main window that has the keyboard. They come
+/// with the main window in its new shape; the old one shows a dialog.
+pub fn bind_settings_keys(cx: &mut App) {
+    cx.on_action(|_: &OpenSettings, cx: &mut App| crate::ui::windows::settings::open(None, cx));
+    cx.bind_keys([
+        KeyBinding::new("cmd-,", OpenSettings, Some(SETTINGS_CONTEXT)),
+        KeyBinding::new("cmd-l", LockVault, Some(SETTINGS_CONTEXT)),
+    ]);
+    cx.bind_keys((1..=9).map(|number| {
+        let keys = format!("cmd-{number}");
+        KeyBinding::new(&keys, SettingsSelect { number }, Some(SETTINGS_CONTEXT))
+    }));
 }
 
 /// Register the application-level menu bar. On macOS this populates the

@@ -81,6 +81,9 @@ pub struct Facts {
     pub file_missing: bool,
     /// Whether the vault's master password is stored for Touch ID.
     pub enrolled: bool,
+    /// The vault was made on this Mac, and its password was not typed often
+    /// enough yet to be known by heart.
+    pub password_is_new: bool,
     pub sensor: Sensor,
     /// Whether the settings let macOS ask for the Mac password instead.
     pub mac_password_allowed: bool,
@@ -309,7 +312,9 @@ impl Facts {
                 } else {
                     KeyFile::Offered
                 },
-                offers_touch_id: !self.enrolled && self.sensor != Sensor::Missing,
+                offers_touch_id: !self.enrolled
+                    && !self.password_is_new
+                    && self.sensor != Sensor::Missing,
             }),
             sensor_out_of_reach: self.enrolled
                 && self.sensor == Sensor::OutOfReach
@@ -513,6 +518,7 @@ pub(crate) mod tests {
             progress: Progress::Idle,
             file_missing: false,
             enrolled: true,
+            password_is_new: false,
             sensor: Sensor::Ready,
             mac_password_allowed: true,
             cost: None,
@@ -1114,6 +1120,12 @@ pub(crate) mod tests {
         assert!(offered(false, Sensor::OutOfReach));
         assert!(!offered(false, Sensor::Missing));
         assert!(!offered(true, Sensor::Ready));
+        let new = Facts {
+            enrolled: false,
+            password_is_new: true,
+            ..facts()
+        };
+        assert!(!field(&new).offers_touch_id, "first it has to be learned");
     }
 
     #[test]

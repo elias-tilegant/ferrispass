@@ -4,14 +4,19 @@
 //! the global shortcuts in GPUI globals, the shortcuts with their own poll
 //! loop, the fields that take new ones, the lock with its idle check and its
 //! watch on the Mac's lock screen, the next try of a save that failed, the
-//! launch files, what macOS has allowed FerrisPass, the command for Terminal,
-//! and the menu bar templates in a process-wide cache. The rules for copying a one-time code,
+//! first start, the files the Finder hands over, the launch files, what macOS
+//! has allowed FerrisPass, the command for Terminal, and the menu bar
+//! templates in a process-wide cache. The rules for copying a one-time code,
 //! and the clock codes are made from, are here too.
 
 pub mod activity;
 pub mod clipboard;
 pub mod copy_clock;
+pub mod emergency_sheet;
+pub mod first_start;
 pub mod hotkeys;
+pub mod incoming;
+pub mod join;
 pub(crate) mod launches;
 pub mod lock;
 pub mod menubar;

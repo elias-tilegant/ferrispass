@@ -20,6 +20,14 @@ vault_settings:
     vault:
       en: Vault
       de: Tresor
+  # Below the name of an unlocked vault.
+  entries:
+    one:
+      en: "%{count} entry"
+      de: "%{count} Eintrag"
+    other:
+      en: "%{count} entries"
+      de: "%{count} Einträge"
   locked:
     state:
       en: Locked
@@ -41,9 +49,10 @@ vault_settings:
       en: Touch ID keeps working.
       de: Touch ID funktioniert danach weiter.
   key_file:
+    # The name of the file comes after it.
     name:
-      en: Key file %{file}
-      de: Schlüsseldatei %{file}
+      en: Key file
+      de: Schlüsseldatei
     # For a vault that opens with it alone, and for one with a password.
     needed:
       en: Only this file unlocks the vault.
@@ -57,6 +66,13 @@ vault_settings:
     gone:
       en: It is no longer where it was. Find it before you lock the vault, which does not unlock without it.
       de: Sie liegt nicht mehr dort, wo sie war. Such sie, bevor du den Tresor sperrst. Ohne sie geht er nicht auf.
+  # The row for the emergency sheet has its name, its sentence and its button
+  # from the first start: `start.paper.title`, `start.sheet.text` and
+  # `start.sheet.print`. This comes after it for a vault with a key file.
+  sheet:
+    key_file:
+      en: The sheet says nothing about the key file.
+      de: Von der Schlüsseldatei steht auf dem Blatt nichts.
   # The step that changes the master password, and how it went.
   new_password:
     current:
@@ -88,7 +104,7 @@ vault_settings:
       en: You then need it on your other devices too.
       de: Auf deinen anderen Geräten brauchst du es dann auch.
     locked:
-      en: The vault is locked now.
+      en: This vault is locked now.
       de: Der Tresor ist inzwischen gesperrt.
     unlock:
       en: Unlock it and try again.
@@ -96,6 +112,11 @@ vault_settings:
     saving:
       en: Saving the new master password…
       de: Das neue Master-Passwort wird gesichert …
+    # The question about a changed file is in the main window, maybe behind
+    # the settings.
+    asks:
+      en: In the main window FerrisPass asks which version stays. The new password waits for the answer.
+      de: Im Hauptfenster fragt FerrisPass, welche Fassung bleibt. Das neue Passwort wartet auf die Antwort.
     done:
       en: The new master password is active now.
       de: Ab jetzt gilt das neue Master-Passwort.
@@ -113,6 +134,11 @@ vault_settings:
     old_copy:
       en: Until the next sync the copy in %{place} still has the old one.
       de: Bis zum nächsten Abgleich hat die Kopie in %{place} noch das alte.
+    # It has an empty field, and the password is written into it by hand. The
+    # row for a new one is below it.
+    old_sheet:
+      en: An emergency sheet with the old password no longer unlocks this vault. If you have one, make a new one.
+      de: Ein Notfallblatt mit dem alten Passwort entsperrt diesen Tresor nicht mehr. Falls du eins hast, mach ein neues.
     # After the reason why it could not be saved.
     unchanged:
       en: The password has not changed.
@@ -137,6 +163,7 @@ vault_settings:
     up_to_date:
       en: Up to date
       de: Aktuell
+    # Today it is `main.sync.up_to_date`, with the time.
     # On an earlier day.
     last_on:
       en: Last synced %{when}
@@ -433,6 +460,26 @@ vault_settings:
   another_connects:
     en: A vault is being connected right now. Finish or cancel that first.
     de: Gerade wird ein Tresor verbunden. Schließ das erst ab oder brich es ab.
+  # What becomes of a vault while it is connected. Mostly notices: another vault
+  # can be in front by then.
+  connect:
+    # Above the dialog, while it is about a vault that is not in front.
+    for_vault:
+      en: This is about the vault “%{vault}”.
+      de: Es geht um den Tresor „%{vault}“.
+    already_there:
+      en: “%{vault}” is already in iCloud Drive. Connect the file there instead, and choose a place outside iCloud Drive for the copy on this Mac.
+      de: „%{vault}“ liegt schon in iCloud Drive. Verbinde stattdessen die Datei dort und leg die Kopie auf diesem Mac außerhalb von iCloud Drive ab.
+    not_copied:
+      en: “%{vault}” was not copied to iCloud Drive. %{why}
+      de: „%{vault}“ wurde nicht nach iCloud Drive kopiert. %{why}
+    # It was fetched while somebody edited an entry.
+    is_here:
+      en: “%{vault}” is on this Mac now. You find it in the list of your vaults.
+      de: „%{vault}“ ist jetzt auf diesem Mac. Du findest ihn in der Liste deiner Tresore.
+    given_up:
+      en: “%{vault}” was not connected, because another connection was started. Try again.
+      de: „%{vault}“ wurde nicht verbunden, weil inzwischen eine andere Verbindung begonnen hat. Versuch es noch einmal.
   disconnect:
     # A notice, afterwards. The vault still says that it is synced.
     data_stays:

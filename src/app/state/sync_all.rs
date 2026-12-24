@@ -141,7 +141,6 @@ impl AppState {
                 path,
                 active: true,
                 bound: self.sync.is_some(),
-                connecting: self.connect_flow.is_some(),
                 status: &self.sync_status,
             }),
             _ => None,
@@ -155,7 +154,6 @@ impl AppState {
                 path,
                 active: false,
                 bound: session.sync.is_some(),
-                connecting: false,
                 status: &session.sync_status,
             });
         active.into_iter().chain(parked)
@@ -179,22 +177,19 @@ struct UnlockedVault<'a> {
     path: &'a Path,
     active: bool,
     bound: bool,
-    /// The user is setting up a sync for it right now.
-    connecting: bool,
     status: &'a SyncStatus,
 }
 
 impl UnlockedVault<'_> {
     /// A vault whose sign-in is being restored, failed or has expired still
     /// syncs, though it has no live binding. One that is only being connected
-    /// does not yet, also when that failed.
+    /// does not yet.
     fn syncs(&self) -> bool {
         self.bound
-            || match self.status {
-                SyncStatus::Disconnected | SyncStatus::Idle | SyncStatus::Connecting => false,
-                SyncStatus::Failed(_) => !self.connecting,
-                _ => true,
-            }
+            || !matches!(
+                self.status,
+                SyncStatus::Disconnected | SyncStatus::Idle | SyncStatus::Connecting
+            )
     }
 }
 
@@ -385,12 +380,12 @@ mod tests {
             state.sync_status = SyncStatus::Disconnected;
             assert_eq!(state.sync_overview(), SyncOverview::default());
 
-            // A first connection that failed is not a vault that syncs. A
-            // sign-in that could not be restored is one.
+            // A sign-in that could not be restored is one of a vault that
+            // syncs, also while another vault is being connected.
             state.sync_status = SyncStatus::Failed("no network".into());
             assert!(state.sync_overview().syncs);
             state.connect_flow = Some(ConnectFlow::Failed("no network".into()));
-            assert!(!state.sync_overview().syncs);
+            assert!(state.sync_overview().syncs);
             state.connect_flow = None;
             // Connected again, the vault starts without a time.
             state.sync_for_test(&path("one"), SyncStatus::Idle, cx);
@@ -621,6 +616,7 @@ mod tests {
             SyncConfig::new_icloud(path.clone(), path.clone(), String::new(), String::new());
         let config = SyncConfig {
             remote_bookmark: None,
+            tenant: None,
             ..config
         };
         crate::sync::config::save(&config).unwrap();

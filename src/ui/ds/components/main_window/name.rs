@@ -285,7 +285,9 @@ pub(super) fn fade_down(surface: Hsla) -> Background {
 }
 
 /// The tooltip with all of `whole`.
-pub(super) fn tip(whole: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+pub(in crate::ui::ds::components) fn tip(
+    whole: SharedString,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |window, cx| {
         let whole = whole.clone();
         Tooltip::element(move |_, _| {

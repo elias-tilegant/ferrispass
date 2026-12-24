@@ -19,6 +19,7 @@ use gpui::{
 use super::EntryShape;
 use super::axis::{Hairline, label, line};
 use super::control::QuietVerb;
+use super::editor::edit_line;
 use super::name::{CutValue, wrapped};
 use super::nodes::spoken;
 use crate::ui::ds::ActiveTokens as _;
@@ -81,6 +82,7 @@ pub struct Facts {
     id: ElementId,
     shape: EntryShape,
     facts: Vec<Fact>,
+    edited: bool,
 }
 
 impl Facts {
@@ -93,7 +95,15 @@ impl Facts {
             id: id.into(),
             shape,
             facts: facts.into_iter().collect(),
+            edited: false,
         }
+    }
+
+    /// The facts stand under the fields of the editor, whose edges part them
+    /// already: there is no hairline over them.
+    pub fn edited(mut self) -> Self {
+        self.edited = true;
+        self
     }
 }
 
@@ -101,6 +111,7 @@ impl RenderOnce for Facts {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let shape = self.shape;
         let stacked = shape.stacked();
+        let edited = self.edited;
         let last = self.facts.len().saturating_sub(1);
         let rows: Vec<_> = self
             .facts
@@ -160,12 +171,17 @@ impl RenderOnce for Facts {
                     }));
                 let first = at == 0;
                 let value = div()
-                    .when(first && !stacked, |this| this.pt(u(dimension::SPACE_8)))
+                    .when(first && !stacked && !edited, |this| {
+                        this.pt(u(dimension::SPACE_8))
+                    })
                     .when(at == last, |this| this.pb(u(10.)))
                     .child(value);
                 let label = label(shape, fact.label)
                     .when(!stacked, |this| this.py(u(LEVEL)))
                     .when(stacked && !first, |this| this.pt(u(dimension::SPACE_4)));
+                if edited {
+                    return edit_line(shape, has_label.then_some(label), 0., value, cx);
+                }
                 line(
                     shape,
                     has_label.then_some(label),
@@ -185,6 +201,7 @@ impl RenderOnce for Facts {
             .flex()
             .flex_col()
             .w_full()
+            .when(edited, |this| this.pt(u(dimension::SPACE_8)))
             .text_style(TextStyle::Body)
             .children(rows)
     }
@@ -435,5 +452,29 @@ mod tests {
             cx.debug_bounds("fp-fact").expect("the fact").size.height
         });
         assert_eq!(heights[0], heights[1]);
+    }
+    /// Under the fields of the editor the facts have no hairline: the edge of
+    /// the last field is one already.
+    #[gpui::test]
+    fn facts_in_the_editor_have_no_hairline(cx: &mut TestAppContext) {
+        let lines = [false, true].map(|edited| {
+            let cx = probe::window(cx, move |_, _| {
+                let facts = Facts::new(
+                    "facts",
+                    EntryShape::default(),
+                    [Fact::new("Changed", "October 2")],
+                );
+                let facts = if edited { facts.edited() } else { facts };
+                div().w(px(600.)).child(facts).into_any_element()
+            });
+            let hairline = crate::ui::ds::tokens::LIGHT.border_separator.hsla;
+            cx.update(|window, _| {
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|quad| quad.border_color == hairline)
+            })
+        });
+        assert_eq!(lines, [true, false]);
     }
 }

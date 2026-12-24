@@ -5,6 +5,7 @@ use super::*;
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::vm::lock::Stage;
+use crate::ui::windows::settings;
 
 impl AppShell {
     pub(super) fn on_action_open_vault(
@@ -372,6 +373,9 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if settings::open_beside_the_new_window(None, cx) {
+            return;
+        }
         if self.entry_draft_blocks_close(cx) {
             return;
         }
@@ -387,6 +391,9 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if settings::open_for_the_vault_in_front(cx) {
+            return;
+        }
         if self.entry_draft_blocks_close(cx) {
             return;
         }

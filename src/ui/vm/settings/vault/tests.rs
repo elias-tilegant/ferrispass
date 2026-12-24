@@ -14,6 +14,7 @@ fn at(day: u32, hour: u32, minute: u32) -> DateTime<Local> {
 
 fn open() -> UnlockedVault {
     UnlockedVault {
+        entries: 48,
         has_password: true,
         key_file: None,
         sync: None,
@@ -46,10 +47,12 @@ fn private() -> Facts {
         folder: "Documents".into(),
         file_is_there: true,
         in_icloud: false,
+        sheet_is_for_icloud: false,
         open: Some(open()),
         key_file_is_there: false,
         password_change: None,
         unsaved_behind_the_lock: false,
+        asks_elsewhere: false,
         stored: StoredForVault::default(),
         touch_id_is_outdated: false,
         sensor: true,
@@ -116,18 +119,7 @@ fn stages() -> Vec<SyncStage> {
 
 /// Every row there is, from the top.
 fn rows(page: &Page) -> Vec<&Row> {
-    [
-        page.unlock.as_ref(),
-        page.password.as_ref(),
-        page.key_file.as_ref(),
-        page.sync.as_ref(),
-        Some(&page.file),
-        page.icons.as_ref(),
-        Some(&page.end),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    page.rows().collect()
 }
 
 fn sync_row(facts: &Facts) -> Row {
@@ -139,14 +131,22 @@ fn about(row: &Row) -> &str {
 }
 
 #[test]
-fn a_locked_vault_has_a_way_to_unlock_it_its_file_and_the_end() {
+fn a_locked_vault_has_a_way_to_unlock_it_its_sheet_its_file_and_the_end() {
     let mut facts = synced(SyncProvider::SharePoint, SyncStage::UpToDate);
     facts.open = None;
     facts.stored.touch_id = true;
     let page = facts.page();
-    assert_eq!(page.state, Some("Locked".into()));
+    assert_eq!(page.state, "Locked");
     let acts: Vec<&[Act]> = rows(&page).iter().map(|row| &*row.acts).collect();
-    assert_eq!(acts, [&[Act::Unlock][..], &[Act::ShowFile], &[Act::Remove]]);
+    assert_eq!(
+        acts,
+        [
+            &[Act::Unlock][..],
+            &[Act::PrintSheet],
+            &[Act::ShowFile],
+            &[Act::Remove]
+        ]
+    );
     assert!(page.often.is_none());
     assert_eq!(facts.disconnect(), None);
     assert_eq!(facts.cost(), None);
@@ -166,7 +166,7 @@ fn how_the_change_went_is_there_behind_the_lock_too() {
     let result = |facts: &Facts| {
         let page = facts.page();
         let row = page.unlock.or(page.password).expect("one of them");
-        row.result.map(String::from)
+        row.result.map(|result| String::from(result.text))
     };
     let said = result(&facts).expect("it says how");
     assert!(
@@ -183,7 +183,7 @@ fn how_the_change_went_is_there_behind_the_lock_too() {
 fn a_private_vault_reads_like_the_design() {
     let facts = private();
     let page = shown_in::with(Language::German, || facts.page());
-    assert_eq!(page.state, None);
+    assert_eq!(page.state, "48 Einträge");
     let shown: Vec<(&str, &str, &[Act])> = rows(&page)
         .into_iter()
         .map(|row| (&*row.name, about(row), &*row.acts))
@@ -195,6 +195,13 @@ fn a_private_vault_reads_like_the_design() {
                 "Master-Passwort",
                 "Ältere Kopien der Datei lassen sich weiter mit dem alten öffnen.",
                 &[Act::ChangePassword][..]
+            ),
+            (
+                "Notfallblatt",
+                "Vergisst du dein Master-Passwort, kann es niemand zurücksetzen. Druck das \
+                 Blatt aus, schreib das Passwort von Hand hinein und leg es zu deinen \
+                 wichtigen Papieren.",
+                &[Act::PrintSheet]
             ),
             (
                 "FerrisPass gleicht diesen Tresor nicht ab",
@@ -243,6 +250,40 @@ fn touch_id_is_promised_only_to_a_vault_that_uses_it() {
     assert_eq!(facts.page().password, None);
 }
 
+/// The first start sends people here for it. It needs nothing out of the vault,
+/// and there is none that would lead to nothing.
+#[test]
+fn the_emergency_sheet_is_there_for_a_locked_vault_too() {
+    let mut facts = private();
+    let said = |facts: &Facts| facts.page().sheet.map(|row| about(&row).to_owned());
+    let why = said(&facts).expect("a row");
+    assert!(
+        why.ends_with("keep it with your important papers."),
+        "{why}"
+    );
+    facts.open = None;
+    assert_eq!(said(&facts), Some(why.clone()));
+
+    // In iCloud Drive the Apple Account is on it as well.
+    facts.sheet_is_for_icloud = true;
+    let with_apple = said(&facts).expect("a row");
+    assert!(with_apple.contains("Apple Account"), "{with_apple}");
+    facts.sheet_is_for_icloud = false;
+
+    facts.open = private().open;
+    facts.open.as_mut().unwrap().key_file = Some("/keys/personal.keyx".into());
+    let key_file = "The sheet says nothing about the key file.";
+    assert_eq!(said(&facts), Some(format!("{why} {key_file}")));
+    facts.open.as_mut().unwrap().has_password = false;
+    assert_eq!(said(&facts), None, "there is no password to write on it");
+
+    let mut gone = private();
+    gone.file_is_there = false;
+    assert_eq!(said(&gone), None, "it would lead to nothing");
+    gone.place = Some(SyncProvider::ICloudDrive);
+    assert!(said(&gone).is_some(), "it leads to the one in the cloud");
+}
+
 #[test]
 fn a_key_file_is_shown_where_it_was_and_only_if_it_still_is() {
     let mut facts = private();
@@ -250,7 +291,8 @@ fn a_key_file_is_shown_where_it_was_and_only_if_it_still_is() {
     facts.open.as_mut().unwrap().key_file = Some("/keys/personal.keyx".into());
     facts.key_file_is_there = true;
     let row = facts.page().key_file.expect("a row");
-    assert_eq!(row.name, "Key file personal.keyx");
+    assert_eq!(row.name, "Key file");
+    assert_eq!(row.file, Some("personal.keyx".into()));
     assert_eq!(row.acts, [Act::ShowKeyFile]);
     assert!(about(&row).contains("not even with the password"));
     facts.open.as_mut().unwrap().has_password = false;
@@ -745,7 +787,7 @@ fn the_icons_say_where_they_come_from_and_what_came() {
             (none_missing, "", &[]),
         ),
     ] {
-        let result = row.result.as_deref().unwrap_or_default();
+        let result = row.result.as_ref().map_or("", |result| &result.text);
         assert_eq!((about(&row), result, &*row.acts), expected);
     }
 }
@@ -846,6 +888,7 @@ fn every_vault(mut look: impl FnMut(&Facts)) {
                                 let download = pick(number, &downloads);
                                 let others_run = pick(number, &BOTH) && !download.is_running();
                                 let open = sync.map(|sync| UnlockedVault {
+                                    entries: 48,
                                     has_password,
                                     key_file: key_file.map(|_| "/keys/personal.keyx".into()),
                                     sync: sync.map(|(place, stage)| VaultSync {
@@ -874,6 +917,7 @@ fn every_vault(mut look: impl FnMut(&Facts)) {
                                 look(&Facts {
                                     file_is_there,
                                     in_icloud: pick(number, &BOTH),
+                                    sheet_is_for_icloud: pick(number, &BOTH),
                                     open,
                                     key_file_is_there: key_file == Some(true),
                                     password_change,
@@ -910,7 +954,7 @@ fn all_words(facts: &Facts, page: &Page) -> Vec<String> {
         words.extend([
             Some(row.name.clone()),
             row.about.clone(),
-            row.result.clone(),
+            row.result.clone().map(|result| result.text),
         ]);
     }
     words.push(page.often.as_ref().and_then(|often| often.about.clone()));
@@ -934,6 +978,7 @@ fn leads_somewhere(act: Act, facts: &Facts) -> bool {
             open.is_some_and(|open| open.has_password)
                 && facts.password_change != Some(PasswordChange::Running)
         }
+        Act::PrintSheet => open.is_none_or(|open| open.has_password),
         Act::ShowKeyFile => facts.key_file_is_there,
         Act::ShowFile => facts.file_is_there,
         Act::SetUpSync => sync.is_none() && facts.file_is_there && !facts.in_icloud,
@@ -1035,7 +1080,26 @@ fn check(facts: &Facts) {
         !has("Touch ID works") || (on && !outdated),
         "Touch ID works",
     );
+    // The emergency sheet says where the vault is and has room for its
+    // password.
+    let may_have_a_password = open.is_none_or(|open| open.has_password);
+    let is_where_it_says = match facts.place {
+        Some(SyncProvider::ICloudDrive) => copy,
+        _ => file,
+    };
+    let sheet = may_have_a_password && is_where_it_says;
+    same(has("Print the sheet"), sheet, "why there is a sheet");
+    same(
+        has("Apple Account"),
+        sheet && facts.sheet_is_for_icloud,
+        "the sheet has room for the Apple Account",
+    );
     let with_a_key_file = open.is_some_and(|open| open.key_file.is_some());
+    same(
+        has("nothing about the key file"),
+        sheet && with_a_key_file,
+        "the sheet alone is not enough",
+    );
     same(
         has("not even with the password"),
         has_password && facts.key_file_is_there && with_a_key_file,
@@ -1058,6 +1122,11 @@ fn check(facts: &Facts) {
         has("still has the old one."),
         is_done && old_password && copy && !has_its_own && shows_result,
         "the copy has the old password until it is synced",
+    );
+    same(
+        has("An emergency sheet with the old password"),
+        is_done && shows_result,
+        "a sheet has the password from before",
     );
     same(
         has("With the next sync the copy"),
@@ -1084,6 +1153,11 @@ fn check(facts: &Facts) {
         );
     }
     same(
+        acts.contains(&Act::PrintSheet),
+        sheet,
+        "a sheet is a click away",
+    );
+    same(
         acts.contains(&Act::Disconnect),
         sync.is_some(),
         "it can be ended",
@@ -1101,10 +1175,11 @@ fn check(facts: &Facts) {
     );
 
     // Nothing is said twice in the rows.
-    let texts = rows(&page)
-        .into_iter()
-        .flat_map(|row| [&row.about, &row.result]);
-    let often = page.often.iter().map(|often| &often.about);
+    let texts = rows(&page).into_iter().flat_map(|row| {
+        let result = row.result.as_ref().map(|result| &result.text);
+        [row.about.as_ref(), result]
+    });
+    let often = page.often.iter().map(|often| often.about.as_ref());
     let mut said: Vec<&str> = Vec::new();
     for sentence in texts.chain(often).flatten().flat_map(|it| it.split(". ")) {
         let sentence = sentence.trim_end_matches('.');
@@ -1160,10 +1235,10 @@ fn every_page_is_whole() {
 /// nothing has changed, and what to do.
 #[test]
 fn a_refusal_behind_the_lock_says_what_still_opens_the_vault() {
-    let (field, said) = new_password::refused::<&str>(PasswordRefused::Locked, |it| it.into());
+    let (field, said) = new_password::refused(PasswordRefused::Locked);
     assert_eq!(field, None);
     assert_eq!(
         said,
-        "The vault is locked now. The password has not changed. Unlock it and try again."
+        "This vault is locked now. The password has not changed. Unlock it and try again."
     );
 }

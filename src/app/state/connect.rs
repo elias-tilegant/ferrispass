@@ -1,7 +1,21 @@
 //! Sync actions: disconnecting, connecting to SharePoint or iCloud, the
 //! file picker, publishing to iCloud, and reconnecting.
 
+use gpui::Task;
+
 use super::*;
+use crate::sync::shared_vault::Stop;
+
+/// How [`AppState::fetch_shared_vault`] ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fetched {
+    /// The vault is on this Mac, and its lock screen is there.
+    Here,
+    /// A lock came, or somebody went on to something else. No lock screen is
+    /// there for it.
+    Dropped,
+    Failed(Stop),
+}
 
 impl AppState {
     /// Tear down the current sync binding: drop the in-memory token, mark
@@ -63,33 +77,104 @@ impl AppState {
     /// Whether a vault is being connected that is not the one at `target`, as
     /// far as anybody knows. Ending the sync of `target` ends every connection
     /// on its way, so whoever started this one finishes or cancels it first.
-    pub(super) fn connects_another(&self, target: &Path) -> bool {
-        let is_written = matches!(
-            self.connect_flow,
-            Some(ConnectFlow::Downloading | ConnectFlow::ICloudTransferring { .. })
-        );
-        if is_written || matches!(self.overlay, Overlay::Connect) {
-            // Only a new sign-in knows from the start which vault it is for.
-            let signs_in = self.reconnect_target.as_ref();
-            return signs_in.is_none_or(|config| config.local_path != target);
+    pub fn connects_another(&self, target: &Path) -> bool {
+        match self.connects_for() {
+            Some(vault) => vault != target,
+            // One that brings a new vault, or an offer.
+            None => {
+                matches!(self.overlay, Overlay::Connect)
+                    || matches!(
+                        self.connect_flow,
+                        Some(ConnectFlow::Downloading | ConnectFlow::ICloudTransferring { .. })
+                    )
+            }
         }
-        self.connecting.as_ref().is_some_and(|(vault, operation)| {
-            vault != target && self.connect_operations.is_current(*operation)
-        })
+    }
+
+    /// The vault that gets a new sign-in or its first copy in iCloud Drive
+    /// right now, in front or not. Any other connection brings a new vault.
+    pub fn connects_for(&self) -> Option<&Path> {
+        let signs_in = self.reconnect_target.as_ref();
+        signs_in
+            .map(|config| config.local_path.as_path())
+            .or_else(|| self.written_for())
+    }
+
+    /// The one whose new sign-in or first copy is being written.
+    fn written_for(&self) -> Option<&Path> {
+        let (vault, operation) = self.connecting.as_ref()?;
+        self.connect_operations
+            .is_current(*operation)
+            .then_some(vault)
     }
 
     /// Whether the vault at `target` is getting a new sign-in or its first copy
     /// in iCloud Drive right now.
     pub(super) fn is_being_connected(&self, target: &Path) -> bool {
-        self.connecting.as_ref().is_some_and(|(vault, operation)| {
-            vault == target && self.connect_operations.is_current(*operation)
-        })
+        self.written_for() == Some(target)
     }
 
     /// The connection `operation` is over, whatever came of it. Its vault may
     /// have been locked meanwhile, and then nothing else says so.
     pub(super) fn connection_ended(&mut self, operation: u64) {
-        self.connecting.take_if(|(_, its)| *its == operation);
+        let its_own = self.connecting.take_if(|(_, its)| *its == operation);
+        if its_own.is_some() {
+            self.reconnect_target = None;
+        }
+    }
+
+    /// Nothing is connected any more. A vault that got a new sign-in or its
+    /// first copy says so itself, in front or not, and no other one does.
+    pub(super) fn give_up_connection(&mut self) {
+        let vault = self.connects_for().map(Path::to_path_buf);
+        let signs_in = self.reconnect_target.take().is_some();
+        self.connecting = None;
+        self.connect_operations.advance();
+        self.connect_flow = None;
+        let Some(vault) = vault else {
+            return;
+        };
+        if matches!(self.sync_status_for(&vault), Some(SyncStatus::Connecting)) {
+            let before = if signs_in {
+                SyncStatus::Reconnect { detail: None }
+            } else {
+                SyncStatus::Disconnected
+            };
+            self.route_sync_status(&vault, before);
+        }
+    }
+
+    /// Another connection takes the place of the one before. If that was being
+    /// written for a vault, nobody has cancelled it, so somebody hears of it.
+    pub(super) fn begin_another_connection(&mut self) -> u64 {
+        if let Some(vault) = self.written_for() {
+            let vault = self.name_in_the_list(vault);
+            self.leave_pending_notice(crate::tr!("vault_settings.connect.given_up", vault = vault));
+        }
+        self.give_up_connection();
+        self.connect_operations.advance()
+    }
+
+    /// Nothing came of a connection. The dialog says why, or a notice if it is
+    /// not there any more.
+    fn connecting_failed(&mut self, why: String) {
+        if matches!(self.overlay, Overlay::Connect) {
+            self.connect_flow = Some(ConnectFlow::Failed(why));
+        } else {
+            self.connect_flow = None;
+            self.leave_pending_notice(why);
+        }
+    }
+
+    /// The same for what is known before anything has begun. The dialog for a
+    /// file stays open for as long as somebody likes. If something else is being
+    /// connected by then, that goes on.
+    fn cannot_connect(&mut self, why: String) {
+        if matches!(self.connect_flow, None | Some(ConnectFlow::ICloudActions)) {
+            self.connecting_failed(why);
+        } else {
+            self.leave_pending_notice(why);
+        }
     }
 
     fn say_what_stayed(
@@ -127,16 +212,9 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> gpui::Task<Option<String>> {
         let bound = self.unbind(target);
-        let bound = if self.is_active_vault(target) {
-            self.connect_flow = None;
-            let reconnecting = self.reconnect_target.take();
-            bound.or(reconnecting)
-        } else {
-            if self.connect_flow.is_some() {
-                self.unwind_connect_flow();
-            }
-            bound
-        };
+        let signs_in = self.reconnect_target.take();
+        let bound = bound.or(signs_in);
+        self.give_up_connection();
         // The screen of its own new sign-in has nothing to wait for any more.
         if matches!(self.overlay, Overlay::Connect) {
             self.overlay = Overlay::None;
@@ -225,6 +303,7 @@ impl AppState {
             return;
         };
 
+        self.begin_another_connection();
         self.reconnect_target = Some(config);
         self.open_overlay(Overlay::Connect, cx);
         // Show a spinner (not the provider picker) while the device code is
@@ -247,7 +326,12 @@ impl AppState {
             return;
         }
         let generation = self.connect_operations.advance();
-        let task = cx.background_spawn(async move { crate::sync::service::request_device_code() });
+        // A vault that was joined through a link signs in again where it did
+        // then.
+        let tenant = (self.reconnect_target.as_ref()).and_then(|config| config.tenant.clone());
+        let task = cx.background_spawn(async move {
+            crate::sync::service::request_device_code(tenant.as_deref())
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |state, cx| {
@@ -283,21 +367,11 @@ impl AppState {
         }
         self.connect_operations.advance();
         self.connect_flow = Some(ConnectFlow::ICloudActions);
-        self.sync_status = SyncStatus::Connecting;
         cx.notify();
     }
 
     pub fn can_publish_active_to_icloud(&self) -> bool {
         matches!(self.vault, VaultStatus::Open { .. }) && self.sync.is_none()
-    }
-
-    pub fn active_vault_file_name(&self) -> Option<String> {
-        match &self.vault {
-            VaultStatus::Open { path, .. } => path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned()),
-            _ => None,
-        }
     }
 
     /// Background polling loop. Runs until token received, code expired,
@@ -364,9 +438,8 @@ impl AppState {
                             }
                             // Reconnect path: rebind the existing vault's
                             // config with this fresh token instead of opening
-                            // the file picker. `take()` disarms the target so
-                            // a later plain Connect can't accidentally rebind.
-                            if let Some(config) = s.reconnect_target.take() {
+                            // the file picker.
+                            if let Some(config) = s.reconnect_target.clone() {
                                 s.finish_reconnect(config, token, cx);
                                 return;
                             }
@@ -482,14 +555,30 @@ impl AppState {
             Some(ConnectFlow::Picking { token, .. }) => token.clone(),
             _ => return,
         };
-        let generation = self.connect_operations.advance();
+        self.fetch_shared_vault(hit, token, None, local_path, cx)
+            .detach();
+    }
+
+    /// Puts the vault `hit` on this Mac as `local_path`, connected to where it
+    /// comes from, and goes to its lock screen. `tenant` is the organization
+    /// the token is for.
+    pub(crate) fn fetch_shared_vault(
+        &mut self,
+        hit: DriveItemHit,
+        token: AccessToken,
+        tenant: Option<String>,
+        local_path: PathBuf,
+        cx: &mut Context<Self>,
+    ) -> Task<Fetched> {
+        let generation = self.begin_another_connection();
         self.connect_flow = Some(ConnectFlow::Downloading);
         cx.notify();
 
         let operation_gate = self.connect_operations.clone();
         let path_for_task = local_path.clone();
         let task = cx.background_spawn(async move {
-            let result = crate::sync::service::prepare_connect_picked(&hit, token, &path_for_task)?;
+            let result =
+                crate::sync::service::prepare_connect_picked(&hit, token, tenant, &path_for_task)?;
             let Some(persisted) = operation_gate.commit_if_current(generation, || {
                 crate::sync::service::persist_connect_picked(&result)
             }) else {
@@ -501,30 +590,30 @@ impl AppState {
         let final_path = local_path;
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |state, cx| {
+            let fetched = this.update(cx, |state, cx| {
                 let is_current = state.connect_operations.is_current(generation)
                     && matches!(state.connect_flow, Some(ConnectFlow::Downloading));
                 match result {
                     Ok(Some(connect_result)) if is_current => {
-                        state.connect_operations.advance();
-                        state.connect_flow = None;
-                        state.overlay = Overlay::None;
-                        state.pending_sync = Some(PendingSync {
-                            local_path: final_path.clone(),
-                            binding: SyncBinding {
-                                config: connect_result.config,
-                                access_token: connect_result.access_token,
-                            },
-                        });
-                        state.request_password(final_path, cx);
-                        cx.notify();
+                        let binding = SyncBinding {
+                            config: connect_result.config,
+                            access_token: connect_result.access_token,
+                        };
+                        if state.show_fetched_vault(final_path, binding, cx) {
+                            Fetched::Here
+                        } else {
+                            Fetched::Dropped
+                        }
                     }
                     // Publication crossed its commit point just before the
                     // user cancelled or locked. Keep the completed encrypted
                     // vault discoverable, but never restore the stale flow or
                     // retain its access token in AppState.
-                    Ok(Some(_)) => state.push_recent(final_path, cx),
-                    Ok(None) => {}
+                    Ok(Some(_)) => {
+                        state.push_recent(final_path, cx);
+                        Fetched::Dropped
+                    }
+                    Ok(None) => Fetched::Dropped,
                     Err(error) => {
                         // A publication that kept the vault kept it as the
                         // only route to Disconnect. Leaving it out of
@@ -534,15 +623,57 @@ impl AppState {
                         if error.left_a_local_vault() {
                             state.push_recent(final_path, cx);
                         }
-                        if is_current {
-                            state.connect_flow = Some(ConnectFlow::Failed(error.to_string()));
-                            cx.notify();
+                        if !is_current {
+                            return Fetched::Dropped;
                         }
+                        state.connect_flow = Some(ConnectFlow::Failed(error.to_string()));
+                        cx.notify();
+                        Fetched::Failed(Stop::from(&error))
                     }
                 }
             });
+            fetched.unwrap_or(Fetched::Dropped)
         })
-        .detach();
+    }
+
+    /// A vault has come to this Mac. Its lock screen takes the place of what is
+    /// there, but not of an editor: somebody can have begun with an entry while
+    /// it was on its way. It is in the list then, and a notice says so. Returns
+    /// whether the lock screen is there.
+    fn show_fetched_vault(
+        &mut self,
+        path: PathBuf,
+        binding: SyncBinding,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.connect_operations.advance();
+        self.connect_flow = None;
+        cx.notify();
+        if self.has_open_editor() {
+            let vault = self.name_in_the_list(&path);
+            self.leave_pending_notice(crate::tr!("vault_settings.connect.is_here", vault = vault));
+            self.push_recent(path, cx);
+            return false;
+        }
+        self.overlay = Overlay::None;
+        self.pending_sync = Some(PendingSync {
+            local_path: path.clone(),
+            binding,
+        });
+        self.request_password(path, cx);
+        true
+    }
+
+    /// Nobody waits for the vault any more that [`Self::fetch_shared_vault`]
+    /// is fetching.
+    pub(crate) fn stop_fetching(&mut self, cx: &mut Context<Self>) {
+        if matches!(
+            self.connect_flow,
+            Some(ConnectFlow::Downloading | ConnectFlow::Failed(_))
+        ) {
+            self.unwind_connect_flow();
+            cx.notify();
+        }
     }
 
     /// Bind an existing user-selected iCloud Drive file to a new local copy.
@@ -553,9 +684,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if self.is_unlocked_path(&local_path) {
-            self.connect_flow = Some(ConnectFlow::Failed(
-                "That local vault is already open.".into(),
-            ));
+            self.cannot_connect("That local vault is already open.".into());
             cx.notify();
             return;
         }
@@ -563,17 +692,18 @@ impl AppState {
             .parent()
             .is_some_and(crate::sync::icloud::is_icloud_item)
         {
-            self.connect_flow = Some(ConnectFlow::Failed(
+            self.cannot_connect(
                 "Choose a local destination outside iCloud Drive; FerrisPass keeps a separate working copy."
                     .into(),
-            ));
+            );
             cx.notify();
             return;
         }
 
-        let generation = self.connect_operations.advance();
+        let generation = self.begin_another_connection();
         self.connect_flow = Some(ConnectFlow::ICloudTransferring {
             message: "Downloading the encrypted vault from iCloud Drive…".into(),
+            publishes: false,
         });
         cx.notify();
         let operation_gate = self.connect_operations.clone();
@@ -599,23 +729,15 @@ impl AppState {
                     );
                 match result {
                     Ok(Some(result)) if current => {
-                        state.connect_operations.advance();
-                        state.connect_flow = None;
-                        state.overlay = Overlay::None;
-                        state.pending_sync = Some(PendingSync {
-                            local_path: local_path.clone(),
-                            binding: SyncBinding {
-                                config: result.config,
-                                access_token: result.access_token,
-                            },
-                        });
-                        state.request_password(local_path.clone(), cx);
+                        let binding = SyncBinding {
+                            config: result.config,
+                            access_token: result.access_token,
+                        };
+                        state.show_fetched_vault(local_path.clone(), binding, cx);
                     }
                     Ok(Some(_)) => state.push_recent(local_path.clone(), cx),
                     Ok(None) => {}
-                    Err(error) if current => {
-                        state.connect_flow = Some(ConnectFlow::Failed(error.to_string()));
-                    }
+                    Err(error) if current => state.connecting_failed(error.to_string()),
                     Err(_) => {}
                 }
                 cx.notify();
@@ -624,24 +746,38 @@ impl AppState {
         .detach();
     }
 
-    /// Copy the currently-open local vault to a new iCloud Drive location
-    /// while retaining the local file as the canonical working copy.
-    pub fn publish_active_to_icloud(&mut self, remote_path: PathBuf, cx: &mut Context<Self>) {
-        let (local_path, session) = match (&self.vault, self.active_vault_session_id) {
-            (VaultStatus::Open { path, .. }, Some(vault)) if self.sync.is_none() => (
-                path.clone(),
-                SyncSession {
-                    vault,
-                    binding: self.sync_binding_generation_for(path),
-                },
-            ),
-            _ => return,
+    /// Copy the unlocked local vault at `local_path` to a new iCloud Drive
+    /// location while retaining the local file as the canonical working copy.
+    ///
+    /// It need not be in front any more: while somebody chooses the place,
+    /// another window can bring another vault there.
+    pub fn publish_to_icloud(
+        &mut self,
+        local_path: PathBuf,
+        remote_path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sync_session_for(&local_path) else {
+            return;
         };
+        // It can have got a new sign-in while somebody chose the place.
+        if self.has_sync_binding_for(&local_path) || self.connects_for() == Some(&*local_path) {
+            return;
+        }
+        // The page that offered it is about the vault in front. When another
+        // one came there, it went, and by now the dialog can be about that.
+        let is_offered = matches!(self.connect_flow, Some(ConnectFlow::ICloudActions))
+            && self.is_active_vault(&local_path);
+        if !is_offered && self.connects_another(&local_path) {
+            self.leave_pending_notice(crate::tr!("vault_settings.another_connects"));
+            cx.notify();
+            return;
+        }
         if crate::sync::icloud::is_icloud_item(&local_path) {
-            self.connect_flow = Some(ConnectFlow::Failed(
-                "The open vault already lives in iCloud Drive. Open it through the iCloud provider and choose a separate local working copy."
-                    .into(),
-            ));
+            let vault = self.name_in_the_list(&local_path);
+            self.cannot_connect(
+                crate::tr!("vault_settings.connect.already_there", vault = vault).into(),
+            );
             cx.notify();
             return;
         }
@@ -650,9 +786,13 @@ impl AppState {
         };
         let generation = self.connect_operations.advance();
         self.connecting = Some((local_path.clone(), generation));
-        self.connect_flow = Some(ConnectFlow::ICloudTransferring {
-            message: "Publishing the encrypted vault to iCloud Drive…".into(),
-        });
+        if is_offered {
+            self.connect_flow = Some(ConnectFlow::ICloudTransferring {
+                message: "Publishing the encrypted vault to iCloud Drive…".into(),
+                publishes: true,
+            });
+        }
+        self.route_sync_status_for_session(&local_path, session, SyncStatus::Connecting);
         cx.notify();
         let operation_gate = self.connect_operations.clone();
         let task_local_path = local_path.clone();
@@ -677,7 +817,7 @@ impl AppState {
         .detach();
     }
 
-    /// Completion half of `publish_active_to_icloud`, kept out of the spawn
+    /// Completion half of `publish_to_icloud`, kept out of the spawn
     /// closure so a test can run the real callback body against a state where
     /// the user switched vaults meanwhile.
     ///
@@ -687,6 +827,9 @@ impl AppState {
     /// iCloud binding to whichever vault happened to be on screen. That
     /// vault's next save then uploaded its own bytes over this vault's
     /// remote file.
+    ///
+    /// The dialog is its own only while it says that a vault is published. It
+    /// can be closed by now, or never have been there.
     ///
     /// The result has the key of the bytes that went out. The master password
     /// can have changed since they were read, or just before.
@@ -718,22 +861,35 @@ impl AppState {
                 }
             }
             Err(error) if current => {
+                // It has no sync, as before.
+                self.route_sync_status_for_session(local_path, session, SyncStatus::Disconnected);
                 self.no_copy_came_about(local_path, session.vault);
-                self.connect_flow = Some(ConnectFlow::Failed(error.to_string()));
-                self.route_sync_status_for_session(
-                    local_path,
-                    session,
-                    SyncStatus::Failed(error.to_string()),
+                let vault = self.name_in_the_list(local_path);
+                let why = error.to_string();
+                let says = crate::tr!(
+                    "vault_settings.connect.not_copied",
+                    vault = vault,
+                    why = why
                 );
+                self.connecting_failed(says.into());
                 return;
             }
             Ok(_) | Err(_) => {}
         }
         // It is over, also if another vault is in front by now. The screen
         // goes with it, and nothing else that is open there.
-        self.connect_flow = None;
-        if matches!(self.overlay, Overlay::Connect) {
-            self.overlay = Overlay::None;
+        let is_shown = matches!(
+            self.connect_flow,
+            Some(ConnectFlow::ICloudTransferring {
+                publishes: true,
+                ..
+            })
+        );
+        if is_shown {
+            self.connect_flow = None;
+            if matches!(self.overlay, Overlay::Connect) {
+                self.overlay = Overlay::None;
+            }
         }
     }
 
@@ -747,6 +903,11 @@ impl AppState {
     fn finish_reconnect(&mut self, config: SyncConfig, token: AccessToken, cx: &mut Context<Self>) {
         let path = config.local_path.clone();
         let Some(session) = self.sync_session_for(&path) else {
+            self.give_up_connection();
+            if matches!(self.overlay, Overlay::Connect) {
+                self.overlay = Overlay::None;
+            }
+            cx.notify();
             return;
         };
         let generation = self.connect_operations.advance();
@@ -821,3 +982,6 @@ impl AppState {
         .detach();
     }
 }
+
+#[cfg(test)]
+mod tests;

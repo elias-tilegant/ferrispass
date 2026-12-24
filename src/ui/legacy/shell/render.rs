@@ -1,6 +1,8 @@
 //! Rendering: the body for the current state, the modal overlays, and the
 //! clipboard pill.
 
+use gpui::ExternalPaths;
+
 use super::*;
 use crate::app::services::activity::{self, ActivitySource};
 use crate::ui::ds::motion;
@@ -157,6 +159,11 @@ impl Render for AppShell {
         };
         Self::with_commands(root, cx)
             .track_focus(&self.focus_handle)
+            .on_drop(cx.listener(|shell, dropped: &ExternalPaths, window, cx| {
+                if let Some(file) = dropped.paths().first() {
+                    shell.open_vault_from_outside(file.clone(), window, cx);
+                }
+            }))
             .size_full()
             .relative()
             .overflow_hidden()
@@ -182,7 +189,7 @@ impl AppShell {
     /// interceptor sees a key before key bindings and text input do; a key
     /// listener on an element only gets the keys no action took, so it missed
     /// Cmd+C, the arrow keys and Return.
-    pub(super) fn count_key_presses(window: &Window, cx: &mut gpui::App) -> Subscription {
+    pub(crate) fn count_key_presses(window: &Window, cx: &mut gpui::App) -> Subscription {
         let this_window = window.window_handle();
         cx.intercept_keystrokes(move |_, window, cx| {
             if window.window_handle() == this_window {
@@ -198,7 +205,7 @@ impl AppShell {
     /// not input to FerrisPass. The listeners go on the window, painted by an
     /// empty canvas, rather than on an element: a dialog that blocks the
     /// pointer for everything below it would hide an element's listeners.
-    fn pointer_activity() -> impl gpui::IntoElement {
+    pub(crate) fn pointer_activity() -> impl gpui::IntoElement {
         gpui::canvas(
             |_, _, _| {},
             |_, _, window, _| {

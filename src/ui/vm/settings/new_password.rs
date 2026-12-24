@@ -2,16 +2,18 @@
 //! the fields, and how it went.
 //!
 //! `AppState::change_master_password` does it, and
-//! `AppState::password_change` says how it stands. The reason why a password is
-//! too easy comes from whoever judges it, with its own words.
+//! `AppState::password_change` says how it stands. Why a password is too easy is
+//! said as in the first start.
 
 use gpui::SharedString;
 
-use super::{say, touch_id};
+use super::{Note, Tone, say, touch_id};
 use crate::app::{PasswordChange, PasswordRefused, TouchIdAfterwards};
 use crate::keepass::SaveTrouble;
+use crate::keepass::master_password::TooEasy;
 use crate::tr;
 use crate::ui::vm::save::not_saved;
+use crate::ui::vm::start::too_easy;
 
 /// The field an error belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,11 +48,8 @@ pub fn typed_twice(new: &str, again: &str) -> Result<(), (Field, SharedString)> 
 }
 
 /// Why nothing was changed, and where that stands. `None` for the field when
-/// it is about none of them. `too_easy` words the reason of the judge.
-pub fn refused<R>(
-    why: PasswordRefused<R>,
-    too_easy: impl FnOnce(R) -> SharedString,
-) -> (Option<Field>, SharedString) {
+/// it is about none of them.
+pub fn refused(why: PasswordRefused<TooEasy>) -> (Option<Field>, SharedString) {
     match why {
         PasswordRefused::WrongPassword => {
             (Some(Field::Current), tr!("vault_settings.touch_id.wrong"))
@@ -60,7 +59,10 @@ pub fn refused<R>(
             Some(Field::New),
             tr!("vault_settings.new_password.the_same"),
         ),
-        PasswordRefused::TooEasy(reason) => (Some(Field::New), too_easy(reason)),
+        PasswordRefused::TooEasy(reason) => (
+            Some(Field::New),
+            say([too_easy(reason), tr!("start.own.add_words")]),
+        ),
         PasswordRefused::Running => (None, tr!("vault_settings.new_password.saving")),
         PasswordRefused::Locked => (
             None,
@@ -80,6 +82,9 @@ pub struct Now {
     pub locked: bool,
     /// It is, and changes to it that are not in its file wait there.
     pub unsaved_behind_the_lock: bool,
+    /// The main window asks about the file of the vault, and the change waits
+    /// for the answer.
+    pub asks_elsewhere: bool,
     pub touch_id: bool,
     pub touch_id_is_outdated: bool,
     /// Without a sensor Touch ID can only be turned off.
@@ -90,22 +95,31 @@ pub struct Now {
 
 /// How it went, in a sentence or two. Of what became of Touch ID and of the
 /// copy it says only what is still so.
-pub fn outcome(change: PasswordChange, now: &Now) -> SharedString {
+pub fn outcome(change: PasswordChange, now: &Now) -> Note {
     let touch_id = match change {
-        PasswordChange::Running => return tr!("vault_settings.new_password.saving"),
-        PasswordChange::Failed(trouble) => return failed(trouble, now),
+        // The question may be behind this window.
+        PasswordChange::Running if now.asks_elsewhere => {
+            return Note::of(Tone::Attention, tr!("vault_settings.new_password.asks"));
+        }
+        PasswordChange::Running => {
+            return Note::plain(tr!("vault_settings.new_password.saving"));
+        }
+        PasswordChange::Failed(trouble) => return Note::bad(failed(trouble, now)),
         PasswordChange::Done { touch_id } => touch_id,
     };
+    let mut tone = Tone::Good;
     let touch_id = match touch_id {
         TouchIdAfterwards::GoesOn if now.touch_id && !now.touch_id_is_outdated => {
             Some(tr!("vault_settings.new_password.touch_id_goes_on"))
         }
         TouchIdAfterwards::TurnedOff if !now.touch_id => {
+            tone = Tone::Attention;
             let off = tr!("vault_settings.new_password.touch_id_off");
             let again = || tr!("vault_settings.new_password.touch_id_again");
             Some(say([off].into_iter().chain(now.sensor.then(again))))
         }
         TouchIdAfterwards::KeepsTheOld if now.touch_id_is_outdated => {
+            tone = Tone::Attention;
             Some(touch_id::outdated(now.sensor))
         }
         _ => None,
@@ -114,7 +128,12 @@ pub fn outcome(change: PasswordChange, now: &Now) -> SharedString {
         .old_copy
         .map(|place| tr!("vault_settings.new_password.old_copy", place = place));
     let done = Some(tr!("vault_settings.new_password.done"));
-    say([done, copy, touch_id].into_iter().flatten())
+    // Nobody but the user knows whether there is one: `Act::PrintSheet`.
+    let sheet = Some(tr!("vault_settings.new_password.old_sheet"));
+    Note::of(
+        tone,
+        say([done, copy, touch_id, sheet].into_iter().flatten()),
+    )
 }
 
 /// Why the new password is not in the file, and what to do where trying again
@@ -163,12 +182,11 @@ mod tests {
 
     #[test]
     fn every_error_stands_at_its_field() {
-        let refused = |why| refused::<&str>(why, |reason| reason.into());
         let cases = [
             (PasswordRefused::WrongPassword, Some(Field::Current)),
             (PasswordRefused::Empty, Some(Field::New)),
             (PasswordRefused::TheSame, Some(Field::New)),
-            (PasswordRefused::TooEasy("On every list."), Some(Field::New)),
+            (PasswordRefused::TooEasy(TooEasy::Short), Some(Field::New)),
             (PasswordRefused::Running, None),
             (PasswordRefused::Locked, None),
         ];
@@ -179,7 +197,9 @@ mod tests {
             assert!(!said.contains(&sentence), "{sentence}");
             said.push(sentence);
         }
-        assert!(said.contains(&"On every list.".into()));
+        // Why, and what helps.
+        let easy = "It is still short. Add two or three words that do not belong together.";
+        assert!(said.contains(&easy.into()));
         assert!(typed_twice("a", "a").is_ok());
         assert_eq!(typed_twice("a", "b").unwrap_err().0, Field::Again);
     }
@@ -203,6 +223,8 @@ mod tests {
             ..on
         };
         let is_active = "The new master password is active now.";
+        let sheet = "An emergency sheet with the old password no longer unlocks this vault. \
+                     If you have one, make a new one.";
         for (touch_id, now, words) in [
             (NotUsed, off, ""),
             (GoesOn, on, " Touch ID works as before."),
@@ -233,23 +255,49 @@ mod tests {
             (KeepsTheOld, off, ""),
             (KeepsTheOld, on, ""),
         ] {
-            assert_eq!(done(touch_id, now), format!("{is_active}{words}"));
+            let said = done(touch_id, now);
+            assert_eq!(said.text, format!("{is_active}{words} {sheet}"));
+            // Touch ID is not what it was, and that is the user's to change.
+            let tone = if matches!(touch_id, TurnedOff | KeepsTheOld) && !words.is_empty() {
+                Tone::Attention
+            } else {
+                Tone::Good
+            };
+            assert_eq!(said.tone, tone, "{said:?}");
         }
         let old_copy = Now {
             old_copy: Some("SharePoint"),
             ..off
         };
         assert_eq!(
-            done(NotUsed, old_copy),
+            done(NotUsed, old_copy).text,
             format!(
-                "{is_active} Until the next sync the copy in SharePoint still has the old one."
+                "{is_active} Until the next sync the copy in SharePoint still has the old one. {sheet}"
             )
         );
         let failed = outcome(PasswordChange::Failed(SaveTrouble::NoRoom), &old_copy);
         assert_eq!(
             failed,
-            "Not saved. The disk is full. The password has not changed."
+            Note::bad("Not saved. The disk is full. The password has not changed.".into())
         );
+    }
+
+    /// While the main window asks which version stays, nothing is being saved.
+    #[test]
+    fn a_change_that_waits_for_an_answer_says_where() {
+        let running = |asks_elsewhere| {
+            let now = Now {
+                asks_elsewhere,
+                ..Now::default()
+            };
+            outcome(PasswordChange::Running, &now)
+        };
+        let saving = running(false);
+        assert_eq!(saving.tone, Tone::Plain);
+        assert_eq!(saving.text, "Saving the new master password…");
+        let asks = running(true);
+        assert_eq!(asks.tone, Tone::Attention);
+        assert!(asks.text.starts_with("In the main window"), "{asks:?}");
     }
 
     /// Where trying again is not enough, a change that failed says what to do,
@@ -262,7 +310,7 @@ mod tests {
                 locked,
                 ..Now::default()
             };
-            String::from(outcome(PasswordChange::Failed(trouble), &now))
+            String::from(outcome(PasswordChange::Failed(trouble), &now).text)
         };
         let both = "Not saved. The same thing was changed here and in the file. \
                     The password has not changed.";
@@ -295,7 +343,7 @@ mod tests {
             ..Now::default()
         };
         assert_eq!(
-            outcome(PasswordChange::Failed(SaveTrouble::OtherKey), &unsaved),
+            outcome(PasswordChange::Failed(SaveTrouble::OtherKey), &unsaved).text,
             format!("{other} Unlock the vault to see your changes, or discard them.")
         );
     }

@@ -708,6 +708,7 @@ fn nothing_ends_while_another_vault_is_being_connected(cx: &mut TestAppContext) 
     ) {
         return;
     }
+    let _keychain = crate::sync::tokens::fake::empty();
     let app = bench(&["one", "two", "three", "four"], cx);
     app.store_everything("one", cx);
     app.open("two", cx);
@@ -721,7 +722,10 @@ fn nothing_ends_while_another_vault_is_being_connected(cx: &mut TestAppContext) 
         (Some(ConnectFlow::Failed("no network".into())), None, true),
         (Some(ConnectFlow::Downloading), None, false),
         (
-            Some(ConnectFlow::ICloudTransferring { message }),
+            Some(ConnectFlow::ICloudTransferring {
+                message,
+                publishes: true,
+            }),
             None,
             false,
         ),
@@ -795,6 +799,56 @@ fn nothing_ends_while_another_vault_is_being_connected(cx: &mut TestAppContext) 
         assert_eq!(app.remove(name, cx), Ok(()));
     }
     assert_eq!(app.listed(cx), ["four"]);
+}
+
+/// Its dialog goes along, whichever page it shows, and does not lie over the
+/// vault that comes to the front.
+#[gpui::test]
+fn a_dialog_goes_with_the_vault_it_is_about(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "a_dialog_goes_with_the_vault_it_is_about") {
+        return;
+    }
+    let _keychain = crate::sync::tokens::fake::empty();
+    let publishes = ConnectFlow::ICloudTransferring {
+        message: String::new(),
+        publishes: true,
+    };
+    let steps = [
+        (ConnectFlow::Authorizing, true),
+        (ConnectFlow::Failed("expired".into()), true),
+        (publishes, false),
+    ];
+    for (step, signs_in) in steps {
+        for in_front in [true, false] {
+            let said = format!("{step:?}, in front: {in_front}");
+            let app = bench(&["one", "two"], cx);
+            for name in if in_front {
+                ["two", "one"]
+            } else {
+                ["one", "two"]
+            } {
+                app.open(name, cx);
+            }
+            let one = app.path("one");
+            app.state.update(cx, |state, _| {
+                state.overlay = Overlay::Connect;
+                state.connect_flow = Some(step.clone());
+                if signs_in {
+                    state.reconnect_target = Some(sharepoint(&one, "me@example.invalid"));
+                } else {
+                    let operation = state.connect_operations.advance();
+                    state.connecting = Some((one.clone(), operation));
+                }
+            });
+            assert_eq!(app.remove("one", cx), Ok(()), "{said}");
+            assert_eq!(app.in_front(cx), Some(app.path("two")), "{said}");
+            app.state.read_with(cx, |state, _| {
+                assert_eq!(state.overlay, Overlay::None, "{said}");
+                assert!(state.connect_flow.is_none(), "{said}");
+                assert!(state.connects_for().is_none(), "{said}");
+            });
+        }
+    }
 }
 
 /// A connection that wrote its settings just before the vault went leaves
@@ -1125,6 +1179,27 @@ fn the_settings_read_what_there_is(cx: &mut TestAppContext) {
     assert_eq!(rows, expected);
     cx.update(|cx| touch_id::set_mac_password(true, cx));
     assert!(cx.update(|cx| touch_id::Facts::read(&app.state, cx).mac_password));
+}
+
+/// That a vault was made on this Mac stands in a file with its path, and goes
+/// with it.
+#[gpui::test]
+fn nothing_remembers_where_it_was_made(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "nothing_remembers_where_it_was_made") {
+        return;
+    }
+    let app = bench(&["Work", "Home"], cx);
+    app.state.update(cx, |state, cx| {
+        for name in ["Work", "Home"] {
+            state.remember_new_vault(app.path(name), cx);
+        }
+    });
+    cx.run_until_parked();
+    app.remove("Work", cx).expect("it goes");
+    let kept = crate::app::start::made_here::MadeHere::load();
+    // A vault that is not in there is offered Touch ID at once.
+    assert!(kept.offers_touch_id(&app.path("Work")));
+    assert!(!kept.offers_touch_id(&app.path("Home")));
 }
 
 /// The sync comes back after the unlock, and before the provider has answered

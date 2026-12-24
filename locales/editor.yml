@@ -1,6 +1,6 @@
 _version: 2
-# The entry editor: what it says when the entry was changed elsewhere while
-# the editor was open.
+# The entry editor: what it says about a value while it is typed, and when the
+# entry was changed elsewhere while the editor was open.
 editor:
   # Instead of the editor, for an entry with very much in it.
   too_much:
@@ -27,6 +27,9 @@ editor:
     one_time_code:
       en: The one-time code was changed elsewhere too.
       de: Der Einmalcode wurde inzwischen auch woanders geändert.
+    expires:
+      en: The expiry date was changed elsewhere too.
+      de: Das Ablaufdatum wurde inzwischen auch woanders geändert.
     folder:
       en: The folder was changed elsewhere too.
       de: Der Ordner wurde inzwischen auch woanders geändert.
@@ -71,6 +74,181 @@ editor:
     hide_other:
       en: Hide the other value
       de: Den anderen Wert verbergen
+  # In front of the fields, and in the line that offers what can be added.
+  label:
+    website:
+      en: Website
+      de: Website
+    address:
+      en: Address
+      de: Adresse
+    # The app that opens a server: SSH, RDP or VNC.
+    connect_with:
+      en: Connect with
+      de: Verbinden mit
+    port:
+      en: Port
+      de: Port
+    # The app for remote access.
+    app:
+      en: App
+      de: Programm
+    portal:
+      en: Portal
+      de: Portal
+    user:
+      en: User
+      de: Benutzer
+    password:
+      en: Password
+      de: Passwort
+    sid:
+      en: SID
+      de: SID
+    role:
+      en: Role
+      de: Rolle
+    system_line:
+      en: System line
+      de: Systemlinie
+    server:
+      en: Server
+      de: Server
+    notes:
+      en: Notes
+      de: Notizen
+    # An entry that is nothing but a note, and its only field.
+    note:
+      en: Note
+      de: Notiz
+    valid_until:
+      en: Valid until
+      de: Gültig bis
+    tags:
+      en: Tags
+      de: Schlagwörter
+    own_field:
+      en: Custom field
+      de: Eigenes Feld
+    file:
+      en: File
+      de: Datei
+  # Under a field that was changed, and in the line above all fields.
+  check:
+    system_number:
+      en: Two digits, for example 00, or the whole port, for example 3200.
+      de: Zwei Ziffern, zum Beispiel 00, oder der ganze Port, zum Beispiel 3200.
+    code_not_key:
+      en: This is a code, not the key. The key is on the website next to the QR code, and it is longer.
+      de: Das ist ein Code, nicht der Schlüssel. Der steht auf der Website beim QR-Code und ist länger.
+    no_key:
+      en: That is not a key. It is on the website next to the QR code, as a long run of letters and digits or as a link.
+      de: Das ist kein Schlüssel. Er steht auf der Website beim QR-Code, als lange Folge aus Buchstaben und Ziffern oder als Link.
+    key_recognized:
+      en: Key recognized. Once saved, you can copy the code.
+      de: Schlüssel erkannt. Nach dem Sichern kannst du den Code kopieren.
+    launch_file:
+      en: The launch file for SAP GUI cannot carry & and =. FerrisPass can type the password in instead.
+      de: Die Startdatei für SAP GUI kann & und = nicht übernehmen. FerrisPass kann das Passwort stattdessen eintippen.
+    # What an SAP system lacks. The fields are named by the words below, and
+    # each of them is a button.
+    missing:
+      en: "Still missing to sign in: %{fields}."
+      de: Zum Anmelden fehlen noch %{fields}.
+    and:
+      en: "%{before} and %{last}"
+      de: "%{before} und %{last}"
+    # One that is missing alone. For the system number there is a standard
+    # message.
+    missing_one:
+      en: Only the %{field} is still missing to sign in.
+      de: Nur %{field} fehlt noch zum Anmelden.
+    alone:
+      server:
+        en: server
+        de: der Server
+      password:
+        en: password
+        de: das Passwort
+    name:
+      system_number:
+        en: system number
+        de: Systemnummer
+      server:
+        en: server
+        de: Server
+      password:
+        en: password
+        de: Passwort
+    all_there:
+      en: Everything is there to sign in.
+      de: Alles da zum Anmelden.
+  # A new password was made for an entry that had one. It is new only in
+  # FerrisPass: the website or the system still has the old one.
+  step:
+    # Under the password, before saving.
+    before:
+      en: After saving, change it %{place} too%{reason}.
+      de: Ändere es nach dem Sichern auch %{place}%{reason}.
+    # The reason for an SAP system. Empty for every other entry.
+    or_it_fails:
+      en: ", or it won't work there"
+      de: ", sonst gilt es dort nicht"
+    place:
+      website:
+        en: on the website
+        de: auf der Website
+      # A server, by its name.
+      host:
+        en: on %{name}
+        de: auf %{name}
+      # An SAP system, such as NHP 100.
+      system:
+        en: in %{name}
+        de: in %{name}
+      unknown:
+        en: where you sign in with it
+        de: dort, wo du dich damit anmeldest
+    kept:
+      en: The old one stays under Earlier versions.
+      de: Das bisherige bleibt unter Frühere Versionen.
+    kept_short:
+      en: The old one is kept.
+      de: Das bisherige bleibt erhalten.
+    lost:
+      en: This vault keeps no earlier versions. Once saved, the old password is gone, and you may still need it %{place}.
+      de: Dieser Tresor hebt keine früheren Versionen auf. Nach dem Sichern ist das bisherige Passwort weg, und vielleicht brauchst du es noch %{place}.
+    # Next to the entry, after saving, until somebody marks it as done.
+    after:
+      en: The new password is saved. Now change it %{place} too.
+      de: Das neue Passwort ist gesichert. Ändere es jetzt auch %{place}.
+    after_system:
+      en: "%{system} does not know the new password yet. Change it there right away, or signing in fails."
+      de: "%{system} kennt das neue Passwort noch nicht. Ändere es dort gleich, sonst scheitert das Anmelden."
+    # Why the button that signs in to an SAP system has to wait.
+    signing_in:
+      en: Uses the new password, which is not valid there yet.
+      de: Nimmt das neue Passwort, das dort noch nicht gilt.
+  file:
+    # After files were removed, before saving. Earlier versions is the name of
+    # the place where they are then.
+    kept:
+      one:
+        en: The removed file stays under Earlier versions.
+        de: Die entfernte Datei bleibt unter Frühere Versionen.
+      other:
+        en: The removed files stay under Earlier versions.
+        de: Die entfernten Dateien bleiben unter Frühere Versionen.
+    # Why a chosen file is not added to the entry.
+    too_large:
+      en: "'%{name}' is too large. A file in an entry can have up to %{limit}."
+      de: "'%{name}' ist zu groß. Eine Datei in einem Eintrag darf höchstens %{limit} haben."
+    not_a_file:
+      en: "'%{name}' is a folder. Compress it first, then add the file."
+      de: "'%{name}' ist ein Ordner. Komprimiere ihn zuerst und füge dann die Datei hinzu."
+    unreadable:
+      en: "FerrisPass can't read '%{name}'. It may be gone, or you may not be allowed to open it."
+      de: "FerrisPass kann '%{name}' nicht lesen. Vielleicht ist die Datei weg, oder du darfst sie nicht öffnen."
   # The entry was deleted while the editor was open. Nothing comes back
   # without a click.
   deleted:
@@ -109,3 +287,62 @@ editor:
   folder_renamed:
     en: This folder is called '%{folder}' by now. Save again to use your name.
     de: Dieser Ordner heißt inzwischen '%{folder}'. Sichere noch einmal, um deinen Namen zu nehmen.
+  # Under the password field: how strong it is, how long, and what it is made
+  # of. One that was typed or pasted is called weak or nothing, never strong.
+  password:
+    weak:
+      en: Weak
+      de: Schwach
+    medium:
+      en: Medium
+      de: Mittel
+    strong:
+      en: Strong
+      de: Stark
+    mixed:
+      one:
+        en: "%{strength}, %{count} character, mixed."
+        de: "%{strength}, %{count} Zeichen, gemischt."
+      other:
+        en: "%{strength}, %{count} characters, mixed."
+        de: "%{strength}, %{count} Zeichen, gemischt."
+    easy:
+      one:
+        en: "%{strength}, %{count} character, easy to type."
+        de: "%{strength}, %{count} Zeichen, abtippbar."
+      other:
+        en: "%{strength}, %{count} characters, easy to type."
+        de: "%{strength}, %{count} Zeichen, abtippbar."
+    characters:
+      one:
+        en: "%{strength}, %{count} character."
+        de: "%{strength}, %{count} Zeichen."
+      other:
+        en: "%{strength}, %{count} characters."
+        de: "%{strength}, %{count} Zeichen."
+    words:
+      one:
+        en: "%{strength}, %{count} word."
+        de: "%{strength}, %{count} Wort."
+      other:
+        en: "%{strength}, %{count} words."
+        de: "%{strength}, %{count} Wörter."
+    digits:
+      one:
+        en: "%{strength}, %{count} digit."
+        de: "%{strength}, %{count} Ziffer."
+      other:
+        en: "%{strength}, %{count} digits."
+        de: "%{strength}, %{count} Ziffern."
+    # Behind "Weak, 6 digits."
+    few_tries:
+      en: "%{what} Enough only where a few wrong tries lock the account."
+      de: "%{what} Das reicht nur, wo nach wenigen falschen Versuchen gesperrt wird."
+    # One that was typed or pasted and is not weak.
+    length:
+      one:
+        en: "%{count} character."
+        de: "%{count} Zeichen."
+      other:
+        en: "%{count} characters."
+        de: "%{count} Zeichen."

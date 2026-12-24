@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod assets;
 pub mod confirmed;
+pub mod editor;
 pub mod health;
 pub mod kinds;
 mod recents;
@@ -9,6 +10,7 @@ pub(crate) mod search;
 pub mod services;
 pub mod settings;
 pub mod shortcuts;
+pub mod start;
 mod state;
 pub mod sync_history;
 pub(crate) mod time;
@@ -20,12 +22,13 @@ pub use settings::AppSettings;
 pub use state::read;
 pub use state::{
     AnotherConnects, AppState, BiometricAttempt, BiometricLaunch, ConflictState, ConnectFlow,
-    CopyValueKind, EntryInVault, FaviconDownloadStatus, FileState, HealthStamp, HideError,
-    LibrarySelection, OpenVaultId, Overlay, PasswordChange, PasswordRefused, RemovalRefused,
-    SaveStatus, ShownEntry, SignInAfterwards, StoredForVault, SyncActivity, SyncBinding,
-    SyncFailure, SyncNeeds, SyncOverview, SyncQuestion, SyncStage, SyncStatus, SyncTone,
-    SyncTrouble, TouchIdAfterwards, TouchIdRefused, UnlockPrompt, UnlockedVault, VaultBrowserModel,
-    VaultHealth, VaultIcons, VaultPasswords, VaultStatus, VaultSummary, VaultSync, VaultToCheck,
+    CopyValueKind, EditorSave, EditorState, EntryInVault, FaviconDownloadStatus, FileState,
+    HealthStamp, HideError, LibrarySelection, OpenVaultId, Overlay, PasswordChange,
+    PasswordRefused, PreviousCopy, RemovalRefused, SaveStatus, ShownEntry, SignInAfterwards,
+    StoredForVault, SyncActivity, SyncBinding, SyncFailure, SyncNeeds, SyncOverview, SyncQuestion,
+    SyncStage, SyncStatus, SyncTone, SyncTrouble, TouchIdAfterwards, TouchIdRefused, UnlockPrompt,
+    UnlockedVault, VaultBrowserModel, VaultHealth, VaultIcons, VaultPasswords, VaultStatus,
+    VaultSummary, VaultSync, VaultToCheck,
 };
 pub use sync_history::{SyncChangeKind, SyncHistoryEntry};
 
@@ -33,8 +36,8 @@ use crate::ui::AppShell;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::windows::main;
 use gpui::{
-    App, AppContext as _, Context, Entity, QuitMode, SharedString, Styled as _, TitlebarOptions,
-    WeakEntity, WindowBounds, WindowOptions, px, size,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, QuitMode, SharedString, Styled as _,
+    TitlebarOptions, WeakEntity, WindowBounds, WindowOptions, px, size,
 };
 use gpui_component::{ActiveTheme as _, Root};
 use services::settings::SettingsStore;
@@ -90,8 +93,7 @@ pub(crate) fn with_shared_shell<R>(
 /// The window survives the hide, so this only has to re-open one if something
 /// unexpected destroyed it. An open quick access panel does not count as one.
 pub fn show_main_window(cx: &mut App) {
-    let there = actions::main_window(cx).is_some_and(|main| cx.windows().contains(&main));
-    if !there
+    if open_window(cx).is_none()
         && let Some(state) = cx
             .try_global::<SharedAppState>()
             .map(|shared| shared.0.clone())
@@ -106,6 +108,11 @@ pub fn show_main_window(cx: &mut App) {
     }
 }
 
+/// The main window, if it is there, on the screen or not.
+fn open_window(cx: &App) -> Option<AnyWindowHandle> {
+    actions::main_window(cx).filter(|main| cx.windows().contains(main))
+}
+
 const APP_NAME: &str = "FerrisPass";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -117,6 +124,7 @@ pub fn run() {
     // Cmd+W locks the vault and closes the window without ending the process,
     // so clicking the Dock icon has to bring it back.
     application.on_reopen(show_main_window);
+    let incoming = services::incoming::listen(&application);
 
     application.run(|cx| {
         // Asked first: macOS says it only while it hands out the launch.
@@ -159,6 +167,7 @@ pub fn run() {
         share_state(&app_state, cx);
         services::menubar::install(app_state.clone(), cx);
         open_main_window(cx, app_state, startup_settings.window, on_screen);
+        services::incoming::install(incoming, cx);
     });
 }
 
@@ -219,6 +228,14 @@ fn open_main_window(
         });
 
     cx.spawn(async move |cx| {
+        // Somebody may ask twice before the window is there. A second one would
+        // have a second lock screen, and nothing would lead to the first.
+        if let Some(there) = cx.update(|cx| open_window(cx)) {
+            if on_screen {
+                let _ = there.update(cx, |_, window, _| window.activate_window());
+            }
+            return;
+        }
         let options = main_window_options(window_bounds, least, titlebar, on_screen);
         cx.open_window(options, |window, cx| {
             window.on_window_should_close(cx, actions::request_window_close);
@@ -305,6 +322,31 @@ mod tests {
         let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
         assert_eq!(cx.update(|cx| cx.windows()), [main], "a second one opened");
         assert_eq!(cx.update(|cx| cx.active_window()), Some(main));
+    }
+
+    /// Two clicks in the Dock before the window is there, or one while a login
+    /// still makes it off the screen.
+    #[gpui::test]
+    fn two_requests_open_one_window(cx: &mut TestAppContext) {
+        cx.update(keep_in_memory);
+        let (state, _) =
+            panel::tests::open_app_without_a_window(cx, &[panel::tests::entry("Salesforce")]);
+        for at_login in [true, false] {
+            cx.update(|cx| {
+                match at_login {
+                    true => open_main_window(cx, state.clone(), None, false),
+                    false => show_main_window(cx),
+                }
+                show_main_window(cx);
+            });
+            cx.run_until_parked();
+            let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
+            assert_eq!(cx.update(|cx| cx.windows()), [main]);
+            assert_eq!(cx.update(|cx| cx.active_window()), Some(main));
+            main.update(cx, |_, window, _| window.remove_window())
+                .expect("the window");
+            cx.run_until_parked();
+        }
     }
 
     /// The quick access panel is a window too, and used to pass for the main

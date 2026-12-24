@@ -22,6 +22,7 @@ use crate::app::ConnectFlow;
 use crate::app::actions::CancelUnlock;
 use crate::sync::auth::DeviceCodeChallenge;
 use crate::sync::graph::DriveItemHit;
+use crate::tr;
 use crate::ui::app_shell::AppShell;
 use crate::ui::icons::AppIcon;
 use crate::ui::palette;
@@ -36,6 +37,19 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
         .connect_flow()
         .cloned()
         .unwrap_or(ConnectFlow::PickProvider);
+
+    // Another window can have brought another vault to the front since.
+    let state = shell.state().read(cx);
+    let about = state
+        .connects_for()
+        .filter(|vault| state.current_vault_path().as_deref() != Some(*vault))
+        .map(|vault| {
+            let vault = state.name_in_the_list(vault);
+            div()
+                .debug_selector(|| "connects-another-vault".into())
+                .text_sm()
+                .child(tr!("vault_settings.connect.for_vault", vault = vault))
+        });
 
     let (step_index, body) = match &flow {
         ConnectFlow::PickProvider => (1usize, render_pick_provider(cx)),
@@ -53,7 +67,7 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
             render_picking(shell, results, query, *loading, error.as_deref(), cx),
         ),
         ConnectFlow::Downloading => (3, render_downloading(cx)),
-        ConnectFlow::ICloudTransferring { message } => (3, render_icloud_transferring(message)),
+        ConnectFlow::ICloudTransferring { message, .. } => (3, render_icloud_transferring(message)),
         ConnectFlow::Failed(msg) => (1, render_failed(msg, cx)),
     };
 
@@ -85,6 +99,7 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
                             step_index,
                             cx,
                         ))
+                        .children(about)
                         .child(body),
                 )
                 .child(footer(cx)),
@@ -671,7 +686,7 @@ fn render_failed(msg: &str, cx: &mut Context<AppShell>) -> AnyElement {
             "back-to-providers",
             cx,
             |state, cx| {
-                state.connect_flow_set(ConnectFlow::PickProvider, cx);
+                state.begin_connect_flow(cx);
             },
         )))
         .into_any_element()

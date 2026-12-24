@@ -1727,7 +1727,9 @@ impl EntryInput {
             notes: self.notes,
             tags: self.tags,
             otp: Zeroizing::new(self.otp),
+            expires: None,
             custom_fields: convert_custom(self.custom_fields)?,
+            files: Vec::new(),
         })
     }
 }
