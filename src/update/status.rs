@@ -6,11 +6,12 @@
 //! row + future menu-bar indicator - and they all need to stay in sync
 //! across `cx.notify()`.
 
-use super::info::UpdateInfo;
+use super::info::{Trouble, UpdateInfo};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum UpdateStatus {
-    /// No check has run yet, or the last check returned "up to date".
+    /// Nothing is going on: no check has run since the start, or the last one
+    /// found nothing newer. `LastLook` knows which.
     #[default]
     Idle,
     /// A background check is in flight. UI shows a subtle spinner in the
@@ -26,12 +27,34 @@ pub enum UpdateStatus {
     /// New version is in place on disk; the running process needs to
     /// restart for it to take effect. UI prompts "Restart now".
     ReadyToRestart(UpdateInfo),
-    /// Last attempt failed. The string is a human-readable reason; the
-    /// flow drops back to `Idle` on the next user-initiated check.
-    Failed(String),
+    /// The last look got no answer it could use. `reason` is the English
+    /// text of the error.
+    LookFailed { trouble: Trouble, reason: String },
+    /// `info` could not be installed. This version goes on running.
+    InstallFailed {
+        info: UpdateInfo,
+        trouble: Trouble,
+        reason: String,
+        /// The release changed after somebody said yes to it, so trying again
+        /// starts with a look.
+        release_changed: bool,
+    },
 }
 
 impl UpdateStatus {
+    /// Whether nobody knows which version is on the disk. It stays like this
+    /// until FerrisPass starts again: another look or another try would take
+    /// away the one place that says where the copy of the app is.
+    pub fn is_unresolved(&self) -> bool {
+        matches!(
+            self,
+            Self::InstallFailed {
+                trouble: Trouble::Unresolved { .. },
+                ..
+            }
+        )
+    }
+
     /// Convenience for "should the welcome banner be shown right now".
     pub fn has_visible_update(&self) -> bool {
         matches!(

@@ -166,6 +166,10 @@ pub fn init() {
 const CATALOGUES: &[(&str, &str)] = &[
     ("a11y.yml", include_str!("../../locales/a11y.yml")),
     ("action.yml", include_str!("../../locales/action.yml")),
+    (
+        "app_settings.yml",
+        include_str!("../../locales/app_settings.yml"),
+    ),
     ("bundle.yml", include_str!("../../locales/bundle.yml")),
     ("common.yml", include_str!("../../locales/common.yml")),
     ("editor.yml", include_str!("../../locales/editor.yml")),

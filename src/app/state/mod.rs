@@ -20,7 +20,7 @@ use crate::keepass::{
 use crate::sync::auth::{AccessToken, DeviceCodeChallenge};
 use crate::sync::config::SyncConfig;
 use crate::sync::graph::DriveItemHit;
-use crate::update::{UpdateInfo, UpdateStatus};
+use crate::update::{LastLook, UpdateInfo, UpdateStatus};
 use chrono::{DateTime, Local};
 use gpui::{AppContext as _, Context};
 use keepass::{DatabaseKey, db::Database};
@@ -38,6 +38,7 @@ mod binding;
 mod browse;
 mod connect;
 mod failed_saves;
+mod launch_file;
 mod lock;
 mod mutate;
 mod open;
@@ -322,6 +323,8 @@ pub struct AppState {
     /// Checking → Available → Downloading → ReadyToRestart on the happy path.
     /// Drives the welcome banner + the Settings → Updates row.
     update_status: UpdateStatus,
+    /// The last look for updates that got an answer.
+    last_update_look: Option<LastLook>,
     /// Release notes for the currently-running version, loaded from the
     /// post-update handoff file. Used by Settings → "View What's New" even
     /// after the one-shot startup overlay has been dismissed.
@@ -727,6 +730,7 @@ impl Default for AppState {
             recents: Vec::new(),
             favicon_status: FaviconDownloadStatus::default(),
             update_status: UpdateStatus::default(),
+            last_update_look: None,
             whats_new_info: None,
             parked: HashMap::new(),
             parked_order: Vec::new(),

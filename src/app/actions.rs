@@ -3,6 +3,7 @@ use gpui_component::WindowExt as _;
 
 use super::services::lock::{self, LockReason};
 use super::services::settings::SettingsStore;
+use super::services::terminal_command;
 use super::state::QuitWaits;
 use crate::tr;
 
@@ -91,6 +92,9 @@ actions!(
         RestartToUpdate,
         OpenWhatsNew,
         OpenAbout,
+        /// Put the command `ferrispass-cli` where Terminal finds it. In the
+        /// app menu for as long as it is not there.
+        InstallTerminalCommand,
         SyncNow,
         DownloadFavicons,
         NewEntry,
@@ -218,7 +222,11 @@ pub(crate) fn main_window(cx: &App) -> Option<AnyWindowHandle> {
 
 /// Shows `message` in `window`, the main window when one is in hand, or else
 /// in the main window. Without a main window the message is dropped.
-fn notify_main_window(window: Option<&mut Window>, message: impl Into<SharedString>, cx: &mut App) {
+pub(crate) fn notify_main_window(
+    window: Option<&mut Window>,
+    message: impl Into<SharedString>,
+    cx: &mut App,
+) {
     let message = message.into();
     if let Some(window) = window {
         window.push_notification(message, cx);
@@ -476,6 +484,8 @@ pub fn init(cx: &mut App) {
         crate::ui::windows::panel::open(cx);
     });
 
+    cx.on_action(|_: &InstallTerminalCommand, cx: &mut App| terminal_command::install(cx));
+
     cx.on_action(|_: &RestartToUpdate, cx: &mut App| {
         if block_lifecycle_action_while_saving(None, cx) {
             return;
@@ -536,6 +546,8 @@ pub fn init(cx: &mut App) {
     }
 
     install_app_menus(cx);
+    let command = terminal_command::CommandService::handle(cx);
+    cx.observe(&command, |_, cx| install_app_menus(cx)).detach();
 }
 
 /// The quick access panel's keys. They come after the GPUI Kit's, which
@@ -638,16 +650,9 @@ pub fn bind_main_window_keys(cx: &mut App) {
 /// and the same action dispatches still work - the items are simply not
 /// rendered in a system menu bar.
 fn install_app_menus(cx: &mut App) {
+    let app_menu = app_menu(cx);
     cx.set_menus([
-        Menu::new("FerrisPass").items([
-            MenuItem::action("About FerrisPass", OpenAbout),
-            MenuItem::separator(),
-            MenuItem::action("Settings…", OpenSettings),
-            MenuItem::separator(),
-            MenuItem::action("Lock Vault", LockVault),
-            MenuItem::separator(),
-            MenuItem::action("Quit FerrisPass", Quit),
-        ]),
+        app_menu,
         Menu::new("File").items([
             // No "New Vault…" here: the flow is not built, and a menu item
             // that answers with a toast is a menu that lies.
@@ -702,13 +707,64 @@ fn install_app_menus(cx: &mut App) {
     ]);
 }
 
+/// The menu with the name of the app. The command for Terminal is on it until
+/// it is installed; from then on the settings have a row to remove it.
+fn app_menu(cx: &mut App) -> Menu {
+    let command = terminal_command::CommandService::handle(cx);
+    let offer = command
+        .read(cx)
+        .is_on_offer()
+        .then(|| MenuItem::action(tr!("app_settings.terminal.menu"), InstallTerminalCommand));
+    Menu::new("FerrisPass").items(
+        [
+            MenuItem::action("About FerrisPass", OpenAbout),
+            MenuItem::separator(),
+            MenuItem::action("Settings…", OpenSettings),
+        ]
+        .into_iter()
+        .chain(offer)
+        .chain([
+            MenuItem::separator(),
+            MenuItem::action("Lock Vault", LockVault),
+            MenuItem::separator(),
+            MenuItem::action("Quit FerrisPass", Quit),
+        ]),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::services::clipboard::ClipboardService;
+    use crate::app::services::terminal_command::fake::{self as terminal, Disk};
     use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
     use crate::platform::secure_input::{self, fake::FakeApi};
     use gpui::TestAppContext;
+
+    fn offers_the_command(cx: &mut TestAppContext) -> bool {
+        cx.update(app_menu)
+            .items
+            .iter()
+            .any(|item| matches!(item, MenuItem::Action { action, .. } if action.partial_eq(&InstallTerminalCommand)))
+    }
+
+    #[gpui::test]
+    fn the_app_menu_offers_the_command_until_it_is_installed(cx: &mut TestAppContext) {
+        terminal::reset(Disk::Free);
+        cx.update(init);
+        assert!(offers_the_command(cx));
+        cx.update(|cx| cx.dispatch_action(&InstallTerminalCommand));
+        cx.run_until_parked();
+        assert_eq!(terminal::asked(), 1);
+        assert!(!offers_the_command(cx));
+
+        terminal::put(Disk::SomethingElse);
+        cx.update(terminal_command::look_again);
+        assert!(offers_the_command(cx), "the way to learn what is there");
+        terminal::put(Disk::Unavailable);
+        cx.update(terminal_command::look_again);
+        assert!(!offers_the_command(cx));
+    }
 
     /// Cmd+Q, the Quit menu item and "Restart to update" let go of secure
     /// event input before macOS is asked to quit, the way they clear the

@@ -7,6 +7,7 @@ pub mod registry;
 mod search;
 pub mod services;
 pub mod settings;
+pub mod shortcuts;
 mod state;
 pub mod sync_history;
 pub(crate) mod time;
@@ -80,17 +81,19 @@ pub(crate) fn with_shared_shell<R>(
     Some(shell.update(cx, f))
 }
 
-/// Bring the window back after Cmd+W hid it. Also what a Dock click does.
+/// Bring the window back after Cmd+W hid it. Also what a Dock click does, and
+/// what shows it for the first time after a login opened FerrisPass.
 /// The window survives the hide, so this only has to re-open one if something
-/// unexpected destroyed it.
+/// unexpected destroyed it. An open quick access panel does not count as one.
 pub fn show_main_window(cx: &mut App) {
-    if cx.windows().is_empty()
+    let there = actions::main_window(cx).is_some_and(|main| cx.windows().contains(&main));
+    if !there
         && let Some(state) = cx
             .try_global::<SharedAppState>()
             .map(|shared| shared.0.clone())
     {
         let saved = SettingsStore::handle(cx).read(cx).get().window;
-        open_main_window(cx, state, saved);
+        open_main_window(cx, state, saved, true);
     }
     cx.activate(true);
     // Activating the app neither picks a window nor restores a minimized one.
@@ -112,6 +115,8 @@ pub fn run() {
     application.on_reopen(show_main_window);
 
     application.run(|cx| {
+        // Asked first: macOS says it only while it hands out the launch.
+        let on_screen = starts_on_screen();
         let fonts = assets::font_bytes();
         if !fonts.is_empty()
             && let Err(error) = cx.text_system().add_fonts(fonts)
@@ -149,14 +154,24 @@ pub fn run() {
         // the Dock against the same state, rather than restarting the app.
         share_state(&app_state, cx);
         services::menubar::install(app_state.clone(), cx);
-        open_main_window(cx, app_state, startup_settings.window);
+        open_main_window(cx, app_state, startup_settings.window, on_screen);
     });
 }
 
+/// Whether somebody opened FerrisPass and not the login.
+fn starts_on_screen() -> bool {
+    !crate::platform::login_item::opened_at_login()
+}
+
+/// Opens the main window. Without `on_screen` it is made and not shown, as
+/// after Cmd+W: at login nobody asked for a window, but the shortcuts, sync and
+/// Auto-Type need the one shell that lives in it. Nothing asks for Touch ID
+/// before the window is in front (`schedule_automatic_biometric_unlock`).
 fn open_main_window(
     cx: &mut App,
     app_state: Entity<AppState>,
     saved: Option<crate::app::settings::WindowBoundsSetting>,
+    on_screen: bool,
 ) {
     let new_shape = main::new_main_window();
     // A saved size and position, when it still makes sense. Anything smaller
@@ -200,14 +215,8 @@ fn open_main_window(
         });
 
     cx.spawn(async move |cx| {
-        let window_options = WindowOptions {
-            window_bounds: Some(window_bounds),
-            window_min_size: Some(size(px(least.0), px(least.1))),
-            titlebar: Some(titlebar),
-            ..WindowOptions::default()
-        };
-
-        cx.open_window(window_options, |window, cx| {
+        let options = main_window_options(window_bounds, least, titlebar, on_screen);
+        cx.open_window(options, |window, cx| {
             window.on_window_should_close(cx, actions::request_window_close);
             // The app-level handlers act on this window, not on whichever
             // window is key, which can be the quick access panel.
@@ -221,16 +230,90 @@ fn open_main_window(
     .detach();
 }
 
+fn main_window_options(
+    bounds: WindowBounds,
+    least: (f32, f32),
+    titlebar: TitlebarOptions,
+    on_screen: bool,
+) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(bounds),
+        window_min_size: Some(size(px(least.0), px(least.1))),
+        titlebar: Some(titlebar),
+        focus: on_screen,
+        show: on_screen,
+        ..WindowOptions::default()
+    }
+}
+
 /// What `run` does to bring up the main window, for tests: share `state` the
 /// way `run` does and open the main window on it.
 #[cfg(test)]
 pub(crate) fn open_main_window_for_test(cx: &mut App, state: Entity<AppState>) {
     share_state(&state, cx);
-    open_main_window(cx, state, None);
+    open_main_window(cx, state, None, true);
 }
 
 /// The same without the window.
 #[cfg(test)]
 pub(crate) fn share_state_for_test(cx: &mut App, state: Entity<AppState>) {
     share_state(&state, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::app::services::settings::keep_in_memory;
+    use crate::platform::login_item::fake as login_item;
+    use crate::ui::windows::panel;
+
+    /// Opened at login: the window is made and stays off the screen, and the
+    /// shell in it does its work.
+    #[gpui::test]
+    fn a_login_leaves_the_main_window_off_the_screen(cx: &mut TestAppContext) {
+        login_item::reset();
+        assert!(starts_on_screen());
+        login_item::open_at_login();
+        assert!(!starts_on_screen());
+
+        let bounds = WindowBounds::Windowed(gpui::Bounds::default());
+        let options = |on_screen| {
+            let titlebar = TitlebarOptions::default();
+            main_window_options(bounds, main::LEAST_SIZE, titlebar, on_screen)
+        };
+        let shown = options(true);
+        assert!(shown.show && shown.focus);
+        let hidden = options(false);
+        assert!(!hidden.show && !hidden.focus);
+
+        cx.update(keep_in_memory);
+        let (state, _) =
+            panel::tests::open_app_without_a_window(cx, &[panel::tests::entry("Salesforce")]);
+        cx.update(|cx| open_main_window(cx, state, None, false));
+        cx.run_until_parked();
+        assert!(cx.update(|cx| with_shared_shell(cx, |_, _| ())).is_some());
+        assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+
+        cx.update(show_main_window);
+        cx.run_until_parked();
+        let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
+        assert_eq!(cx.update(|cx| cx.windows()), [main], "a second one opened");
+        assert_eq!(cx.update(|cx| cx.active_window()), Some(main));
+    }
+
+    /// The quick access panel is a window too, and used to pass for the main
+    /// window when that was gone.
+    #[gpui::test]
+    fn an_open_panel_does_not_stand_for_the_main_window(cx: &mut TestAppContext) {
+        cx.update(keep_in_memory);
+        panel::tests::open_app_without_a_window(cx, &[panel::tests::entry("Salesforce")]);
+        cx.update(panel::open);
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+        cx.update(show_main_window);
+        cx.run_until_parked();
+        assert!(cx.update(|cx| actions::main_window(cx)).is_some());
+    }
 }

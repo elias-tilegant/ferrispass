@@ -7,6 +7,8 @@
 
 pub mod activation;
 pub mod key_repeat;
+pub mod keyboard;
+pub mod login_item;
 pub mod secret_fd;
 pub mod secure_input;
 pub mod status_item;
