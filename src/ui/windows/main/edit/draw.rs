@@ -319,7 +319,11 @@ impl Form<'_> {
             return EditBar::asks(
                 "edit-bar",
                 shape,
-                tr!("main.edit.save_first"),
+                if editor.asks_about_the_rest {
+                    tr!("main.edit.save_rest_first")
+                } else {
+                    tr!("main.edit.save_first")
+                },
                 discard().keys("cmd-backspace"),
                 QuietVerb::new("edit-keep", tr!("main.edit.keep_editing"))
                     .short(tr!("main.edit.keep_editing_short"))
@@ -346,7 +350,15 @@ impl Form<'_> {
             let save = self.save_button();
             return EditBar::failed("edit-bar", shape, count, short, discard(), close, save);
         }
-        let cancel = QuietVerb::new("edit-cancel", tr!("main.edit.cancel"))
+        // A save that runs is not canceled any more.
+        let (cancel, close) = (tr!("main.edit.cancel"), tr!("main.edit.close"));
+        let (words, others) = if editor.closes(self.main.state.read(self.cx)) {
+            (close, cancel)
+        } else {
+            (cancel, close)
+        };
+        let cancel = QuietVerb::new("edit-cancel", words)
+            .as_wide_as(others)
             .on_click(self.answers(Answer::Leave));
         EditBar::new("edit-bar", shape, count, short, cancel, self.save_button())
     }

@@ -1,0 +1,302 @@
+//! Leaving while the file is being written. Nothing that is on its way can be
+//! taken back then, so no word may say that it is, and what somebody types on
+//! top of it is asked about for itself.
+
+use gpui::{ClickEvent, EntityInputHandler as _};
+
+use super::*;
+use crate::app::EditorState;
+use crate::keepass::EntryDraft;
+use crate::ui::ds::components::main_window::heard;
+
+const NAME: EntryField = EntryField::Title;
+
+impl MainView {
+    fn saves(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.answer(Answer::Save, None, window, cx);
+        assert_eq!(self.form_state(), EditorState::OnItsWay);
+    }
+
+    fn form_state(&self) -> EditorState {
+        self.editor.as_ref().expect("the form is open").state
+    }
+
+    fn name_is(&self) -> String {
+        let editor = self.editor.as_ref().expect("the form is open");
+        editor.session.text(NAME).to_string()
+    }
+
+    /// Types at the end of the name, or puts `text` in its place.
+    fn types(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.editor.as_ref().expect("the form is open");
+        let line = editor.at(&Editor::name()).and_then(|field| field.line());
+        line.expect("the name").clone().update(cx, |state, cx| {
+            state.replace_text_in_range(None, text, window, cx);
+        });
+    }
+
+    fn goes_to(&mut self, key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick(key, window, cx);
+        assert!(self.asks_to_save());
+    }
+
+    fn save_has_the_keyboard(&self, window: &Window) -> bool {
+        let editor = self.editor.as_ref().expect("the form is open");
+        editor.focus.save.is_focused(window)
+    }
+}
+
+/// The question has its answer. While the file is written nothing asks any
+/// more, and no key discards what is on its way.
+#[gpui::test]
+fn the_question_goes_once_it_is_answered(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let alarm = app.id(cx, "Alarm");
+    app.with(cx, |view, window, cx| view.goes_to(&alarm, window, cx));
+    app.wait(cx, QUESTION_RESTS);
+    app.with(cx, |view, window, cx| {
+        view.saves(window, cx);
+        assert!(!view.asks_to_save());
+        assert!(view.save_has_the_keyboard(window));
+        // A second answer comes too late.
+        view.answer(Answer::Discard, Some(&ClickEvent::default()), window, cx);
+        assert!(view.is_editing());
+    });
+    assert_eq!(app.shown(cx), Some(alarm), "they get there");
+    assert!(!app.is_editing(cx));
+    assert_eq!(saved.titles(), ["Alarm", "MailboxX", "Savings"]);
+}
+
+/// Whoever types on during a save and leaves is asked about that alone.
+/// "Discard" takes it away at once, and what was saved gets into the file.
+#[gpui::test]
+fn discard_takes_away_what_was_typed_since(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let alarm = app.id(cx, "Alarm");
+    app.with(cx, |view, window, cx| {
+        view.saves(window, cx);
+        view.types("Y", window, cx);
+        view.goes_to(&alarm, window, cx);
+        let editor = view.editor.as_ref().expect("the form is open");
+        assert!(editor.asks_about_the_rest, "the question says so");
+        view.discard_changes(window, cx);
+        assert!(!view.asks_to_save());
+        assert_eq!(view.name_is(), "MailboxX");
+        assert!(view.save_has_the_keyboard(window));
+    });
+    assert_eq!(app.shown(cx), Some(alarm), "they get there");
+    assert!(!app.is_editing(cx));
+    assert_eq!(saved.titles(), ["Alarm", "MailboxX", "Savings"]);
+}
+
+/// The save fails after that. The form is there with what was saved last and
+/// says why, and nobody goes anywhere.
+#[gpui::test]
+fn a_save_that_fails_after_discard_keeps_what_was_saved(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    let mailbox = app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let alarm = app.id(cx, "Alarm");
+    app.with(cx, |view, window, cx| {
+        view.saves(window, cx);
+        view.types("Y", window, cx);
+        view.goes_to(&alarm, window, cx);
+        view.discard_changes(window, cx);
+    });
+    assert!(app.form(cx, Editor::failure).is_some());
+    assert_eq!(app.value(cx, NAME), "MailboxX");
+    assert_eq!(app.input(cx, NAME), "MailboxX");
+    assert_eq!(app.shown(cx), Some(mailbox));
+    assert_eq!(app.titles(cx), ["Alarm", "MailboxX", "Savings"]);
+    app.with(cx, |view, window, _| {
+        assert!(view.save_has_the_keyboard(window));
+    });
+}
+
+/// The save fails while somebody is asked about what they typed since. The
+/// question goes for the reason, and the form has all of it.
+#[gpui::test]
+fn a_save_that_fails_under_the_question_loses_nothing(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let alarm = app.id(cx, "Alarm");
+    app.with(cx, |view, window, cx| {
+        view.saves(window, cx);
+        view.types("Y", window, cx);
+        view.goes_to(&alarm, window, cx);
+    });
+    assert!(!app.asks_to_save(cx));
+    assert!(app.form(cx, Editor::failure).is_some());
+    assert_eq!(app.value(cx, NAME), "MailboxXY");
+    app.with(cx, |view, window, _| {
+        assert!(view.save_has_the_keyboard(window));
+    });
+}
+
+/// The file has the save before anybody has answered. What was typed since is
+/// still not saved, so the question stays, and `key` does what it says.
+fn the_question_outlives_the_save(key: &str, name: &str, cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let alarm = app.id(cx, "Alarm");
+    app.with(cx, |view, window, cx| {
+        view.saves(window, cx);
+        view.types("Y", window, cx);
+        view.goes_to(&alarm, window, cx);
+    });
+    assert_eq!(app.form(cx, |form| form.state), EditorState::InFile);
+    assert!(app.asks_to_save(cx));
+    assert!(app.focus_of(cx, |focus| &focus.keep));
+    app.answers(cx, key);
+    assert_eq!(app.shown(cx), Some(alarm));
+    assert!(!app.is_editing(cx));
+    assert_eq!(saved.titles(), ["Alarm", name, "Savings"]);
+}
+
+#[gpui::test]
+fn the_rest_can_be_discarded_after_the_save(cx: &mut TestAppContext) {
+    the_question_outlives_the_save("cmd-backspace", "MailboxX", cx);
+}
+
+#[gpui::test]
+fn the_rest_can_be_saved_after_the_save(cx: &mut TestAppContext) {
+    the_question_outlives_the_save("cmd-s", "MailboxXY", cx);
+}
+
+/// Nobody is asked about a letter that is gone again.
+#[gpui::test]
+fn what_was_typed_and_deleted_is_not_asked_about(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let alarm = app.id(cx, "Alarm");
+    app.with(cx, |view, window, cx| {
+        view.saves(window, cx);
+        view.types("Y", window, cx);
+        let name = view.editor.as_ref().and_then(|it| it.at(&Editor::name()));
+        let line = name.and_then(|field| field.line()).expect("the name");
+        line.clone().update(cx, |state, cx| {
+            state.set_value("MailboxX", window, cx);
+        });
+        view.pick(&alarm, window, cx);
+        assert!(!view.is_editing() && !view.asks_to_save());
+    });
+    assert_eq!(app.shown(cx), Some(alarm));
+}
+
+/// The entry is opened again while its save still runs. "Discard" gets there
+/// as well once the file has it.
+#[gpui::test]
+fn a_form_that_is_opened_during_a_save_can_be_left(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    let mailbox = app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let alarm = app.id(cx, "Alarm");
+    app.with(cx, |view, window, cx| {
+        view.saves(window, cx);
+        view.answer(Answer::Leave, None, window, cx);
+        assert!(!view.is_editing());
+        let session = view.state.read(cx).open_editor(mailbox.as_str());
+        view.begin(session.expect("the entry"), window, cx);
+        assert_eq!(view.form_state(), EditorState::OnItsWay);
+        view.types("Y", window, cx);
+        view.goes_to(&alarm, window, cx);
+        view.discard_changes(window, cx);
+        assert!(!view.asks_to_save());
+    });
+    assert!(!app.is_editing(cx));
+    assert_eq!(app.shown(cx), Some(alarm));
+    assert_eq!(saved.titles(), ["Alarm", "MailboxX", "Savings"]);
+}
+
+/// "Cancel" would not be true during a save, so the verb is "Close", also for
+/// VoiceOver. Nothing moves when it changes, and a press that was meant for
+/// "Cancel" does nothing.
+#[gpui::test]
+fn a_save_that_runs_is_closed_and_not_canceled(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let bar = |cx: &mut TestAppContext| {
+        let mut window = app.see(cx);
+        let said = heard::in_a_frame(&mut window);
+        let of = |word: &str| said.iter().any(|it| it.name == word);
+        let width = window.debug_bounds("fp-edit-verbs").expect("the bar");
+        (of("Cancel"), of("Close"), width.size.width)
+    };
+    let (cancel, close, before) = bar(cx);
+    assert!(cancel && !close);
+    app.wait(cx, QUESTION_RESTS);
+    app.window
+        .update(cx, |_, window, cx| {
+            app.view.update(cx, |view, cx| {
+                view.saves(window, cx);
+                let click = ClickEvent::default();
+                view.answer(Answer::Leave, Some(&click), window, cx);
+                assert!(view.is_editing(), "it was for \"Cancel\"");
+            });
+        })
+        .expect("the window");
+    let (cancel, close, during) = bar(cx);
+    assert_eq!(app.form(cx, |form| form.state), EditorState::OnItsWay);
+    assert!(close && !cancel);
+    assert_eq!(during, before, "the verbs stay where they are");
+    // Escape is for what is there now.
+    app.with(cx, |view, window, cx| {
+        view.answer(Answer::Leave, None, window, cx);
+        assert!(!view.is_editing());
+    });
+    assert_eq!(saved.titles(), ["Alarm", "MailboxX", "Savings"]);
+}
+
+/// A save fails, and a sync puts another password over the one from here. The
+/// folder of that save still waits for the file, so the bar says "not saved"
+/// as before. "Close" asks all the same: the vault does not have everything.
+#[gpui::test]
+fn whoever_leaves_is_asked_when_a_sync_took_a_part(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Savings");
+    let bank = app.form(cx, |form| form.session.folder().to_string());
+    app.leave_the_editor(cx);
+    for sync_comes in [false, true] {
+        let key = app.edit_entry(cx, "Mailbox");
+        app.go(cx, EntryField::Password);
+        app.typed(cx, "mine");
+        app.with(cx, |view, window, cx| {
+            let editor = view.editor.as_mut().expect("the form is open");
+            editor.session.set_folder(&bank);
+            view.form_changed(window, cx);
+        });
+        app.keys(cx, "cmd-s");
+        let state = |cx: &mut TestAppContext| app.form(cx, |form| form.state);
+        assert!(matches!(state(cx), EditorState::NotSaved(_)));
+        if sync_comes {
+            app.state.update(cx, |state, cx| {
+                let theirs = |fields: &mut EntryDraft| {
+                    fields.password = "theirs".to_string().into();
+                };
+                state.pretend_a_sync_came(key.as_str(), theirs, cx);
+            });
+            cx.run_until_parked();
+            assert!(matches!(state(cx), EditorState::NotSaved(_)));
+        }
+        app.wait(cx, QUESTION_RESTS);
+        app.with(cx, |view, window, cx| {
+            view.answer(Answer::Close, None, window, cx);
+            assert_eq!(view.asks_to_save(), sync_comes);
+            assert_eq!(view.is_editing(), sync_comes);
+        });
+    }
+}

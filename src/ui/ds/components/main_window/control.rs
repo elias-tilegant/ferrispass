@@ -493,6 +493,7 @@ pub struct QuietVerb {
     chevron: Option<FpIcon>,
     expanded: Option<bool>,
     short: Option<SharedString>,
+    as_wide_as: Option<SharedString>,
     narrow: bool,
     wordless: bool,
     busy: bool,
@@ -514,6 +515,7 @@ impl QuietVerb {
             chevron: None,
             expanded: None,
             short: None,
+            as_wide_as: None,
             narrow: false,
             wordless: false,
             busy: false,
@@ -526,6 +528,13 @@ impl QuietVerb {
     /// fit. VoiceOver reads the label, and a tooltip shows it.
     pub fn short(mut self, words: impl Into<SharedString>) -> Self {
         self.short = Some(words.into());
+        self
+    }
+
+    /// At least as wide as with `words`, which stand there at other times. So
+    /// nothing moves when they change.
+    pub fn as_wide_as(mut self, words: impl Into<SharedString>) -> Self {
+        self.as_wide_as = Some(words.into());
         self
     }
 
@@ -711,7 +720,21 @@ impl QuietVerb {
                 this.hover(move |style| style.bg(hover).text_color(primary))
             })
             .children(self.icon.map(|icon| drawn(icon, IconSize::Standard16)))
-            .children((!self.wordless).then(|| CutValue::at_end(label).or(fewer)))
+            .children((!self.wordless).then(|| {
+                let words = CutValue::at_end(label).or(fewer).into_any_element();
+                let Some(others) = self.as_wide_as else {
+                    return words;
+                };
+                let others = div().h_0().overflow_hidden().invisible().child(others);
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w(px(0.))
+                    .items_center()
+                    .child(words)
+                    .child(others)
+                    .into_any_element()
+            }))
             // The chevron stands 2 closer than a word would, on both sides.
             // Its box is that much smaller: a negative margin would be left
             // out of the width the verb asks for.

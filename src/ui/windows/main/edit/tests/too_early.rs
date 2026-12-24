@@ -21,6 +21,13 @@ impl App {
         self.form(cx, |form| form.state)
     }
 
+    fn asked(&self, cx: &mut TestAppContext) -> answer::Asked {
+        self.view.read_with(cx, |view, cx| {
+            let editor = view.editor.as_ref().expect("the editor is open");
+            editor.asked(view.state.read(cx))
+        })
+    }
+
     /// A sync puts another name over what was saved here.
     fn a_sync_replaces(&self, cx: &mut TestAppContext, key: &EntryKey) {
         self.state.update(cx, |state, cx| {
@@ -113,13 +120,13 @@ fn a_failed_save_that_is_replaced_is_news(cx: &mut TestAppContext) {
 fn a_second_failure_is_read_first(cx: &mut TestAppContext) {
     let app = open(cx, family());
     app.fails_to_save(cx, "Mailbox");
-    let first = app.form(cx, Editor::asked);
+    let first = app.asked(cx);
     app.answers(cx, "cmd-s");
     assert!(app.has_failed(cx));
     app.keys(cx, "escape");
     assert!(app.is_editing(cx), "it was pressed before that");
     // Also when it fails so quickly that no frame is drawn in between.
-    assert!(app.form(cx, Editor::asked) != first);
+    assert!(app.asked(cx) != first);
     app.answers(cx, "escape");
     assert!(!app.is_editing(cx));
 }

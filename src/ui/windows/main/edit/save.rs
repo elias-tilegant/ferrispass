@@ -76,7 +76,7 @@ impl Editor {
 
     /// What has to happen before this can be saved.
     fn missing(&self) -> Option<Calm> {
-        if self.state == EditorState::OnItsWay {
+        if self.is_on_its_way() {
             return Some(Calm::OnItsWay);
         }
         let unready = self.session.unready();
@@ -225,6 +225,7 @@ impl MainView {
                 if let Some(id) = id {
                     self.password_saved(&id, cx);
                 }
+                self.leaves_after_the_save(window, cx);
                 self.lay_out_form(window, cx);
                 self.look_at_the_save(window, cx);
             }
@@ -348,6 +349,12 @@ impl MainView {
         let was_asked_about = std::mem::replace(&mut editor.is_asked_about, is_asked_about);
         let is_answered = was_asked_about && !is_asked_about;
         editor.state = state.editor_state(&mut editor.session);
+        // A sync can put something else in the place of a part of a save that
+        // still waits for the file. Only the form has that part then, as if
+        // somebody had just typed it.
+        if editor.session.is_unsaved() && !editor.is_in_the_vault(state) {
+            editor.touched = true;
+        }
         match editor.state {
             EditorState::OnItsWay => {}
             // The view hears of the lock as well and forgets everything. This
@@ -357,23 +364,33 @@ impl MainView {
                 let goes_on = editor.goes_on(cx);
                 match editor.saving.take() {
                     Some(saving) if goes_on => {
-                        // Half a letter took no question back yet.
-                        editor.asks = None;
-                        self.keep_the_keyboard(window, cx);
+                        // Whoever types on stays, also with half a letter that
+                        // the form has not heard of yet. A question about what
+                        // they typed since is still open.
+                        editor.then = None;
                         self.say_what_became_of(&saving.done, cx);
                     }
                     Some(saving) => self.saved(&saving, window, cx),
-                    None => {}
+                    // The save was that of a form that is closed. Whoever
+                    // opened the entry again has given up what they typed.
+                    None => {
+                        if let Some(then) = editor.then.take().filter(|_| !goes_on) {
+                            self.close_editor(window, cx);
+                            then(self, window, cx);
+                        }
+                    }
                 }
             }
             EditorState::NotSaved(_) => {
                 let is_news = !matches!(before, EditorState::NotSaved(_));
-                if is_news && editor.saving.is_some() {
+                let was_asked = editor.asks.is_some();
+                if is_news && (was_asked || editor.saving.is_some()) {
                     editor.times_asked += 1;
-                    editor.asks = None;
+                    editor.stays();
                     editor.scroll.set_offset(gpui::Point::default());
-                    // Somebody who typed on stays where they are.
-                    if !editor.touched {
+                    // Somebody who typed on stays where they are, unless that
+                    // was at the question, which is gone.
+                    if was_asked || !editor.touched {
                         window.focus(&editor.focus.save, cx);
                     }
                 }
@@ -390,9 +407,10 @@ impl MainView {
             EditorState::Replaced { .. } => {
                 editor.saving = None;
                 if before != editor.state {
+                    let was_asked = editor.asks.is_some();
                     editor.times_asked += 1;
-                    editor.asks = None;
-                    if before == EditorState::OnItsWay && !editor.touched {
+                    editor.stays();
+                    if before == EditorState::OnItsWay && (was_asked || !editor.touched) {
                         editor.scroll.set_offset(gpui::Point::default());
                         window.focus(&editor.focus.save, cx);
                     }
@@ -419,7 +437,7 @@ impl MainView {
         self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
         self.draw_all(cx);
         self.say_what_became_of(&saving.done, cx);
-        if let Some(then) = editor.asks.take() {
+        if let Some(then) = editor.then.take().or(editor.asks.take()) {
             then(self, window, cx);
             return;
         }

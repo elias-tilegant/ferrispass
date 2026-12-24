@@ -884,7 +884,10 @@ impl MainView {
             editor.say_in_gray(narrow, window, cx);
         }
         editor.mask(window, cx);
-        let (asked, now) = (editor.asked(), cx.background_executor().now());
+        let (asked, now) = (
+            editor.asked(self.state.read(cx)),
+            cx.background_executor().now(),
+        );
         editor.bar_shown.shows(Some(asked), QUESTION_RESTS, now);
     }
 

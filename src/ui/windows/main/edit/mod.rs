@@ -40,10 +40,10 @@ use zeroize::Zeroizing;
 
 use super::MainView;
 use super::on_screen::Drawn;
-use crate::app::EditorState;
 use crate::app::editor::{EditKind, EditSession, FormField, Slot};
 use crate::app::read::SnapshotId;
 use crate::app::services::settings::SettingsStore;
+use crate::app::{AppState, EditorState};
 use crate::domain::FaviconImage;
 use crate::i18n::current_language;
 use crate::keepass::password_rule::PasswordRule;
@@ -156,6 +156,11 @@ pub(super) struct Editor {
     key_is_spent: bool,
     /// Where somebody wants to go, while they are asked whether to save.
     asks: Option<Then>,
+    /// The question came up during a save. It is about what was typed since.
+    asks_about_the_rest: bool,
+    /// Where they go once the save that runs is in the file. They have been
+    /// asked and have answered.
+    then: Option<Then>,
     questions: Vec<FieldQuestion>,
     /// The entry was deleted while it was edited.
     deleted: Option<Deleted>,
@@ -272,6 +277,8 @@ impl Editor {
             open: None,
             key_is_spent: false,
             asks: None,
+            asks_about_the_rest: false,
+            then: None,
             questions: Vec::new(),
             deleted: None,
             times_asked: 0,
@@ -420,14 +427,36 @@ impl Editor {
     fn is_changed_by_hand(&mut self) {
         self.touched = true;
         self.refused = None;
+        self.stays();
+    }
+
+    /// Whoever wanted to go elsewhere does not any more.
+    fn stays(&mut self) {
         self.asks = None;
+        self.then = None;
     }
 
     /// Whether closing the editor now would lose something. What was saved
     /// and is not in the file yet stays in the vault, and a new entry has a
     /// name from the search that nobody typed in here.
-    fn would_lose(&self) -> bool {
+    fn would_lose(&self, state: &AppState) -> bool {
+        self.may_lose() && (self.odd_date.is_some() || !self.is_in_the_vault(state))
+    }
+
+    /// The same for who cannot look into the vault. It is also true when
+    /// somebody has typed something and deleted it again since the last save.
+    fn may_lose(&self) -> bool {
         self.touched && (self.session.is_unsaved() || !self.changes().is_empty())
+    }
+
+    /// Whether the vault has what is in the form, and only the file does not.
+    fn is_in_the_vault(&self, state: &AppState) -> bool {
+        self.session.is_unsaved() && state.vault_has_all_of(&self.session)
+    }
+
+    /// Whether a save is on its way to the file.
+    fn is_on_its_way(&self) -> bool {
+        self.state == EditorState::OnItsWay
     }
 }
 

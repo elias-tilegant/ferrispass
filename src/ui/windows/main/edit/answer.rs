@@ -13,7 +13,7 @@ use std::time::Instant;
 use gpui::{App, ClickEvent, Context, Window};
 
 use super::{Editor, MainView};
-use crate::app::EditorState;
+use crate::app::{AppState, EditorState};
 use crate::keepass::{Deleted, EntryField};
 
 /// What somebody says with a verb, or with its key.
@@ -36,6 +36,8 @@ pub(in crate::ui::windows::main) enum Answer {
 pub(super) struct Asked {
     /// Whether to save before leaving.
     first: bool,
+    /// The verb is "Close", as it is during a save, and not "Cancel".
+    closes: bool,
     failed: bool,
     /// A sync took what was saved out of the vault, and the next save writes
     /// it over what is there now.
@@ -57,9 +59,16 @@ impl Asked {
 }
 
 impl Editor {
-    pub(super) fn asked(&self) -> Asked {
+    /// Whether leaving takes nothing back: all there is has been saved, and is
+    /// on its way to the file.
+    pub(super) fn closes(&self, state: &AppState) -> bool {
+        self.is_on_its_way() && !self.would_lose(state)
+    }
+
+    pub(super) fn asked(&self, state: &AppState) -> Asked {
         Asked {
             first: self.asks.is_some(),
+            closes: self.closes(state),
             failed: self.trouble().is_some(),
             replaced: matches!(self.state, EditorState::Replaced { .. }),
             deleted: self.deleted.as_ref().map(std::mem::discriminant),
@@ -107,7 +116,7 @@ impl MainView {
         let Some(editor) = &self.editor else {
             return false;
         };
-        let asked = editor.asked();
+        let asked = editor.asked(self.state.read(cx));
         let at = match click {
             // Both halves of a double click are meant for what was there at
             // the first, however slow somebody has set theirs.

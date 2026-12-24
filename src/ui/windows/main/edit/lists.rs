@@ -210,7 +210,7 @@ impl MainView {
         editor.open = Some(open);
         editor.made_in_the_list = false;
         // Who looks for another folder does not leave either.
-        editor.asks = None;
+        editor.stays();
         self.draw_page(cx);
     }
 

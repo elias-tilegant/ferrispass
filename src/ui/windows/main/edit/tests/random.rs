@@ -75,6 +75,14 @@ struct Run {
 /// The place of the notes in [`Look`].
 const NOTES: usize = 4;
 
+/// The ids by what the entries say. By themselves they are in another order
+/// each time, and a run could not be repeated.
+fn in_order(entries: &BTreeMap<String, Look>) -> Vec<String> {
+    let mut entries: Vec<_> = entries.iter().collect();
+    entries.sort_by_key(|(_, look)| *look);
+    entries.into_iter().map(|(id, _)| id.clone()).collect()
+}
+
 impl Run {
     /// Every entry of the open vault that is not in the trash.
     fn stored(&self, cx: &mut TestAppContext) -> BTreeMap<String, Look> {
@@ -141,6 +149,14 @@ impl Run {
             .read_with(cx, |view, _| view.editor.as_ref().map(|form| form.number))
     }
 
+    /// The folder the vault has an entry in.
+    fn folder_of(&self, id: &str, cx: &mut TestAppContext) -> Option<String> {
+        self.app.state.update(cx, |state, _| {
+            let opened = state.document_for_test().open_entry(id)?;
+            Some(opened.group_id().to_string())
+        })
+    }
+
     fn would_lose(&self, cx: &mut TestAppContext) -> bool {
         self.app
             .view
@@ -149,7 +165,7 @@ impl Run {
 
     /// A sync can come at any time, also under a dialog or a question.
     fn a_sync_comes(&mut self, cx: &mut TestAppContext) -> May {
-        let ids: Vec<_> = self.in_file.keys().cloned().collect();
+        let ids = in_order(&self.in_file);
         let entry = self.app.view.read_with(cx, |view, _| {
             let entry = view.editor.as_ref().and_then(|form| form.entry.clone());
             entry.map(|entry| entry.as_str().to_string())
@@ -219,7 +235,7 @@ impl Run {
                 self.done.push("a new entry".into());
                 self.app.keys(cx, "cmd-n");
             } else {
-                let ids: Vec<_> = self.stored(cx).into_keys().collect();
+                let ids = in_order(&self.stored(cx));
                 let id = self.dice.of(&ids);
                 self.done.push(format!("edit {id}"));
                 self.app.with(cx, |view, window, cx| {
@@ -246,9 +262,14 @@ impl Run {
                 _ => May::Nothing,
             };
         }
-        let step = self.dice.below(34);
-        self.done.push(step.to_string());
         let app = &self.app;
+        // Without a password there is no die and no rule to press.
+        let has_a_password = app.form(cx, |form| form.at(&EntryField::Password.into()).is_some());
+        let step = match self.dice.below(34) {
+            13 | 17 if !has_a_password => 21,
+            step => step,
+        };
+        self.done.push(step.to_string());
         match step {
             0..=4 => {
                 let letter = self.dice.of(&["a", "b", "7", "X"]);
@@ -361,7 +382,7 @@ impl Run {
             }),
             _ => {
                 // Somebody wants to see another entry.
-                let ids: Vec<_> = self.stored(cx).into_keys().collect();
+                let ids = in_order(&self.stored(cx));
                 let id = self.dice.of(&ids);
                 app.with(cx, |view, window, cx| {
                     let key = EntryKey::new(view.session.expect("a vault").session(), &id);
@@ -443,17 +464,18 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
             let half = run.half_typed(cx);
             let could_lose = was_editing && run.would_lose(cx);
             let entry = was_editing.then(|| run.app.form(cx, |form| form.entry.clone()));
+            let place =
+                was_editing.then(|| run.app.form(cx, |form| form.session.folder().to_string()));
             let may = run.step(cx);
             let after = run.stored(cx);
             let done = &run.done;
             let form_now = run.form(cx);
             if form_now != form {
                 let is_over = match &may {
-                    May::Nothing => false,
                     May::Save | May::Discard => true,
-                    // A failed save is over once the vault has what is in the
-                    // form anyway.
-                    May::Sync(_) => {
+                    // After a save that failed the vault has what is in the
+                    // form, and nobody has to be asked.
+                    May::Nothing | May::Sync(_) => {
                         let entry = entry.iter().flatten().next();
                         let stored = entry.and_then(|entry| after.get(entry.as_str()));
                         let is_there = |stored: &Look, look: &Look| {
@@ -462,12 +484,15 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                             })
                         };
                         let both = stored.zip(look.as_ref());
-                        half.is_empty() && both.is_some_and(|(a, b)| is_there(a, b))
+                        half.is_empty()
+                            && both.is_some_and(|(a, b)| is_there(a, b))
+                            && entry.and_then(|entry| run.folder_of(entry.as_str(), cx)) == place
                     }
                 };
                 assert!(!could_lose || is_over, "it is lost: {done:?}");
             }
             let opened = (form_now.is_some() && form_now != form).then(|| run.form_look(cx));
+            let is_saved = may == May::Save && after != before;
             match may {
                 May::Nothing => assert!(after == before, "the vault changed: {done:?}"),
                 May::Sync(id) => {
@@ -503,9 +528,9 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                         run.synced && look[at] == run.opened[at] && old == Some(&saved[at])
                     };
                     if half.is_empty() {
-                        let is_right = |at| saved[at] == look[at] || is_kept(at);
-                        let all = (0..look.len()).all(is_right);
-                        assert!(all, "not what was in the form: {done:?}");
+                        let is_right = |at: &usize| saved[*at] == look[*at] || is_kept(*at);
+                        let wrong = (0..look.len()).find(|at| !is_right(at));
+                        assert_eq!(wrong, None, "not what was in the form: {done:?}");
                     }
                     for at in half.iter().flatten() {
                         assert!(saved[*at].contains('^'), "half a letter: {done:?}");
@@ -516,6 +541,9 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
             if there.exists() {
                 run.in_file = run.stored(cx);
             }
+            // The form goes on from what the vault has after a save.
+            let goes_on = is_saved && form_now.is_some() && form_now == form;
+            let opened = opened.or_else(|| goes_on.then(|| run.form_look(cx)));
             if let Some(opened) = opened {
                 (run.opened, run.synced) = (opened, false);
             }
