@@ -67,7 +67,7 @@ fn a_second_file_with_a_name_gets_another_one() {
         ("README", &["README"], "README 2"),
         (".env", &[".env"], ".env 2"),
     ] {
-        let file = file(name, "x").with_free_name(taken.iter().copied());
+        let file = file(name, "x").with_free_name(|name| taken.contains(&name));
         assert_eq!(file.name(), expected);
     }
 }
@@ -139,6 +139,122 @@ fn many_files_nobody_touched_are_not_compared_with_each_other() {
     };
     let (many, more) = (best_of_five(1_000), best_of_five(10_000));
     assert!(more < 40 * many, "{more:?} after {many:?}");
+}
+
+/// How long the fastest of five rounds of `ask` takes.
+fn best_of_five(ask: impl Fn()) -> std::time::Duration {
+    let round = |_| {
+        let start = std::time::Instant::now();
+        ask();
+        start.elapsed()
+    };
+    (0..5).map(round).min().expect("five rounds")
+}
+
+/// The same with files somebody touched.
+#[test]
+fn many_files_are_merged_by_their_names() {
+    let merge = |count: usize| {
+        let numbered = |number: usize| match number {
+            1 => file("a", ""),
+            _ => file(&format!("a {number}"), ""),
+        };
+        let files: Vec<_> = (1..=count).map(numbered).collect();
+        let without_the_last = files[..count - 1].to_vec();
+        let new = [file("a", "new")];
+        best_of_five(|| {
+            let writes = merge_files(&files, &without_the_last, &files);
+            assert_eq!((writes.removed.len(), writes.added.len()), (1, 0));
+            // The first free number is behind all the others.
+            let writes = merge_files(&[], &new, &files);
+            assert_eq!(names(&writes.added), [format!("a {}", count + 1)]);
+            let mut left = files.clone();
+            merge_files(&files, &[], &files).apply_to(&mut left);
+            assert!(left.is_empty());
+        })
+    };
+    let (many, more) = (merge(1_000), merge(10_000));
+    assert!(more < 40 * many, "{more:?} after {many:?}");
+}
+
+/// The vault can have one large file under many names, and it is read again
+/// for each merge. Looked at once for each name, it would hang the app.
+#[test]
+fn a_file_under_many_names_is_compared_once() {
+    let under = |names: usize| {
+        let contents = Arc::new(Zeroizing::new(vec![b'x'; 20_000_000]));
+        let name = |number: usize| EntryFile {
+            name: number.to_string(),
+            contents: Arc::clone(&contents),
+        };
+        (0..names).map(name).collect::<Vec<_>>()
+    };
+    let (opened, current) = (under(1_000), under(1_000));
+    let once = best_of_five(|| assert!(opened[0].contents == current[0].contents));
+    let merged = best_of_five(|| {
+        let writes = merge_files(&opened, &opened[1..], &current);
+        assert_eq!((writes.removed.len(), writes.added.len()), (1, 0));
+    });
+    assert!(merged < 50 * once, "{merged:?} after {once:?}");
+    // Nothing is compared with itself.
+    let untouched = best_of_five(|| {
+        assert!(merge_files(&opened, &opened.clone(), &current).is_empty());
+    });
+    assert!(untouched < 50 * once, "{untouched:?} after {once:?}");
+}
+
+/// What [`merge_files`] does, without a thought for how long it takes.
+fn merge_plainly(opened: &[EntryFile], mine: &[EntryFile], current: &[EntryFile]) -> FileWrites {
+    let mut writes = FileWrites::default();
+    let mut taken = Vec::new();
+    for file in current {
+        if opened.contains(file) && !mine.contains(file) {
+            writes.removed.push(file.name.clone());
+        } else {
+            taken.push(file.name.clone());
+        }
+    }
+    for file in mine {
+        if opened.contains(file) || current.contains(file) {
+            continue;
+        }
+        let mut name = file.name.clone();
+        for number in 2.. {
+            if !taken.contains(&name) {
+                break;
+            }
+            name = format!("{} {number}", file.name);
+        }
+        taken.push(name.clone());
+        let contents = Arc::clone(&file.contents);
+        writes.added.push(EntryFile { name, contents });
+    }
+    writes
+}
+
+proptest::proptest! {
+    /// Few names and few contents, so that they often meet.
+    #[test]
+    fn files_are_merged_as_if_each_was_looked_at(
+        versions in proptest::collection::vec(
+            proptest::collection::btree_map("a( [2-4])?|b", "[xy]", 0..5), 3,
+        ),
+    ) {
+        let files = |version: &std::collections::BTreeMap<String, String>| {
+            let files = version.iter().map(|(name, contents)| file(name, contents));
+            files.collect::<Vec<_>>()
+        };
+        let [opened, mine, current] = [0, 1, 2].map(|at| files(&versions[at]));
+        let writes = merge_files(&opened, &mine, &current);
+        proptest::prop_assert!(writes == merge_plainly(&opened, &mine, &current));
+        let mut merged = current;
+        let new: Vec<_> = writes.added.clone();
+        writes.apply_to(&mut merged);
+        proptest::prop_assert!(new.iter().all(|file| merged.contains(file)));
+        let mut one_each = names(&merged);
+        one_each.dedup();
+        proptest::prop_assert_eq!(one_each.len(), merged.len());
+    }
 }
 
 #[test]

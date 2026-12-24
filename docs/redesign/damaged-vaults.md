@@ -28,7 +28,7 @@ The rules for new code that reads a vault:
 | an address the browser opens | `web_url` in `src/ui/vm/panel.rs`. It is written as `website` in `src/domain/web_address.rs` has read it, never as somebody typed it: macOS reads some addresses in another way and would open another host than the one on the screen |
 | what kind of address it is, and its host | `website` in `src/domain/web_address.rs`, and `read` there for any other address. `parsed` there is for both. They refuse an address that is too long, that has something invisible in it, or that has a space in a login. The host would come from one part of it and the browser would go by another, or nobody would see it, so such an address has no host on the screen and is not opened |
 | a sign nobody sees | `shows_nothing` in `src/domain/unseen.rs` for the ends of a text, and `shows_nothing_alone` beside it for the question whether anything in it can be seen. The first leaves the sign that makes a heart red |
-| the files of an entry | `VaultDocument::held_files`, which copies a file once however many names it has, and `are_too_large` beside it before anything is copied once for each name. |
+| the files of an entry | `VaultDocument::held_files`, which copies a file once however many names it has, and `are_too_large` beside it before anything is copied once for each name. `merge_files` finds them by name and compares two contents once |
 | a secret that shows | `line_of_a_secret` in `src/ui/shown.rs`, which leaves no copy behind |
 | sorting by title | `sort_by_cached_key` with `search::by_title` |
 | an icon from a vault | `src/custom_icon.rs`, which draws every icon again as a small picture |
