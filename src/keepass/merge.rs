@@ -45,6 +45,8 @@ use crate::keepass::repository::{
     STANDARD_FIELDS, collect_custom_fields, find_entry_id, find_group_id,
 };
 
+#[cfg(test)]
+mod measure;
 pub mod words;
 
 pub use words::FieldName;
