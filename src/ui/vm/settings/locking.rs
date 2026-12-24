@@ -382,7 +382,10 @@ mod tests {
             ..facts()
         };
         let copying = never.copying();
-        assert_eq!(read(&copying.sentence), "[Never] clear what you copied");
+        assert_eq!(
+            read(&copying.sentence),
+            "[Never] clear what you copied after a time"
+        );
         assert_eq!(
             copying.about,
             "A copied password stays on the clipboard until you copy something else or FerrisPass locks."
@@ -393,7 +396,7 @@ mod tests {
         german(|| {
             assert_eq!(
                 read(&never.copying().sentence),
-                "[Nie] löschen, was du kopiert hast"
+                "[Nie] Kopiertes nach einer Zeit löschen"
             );
             assert_eq!(
                 read(&facts().copying().sentence),

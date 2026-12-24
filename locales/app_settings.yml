@@ -291,8 +291,8 @@ app_settings:
       de: Kopiertes löschen nach %{time}
     # Only for whoever chose it before it was taken away.
     never:
-      en: "%{never} clear what you copied"
-      de: "%{never} löschen, was du kopiert hast"
+      en: "%{never} clear what you copied after a time"
+      de: "%{never} Kopiertes nach einer Zeit löschen"
     label:
       en: Time until what you copied is cleared
       de: Zeit, nach der Kopiertes gelöscht wird
@@ -327,8 +327,12 @@ app_settings:
       en: Press it while the sign-in window is in front.
       de: Drück es, wenn das Fenster zum Anmelden vorn ist.
     type_in_first:
-      en: Choose one first. Then press it while the sign-in window is in front.
-      de: Leg zuerst eins fest. Drück es dann, wenn das Fenster zum Anmelden vorn ist.
+      en: Choose one first.
+      de: Leg zuerst eins fest.
+    # Follows the one above, but only once the shortcut would type something.
+    type_in_then:
+      en: Then press it while the sign-in window is in front.
+      de: Drück es dann, wenn das Fenster zum Anmelden vorn ist.
     # The permission is missing or the order cannot be read, and the rows
     # below say which.
     type_in_later:
@@ -476,10 +480,22 @@ app_settings:
     own_about:
       en: Use %{parts} and %{pause} for a pause.
       de: Es gibt %{parts} und %{pause} für eine Pause.
+    # Why an order is not stored, and after it one of the two that say what
+    # applies meanwhile.
     own_not_understood:
-      en: FerrisPass does not understand this yet. The order before it still applies.
-      de: Das versteht FerrisPass so noch nicht. Es gilt weiter die Reihenfolge davor.
-    # For an order that was stored before FerrisPass checked it.
+      en: FerrisPass does not understand this yet.
+      de: Das versteht FerrisPass so noch nicht.
+    own_needs_entry:
+      en: It needs %{user} or %{password}.
+      de: Darin fehlt noch %{user} oder %{password}.
+    own_before:
+      en: The order before it still applies.
+      de: Es gilt weiter die Reihenfolge davor.
+    own_until_then:
+      en: Until then nothing is typed.
+      de: Bis dahin wird nichts getippt.
+    # For an order that was stored before FerrisPass checked it: it cannot be
+    # read, or there is nothing in it.
     own_broken:
-      en: This order cannot be read, so nothing is typed.
-      de: Diese Reihenfolge lässt sich nicht lesen, deshalb wird nichts getippt.
+      en: Nothing is typed with this order. Correct it or choose another one.
+      de: Mit dieser Reihenfolge wird nichts getippt. Berichtige sie oder wähle eine andere.

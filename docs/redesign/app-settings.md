@@ -59,7 +59,7 @@ The app menu has "Install Command ferrispass-cli …" until it is installed. The
 - "Never" and 5 seconds for what was copied are on the list only for somebody who has them.
 - "Never" says what it means: a copied password stays until something else is copied or FerrisPass locks, and the vaults stay open while the Mac and its screen are awake.
 - The time for the launch file is there only while an open vault has an entry that signs in to SAP GUI.
-- An order for typing in is stored once it can be read and types the user or the password. Until then the one from before applies. One that was stored earlier is typed if it can be read, so the row calls it broken only when Auto-Type cannot read it either.
+- An order for typing in is stored once it can be read and types the user or the password. Until then the one from before applies. The field says which of the two is missing. One that was stored earlier is typed if it can be read, so the row calls it broken only when Auto-Type cannot read it either or there is nothing in it to type.
 - Nobody is asked to try the shortcut for typing in, or told that it worked, while the permission is missing or the order is broken.
 - The permission for typing is asked again when the window comes back to the front. The dialog of macOS appears only for a click.
 
