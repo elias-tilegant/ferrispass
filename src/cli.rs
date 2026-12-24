@@ -1,11 +1,16 @@
 //! Headless, machine-readable FerrisPass command line interface.
 
+// They panic when nobody reads any more or the disk is full, and the release
+// build ends with a crash report then. Everything here goes through
+// `write_line`.
+#![deny(clippy::print_stdout, clippy::print_stderr)]
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     ffi::{OsStr, OsString},
     fs::File,
-    io::{Read as _, Write as _},
+    io::{Read as _, Write},
     path::{Path, PathBuf},
 };
 
@@ -403,6 +408,7 @@ pub fn run() -> i32 {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) => {
+            // It gives back what went wrong and does not panic.
             let _ = error.print();
             return 2;
         }
@@ -411,10 +417,9 @@ pub fn run() -> i32 {
     // program it starts, and the exit code is the program's.
     let outcome = match &cli.command {
         Command::Run(args) => execute_run(&cli, args),
-        _ => execute(&cli).map(|out| {
-            print_success(cli.format, out);
-            0
-        }),
+        _ => execute(&cli)
+            .and_then(|out| print_success(&mut std::io::stdout(), cli.format, &out))
+            .map(|()| 0),
     };
     match outcome {
         Ok(code) => code,
@@ -553,11 +558,13 @@ fn run_program(
     // A warning that cannot be written stops `run` here, before the program
     // starts, with the exit code for an I/O failure.
     for spec in &released.env {
-        writeln!(
-            std::io::stderr(),
-            "warning: {} is set only for this program, not exported, and readable by \
-             programs running as your user",
-            spec.name
+        write_line(
+            &mut std::io::stderr(),
+            format_args!(
+                "warning: {} is set only for this program, not exported, and readable by \
+                 programs running as your user",
+                spec.name
+            ),
         )
         .map_err(|error| {
             let message = format!(
@@ -580,9 +587,13 @@ fn run_program(
     )
     .map_err(run_error)?;
     let finished = running.wait().map_err(run_error)?;
-    // Numbers only: which descriptor, how many bytes of how many.
+    // Numbers only: which descriptor, how many bytes of how many. The program
+    // has ended, and its exit code counts more than a warning nobody reads.
     for undelivered in &finished.undelivered {
-        eprintln!("warning: {undelivered}");
+        let _ = write_line(
+            &mut std::io::stderr(),
+            format_args!("warning: {undelivered}"),
+        );
     }
     Ok(exit_code(finished.status))
 }
@@ -847,11 +858,19 @@ fn execute_launch(command: &LaunchCommand, document: &VaultDocument) -> Result<V
         // the ordinary path. But the user is about to have a cleartext
         // password on disk for ten seconds with only the next start's sweep
         // behind it, and that is worth one line on stderr rather than
-        // silence. stdout stays reserved for the JSON envelope.
-        eprintln!(
+        // silence. stdout stays reserved for the JSON envelope. If the line
+        // cannot be written, nothing is staged.
+        write_line(
+            &mut std::io::stderr(),
             "warning: could not install the interrupt handler; \
-             Ctrl+C during the launch will leave the staged file until the next start"
-        );
+             Ctrl+C during the launch will leave the staged file until the next start",
+        )
+        .map_err(|error| {
+            let message = format!(
+                "could not write the warning about Ctrl+C, so nothing was launched: {error}"
+            );
+            CliError::new("launch_failed", 7, message)
+        })?;
     }
     let handle = crate::launch::launch(target, context).map_err(launch_error)?;
 
@@ -1793,34 +1812,53 @@ fn apply_patch(target: &mut String, p: Patch<String>) {
     }
 }
 
-fn print_success(format: OutputFormat, data: Value) {
-    match format {
-        OutputFormat::Json => println!("{}", json!({"schema":SCHEMA,"ok":true,"data":data})),
-        OutputFormat::Human => print_human(&data),
+/// Writes a line to stdout or stderr and says when that fails.
+fn write_line(out: &mut impl Write, line: impl std::fmt::Display) -> std::io::Result<()> {
+    writeln!(out, "{line}")?;
+    out.flush()
+}
+
+/// Writes what a command found or did.
+///
+/// A reader that has gone away, such as `head -1`, has read what it wanted, so
+/// that is no error. Any other failure is one: the disk behind a `>` is full.
+/// It has an exit code of its own, because the command was carried out. A
+/// script that took it for a failed `--commit` would do the same thing twice.
+fn print_success(out: &mut impl Write, format: OutputFormat, data: &Value) -> Result<(), CliError> {
+    let written = match format {
+        OutputFormat::Json => write_line(out, json!({"schema":SCHEMA,"ok":true,"data":data})),
+        OutputFormat::Human => write_line(out, human(data)),
+    };
+    match written {
+        Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => Err(CliError::new(
+            "output_failed",
+            8,
+            format!("the command was carried out, but its result could not be written: {error}"),
+        )),
+        _ => Ok(()),
     }
 }
+
 /// Writes the error to stderr. A stderr that cannot be written loses the
-/// text, but the CLI still exits with the error's code instead of the 101
-/// of a panic in `eprintln!`.
+/// text, but the CLI still exits with the error's code.
 fn print_error(format: OutputFormat, e: &CliError) {
+    let mut out = std::io::stderr();
     let _ = match format {
-        OutputFormat::Json => writeln!(
-            std::io::stderr(),
-            "{}",
-            json!({"schema":SCHEMA,"ok":false,"error":{"code":e.code,"message":e.message}})
+        OutputFormat::Json => write_line(
+            &mut out,
+            json!({"schema":SCHEMA,"ok":false,"error":{"code":e.code,"message":e.message}}),
         ),
-        OutputFormat::Human => writeln!(std::io::stderr(), "error [{}]: {}", e.code, e.message),
+        OutputFormat::Human => {
+            write_line(&mut out, format_args!("error [{}]: {}", e.code, e.message))
+        }
     };
 }
-fn print_human(data: &Value) {
+
+fn human(data: &Value) -> String {
     if let Some(value) = data.get("value").and_then(Value::as_str) {
-        println!("{value}");
-        return;
+        return value.to_string();
     }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(data).unwrap_or_else(|_| "{}".into())
-    );
+    serde_json::to_string_pretty(data).unwrap_or_else(|_| "{}".into())
 }
 
 #[cfg(test)]
@@ -1838,6 +1876,30 @@ mod tests {
         assert!(error.to_string().contains("a word from inside"));
         let said = does_not_open("unlock_failed", &error).message;
         assert_eq!(said, "the vault file is damaged");
+    }
+
+    /// Somebody who starts `entry create --commit` again because the disk was
+    /// full would have the entry twice.
+    #[test]
+    fn only_a_reader_that_went_away_is_no_error() {
+        struct Fails(std::io::ErrorKind);
+        impl std::io::Write for Fails {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(self.0.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(self.0.into())
+            }
+        }
+        use std::io::ErrorKind::{BrokenPipe, PermissionDenied, StorageFull, WouldBlock};
+        for format in [OutputFormat::Json, OutputFormat::Human] {
+            let says = |kind| print_success(&mut Fails(kind), format, &json!({"entries":[]}));
+            assert!(says(BrokenPipe).is_ok());
+            for kind in [StorageFull, PermissionDenied, WouldBlock] {
+                let error = says(kind).expect_err("nothing was written");
+                assert_eq!((error.code, error.exit), ("output_failed", 8));
+            }
+        }
     }
 
     #[test]

@@ -724,6 +724,33 @@ fn the_env_warning_comes_before_the_program_starts() {
     }
 }
 
+/// The program ends without reading a secret that is larger than the pipe, and
+/// nobody reads the warning about it. The CLI ends with the program's exit code.
+#[test]
+fn a_warning_nobody_reads_does_not_cost_the_exit_code() {
+    let fixture = Fixture::new(&"x".repeat(1_000_000));
+    let line = fixture.command_line(
+        "json",
+        9,
+        true,
+        &fixture.run_args(&["3:password"], &[], "exit 21", &[]),
+    );
+    let outcome = fixture.output(&line);
+    assert_eq!(outcome.code, Some(21), "{outcome:?}");
+    assert!(outcome.stderr.starts_with("warning: "), "{outcome:?}");
+
+    let (stderr, _peer) = UnixStream::pair().expect("a socket for stderr");
+    stderr
+        .shutdown(Shutdown::Write)
+        .expect("shut the socket down for writing");
+    let status = fixture
+        .shell(&line)
+        .stderr(OwnedFd::from(stderr))
+        .status()
+        .expect("run the cli");
+    assert_eq!(status.code(), Some(21));
+}
+
 /// Whether `text` holds `SENTINEL` or any four characters in a row of it.
 fn part_of_sentinel(text: &str) -> Option<&'static str> {
     (0..=SENTINEL.len() - 4)
