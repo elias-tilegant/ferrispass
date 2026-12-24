@@ -480,6 +480,9 @@ fn place_zone(
         .map(|group| (group.head.is_some(), group.rows.len()))
         .collect();
     let named = named_in(main, sidebar, &groups);
+    // Only the zone in the middle scrolls. The three places at the top and the
+    // two at the foot are so few that all are drawn, wherever that one is
+    // scrolled to.
     let to_draw = places_to_draw(&heights, cursor, named, &pane.scroll, window);
     let has_keys = main.zone_focus[zone as usize].is_focused(window);
     let mut before = 0;

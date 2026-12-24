@@ -52,6 +52,30 @@ impl App {
         cx.run_until_parked();
     }
 
+    /// Every part of the open menu has something in it: a row, or what the
+    /// menu says at its end.
+    fn is_full(&self, cx: &mut TestAppContext, when: &str) {
+        let menu = self.at(cx, "fp-main-menu").expect("the menu");
+        let rows = self.with(cx, |view, _, _| view.menu_rows(MenuKind::Kinds).len());
+        let mut drawn: Vec<Bounds<Pixels>> = (0..rows)
+            .filter_map(|row| {
+                let selector = Box::leak(format!("fp-main-menu-row-{row}").into_boxed_str());
+                self.at(cx, selector)
+            })
+            .collect();
+        drawn.extend(self.at(cx, "fp-main-menu-left-out"));
+        let mut line = menu.top() + px(16.);
+        while line < menu.bottom() - px(16.) {
+            // Between two groups there is a little room.
+            let is_near = |at: &Bounds<Pixels>| at.top() <= line + px(14.) && line < at.bottom();
+            assert!(
+                drawn.iter().any(is_near),
+                "{when}: nothing at {line:?} of {menu:?}"
+            );
+            line += px(8.);
+        }
+    }
+
     fn places(&self, cx: &mut TestAppContext) -> Bounds<Pixels> {
         self.view
             .read_with(cx, |view, cx| view.sidebar_pane.read(cx).scroll_area())
@@ -199,6 +223,39 @@ fn of_many_tags_the_ones_in_view_are_drawn(cx: &mut TestAppContext) {
     in_view(cx, under);
 }
 
+/// The rows that show are drawn in the first frame after the menu got shorter,
+/// not only the last few.
+#[gpui::test]
+fn a_menu_that_gets_shorter_is_full_at_once(cx: &mut TestAppContext) {
+    let app = open(cx, many_tags(300));
+    app.lock_screen_is_gone(cx);
+    app.open_menu(cx, MenuKind::Kinds);
+    let menu = app.at(cx, "fp-main-menu").expect("the menu");
+    app.wheel(cx, menu.center(), 100_000.);
+    app.is_full(cx, "at the end");
+    app.the_sync_does(cx, |database| {
+        for at in 150..300 {
+            change_entry(database, &format!("Entry {at:04}"), |entry| entry.remove());
+        }
+    });
+    app.is_full(cx, "after a sync");
+}
+
+/// Where a long menu was left says nothing about where the next one begins.
+#[gpui::test]
+fn a_menu_begins_at_its_own_start(cx: &mut TestAppContext) {
+    let app = open(cx, many_tags(300));
+    app.lock_screen_is_gone(cx);
+    app.open_menu(cx, MenuKind::Kinds);
+    let menu = app.at(cx, "fp-main-menu").expect("the menu");
+    app.wheel(cx, menu.center(), 2_000.);
+    app.keys(cx, "escape");
+    app.open_menu(cx, MenuKind::Kinds);
+    app.with(cx, |view, _, _| {
+        assert_eq!(view.menu_scroll.offset().y, px(0.));
+    });
+}
+
 /// With more tags than anybody has made the menu says how many it leaves out.
 #[gpui::test]
 fn a_menu_says_that_it_leaves_tags_out(cx: &mut TestAppContext) {
@@ -219,8 +276,14 @@ fn menu_of_tags(cx: &mut TestAppContext, tags: usize, not_there: usize) {
         view.vm.list().expect("a list").head.more_left_out
     });
     assert_eq!(left_out, not_there);
-    let says_so = app.at(cx, "fp-main-menu-left-out").is_some();
-    assert_eq!(says_so, not_there > 0);
+    let says_so = app.at(cx, "fp-main-menu-left-out");
+    assert_eq!(says_so.is_some(), not_there > 0);
+    // Whoever goes to the end sees it.
+    if let Some(says_so) = says_so {
+        let menu = app.at(cx, "fp-main-menu").expect("the menu");
+        assert!(says_so.bottom() <= menu.bottom(), "{says_so:?} in {menu:?}");
+        app.is_full(cx, "at the end");
+    }
 }
 
 /// The places of the top and the foot are never scrolled, and all are there.

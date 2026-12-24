@@ -15,7 +15,7 @@ The rules for new code that reads a vault:
 |---|---|
 | a name, a user, an address or a field in one line | `line` or, for several with something between them, `joined` in `src/ui/shown.rs` |
 | notes that can be scrolled | `paragraphs` in the same file |
-| a list that can be long in an honest vault: entries, folders, tags | one that draws only the rows in view: `v_virtual_list`, or `rows_to_draw` in `src/ui/ds/components/main_window/in_view.rs` where the rows stand between other things. `places_to_draw` beside it does that for the sidebar |
+| a list that can be long in an honest vault: entries, folders, tags | one that draws only the rows in view: `v_virtual_list`, or `rows_to_draw` in `src/ui/ds/components/main_window/in_view.rs` where the rows stand between other things. A list that got shorter is still scrolled to where it was, so stop at its end before you ask which rows are in view. `places_to_draw` beside it does that for the sidebar |
 | a list that is drawn as a whole | `MOST_ROWS` in `src/ui/shown.rs` and a line that says how many are left out, such as `rows_left_out` in `src/ui/widgets/atoms.rs` |
 | finding an entry or its kind in a text | `start_of` in `src/domain/looked_at.rs`, and `start_of_tags` for the tags |
 | the value of an extra field with a certain name | `field` and `said` in the same file. The kinds, the question before a production system and the launch all use them. A sign-in that read more than the question would go where nobody was asked about, so `Logon::read` refuses a value that goes on |

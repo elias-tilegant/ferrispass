@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use gpui::{
     Anchor, AnyElement, App, BoxShadow, ClickEvent, Context, FocusHandle, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, Pixels, Point, Role, SharedString,
+    IntoElement as _, ParentElement as _, Pixels, Point, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, accesskit, anchored,
     deferred, div, point, prelude::FluentBuilder as _, px,
 };
@@ -187,11 +187,17 @@ impl MainView {
             .position(|row| row.chosen == Some(true))
             .unwrap_or(0);
         self.close_menu(window, cx);
-        self.menu = Some(OpenMenu { kind, at: Some(at) });
+        self.begin_menu(OpenMenu { kind, at: Some(at) });
         self.show_in_menu(&rows, at, window);
         self.opens_over_the_page();
         window.focus(&self.menu_focus, cx);
         self.menu_changed(kind, cx);
+    }
+
+    /// Every menu begins at its first row, wherever the last one was left.
+    fn begin_menu(&mut self, menu: OpenMenu) {
+        self.menu = Some(menu);
+        self.menu_scroll.set_offset(Point::default());
     }
 
     /// The right mouse button went down on the row of an entry or a deleted
@@ -234,7 +240,7 @@ impl MainView {
             hangs,
             came_from: self.comes_from(window, cx),
         });
-        self.menu = Some(OpenMenu {
+        self.begin_menu(OpenMenu {
             kind: MenuKind::Row,
             at,
         });
@@ -390,7 +396,8 @@ impl MainView {
         self.menu_changed(menu.kind, cx);
     }
 
-    /// Scrolls the menu to its row `at`. Many tags are more than it has room
+    /// Scrolls the menu to its row `at`, and behind the last one to its end:
+    /// what it leaves out is said there. Many tags are more than it has room
     /// for.
     fn show_in_menu(&self, rows: &[MenuRow], at: usize, window: &Window) {
         if rows.len() <= DRAWN_WHOLE {
@@ -399,10 +406,15 @@ impl MainView {
         }
         // The row has no element yet to scroll to. So many rows are always
         // higher than the menu can get.
-        let scrolled = -self.menu_scroll.offset().y;
         let top = row_tops(rows, window);
-        let row = (top(at), top(at + 1));
-        let to = brought_into_view(scrolled, menu_height(window), row, px(0.));
+        let to = if at + 1 == rows.len() {
+            // Too far, and the next frame stops at the end.
+            top(rows.len())
+        } else {
+            let scrolled = scrolled_down(&self.menu_scroll, rows, window);
+            let row = (top(at), top(at + 1));
+            brought_into_view(scrolled, menu_height(window), row, px(0.))
+        };
         self.menu_scroll.set_offset(point(px(0.), -to));
     }
 
@@ -572,6 +584,17 @@ struct MenuRows {
     left_out: usize,
 }
 
+/// How far a menu with these rows is scrolled down in the next frame. It can
+/// have become shorter since the last one, or its text smaller, and then it
+/// stops at its last row. A line about what is left out comes after that. It is
+/// less high than the rows that are drawn around those in view.
+fn scrolled_down(scroll: &ScrollHandle, rows: &[MenuRow], window: &Window) -> Pixels {
+    let end = row_tops(rows, window)(rows.len());
+    (-scroll.offset().y)
+        .min(end - menu_height(window))
+        .max(px(0.))
+}
+
 /// The rows to draw of a menu that is scrolled down by `scrolled`, by their
 /// number: all of a few, and of many tags those that can show in the next
 /// frame. The row `at` with the mark and those with a line before them are
@@ -684,7 +707,7 @@ fn list(
     } else {
         0.
     };
-    let scrolled = -main.menu_scroll.offset().y;
+    let scrolled = scrolled_down(&main.menu_scroll, &rows, window);
     let pieces = rows_in_view(&rows, open.at, scrolled, window);
     let not_drawn = |rows: usize| {
         let room = div().flex_none().h(row_height(window) * rows as f32);
