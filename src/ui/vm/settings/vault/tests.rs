@@ -904,6 +904,10 @@ fn leads_somewhere(act: Act, facts: &Facts) -> bool {
             open.is_some_and(|open| open.has_password)
                 && facts.password_change != Some(PasswordChange::Running)
         }
+        Act::PrintSheet => {
+            open.is_some_and(|open| open.has_password)
+                && matches!(facts.password_change, Some(PasswordChange::Done { .. }))
+        }
         Act::ShowKeyFile => facts.key_file_is_there,
         Act::ShowFile => facts.file_is_there,
         Act::SetUpSync => sync.is_none() && facts.file_is_there && !facts.in_icloud,
@@ -1030,6 +1034,11 @@ fn check(facts: &Facts) {
         "the copy has the old password until it is synced",
     );
     same(
+        has("An emergency sheet with the old password"),
+        is_done && shows_result,
+        "a sheet has the password from before",
+    );
+    same(
         has("With the next sync the copy"),
         copy && !has_its_own,
         "the copy gets it",
@@ -1053,6 +1062,11 @@ fn check(facts: &Facts) {
             &format!("{act:?} does nothing"),
         );
     }
+    same(
+        acts.contains(&Act::PrintSheet),
+        is_done && has_password,
+        "a new sheet is a click away",
+    );
     same(
         acts.contains(&Act::Disconnect),
         sync.is_some(),

@@ -35,6 +35,8 @@ The fields for a master password belong to the window, so there is one place whe
 
 A wrong password stays in its field, selected, so the next key begins anew. The new master password is judged as in the first start. One that is easy to guess is refused, with the reason and with what helps.
 
+FerrisPass doesn't know whether there is an emergency sheet with the old password. So after a change the row says that such a sheet no longer unlocks the vault, and has a button that prints a new one. The password is written on it by hand, as in the first start.
+
 ## Not in it yet
 
 - Members of a shared vault, and the page for when somebody leaves.
@@ -50,4 +52,5 @@ A wrong password stays in its field, selected, so the next key begins anew. The 
 6. Type a master password while another program watches the keys.
 7. "Show in Finder" for the file of the vault and for the key file.
 8. Reduce Motion: what unfolds is there at once.
+9. Change a master password and print the emergency sheet from its row: the dialog comes up on the settings window, also when it is cancelled and opened again, and does nothing when the button is pressed twice.
 9. The list in its compact setting, with both text sizes.

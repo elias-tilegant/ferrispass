@@ -122,6 +122,11 @@ vault_settings:
     old_copy:
       en: Until the next sync the copy in %{place} still has the old one.
       de: Bis zum nächsten Abgleich hat die Kopie in %{place} noch das alte.
+    # It has an empty field, and the password is written into it by hand. The
+    # button beside it is `start.sheet.print`.
+    old_sheet:
+      en: An emergency sheet with the old password no longer unlocks this vault. If you have one, make a new one.
+      de: Ein Notfallblatt mit dem alten Passwort entsperrt diesen Tresor nicht mehr. Falls du eins hast, mach ein neues.
     # After the reason why it could not be saved.
     unchanged:
       en: The password has not changed.

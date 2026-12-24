@@ -121,7 +121,12 @@ pub fn outcome(change: PasswordChange, now: &Now) -> Note {
         .old_copy
         .map(|place| tr!("vault_settings.new_password.old_copy", place = place));
     let done = Some(tr!("vault_settings.new_password.done"));
-    Note::of(tone, say([done, copy, touch_id].into_iter().flatten()))
+    // Nobody but the user knows whether there is one: `Act::PrintSheet`.
+    let sheet = Some(tr!("vault_settings.new_password.old_sheet"));
+    Note::of(
+        tone,
+        say([done, copy, touch_id, sheet].into_iter().flatten()),
+    )
 }
 
 /// Whether [`outcome`] says that already, so that the row above need not.
@@ -178,6 +183,8 @@ mod tests {
             ..on
         };
         let is_active = "The new master password is active now.";
+        let sheet = "An emergency sheet with the old password no longer unlocks this vault. \
+                     If you have one, make a new one.";
         for (touch_id, now, words) in [
             (NotUsed, off, ""),
             (GoesOn, on, " Touch ID works as before."),
@@ -209,7 +216,7 @@ mod tests {
             (KeepsTheOld, on, ""),
         ] {
             let said = done(touch_id, now);
-            assert_eq!(said.text, format!("{is_active}{words}"));
+            assert_eq!(said.text, format!("{is_active}{words} {sheet}"));
             // Touch ID is not what it was, and that is the user's to change.
             let tone = if matches!(touch_id, TurnedOff | KeepsTheOld) && !words.is_empty() {
                 Tone::Attention
@@ -225,7 +232,7 @@ mod tests {
         assert_eq!(
             done(NotUsed, old_copy).text,
             format!(
-                "{is_active} Until the next sync the copy in SharePoint still has the old one."
+                "{is_active} Until the next sync the copy in SharePoint still has the old one. {sheet}"
             )
         );
         let failed = outcome(PasswordChange::Failed(SaveTrouble::NoRoom), &old_copy);

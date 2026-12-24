@@ -152,7 +152,6 @@ start.sheet.title                    the first start, its page with the emergenc
 start.sheet.only_here                the first start, its page with the emergency sheet
 start.sheet.show                     the first start, its page with the emergency sheet
 start.sheet.hide                     the first start, its page with the emergency sheet
-start.sheet.print                    the first start, its page with the emergency sheet
 start.sheet.save_pdf                 the first start, its page with the emergency sheet
 start.sheet.slip.by_hand             the first start, its page with the emergency sheet
 start.existing.title                 the first start, its pages for an existing file

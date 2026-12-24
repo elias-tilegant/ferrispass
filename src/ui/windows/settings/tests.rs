@@ -9,6 +9,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 use super::*;
 use crate::app::actions;
 use crate::app::services::clipboard::ClipboardService;
+use crate::app::services::emergency_sheet::system::{PRINTED, answer_the_dialog};
 use crate::app::services::hotkeys::Shortcut;
 use crate::app::services::settings::{change_in_memory, keep_in_memory};
 use crate::app::settings::{TextSize, ThemeChoice};
@@ -537,6 +538,56 @@ fn a_new_master_password_is_checked_in_its_row(cx: &mut TestAppContext) {
     let outcome = change_of(cx).expect("it was tried");
     let said_so = new_password::outcome(outcome, &Default::default());
     assert!(says(cx, &said_so.text), "{said_so:?}");
+}
+
+/// The new master password is not on the sheet somebody may have. Right after
+/// the change a new one is a click away, and it is for this vault.
+#[gpui::test]
+fn a_new_password_wants_a_new_sheet(cx: &mut TestAppContext) {
+    const NEW: &str = "harbour quilt seven lantern";
+    let print = Stop::Act(vault_vm::Act::PrintSheet);
+    let app = bench(cx);
+    let folder = tempfile::tempdir().expect("a folder for the vault");
+    let file = folder.path().join("Work.kdbx");
+    let database = Database::with_config(::keepass::config::DatabaseConfig {
+        kdf_config: ::keepass::config::KdfConfig::Aes { rounds: 1_000 },
+        ..Default::default()
+    });
+    let mut bytes = Vec::new();
+    let key = ::keepass::DatabaseKey::new().with_password(PASSWORD);
+    database.save(&mut bytes, key).expect("the vault's bytes");
+    std::fs::write(&file, bytes).expect("the vault file");
+    let document = crate::keepass::KeePassRepository::open_with_password(&file, PASSWORD);
+    app.state.update(cx, |state, cx| {
+        state.begin_open(file.clone(), cx);
+        assert!(state.finish_open_attempt(file.clone(), Ok(document.expect("it opens")), cx));
+    });
+    app.open(cx, Place::Vault(file));
+    let is_there = |cx: &mut TestAppContext| with(cx, |view, _, cx| view.is_there(&print, cx));
+    assert!(!is_there(cx), "nothing has changed yet");
+    press_on(cx, &Stop::Act(vault_vm::Act::ChangePassword));
+    with(cx, |view, window, cx| {
+        for (field, text) in [
+            (Field::Current, PASSWORD),
+            (Field::New, NEW),
+            (Field::Again, NEW),
+        ] {
+            let input = view.fields.password(field).clone();
+            input.update(cx, |input, cx| input.set_value(text, window, cx));
+        }
+        view.send(window, cx);
+    });
+    assert!(says(cx, &tr!("vault_settings.new_password.old_sheet")));
+    assert!(PRINTED.take().is_empty(), "nobody has asked for one");
+    press_on(cx, &print);
+    assert_eq!(PRINTED.take(), ["Emergency sheet Work"]);
+    answer_the_dialog(true);
+    cx.run_until_parked();
+    // It has been said once the page is left.
+    let page = place(cx);
+    app.open(cx, Place::App(Page::Locking));
+    app.open(cx, page);
+    assert!(!is_there(cx));
 }
 
 /// Rule 4: whichever way the field goes, nothing that was typed stays, and

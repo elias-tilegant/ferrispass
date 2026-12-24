@@ -174,6 +174,8 @@ pub enum Act {
     Unlock,
     /// Unfolds the step that ends in `AppState::change_master_password`.
     ChangePassword,
+    /// `emergency_sheet::print`, right after a change of the password.
+    PrintSheet,
     ShowKeyFile,
     ShowFile,
     /// The choice of a place, in the main window with this vault in front.
@@ -201,6 +203,7 @@ impl Act {
         match self {
             Self::Unlock => tr!("vault_settings.locked.unlock"),
             Self::ChangePassword => tr!("vault_settings.password.change"),
+            Self::PrintSheet => tr!("start.sheet.print"),
             Self::ShowKeyFile | Self::ShowFile => tr!("vault_settings.file.show"),
             Self::SetUpSync => tr!("vault_settings.sync.set_up"),
             Self::SyncNow => tr!("vault_settings.sync.now"),
@@ -437,6 +440,7 @@ impl Facts {
         };
         let acts: &[Act] = match self.password_change {
             Some(PasswordChange::Running) => &[],
+            Some(PasswordChange::Done { .. }) => &[Act::ChangePassword, Act::PrintSheet],
             _ => &[Act::ChangePassword],
         };
         Row::new(tr!("glossary.password.master"), acts)

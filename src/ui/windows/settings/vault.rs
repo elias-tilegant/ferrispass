@@ -10,7 +10,7 @@ use super::{Place, SettingsView, Stop, sorted, with_the_vault_shown};
 use crate::app::AppState;
 use crate::app::actions::OpenConnect;
 use crate::app::read::VaultStanding;
-use crate::app::services::menubar;
+use crate::app::services::{emergency_sheet, menubar};
 use crate::platform::finder;
 use crate::tr;
 use crate::ui::ds::components::main_window::{QuietVerb, VaultMark};
@@ -247,6 +247,10 @@ impl SettingsView {
             Act::LookAtCost => self.unfold(Step::Cost, window, cx),
             Act::Disconnect => self.unfold(Step::Disconnect, window, cx),
             Act::Remove => self.unfold(Step::Remove, window, cx),
+            Act::PrintSheet => {
+                let sheet = emergency_sheet::for_vault(&path);
+                emergency_sheet::print(&sheet, cx).detach();
+            }
             Act::ShowFile => finder::show(&path, cx),
             Act::ShowKeyFile => {
                 let facts = self.vault(cx);
