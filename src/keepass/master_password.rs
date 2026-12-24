@@ -105,7 +105,9 @@ pub fn judge_master_password(password: &str, about: &[&str]) -> Result<(), TooEa
     if easiest.tries >= ENOUGH {
         return Ok(());
     }
-    let looked_at: Zeroizing<String> = Zeroizing::new(password.chars().take(LOOKED_AT).collect());
+    // These two never grow, so no copy of a part of them stays behind.
+    let mut looked_at = Zeroizing::new(String::with_capacity(LOOKED_AT * 4));
+    looked_at.extend(password.chars().take(LOOKED_AT));
     let mut joined = Zeroizing::new(String::with_capacity(looked_at.len()));
     joined.extend(looked_at.chars().filter(|c| !stands_between(*c)));
     let estimate = [&looked_at, &joined]
@@ -135,7 +137,7 @@ fn stands_between(character: char) -> bool {
 /// Words, each [by its letters](by_letters), and how many tries they take.
 struct Words {
     /// Names, rows of the keyboard and what everybody takes, by their place.
-    /// Also backwards, which takes twice as long.
+    /// Also backwards, which takes twice as long, and with "ue" for "ü".
     common: HashMap<String, f64>,
     longest: usize,
 }
@@ -147,16 +149,29 @@ static OUR_LISTS: LazyLock<HashSet<String>> = LazyLock::new(|| {
     words.map(by_letters).collect()
 });
 
+/// What comes one after the other: days, months, numbers and the columns of
+/// the keyboard. Each line forwards and backwards, each word [by its
+/// letters](by_letters) in the ways it is written.
+static ORDERS: LazyLock<Vec<Vec<[String; 2]>>> = LazyLock::new(|| {
+    let written = |word| [by_letters(word), by_letters(&spelled_out(word))];
+    let lines = include_str!("master_password/orders.txt").lines();
+    let orders = lines.map(|line| line.split(' ').map(written).collect::<Vec<_>>());
+    orders
+        .flat_map(|order| [order.iter().rev().cloned().collect(), order])
+        .collect()
+});
+
 impl Words {
     fn new(known: &[&str]) -> Self {
         let mut common = HashMap::new();
         let known = known.iter().take(LISTED as usize - 1).enumerate();
         for (n, word) in known.filter(|(_, word)| !word.is_empty()) {
-            let word = by_letters(word);
-            let backwards = word.chars().rev().collect();
-            for (word, tries) in [(word, n + 1), (backwards, 2 * (n + 1))] {
-                let least = common.entry(word).or_insert(f64::INFINITY);
-                *least = least.min(tries as f64);
+            for word in [by_letters(word), by_letters(&spelled_out(word))] {
+                let backwards = word.chars().rev().collect();
+                for (word, tries) in [(word, n + 1), (backwards, 2 * (n + 1))] {
+                    let least = common.entry(word).or_insert(f64::INFINITY);
+                    *least = least.min(tries as f64);
+                }
             }
         }
         let words = common.keys().chain(&*OUR_LISTS);
@@ -178,6 +193,26 @@ fn by_letters(word: &str) -> String {
         .collect()
 }
 
+/// "Mueller" for "Müller" and "Strauss" for "Strauß".
+fn spelled_out(word: &str) -> String {
+    let apart = icu_normalizer::DecomposingNormalizerBorrowed::new_nfd();
+    let mut word = apart.normalize(&word.to_lowercase()).into_owned();
+    for (letter, letters) in [
+        ("a\u{308}", "ae"),
+        ("o\u{308}", "oe"),
+        ("u\u{308}", "ue"),
+        ("ß", "ss"),
+    ] {
+        word = word.replace(letter, letters);
+    }
+    word
+}
+
+/// A mark above or below a letter, as a character of its own.
+fn is_mark(character: char) -> bool {
+    ('\u{300}'..='\u{36F}').contains(&character)
+}
+
 fn i_for_l(letter: char) -> char {
     if letter == 'l' { 'i' } else { letter }
 }
@@ -186,11 +221,10 @@ fn i_for_l(letter: char) -> char {
 /// a capital. The marks come with the letter or as a character of their own,
 /// and "Muller" is the first thing to try for "Müller".
 fn plain_letters(text: &str) -> impl Iterator<Item = (char, bool)> {
-    let marks = '\u{300}'..='\u{36F}';
     icu_normalizer::DecomposingNormalizerBorrowed::new_nfkd()
         .normalize_iter(text.chars())
         .flat_map(|c| c.to_lowercase().map(move |small| (small, c.is_uppercase())))
-        .filter(move |(c, _)| !marks.contains(c))
+        .filter(|(c, _)| !is_mark(*c))
 }
 
 /// Signs that people type for a letter. A `1` is an `i` or an `l`.
@@ -198,11 +232,14 @@ fn stands_for(sign: char, one: char) -> char {
     match sign {
         '4' | '@' => 'a',
         '8' => 'b',
-        '3' => 'e',
+        '(' | '<' => 'c',
+        '3' | '€' => 'e',
+        '6' | '9' => 'g',
         '1' | '!' | '|' => one,
         '0' => 'o',
         '5' | '$' => 's',
-        '7' => 't',
+        '7' | '+' => 't',
+        '2' => 'z',
         _ => sign,
     }
 }
@@ -238,9 +275,16 @@ struct Typed {
     texts: [Text; 3],
 }
 
+/// Marks do not count, but no text may have so many that it takes long to leave
+/// them out.
+fn beginning(password: &str) -> &str {
+    let end = password.char_indices().nth(LOOKED_AT * 8);
+    &password[..end.map_or(password.len(), |(at, _)| at)]
+}
+
 impl Typed {
     fn new(password: &str) -> Self {
-        Self::from_letters(plain_letters(password).take(LOOKED_AT))
+        Self::from_letters(plain_letters(beginning(password)).take(LOOKED_AT))
     }
 
     fn from_letters(letters: impl Iterator<Item = (char, bool)>) -> Self {
@@ -274,33 +318,46 @@ impl Typed {
         if self.capitals.contains(&true) {
             easiest.tries *= 2.0;
         }
-        let mut or = |way: Way, tries: f64| {
-            let tries = way.tries * tries;
-            if tries < easiest.tries {
-                easiest = Way { tries, ..way };
-            }
-        };
-        // The same sign after each word, or after each letter. It is one of
-        // about ten.
+        // The same sign after each word, or after every second or third
+        // letter. It is one of about ten. In other places it is not free.
         let mut between = self.signs.clone();
         between.retain(|sign| !sign.is_alphanumeric());
         between.sort_unstable();
-        for same in between
-            .chunk_by(|a, b| a == b)
-            .filter(|same| same.len() > 1)
-        {
-            or(self.way(&parts, Some(same[0])), 10.0);
-            let letters = self
-                .signs
-                .iter()
-                .copied()
-                .zip(self.capitals.iter().copied());
-            let without = Self::from_letters(letters.filter(|(letter, _)| *letter != same[0]));
-            if self.signs.len() * 2 > without.signs.len() * 3 {
-                or(without.way(&without.parts(words), None), 10.0);
+        for same in between.chunk_by(|a, b| a == b) {
+            let times = same.len();
+            if times == 1 {
+                continue;
             }
+            easiest = easiest.or(self.way(&parts, Some(same[0])), 10.0);
+            let ways = if self.is_evenly_spaced(same[0]) {
+                10.0
+            } else {
+                10.0 * choose(self.signs.len(), times)
+            };
+            // What is left takes at least one try.
+            if ways >= easiest.tries {
+                continue;
+            }
+            let letters = self.signs.iter().copied();
+            let letters = letters.zip(self.capitals.iter().copied());
+            let without = Self::from_letters(letters.filter(|(letter, _)| *letter != same[0]));
+            easiest = easiest.or(without.way(&without.parts(words), None), ways);
         }
         easiest
+    }
+
+    /// Three times or more, always with the same number of signs in between.
+    fn is_evenly_spaced(&self, sign: char) -> bool {
+        let places = (0..self.signs.len()).filter(|n| self.signs[*n] == sign);
+        let places: Vec<usize> = places.collect();
+        let mut three = places.windows(3);
+        places.len() > 2 && three.all(|it| it[1] - it[0] == it[2] - it[1])
+    }
+
+    /// Digits and other signs that would make a word if they stood for
+    /// letters are none. Random ones do that all the time.
+    fn has_a_letter(&self, at: Range<usize>) -> bool {
+        self.signs[at].iter().any(|sign| sign.is_alphabetic())
     }
 
     /// Every word, row, year and repetition in it.
@@ -308,7 +365,19 @@ impl Typed {
         let mut parts = Vec::new();
         let end = self.signs.len();
         for from in 0..end {
+            self.what_follows(from, &mut parts);
+            // What was there before, once more.
+            for to in from + 3..=end.min(2 * from) {
+                let before = self.by_letters.slice(0..from);
+                if !before.contains(self.by_letters.slice(from..to)) {
+                    break;
+                }
+                parts.push(Part::other(from..to, from as f64));
+            }
             for to in from + 1..=end.min(from + words.longest) {
+                if !self.has_a_letter(from..to) {
+                    continue;
+                }
                 let word = self.by_letters.slice(from..to);
                 if let Some(tries) = words.common.get(word) {
                     parts.push(self.word(from..to, *tries, false));
@@ -320,6 +389,14 @@ impl Typed {
             let digits = |to: usize| (to <= end).then(|| self.texts[0].slice(from..to));
             if digits(from + 4).is_some_and(is_year) {
                 parts.push(Part::other(from..from + 4, 100.0));
+            }
+            // The one number with three digits that everybody takes.
+            if digits(from + 3) == Some("007") {
+                parts.push(Part::other(from..from + 3, 10.0));
+            }
+            // The number of a mobile phone begins like that.
+            if digits(from + 4).is_some_and(|it| is_digits(it) && is_mobile(it)) {
+                parts.push(Part::other(from..from + 4, 30.0));
             }
         }
         for (n, text) in self.texts.iter().enumerate() {
@@ -342,6 +419,32 @@ impl Typed {
         parts
     }
 
+    /// Days, months, numbers or columns of the keyboard in their order.
+    fn what_follows(&self, from: usize, parts: &mut Vec<Part>) {
+        let end = self.signs.len();
+        for order in &*ORDERS {
+            for first in 0..order.len() - 1 {
+                let mut at = from;
+                for (n, written) in order[first..].iter().enumerate() {
+                    let begins = |at: usize| {
+                        let rest = self.by_letters.slice(at..end);
+                        let word = written.iter().find(|word| rest.starts_with(*word));
+                        word.map(|word| at + word.chars().count())
+                    };
+                    let between = self.signs[at..].iter();
+                    let between = between.take_while(|sign| n > 0 && stands_between(**sign));
+                    let Some(to) = begins(at).or_else(|| begins(at + between.count())) else {
+                        break;
+                    };
+                    at = to;
+                    if n > 0 {
+                        parts.push(Part::other(from..to, IN_ORDER));
+                    }
+                }
+            }
+        }
+    }
+
     /// What the library knows in a stretch. It speaks English.
     fn ask_library(&self, stretch: Range<usize>, text: &Text, parts: &mut Vec<Part>) {
         let start = stretch.start;
@@ -351,13 +454,19 @@ impl Typed {
             if found.len() < 3 {
                 continue;
             }
+            // With letters for signs only words are of interest, and only where
+            // there are letters already.
+            let is_typed = std::ptr::eq(text, &self.texts[0]);
             match &part.pattern {
                 MatchPattern::BruteForce => {}
+                MatchPattern::Dictionary(entry)
+                    if (entry.l33t || !is_typed) && !self.has_a_letter(found.clone()) => {}
                 MatchPattern::Dictionary(entry) => {
                     let reversed = if entry.reversed { 2.0 } else { 1.0 };
                     let tries = entry.base_guesses as f64 * reversed;
                     parts.push(self.word(found, tries, false));
                 }
+                _ if !is_typed => {}
                 _ => parts.push(Part::other(found, part.guesses.unwrap_or(1) as f64)),
             }
         }
@@ -465,6 +574,18 @@ struct Way {
     common: usize,
 }
 
+impl Way {
+    /// The easier one of the two, if the other one comes after so many `tries`.
+    fn or(self, mut other: Self, tries: f64) -> Self {
+        other.tries *= tries;
+        if other.tries < self.tries {
+            other
+        } else {
+            self
+        }
+    }
+}
+
 /// The parts of a password and how many tries they take.
 #[derive(Clone, Copy)]
 struct Tries {
@@ -521,6 +642,9 @@ fn choose(all: usize, some: usize) -> f64 {
         .product()
 }
 
+/// A few lines with a dozen words, a first one and a last one.
+const IN_ORDER: f64 = 1000.0;
+
 /// How many words there are in each of our lists.
 const LISTED: f64 = 2048.0;
 
@@ -535,7 +659,7 @@ const LISTED: f64 = 2048.0;
 fn known_words<'a>(about: &[&'a str]) -> Vec<&'a str> {
     let names = about
         .iter()
-        .flat_map(|name| name.split(|c: char| !c.is_alphanumeric()))
+        .flat_map(|name| name.split(|c: char| !c.is_alphanumeric() && !is_mark(c)))
         .filter(|name| name.chars().count() > 1);
     let mut seen = HashSet::new();
     let mut is_new = |word: &&str| seen.insert(word.to_lowercase());
@@ -627,6 +751,10 @@ impl Found {
     /// Takes a token apart into letters, digits and the rest.
     fn look_into(&mut self, token: &str, known: &[&str]) {
         let kind = |c: char| (c.is_alphabetic(), c.is_ascii_digit());
+        // No text of its own, which nobody would wipe.
+        fn small(text: &str) -> impl Iterator<Item = char> {
+            text.chars().flat_map(char::to_lowercase)
+        }
         let mut rest = token;
         while let Some(first) = rest.chars().next() {
             let end = rest.find(|c| kind(c) != kind(first)).unwrap_or(rest.len());
@@ -636,10 +764,7 @@ impl Found {
                 self.years += 1;
             } else if is_row(run) {
                 self.rows += 1;
-            } else if run.chars().count() > 2
-                && known
-                    .iter()
-                    .any(|word| word.to_lowercase() == run.to_lowercase())
+            } else if run.chars().count() > 2 && known.iter().any(|word| small(word).eq(small(run)))
             {
                 self.words += 1;
             } else {
@@ -660,4 +785,9 @@ fn is_digits(text: &str) -> bool {
 /// 1998 or 98.
 fn is_year(text: &str) -> bool {
     is_digits(text) && (text.len() == 2 || text.len() == 4 && ["19", "20"].contains(&&text[..2]))
+}
+
+/// In German speaking countries, with the 0 in front.
+fn is_mobile(digits: &str) -> bool {
+    ["015", "016", "017"].contains(&&digits[..3])
 }
