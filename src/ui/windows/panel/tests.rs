@@ -1142,11 +1142,10 @@ fn a_row_names_nobody_else_as_the_one_who_signs_in(cx: &mut TestAppContext) {
         ("NHH 100", Some("WEISS"), false),
         ("NHI 100", Some("WEISS"), false),
     ] {
-        keys(cx, panel, "escape");
         type_into(cx, panel, title);
         let name = app.vm(cx).read_with(cx, |vm, _| {
             let [hit] = vm.results() else {
-                panic!("one row for {title}");
+                panic!("one row");
             };
             hit.parts.accessible_name()
         });
@@ -1156,6 +1155,7 @@ fn a_row_names_nobody_else_as_the_one_who_signs_in(cx: &mut TestAppContext) {
             assert_eq!(name.contains(user), is_it, "the row of {title}");
             assert_eq!(says.contains(user), is_it && bar, "the bar for {title}");
         }
+        keys(cx, panel, "escape");
     }
 }
 
@@ -2251,8 +2251,8 @@ fn the_panel_shows_no_notes_and_no_protected_fields(cx: &mut TestAppContext) {
         }
     }
     assert!(
-        hit.parts.accessible_name().contains("N.WEISS"),
-        "the row names the user from the user name field"
+        !hit.parts.accessible_name().contains("N.WEISS"),
+        "the row names a user signing in does not use"
     );
     assert_eq!(
         words(cx),

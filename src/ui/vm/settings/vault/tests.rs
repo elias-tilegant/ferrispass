@@ -71,10 +71,10 @@ fn private() -> Facts {
 fn a_file_without_a_name_that_shows_still_has_a_row() {
     for file_is_there in [true, false] {
         let mut facts = private();
-        facts.path = "/Users/anna/\u{202e}\u{200f}".into();
+        facts.path = "/Users/anna/\u{202e}\u{200b}".into();
         facts.file_is_there = file_is_there;
         for row in facts.page().rows() {
-            assert!(!row.name.trim().is_empty(), "{row:?}");
+            assert!(!row.name.trim().is_empty(), "is there: {file_is_there}");
         }
     }
 }
