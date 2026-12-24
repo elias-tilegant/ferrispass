@@ -403,8 +403,8 @@ pub struct Slot {
     pub word: Zeroizing<String>,
     pub mark: SlotMark,
     pub focus: FocusHandle,
-    /// What was wrong with it, for VoiceOver.
-    pub wrong: Option<SharedString>,
+    /// What the mark means, for VoiceOver.
+    pub says: Option<SharedString>,
 }
 
 /// Takes the text for the slot with the focus, which lies at these bounds.
@@ -501,7 +501,7 @@ impl RenderOnce for WordSlots {
                         .when(assistive && !shown.is_empty(), |this| {
                             this.aria_value(shown)
                         })
-                        .when_some(slot.wrong, |this, wrong| this.aria_description(wrong)),
+                        .when_some(slot.says, |this, says| this.aria_description(says)),
                 )
                 .debug_selector(move || format!("fp-slot-{n}"))
                 .track_focus(&slot.focus.tab_stop(true))

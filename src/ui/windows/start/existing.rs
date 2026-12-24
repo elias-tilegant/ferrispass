@@ -190,10 +190,12 @@ impl StartView {
     // ------------------------------------------------ the lock screen --
 
     /// Whether the field for the password is on the page now. It is not while
-    /// the file is on its way or opens, nor for one that is no vault. The
-    /// caret, the protection of what is typed and Return all depend on this.
+    /// the file is on its way or opens, nor for one that is no vault, nor
+    /// under another file that is held over the window. The caret, the
+    /// protection of what is typed and Return all depend on this.
     fn asks_for_password(&self, window: &Window, cx: &App) -> bool {
         self.page == Page::Step(Step::Unlock)
+            && self.held.is_none()
             && self.is_here(cx)
             && matches!(self.lock_stage(window, cx), Stage::Ask(_))
     }

@@ -127,7 +127,9 @@ impl Choices {
 impl RenderOnce for Choices {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
-        let ringed = self.focus.is_focused(window) && window.last_input_was_keyboard();
+        let has_keyboard = self.focus.is_focused(window);
+        let ringed = has_keyboard && window.last_input_was_keyboard();
+        let none_chosen = self.chosen.is_none();
         let count = self.choices.len();
         let rows: Vec<_> = (self.choices.into_iter().enumerate())
             .map(|(n, choice)| {
@@ -142,6 +144,8 @@ impl RenderOnce for Choices {
                         .aria_toggled(accesskit::Toggled::from(chosen))
                         .aria_position_in_set(n + 1)
                         .aria_size_of_set(count)
+                        // An arrow moves the choice, and VoiceOver goes along.
+                        .when(chosen && has_keyboard, |row| row.aria_active_descendant())
                         .on_a11y_action(accesskit::Action::Click, move |_, window, cx| {
                             choose(n, window, cx);
                         }),
@@ -186,12 +190,18 @@ impl RenderOnce for Choices {
                 .aria_label(self.name),
         )
         .track_focus(&self.focus.tab_stop(true))
+        .relative()
         .flex_none()
         .mx(u(-BLEED))
         .flex()
         .flex_col()
         .gap(u(dimension::SPACE_2))
         .children(rows)
+        // Where there is no chosen row to have it.
+        .children(
+            (none_chosen && ringed)
+                .then(|| inside_ring(colors.focus_ring.hsla, Some(dimension::RADIUS_MD))),
+        )
     }
 }
 
@@ -212,6 +222,7 @@ pub struct VaultRows {
     chosen: usize,
     rows: Vec<VaultRow>,
     scroll: ScrollHandle,
+    has_keyboard: bool,
     choose: Choose,
 }
 
@@ -230,8 +241,16 @@ impl VaultRows {
             chosen,
             rows,
             scroll: scroll.clone(),
+            has_keyboard: false,
             choose: Rc::new(choose),
         }
+    }
+
+    /// The arrows move the choice now, since the field above has the keyboard.
+    /// VoiceOver goes along.
+    pub fn has_keyboard(mut self, has_keyboard: bool) -> Self {
+        self.has_keyboard = has_keyboard;
+        self
     }
 }
 
@@ -243,19 +262,22 @@ impl RenderOnce for VaultRows {
             .map(|(n, row)| {
                 let chosen = n == self.chosen;
                 let (press, choose) = (self.choose.clone(), self.choose.clone());
-                let says = match &row.saved {
-                    Some(saved) => format!("{}, {saved}", row.place).into(),
-                    None => row.place.clone(),
-                };
+                let says = [Some(row.place.clone()), row.saved.clone()];
+                let says: Vec<SharedString> = (says.into_iter().flatten())
+                    .filter(|says| !says.is_empty())
+                    .collect();
                 spoken(
                     div()
                         .id(("start-vault", n))
                         .role(Role::ListBoxOption)
                         .aria_label(row.name.clone())
-                        .aria_description(says)
+                        .aria_description(says.join(", "))
                         .aria_selected(chosen)
                         .aria_position_in_set(n + 1)
                         .aria_size_of_set(count)
+                        .when(chosen && self.has_keyboard, |row| {
+                            row.aria_active_descendant()
+                        })
                         .on_a11y_action(accesskit::Action::Click, move |_, window, cx| {
                             choose(n, window, cx);
                         }),

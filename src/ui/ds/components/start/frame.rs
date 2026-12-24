@@ -26,6 +26,10 @@ use crate::ui::ds::motion::{self, Token, between, ease_out};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 
+/// The window, in points at text size 13. macOS makes it lower where the menu
+/// bar and the Dock leave less room.
+pub const WINDOW: (f32, f32) = (460., 580.);
+
 /// The first line of the window, in points: the buttons of macOS, the way
 /// back and the dots have the same middle.
 const BAR: f32 = 44.;
@@ -69,12 +73,38 @@ impl Stage {
         }
     }
 
-    /// How far what stands on the sheet reaches behind it. The picture of
-    /// Ferris asleep has a little air under his chest.
-    const fn sinks(self) -> f32 {
+    /// How much of that is air, which nobody misses on a small display.
+    const fn air(self) -> f32 {
         match self {
-            Self::Asleep => 5.,
+            Self::Low => 0.,
+            // The words on the ground need the rest.
+            Self::High => 14.,
+            Self::Asleep => 70.,
+            Self::Glad => 28.,
+        }
+    }
+
+    /// How far his chest can go down behind the sheet after that. The page
+    /// under it has the most to say of those with a picture and a foot.
+    const fn hides(self) -> f32 {
+        match self {
+            Self::Glad => 50.,
             _ => 0.,
+        }
+    }
+
+    /// The height in a window that is `window` points high.
+    pub(super) fn height_in(self, window: f32) -> f32 {
+        self.height() - (WINDOW.1 - window).clamp(0., self.air() + self.hides())
+    }
+
+    /// How far what stands on the sheet reaches behind it in such a window.
+    /// The picture of Ferris asleep has a little air under his chest.
+    pub(super) fn sinks_in(self, window: f32) -> f32 {
+        let hidden = (self.height() - self.air() - self.height_in(window)).max(0.);
+        match self {
+            Self::Asleep => 5. + hidden,
+            _ => hidden,
         }
     }
 }
@@ -137,7 +167,8 @@ pub struct StartFrame {
     scene: Option<AnyElement>,
     lies_over: bool,
     behind: Option<AnyElement>,
-    over: Option<AnyElement>,
+    instead: Option<AnyElement>,
+    still: bool,
     step: Option<(usize, SharedString)>,
     back: Option<(SharedString, Handler)>,
 }
@@ -151,7 +182,8 @@ impl StartFrame {
             scene: None,
             lies_over: false,
             behind: None,
-            over: None,
+            instead: None,
+            still: false,
             step: None,
             back: None,
         }
@@ -183,9 +215,16 @@ impl StartFrame {
         self
     }
 
-    /// Covers the page: the area for a file that is held over the window.
-    pub fn over(mut self, over: Option<impl IntoElement>) -> Self {
-        self.over = over.map(IntoElement::into_any_element);
+    /// The area for a file that is held over the window. It takes the place
+    /// of the page, so nothing of that is left for Tab and VoiceOver.
+    pub fn instead(mut self, instead: Option<impl IntoElement>) -> Self {
+        self.instead = instead.map(IntoElement::into_any_element);
+        self
+    }
+
+    /// Something went wrong, and nothing moves next to that.
+    pub fn still(mut self, still: bool) -> Self {
+        self.still = still;
         self
     }
 
@@ -290,9 +329,11 @@ fn way_back(
 impl RenderOnce for StartFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
-        let to = self.stage.height();
+        let one_point = u(1.).to_pixels(window.rem_size());
+        let height = window.viewport_size().height / one_point;
+        let to = self.stage.height_in(height);
         let slide = window.use_keyed_state("fp-start-slide", cx, |_, _| Slide::resting(to));
-        let may_move = motion::may_move(window, cx);
+        let may_move = !self.still && motion::may_move(window, cx);
         let now = cx.background_executor().now();
         let (edge, moves) = slide.update(cx, |slide, _| slide.follow(to, may_move, now));
         if moves {
@@ -317,16 +358,14 @@ impl RenderOnce for StartFrame {
                     inset: false,
                 }])
             })
-            .child(self.sheet)
-            .children(self.over.map(|over| {
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(self.radius)
-                    .bg(colors.bg_entry.hsla)
+            .child(match self.instead {
+                None => self.sheet,
+                Some(instead) => div()
+                    .size_full()
                     .p(u(dimension::SPACE_32))
-                    .child(over)
-            }));
+                    .child(instead)
+                    .into_any_element(),
+            });
         div()
             .debug_selector(|| "fp-start-frame".into())
             .relative()
@@ -345,7 +384,7 @@ impl RenderOnce for StartFrame {
                     .top_0()
                     .left_0()
                     .w_full()
-                    .h(u(edge + self.stage.sinks()))
+                    .h(u(edge + self.stage.sinks_in(height)))
                     .flex()
                     .flex_col()
                     .items_center()

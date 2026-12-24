@@ -35,6 +35,7 @@ use gpui::{
 
 use super::super::AccessibilityId;
 use super::super::button::{ClickHandler, PRESSED_OPACITY, voiceover_press};
+use super::super::focus_ring::is_here;
 use super::super::keycap::{keys_text, parse_keys};
 use super::EntryShape;
 use super::name::{CutValue, tip};
@@ -215,6 +216,7 @@ pub(super) fn inner_ring(color: Hsla, radius: Option<f32>) -> Div {
         .absolute()
         .border(px(dimension::FOCUS_WIDTH))
         .border_color(color)
+        .child(is_here())
         .map(|this| match radius {
             Some(radius) => this.rounded(px(radius)),
             None => this.rounded_full(),
@@ -233,6 +235,7 @@ pub(in crate::ui::ds::components) fn outside_ring(color: Hsla, radius: Option<f3
         .bottom(px(-outset))
         .border(px(dimension::FOCUS_WIDTH))
         .border_color(color)
+        .child(is_here())
         .map(|this| match radius {
             Some(radius) => this.rounded(px(radius + outset)),
             None => this.rounded_full(),

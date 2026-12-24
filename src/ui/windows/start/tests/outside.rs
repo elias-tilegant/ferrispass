@@ -159,7 +159,7 @@ fn a_pdf_is_saved_wherever_the_pages_are_by_then(cx: &mut TestAppContext) {
 fn the_print_dialog_is_on_this_window(cx: &mut TestAppContext) {
     let app = start(cx);
     app.with_a_vault(cx, "Auf Papier");
-    cx.update(|cx| open_the_main_window(cx));
+    cx.update(open_the_main_window);
     cx.run_until_parked();
     let main = cx.update(|cx| actions::main_window(cx)).expect("beside it");
     main.update(cx, |_, window, _| window.activate_window())
@@ -188,11 +188,64 @@ fn a_page_that_takes_no_file_does_not_ask_for_one(cx: &mut TestAppContext) {
     let words = app.up_to_the_words(cx, "Unter der Datei");
     app.type_text(cx, &words);
     assert!(hold(&app, cx));
-    app.keys(cx, "enter");
-    cx.run_until_parked();
+    app.with(cx, |view, window, cx| view.go_on(window, cx));
     app.on(cx, Step::Sheet);
     assert!(app.see(cx).debug_bounds("fp-drop-area").is_none());
     assert!(!hold(&app, cx));
+}
+
+/// Nothing of the page is there under the file, neither for Tab nor for
+/// Return, and other programs are not kept from the keys for a field nobody
+/// sees. Once the file is gone the caret is back where it was.
+#[gpui::test]
+fn the_page_comes_back_from_under_a_file(cx: &mut TestAppContext) {
+    let lets_go = |app: &Start, cx: &mut TestAppContext| {
+        app.see(cx).simulate_event(FileDropEvent::Exited);
+        cx.run_until_parked();
+    };
+    let app = start(cx);
+    app.up_to_the_words(cx, "Darunter");
+    app.type_text(cx, "eins zwei");
+    let at = |cx: &mut TestAppContext| app.with(cx, |view, window, _| view.slots.focused(window));
+    assert_eq!(at(cx), Some(1));
+    assert!(hold(&app, cx));
+    assert!(app.see(cx).debug_bounds("fp-slot-1").is_none());
+    assert!(app.see(cx).debug_bounds("fp-main-action").is_none());
+    app.type_text(cx, "drei");
+    app.keys(cx, "enter");
+    app.on(cx, Step::Confirm);
+    lets_go(&app, cx);
+    assert_eq!(at(cx), Some(1));
+    app.type_text(cx, "n");
+    let words = app.flow(cx, |flow| [0, 1].map(|n| flow.recall().word(n).to_owned()));
+    assert_eq!(words, ["eins", "zwein"]);
+
+    cx.update(|cx| incoming::open(some_file("Darunter auch.kdbx"), cx));
+    cx.run_until_parked();
+    app.type_text(cx, "abc");
+    assert!(app.password_has_the_caret(cx) && holds(cx));
+    assert!(hold(&app, cx));
+    assert!(!holds(cx));
+    app.type_text(cx, "nobody sees this");
+    lets_go(&app, cx);
+    assert!(app.password_has_the_caret(cx) && holds(cx));
+    app.type_text(cx, "d");
+    assert_eq!(app.secrets(cx)[2], "abcd");
+}
+
+/// iCloud Drive was chosen and is switched off meanwhile. The first arrow
+/// chooses the first place.
+#[gpui::test]
+fn the_arrows_begin_at_the_first_place(cx: &mut TestAppContext) {
+    let app = start(cx);
+    app.keys(cx, "1");
+    app.with(cx, |view, _, cx| {
+        view.act(cx, |flow| flow.choose_place(Place::ICloudDrive))
+    });
+    let is_offered = app.flow(cx, |flow| flow.folders().icloud_is_on());
+    assert!(!is_offered, "the test has a home without it");
+    app.keys(cx, "down");
+    assert!(app.flow(cx, |flow| flow.place() == &Place::ThisMac));
 }
 
 /// Straight from this window over another one of FerrisPass there is a file in
@@ -232,7 +285,7 @@ fn the_last_window_locks(cx: &mut TestAppContext) {
 fn an_unsaved_entry_does_not_hold_the_window_back(cx: &mut TestAppContext) {
     let app = start(cx);
     app.with_a_vault(cx, "Ungesichert");
-    cx.update(|cx| open_the_main_window(cx));
+    cx.update(open_the_main_window);
     cx.run_until_parked();
     let main = cx.update(|cx| actions::main_window(cx)).expect("beside it");
     assert_ne!(main, app.window);

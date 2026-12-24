@@ -225,6 +225,10 @@ start:
     own:
       en: Type your master password once more.
       de: Tipp dein Master-Passwort noch einmal ein.
+    # What VoiceOver says for a field with a tick.
+    right:
+      en: This word is right
+      de: Dieses Wort stimmt
     # What VoiceOver says for a field.
     slot:
       en: Word %{n} of 5

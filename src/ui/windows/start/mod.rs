@@ -145,8 +145,13 @@ impl StartView {
                 }
                 cx.notify();
             }),
-            // What had it is no longer on the page.
-            cx.on_focus_lost(window, |view, window, cx| window.focus(&view.focus, cx)),
+            // What had it is no longer on the page. A file that is held over
+            // the window covers it only for a moment.
+            cx.on_focus_lost(window, |view, window, cx| {
+                if view.held.is_none() {
+                    window.focus(&view.focus, cx);
+                }
+            }),
             // The shortcut came through, from whatever app.
             cx.observe(&shortcuts, |_, _, cx| cx.notify()),
             input::count_key_presses(window, cx),
@@ -550,8 +555,8 @@ impl StartView {
 
     // --------------------------------------------- a file from outside --
 
-    fn drop_files(&mut self, files: &ExternalPaths, cx: &mut Context<Self>) {
-        self.held = None;
+    fn drop_files(&mut self, files: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        self.let_go(window, cx);
         if let Some(file) = files.paths().first() {
             self.take_file(file.clone(), cx);
         }
@@ -561,8 +566,16 @@ impl StartView {
         crate::app::services::incoming::open(file, cx);
     }
 
+    /// The page is back, and with it the caret where it was.
+    fn let_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.held.take().is_some() {
+            self.lock_follows(window, cx);
+            cx.notify();
+        }
+    }
+
     /// The name of the file that is held over the window.
-    fn hold_files(&mut self, files: &ExternalPaths, cx: &mut Context<Self>) {
+    fn hold_files(&mut self, files: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
         if !self.flow(cx).takes_a_file() {
             return;
         }
@@ -573,6 +586,7 @@ impl StartView {
         let held = Some(name.unwrap_or_default());
         if self.held != held {
             self.held = held;
+            self.lock_follows(window, cx);
             cx.notify();
         }
     }
@@ -583,12 +597,9 @@ impl StartView {
         canvas(
             |_, _, _| {},
             move |_, _, window, _| {
-                window.on_mouse_event(move |event: &FileDropEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &FileDropEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture && matches!(event, FileDropEvent::Exited) {
-                        view.update(cx, |view, cx| {
-                            view.held = None;
-                            cx.notify();
-                        });
+                        view.update(cx, |view, cx| view.let_go(window, cx));
                     }
                 });
             },
@@ -597,9 +608,10 @@ impl StartView {
         .size_full()
     }
 
-    fn held_file(&mut self, cx: &App) -> Option<DropArea> {
-        if !cx.has_active_drag() || !self.flow(cx).takes_a_file() {
-            self.held = None;
+    fn held_file(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<DropArea> {
+        if self.held.is_some() && !(cx.has_active_drag() && self.flow(cx).takes_a_file()) {
+            cx.defer_in(window, Self::let_go);
+            return None;
         }
         let name = self.held.clone()?;
         let name = Some(name).filter(|name| !name.is_empty());
@@ -607,6 +619,23 @@ impl StartView {
     }
 
     // -------------------------------------------------------- drawing --
+
+    /// Whether the page says that something went wrong. Nothing slides beside
+    /// that.
+    fn went_wrong(&self, cx: &App) -> bool {
+        let flow = self.flow(cx);
+        match self.page {
+            Page::Step(Step::Place) => flow.failure().is_some(),
+            Page::Step(Step::Open) => flow.file_trouble().is_some(),
+            Page::Step(Step::Unlock) => {
+                let prompt = self.state.read(cx).unlock_prompt();
+                prompt.is_some_and(|prompt| prompt.error.is_some())
+            }
+            Page::Step(_) => false,
+            Page::Join(JoinPage::Blocked | JoinPage::NoAccess) => true,
+            Page::Join(_) => self.joins(cx).is_some_and(|join| join.trouble().is_some()),
+        }
+    }
 
     fn frame(&mut self, window: &mut Window, cx: &mut Context<Self>) -> StartFrame {
         match self.page {
@@ -667,11 +696,12 @@ impl Render for StartView {
         // VoiceOver can come and go while the window is in front. GPUI draws
         // anew for that.
         self.assistive = voiceover_running();
-        let over = self.held_file(cx);
+        let held = self.held_file(window, cx);
         let frame = self
             .frame(window, cx)
             .behind(main::moves_the_window("start-strip", window, cx))
-            .over(over);
+            .instead(held)
+            .still(self.went_wrong(cx));
         let frame: AnyElement = if self.goes_back(cx) {
             frame
                 .back(
@@ -691,13 +721,15 @@ impl Render for StartView {
             .size_full()
             .capture_key_down(cx.listener(Self::any_key_down))
             .on_key_down(cx.listener(Self::key_down))
-            .on_drag_move(
-                cx.listener(|view, held: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
+            .on_drag_move(cx.listener(
+                |view, held: &gpui::DragMoveEvent<ExternalPaths>, window, cx| {
                     let files = held.drag(cx).clone();
-                    view.hold_files(&files, cx);
-                }),
-            )
-            .on_drop(cx.listener(|view, files: &ExternalPaths, _, cx| view.drop_files(files, cx)))
+                    view.hold_files(&files, window, cx);
+                },
+            ))
+            .on_drop(cx.listener(|view, files: &ExternalPaths, window, cx| {
+                view.drop_files(files, window, cx);
+            }))
             .child(input::pointer_activity())
             .child(Self::note_files_leaving(cx.entity()))
             .child(frame)

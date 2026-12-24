@@ -8,8 +8,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, IntoElement as _, Modifiers, ParentElement as _, Role, ScrollHandle,
-    SharedString, Styled as _, TestAppContext, VisualTestContext, Window,
+    AnyElement, App, InteractiveElement as _, IntoElement as _, Modifiers, ParentElement as _,
+    Role, ScrollHandle, SharedString, Styled as _, TestAppContext, VisualTestContext, Window,
     accesskit::{Live, Toggled},
     div, px, size,
 };
@@ -19,6 +19,7 @@ use super::super::main_window::nodes::heard::{Heard, names, of, press, read_out}
 use super::super::main_window::{EntryShape, MainAction, QuietVerb};
 use super::super::{Switch, probe};
 use super::frame::Slide;
+use super::page::find;
 use super::*;
 use crate::ui::ds::icons::FpIcon;
 
@@ -255,7 +256,11 @@ fn fields(window: &mut Window, cx: &mut App) -> Vec<Slot> {
                 _ => SlotMark::None,
             },
             focus,
-            wrong: (n == 2).then(|| "A different one".into()),
+            says: match n {
+                0 | 1 => Some("This word is right".into()),
+                2 => Some("A different one".into()),
+                _ => None,
+            },
         })
         .collect()
 }
@@ -285,8 +290,8 @@ fn the_fields_for_the_words_have_names(cx: &mut TestAppContext) {
         assert_eq!(
             said,
             [
-                ("Word 1 of 5", word(0), ""),
-                ("Word 2 of 5", word(1), ""),
+                ("Word 1 of 5", word(0), "This word is right"),
+                ("Word 2 of 5", word(1), "This word is right"),
                 ("Word 3 of 5", word(2), "A different one"),
                 ("Word 4 of 5", "", ""),
                 ("Word 5 of 5", "", ""),
@@ -619,5 +624,274 @@ fn long_names_stay_on_the_page(cx: &mut TestAppContext) {
             bounds.left() >= page.left() && bounds.right() <= page.right(),
             "{part}: {bounds:?} in {page:?}"
         );
+    }
+}
+
+/// On a small display the air above a picture goes first, and then the chest
+/// goes down behind the sheet. Over a sheet that reaches to the top there is
+/// neither.
+#[test]
+fn a_low_window_takes_the_air_away() {
+    for (stage, least) in [
+        (Stage::Low, 44.),
+        (Stage::High, 198.),
+        (Stage::Asleep, 194.),
+        (Stage::Glad, 190.),
+    ] {
+        assert_eq!(stage.height_in(WINDOW.1), stage.height());
+        assert_eq!(stage.height_in(2_000.), stage.height());
+        assert_eq!(stage.height_in(300.), least);
+        let a_little = stage.height_in(WINDOW.1 - 10.);
+        assert_eq!(a_little, (stage.height() - 10.).max(least));
+    }
+    // His picture is as high as it was.
+    let picture = |window| Stage::Glad.height_in(window) + Stage::Glad.sinks_in(window);
+    assert_eq!(picture(WINDOW.1), 268.);
+    assert_eq!(picture(WINDOW.1 - 28.), 240.);
+    assert_eq!(picture(WINDOW.1 - 60.), 240.);
+    assert_eq!(picture(300.), 240.);
+    assert_eq!(
+        Stage::Asleep.sinks_in(300.),
+        Stage::Asleep.sinks_in(WINDOW.1)
+    );
+}
+
+/// Somebody clicks, and the next page says that something went wrong: its
+/// sheet is there at once.
+#[gpui::test]
+fn the_sheet_does_not_slide_beside_an_error(cx: &mut TestAppContext) {
+    for still in [false, true] {
+        let stage = Rc::new(Cell::new(Stage::High));
+        let shown = stage.clone();
+        let cx = probe::window(cx, move |window, _| {
+            window.set_rem_size(px(13.));
+            let frame = StartFrame::new(shown.get(), StartPage::new("Title"));
+            div()
+                .size_full()
+                .child(frame.still(still))
+                .into_any_element()
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_resize(size(px(460.), px(580.)));
+        let top = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            cx.debug_bounds("fp-start-sheet").expect("the sheet").top()
+        };
+        assert_eq!(top(cx), px(212.));
+        cx.simulate_click(gpui::point(px(5.), px(5.)), Modifiers::default());
+        stage.set(Stage::Low);
+        assert_eq!(top(cx), px(if still { 44. } else { 212. }));
+    }
+}
+
+/// Nothing of the page is left for Tab and VoiceOver under a file that is
+/// held over it, and no password either.
+#[gpui::test]
+fn a_held_file_takes_the_place_of_the_page(cx: &mut TestAppContext) {
+    let heard = of(cx, |_, _| {
+        let side = SideCell::roll("roll", "Roll again", |_, _, _| {});
+        let page = StartPage::new("Your master password")
+            .child(WordTiles::new("Your master password", secrets(&WORDS), side).assistive(true))
+            .action(go());
+        StartFrame::new(Stage::Low, page)
+            .instead(Some(DropArea::new("Let go", Some("Team.kdbx")).held()))
+            .into_any_element()
+    });
+    let values: Vec<&str> = heard.iter().map(|node| node.value.as_str()).collect();
+    assert_eq!(values, ["Let go. Team.kdbx"], "{heard:?}");
+}
+
+/// A name that is a part of another word is not what stands out.
+#[test]
+fn the_name_that_stands_out_is_the_quoted_one() {
+    let found = |text: &str, name: &str| find(text, name).map(|at| at.start);
+    let text = "Your vault “our” is on this Mac.";
+    assert_eq!(found(text, "our"), text.find("our”"));
+    let text = "Dein Tresor „ein“ liegt auf diesem Mac.";
+    assert_eq!(found(text, "ein"), text.find("ein“"));
+    assert_eq!(found("142 entries in 9 folders.", "142 entries"), Some(0));
+    assert_eq!(found("Your vault is on this Mac.", ""), None);
+    assert_eq!(found("Your vault is on this Mac.", "Team"), None);
+}
+
+/// Three rows that can have the keyboard, in a window with room for one.
+fn too_much(window: &mut Window, _: &mut App) -> AnyElement {
+    window.set_rem_size(px(13.));
+    let nothing = |_: &gpui::ClickEvent, _: &mut Window, _: &mut App| {};
+    let rows = [("Show", "a"), ("Look", "b"), ("Hide", "c")].map(|(word, id)| {
+        div()
+            .debug_selector(move || format!("row-{id}"))
+            .flex_none()
+            .pb(px(90.))
+            .child(StartRow::verb(
+                FpIcon::Eye,
+                word,
+                "Text",
+                QuietVerb::new(id, word).on_click(nothing),
+            ))
+    });
+    let page = StartPage::new("Title")
+        .lead("A sentence.")
+        .children(rows)
+        .action(go());
+    StartFrame::new(Stage::Low, page).into_any_element()
+}
+
+/// What has no room between the title and the main action scrolls, and those
+/// two stay. Tab scrolls to where it leads, and does so once.
+#[gpui::test]
+fn the_middle_of_a_page_scrolls(cx: &mut TestAppContext) {
+    let cx = probe::window(cx, too_much);
+    cx.simulate_resize(size(px(460.), px(400.)));
+    let at = |cx: &mut VisualTestContext, what| {
+        // The one that scrolls, and the one after it.
+        for _ in 0..2 {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+        }
+        cx.debug_bounds(what).unwrap_or_else(|| panic!("{what}"))
+    };
+    let title = at(cx, "fp-start-title");
+    let foot = at(cx, "fp-start-foot");
+    let middle = at(cx, "fp-start-middle");
+    assert!(title.bottom() <= middle.top() && middle.bottom() <= foot.top());
+    assert!(foot.bottom() <= px(400.), "{foot:?}");
+    assert!(at(cx, "row-c").top() > middle.bottom(), "it has no room");
+
+    let first = at(cx, "row-a").top();
+    let tab = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+    };
+    cx.update(|window, cx| window.focus_next(cx));
+    assert_eq!(at(cx, "row-a").top(), first, "that one was there");
+    tab(cx);
+    tab(cx);
+    let ring = at(cx, "fp-focus-ring");
+    let last = at(cx, "row-c");
+    assert!(last.contains(&ring.center()), "{ring:?} in {last:?}");
+    assert!(ring.bottom() <= middle.bottom() && ring.top() >= middle.top());
+    assert_eq!(at(cx, "fp-start-title"), title);
+    assert_eq!(at(cx, "fp-start-foot"), foot);
+
+    // Whoever scrolls away stays there.
+    let scrolled = last.top();
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: middle.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(500.))),
+        ..Default::default()
+    });
+    assert!(at(cx, "row-c").top() > scrolled);
+    assert_eq!(at(cx, "row-a").top(), first);
+}
+
+/// A list takes the room there is and scrolls on its own, down to three rows.
+/// In a window that is lower still the page scrolls.
+#[gpui::test]
+fn a_list_keeps_the_page_still(cx: &mut TestAppContext) {
+    let scroll = ScrollHandle::new();
+    let list = scroll.clone();
+    let cx = probe::window(cx, move |window, _| {
+        window.set_rem_size(px(13.));
+        let rows = (0..12).map(|n| VaultRow {
+            name: format!("Vault {n}").into(),
+            place: "Documents".into(),
+            saved: None,
+        });
+        let rows = VaultRows::new("vaults", "Which?", rows.collect(), 0, &list, |_, _, _| {});
+        let page = StartPage::new("Title")
+            .with_a_list()
+            .lead("A sentence.")
+            .child(rows)
+            .child(div().debug_selector(|| "below".into()).h(px(20.)))
+            .action(go());
+        StartFrame::new(Stage::Low, page).into_any_element()
+    });
+    for height in [580., 460.] {
+        cx.simulate_resize(size(px(460.), px(height)));
+        cx.run_until_parked();
+        let middle = cx.debug_bounds("fp-start-middle").expect("the middle");
+        let below = cx.debug_bounds("below").expect("what is below the list");
+        assert!(below.bottom() <= middle.bottom(), "at {height}");
+        assert!(scroll.max_offset().y > px(0.));
+        assert!(scroll.bounds().size.height >= px(3. * 46.), "at {height}");
+    }
+}
+
+/// A row without a place has no comma where it would be, and a group in which
+/// nothing is chosen shows that it has the keyboard.
+#[gpui::test]
+fn what_is_missing_in_a_choice_leaves_no_hole(cx: &mut TestAppContext) {
+    let heard = of(cx, |_, _| {
+        let row = |place: &'static str, saved: Option<&'static str>| VaultRow {
+            name: "Team".into(),
+            place: place.into(),
+            saved: saved.map(Into::into),
+        };
+        let rows = vec![
+            row("", Some("today")),
+            row("Documents", None),
+            row("", None),
+            row("Documents", Some("today")),
+        ];
+        VaultRows::new(
+            "vaults",
+            "Which?",
+            rows,
+            0,
+            &ScrollHandle::new(),
+            |_, _, _| {},
+        )
+        .into_any_element()
+    });
+    let said: Vec<_> = with_role(&heard, Role::ListBoxOption)
+        .iter()
+        .map(|node| node.description.as_str())
+        .collect();
+    assert_eq!(said, ["today", "Documents", "", "Documents, today"]);
+
+    let cx = probe::window(cx, |window, cx| {
+        let focus = window
+            .use_keyed_state("focus", cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        div()
+            .p_4()
+            .child(
+                Choices::new("Place", focus, None, |_, _, _| {})
+                    .choice(FpIcon::Mac, "On this Mac", "Text")
+                    .choice(FpIcon::Folder, "Another folder", "Text"),
+            )
+            .into_any_element()
+    });
+    assert_eq!(cx.debug_bounds("fp-focus-ring-inside"), None);
+    cx.simulate_keystrokes("tab");
+    cx.update(|window, cx| window.focus_next(cx));
+    cx.run_until_parked();
+    let ring = cx.debug_bounds("fp-focus-ring-inside").expect("a ring");
+    for row in ["fp-choice-0", "fp-choice-1"] {
+        let row = cx.debug_bounds(row).expect("a row");
+        assert!(ring.contains(&row.center()));
+    }
+}
+
+/// The arrows move a choice while something else has the keyboard: the group,
+/// or the field for the search. VoiceOver follows the chosen row, and only
+/// then.
+#[test]
+fn voiceover_goes_along_with_the_arrows() {
+    let calls = probe::calls_in("start/choice.rs", "aria_active_descendant(");
+    assert_eq!(calls.len(), 2);
+    let source = include_str!("choice.rs");
+    for when in [
+        ".when(chosen && has_keyboard,",
+        ".when(chosen && self.has_keyboard,",
+    ] {
+        assert!(source.contains(when), "{when}");
     }
 }

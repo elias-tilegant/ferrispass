@@ -6,19 +6,24 @@
 //! page with the mouse in one place. A page without a foot ends with its
 //! content: the welcome, and the one that asks for a password, whose button
 //! stands in the field.
+//!
+//! What is between the title and the foot scrolls where it has no room: on a
+//! small display, or with a long name in it. So nothing ever lies behind the
+//! main action or below the window. Tab scrolls to where it leads.
 
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, App, Div, ElementId, FontWeight, HighlightStyle, InteractiveElement as _,
-    IntoElement, ParentElement as _, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Window, accesskit::Live, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, Div, ElementId, Entity, FontWeight, HighlightStyle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
+    WeakFocusHandle, Window, accesskit::Live, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName};
 
 use super::super::main_window::nodes::{announced, spoken};
-use super::super::main_window::{Announcement, MainAction, QuietVerb};
+use super::super::main_window::{Announcement, FOLD, MainAction, QuietVerb, fold, more_below};
+use super::BLEED;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize};
 use crate::ui::ds::tokens::dimension;
@@ -36,6 +41,10 @@ const LINE_ABOVE: f32 = 14.;
 
 /// The foot: the main action, 8 below it a line of verbs, and 16 to the edge.
 const FOOT: f32 = dimension::HEIGHT_CAPSULE + dimension::SPACE_8 + dimension::HEIGHT_CONTROL + 16.;
+
+/// The least a list gets that scrolls on its own, with what stands above and
+/// below it: the search, three rows and a sentence.
+const LIST: f32 = 224.;
 
 /// A text on a page, which VoiceOver reads as one, without the breaks that
 /// only the eye needs.
@@ -79,8 +88,76 @@ pub struct StartPage {
     line: Option<Hint>,
     content: Vec<AnyElement>,
     in_the_middle: bool,
+    has_a_list: bool,
     action: Option<MainAction>,
     others: Vec<QuietVerb>,
+}
+
+/// What a page keeps as long as it is the same one.
+#[derive(Default)]
+struct Middle {
+    scroll: ScrollHandle,
+    /// What had the keyboard when the page was drawn last.
+    keyboard: Option<WeakFocusHandle>,
+}
+
+impl Middle {
+    /// Scrolls until `what` is in `room`, and says whether that is a change.
+    fn show(&self, what: Bounds<Pixels>, room: Bounds<Pixels>, fold: Pixels) -> bool {
+        let up = room.top() - what.top();
+        let down = room.bottom() - fold - what.bottom();
+        let by = if up > px(0.) {
+            up
+        } else if down < px(0.) {
+            // The beginning of something that is higher than the room.
+            down.max(up)
+        } else {
+            return false;
+        };
+        let now = self.scroll.offset();
+        let next = (now.y + by).clamp(-self.scroll.max_offset().y, px(0.));
+        self.scroll.set_offset(point(now.x, next));
+        next != now.y
+    }
+}
+
+/// Goes where the keyboard goes, once: whoever scrolls away from the field
+/// they type in is not taken back.
+fn follows_the_keyboard(middle: Entity<Middle>) -> impl IntoElement {
+    canvas(
+        move |room, window, cx| {
+            let ring = window.take_autoscroll();
+            let keyboard = window.focused(cx).map(|focus| focus.downgrade());
+            let fold = u(FOLD).to_pixels(window.rem_size());
+            let scrolls = middle.update(cx, |middle, _| {
+                let is_new = middle.keyboard != keyboard;
+                middle.keyboard = keyboard;
+                is_new && ring.is_some_and(|ring| middle.show(ring, room, fold))
+            });
+            if scrolls {
+                window.request_animation_frame();
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// Where `name` stands in `text`: in quotation marks if it does anywhere, since
+/// a short name can be a part of another word.
+pub(super) fn find(text: &str, name: &str) -> Option<Range<usize>> {
+    if name.is_empty() {
+        return None;
+    }
+    let quoted = [('“', '”'), ('„', '“')]
+        .into_iter()
+        .find_map(|(open, close)| {
+            let at = text.find(&format!("{open}{name}{close}"))?;
+            Some(at + open.len_utf8())
+        });
+    let at = quoted.or_else(|| text.find(name))?;
+    Some(at..at + name.len())
 }
 
 impl StartPage {
@@ -94,6 +171,7 @@ impl StartPage {
             line: None,
             content: Vec::new(),
             in_the_middle: false,
+            has_a_list: false,
             action: None,
             others: Vec::new(),
         }
@@ -109,12 +187,7 @@ impl StartPage {
     /// The part of the lead that stands out: the name of the vault. A name
     /// that is not in it changes nothing.
     pub fn strong(mut self, name: &str) -> Self {
-        self.strong = self
-            .lead
-            .as_ref()
-            .filter(|_| !name.is_empty())
-            .and_then(|lead| lead.find(name))
-            .map(|at| at..at + name.len());
+        self.strong = self.lead.as_ref().and_then(|lead| find(lead, name));
         self
     }
 
@@ -140,6 +213,13 @@ impl StartPage {
     /// action.
     pub fn in_the_middle(mut self) -> Self {
         self.in_the_middle = true;
+        self
+    }
+
+    /// The content has a list that scrolls on its own, and gets the room there
+    /// is.
+    pub fn with_a_list(mut self) -> Self {
+        self.has_a_list = true;
         self
     }
 
@@ -173,8 +253,15 @@ impl StartPage {
 }
 
 impl RenderOnce for StartPage {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
+        // Another page begins at its top.
+        let middle = window.use_keyed_state(
+            (ElementId::from("start-middle"), self.title.clone()),
+            cx,
+            |_, _| Middle::default(),
+        );
+        let scroll = middle.read(cx).scroll.clone();
         let centered = self.centered;
         let secondary = colors.text_secondary.hsla;
         // The window stays the same one, so VoiceOver would not notice that
@@ -222,6 +309,7 @@ impl RenderOnce for StartPage {
                 .debug_selector(|| "fp-start-foot".into())
                 .flex_none()
                 .h(u(FOOT))
+                .px(u(SIDE))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -241,30 +329,68 @@ impl RenderOnce for StartPage {
             .size_full()
             .flex()
             .flex_col()
-            .px(u(SIDE))
             .pt(u(if centered { ABOVE_LARGE } else { ABOVE }))
             .child(has_come)
             .child(
                 div()
                     .flex_none()
+                    .px(u(SIDE))
                     .when(centered, |head| head.text_center())
-                    .child(title)
-                    .children(lead)
-                    .children(second)
-                    .children(self.line.map(|line| div().pt(u(LINE_ABOVE)).child(line))),
+                    .child(title),
             )
             .child(
                 div()
-                    .debug_selector(|| "fp-start-content".into())
+                    .debug_selector(|| "fp-start-middle".into())
+                    .relative()
                     .flex_1()
                     .min_h(px(0.))
-                    .flex()
-                    .flex_col()
-                    .map(|content| match self.in_the_middle {
-                        true => content.justify_center(),
-                        false => content.pt(u(CONTENT_ABOVE)),
-                    })
-                    .children(self.content),
+                    .child(
+                        // As wide as the sheet: a part that scrolls cuts off
+                        // what is beside it, such as the ring of a field.
+                        div()
+                            .id("start-scroll")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&scroll)
+                            .px(u(SIDE))
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .when(centered, |head| head.text_center())
+                                    .children(lead)
+                                    .children(second)
+                                    .children(
+                                        self.line.map(|line| div().pt(u(LINE_ABOVE)).child(line)),
+                                    ),
+                            )
+                            .child(
+                                // At least as high as what is in it.
+                                div()
+                                    .debug_selector(|| "fp-start-content".into())
+                                    .flex_1()
+                                    .when(self.has_a_list, |content| content.min_h(u(LIST)))
+                                    .flex()
+                                    .flex_col()
+                                    .map(|content| match self.in_the_middle {
+                                        true => content.justify_center(),
+                                        false => content.pt(u(CONTENT_ABOVE)),
+                                    })
+                                    .children(self.content),
+                            ),
+                    )
+                    .child(follows_the_keyboard(middle))
+                    .child(
+                        // Not over the round corners of the sheet.
+                        div()
+                            .absolute()
+                            .left(u(SIDE - BLEED))
+                            .right(u(SIDE - BLEED))
+                            .bottom_0()
+                            .h(u(FOLD))
+                            .child(fold(colors.bg_entry.hsla, move || more_below(&scroll))),
+                    ),
             )
             .children(foot)
     }

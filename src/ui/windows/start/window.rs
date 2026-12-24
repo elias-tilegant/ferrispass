@@ -19,11 +19,9 @@ use crate::app::services::first_start::{self, LastPage};
 use crate::app::services::lock::{self, LockReason};
 use crate::app::{AppState, actions};
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::components::start::WINDOW;
 use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
 use crate::ui::windows::main;
-
-/// At the text size 13, in points.
-const SIZE: (f32, f32) = (460., 580.);
 
 /// Where the buttons of the window begin, and the middle of the low stage they
 /// are in. macOS draws them 14 pixels high whatever the text size is.
@@ -67,8 +65,9 @@ fn options(cx: &App) -> WindowOptions {
     let points = |points: f32| px((points * scale).round());
     let middle = f32::from(points(BUTTONS_MIDDLE));
     WindowOptions {
+        // Never higher than the room on the display.
         window_bounds: Some(WindowBounds::centered(
-            size(points(SIZE.0), points(SIZE.1)),
+            size(points(WINDOW.0), points(WINDOW.1)),
             cx,
         )),
         titlebar: Some(TitlebarOptions {

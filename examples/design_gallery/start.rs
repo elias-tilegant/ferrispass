@@ -257,7 +257,7 @@ fn slots(samples: &Samples, words: [&str; 5], marks: [SlotMark; 5]) -> WordSlots
             word: Zeroizing::new(word.to_string()),
             mark,
             focus: samples.slots[n].clone(),
-            wrong: None,
+            says: None,
         })
         .collect();
     let again = SideCell::look("start-look", tr!("start.confirm.look_again"), |_, _, _| {});
@@ -473,7 +473,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 .then(|| DropArea::new(tr!("start.let_go"), Some("Passwörter.kdbx")).held());
             StartFrame::new(Stage::High, page)
                 .scene(FerrisMoment::welcome("start-ferris"))
-                .over(held)
+                .instead(held)
         }
         Moment::Place | Moment::PlaceTaken => {
             let taken = moment == Moment::PlaceTaken;
@@ -869,7 +869,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 tr!("join.blocked.letter.text"),
                 [
                     (
-                        tr!("join.found.organization"),
+                        tr!("join.found.kept_in"),
                         "nordhafen.sharepoint.example".into(),
                     ),
                     (

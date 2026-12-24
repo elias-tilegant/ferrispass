@@ -378,6 +378,7 @@ impl StartView {
         let is_empty = rows.is_empty();
         let trouble = self.trouble(cx);
         let page = StartPage::new(tr!("join.which.title"))
+            .with_a_list()
             .lead(text)
             .child(div().flex_none().child(SearchCapsule::new(
                 "start-search",
@@ -391,14 +392,17 @@ impl StartView {
                 Hint::plain("start-nothing-fits", tr!("join.which.nothing_fits")),
             ))
         } else {
-            page.child(VaultRows::new(
-                "start-vaults",
-                tr!("join.which.title"),
-                rows,
-                chosen,
-                &self.vaults,
-                cx.processor(|view: &mut Self, n: usize, _, cx| view.choose_vault(n, cx)),
-            ))
+            page.child(
+                VaultRows::new(
+                    "start-vaults",
+                    tr!("join.which.title"),
+                    rows,
+                    chosen,
+                    &self.vaults,
+                    cx.processor(|view: &mut Self, n: usize, _, cx| view.choose_vault(n, cx)),
+                )
+                .has_keyboard(Self::is_focused(&self.search, window, cx)),
+            )
         };
         let take = if self.is_waiting(cx) {
             self.main_action(tr!("join.found.fetching"), window, cx)

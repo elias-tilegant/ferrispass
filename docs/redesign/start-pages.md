@@ -6,7 +6,7 @@ The window that comes up while FerrisPass knows no vault. It draws what [first-s
 
 A ground in the green of the app with one sheet of paper that comes up from below. What a page is about stands on the ground: Ferris, the emergency sheet, the code for the browser, the keys of the shortcut. A page that asks for work has none of that, and its sheet reaches nearly to the top. The main action is at the same height on every page, with the quiet verbs under it.
 
-The window is 460 by 580 points at text size 13, grows with the text size, and cannot be resized. It closes like any other. Closing it wipes what was typed, and the next one begins at the welcome.
+The window is 460 by 580 points at text size 13, grows with the text size, and cannot be resized. On a display with less room between the menu bar and the Dock it is as high as that room. Then the air above a picture goes first, and Ferris' chest goes down behind the sheet. It closes like any other. Closing it wipes what was typed, and the next one begins at the welcome.
 
 | Part | What it is for |
 |---|---|
@@ -25,13 +25,15 @@ They are in `src/ui/ds/components/start/`, and the design gallery shows every pa
 
 - Return is the main action. On the welcome it does nothing, because nothing is chosen there. Escape goes one page back and never closes the window. A key that is held down counts once, and does nothing on the page it led to.
 - There is no way back once a vault exists.
+- The title and the main action are always in the window. What is between them scrolls where it has no room, with a fade at its lower edge, and Tab scrolls to where it leads. The list of the vaults scrolls on its own.
 - A password is in a field only while its page is on the screen. The fields are emptied when the page changes, when the Mac locks and when the window closes. The lock screen of a file begins anew at every lock and for every file, also for the same one again: the field is empty and covered, and nothing is left of earlier tries or of a key file. A repeated password is gone as soon as it was right.
-- The caret, the protection from other programs and Return belong to the field for the password only while that field is on the page. It is not there while a file is on its way, opens, or cannot be opened.
+- The caret, the protection from other programs and Return belong to the field for the password only while that field is on the page. It is not there while a file is on its way, opens, or cannot be opened, nor under another file that is held over the window.
+- A file that is held over the window takes the place of the page. Nothing of the page is left for Tab and VoiceOver, and afterwards the caret is where it was.
 - A cost that needs a yes is allowed only after the question was on the screen, in a window in front.
 - The answer of a dialog counts for what it was opened for. If there was a lock in between, another file or another page, it does nothing. The PDF is different: it is written wherever somebody chose, also if the window is gone by then, because it holds no secret and would be missing otherwise.
 - The key file that goes with a password is named on the page, whether somebody chose it or it lies beside the vault, and it can be left out. A wrong password does not change it.
 - The five words are typed into fields of our own. The fields of the Kit would keep a second copy of them with a history to undo. Nothing can be pasted into ours, and macOS gets no text back out of them. Accents and input methods work.
-- VoiceOver gets a password only while it is shown and while VoiceOver runs. The words are one text. A new page says its title, and what went wrong with a password is said at once.
+- VoiceOver gets a password only while it is shown and while VoiceOver runs. The words are one text. A new page says its title, and what went wrong with a password is said at once. A word with a tick says that it is right. The arrows take VoiceOver along through the places and the vaults.
 - The browser opens once, after "Sign in with the browser" was pressed.
 - Nothing moves after a key, with Reduce Motion, next to an error, or in a window that is not in front.
 - When the first start is over, the main window opens first and this one goes after it.
@@ -61,4 +63,5 @@ Closing the last window locks. An entry in the main window that is not saved yet
 - the print dialog comes down on this window while the main window is open and in front;
 - a file opened in the Finder after the window was closed, and after a login without a window;
 - VoiceOver switched on and off with Cmd+F5 while the words are on the page;
-- an external display with another scale.
+- an external display with another scale;
+- a small display, such as 1024 by 640, with the Dock at the bottom and the larger text.
