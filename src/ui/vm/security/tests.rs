@@ -73,6 +73,10 @@ fn database(entries: &[Held]) -> Database {
             entry.times.expiry = Some(at.naive_utc());
         }
         entry.quality_check = held.hidden.then_some(false);
+        // Older than any date below, unless a test changes the entry.
+        let long_ago = Some((now() - TimeDelta::days(900)).naive_utc());
+        entry.times.creation = long_ago;
+        entry.times.last_modification = long_ago;
     }
     database
 }
@@ -208,11 +212,17 @@ fn select(page: &mut SecurityPage, state: &AppState, title: &str) {
 /// Gives the entry in front a new password, as the editor does.
 fn change(state: &mut AppState, page: &mut SecurityPage, title: &str, password: &str) {
     let key = row(page, title).key.clone();
+    write(state, &key, password);
+    page.password_saved(&key, now());
+}
+
+/// Writes a password into an entry of the vault in front, and the page hears
+/// nothing of it. A sync does that, and so does taking a password away.
+fn write(state: &mut AppState, key: &EntryInVault, password: &str) {
     let password = password.to_string();
     let edit = |draft: &mut EntryDraft| draft.password = password.into();
     let document = state.document_for_test();
     document.change_entry(&key.id, edit).expect("changed");
-    page.password_saved(&key, now());
 }
 
 fn german<R>(f: impl FnOnce() -> R) -> R {
@@ -790,6 +800,102 @@ fn a_new_password_that_is_no_better_is_not_called_done() {
     page.refresh(&state, &around());
     assert_eq!(list(&page)[1..], ["[Easy to guess]", "Radio / me"]);
     assert_eq!(beside_entry(&page)[0], "Easy to guess");
+}
+
+/// A check mark is about the password that was saved. One that is gone again
+/// has none, whether or not the page heard of it.
+#[test]
+fn a_password_that_was_taken_away_is_not_called_saved() {
+    let entries = [held("Radio", "monkey12"), held("Shop", "qwertz99")];
+    let mut state = opened(&vault("taken-away"), &entries);
+    let mut page = page(&state);
+    select(&mut page, &state, "Radio");
+    change(&mut state, &mut page, "Radio", STRONG[1]);
+    state.estimate_for_test(usize::MAX);
+    page.refresh(&state, &around());
+    assert_eq!(row(&page, "Radio").state, RowState::Saved);
+    let radio = row(&page, "Radio").key.clone();
+    write(&mut state, &radio, "");
+    page.refresh(&state, &around());
+    let expected = [
+        "Security 1 / Most urgent first",
+        "[Easy to guess]",
+        "Shop / me",
+    ];
+    assert_eq!(list(&page), expected);
+    assert!(matches!(vm(&page).beside, Beside::Overview(_)));
+}
+
+/// A sync brings the password somebody else has given the entry. That is not
+/// the one that was saved here, whatever it is.
+#[test]
+fn a_password_from_elsewhere_ends_the_check_mark() {
+    for (what, keeps_versions, password) in [
+        ("another good one", true, STRONG[2]),
+        ("the one it had before", true, "monkey12"),
+        ("a good one and no versions", false, STRONG[2]),
+    ] {
+        let mut database = database(&[held("Radio", "monkey12")]);
+        if !keeps_versions {
+            database.meta.history_max_items = Some(0);
+        }
+        let mut state = AppState::default();
+        state.open_in_front_for_test(&vault("from-elsewhere"), database);
+        state.estimate_for_test(usize::MAX);
+        let mut page = page(&state);
+        let radio = row(&page, "Radio").key.clone();
+        change(&mut state, &mut page, "Radio", STRONG[1]);
+        state.estimate_for_test(usize::MAX);
+        page.refresh(&state, &around());
+        assert_eq!(row(&page, "Radio").state, RowState::Saved, "{what}");
+        write(&mut state, &radio, password);
+        if !keeps_versions {
+            // As the window does before it starts the estimates.
+            page.refresh(&state, &around());
+        }
+        state.estimate_for_test(usize::MAX);
+        page.refresh(&state, &around());
+        let marked = list(&page).iter().any(|line| line.contains("new password"));
+        assert!(!marked, "{what}: {:?}", list(&page));
+    }
+}
+
+/// Another note does not make it another password.
+#[test]
+fn a_check_mark_stays_when_the_entry_changes_in_another_way() {
+    let mut state = opened(&vault("other-note"), &[held("Radio", "monkey12")]);
+    let mut page = page(&state);
+    let radio = row(&page, "Radio").key.clone();
+    change(&mut state, &mut page, "Radio", STRONG[1]);
+    for note in ["one", "two"] {
+        state.estimate_for_test(usize::MAX);
+        page.refresh(&state, &around());
+        assert_eq!(row(&page, "Radio").state, RowState::Saved, "{note}");
+        let edit = |draft: &mut EntryDraft| draft.notes = note.into();
+        let document = state.document_for_test();
+        document.change_entry(&radio.id, edit).expect("changed");
+    }
+}
+
+/// The first new password was one another login has. Once that is settled at
+/// the other end, the entry stays in the group it stood in last.
+#[test]
+fn an_entry_does_not_go_back_to_a_group_it_has_left() {
+    let entries = [held("Radio", "monkey12"), held("Shop", STRONG[0])];
+    let mut state = opened(&vault("other-reason"), &entries);
+    let mut page = page(&state);
+    change(&mut state, &mut page, "Radio", STRONG[0]);
+    state.estimate_for_test(usize::MAX);
+    page.refresh(&state, &around());
+    let reused = ["[Reused]", "Radio / same as Shop", "Shop / same as Radio"];
+    assert_eq!(list(&page)[1..], reused);
+    change(&mut state, &mut page, "Shop", STRONG[1]);
+    state.estimate_for_test(usize::MAX);
+    page.refresh(&state, &around());
+    let time = crate::i18n::fmt::time(&now());
+    let saved = |title: &str| format!("{title} / new password, {time} +");
+    let expected = ["[Reused]".to_string(), saved("Radio"), saved("Shop")];
+    assert_eq!(list(&page)[1..], expected);
 }
 
 /// The date in the entry stays where it was when only the password changes.

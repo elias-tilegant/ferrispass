@@ -4,9 +4,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use chrono::{DateTime, Days, NaiveDate, TimeZone, Utc};
 use gpui::SharedString;
 
-use super::{Around, Beside, EndRow, Item, Place, Row, RowState, Saved, SecurityVm, Visit, notice};
+use super::{
+    Around, Beside, EndRow, Item, KnownBy, Place, Row, RowState, Saved, SecurityVm, Visit, notice,
+};
+use crate::app::health::leaving::Standing;
 use crate::app::health::{Due, Finding, Findings, Reason, SOON_DAYS, Shared};
 use crate::app::kinds::{EntryKind, classify};
 use crate::app::{AppState, EntryInVault, FileState, OpenVaultId, VaultHealth};
@@ -142,14 +146,7 @@ pub(super) fn build(
     let looked = Looked { found, checking };
     let found = &looked.found;
 
-    // Without the marks of entries that went to the Trash or whose vault was
-    // closed.
-    visit
-        .saved
-        .retain(|saved| health.find(&saved.key).is_some());
-    for saved in &mut visit.saved {
-        saved.in_file |= state.file_state(saved.key.vault) == Some(FileState::Written);
-    }
+    keep_what_is_so(state, health, found, visit);
     let mut groups = groups(state, health, found, visit);
     name_the_other_vaults(&mut groups);
     visit.order = groups
@@ -191,6 +188,72 @@ pub(super) fn build(
         ends,
     };
     (vm, looked)
+}
+
+/// Brings what is known of the new passwords up to date. One that the entry
+/// does not have any more is forgotten.
+fn keep_what_is_so(
+    state: &AppState,
+    health: &VaultHealth<'_>,
+    found: &Findings,
+    visit: &mut Visit,
+) {
+    let shows_hidden = visit.shows_hidden;
+    let mut came = HashMap::new();
+    visit.saved.retain_mut(|saved| {
+        // It went to the Trash, its vault was closed, or the password was
+        // taken away.
+        let there = health.find(&saved.key);
+        let Some(at) = there.filter(|at| health.entry(*at).has_password) else {
+            return false;
+        };
+        let vault = saved.key.vault;
+        let day_before = saved.at.date_naive().checked_sub_days(Days::new(1));
+        let came = came.entry((vault, day_before)).or_insert_with(|| {
+            let zone = saved.at.timezone();
+            day_before.map_or_else(HashMap::new, |day| came_after(state, vault, day, &zone))
+        });
+        let since = came.get(&*saved.key.id).copied();
+        let waits = health.is_easy_or_waiting(at);
+        saved.known_by = match (saved.known_by, since) {
+            (KnownBy::Nothing, Some(since)) => KnownBy::Since(since),
+            (KnownBy::Nothing, None) => KnownBy::TheEntry { estimated: !waits },
+            (KnownBy::Since(then), Some(since)) if then == since => KnownBy::Since(then),
+            (KnownBy::TheEntry { estimated }, None) if !(estimated && waits) => {
+                KnownBy::TheEntry { estimated: !waits }
+            }
+            _ => return false,
+        };
+        saved.in_file |= state.file_state(vault) == Some(FileState::Written);
+        // Its row stands where its notice does.
+        if let Some(finding) = notice_of(found, at) {
+            saved.place = match health.is_hidden(at) {
+                false => Place::Under(finding.reason()),
+                true if shows_hidden => Place::Hidden,
+                true => return false,
+            };
+        }
+        true
+    });
+}
+
+/// The entries of a vault whose password came after `day`, as far as the vault
+/// shows it, and since when each has it.
+fn came_after<Tz: TimeZone>(
+    state: &AppState,
+    vault: OpenVaultId,
+    day: NaiveDate,
+    zone: &Tz,
+) -> HashMap<String, Option<DateTime<Utc>>> {
+    let Some(passwords) = state.vault_passwords(vault) else {
+        return HashMap::new();
+    };
+    let standings = passwords.standings(Some(day), zone).into_iter();
+    let new = standings.filter_map(|(entry, standing)| match standing {
+        Some(Standing::New(since)) => Some((entry.id.clone(), since)),
+        _ => None,
+    });
+    new.collect()
 }
 
 /// Whether what the checks looked at is in the files.

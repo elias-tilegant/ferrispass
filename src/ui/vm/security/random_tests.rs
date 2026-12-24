@@ -103,7 +103,8 @@ fn doing() -> impl Strategy<Value = Doing> {
     prop_oneof![
         2 => (1usize..6).prop_map(Doing::Estimate),
         3 => Just(Doing::EstimateAll),
-        5 => (0usize..7, 0..PASSWORDS.len() - 1).prop_map(|(at, to)| Doing::Change(at, to)),
+        // The last one of them takes the password away.
+        5 => (0usize..7, 0..PASSWORDS.len()).prop_map(|(at, to)| Doing::Change(at, to)),
         1 => (0usize..7).prop_map(Doing::ChangeNotes),
         2 => (0usize..7, any::<bool>()).prop_map(|(at, hidden)| Doing::Hide(at, hidden)),
         2 => any::<bool>().prop_map(Doing::Save),
@@ -225,9 +226,14 @@ impl Visitor {
                 let edit = |draft: &mut EntryDraft| draft.password = new.into();
                 let document = self.state.document_for_test();
                 document.change_entry(&known.key.id, edit).expect("changed");
-                self.changed.insert(known.key.clone());
                 self.in_file.remove(&known.key);
-                self.page.password_saved(&known.key, self.now);
+                if PASSWORDS[*to].is_empty() {
+                    // The window hears of none that was saved.
+                    self.changed.remove(&known.key);
+                } else {
+                    self.changed.insert(known.key.clone());
+                    self.page.password_saved(&known.key, self.now);
+                }
             }
             Doing::Hide(at, hidden) => {
                 let Some(at) = self.in_front(*at) else {

@@ -97,12 +97,32 @@ enum Place {
 /// An entry that got a new password on this visit.
 struct Saved {
     key: EntryInVault,
-    /// The group it stood in.
+    /// The group it stood in last.
     place: Place,
     at: DateTime<Local>,
     /// The file has had it. A later save of something else does not change
     /// that, also when it fails.
     in_file: bool,
+    /// By what it is told from a password that comes later.
+    known_by: KnownBy,
+}
+
+/// How to see that an entry still has the password that was saved here. A sync
+/// can bring another one, and the page hears nothing of that. Nothing made
+/// from the password is kept for it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KnownBy {
+    /// Nobody has looked since it was saved.
+    Nothing,
+    /// The earlier versions show since when it is there. Another title or note
+    /// does not change that.
+    Since(Option<DateTime<Utc>>),
+    /// They do not, above all where the vault keeps none. The entry has to
+    /// stay as it is then. `estimated` says that its password was, so when it
+    /// waits for that again, the entry was changed. The page always sees it
+    /// wait: the window builds it as soon as it hears of a change, and an
+    /// estimate comes later.
+    TheEntry { estimated: bool },
 }
 
 /// The page in words.
@@ -285,6 +305,7 @@ impl SecurityPage {
             place,
             at,
             in_file: false,
+            known_by: KnownBy::Nothing,
         });
         self.stale = true;
     }
