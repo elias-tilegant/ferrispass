@@ -246,6 +246,17 @@ impl FieldBox {
 }
 
 impl Editor {
+    /// The form goes. The frame on the screen holds its inputs until the next
+    /// one is drawn, and a window in the Dock draws none. An input that gets a
+    /// text from here also forgets what ⌘Z would bring back.
+    pub(in crate::ui::windows::main) fn empty(&mut self, window: &mut Window, cx: &mut App) {
+        for field in &mut self.boxes {
+            field.put("", window, cx);
+        }
+        self.folder_search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+    }
+
     pub(super) fn at(&self, key: &Key) -> Option<&FieldBox> {
         self.boxes.iter().find(|field| field.key == *key)
     }

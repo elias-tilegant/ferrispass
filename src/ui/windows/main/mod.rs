@@ -489,6 +489,9 @@ impl MainView {
                 .input
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
+        if let Some(editor) = &mut self.editor {
+            editor.empty(window, cx);
+        }
         // Every field has its name here, so that a new one does not compile
         // until somebody says whether it is about the vault.
         let Self {

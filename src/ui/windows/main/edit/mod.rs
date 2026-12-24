@@ -685,7 +685,9 @@ impl MainView {
     /// Lets go of the form. Whatever takes its place is drawn with the next
     /// frame.
     fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.editor = None;
+        if let Some(mut editor) = self.editor.take() {
+            editor.empty(window, cx);
+        }
         self.settle(window, cx);
         self.draw_all(cx);
     }

@@ -426,6 +426,7 @@ impl MainView {
         let Some(mut editor) = self.editor.take() else {
             return;
         };
+        editor.empty(window, cx);
         let entry = editor.session.entry_id().map(str::to_string);
         if let Some(id) = &entry {
             self.vm

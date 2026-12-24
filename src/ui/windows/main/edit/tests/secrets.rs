@@ -520,3 +520,56 @@ fn the_other_value_is_hidden_after_a_while(cx: &mut TestAppContext) {
     assert!(app.form(cx, |form| form.other_shown.is_none()));
     assert!(app.form(cx, |form| form.shown.is_some()), "at it");
 }
+
+/// The frame on the screen holds the inputs until the next one is drawn, and a
+/// window in the Dock draws none. So they are empty once the form goes,
+/// whichever way it does.
+#[gpui::test]
+fn a_form_that_goes_leaves_nothing_in_its_inputs(cx: &mut TestAppContext) {
+    type Way = fn(&App, &mut TestAppContext);
+    let ways: [(&str, Way); 3] = [
+        ("discard", |app, cx| app.leave_the_editor(cx)),
+        ("save", |app, cx| app.keys(cx, "cmd-s")),
+        ("lock", |app, cx| {
+            app.with(cx, |view, window, cx| {
+                view.open_places(window, cx);
+                let search = view.editor.as_ref().expect("open").folder_search.clone();
+                search.update(cx, |search, cx| search.set_value("Bank", window, cx));
+            });
+            app.lock(cx);
+        }),
+    ];
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    for (name, goes) in ways {
+        app.edit_entry(cx, "Mailbox");
+        app.go(cx, EntryField::Notes);
+        app.typed(cx, "a note");
+        app.go(cx, PASSWORD);
+        app.typed(cx, "secret");
+        let (lines, notes, search) = app.form(cx, |form| {
+            let lines = form.boxes.iter().filter_map(|field| field.line().cloned());
+            let notes = form.boxes.iter().find_map(|field| match &field.body {
+                boxes::Body::Area(state) => Some(state.clone()),
+                _ => None,
+            });
+            (lines.collect::<Vec<_>>(), notes, form.folder_search.clone())
+        });
+        let notes = notes.expect("the notes");
+        let left = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let lines = lines.iter().chain([&search]);
+                let mut left: Vec<_> = lines.map(|it| it.read(cx).value()).collect();
+                left.push(notes.read(cx).value());
+                left.retain(|text| !text.is_empty());
+                left
+            })
+        };
+        let there = left(cx);
+        assert!(there.iter().any(|text| text == "secret"), "{name}");
+        assert!(there.iter().any(|text| text.contains("a note")), "{name}");
+        goes(app, cx);
+        assert!(app.view.read_with(cx, |view, _| !view.is_editing()));
+        assert_eq!(left(cx), Vec::<SharedString>::new(), "{name}");
+    }
+}
