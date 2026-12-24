@@ -820,8 +820,8 @@ impl VaultDocument {
     ) -> Result<(), MutationError> {
         let entry_id =
             find_entry_id(&self.database, entry_id_str).ok_or(MutationError::EntryNotFound)?;
-        let target_id = find_group_id(&self.database, target_group_id_str)
-            .ok_or(MutationError::GroupNotFound)?;
+        // A sync can have put it into the trash since somebody chose it.
+        let target_id = self.folder_outside_trash(target_group_id_str)?;
         let mut entry = self
             .database
             .entry_mut(entry_id)
@@ -994,8 +994,9 @@ impl VaultDocument {
     }
 
     /// Rename an existing group. Empty names are rejected (would leave a
-    /// blank row in the sidebar). Bumps `last_modification` so other
-    /// KeePass clients see the change on the next sync.
+    /// blank row in the sidebar), and so is a group in the trash: it comes
+    /// back first. Bumps `last_modification` so other KeePass clients see the
+    /// change on the next sync.
     pub fn rename_group(
         &mut self,
         group_id_str: &str,
@@ -1005,8 +1006,7 @@ impl VaultDocument {
         if new_name.is_empty() {
             return Err(MutationError::GroupNameEmpty);
         }
-        let group_id =
-            find_group_id(&self.database, group_id_str).ok_or(MutationError::GroupNotFound)?;
+        let group_id = self.folder_outside_trash(group_id_str)?;
         let mut group = self
             .database
             .group_mut(group_id)
@@ -1501,6 +1501,8 @@ pub enum MutationError {
     EntryInRecycleBin,
     #[error("the group is in the Recycle Bin")]
     GroupInRecycleBin,
+    #[error("the group is not in the Recycle Bin")]
+    GroupNotInRecycleBin,
     /// It would replace that field, whatever is in it. Names a field every
     /// entry has, never one of the person's own.
     #[error("'{0}' is a built-in field, so no custom field can have this name")]

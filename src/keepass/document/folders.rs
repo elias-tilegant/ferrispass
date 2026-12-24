@@ -15,9 +15,10 @@ impl VaultDocument {
     /// database. It does not go through the trash and nothing brings it back,
     /// so somebody has to have said yes to it.
     ///
-    /// It works on a folder in the trash and on one outside, for a vault
-    /// whose trash is switched off. The vault itself, the trash and a folder
-    /// the trash is in stay.
+    /// It works on a folder in the trash, and on one outside it only in a
+    /// vault whose trash is switched off: a sync can have brought it back
+    /// since somebody was asked. The vault itself, the trash and a folder the
+    /// trash is in stay.
     pub fn delete_group_permanent(&mut self, group_id_str: &str) -> Result<(), MutationError> {
         let group_id =
             find_group_id(&self.database, group_id_str).ok_or(MutationError::GroupNotFound)?;
@@ -34,6 +35,9 @@ impl VaultDocument {
             .is_some_and(|bin| subtree_contains(&group, bin.id()))
         {
             return Err(MutationError::CannotDeleteRecycleBin);
+        }
+        if !self.trash_is_off() && !self.is_in_trash(group_id) {
+            return Err(MutationError::GroupNotInRecycleBin);
         }
         let mut gone = Gone::new();
         note_what_goes(&group, &mut gone);
@@ -106,6 +110,7 @@ mod tests {
     #[test]
     fn a_folder_goes_for_good_with_all_that_is_in_it() {
         let (mut document, ids, nord) = vault();
+        document.database.meta.recyclebin_enabled = Some(false);
         let before = document.database.clone();
         document.delete_group_permanent(&nord).expect("delete");
 
@@ -131,6 +136,53 @@ mod tests {
                 .expect("it was there");
             assert!(gone > last, "{id} is not younger than its last change");
         }
+    }
+
+    /// While the vault has a trash, only what is in there goes for good.
+    #[test]
+    fn a_folder_outside_the_trash_stays_while_there_is_one() {
+        let (mut document, _, nord) = vault();
+        for says in [None, Some(true)] {
+            document.database.meta.recyclebin_enabled = says;
+            assert!(matches!(
+                document.delete_group_permanent(&nord),
+                Err(MutationError::GroupNotInRecycleBin)
+            ));
+            assert!(document.snapshot().find_group(&nord).is_some());
+        }
+        document.delete_group(&nord).expect("into the trash");
+        document.delete_group_permanent(&nord).expect("for good");
+        assert!(document.snapshot().find_group(&nord).is_none());
+    }
+
+    /// A sync put the folder into the trash that somebody was about to drop
+    /// an entry on, or to rename. Neither happens: the entry would be deleted
+    /// by that, and the name would be of a folder nobody sees.
+    #[test]
+    fn nothing_is_done_with_a_folder_that_is_in_the_trash_by_now() {
+        let (mut document, _, nord) = vault();
+        let folders = &document.snapshot().root.groups;
+        let stays = folders.iter().find(|group| group.name == "Stays");
+        let stays = stays.expect("the other folder").clone();
+        document.delete_group(&nord).expect("into the trash");
+        let entry = &stays.entries[0].id;
+        assert!(matches!(
+            document.move_entry(entry, &nord),
+            Err(MutationError::GroupInRecycleBin)
+        ));
+        assert_eq!(
+            document.snapshot().find_entry_group_id(entry),
+            Some(stays.id.clone())
+        );
+        assert!(matches!(
+            document.rename_group(&nord, "Other"),
+            Err(MutationError::GroupInRecycleBin)
+        ));
+        document.restore_group(&nord).expect("back");
+        document.move_entry(entry, &nord).expect("moved");
+        document.rename_group(&nord, "Other").expect("renamed");
+        let other = document.snapshot().find_group(&nord).expect("it is back");
+        assert_eq!((other.name.as_str(), other.entries.len()), ("Other", 2));
     }
 
     /// The vault, its trash, and a folder somebody put the trash into stay.
