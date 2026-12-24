@@ -356,10 +356,11 @@ impl AppState {
 
     /// Whether a lock has to come when nobody uses the app or the Mac. That is
     /// so while a vault is unlocked, and while the words of a new one or a
-    /// master password are on the pages of the first start. The settings ask
-    /// for a master password only while its vault is unlocked.
+    /// master password are on the pages of the first start or on the unlock
+    /// screen. The settings ask for a master password only while its vault is
+    /// unlocked.
     pub(crate) fn locks_when_idle(&self) -> bool {
-        self.has_any_unlocked() || self.held_elsewhere.iter().any(|held| held.is_in_sight())
+        self.has_any_unlocked() || (self.held_elsewhere.iter()).any(|(held, _)| held.is_in_sight())
     }
 
     /// `true` whenever any vault is unlocked in memory (active or parked),

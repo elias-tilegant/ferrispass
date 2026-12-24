@@ -2458,8 +2458,10 @@ mod good_night {
 /// window that closes. The lock screen stays, and what was typed goes.
 mod locked_again {
     use super::*;
+    use crate::app::services::activity;
     use crate::app::services::lock::fake_session_lock::FakeSessionLock;
     use crate::ui::ds::components::ferris::drawings::{asleep, eyes_open};
+    use std::time::SystemTime;
 
     /// Runs the test `locked_again::test` with a home of its own.
     fn own_home(test: &str) -> bool {
@@ -2631,6 +2633,94 @@ mod locked_again {
         lock.state.read_with(cx, |state, _| {
             assert!(matches!(state.vault_status(), VaultStatus::Opening { .. }));
         });
+    }
+
+    /// Nobody comes back to a password that was typed halfway. It goes after
+    /// the idle time although no vault is open, and nothing comes up over the
+    /// lock screen by itself.
+    #[gpui::test]
+    fn a_password_nobody_sends_does_not_stay(cx: &mut TestAppContext) {
+        if !own_home("a_password_nobody_sends_does_not_stay") {
+            return;
+        }
+        app(cx);
+        for touch_id in [TouchId::NoSensor, TouchId::Ready] {
+            let (lock, _macos) = lock_and_macos(cx, touch_id);
+            assert!(!cx.update(|cx| lock_service::idle_check_runs(cx)));
+            lock.in_window(cx, |shell, window, cx| {
+                shell.show_password_field(window, cx)
+            });
+            cx.run_until_parked();
+            cx.simulate_input(lock.handle(), "half");
+            lock.in_window(cx, |shell, window, cx| {
+                shell
+                    .password_input
+                    .update(cx, |input, cx| input.set_masked(false, window, cx));
+            });
+            assert_eq!(lock.typed(cx), 4);
+            be_away(cx);
+            assert_eq!(lock.typed(cx), 0, "{touch_id:?}");
+            on_lock_screen(&lock.state, &lock.path, cx);
+            assert_eq!(lock.store.retrieve_calls().len(), 0, "{touch_id:?}");
+            lock.state.read_with(cx, |state, _| {
+                assert!(!state.overlay().is_active(), "{touch_id:?}");
+            });
+            let is_masked = lock.in_window(cx, |shell, _, cx| {
+                shell.password_input.read(cx).presentation().is_masked()
+            });
+            assert!(is_masked, "{touch_id:?}: it was shown before");
+            assert!(!cx.update(|cx| lock_service::idle_check_runs(cx)));
+
+            // It is gone with the window as well, and nothing is left to wait
+            // for.
+            lock.in_window(cx, |shell, window, cx| {
+                shell.show_password_field(window, cx)
+            });
+            cx.run_until_parked();
+            cx.simulate_input(lock.handle(), "half");
+            assert!(cx.update(|cx| lock_service::idle_check_runs(cx)));
+            let Lock {
+                window,
+                shell,
+                state,
+                ..
+            } = lock;
+            drop(shell);
+            window
+                .update(cx, |_, window, _| window.remove_window())
+                .unwrap();
+            cx.run_until_parked();
+            assert!(!cx.update(|cx| lock_service::idle_check_runs(cx)));
+            drop(state);
+        }
+    }
+
+    /// The time is over just after somebody has sent the password. It is on
+    /// its way, and the vault opens.
+    #[gpui::test]
+    fn an_unlock_under_way_does_not_end_with_the_time(cx: &mut TestAppContext) {
+        if !own_home("an_unlock_under_way_does_not_end_with_the_time") {
+            return;
+        }
+        app(cx);
+        let (lock, _macos) = lock_and_macos(cx, TouchId::NoSensor);
+        cx.simulate_input(lock.handle(), "pw");
+        lock.in_window(cx, |shell, window, cx| shell.submit_password(window, cx));
+        lock.state.read_with(cx, |state, _| {
+            assert!(matches!(state.vault_status(), VaultStatus::Opening { .. }));
+        });
+        activity::reset(SystemTime::now() - Duration::from_secs(600));
+        assert!(!cx.update(lock_service::lock_if_overdue));
+        cx.run_until_parked();
+        assert!(lock.is_open(cx));
+    }
+
+    /// Ten minutes without anybody.
+    fn be_away(cx: &mut TestAppContext) {
+        activity::reset(SystemTime::now() - Duration::from_secs(600));
+        cx.executor()
+            .advance_clock(Duration::from_secs(lock_service::IDLE_CHECK_SECS));
+        cx.run_until_parked();
     }
 
     /// A lock in the middle of an unlock ends it, and the vault that opens

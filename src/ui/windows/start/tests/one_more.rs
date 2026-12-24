@@ -148,6 +148,94 @@ fn a_lock_that_asks_first_takes_the_words_of_a_first_start(cx: &mut TestAppConte
     assert!(is_in_front(cx, main));
 }
 
+/// A sign-in for a shared vault is over with it as well, wherever somebody is,
+/// and nobody waits for the browser any more.
+#[gpui::test]
+fn a_lock_that_asks_first_ends_a_sign_in(cx: &mut TestAppContext) {
+    for is_in in [false, true] {
+        let mut cx = cx.new_app();
+        let cx = &mut cx;
+        let (_keychain, microsoft) = (tokens::fake::empty(), microsoft("Kein Zugang", 200));
+        let state = with_all_windows(cx);
+        let app = first_start(cx, state);
+        app.keys(cx, "3");
+        if is_in {
+            from_the_link_to_the_facts(cx, &app);
+        } else {
+            app.type_text(cx, LINK);
+            app.keys(cx, "enter enter");
+            cx.run_until_parked();
+            assert_eq!(app.page(cx), super::Page::Join(JoinPage::Code));
+        }
+        unlock_another(cx, &app);
+        let main = open_main(cx);
+        options::begin_an_entry(cx, &app.state, main);
+        to_the_front(cx, app.window);
+        app.keys(cx, "cmd-l");
+        cx.run_until_parked();
+        assert!(is_in_front(cx, main) && has_a_draft(cx), "it asks");
+        assert_eq!(app.page(cx), super::Page::Join(JoinPage::Link), "{is_in}");
+        app.view.read_with(cx, |view, cx| {
+            let join = view.joins(cx).expect("the pages for it");
+            assert!(join.account().is_none() && !join.is_waiting());
+        });
+        microsoft.asked_for("token");
+        cx.executor().advance_clock(Duration::from_secs(60));
+        cx.run_until_parked();
+        assert_eq!(microsoft.asked_for("token"), 0, "{is_in}");
+    }
+}
+
+/// Each of the two lock screens has a field of its own, and an empty one says
+/// nothing about the other.
+#[gpui::test]
+fn a_password_goes_from_both_lock_screens(cx: &mut TestAppContext) {
+    let _keychain = tokens::fake::empty();
+    for (is_in_main, vault) in [(false, "Zwei Felder"), (true, "Noch zwei")] {
+        let _microsoft = microsoft(vault, 200);
+        let mut cx = cx.new_app();
+        let cx = &mut cx;
+        let (app, main) = one_more(cx, Way::Join);
+        from_the_link_to_the_facts(cx, &app);
+        app.keys(cx, "enter");
+        app.on(cx, Step::Unlock);
+        // Not by the lock service, which closes the window at once.
+        app.state.update(cx, |state, cx| {
+            let _ = state.lock_vault(cx);
+            state.request_password(WORK.into(), cx);
+        });
+        cx.run_until_parked();
+        let set = |cx: &mut TestAppContext, text: &str| {
+            let typed = main.update(cx, |_, window, cx| {
+                let field = with_shared_shell(cx, |shell, _| shell.password_input().clone());
+                field.expect("its shell").update(cx, |field, cx| {
+                    field.set_value(text.to_owned(), window, cx);
+                });
+            });
+            typed.unwrap();
+            cx.run_until_parked();
+        };
+        let in_main = |cx: &mut TestAppContext| {
+            let typed = cx.update(|cx| {
+                with_shared_shell(cx, |shell, cx| shell.password_input().read(cx).value())
+            });
+            typed.expect("a shell").to_string()
+        };
+        set(cx, TYPED);
+        app.type_text(cx, TYPED);
+        assert_eq!((in_main(cx).as_str(), &*app.secrets(cx)[2]), (TYPED, TYPED));
+        if is_in_main {
+            app.keys(cx, "cmd-a backspace");
+            assert_eq!(app.secrets(cx)[2], "");
+        } else {
+            set(cx, "");
+        }
+        be_away(cx);
+        assert_eq!(in_main(cx), "", "{is_in_main}");
+        assert!(!app.is_there(cx), "{is_in_main}");
+    }
+}
+
 /// Nobody is there any more, and the other vaults are locked. What is secret
 /// goes with the window. A name is none.
 #[gpui::test]

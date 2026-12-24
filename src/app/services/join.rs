@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime};
 use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, Subscription};
 
 use super::first_start::holds_an_entry;
-use super::lock::{self, Locked};
+use super::lock::{self, LockWaits, Locked};
 use crate::app::AppState;
 use crate::app::start::Folders;
 use crate::app::start::join::{Ask, Code, Join};
@@ -44,7 +44,7 @@ pub struct JoinService {
     /// The question behind the file that is on its way, and that way if it is
     /// beside the main window.
     fetching: Option<(u64, Option<Fetching>)>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl EventEmitter<Joined> for JoinService {}
@@ -58,12 +58,10 @@ impl JoinService {
             token: None,
             fetching: None,
             _subscriptions: [
-                cx.subscribe(&locks, |service, _, _: &Locked, cx| {
-                    service.act(cx, |join| {
-                        join.forget();
-                        None
-                    });
-                }),
+                cx.subscribe(&locks, |service, _, _: &Locked, cx| service.locked(cx)),
+                // The main window asks about an entry first. The sign-in does
+                // not wait for the answer.
+                cx.subscribe(&locks, |service, _, _: &LockWaits, cx| service.locked(cx)),
                 // The pages are closed.
                 cx.on_release(|service, cx| {
                     service.stop_fetching(cx);
@@ -74,6 +72,13 @@ impl JoinService {
             ],
             state,
         }
+    }
+
+    fn locked(&mut self, cx: &mut Context<Self>) {
+        self.act(cx, |join| {
+            join.forget();
+            None
+        });
     }
 
     pub fn join(&self) -> &Join {

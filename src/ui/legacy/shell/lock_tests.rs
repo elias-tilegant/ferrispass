@@ -318,12 +318,20 @@ fn a_late_wake_up_leaves_the_locked_panel_open(cx: &mut TestAppContext) {
         state.request_password(vault("Second"), cx);
     });
     cx.run_until_parked();
+    // Nor is there with a password behind it that was typed before the sleep.
+    app.state.update(cx, |state, cx| {
+        state.set_held(Held::TypedInMain, true, cx);
+    });
+    crate::app::time::wall_clock_for_test::move_forward(Duration::from_secs(3600));
     cx.update(panel::open);
     cx.run_until_parked();
 
     app.session.wake();
     cx.run_until_parked();
     assert!(cx.update(|cx| panel::is_open(cx)), "the panel is gone");
+    app.state.update(cx, |state, cx| {
+        state.set_held(Held::TypedInMain, false, cx);
+    });
     assert!(
         app.state
             .read_with(cx, |state, _| on_the_unlock_screen(state))

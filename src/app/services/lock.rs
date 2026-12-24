@@ -21,7 +21,8 @@
 //!    who may call what.
 //! 4. A view clears what is its own and nothing else.
 //! 5. The idle check runs while a vault is unlocked, or a master password is
-//!    on the pages of the first start, and one of the two idle times is set.
+//!    on the pages of the first start or typed on the unlock screen, and one of
+//!    the two idle times is set.
 //!    The watch on the session runs while there is anything a lock takes away,
 //!    which includes a password typed on the unlock screen and an unlock under
 //!    way: a vault must not open behind a locked screen. Both end with the lock
@@ -351,7 +352,7 @@ impl LockService {
         let Some(vault) = self.state.read(cx).failed_save_behind_the_lock() else {
             return;
         };
-        if actions::main_window(cx).is_some_and(|main| cx.windows().contains(&main)) {
+        if actions::real_main_window(cx).is_some_and(|main| cx.windows().contains(&main)) {
             return;
         }
         let notice = crate::tr!("lock.not_saved", vault = vault);
@@ -370,8 +371,9 @@ impl LockService {
 ///
 /// So there has to be a vault that is unlocked, or one that is being opened
 /// for longer than a user who is back would have been at it: an unlock from
-/// before the sleep, however late its vault opens. A vault that is locked and
-/// only waits for its last save gets another try at that save, but not at the
+/// before the sleep, however late its vault opens. The same goes for a master
+/// password on a page or on the lock screen. A vault that is locked and only
+/// waits for its last save gets another try at that save. Neither comes at the
 /// price of an open panel. And whoever has just started the unlock of every
 /// vault that is open is back.
 #[cfg(target_os = "macos")]
@@ -387,7 +389,9 @@ fn session_changed(event: SessionLockEvent, cx: &mut App) {
     let state = shared.0.read(cx).state.read(cx);
     let something_to_lock = state.has_any_unlocked()
         || state.is_opening() && !state.unlock_started_within(POST_UNLOCK_GRACE)
-        || matches!(state.vault_status(), VaultStatus::LockedPendingSave) && !panel::is_open(cx);
+        || !panel::is_open(cx)
+            && (matches!(state.vault_status(), VaultStatus::LockedPendingSave)
+                || state.has_shown_a_secret_for(POST_UNLOCK_GRACE));
     let user_is_back = state.unlocked_within(POST_UNLOCK_GRACE);
     if event == SessionLockEvent::PostWake && (user_is_back || !something_to_lock) {
         panel::locked::look_at_the_clock(cx);

@@ -377,7 +377,7 @@ pub struct AppState {
     /// The vaults that were made on this Mac.
     made_here: MadeHere,
     /// See `set_held`.
-    held_elsewhere: Vec<Held>,
+    held_elsewhere: Vec<(Held, std::time::SystemTime)>,
     /// Favicon-download progress. Driven by `start_favicon_download`;
     /// the UI reads it to render a live "X/Y downloaded" label and
     /// disable the trigger button while a run is in flight.

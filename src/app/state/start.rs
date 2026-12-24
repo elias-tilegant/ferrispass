@@ -18,6 +18,9 @@ pub(crate) enum Held {
     SignIn,
     /// A master password that is typed on the lock screen of the window for it.
     Typed,
+    /// The same on the lock screen of the main window. Both can be there, and
+    /// each window speaks for its own field.
+    TypedInMain,
     /// The key that is being made from that one, beside the main window.
     Unlock,
 }
@@ -28,7 +31,7 @@ impl Held {
     /// the browser, and that takes as long as it takes.
     pub(super) fn is_in_sight(self) -> bool {
         match self {
-            Self::NewPassword | Self::Typed => true,
+            Self::NewPassword | Self::Typed | Self::TypedInMain => true,
             Self::Pages | Self::SignIn | Self::Unlock => false,
         }
     }
@@ -218,17 +221,21 @@ impl AppState {
     /// Something outside the state holds a secret that a lock has to wipe, or
     /// no longer does.
     pub(crate) fn set_held(&mut self, what: Held, held: bool, cx: &mut Context<Self>) {
-        if self.held_elsewhere.contains(&what) != held {
+        if self.is_held(what) != held {
             if held {
-                self.held_elsewhere.push(what);
+                self.held_elsewhere.push((what, wall_clock()));
                 if what == Held::Unlock {
                     self.unlock_started_at = Some(wall_clock());
                 }
             } else {
-                self.held_elsewhere.retain(|other| *other != what);
+                self.held_elsewhere.retain(|(other, _)| *other != what);
             }
             cx.notify();
         }
+    }
+
+    pub(super) fn is_held(&self, what: Held) -> bool {
+        self.held_elsewhere.iter().any(|(held, _)| *held == what)
     }
 }
 

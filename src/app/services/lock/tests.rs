@@ -333,6 +333,7 @@ fn the_idle_check_is_for_what_is_on_a_page_too(cx: &mut TestAppContext) {
         (Held::SignIn, false),
         (Held::NewPassword, true),
         (Held::Typed, true),
+        (Held::TypedInMain, true),
     ] {
         locks.set(0);
         hold(held, true, cx);
@@ -426,6 +427,31 @@ fn a_wake_up_takes_nothing_from_a_user_who_is_back(cx: &mut TestAppContext) {
     app.state.read_with(cx, |state, _| {
         assert!(matches!(state.vault_status(), VaultStatus::Opening { .. }));
     });
+
+    // A master password that somebody types, for a page or on the lock screen,
+    // and a sign-in in the browser.
+    for (held, goes) in [
+        (Held::NewPassword, true),
+        (Held::Typed, true),
+        (Held::TypedInMain, true),
+        (Held::SignIn, false),
+    ] {
+        app.state.update(cx, |state, cx| {
+            state.request_password(vault("Work"), cx);
+            state.set_held(held, true, cx);
+        });
+        for (later, stays) in [(0, true), (4, true), (3600, !goes)] {
+            wall_clock_for_test::move_forward(Duration::from_secs(later));
+            app.session.wake();
+            cx.run_until_parked();
+            assert_eq!(app.is_empty(cx), !stays, "{held:?} after {later}");
+        }
+        app.state
+            .update(cx, |state, cx| state.set_held(held, false, cx));
+    }
+    app.state
+        .update(cx, |state, cx| state.begin_open(vault("Work"), cx));
+    cx.run_until_parked();
 
     // The same unlock, but begun before the Mac went to sleep: the vault must
     // not open behind the locked screen.

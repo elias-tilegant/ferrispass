@@ -254,6 +254,11 @@ fn a_vault_that_waits_for_its_save_is_for_the_main_window(cx: &mut TestAppContex
             .read_with(cx, |state, _| state.failed_save_behind_the_lock())
     };
     assert_eq!(waits(cx).as_deref(), Some("Ohne Datei.kdbx"));
+    // Nothing here says so. The words wait for the window that has a place
+    // for them.
+    let words = (app.state).update(cx, |state, _| state.take_pending_notice());
+    let not_saved = tr!("lock.not_saved", vault = "Ohne Datei.kdbx");
+    assert_eq!(words.as_deref(), Some(&*not_saved));
     app.on(cx, Step::Ready);
     app.keys(cx, "enter enter");
     cx.run_until_parked();

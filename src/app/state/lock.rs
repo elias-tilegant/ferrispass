@@ -244,7 +244,14 @@ impl AppState {
     pub(crate) fn is_opening(&self) -> bool {
         matches!(self.vault, VaultStatus::Opening { .. })
             || self.biometric_answer_is_in()
-            || self.held_elsewhere.contains(&Held::Unlock)
+            || self.is_held(Held::Unlock)
+    }
+
+    /// `true` when a master password on a page or in a field was there `window`
+    /// ago, for the same check: whoever has just begun to type is back.
+    pub(crate) fn has_shown_a_secret_for(&self, window: std::time::Duration) -> bool {
+        (self.held_elsewhere.iter())
+            .any(|(held, since)| held.is_in_sight() && !is_within(Some(*since), window))
     }
 
     /// Whether the deferred-lock screen may offer "Discard changes and

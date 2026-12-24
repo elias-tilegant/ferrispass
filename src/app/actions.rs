@@ -252,13 +252,18 @@ pub(crate) fn main_window(cx: &App) -> Option<AnyWindowHandle> {
     cx.try_global::<MainWindow>().map(|main| main.0)
 }
 
+/// The same without the window of the first start, which stands in for the main
+/// one until that opens. It shows nothing of what the main window says and asks,
+/// and always has the same place.
+pub(crate) fn real_main_window(cx: &App) -> Option<AnyWindowHandle> {
+    main_window(cx).filter(|main| start::handle(cx) != Some(*main))
+}
+
 /// Whether anybody can see the main window. Closing it only hides it, and a
-/// vault can be unlocked from the quick access panel then. The window of the
-/// first start stands in for it and shows none of its questions. Not from
-/// inside an update of the main window, where the answer is no.
+/// vault can be unlocked from the quick access panel then. Not from inside an
+/// update of the main window, where the answer is no.
 pub(crate) fn main_window_is_visible(cx: &mut App) -> bool {
-    let main = main_window(cx).filter(|main| start::handle(cx) != Some(*main));
-    main.is_some_and(|main| {
+    real_main_window(cx).is_some_and(|main| {
         main.update(cx, |_root, window, _cx| window.is_visible())
             .unwrap_or(false)
     })
@@ -495,8 +500,7 @@ pub(crate) mod stored_geometry {
 /// main window's, whichever window is in front.
 /// Returns false when the main window has a reason to stay open.
 pub(crate) fn quit_from_anywhere(cx: &mut App) -> bool {
-    // The window of the first start always has the same place.
-    if let Some(main) = main_window(cx).filter(|main| start::handle(cx) != Some(*main)) {
+    if let Some(main) = real_main_window(cx) {
         let _ = main.update(cx, |_root, window, cx| {
             remember_window_geometry(window, cx);
         });

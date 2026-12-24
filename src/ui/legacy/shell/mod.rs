@@ -4,7 +4,7 @@
 
 use crate::{
     app::{
-        AppSettings, AppState, CopyValueKind, Overlay,
+        AppSettings, AppState, CopyValueKind, Held, Overlay,
         actions::{
             APP_CONTEXT, AddSharePointVault, CancelUnlock, CopyCode, CopyPassword, CopyUrl,
             CopyUsername, CopyUsernameFormerKey, CreateVault, DeleteEntry, DeleteGroup,
@@ -455,6 +455,19 @@ impl AppShell {
                 cx.notify();
             }),
             cx.subscribe_in(&password_input, window, Self::on_password_input_event),
+            // Whatever fills or empties it: the idle lock takes it away.
+            cx.observe(&password_input, |shell, password, cx| {
+                let is_typed = !password.read(cx).value().is_empty();
+                shell.state.update(cx, |state, cx| {
+                    state.set_held(Held::TypedInMain, is_typed, cx);
+                });
+            }),
+            // The field goes with the window.
+            cx.on_release(|shell, cx| {
+                shell.state.update(cx, |state, cx| {
+                    state.set_held(Held::TypedInMain, false, cx);
+                });
+            }),
             cx.on_focus_in(&password_focus, window, |shell, window, cx| {
                 shell.hold_secure_input(window, cx);
             }),

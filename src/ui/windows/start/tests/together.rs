@@ -14,6 +14,7 @@ use crate::app::services::settings::{SettingsStore, change_in_memory, keep_in_me
 use crate::app::services::{activity, lock, shortcuts};
 use crate::app::settings::{AppSettings, TextSize};
 use crate::app::shortcuts::Combo;
+use crate::app::time::wall_clock_for_test;
 use crate::app::{Overlay, PasswordChange, with_shared_shell};
 use crate::autotype::hotkey::fake as refuses;
 use crate::biometric::{BiometricRegistry, memory::InMemoryBiometricStore};
@@ -403,6 +404,38 @@ fn nothing_stays_on_a_page_when_nobody_is_there(cx: &mut TestAppContext) {
     assert!(!holds(cx));
 }
 
+/// The Mac was asleep, and the app heard nothing of it before. What was there
+/// by then goes, as an open vault does. Whoever has just begun is back.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_mac_that_wakes_up_finds_nothing_on_a_page(cx: &mut TestAppContext) {
+    let macos = cx.update(lock::fake_session_lock::FakeSessionLock::install);
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    let file = home().join("Vor dem Schlaf.kdbx");
+    fs::write(&file, b"some vault").unwrap();
+    for is_new in [true, false] {
+        if is_new {
+            app.up_to_the_words(cx, "Vor dem Schlaf");
+        } else {
+            cx.update(|cx| incoming::open(file.clone(), cx));
+            cx.run_until_parked();
+            app.on(cx, Step::Unlock);
+            app.type_text(cx, TYPED);
+        }
+        let is_there = |cx: &mut TestAppContext| match is_new {
+            true => app.flow(cx, FirstStart::holds_a_secret),
+            false => app.secrets(cx)[2] == TYPED,
+        };
+        for since in [0, 3600] {
+            wall_clock_for_test::move_forward(Duration::from_secs(since));
+            macos.wake();
+            cx.run_until_parked();
+            assert_eq!(is_there(cx), since == 0, "{is_new}");
+        }
+    }
+}
+
 /// The words to copy down are the old ones once the settings have changed the
 /// master password. Somebody would write them on the sheet.
 #[gpui::test]
@@ -529,7 +562,7 @@ fn without_a_vault_the_first_start_takes_the_place_of_the_main_window(cx: &mut T
 }
 
 /// Somebody unlocks another vault in the main window meanwhile.
-fn open_another(cx: &mut TestAppContext, app: &Start) {
+pub(super) fn unlock_another(cx: &mut TestAppContext, app: &Start) {
     app.state.update(cx, |state, cx| {
         let other = home().join("Aus dem Finder.kdbx");
         state.request_password(other.clone(), cx);
@@ -573,7 +606,7 @@ fn the_last_page_waits_for_an_entry_that_is_not_saved(cx: &mut TestAppContext) {
         app.with_a_vault(cx, &name);
         app.with(cx, |view, _, cx| view.act(cx, FirstStart::sheet_done));
         if of_another {
-            open_another(cx, &app);
+            unlock_another(cx, &app);
         }
         let main = open_main(cx);
         options::begin_an_entry(cx, &app.state, main);
@@ -630,7 +663,7 @@ fn another_vault_waits_for_an_entry_that_is_not_saved(cx: &mut TestAppContext) {
             }
             _ => {}
         }
-        open_another(cx, &app);
+        unlock_another(cx, &app);
         let main = open_main(cx);
         options::begin_an_entry(cx, &app.state, main);
         let has_the_entry = |cx: &mut TestAppContext| {
@@ -662,7 +695,7 @@ fn a_vault_that_arrives_waits_for_an_entry_too(cx: &mut TestAppContext) {
     let state = with_all_windows(cx);
     let app = first_start(cx, state);
     up_to_the_shared_vault(cx, &app);
-    open_another(cx, &app);
+    unlock_another(cx, &app);
     let main = open_main(cx);
     let has_the_entry = |cx: &mut TestAppContext| {
         app.state
