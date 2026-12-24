@@ -533,31 +533,34 @@ fn a_pick_opens_and_closes(cx: &mut TestAppContext) {
     assert_eq!(holds.get(), 2);
 }
 
-/// The list is not cut off by the page it hangs over, and stays in the window
-/// where its word stands near an edge.
+/// The list is not cut off by the page it hangs over, and keeps clear of the
+/// edge of the window, however near its word stands to it.
 #[gpui::test]
 fn the_list_of_a_pick_stays_in_the_window(cx: &mut TestAppContext) {
-    let scroll = ScrollHandle::new();
-    let cx = window(cx, move |_, _| {
-        let labels = words(["every 5 minutes", "every 15 minutes", "every hour", "never"]);
-        let pick = Pick::new("often", labels, 0).on_choose(|_, _, _| {});
-        let row = OptionRow::new("a", "Get changes").control(pick);
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .justify_end()
-            .items_end()
-            .child(div().h(px(130.)).child(on_a_page(row, &scroll)))
-            .into_any_element()
-    });
-    click(cx, "fp-pick");
-    draw(cx);
-    let window = cx.update(|window, _| window.viewport_size());
-    let list = at(cx, "fp-drop-list");
-    assert!(list.right() <= window.width - px(8.), "{list:?}");
-    assert!(list.bottom() <= window.height - px(8.), "{list:?}");
-    assert!(list.size.height > px(4. * 26.), "all of it: {list:?}");
+    for below in (100..200).step_by(4) {
+        let scroll = ScrollHandle::new();
+        let cx = window(cx, move |_, _| {
+            let labels = words(["every 5 minutes", "every 15 minutes", "every hour", "never"]);
+            let pick = Pick::new("often", labels, 0).on_choose(|_, _, _| {});
+            let row = OptionRow::new("a", "Get changes").control(pick);
+            let page = div().h(px(below as f32)).child(on_a_page(row, &scroll));
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .justify_end()
+                .items_end()
+                .child(page)
+                .into_any_element()
+        });
+        click(cx, "fp-pick");
+        draw(cx);
+        let window = cx.update(|window, _| window.viewport_size());
+        let list = at(cx, "fp-drop-list");
+        assert!(list.right() <= window.width - px(8.), "{below}: {list:?}");
+        assert!(list.bottom() <= window.height - px(8.), "{below}: {list:?}");
+        assert!(list.size.height > px(4. * 26.), "all of it: {list:?}");
+    }
 }
 
 /// The tool at the end of the field takes the shortcut away and does not make
@@ -607,10 +610,13 @@ fn a_recorder_shows_that_it_listens(cx: &mut TestAppContext) {
         let what = format!("{shows:?}");
         let listening = matches!(shows, RecorderShows::Listening(_));
         let cx = window(cx, move |_, _| {
-            let field = Recorder::new("keys", shows.clone(), "Change shortcut");
+            let field = Recorder::new("keys", shows.clone(), "Change shortcut")
+                .on_remove("Remove shortcut", |_, _, _| {});
             div().p(px(20.)).flex().child(field).into_any_element()
         });
         assert_eq!(cx.debug_bounds("fp-focus-ring").is_some(), ring, "{what}");
+        // Escape and other keys are the ways out while it listens.
+        assert_eq!(cx.debug_bounds("fp-tool").is_none(), ring, "{what}");
         let field = at(cx, "fp-recorder");
         assert_eq!(field.size.height, px(32.), "{what}");
         if listening {
