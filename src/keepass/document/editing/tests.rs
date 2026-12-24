@@ -533,11 +533,11 @@ fn a_file_waits_for_the_try_that_works() {
 }
 
 /// Contents go with the last entry that has them. So when another entry is
-/// removed for good, an earlier state of this one may refer to nothing, and is
-/// not put back.
+/// removed for good, alone or with its folder, an earlier state of this one may
+/// refer to nothing, and is not put back.
 #[test]
 fn a_file_comes_back_although_another_entry_went() {
-    for given_up in [false, true] {
+    for way in ["removed", "given up", "with its folder"] {
         let mut bench = bench();
         // The earlier version would keep the contents.
         bench.doc.database.meta.history_max_items = Some(0);
@@ -547,7 +547,7 @@ fn a_file_comes_back_although_another_entry_went() {
         let folder = bench.folder.clone();
         let mut other = named("Other", "x");
         other.files = vec![file("Plan.pdf", "three")];
-        if given_up {
+        if way == "given up" {
             let mut new = Editing::default();
             bench.settle(&mut editing);
             bench.save_files(&mut editing, &[]);
@@ -555,13 +555,20 @@ fn a_file_comes_back_although_another_entry_went() {
             assert!(matches!(saved, Ok(EditOutcome::Done(_))));
             bench.doc.discard_editing(&mut new).expect("given up");
         } else {
-            let other = bench.doc.create_entry(&folder, &other).expect("an entry");
+            let root = bench.doc.database.root().id().to_string();
+            let old = bench.doc.create_group(&root, "Old").expect("a folder");
+            let other = bench.doc.create_entry(&old, &other).expect("an entry");
             bench.settle(&mut editing);
             bench.save_files(&mut editing, &[]);
-            bench.doc.delete_entry_permanent(&other).expect("removed");
+            if way == "removed" {
+                bench.doc.delete_entry_permanent(&other).expect("removed");
+            } else {
+                bench.doc.delete_group(&old).expect("into the trash");
+                bench.doc.delete_group_permanent(&old).expect("removed");
+            }
         }
         bench.doc.discard_editing(&mut editing).expect("given up");
-        assert_eq!(bench.files(), contract);
+        assert_eq!(bench.files(), contract, "{way}");
     }
 }
 
