@@ -158,16 +158,27 @@ fn the_name_to_begin_with_is_a_free_one(cx: &mut TestAppContext) {
     let first = name(&app, cx);
     assert!(!first.is_empty());
     cx.update(end);
+    let elsewhere = PathBuf::from(format!("/Volumes/Stick/{}.kdbx", first.to_uppercase()));
+    let begins = |app: &Bench, cx: &mut TestAppContext| {
+        let service = cx.update(|cx| {
+            let settings = app.settings.clone();
+            begin(&app.state, Purpose::Another(Way::New), settings, cx)
+        });
+        let name = service.read_with(cx, |service, _| service.flow().typed_name().to_owned());
+        cx.update(end);
+        name
+    };
+    assert_eq!(begins(&app, cx), first);
     app.state.update(cx, |state, _| {
-        let elsewhere = format!("/Volumes/Stick/{}.kdbx", first.to_uppercase());
-        state.remember_for_test(elsewhere);
+        state.park_for_test();
+        state.open_for_test(elsewhere.clone(), some_vault());
     });
-    let service = cx.update(|cx| {
-        let settings = app.settings.clone();
-        begin(&app.state, Purpose::Another(Way::New), settings, cx)
-    });
-    let app = Bench { service, ..app };
-    assert_eq!(name(&app, cx), "", "one of that name is on the list");
+    assert_eq!(begins(&app, cx), "", "one of that name is unlocked");
+    let app = beside(Way::Join, cx);
+    cx.update(end);
+    app.state
+        .update(cx, |state, _| state.remember_for_test(elsewhere));
+    assert_eq!(begins(&app, cx), "", "one of that name is on the list");
 }
 
 /// Somebody closes the window, goes back or locks while the shared vault is
@@ -282,6 +293,24 @@ async fn the_lock_screen_beside_the_main_window(cx: &mut TestAppContext) {
     assert!(!unlocked(&app, cx));
     assert_eq!((app.step(cx), app.to_show(cx)), (Step::Over, None));
     assert!(!app.watched(cx), "and there is nothing left to lock");
+}
+
+/// The page that asks for a password is something to lock, also when no vault
+/// is unlocked any more.
+#[gpui::test]
+fn a_page_that_asks_can_be_locked(cx: &mut TestAppContext) {
+    let vault = old_vault("Daneben allein");
+    let app = beside(Way::Join, cx);
+    app.state.update(cx, |state, cx| {
+        state.lock_for_test();
+        state.leave_lock_screen(cx);
+    });
+    assert!(!app.watched(cx));
+    let join = app.act(cx, |service, _| service.joining()).unwrap();
+    join.update(cx, |_, cx| cx.emit(joined(&vault)));
+    cx.run_until_parked();
+    assert_eq!(app.step(cx), Step::Unlock);
+    assert!(app.watched(cx));
 }
 
 /// With the right password it is unlocked behind the vault in front.

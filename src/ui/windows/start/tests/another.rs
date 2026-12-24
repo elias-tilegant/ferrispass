@@ -141,7 +141,13 @@ fn a_new_vault_ends_in_the_main_window(cx: &mut TestAppContext) {
 /// that window is on.
 #[gpui::test]
 fn it_opens_over_the_main_window(cx: &mut TestAppContext) {
-    let app = another(Way::New, cx);
+    let main = main_with_a_vault(cx);
+    // Not where a window goes by itself.
+    main.see(cx).simulate_resize(size(px(900.), px(620.)));
+    let app = Another {
+        start: ask_for(&main, Way::New, cx),
+        main,
+    };
     let bounds = |window: AnyWindowHandle, cx: &mut TestAppContext| {
         window.update(cx, |_, window, _| window.bounds()).unwrap()
     };

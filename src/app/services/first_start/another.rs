@@ -40,8 +40,10 @@ pub(super) fn is_used(name: &str, state: &AppState, folders: &Folders) -> bool {
             .is_some_and(|stem| stem.to_string_lossy().to_lowercase() == name.to_lowercase())
     };
     let file = folders.on_this_mac().join(format!("{name}.kdbx"));
+    let open = state.unlocked_paths();
     (state.recents().iter()).any(|recent| known(&recent.path))
-        || is_free(&file, &state.unlocked_paths()).is_err()
+        || open.iter().any(|open| known(open))
+        || is_taken(&file)
 }
 
 impl FirstStartService {
