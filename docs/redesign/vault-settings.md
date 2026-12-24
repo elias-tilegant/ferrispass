@@ -1,6 +1,6 @@
 # The settings of a vault
 
-What the page of a vault and the Touch ID rows in the new settings need from the code: the actions in the state, and view models that decide what the rows say. Nothing of it is drawn yet. In the old window two things are new: a copy that takes longer to unlock is a question there and no longer a failed sync, and the lock screen turns the Mac password off when the first vault gets Touch ID.
+What the page of a vault and the Touch ID rows in the new settings need from the code: the actions in the state, and view models that decide what the rows say. How they are drawn is in [settings-window.md](settings-window.md). In the old window two things are new: a copy that takes longer to unlock is a question there and no longer a failed sync, and the lock screen turns the Mac password off when the first vault gets Touch ID.
 
 ## A new master password
 

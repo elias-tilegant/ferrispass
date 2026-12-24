@@ -30,6 +30,7 @@ use crate::ui::widgets::SecretInput;
 pub(super) enum Step {
     /// The master password, to turn Touch ID on for the vault at a path.
     TouchId(PathBuf),
+    NewPassword,
     Disconnect,
     Remove,
     Cost,
@@ -44,6 +45,7 @@ impl Step {
     pub fn stop(&self) -> Stop {
         match self {
             Self::TouchId(vault) => Stop::TouchId(vault.clone()),
+            Self::NewPassword => Stop::Act(Act::ChangePassword),
             Self::Disconnect => Stop::Act(Act::Disconnect),
             Self::Remove => Stop::Act(Act::Remove),
             Self::Cost => Stop::Act(Act::LookAtCost),
@@ -135,7 +137,7 @@ impl SettingsView {
         self.fold(window, cx);
         self.refused = None;
         match &step {
-            Step::TouchId(_) => self
+            Step::TouchId(_) | Step::NewPassword => self
                 .fields
                 .password(Field::Current)
                 .update(cx, |input, cx| input.focus(window, cx)),
@@ -220,7 +222,7 @@ impl SettingsView {
     /// Keeps the keys from other programs for as long as one of the password
     /// fields has them.
     pub(super) fn guard_the_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let asks = matches!(self.step, Some(Step::TouchId(_)));
+        let asks = matches!(self.step, Some(Step::TouchId(_) | Step::NewPassword));
         let types = asks
             && window.is_window_active()
             && [Field::Current, Field::New, Field::Again]
@@ -292,8 +294,10 @@ impl SettingsView {
 
     /// Return in one of the fields, or the button beside or under them.
     pub(super) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Step::TouchId(vault)) = self.step.clone() {
-            self.turn_on_touch_id(&vault, window, cx);
+        match self.step.clone() {
+            Some(Step::TouchId(vault)) => self.turn_on_touch_id(&vault, window, cx),
+            Some(Step::NewPassword) => self.change_password(window, cx),
+            _ => {}
         }
     }
 

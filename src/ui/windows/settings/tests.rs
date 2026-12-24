@@ -22,7 +22,7 @@ use crate::platform::secure_input::fake::{self as secure_input, Fake, FakeApi};
 use crate::platform::{finder, login_item};
 use crate::ui::ds::components::main_window::heard::{self, Heard};
 use crate::ui::ds::tokens::TEXT_SIZE_LARGE;
-use crate::ui::vm::settings::new_password::Field;
+use crate::ui::vm::settings::new_password::{self, Field};
 use crate::ui::vm::settings::quick::OrderChoice;
 
 const PASSWORD: &str = "SENTINEL-MASTER";
@@ -251,11 +251,13 @@ fn closing_it_locks_nothing(cx: &mut TestAppContext) {
         .expect("the window");
     assert!(app.is_unlocked(cx, "Work"));
 
+    app.open(cx, None);
     app.main
         .update(cx, |_, window, _| window.activate_window())
         .expect("the main window");
     cx.run_until_parked();
-    assert!(!cx.update(close_in_front));
+    assert!(!cx.update(close_in_front), "the main window is in front");
+    assert!(is_open(cx));
 }
 
 /// ⌘L locks as it does in the main window, and the window stays.
@@ -473,6 +475,69 @@ fn touch_id_asks_for_the_password(cx: &mut TestAppContext) {
     assert_eq!(app.keychain.entry_count(), 0);
 }
 
+/// What is wrong stands at its field, and nothing happens until all of it is
+/// right. Return goes through the fields and sends the last one.
+#[gpui::test]
+fn a_new_master_password_is_checked_in_its_row(cx: &mut TestAppContext) {
+    const GOOD: &str = "harbour quilt seven lantern";
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    app.open(cx, vault("Work"));
+    let change = Stop::Act(vault_vm::Act::ChangePassword);
+    press_on(cx, &change);
+    assert_eq!(step(cx), Some(Step::NewPassword));
+    for typed in ["not this one", GOOD, GOOD] {
+        assert!(app.is_unlocked(cx, "Work"));
+        write(cx, typed);
+        press(cx, "enter");
+    }
+    let wrong = |cx: &mut TestAppContext| {
+        with(cx, |view, _, _| {
+            let wrong = view.wrong.as_ref().expect("something is wrong");
+            (wrong.field, wrong.words.to_string())
+        })
+    };
+    assert_eq!(wrong(cx).0, Some(Field::Current));
+    // What was typed there is selected.
+    write(cx, PASSWORD);
+    let send = |cx: &mut TestAppContext, new: &str, again: &str| {
+        with(cx, |view, window, cx| {
+            for (field, text) in [(Field::New, new), (Field::Again, again)] {
+                let input = view.fields.password(field).clone();
+                input.update(cx, |input, cx| input.set_value(text, window, cx));
+            }
+            view.send(window, cx);
+        });
+    };
+    send(cx, GOOD, "harbour quilt seven lamps");
+    assert_eq!(wrong(cx).0, Some(Field::Again));
+    send(cx, PASSWORD, PASSWORD);
+    assert_eq!(wrong(cx).0, Some(Field::New));
+    // Easy to guess for whoever knows the person or the vault.
+    for easy in ["password1", "Anna Zwiebelkuchen", "work work"] {
+        send(cx, easy, easy);
+        let (field, words) = wrong(cx);
+        assert_eq!(field, Some(Field::New), "{easy}");
+        assert!(
+            words.ends_with("words that do not belong together."),
+            "{words}"
+        );
+        assert!(says(cx, &words));
+    }
+    let change_of = |cx: &mut TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| state.password_change(&path("Work")))
+    };
+    assert_eq!(change_of(cx), None, "nothing has happened so far");
+    send(cx, GOOD, GOOD);
+    assert_eq!((step(cx), typed(cx)), (None, String::new()));
+    assert!(has_focus(cx, &change));
+    // The file of this vault is nowhere, so this says that it stays as it was.
+    let outcome = change_of(cx).expect("it was tried");
+    let said_so = new_password::outcome(outcome, &Default::default());
+    assert!(says(cx, &said_so.text), "{said_so:?}");
+}
+
 /// Rule 4: whichever way the field goes, nothing that was typed stays, and
 /// the keys are kept from other programs for as long as it has them.
 #[gpui::test]
@@ -505,6 +570,32 @@ fn no_password_outlives_its_field(cx: &mut TestAppContext) {
         assert_eq!(typed(cx), "", "{what}");
         assert!(!app.keys.held(), "{what}");
         press(cx, "cmd-1");
+    }
+}
+
+/// Closing is a way out of a step like any other.
+#[gpui::test]
+fn closing_it_forgets_what_was_typed(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    for red_button in [false, true] {
+        app.open(cx, Place::App(Page::Locking));
+        press_on(cx, &touch_id_of("Work"));
+        write(cx, PASSWORD);
+        let field = with(cx, |view, _, _| {
+            view.fields.password(Field::Current).clone()
+        });
+        let own = handle(cx);
+        if red_button {
+            assert!(see(cx).simulate_close());
+        } else {
+            cx.simulate_keystrokes(own, "cmd-w");
+        }
+        cx.run_until_parked();
+        assert!(!is_open(cx));
+        let left = field.read_with(cx, |field, _| field.value().to_string());
+        assert_eq!(left, "", "red button: {red_button}");
+        assert!(!app.keys.held());
     }
 }
 
@@ -655,4 +746,29 @@ fn a_locked_vault_is_unlocked_in_the_main_window(cx: &mut TestAppContext) {
             _ => None,
         });
     assert_eq!(asks, Some(path("Work")));
+}
+
+/// Rule 6: an entry that is not saved holds it up once, as it does with every
+/// other way out of the vault on screen.
+#[gpui::test]
+fn an_unsaved_entry_holds_it_up(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    app.state
+        .update(cx, |state, _| state.remember_for_test(path("Old")));
+    cx.dispatch_action(app.main, actions::NewEntry);
+    cx.run_until_parked();
+    cx.simulate_input(app.main, "Bank");
+    cx.run_until_parked();
+    let asks = |cx: &mut TestAppContext| {
+        app.state.read_with(cx, |state, _| {
+            matches!(state.vault_status(), VaultStatus::AwaitingPassword { .. })
+        })
+    };
+    for goes_through in [false, true] {
+        app.open(cx, vault("Old"));
+        press_on(cx, &Stop::Act(vault_vm::Act::Unlock));
+        assert!(app.main_is_in_front(cx));
+        assert_eq!(asks(cx), goes_through);
+    }
 }

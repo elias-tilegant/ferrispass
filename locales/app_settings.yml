@@ -119,10 +119,8 @@ app_settings:
       en: Compact shows more entries at once.
       de: Kompakt zeigt mehr Einträge auf einmal.
 
+  # Its name is "start.reach.login.title".
   login:
-    name:
-      en: Open at login
-      de: Mit dem Mac starten
     about:
       en: Quick Access is there right away. Your vaults stay locked.
       de: Der Schnellzugriff ist dann gleich da. Deine Tresore bleiben gesperrt.

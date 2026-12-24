@@ -2,15 +2,17 @@
 //! the fields, and how it went.
 //!
 //! `AppState::change_master_password` does it, and
-//! `AppState::password_change` says how it stands. The reason why a password is
-//! too easy comes from whoever judges it, with its own words.
+//! `AppState::password_change` says how it stands. Why a password is too easy is
+//! said as in the first start.
 
 use gpui::SharedString;
 
 use super::{Note, Tone, say, touch_id};
 use crate::app::{PasswordChange, PasswordRefused, TouchIdAfterwards};
+use crate::keepass::master_password::TooEasy;
 use crate::tr;
 use crate::ui::vm::save::not_saved;
+use crate::ui::vm::start::too_easy;
 
 /// The field an error belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,11 +47,8 @@ pub fn typed_twice(new: &str, again: &str) -> Result<(), (Field, SharedString)> 
 }
 
 /// Why nothing was changed, and where that stands. `None` for the field when
-/// it is about none of them. `too_easy` words the reason of the judge.
-pub fn refused<R>(
-    why: PasswordRefused<R>,
-    too_easy: impl FnOnce(R) -> SharedString,
-) -> (Option<Field>, SharedString) {
+/// it is about none of them.
+pub fn refused(why: PasswordRefused<TooEasy>) -> (Option<Field>, SharedString) {
     match why {
         PasswordRefused::WrongPassword => {
             (Some(Field::Current), tr!("vault_settings.touch_id.wrong"))
@@ -59,7 +58,10 @@ pub fn refused<R>(
             Some(Field::New),
             tr!("vault_settings.new_password.the_same"),
         ),
-        PasswordRefused::TooEasy(reason) => (Some(Field::New), too_easy(reason)),
+        PasswordRefused::TooEasy(reason) => (
+            Some(Field::New),
+            say([too_easy(reason), tr!("start.own.add_words")]),
+        ),
         PasswordRefused::Running => (None, tr!("vault_settings.new_password.saving")),
         PasswordRefused::Locked => (
             None,
@@ -135,12 +137,11 @@ mod tests {
 
     #[test]
     fn every_error_stands_at_its_field() {
-        let refused = |why| refused::<&str>(why, |reason| reason.into());
         let cases = [
             (PasswordRefused::WrongPassword, Some(Field::Current)),
             (PasswordRefused::Empty, Some(Field::New)),
             (PasswordRefused::TheSame, Some(Field::New)),
-            (PasswordRefused::TooEasy("On every list."), Some(Field::New)),
+            (PasswordRefused::TooEasy(TooEasy::Short), Some(Field::New)),
             (PasswordRefused::Running, None),
             (PasswordRefused::Locked, None),
         ];
@@ -151,7 +152,9 @@ mod tests {
             assert!(!said.contains(&sentence), "{sentence}");
             said.push(sentence);
         }
-        assert!(said.contains(&"On every list.".into()));
+        // Why, and what helps.
+        let easy = "It is still short. Add two or three words that do not belong together.";
+        assert!(said.contains(&easy.into()));
         assert!(typed_twice("a", "a").is_ok());
         assert_eq!(typed_twice("a", "b").unwrap_err().0, Field::Again);
     }

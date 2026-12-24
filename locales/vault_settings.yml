@@ -97,7 +97,7 @@ vault_settings:
       en: You then need it on your other devices too.
       de: Auf deinen anderen Geräten brauchst du es dann auch.
     locked:
-      en: The vault is locked now.
+      en: This vault is locked now.
       de: Der Tresor ist inzwischen gesperrt.
     unlock:
       en: Unlock it and try again.

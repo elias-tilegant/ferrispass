@@ -173,7 +173,6 @@ start.ready.to_vault                 the first start, its page at the end
 start.reach.title                    the first start, its last page
 start.reach.other_shortcut           the first start, its last page
 start.reach.menu_bar.title           the first start, its last page
-start.reach.login.title              the first start, its last page
 start.reach.login.text               the first start, its last page
 start.reach.to_my_vault              the first start, its last page
 start.first_entry.got_it             the first start, the first entry of a new vault

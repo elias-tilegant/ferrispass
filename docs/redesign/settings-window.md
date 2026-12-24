@@ -1,0 +1,53 @@
+# The settings window
+
+The settings are a window of their own: 800 by 660 points, the pages on the left, the options of one page on a sheet at the right. It opens in a debug build with `FERRISPASS_NEW_WINDOW=1`, together with the new main window. Without that switch the settings are the dialog they were.
+
+| Where | What |
+|---|---|
+| `src/ui/windows/settings/` | the window: the sidebar, the four kinds of pages, and what unfolds in a row |
+| `src/ui/ds/components/settings/` | the parts the pages are made of, each in every state in the design gallery |
+| `src/ui/vm/settings/` | what the pages say, see [app-settings.md](app-settings.md) and [vault-settings.md](vault-settings.md) |
+| `src/app/actions.rs` | ⌘, and ⌘1 to ⌘9, and which window ⌘W and ⌘M are about |
+
+## The window
+
+- There is one. ⌘, brings it back to the front on the page it had. A command about the sync opens it on the page of the vault.
+- An option applies at once, in the main window too. ⌘W closes the settings, asks nothing and locks nothing.
+- ⌘1 to ⌘9 go to the pages from the top. ⌘L locks, as in the main window.
+- Theme, text size and the density of the list are drawn as they are chosen, in every window that is open.
+- With large text the window is larger in the same proportion, so every line breaks in the same place.
+- Unlocking, a sign-in and a new connection happen in the main window. The settings bring it forward. An entry there that is not saved holds that up, and the main window says so.
+- Keys, clicks and scrolling here count for the auto-lock like those in the main window.
+- A change that did not reach the disk is said on every page until one did.
+
+## What unfolds in a row
+
+A password, a question and the list of orders unfold in the row they are about, one at a time. Escape folds them and gives the keyboard back to the button that opened them. It never closes the window. Another page, a lock, and the end of what the row is about fold them too.
+
+- Return answers no question. Somebody has to go to an answer first, by Tab or with the pointer.
+- The question whether to accept a slower unlock has two answers that both change something. The one that leaves everything as it is stands out.
+- A row that grows stays in view.
+- A button that is away while its work runs, such as "Sync now", has the keyboard again when it is back, unless somebody has gone elsewhere meanwhile.
+
+## Passwords
+
+The fields for a master password belong to the window, so there is one place where they are wiped, and every way out of a step goes through it. While one of them has the keyboard and the window is in front, macOS keeps the keys from other programs. If macOS refuses that, the page says so.
+
+A wrong password stays in its field, selected, so the next key begins anew. The new master password is judged as in the first start. One that is easy to guess is refused, with the reason and with what helps.
+
+## Not in it yet
+
+- Members of a shared vault, and the page for when somebody leaves.
+- The notes the page Security keeps about a vault have to go when the vault is removed, once both are in one branch.
+
+## To check on a Mac
+
+1. ⌘, from the main window, from quick access and from the menu bar, also while FerrisPass is hidden.
+2. The red button and ⌘W close the settings and leave the vault open. The next ⌘W locks.
+3. Change the text size: the window grows, and its three buttons stay in their place.
+4. The window on a small and on a second display.
+5. VoiceOver through each page: the title, the names and values of the switches and picks, what unfolds, and an error at its field.
+6. Type a master password while another program watches the keys.
+7. "Show in Finder" for the file of the vault and for the key file.
+8. Reduce Motion: what unfolds is there at once.
+9. The list in its compact setting, with both text sizes.

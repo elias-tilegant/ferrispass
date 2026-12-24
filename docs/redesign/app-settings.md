@@ -1,6 +1,6 @@
 # What the settings of the app need
 
-The new settings window has three pages that are about the app and not about a vault: General, Locking and copying, and Quick Access. This is what stands under them. The pages themselves are not drawn yet. The old settings window works as before, except that its texts name the shortcut that is set.
+The new settings window has three pages that are about the app and not about a vault: General, Locking and copying, and Quick Access. This is what stands under them. How they are drawn is in [settings-window.md](settings-window.md). The old settings window works as before, except that its texts name the shortcut that is set.
 
 | Where | What |
 |---|---|

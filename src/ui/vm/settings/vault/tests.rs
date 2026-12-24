@@ -1131,10 +1131,10 @@ fn every_page_is_whole() {
 /// nothing has changed, and what to do.
 #[test]
 fn a_refusal_behind_the_lock_says_what_still_opens_the_vault() {
-    let (field, said) = new_password::refused::<&str>(PasswordRefused::Locked, |it| it.into());
+    let (field, said) = new_password::refused(PasswordRefused::Locked);
     assert_eq!(field, None);
     assert_eq!(
         said,
-        "The vault is locked now. The password has not changed. Unlock it and try again."
+        "This vault is locked now. The password has not changed. Unlock it and try again."
     );
 }

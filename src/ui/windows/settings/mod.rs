@@ -8,6 +8,7 @@
 //!   general.rs locking.rs quick.rs   the pages of the app
 //!   vault.rs                         the page of a vault
 //!   steps.rs                         what unfolds in a row, and the password fields
+//!   new_password.rs                  the step for another master password
 //! ```
 //!
 //! What a page says is worked out in `ui::vm::settings`, what it looks like in
@@ -32,6 +33,7 @@
 
 mod general;
 mod locking;
+mod new_password;
 mod quick;
 mod sidebar;
 mod steps;
@@ -218,6 +220,9 @@ pub struct SettingsView {
     asks: FocusHandle,
     /// What can unfold something, to give the focus back to it.
     stops: Vec<(Stop, FocusHandle)>,
+    /// Had the focus when it went. "Sync now" is not there while the vault
+    /// syncs, and has the focus again when it is back.
+    away: Option<Stop>,
     fields: Fields,
     wrong: Option<Wrong>,
     /// Why the last press did not do what it says, under its row.
@@ -280,6 +285,7 @@ impl SettingsView {
             step: None,
             asks: cx.focus_handle(),
             stops: Vec::new(),
+            away: None,
             fields,
             wrong: None,
             refused: None,
@@ -311,10 +317,19 @@ impl SettingsView {
         }
         let mut stops = self.stops.iter();
         let focused = stops.find(|(_, focus)| focus.is_focused(window));
-        if let Some((stop, _)) = focused.cloned()
-            && !self.is_there(&stop, cx)
+        if let Some((stop, _)) = focused.cloned() {
+            if !self.is_there(&stop, cx) {
+                self.away = Some(stop);
+                window.focus(&self.focus, cx);
+            }
+        } else if !self.focus.is_focused(window) {
+            self.away = None;
+        } else if let Some(stop) = self.away.clone()
+            && self.is_there(&stop, cx)
         {
-            window.focus(&self.places_focus, cx);
+            self.away = None;
+            let focus = self.stop(stop, cx);
+            window.focus(&focus, cx);
         }
     }
 
@@ -417,7 +432,7 @@ impl Render for SettingsView {
             Place::App(Page::General) => self.general(cx),
             Place::App(Page::Locking) => self.locking(window, cx),
             Place::App(Page::Quick) => self.quick(window, cx),
-            Place::Vault(_) => self.vault_page(cx),
+            Place::Vault(_) => self.vault_page(window, cx),
         };
         let sidebar = u(SIDEBAR).to_pixels(window.rem_size());
         let strip = moves_the_window("settings-strip", window, cx);

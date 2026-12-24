@@ -49,7 +49,7 @@ fn is_in_front(state: &Entity<AppState>, path: &Path, cx: &App) -> bool {
 }
 
 impl SettingsView {
-    pub(super) fn vault_page(&mut self, cx: &mut Context<Self>) -> OptionPage {
+    pub(super) fn vault_page(&mut self, window: &Window, cx: &mut Context<Self>) -> OptionPage {
         let facts = self.vault(cx).expect("the page of a vault");
         let page = facts.page();
         let mut drawn = self
@@ -63,7 +63,7 @@ impl SettingsView {
             let page = std::mem::replace(&mut drawn, OptionPage::new("", "", &Default::default()));
             drawn = page.group(rows.into_iter().fold(group, OptionGroup::row));
         };
-        let mut row = |id, row: &Row| self.vault_row(id, row, &facts, cx);
+        let mut row = |id, row: &Row| self.vault_row(id, row, &facts, window, cx);
         let of = |rows: [Option<OptionRow>; 2]| rows.into_iter().flatten().collect::<Vec<_>>();
         let locked = page.unlock.map(|it| row("vault-locked", &it));
         let password = page.password.map(|it| row("vault-password", &it));
@@ -95,6 +95,7 @@ impl SettingsView {
         id: &'static str,
         row: &Row,
         facts: &Facts,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> OptionRow {
         let step = self.step.clone();
@@ -124,7 +125,7 @@ impl SettingsView {
                 Some(Step::Cost) => *act == Act::LookAtCost,
                 Some(_) => true,
             };
-            if hides || *act == Act::ChangePassword {
+            if hides {
                 continue;
             }
             let act = *act;
@@ -152,6 +153,7 @@ impl SettingsView {
         };
         let drawn = drawn.stays_in_view(&self.scroll);
         match step {
+            Step::NewPassword => drawn.under(self.new_password_step(window, cx)),
             Step::Cost => match self.cost_question(facts, cx) {
                 Some(question) => drawn.under(question),
                 None => drawn,
@@ -241,7 +243,7 @@ impl SettingsView {
         self.refused = None;
         cx.notify();
         match act {
-            Act::ChangePassword => {}
+            Act::ChangePassword => self.unfold(Step::NewPassword, window, cx),
             Act::LookAtCost => self.unfold(Step::Cost, window, cx),
             Act::Disconnect => self.unfold(Step::Disconnect, window, cx),
             Act::Remove => self.unfold(Step::Remove, window, cx),
