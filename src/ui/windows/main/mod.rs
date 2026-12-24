@@ -504,7 +504,7 @@ impl MainView {
             covered: _,
             rested,
             assistive: _,
-            security: _,
+            security,
             sidebar_pane,
             list_pane,
             rows_pane,
@@ -523,6 +523,7 @@ impl MainView {
         (*led_by_a_key, *keys_came_to_the_list) = Default::default();
         (*settled, *noticed, *rested) = (Settled::default(), Noticed::default(), true);
         (*flash, *ends, *told_ends, *rest) = Default::default();
+        security.ends = None;
         search.update(cx, |search, cx| search.set_value("", window, cx));
         sidebar_pane.update(cx, |sidebar, _| sidebar.forget());
         list_pane.update(cx, |list, _| list.forget());

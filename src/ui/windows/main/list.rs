@@ -593,6 +593,11 @@ impl RowsPane {
         self.begin_again();
     }
 
+    #[cfg(test)]
+    pub fn holds_rows(&self) -> bool {
+        self.measured.is_some()
+    }
+
     /// The upper and the lower edge of a row in the window.
     #[cfg(test)]
     pub fn place_of(&self, key: Option<&EntryKey>) -> (Pixels, Pixels) {

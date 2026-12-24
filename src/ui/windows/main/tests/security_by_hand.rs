@@ -9,6 +9,17 @@ use super::security::{click, two_weak_ones};
 use super::*;
 use crate::ui::ds::components::security::DayPicked;
 use crate::ui::vm::main::{Apart, EndDoes};
+use crate::ui::windows::panel::tests::run_in_own_home;
+
+fn many(of: &str) -> VaultDocument {
+    vault(|root| {
+        for at in 0..60 {
+            new(&format!("{of} {at:02}"))
+                .login("nora", "monkey12")
+                .add(root);
+        }
+    })
+}
 
 fn one_more(title: &str) -> VaultDocument {
     vault(|root| {
@@ -241,4 +252,56 @@ fn a_key_on_the_large_button_goes_on_at_once(cx: &mut TestAppContext) {
         ..KeyboardClickEvent::default()
     });
     assert!(press(cx, &by_key));
+}
+
+/// A vault goes while its rows are in view, and another one comes to the
+/// front. Its list begins at the top, and holds nothing of the one before.
+#[gpui::test]
+fn the_rows_of_a_vault_go_with_it(cx: &mut TestAppContext) {
+    // Removing a vault writes the list of vaults.
+    if !run_in_own_home(module_path!(), "the_rows_of_a_vault_go_with_it") {
+        return;
+    }
+    let app = open(cx, many("Radio"));
+    let first = app.id(cx, "Radio 00");
+    app.unlock_as_well(cx, "Second", many("Garden"));
+    app.go_to_security(cx);
+    app.keys(cx, "end");
+    app.keys(cx, "escape");
+    assert_eq!(app.vault_name(cx), "Work");
+    app.go_to_security(cx);
+    app.with(cx, |view, window, cx| {
+        let second = view.vm.list().expect("a list").keys().nth(50);
+        let second = second.expect("a row").clone();
+        view.pick(&second, window, cx);
+        view.rows_pane.update(cx, |rows, _| rows.bring_into_view());
+    });
+    assert_eq!(app.vault_name(cx), "Second");
+    app.state.update(cx, |state, cx| {
+        state.remove_vault(&path("Second"), cx).expect("it goes");
+    });
+    cx.run_until_parked();
+    assert_eq!(app.vault_name(cx), "Work");
+    assert!(app.lines(cx).iter().all(|line| !line.contains("Garden")));
+    let list = app.at(cx, "fp-entry-list").expect("the list");
+    assert!(app.row_of(cx, &first).y < list.top() + px(90.));
+}
+
+/// Nothing goes on after a lock: neither the rows nor the wait for the moment
+/// an entry expires.
+#[gpui::test]
+fn nothing_is_kept_of_a_locked_vault(cx: &mut TestAppContext) {
+    let app = App::someone_leaves(cx, "Locked");
+    app.open_calendar(cx);
+    app.keys(cx, "enter");
+    assert!(app.last_day(cx).is_some());
+    app.view.read_with(cx, |view, cx| {
+        assert!(view.security.ends.is_some());
+        assert!(view.rows_pane.read(cx).holds_rows());
+    });
+    app.lock(cx);
+    app.view.read_with(cx, |view, cx| {
+        assert!(view.security.ends.is_none());
+        assert!(!view.rows_pane.read(cx).holds_rows());
+    });
 }

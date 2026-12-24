@@ -43,7 +43,7 @@ pub(super) struct Kept {
     /// The last day of somebody who leaves.
     pub(super) day: Entity<DayField>,
     /// Waits for the moment the pages say something else by themselves.
-    ends: Option<Task<()>>,
+    pub(super) ends: Option<Task<()>>,
     _picked: Subscription,
 }
 
