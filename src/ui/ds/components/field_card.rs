@@ -47,6 +47,7 @@ use super::otp::{MASKED_CODE, announced_seconds, ring_canvas, seconds_color, sec
 use super::secret_field::{MASK, copy_glyph};
 use super::{AccessibilityId, CopyState, OtpSize};
 use crate::app::search::{start_of, whole};
+use crate::domain::web_address::{as_browsers_read_it, with_two_slashes};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::{ColorSet, dimension};
@@ -236,8 +237,9 @@ fn host_and_rest(address: &str) -> (&str, &str) {
 const LEFT_OUT: &str = "\u{2026}";
 
 /// `address` without a password in front of its host, and without what stands
-/// in front of it all and shows nothing ([`is_unseen`]). The rest stays as the
-/// entry has it.
+/// in front of it all and shows nothing ([`is_unseen`]). An address of a
+/// website has the slashes a browser reads in it ([`as_browsers_read_it`]). The
+/// rest stays as the entry has it.
 ///
 /// A password typed by hand can hold a character that ends the host in an
 /// address, as in `https://nora:ge/heim@host.example`. No browser opens that,
@@ -247,22 +249,21 @@ const LEFT_OUT: &str = "\u{2026}";
 /// another one would be a lie, and the rest is left out. So is a port: in
 /// `https://nora:2026/heim@host.example` it is how the password starts.
 ///
-/// More slashes than two in front of the host are a slip that browsers
-/// forgive. A backslash ends the host for a browser, but not in an address
-/// such as `smb://CORP\nora:geheim@files.example`, and someone who types a
-/// domain in front of the user name means the same in any address.
+/// A backslash ends the host for a browser, but not in an address such as
+/// `smb://CORP\nora:geheim@files.example`, and someone who types a domain in
+/// front of the user name means the same in any address.
 ///
 /// Of a very long address it is the start ([`start_of_address`]). What is cut
 /// off may hold one more `@`, so the start is read as if one came next.
 pub fn without_password(address: &str) -> String {
     let start = start_of_address(address);
     if whole(address).is_some() {
-        return without_password_in(start);
+        return as_browsers_read_it(&without_password_in(&start)).into_owned();
     }
     let shown = without_password_in(&format!("{start}@"));
     let shown = shown.strip_suffix(LEFT_OUT).unwrap_or(&shown);
     let shown = shown.strip_suffix('@').unwrap_or(shown);
-    format!("{shown}{LEFT_OUT}")
+    format!("{}{LEFT_OUT}", as_browsers_read_it(shown))
 }
 
 /// As much of an address as says what kind of address it is and which host it
@@ -272,18 +273,18 @@ pub fn without_password(address: &str) -> String {
 /// When what is looked at ends in front of the end of the host, it is the
 /// scheme alone. The rest would read as the host, and it can be the start of a
 /// password.
-pub(crate) fn start_of_address(address: &str) -> &str {
-    let start = start_of(address).trim_start_matches(is_unseen);
+pub(crate) fn start_of_address(address: &str) -> String {
+    let start = with_two_slashes(start_of(address).trim_start_matches(is_unseen)).into_owned();
     if whole(address).is_some() {
         return start;
     }
-    let scheme = scheme_length(start);
+    let scheme = scheme_length(&start);
     let host = scheme + slashes(&start[scheme..]);
     let browsed = opens_in_a_browser(&start[..scheme]);
     if start[host..].contains(|c| ends_the_host(c, browsed)) {
         start
     } else {
-        &start[..host]
+        start[..host].to_string()
     }
 }
 
@@ -342,7 +343,7 @@ fn slashes(text: &str) -> usize {
 /// White space, control characters and the marks that take no room. A browser
 /// opens an address with some of them in it as if they were not there, and
 /// nobody sees why it should read differently here.
-fn is_unseen(c: char) -> bool {
+pub(crate) fn is_unseen(c: char) -> bool {
     c.is_whitespace()
         || c.is_control()
         || matches!(
@@ -750,14 +751,31 @@ mod tests {
                 "https://n@x.example\u{2026}",
             ),
             ("https://[::1]:8443/@team", "https://[::1]\u{2026}"),
-            // More slashes than a browser needs.
+            // Two slashes are what a browser reads behind the scheme, whatever
+            // somebody typed, and a slash for each backslash after them.
             (
                 "https:///nora:geheim@host.example",
-                "https:///nora@host.example",
+                "https://nora@host.example",
             ),
             (
                 "https://\\nora:geheim@host.example/x",
-                "https://\\nora@host.example/x",
+                "https://nora@host.example/x",
+            ),
+            (
+                "https:\\\\nora:geheim@host.example\\x?a=\\b",
+                "https://nora@host.example/x?a=\\b",
+            ),
+            (
+                "https:nora:geheim@host.example",
+                "https://nora@host.example",
+            ),
+            (
+                "HTTP:\\\\portal.example\\team",
+                "HTTP://portal.example/team",
+            ),
+            (
+                "https:\\\\nora:2026\\heim@host.example",
+                "https://nora\u{2026}",
             ),
             ("//nora:geheim@host.example", "//nora@host.example"),
             // A domain in front of the user name. A browser goes to the host
@@ -854,7 +872,9 @@ mod tests {
         fn no_address_shows_its_password(
             unseen in "[ \t\r\n\u{a0}\u{200b}\u{202e}\u{feff}]{0,3}",
             many in prop_oneof![3 => 0..3_usize, 1 => 3_000..10_010_usize],
-            scheme in select(vec!["", "https://", "http:///", "//", "\\\\", "smb://", "https:// /"]),
+            scheme in select(vec![
+                "", "https://", "http:///", "//", "\\\\", "smb://", "https:// /", "https:\\\\", "http:",
+            ]),
             user in "[a-d.\\\\]{0,8}",
             repeats in prop_oneof![3 => 1..4_usize, 1 => 1_000..2_500_usize],
             sign in select(vec!["", "/", "@", ":", "?", "#", "%"]),

@@ -113,14 +113,14 @@ use crate::app::unlock::locked_panel::{
     ReturnGate, exact_hit_takes_return_at_once, return_accepted, row_was_seen,
 };
 use crate::app::{AppState, VaultStatus};
-use crate::domain::{FaviconImage, VaultEntry, VaultSnapshot};
+use crate::domain::{FaviconImage, VaultEntry, VaultSnapshot, web_address};
 use crate::launch::{
     self,
     sap::{client_of, user_of},
 };
 use crate::ui::ds::components::{
     ActionKey, Actions, BarNotice, BarStatus, GivesWay, ListSelection, ResultsDrawn, RowInView,
-    RowParts, Shortcut, ThreadState, move_selection, select_by_number, start_of_address,
+    RowParts, Shortcut, ThreadState, is_unseen, move_selection, select_by_number, start_of_address,
     without_password,
 };
 use crate::ui::shown::{joined, line};
@@ -220,7 +220,7 @@ impl Hit {
         }
         // It can end with the start of a password. What the row says of it is
         // whether a browser opens it, and the host that one goes to.
-        shown.url = start_of_address(&entry.url).to_string();
+        shown.url = start_of_address(&entry.url);
         let whole = kinds::classify(entry, None);
         let production = kind.is_production() || whole.is_production();
         if production && let EntryKind::Sap(sap) = &mut kind {
@@ -1894,20 +1894,11 @@ pub fn vault_name(path: &Path) -> SharedString {
 
 /// The address the panel may open for an entry: http and https only, and
 /// an address without a scheme as https, the way the main window opens it.
-/// Anything else, `javascript:` and `file:` among them, is `None`.
+/// Anything else, `javascript:` and `file:` among them, is `None`. It has the
+/// slashes in it that [`without_password`] shows, not those somebody typed.
 pub fn web_url(url: &str) -> Option<String> {
-    let url = url.trim();
-    match UrlKind::of(url) {
-        UrlKind::Web => {
-            let lower = url.to_ascii_lowercase();
-            if lower.starts_with("http://") || lower.starts_with("https://") {
-                Some(url.to_string())
-            } else {
-                Some(format!("https://{url}"))
-            }
-        }
-        UrlKind::Empty | UrlKind::Other => None,
-    }
+    let url = url.trim_matches(is_unseen);
+    (UrlKind::of(url) == UrlKind::Web).then(|| web_address::to_open(url))
 }
 
 #[cfg(test)]
@@ -2022,7 +2013,8 @@ mod tests {
         fn a_cut_address_leads_nowhere_else(
             blanks in proptest::prop_oneof![3 => 0..3_usize, 1 => 9_900..10_010_usize],
             scheme in proptest::sample::select(vec![
-                "", "https://", "http:///", "//", "\\\\", "HTTPS:\\", "smb://", "https:", "https:// /",
+                "", "https://", "http:///", "//", "\\\\", "HTTPS:\\", "https:\\\\", "smb://", "https:",
+                "https:// /",
             ]),
             user in "[a-d.\\\\]{0,8}",
             password in proptest::collection::vec(
@@ -2039,9 +2031,7 @@ mod tests {
             );
             let entry = VaultEntry { url: url.clone(), ..VaultEntry::default() };
             let hit = Hit::new(&entry, 0, false, &"Vault".into());
-            // `https:\\a` opens as `https://https:\\a`, so its host is `https`.
-            let is_right = ["", "https"].contains(&&*hit.host)
-                || browsed(&url).as_deref() == Some(&*hit.host);
+            let is_right = hit.host.is_empty() || browsed(&url).as_deref() == Some(&*hit.host);
             proptest::prop_assert!(is_right, "{:?} of {}", hit.host, url);
             // Behind an `@` it is the host, whoever meant it as a password, and
             // so it is behind `ab://`.
@@ -2163,6 +2153,35 @@ mod tests {
         ] {
             assert_eq!(web_url(refused), None, "{refused:?} would open");
         }
+    }
+
+    /// Whoever types backslashes means the slashes, and a browser reads them
+    /// so. What the panel shows is what the browser gets.
+    #[test]
+    fn an_address_with_backslashes_opens_where_a_browser_would_go() {
+        for (typed, opens) in [
+            ("https:\\\\portal.example", "https://portal.example"),
+            (
+                "HTTP:\\\\portal.example\\team?path=a\\b",
+                "HTTP://portal.example/team?path=a\\b",
+            ),
+            (
+                "https:/portal.example/#a\\b",
+                "https://portal.example/#a\\b",
+            ),
+            ("https:portal.example", "https://portal.example"),
+            ("https:////portal.example", "https://portal.example"),
+            ("\u{200b}https:\\\\portal.example", "https://portal.example"),
+        ] {
+            assert_eq!(web_url(typed).as_deref(), Some(opens), "{typed}");
+            assert_eq!(shown_address(typed), opens);
+        }
+        // Here the backslash belongs to a login, and a browser opens neither.
+        for typed in ["smb://CORP\\nora@files.example", "\\\\files.example\\team"] {
+            assert_eq!(shown_address(typed), typed);
+        }
+        assert_eq!(web_url("smb://CORP\\nora@files.example"), None);
+        assert_eq!(shown_address("CORP\\nora"), "CORP\\nora");
     }
 
     #[test]

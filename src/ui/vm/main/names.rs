@@ -13,6 +13,7 @@ use url::Url;
 use crate::app::kinds::{self, KEY_LINE, KEY_ROLE, KEY_SID};
 use crate::app::search::rank::identifier_view;
 use crate::app::search::{start_of, whole};
+use crate::domain::web_address::with_two_slashes;
 use crate::domain::{CustomField, VaultEntry};
 use crate::launch::sap::{KEY_CLIENT, KEY_EXPERT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER};
 use crate::ui::shown::paragraphs;
@@ -93,7 +94,7 @@ pub(super) fn address(url: &str) -> Option<SharedString> {
     if url.len() > LOOKED_AT {
         return None;
     }
-    let url = url.trim();
+    let url = &*with_two_slashes(url.trim());
     if url.is_empty() || is_a_seed(url) {
         return None;
     }
@@ -795,8 +796,30 @@ mod tests {
             // The number may be a PIN and no port.
             ("sap.example:8000/start?pw=geheim", "sap.example"),
             ("nora:4711", "nora"),
+            ("https:\\\\portal.example\\team", "portal.example"),
+            ("https:\\\\nora:geheim@host.example\\x", "host.example"),
         ] {
             assert_eq!(address(url).as_deref(), Some(shown), "{url}");
+        }
+    }
+
+    proptest::proptest! {
+        /// The page names the host the browser goes to, whichever way
+        /// somebody typed the slashes.
+        #[test]
+        fn a_website_opens_at_the_host_the_page_shows(
+            scheme in proptest::sample::select(vec![
+                "", "https://", "http:\\\\", "HTTPS:\\/", "https:/", "https:", "https:\\\\\\", "smb://", "\\\\",
+            ]),
+            rest in "[a-c.:@/\\\\?#0-3]{0,12}",
+        ) {
+            let url = format!("{scheme}{rest}");
+            let opens = crate::ui::vm::panel::web_url(&url).and_then(|url| Url::parse(&url).ok());
+            if let (Some(shown), Some(opens)) = (address(&url), opens) {
+                let port = opens.port().map(|port| format!(":{port}")).unwrap_or_default();
+                let host = format!("{}{port}", opens.host_str().unwrap_or_default());
+                proptest::prop_assert_eq!(shown.as_ref(), host.as_str(), "{}", url);
+            }
         }
     }
 

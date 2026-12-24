@@ -2692,16 +2692,12 @@ fn label_widget(text: &'static str) -> AnyElement {
 
 /// Prepend `https://` to bare URLs so `cx.open_url` doesn't fail on
 /// `github.com`-style entries. Schemes already present (`http://`,
-/// `https://`) are left untouched. Other schemes (`mailto:`, `ftp:`,
+/// `https://`) stay, and backslashes in such an address open as the slashes
+/// they are meant to be. Other schemes (`mailto:`, `ftp:`,
 /// …) get rewritten - KeePass URL fields almost always hold web URLs,
 /// and the user can always add the scheme explicitly if needed.
 fn ensure_scheme(url: &str) -> String {
-    let trimmed = url.trim();
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        trimmed.to_string()
-    } else {
-        format!("https://{trimmed}")
-    }
+    crate::domain::web_address::to_open(url.trim())
 }
 
 fn value_or_dash(value: &str) -> String {

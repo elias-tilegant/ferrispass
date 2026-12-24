@@ -25,6 +25,7 @@ The rules for new code that reads a vault:
 | the name of a field, a folder, a tag or an entry | `names::some_name` and a word for when it gives nothing, such as "Untitled field". Lines, places, chips and buttons in `src/ui/ds/components` panic without a name, also in the release build |
 | saying that a text is exactly another one | `whole` in `src/domain/looked_at.rs`: a text or a field that was cut is never the same as anything |
 | an address on the screen | `without_password` in `src/ui/ds/components/field_card.rs` |
+| an address the browser opens | `web_url` in `src/ui/vm/panel.rs`. The slashes in it come from `src/domain/web_address.rs`, as they do on the screen, so that both are the same address |
 | what kind of address it is, and its host | `start_of_address` in the same file. It is not for the screen: with the end of the host in it, it has the password too |
 | a secret that shows | `line_of_a_secret` in `src/ui/shown.rs`, which leaves no copy behind |
 | sorting by title | `sort_by_cached_key` with `search::by_title` |
