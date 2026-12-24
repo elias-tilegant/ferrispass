@@ -580,10 +580,10 @@ impl MainView {
         self.ends_later(cx);
     }
 
-    /// Whether a menu, a list or a question is open.
+    /// Whether a menu or a question is open over the page. The editor takes
+    /// the place of the page and ends a wait for a code.
     fn lies_over_the_page(&self) -> bool {
-        let of_the_editor = self.list_is_open() || self.asks_to_save();
-        of_the_editor || self.menu.is_some() || self.deleting.is_some() || self.vm.asks()
+        self.menu.is_some() || self.deleting.is_some() || self.vm.asks()
     }
 
     /// The same, after somebody did something. What an earlier press led to

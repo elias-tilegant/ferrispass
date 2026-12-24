@@ -65,6 +65,22 @@ fn escape_closes_what_came_last_first(cx: &mut TestAppContext) {
     assert!(!app.asks(cx));
 }
 
+/// Whoever edits the entry does not wait for its code any more, and nothing
+/// arrives on the clipboard meanwhile.
+#[gpui::test]
+fn the_editor_ends_the_wait(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.pick(cx, "NHP 100");
+    app.wait_for_the_code(cx);
+    app.keys(cx, "cmd-e");
+    assert!(app.is_editing(cx) && !app.waits(cx));
+    let before = app.copied();
+    app.wait(cx, Duration::from_secs(10));
+    assert_eq!(app.copied(), before);
+    app.keys(cx, "escape");
+    assert!(!app.is_editing(cx) && !app.waits(cx));
+}
+
 /// A copy from quick access takes the place of the code that would come. The
 /// window does not go on to say that it waits for one.
 #[gpui::test]

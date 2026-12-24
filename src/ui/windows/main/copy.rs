@@ -252,8 +252,9 @@ impl MainView {
     }
 
     /// Copies the code that shows, or the next one when this one ends within
-    /// five seconds: it would arrive too late. Escape, another entry, a
-    /// dialog, a lock and any other copy, also in another app, end the wait.
+    /// five seconds: it would arrive too late. Escape, another entry, the
+    /// editor, a dialog, a lock and any other copy, also in another app, end
+    /// the wait.
     fn copy_code(&mut self, key: &EntryKey, cx: &mut Context<Self>) {
         let Some(starts_in) = self.copy_code_now(key, cx) else {
             return;

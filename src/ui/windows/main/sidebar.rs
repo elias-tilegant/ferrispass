@@ -241,16 +241,10 @@ impl Render for SidebarPane {
                 Tool::drawn("main-lock", chest, tr!("main.sidebar.lock_all"))
                     .keys("cmd-l")
                     .on_click(on(&this, |main, click: &ClickEvent, window, cx| {
+                        // Locking takes this view down, so it has to be over.
+                        // The shell asks the editor first.
                         let (lock, click) = (main.host.lock.clone(), click.clone());
-                        let locks =
-                            move |_: &mut MainView,
-                                  window: &mut Window,
-                                  cx: &mut Context<MainView>| {
-                                // Locking takes this view down, so it has to be
-                                // over.
-                                window.defer(cx, move |window, cx| lock(&click, window, cx));
-                            };
-                        main.leave_then(locks, window, cx);
+                        window.defer(cx, move |window, cx| lock(&click, window, cx));
                     })),
             );
         if !main.starts() {

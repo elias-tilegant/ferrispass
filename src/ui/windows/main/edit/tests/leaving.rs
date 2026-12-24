@@ -84,7 +84,7 @@ fn another_vault_waits_for_the_answer(cx: &mut TestAppContext) {
 fn whoever_leaves_is_asked_and_gets_there(cx: &mut TestAppContext) {
     type Way = fn(&App, &mut TestAppContext);
     type There = fn(&App, &mut TestAppContext) -> bool;
-    let ways: [(&str, Way, There); 10] = [
+    let ways: [(&str, Way, There); 11] = [
         (
             "another entry",
             |app, cx| {
@@ -142,6 +142,18 @@ fn whoever_leaves_is_asked_and_gets_there(cx: &mut TestAppContext) {
         (
             "the lock",
             |app, cx| app.keys(cx, "cmd-l"),
+            |app, cx| !app.is_open(cx),
+        ),
+        (
+            "the lock in the sidebar",
+            |app, cx| {
+                app.with(cx, |view, window, cx| {
+                    let lock = view.host.lock.clone();
+                    window.defer(cx, move |window, cx| {
+                        lock(&ClickEvent::default(), window, cx);
+                    });
+                });
+            },
             |app, cx| !app.is_open(cx),
         ),
         (

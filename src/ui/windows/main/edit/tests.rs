@@ -10,7 +10,7 @@ mod secrets;
 
 use std::path::PathBuf;
 
-use gpui::{Keystroke, Modifiers, TestAppContext};
+use gpui::{ClickEvent, Keystroke, Modifiers, TestAppContext};
 
 use super::*;
 use crate::app::Overlay;
