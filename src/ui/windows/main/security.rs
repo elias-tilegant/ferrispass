@@ -366,8 +366,10 @@ impl On<'_> {
             }
             advice = advice.step(drawn);
         }
-        // A question has its answers where the large button is.
-        if self.asks() {
+        // A question has its answers where the large button is. What became
+        // of a press stands under that button too, so without one of its own
+        // the notice has the button of the entry then.
+        if self.asks() || (notice.main.is_none() && self.told().is_some()) {
             return match self.action() {
                 Some(action) => advice.action(action),
                 None => advice,

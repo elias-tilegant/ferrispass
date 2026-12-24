@@ -3,6 +3,7 @@
 
 mod add_vault;
 mod asked;
+mod asks_on_the_page;
 mod commands;
 mod drag;
 mod drawing;

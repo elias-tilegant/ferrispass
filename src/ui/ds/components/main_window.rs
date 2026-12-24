@@ -65,6 +65,8 @@ pub use measure::{
 };
 pub use name::FadingName;
 pub use nodes::Announcement;
+#[cfg(test)]
+pub(crate) use nodes::heard;
 pub use sheet::{GROUND_MARGIN, WindowGround, sheet_radius};
 pub use sidebar::{
     HintLine, Measured, PlaceRow, PlaceZone, Sidebar, SyncLine, SyncState, ZoneHead, moved,

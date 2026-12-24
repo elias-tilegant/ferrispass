@@ -682,14 +682,16 @@ impl PagePane {
         let mut top = EntryTop::new(on.title());
         // What to do about the password takes the place of what the entry is
         // for. That a change is not in the file comes before both.
-        let advice = main.vm.advice().map(|notice| on.advice(notice));
+        let advice = main.vm.advice();
         let not_saved = matches!(page.notice, Some(Notice::NotSaved(_)));
         if let Some(notice) = page.notice.filter(|_| advice.is_none() || not_saved) {
             top = top.notice(on.notice(notice));
         }
-        let about_the_file = main.vm.advice().is_some_and(|it| it.is_about_the_file());
-        let said_above = not_saved && about_the_file;
-        if advice.is_none() {
+        let said_above = not_saved && advice.is_some_and(|it| it.is_about_the_file());
+        // The answers to a question stand in the notice below, and so does
+        // what became of a press. Without that one they are up here.
+        let speaks = on.asks() || on.told().is_some();
+        if advice.is_none() || (said_above && speaks) {
             if let Some(first) = on.first_step() {
                 top = top.first(first);
             }
@@ -716,7 +718,7 @@ impl PagePane {
         .scroll(&self.scroll)
         .child(top);
         if let Some(advice) = advice.filter(|_| !said_above) {
-            column = column.child(advice);
+            column = column.child(on.advice(advice));
         }
         Some(column.child(body).into_any_element())
     }
