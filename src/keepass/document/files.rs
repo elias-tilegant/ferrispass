@@ -4,6 +4,7 @@
 //! such a number can be another one after a merge, and what it stood for can
 //! be gone.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read as _;
 use std::path::Path;
@@ -13,7 +14,7 @@ use keepass::db::{EntryId, Value};
 use zeroize::Zeroizing;
 
 use super::VaultDocument;
-use crate::keepass::limits::MAX_NEW_FILE_BYTES;
+use crate::keepass::limits::{MAX_FILES_OF_AN_ENTRY, MAX_NEW_FILE_BYTES};
 
 #[cfg(test)]
 mod tests;
@@ -95,11 +96,11 @@ impl EntryFile {
         self.contents.len() as u64
     }
 
-    /// The same file under a name that none of `taken` has: "Contract 2.pdf"
-    /// next to "Contract.pdf".
-    pub fn with_free_name<'a>(self, taken: impl Iterator<Item = &'a str> + Clone) -> Self {
-        let is_free = |name: &str| !taken.clone().any(|other| other == name);
-        if is_free(&self.name) {
+    /// The same file under a name that is not taken: "Contract 2.pdf" next to
+    /// "Contract.pdf". There can be a hundred thousand of them with a number
+    /// already, and `is_taken` is asked about each.
+    pub fn with_free_name(self, is_taken: impl Fn(&str) -> bool) -> Self {
+        if !is_taken(&self.name) {
             return self;
         }
         let (stem, ending) = match self.name.rfind('.') {
@@ -107,7 +108,7 @@ impl EntryFile {
             _ => (self.name.as_str(), ""),
         };
         let mut names = (2..).map(|number: u64| format!("{stem} {number}{ending}"));
-        let name = names.find(|name| is_free(name)).unwrap_or_default();
+        let name = names.find(|name| !is_taken(name)).unwrap_or_default();
         Self { name, ..self }
     }
 
@@ -142,10 +143,41 @@ impl FileWrites {
 
     /// Does the same to a list of files.
     pub(super) fn apply_to(self, files: &mut Vec<EntryFile>) {
-        let is_new = |name: &str| self.added.iter().any(|file| file.name == name);
-        files.retain(|file| !self.removed.contains(&file.name) && !is_new(&file.name));
+        let added = self.added.iter().map(EntryFile::name);
+        let gone: HashSet<&str> = self
+            .removed
+            .iter()
+            .map(String::as_str)
+            .chain(added)
+            .collect();
+        files.retain(|file| !gone.contains(file.name()));
         files.extend(self.added);
         sort(files);
+    }
+}
+
+/// The files of one version of an entry by their names, which are all
+/// different.
+type ByName<'a> = HashMap<&'a str, &'a EntryFile>;
+
+fn by_name(files: &[EntryFile]) -> ByName<'_> {
+    files.iter().map(|file| (file.name(), file)).collect()
+}
+
+/// Which contents are the same. A file under many names is looked at once: the
+/// vault is read anew for each merge, and two copies of a large file take a
+/// while to compare.
+#[derive(Default)]
+struct Compared(HashMap<[*const Zeroizing<Vec<u8>>; 2], bool>);
+
+impl Compared {
+    /// Whether `file` is in `version`, with the same name and contents.
+    fn is_in(&mut self, version: &ByName, file: &EntryFile) -> bool {
+        version.get(file.name()).is_some_and(|other| {
+            let both = [Arc::as_ptr(&file.contents), Arc::as_ptr(&other.contents)];
+            let is_same = || file.contents == other.contents;
+            *self.0.entry(both).or_insert_with(is_same)
+        })
     }
 }
 
@@ -158,22 +190,37 @@ pub(super) fn merge_files(
     mine: &[EntryFile],
     current: &[EntryFile],
 ) -> FileWrites {
-    let (removed, kept): (Vec<_>, Vec<_>) = current
-        .iter()
-        .partition(|file| opened.contains(file) && !mine.contains(file));
-    let mut writes = FileWrites {
-        removed: removed.iter().map(|file| file.name.clone()).collect(),
-        added: Vec::new(),
-    };
+    // Most edits are about something else. A file is not compared with itself.
+    if opened == mine {
+        return FileWrites::default();
+    }
+    let mut compared = Compared::default();
+    let [before, here, there] = [opened, mine, current].map(by_name);
+    let mut writes = FileWrites::default();
+    let mut taken = HashSet::new();
+    for file in current {
+        if compared.is_in(&before, file) && !compared.is_in(&here, file) {
+            writes.removed.push(file.name.clone());
+        } else {
+            taken.insert(file.name.clone());
+        }
+    }
     for file in mine {
-        if opened.contains(file) || current.contains(file) {
+        if compared.is_in(&before, file) || compared.is_in(&there, file) {
             continue;
         }
-        let taken = kept.iter().copied().chain(&writes.added);
-        let file = file.clone().with_free_name(taken.map(EntryFile::name));
+        let file = file.clone().with_free_name(|name| taken.contains(name));
+        taken.insert(file.name.clone());
         writes.added.push(file);
     }
     writes
+}
+
+/// How much it would take to write `sizes`, each of a file of one entry, once
+/// more. That is once for each name, also where the vault has one file under
+/// many.
+pub(super) fn are_too_large(sizes: impl Iterator<Item = u64>) -> bool {
+    sizes.fold(0, u64::saturating_add) > MAX_FILES_OF_AN_ENTRY
 }
 
 /// The vault has them in no order.
@@ -182,16 +229,22 @@ pub(super) fn sort(files: &mut [EntryFile]) {
 }
 
 impl VaultDocument {
-    /// The files an entry has, whatever their size.
+    /// The files an entry has, whatever their size. A vault can have one file
+    /// under a hundred thousand names, and its contents are copied once.
     pub(super) fn held_files(&self, entry_id: EntryId) -> Vec<EntryFile> {
         let Some(entry) = self.database.entry(entry_id) else {
             return Vec::new();
         };
+        let mut copies = HashMap::new();
         let mut files: Vec<EntryFile> = entry
             .named_attachments()
-            .map(|(name, attachment)| EntryFile {
-                name: name.to_string(),
-                contents: Arc::new(Zeroizing::new(attachment.data.get().clone())),
+            .map(|(name, attachment)| {
+                let copy = || Arc::new(Zeroizing::new(attachment.data.get().clone()));
+                let contents = copies.entry(attachment.id()).or_insert_with(copy);
+                EntryFile {
+                    name: name.to_string(),
+                    contents: Arc::clone(contents),
+                }
             })
             .collect();
         sort(&mut files);

@@ -5,6 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use gpui::TestAppContext;
+use gpui_component::WindowExt as _;
 use keepass::DatabaseKey;
 use keepass::config::{DatabaseConfig, KdfConfig};
 use keepass::db::{Database, fields};
@@ -518,14 +519,22 @@ fn quitting_asks_again_after_every_new_failure(cx: &mut TestAppContext) {
     ) {
         return;
     }
+    // The main window opens to say why.
+    cx.update(gpui_component::init);
+    cx.update(actions::init);
     let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     let held_back = |cx: &mut TestAppContext| cx.update(actions::quit_waits_for_a_save);
     assert!(!held_back(cx));
+    assert!(cx.windows().is_empty());
 
     file.break_it();
     app.edit(&file, "new", cx);
     assert!(held_back(cx), "the first one is told");
+    cx.run_until_parked();
+    let main = cx.windows()[0];
+    let said = main.update(cx, |_, window, cx| window.notifications(cx).len());
+    assert_eq!(said.ok(), Some(1));
     file.mend();
     after(FIRST_PAUSE, cx);
     assert_eq!(file.saved_username(), "new");

@@ -7,6 +7,7 @@ use super::*;
 use crate::domain::{VaultGroup, VaultSnapshot};
 use crate::keepass::document::{EntryDraft, VaultDocument};
 use crate::keepass::history;
+use crate::keepass::repository::find_entry_id;
 
 mod answers;
 mod commands;

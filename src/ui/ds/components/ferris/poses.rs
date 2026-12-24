@@ -1,12 +1,13 @@
-//! What Ferris does in the main window, and how he falls asleep on the lock
-//! screen: every picture is a function of the time since it began.
+//! What Ferris does in the main window and in the first start, and how he
+//! falls asleep on the lock screen: every picture is a function of the time
+//! since it began.
 //!
 //! The numbers are those the scenes were drawn with. Lengths are units of
 //! the canvas, angles are degrees, clockwise, and times are milliseconds. A
 //! motion begins and ends with the same picture, the still one, except for
 //! the ride on the lid, which ends asleep.
 
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 use std::time::Duration;
 
 use super::sprites::{Part, Place, Sprite, View};
@@ -18,6 +19,8 @@ pub(super) const WAVE: Duration = motion::figure_time(640);
 pub(super) const SHAKE_OUT: Duration = motion::figure_time(1200);
 /// The starfish wobbles.
 pub(super) const WOBBLE: Duration = motion::figure_time(640);
+/// Two small hops, because it is done.
+pub(super) const HOPS: Duration = motion::figure_time(900);
 /// He rides the lid down, sits and falls asleep.
 pub(super) const RIDE: Duration = motion::figure_time(640);
 
@@ -255,6 +258,47 @@ pub(super) fn waiting(holds: Holds, look: Look, at: f32) -> Vec<Part> {
         arm(Side::Right, right.0, right.1 + UPRIGHT, -102.0),
     ]);
     picture.extend(head(0.0, UPRIGHT, look));
+    picture
+}
+
+/// Where he looks at the welcome: ahead, and a little down at the page.
+pub(super) const AT_THE_PAGE: Look = (0.1, 0.25);
+
+/// How far up he is `at` milliseconds into a hop that lasts from `begins` to
+/// `ends`, from 0 to 1.
+fn hop(at: f32, begins: f32, ends: f32) -> f32 {
+    (PI * between(at, begins, ends)).sin().max(0.0)
+}
+
+/// He is glad: both claws up with the key in one, and eyes that laugh. He
+/// hops twice on his chest, the second time less high.
+pub(super) fn glad(at: f32) -> Vec<Part> {
+    let whole = HOPS.as_millis() as f32;
+    let up = 70.0 * hop(at, 60.0, 340.0) + 34.0 * hop(at, 380.0, 620.0);
+    let y = UPRIGHT - up;
+    let waves = 9.0 * swing(at, whole / 300.0, whole);
+    let (left, right) = (SHOULDER_LEFT, SHOULDER_RIGHT);
+    let mut picture = CHEST.to_vec();
+    picture.extend([
+        (Sprite::Legs, Place::lifted(-up * 0.5)),
+        (Sprite::LegLeft, Place::lifted(y).turned(-LEGS_OUT)),
+        (Sprite::LegRight, Place::lifted(y).turned(LEGS_OUT)),
+        arm(Side::Left, left.0, left.1 + y, 128.0 + waves),
+        held(Holds::Key, right.0, right.1 + y, -118.0 + waves),
+        arm(Side::Right, right.0, right.1 + y, -118.0 + waves),
+        (Sprite::Shell, Place::lifted(y)),
+        (Sprite::Cheeks, Place::lifted(y)),
+        (Sprite::Mouth, Place::lifted(y)),
+        // The sleeping eyes the other way up.
+        (
+            Sprite::EyeClosedLeft,
+            Place::lifted(y - 6.0).scaled(1.0, -1.0),
+        ),
+        (
+            Sprite::EyeClosedRight,
+            Place::lifted(y - 6.0).scaled(1.0, -1.0),
+        ),
+    ]);
     picture
 }
 
@@ -569,13 +613,14 @@ mod tests {
     type Motion = (&'static str, Duration, fn(f32) -> Vec<Part>);
 
     /// Every motion that begins and ends with the still picture.
-    const MOTIONS: [Motion; 6] = [
+    const MOTIONS: [Motion; 7] = [
         ("with a plug", WAVE, |at| waiting(Holds::Plug, AHEAD, at)),
         ("with a globe", WAVE, |at| waiting(Holds::Globe, AHEAD, at)),
         ("with a key", WAVE, |at| waiting(Holds::Key, AHEAD, at)),
         ("upside down", SHAKE_OUT, upside_down),
         ("made room", WAVE, made_room),
         ("star", WOBBLE, star_is_taken),
+        ("glad", HOPS, glad),
     ];
 
     /// The one without him.

@@ -140,7 +140,7 @@ No data is silently lost. If the conflict resolver scares you, the safer path is
 
 ## Disconnecting / removing sync
 
-**Settings → Sync → Disconnect** removes the OAuth refresh token from Keychain and the per-vault `SyncConfig` JSON from disk. Your local `.kdbx` stays untouched. The cloud-side file also stays - disconnect just severs the binding, it doesn't delete anything.
+**Settings → Sync → Disconnect** removes the OAuth refresh token from Keychain, if no other vault uses the same account, and the per-vault `SyncConfig` JSON from disk. Your local `.kdbx` stays untouched. The cloud-side file also stays - disconnect just severs the binding, it doesn't delete anything.
 
 To reconnect later, run through this same Getting Started flow.
 

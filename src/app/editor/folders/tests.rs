@@ -49,6 +49,58 @@ fn every_folder_is_there_except_the_trash() {
     assert_eq!(list.folders[2].id, "test");
 }
 
+/// Each of them has a line with the names of all it is in. Written out, those
+/// of a hundred folders in each other are fifty times what the vault has.
+#[test]
+fn folders_with_long_names_do_not_fill_the_memory() {
+    let mut tree = folder("Deep", vec![]);
+    for number in 0..100 {
+        let mut above = folder(&number.to_string(), vec![tree]);
+        above.name = "\u{c4}".repeat(20_000);
+        tree = above;
+    }
+    let snapshot = vault(vec![tree]);
+    let list = FolderList::of(&snapshot, "");
+    assert_eq!(list.folders.len(), 101);
+    for folder in &list.folders {
+        assert!(folder.name.len() <= 10_000 && folder.inside.len() <= 1_003);
+    }
+    // Each line has the room it needs and not that of the name it was cut from.
+    let room = list.folders.iter().map(|folder| folder.inside.capacity());
+    assert!(room.max() <= Some(2_100));
+    let deep = list.folders.last().expect("the last one");
+    assert_eq!(deep.name, "Deep");
+    assert!(deep.inside.starts_with('\u{c4}') && deep.inside.ends_with('\u{2026}'));
+}
+
+/// Folders need no name, and a line that is full takes no more of them.
+#[test]
+fn a_full_line_ends() {
+    let long = "a".repeat(1_000);
+    let commas = in_a_line(&[""; 10_000]);
+    assert!(commas.len() <= 1_003 && commas.ends_with('\u{2026}'));
+    for (names, line) in [
+        (vec![&*long], long.clone()),
+        (vec![&long, "b"], format!("{long}\u{2026}")),
+        (vec![&long, ""], format!("{long}\u{2026}")),
+        (vec![&long[..998], "b"], format!("{}\u{2026}", &long[..998])),
+        (vec![&long[..997], "b"], format!("{}, b", &long[..997])),
+        (
+            vec![&long[..997], "bc"],
+            format!("{}, b\u{2026}", &long[..997]),
+        ),
+        // Half of a letter is none.
+        (
+            vec![&long[..997], "\u{e4}"],
+            format!("{}\u{2026}", &long[..997]),
+        ),
+        (vec!["", "North", ""], ", North, ".into()),
+        (vec![], String::new()),
+    ] {
+        assert_eq!(in_a_line(&names), line);
+    }
+}
+
 #[test]
 fn a_result_says_what_it_is_in() {
     let test = || vec![folder("Test systems", vec![])];

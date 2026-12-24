@@ -22,7 +22,7 @@ use crate::sync::auth;
 use crate::sync::graph::DriveItemHit;
 use crate::sync::link::Keeper;
 use crate::sync::shared_vault::{Account, RemotePlace, Stop, place_of};
-use crate::ui::vm::panel::{display_untrusted, vault_name};
+use crate::ui::vm::panel::{display_untrusted, vault_name, web_url};
 use crate::{tp, tr};
 
 /// What stands below the field with the link.
@@ -143,8 +143,11 @@ fn minutes_left(code: &Code, now: SystemTime) -> Option<usize> {
     (left > 0).then(|| left.div_ceil(60) as usize)
 }
 
-/// `https://microsoft.com/devicelogin` without what nobody types.
+/// `https://microsoft.com/devicelogin` as the browser opens it, without what
+/// nobody types.
 fn page_name(address: &str) -> SharedString {
+    let opens = web_url(address);
+    let address = opens.as_deref().unwrap_or(address);
     let name = address.strip_prefix("https://").unwrap_or(address);
     display_untrusted(name.strip_prefix("www.").unwrap_or(name))
 }
@@ -201,21 +204,30 @@ impl Letter {
     }
 }
 
-/// The organization of the vault, or else the one of the account.
-fn organization(join: &Join) -> Option<SharedString> {
+/// The organizations that can have refused, each with what is known about it:
+/// where the vault is kept, and where the account belongs. Microsoft does not
+/// tell FerrisPass which one it was.
+fn organizations(join: &Join) -> Vec<(SharedString, SharedString)> {
     let of_the_link = join.link_in_use().and_then(|link| link.organization());
-    let of_the_account = || {
-        let one_drive = join.account()?.one_drive.as_ref()?;
-        Some(one_drive.organization.clone())
-    };
-    let host = of_the_link.or_else(of_the_account)?;
-    Some(display_untrusted(&host))
+    let one_drive = join
+        .account()
+        .and_then(|account| account.one_drive.as_ref());
+    let of_the_account = one_drive.map(|one_drive| &one_drive.organization);
+    let kept_in = of_the_link
+        .iter()
+        .map(|host| (tr!("join.found.kept_in"), display_untrusted(host)));
+    let belongs_to = of_the_account
+        .into_iter()
+        .map(|host| (tr!("join.found.organization"), display_untrusted(host)));
+    kept_in.chain(belongs_to).collect()
 }
 
 pub fn blocked_page(join: &Join) -> BlockedPage {
-    let organization = organization(join);
+    let organizations = organizations(join);
+    let link = join.link_in_use();
+    let is_kept_by_one = link.and_then(|link| link.organization()).is_some();
     let is_managed = join.refusal() == Some(Refusal::ForTheAdministrator);
-    if organization.is_none() && !is_managed {
+    if organizations.is_empty() && !is_managed {
         return BlockedPage {
             title: tr!("join.blocked.nobody.title"),
             text: tr!("join.blocked.nobody.text"),
@@ -235,10 +247,6 @@ pub fn blocked_page(join: &Join) -> BlockedPage {
             ]),
         };
     }
-    let has_to_allow = match &organization {
-        Some(host) => tr!("join.blocked.has_to_allow", organization = host),
-        None => tr!("msg.consent_missing"),
-    };
     let app = (
         tr!("join.blocked.letter.app"),
         SharedString::from(auth::client_id()),
@@ -247,13 +255,16 @@ pub fn blocked_page(join: &Join) -> BlockedPage {
         tr!("join.blocked.letter.permissions"),
         SharedString::from(auth::SCOPE.replace(' ', ", ")),
     );
-    let organization = organization.map(|host| (tr!("join.found.organization"), host));
     BlockedPage {
         title: tr!("join.blocked.title"),
-        text: format!("{has_to_allow} {}", tr!("join.blocked.or_code")).into(),
+        text: if is_kept_by_one {
+            tr!("join.blocked.has_to_allow")
+        } else {
+            tr!("join.blocked.yours_has_to_allow")
+        },
         way: WayOn::Ask(Letter {
             text: tr!("join.blocked.letter.text"),
-            facts: (organization.into_iter())
+            facts: (organizations.into_iter())
                 .chain([app, permissions])
                 .collect(),
         }),
@@ -328,7 +339,8 @@ pub fn found_page(join: &Join, now: DateTime<Local>) -> Option<FoundPage> {
         place: place_name(&place, account),
         hint: match (&place.organization, place.is_private) {
             _ if is_own => None,
-            (Some(_), _) => Some(tr!("join.found.not_own_hint")),
+            (Some(_), _) if knows_its_own => Some(tr!("join.found.not_own_hint")),
+            (Some(_), _) => Some(tr!("join.found.maybe_own_hint")),
             (None, true) => Some(tr!("join.found.private_hint")),
             (None, false) => Some(tr!("join.found.unknown_hint")),
         },
@@ -338,11 +350,8 @@ pub fn found_page(join: &Join, now: DateTime<Local>) -> Option<FoundPage> {
     })
 }
 
-/// The name of the vault, or of the file if nothing of the other is left.
 fn name_of(file: &DriveItemHit) -> SharedString {
-    Some(vault_name(Path::new(&file.name)))
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| display_untrusted(&file.name))
+    vault_name(Path::new(&file.name))
 }
 
 /// Above the list, and where it is empty: whose vaults these are.

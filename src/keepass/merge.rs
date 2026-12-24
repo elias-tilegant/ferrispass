@@ -33,20 +33,19 @@ use std::{
 use chrono::NaiveDateTime;
 use keepass::db::{
     AttachmentId, AutoType, Color, CustomDataItem, CustomDataValue, CustomIcon, CustomIconId,
-    Database, EntryId, EntryRef, GroupId, GroupRef, Icon, MemoryProtection, MergeWarning, Meta,
-    Times, Value, fields,
+    Database, EntryId, EntryRef, GroupId, GroupRef, Icon, MAX_GROUP_DEPTH, MemoryProtection,
+    MergeWarning, Meta, Times, Value, fields,
 };
 
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::domain::CustomField;
+use crate::keepass::document::{depth_of, group_is_within};
 use crate::keepass::document::{history_cap, history_size_cap};
 use crate::keepass::history;
 use crate::keepass::limits::KdfCost;
-use crate::keepass::repository::{
-    STANDARD_FIELDS, collect_custom_fields, find_entry_id, find_group_id,
-};
+use crate::keepass::repository::{STANDARD_FIELDS, collect_custom_fields, find_group_id};
 
 pub(super) mod answered;
 mod ask;
@@ -1794,6 +1793,7 @@ pub fn apply(
     for gone in to_trash {
         carry_out::throw_away(&mut merged, gone);
     }
+    raise_what_is_too_deep(&mut merged);
     // The merged database is saved directly (no document mutation runs in
     // between), and both sides' histories are now one - trim here or repeated
     // conflicts grow entries past the vault's HistoryMaxItems.
@@ -1849,22 +1849,17 @@ fn warning_is_harmless(warning: &MergeWarning, local: &Database, remote: &Databa
     }
     match warning {
         MergeWarning::MissingEntryTimestamp { entry, .. } => {
-            entries_equivalent_for_timestamp_warning(local, remote, &entry.to_string())
+            match (local.entry(*entry), remote.entry(*entry)) {
+                (Some(local), Some(remote)) => entry_content_eq(&local, &remote),
+                _ => false,
+            }
         }
         MergeWarning::MissingGroupTimestamp { group, .. } => {
-            groups_equivalent_for_timestamp_warning(local, remote, &group.to_string())
+            match (local.group(*group), remote.group(*group)) {
+                (Some(local), Some(remote)) => group_content_eq(&local, &remote),
+                _ => false,
+            }
         }
-        _ => false,
-    }
-}
-
-fn entries_equivalent_for_timestamp_warning(local: &Database, remote: &Database, id: &str) -> bool {
-    let (Some(local_id), Some(remote_id)) = (find_entry_id(local, id), find_entry_id(remote, id))
-    else {
-        return false;
-    };
-    match (local.entry(local_id), remote.entry(remote_id)) {
-        (Some(local_entry), Some(remote_entry)) => entry_content_eq(&local_entry, &remote_entry),
         _ => false,
     }
 }
@@ -1999,17 +1994,6 @@ fn attachment_fingerprint(entry: &EntryRef<'_>) -> Vec<AttachmentFingerprint> {
         .collect();
     attachments.sort_by(|left, right| left.name.cmp(&right.name));
     attachments
-}
-
-fn groups_equivalent_for_timestamp_warning(local: &Database, remote: &Database, id: &str) -> bool {
-    let (Some(local_id), Some(remote_id)) = (find_group_id(local, id), find_group_id(remote, id))
-    else {
-        return false;
-    };
-    match (local.group(local_id), remote.group(remote_id)) {
-        (Some(local_group), Some(remote_group)) => group_content_eq(&local_group, &remote_group),
-        _ => false,
-    }
 }
 
 fn group_content_eq(local: &GroupRef<'_>, remote: &GroupRef<'_>) -> bool {
@@ -3023,12 +3007,49 @@ fn retired_on_purpose(sides: [&Database; 2], designated: Uuid, candidate: Uuid) 
 /// Giving up left the outer group holding entries that stopped counting as
 /// deleted the moment it was no longer the bin.
 fn nest_into_bin(merged: &mut Database, group: GroupId, bin: GroupId) {
-    if crate::keepass::document::group_is_within(merged, bin, group)
+    if group_is_within(merged, bin, group)
         && let Some(above) = parent_of(merged, group)
     {
         move_group(merged, bin, above);
     }
     move_group(merged, group, bin);
+}
+
+/// Two devices can each move a group in a way that is allowed, and together
+/// they are nested deeper than [`MAX_GROUP_DEPTH`]. Such a vault is not saved,
+/// so every sync would fail from then on. The groups that are too deep go to
+/// the top with all that is in them. Those in the bin stay in there: at the top
+/// what was deleted would be back.
+fn raise_what_is_too_deep(merged: &mut Database) {
+    let root = merged.root().id();
+    let bin = normalised_group_uuid(merged.meta.recyclebin_uuid)
+        .and_then(|id| group_with_uuid(merged, id));
+    loop {
+        // The first level that is too deep. What is below comes along.
+        let mut level = vec![root];
+        for _ in 0..=MAX_GROUP_DEPTH {
+            level = level
+                .into_iter()
+                .filter_map(|id| merged.group(id))
+                .flat_map(|group| group.groups().map(|group| group.id()).collect::<Vec<_>>())
+                .collect();
+        }
+        if level.is_empty() {
+            return;
+        }
+        for group in level {
+            // One before it can have taken the bin along.
+            if depth_of(merged, group) <= MAX_GROUP_DEPTH {
+                continue;
+            }
+            match bin.filter(|bin| *bin != group && group_is_within(merged, group, *bin)) {
+                // Then the bin itself is as deep as a group can be.
+                Some(bin) if parent_of(merged, group) == Some(bin) => move_group(merged, bin, root),
+                Some(bin) => move_group(merged, group, bin),
+                None => move_group(merged, group, root),
+            }
+        }
+    }
 }
 
 fn parent_of(merged: &Database, group: GroupId) -> Option<GroupId> {
@@ -4199,6 +4220,130 @@ mod tests {
         let entries = entries.filter(|entry| live.contains(&entry.parent().id()));
         let titles = entries.map(|entry| entry.get(fields::TITLE).unwrap_or_default().to_string());
         titles.collect()
+    }
+
+    /// A chain of groups below `top`, from the first to the last. They have been
+    /// there for an hour.
+    fn chain(db: &mut Database, top: GroupId, length: usize) -> Vec<GroupId> {
+        let mut groups = vec![top];
+        for _ in 0..length {
+            let above = *groups.last().expect("the first");
+            let mut above = db.group_mut(above).expect("a group");
+            let mut group = above.add_group();
+            group.times.location_changed = Some(Times::now() - chrono::TimeDelta::hours(1));
+            groups.push(group.id());
+        }
+        groups.split_off(1)
+    }
+
+    /// The vault of a device that has moved a group a minute ago.
+    fn moved(base: &Database, group: GroupId, target: GroupId) -> Database {
+        let mut db = base.clone();
+        let mut group = db.group_mut(group).expect("a group");
+        group.move_to(target).expect("moves");
+        group.times.location_changed = Some(Times::now() - chrono::TimeDelta::minutes(1));
+        db
+    }
+
+    fn save_with_a_password(db: &Database) -> Result<(), keepass::error::DatabaseSaveError> {
+        let key = keepass::DatabaseKey::new().with_password("test");
+        db.save(&mut Vec::new(), key)
+    }
+
+    /// Two devices each move a group, and both results are allowed. Together
+    /// they are deeper than any vault that can be saved, and then no device
+    /// could sync any more.
+    #[test]
+    fn a_merge_ends_no_deeper_than_can_be_saved() {
+        let mut base = Database::new();
+        let root = base.root().id();
+        let [upper, middle, lower] = [0; 3].map(|_| chain(&mut base, root, 100));
+        let moved = |group, target| moved(&base, group, target);
+        // Each of them has 120 levels, together there are 140.
+        let local = moved(middle[0], upper[19]);
+        let remote = moved(lower[0], middle[19]);
+        save_with_a_password(&local).expect("allowed");
+        save_with_a_password(&remote).expect("allowed");
+
+        let report = diff(&local, &remote);
+        let merged = apply_picks(&local, &remote, &Resolutions::default(), &report)
+            .expect("nothing to decide");
+        save_with_a_password(&merged).expect("can be saved");
+        assert_eq!(merged.num_groups(), base.num_groups(), "none is missing");
+        assert_eq!(parent_of(&merged, middle[0]), Some(upper[19]));
+
+        // The other device gets the same groups in the same places.
+        let report = diff(&remote, &local);
+        let other = apply_picks(&remote, &local, &Resolutions::default(), &report)
+            .expect("nothing to decide");
+        for id in [&upper, &middle, &lower].into_iter().flatten() {
+            assert_eq!(parent_of(&merged, *id), parent_of(&other, *id));
+        }
+        // And the next sync has nothing left to move.
+        let again = apply_picks(
+            &merged,
+            &remote,
+            &Resolutions::default(),
+            &diff(&merged, &remote),
+        )
+        .expect("nothing to decide");
+        for id in &lower {
+            assert_eq!(parent_of(&again, *id), parent_of(&merged, *id));
+        }
+    }
+
+    /// What is in the bin and gets too deep stays in there. At the top, what
+    /// was deleted would be back.
+    #[test]
+    fn what_is_too_deep_in_the_bin_stays_deleted() {
+        let merge = |local: &Database, remote: &Database| {
+            save_with_a_password(local).expect("allowed");
+            save_with_a_password(remote).expect("allowed");
+            let report = diff(local, remote);
+            let merged = apply_picks(local, remote, &Resolutions::default(), &report)
+                .expect("nothing to decide");
+            save_with_a_password(&merged).expect("can be saved");
+            merged
+        };
+        let with_bin_below = |db: &mut Database, above: GroupId| {
+            let bin = chain(db, above, 1)[0];
+            db.meta.recyclebin_uuid = Some(bin.uuid());
+            db.meta.recyclebin_enabled = Some(true);
+            bin
+        };
+
+        // One device deletes a group, the other puts more into it.
+        for (depth_of_the_bin, deleted, put_in) in
+            [(1, 100, 80), (60, 60, 60), (MAX_GROUP_DEPTH - 1, 1, 1)]
+        {
+            let mut base = Database::new();
+            let root = base.root().id();
+            let above = chain(&mut base, root, depth_of_the_bin - 1);
+            let bin = with_bin_below(&mut base, above.last().copied().unwrap_or(root));
+            let deleted = chain(&mut base, root, deleted);
+            let put_in = chain(&mut base, root, put_in);
+
+            let local = moved(&base, deleted[0], bin);
+            let remote = moved(&base, put_in[0], deleted[deleted.len() * 45 / 100]);
+            let merged = merge(&local, &remote);
+            for id in deleted.iter().chain(&put_in) {
+                assert!(group_is_within(&merged, *id, bin));
+            }
+        }
+
+        // Both devices move what the bin itself is in.
+        let mut base = Database::new();
+        let root = base.root().id();
+        let top = chain(&mut base, root, 1)[0];
+        let upper = chain(&mut base, root, 62);
+        let lower = chain(&mut base, root, 62);
+        let bin = with_bin_below(&mut base, lower[61]);
+        let deleted = chain(&mut base, bin, 1)[0];
+        let local = moved(&base, lower[0], upper[61]);
+        let remote = moved(&base, upper[0], top);
+        let merged = merge(&local, &remote);
+        assert_eq!(parent_of(&merged, deleted), Some(bin));
+        assert_eq!(parent_of(&merged, bin), Some(root));
     }
 
     /// A missing pick used to count as "keep local". A caller that forgot one

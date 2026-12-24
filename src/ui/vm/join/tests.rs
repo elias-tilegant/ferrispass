@@ -92,7 +92,10 @@ fn the_link_says_where_it_leads() {
         matches!(&odd.says, LinkSays::Odd { said, .. } if said.contains("nichts anfangen")),
         "{odd:?}"
     );
-    assert_eq!(odd.why_not.unwrap(), "Der Link führt nicht zu einer Datei");
+    assert_eq!(
+        odd.why_not.unwrap(),
+        "Der Link muss zu SharePoint oder OneDrive führen"
+    );
 }
 
 #[test]
@@ -134,6 +137,9 @@ fn the_code_counts_down_and_runs_out() {
     let first = page(&join, 30);
     assert!(first.code == good("noch 15 Minuten gültig"));
     assert!(first.text.contains(" „microsoft.com/devicelogin“ "));
+    // The page names what the browser opens.
+    let name = page_name("https:\\\\microsoft.com\\devicelogin");
+    assert_eq!(name, "microsoft.com/devicelogin");
     assert!(page(&join, 899).code == good("noch 1 Minute gültig"));
     assert!(page(&join, 900).code == CodeIs::Over);
 
@@ -162,14 +168,17 @@ fn the_text_for_the_it_has_all_it_needs() {
     let mut join = at_the_code(with_link(TEAM));
     join.browser_says_no();
     let page = german(|| blocked_page(&join));
-    assert!((page.text).starts_with("Die Organisation „nordhafen.sharepoint.com“ muss FerrisPass"));
+    // Which one refused is not known: the one of the link, or the one of the
+    // account, which may be another one.
+    assert!((page.text).starts_with("Vielleicht muss eine Organisation FerrisPass"));
+    assert!(!page.text.contains("nordhafen"));
     let WayOn::Ask(letter) = page.way else {
         panic!("the link names an organization");
     };
     let text = german(|| letter.to_copy());
     for part in [
         "mit FerrisPass einen KeePass-Tresor benutzen",
-        "\n\nOrganisation: nordhafen.sharepoint.com\n",
+        "\n\nLiegt in: nordhafen.sharepoint.com\n",
         &format!("\nApp-ID: {}\n", auth::client_id()),
         "\nRechte: Files.ReadWrite.All, offline_access\n",
     ] {
@@ -178,14 +187,31 @@ fn the_text_for_the_it_has_all_it_needs() {
     // The link opens the file, so it does not go into a mail.
     assert!(!text.contains("EaBcD"));
 
-    // Microsoft says there is an administrator, and nobody knows of what.
-    let mut join = Join::new();
-    join.no_link();
-    let mut join = at_the_code(join);
+    // The letter has both, each with what it is.
+    let mut join = at_the_code(with_link(
+        "https://brenner.sharepoint.com/:u:/s/Halle/EaBcD",
+    ));
+    join.signed_in(account(false));
     join.failed(Stop::Blocked);
-    let page = german(|| blocked_page(&join));
-    assert!(page.text.starts_with("Deine Organisation muss"));
-    assert!(matches!(page.way, WayOn::Ask(letter) if letter.facts.len() == 2));
+    let WayOn::Ask(letter) = german(|| blocked_page(&join)).way else {
+        panic!("two organizations are known");
+    };
+    let text = german(|| letter.to_copy());
+    let both = "\nLiegt in: brenner.sharepoint.com\nOrganisation: nordhafen.sharepoint.com\n";
+    assert!(text.contains(both), "{text}");
+
+    // Microsoft says there is an administrator, and nobody knows of what.
+    // Without a link that names an organization it is the one of the account.
+    let mut without = Join::new();
+    without.no_link();
+    for join in [without, with_link(PRIVATE)] {
+        let mut join = at_the_code(join);
+        join.failed(Stop::Blocked);
+        let page = german(|| blocked_page(&join));
+        assert!((page.text).contains("Organisation deines Kontos"));
+        assert!(!page.text.contains("Tresor"), "{}", page.text);
+        assert!(matches!(page.way, WayOn::Ask(letter) if letter.facts.len() == 2));
+    }
 }
 
 /// Most people have no IT, and whoever has a private OneDrive has none for it.
@@ -265,6 +291,25 @@ fn the_facts_before_the_master_password() {
     assert!(nowhere.hint.unwrap().starts_with("Microsoft sagt nicht"));
 }
 
+/// "Dein OneDrive", and no question whose it is. Of a private one nobody
+/// says that it is one's own.
+#[test]
+fn nobody_is_warned_of_their_own_one_drive() {
+    let mine = Account {
+        address: "anna@outlook.example".into(),
+        is_guest: false,
+        one_drive: None,
+    };
+    let place = "https://onedrive.live.com/?cid=1&id=2";
+    let page = found_by(mine, place);
+    assert_eq!(page.place.as_deref(), Some("OneDrive"));
+    assert!(page.hint.is_some(), "it may be somebody else's");
+    let own = "https://nordhafen-my.sharepoint.com/personal/n_weiss_nordhafen_example/Documents/Team.kdbx";
+    let page = found(false, own);
+    assert_eq!(page.place.as_deref(), Some("Dein OneDrive"));
+    assert_eq!(page.hint, None);
+}
+
 /// The page says less, and what to do, where nobody has told whose it is.
 #[test]
 fn a_strange_organization_is_never_called_the_own_one() {
@@ -283,7 +328,12 @@ fn a_strange_organization_is_never_called_the_own_one() {
         assert_eq!(organization.address, host);
         assert!(!organization.is_own);
         assert_eq!(organization.compared.as_deref(), compared);
-        assert!(page.hint.unwrap().starts_with("Das passt, wenn"));
+        let hint = page.hint.unwrap();
+        assert_eq!(hint.starts_with("Das passt, wenn"), compared.is_some());
+        assert_eq!(
+            hint.starts_with("Ob das die Organisation"),
+            compared.is_none()
+        );
         assert!(!page.place.unwrap().contains("OneDrive"));
     }
 }
@@ -586,8 +636,9 @@ fn every_page_on_the_way_is_right_with_every_fact() {
 
 #[test]
 fn the_page_with_the_facts_is_right_for_every_place() {
-    for (account, address) in accounts()
+    for ((at, account), address) in accounts()
         .iter()
+        .enumerate()
         .flat_map(|account| addresses().into_iter().map(move |it| (account, it)))
     {
         for name in ["Team.kdbx", &format!("{STRANGE}.kdbx"), ".kdbx"] {
@@ -599,9 +650,12 @@ fn the_page_with_the_facts_is_right_for_every_place() {
             let page = whole(&[], || texts(&join, now()));
             let is_own = place.is_at_the_organization_of(account);
             let is = |what: &str, fact: bool| {
-                assert_eq!(page.has(what), fact, "{what:?} for {address} {account:?}");
+                assert_eq!(page.has(what), fact, "{what:?} for {address}, account {at}");
             };
-            is("from there", !is_own && place.organization.is_some());
+            let knows = account.is_guest || account.one_drive.is_some();
+            let elsewhere = !is_own && place.organization.is_some();
+            is("from there", elsewhere && knows);
+            is("cannot tell whether", elsewhere && !knows);
             is("private OneDrive", place.is_private);
             is(
                 "does not say",

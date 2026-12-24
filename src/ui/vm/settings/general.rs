@@ -232,7 +232,7 @@ pub fn login(facts: LoginFacts) -> Option<Login> {
     };
     Some(Login {
         switch: Switch {
-            name: tr!("start.reach.login.title"),
+            name: tr!("app_settings.login.name"),
             about,
             on,
         },

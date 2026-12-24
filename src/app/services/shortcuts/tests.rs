@@ -548,9 +548,19 @@ fn the_first_start_can_name_the_shortcut_and_see_it_work(cx: &mut TestAppContext
         assert_eq!(cx.update(|_, cx| page(cx)), names(false));
         press_anywhere(combo("⌃⌥⌘P"), cx);
         assert_eq!(cx.update(|_, cx| page(cx)), names(true));
+        // The settings can be open beside it, and go first.
         cx.update(|_, cx| page_closed(cx));
+        assert_eq!(cx.update(|_, cx| page(cx)), names(true));
+        cx.update(|_, cx| asks_no_more(cx));
         assert_eq!(cx.update(|_, cx| page(cx)), names(false));
     }
+    // And the other way round, while somebody presses new keys there.
+    cx.update(|_, cx| ask_to_try(QUICK, cx));
+    listen_to(QUICK, cx);
+    cx.update(|_, cx| asks_no_more(cx));
+    assert!(cx.update(|_, cx| is_listening(cx)));
+    cx.update(|_, cx| page_closed(cx));
+    assert!(!cx.update(|_, cx| is_listening(cx)));
     cx.update(|_, cx| remove_quick_access(cx));
     assert_eq!(cx.update(|_, cx| page(cx)), None);
 }

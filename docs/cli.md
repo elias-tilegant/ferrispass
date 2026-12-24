@@ -329,6 +329,12 @@ both the process exit code and the error `code` instead of matching messages.
 | 5 | Revision conflict or stale sync plan |
 | 6 | Invalid input, validation error or missing sync setup |
 | 7 | I/O, save, network or sync service failure |
+| 8 | The command was carried out, but its result could not be written to stdout |
+
+After an 8, with `output_failed` as the error `code`, a change made with
+`--commit` is in the vault. Read the vault before you repeat it. A reader that
+goes away is no failure: `ferrispass-cli ... entry list | head -1` ends with 0
+and says nothing on stderr.
 
 `run` uses these codes for what goes wrong before the program starts; a
 program that cannot be started is 7, and so is a `--env` warning that cannot

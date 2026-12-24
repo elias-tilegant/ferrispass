@@ -34,6 +34,7 @@ use crate::biometric::BiometricError;
 use crate::i18n::{self, fmt};
 use crate::keepass::limits::{Argon2Variant, KdfCost, LimitExceeded};
 use crate::ui::vm::panel::{display_untrusted, vault_name};
+use crate::ui::vm::readable::looks_like;
 use crate::{tp, tr};
 
 /// From this wrong password on, the screen says that nobody can look the
@@ -367,6 +368,7 @@ fn failure_sentence(failure: UnlockFailure) -> Option<SharedString> {
         UnlockFailure::KeyFile => tr!("lock.error.key_file"),
         UnlockFailure::NotAllowed => tr!("lock.error.not_allowed"),
         UnlockFailure::Incomplete => tr!("msg.file_incomplete"),
+        UnlockFailure::Damaged => tr!("lock.error.damaged"),
         UnlockFailure::Format => tr!("lock.error.format"),
         UnlockFailure::NotAVault => tr!("lock.error.not_a_vault"),
         UnlockFailure::Unreadable => tr!("lock.error.unreadable"),
@@ -377,6 +379,8 @@ fn failure_sentence(failure: UnlockFailure) -> Option<SharedString> {
             | LimitExceeded::Iterations
             | LimitExceeded::Lanes
             | LimitExceeded::AesRounds => tr!("lock.error.too_long"),
+            LimitExceeded::Contents => tr!("lock.error.too_much"),
+            LimitExceeded::Depth => tr!("lock.error.too_deep"),
         },
         // The question is on the screen. A file that was missing is back, or
         // the screen would have said so before it came to this. Changes that
@@ -458,7 +462,7 @@ pub fn shown_name<'a>(path: &Path, known: impl IntoIterator<Item = &'a Path>) ->
             .map(|folder| folder.as_os_str().to_string_lossy().into_owned())
             .collect()
     };
-    let alike = |one: &str, other: &str| one.to_lowercase() == other.to_lowercase();
+    let alike = |one: &str, other: &str| looks_like(one) == looks_like(other);
     let own = folders(path);
     // As many folders as it takes to tell it from every other one.
     let needed = known
@@ -775,6 +779,8 @@ pub(crate) mod tests {
             UnlockFailure::Limit(LimitExceeded::Memory),
             UnlockFailure::Limit(LimitExceeded::FileSize),
             UnlockFailure::Limit(LimitExceeded::Work),
+            UnlockFailure::Limit(LimitExceeded::Contents),
+            UnlockFailure::Limit(LimitExceeded::Depth),
         ] {
             for enrolled in [true, false] {
                 let unusable = Facts {
@@ -803,6 +809,7 @@ pub(crate) mod tests {
         // The next attempt at these may go better.
         for failure in [
             UnlockFailure::Incomplete,
+            UnlockFailure::Damaged,
             UnlockFailure::NotAllowed,
             UnlockFailure::Unreadable,
         ] {
@@ -972,13 +979,21 @@ pub(crate) mod tests {
     }
 
     /// Most disks take "Work" and "work" for one name, and so does an eye in
-    /// a hurry.
+    /// a hurry. A sign nobody sees makes no difference to any eye.
     #[test]
-    fn a_name_that_differs_in_large_and_small_letters_only_is_the_same() {
+    fn a_name_that_looks_the_same_is_the_same() {
         let work = Path::new("/Users/me/Clients/Work.kdbx");
         let shown = |other: &str| shown_name(work, [Path::new(other)]);
         assert_eq!(shown("/Users/me/Private/work.kdbx"), "Work in Clients");
         assert_eq!(shown("/Users/you/CLIENTS/WORK.kdbx"), "Work in me/Clients");
+        assert_eq!(
+            shown("/Users/me/Private/Wo\u{200b}rk.kdbx"),
+            "Work in Clients"
+        );
+        assert_eq!(
+            shown("/Users/you/Cli\u{200b}ents/Work.kdbx"),
+            "Work in me/Clients"
+        );
     }
 
     #[test]
@@ -1182,6 +1197,8 @@ pub(crate) mod tests {
             LimitExceeded::Memory,
             LimitExceeded::FileSize,
             LimitExceeded::Work,
+            LimitExceeded::Contents,
+            LimitExceeded::Depth,
         ];
         let failures = [
             UnlockFailure::NothingEntered,
@@ -1192,6 +1209,7 @@ pub(crate) mod tests {
             UnlockFailure::KeyFile,
             UnlockFailure::NotAllowed,
             UnlockFailure::Incomplete,
+            UnlockFailure::Damaged,
             UnlockFailure::Format,
             UnlockFailure::NotAVault,
             UnlockFailure::Unreadable,

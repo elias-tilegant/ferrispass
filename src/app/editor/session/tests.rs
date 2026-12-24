@@ -307,7 +307,10 @@ fn a_session_prints_no_value() {
     let mut editor = bench.editor();
     editor.set_text(key("Portal"), "south");
     let printed = format!("{editor:?} {:?}", editor.changes());
-    for secret in ["in the file", "alice", "Portal", "south", "JBSW", "mail"] {
-        assert!(!printed.contains(secret), "{secret}: {printed}");
+    for (at, secret) in ["in the file", "alice", "Portal", "south", "JBSW", "mail"]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(!printed.contains(secret), "number {at}");
     }
 }

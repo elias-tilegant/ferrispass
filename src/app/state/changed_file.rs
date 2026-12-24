@@ -60,7 +60,8 @@ pub struct FileConflict {
     target: PathBuf,
     vault: VaultSessionId,
     file: ChangedFile,
-    pub report: ConflictReport,
+    /// Shared with the screen, which reads it in every frame.
+    pub report: Arc<ConflictReport>,
     pub picks: Resolutions,
     base_generation: u64,
 }
@@ -211,7 +212,7 @@ impl AppState {
             vault,
             file,
             picks: all_picks(&report, Side::Local),
-            report,
+            report: Arc::new(report),
             base_generation,
         }));
         self.overlay = Overlay::FileConflict;

@@ -163,12 +163,12 @@ fn a_menu_without_a_row_is_not_drawn(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     app.pick(cx, "NHQ 100");
     app.open_menu(cx, MenuKind::Kinds);
-    app.with(cx, |view, _, cx| {
+    app.with(cx, |view, window, cx| {
         let this = cx.weak_entity();
-        assert!(menu::hanging(view, MenuKind::Kinds, &this, cx).is_some());
+        assert!(menu::hanging(view, MenuKind::Kinds, &this, window, cx).is_some());
         view.vm = MainWindowVm::default();
         assert!(view.menu_rows(MenuKind::Kinds).is_empty());
-        assert!(menu::hanging(view, MenuKind::Kinds, &this, cx).is_none());
+        assert!(menu::hanging(view, MenuKind::Kinds, &this, window, cx).is_none());
     });
 }
 
@@ -273,7 +273,7 @@ fn a_row_with_other_words_is_not_run(cx: &mut TestAppContext) {
     app.keys(cx, "ctrl-enter");
     app.wait(cx, Duration::from_millis(300));
     app.keys(cx, "enter");
-    assert_eq!(cx.opened_url().as_deref(), Some("https://portal.example"));
+    assert_eq!(cx.opened_url().as_deref(), Some("https://portal.example/"));
 
     // The last command of a folder goes by the trash.
     app.keys_to_folder(cx, "Work");

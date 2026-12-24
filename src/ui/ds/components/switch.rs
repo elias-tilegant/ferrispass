@@ -48,6 +48,7 @@ type ChangeHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 pub struct Switch {
     id: ElementId,
     label: SharedString,
+    words: bool,
     note: Option<SharedString>,
     checked: bool,
     disabled: bool,
@@ -65,6 +66,7 @@ impl Switch {
         Self {
             id: id.into(),
             label,
+            words: true,
             note: None,
             checked: false,
             disabled: false,
@@ -95,6 +97,13 @@ impl Switch {
     /// contains the focus while the switch has it.
     pub fn track_focus(mut self, frame: &FocusHandle) -> Self {
         self.frame = Some(frame.clone());
+        self
+    }
+
+    /// Without the words beside the track, for a row that has them already.
+    /// VoiceOver still hears them.
+    pub fn without_words(mut self) -> Self {
+        self.words = false;
         self
     }
 
@@ -161,7 +170,7 @@ impl RenderOnce for Switch {
                             .child(switch)
                             .children(ring),
                     )
-                    .child(
+                    .children(self.words.then(|| {
                         div()
                             .text_style(TextStyle::Body)
                             .text_color(if self.disabled {
@@ -169,8 +178,8 @@ impl RenderOnce for Switch {
                             } else {
                                 colors.text_primary.hsla
                             })
-                            .child(self.label),
-                    ),
+                            .child(self.label)
+                    })),
             )
             .children(note)
     }
@@ -368,5 +377,18 @@ mod tests {
         assert_eq!(track.right(), px(300.));
         cx.simulate_click(track.center(), Modifiers::default());
         assert_eq!(changed.get(), Some(true));
+    }
+
+    /// A row that has the words already gets the track alone.
+    #[gpui::test]
+    fn the_words_can_stand_elsewhere(cx: &mut TestAppContext) {
+        let cx = probe::window(cx, |_, _| {
+            let switch = Switch::new("login", text("Start with the Mac")).without_words();
+            let around = div().debug_selector(|| "around".into()).child(switch);
+            div().flex().child(around).into_any_element()
+        });
+        let around = cx.debug_bounds("around").expect("what is around it");
+        let track = cx.debug_bounds("fp-switch-track").expect("the track");
+        assert_eq!(around.size.width, track.size.width);
     }
 }

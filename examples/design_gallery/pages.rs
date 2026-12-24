@@ -53,6 +53,7 @@ use zeroize::Zeroizing;
 
 use crate::main_window::{self, Scene};
 use crate::settings;
+use crate::start;
 
 /// The gallery's test secret. It looks like a password and is none.
 pub const SECRET: &str = "gallery-9Qz!2026";
@@ -107,6 +108,8 @@ pub enum Page {
     MainWindowHardCases,
     Security,
     Settings,
+    FirstStart,
+    FirstStartShared,
     Glyphs,
     StatusShapes,
     KitGlyphs,
@@ -142,6 +145,8 @@ impl Page {
         Page::MainWindowHardCases,
         Page::Security,
         Page::Settings,
+        Page::FirstStart,
+        Page::FirstStartShared,
         Page::Glyphs,
         Page::StatusShapes,
         Page::KitGlyphs,
@@ -177,6 +182,8 @@ impl Page {
             Page::MainWindowHardCases => "Main window, long names",
             Page::Security => "Security",
             Page::Settings => "Settings parts",
+            Page::FirstStart => "First start, a vault of one's own",
+            Page::FirstStartShared => "First start, a shared vault",
             Page::Glyphs => "glyphs",
             Page::StatusShapes => "status shapes",
             Page::KitGlyphs => "Kit glyphs",
@@ -213,6 +220,7 @@ impl Page {
             | Page::MainWindowHardCases => &["main_window"],
             Page::Security => &["security"],
             Page::Settings => &["settings"],
+            Page::FirstStart | Page::FirstStartShared => &["start"],
             Page::Glyphs | Page::StatusShapes | Page::KitGlyphs => &[],
         }
     }
@@ -263,6 +271,8 @@ impl Page {
             Page::MainWindowHardCases => "gallery-main-window-hard-cases",
             Page::Security => "gallery-security",
             Page::Settings => "gallery-settings",
+            Page::FirstStart => "gallery-first-start",
+            Page::FirstStartShared => "gallery-first-start-shared",
             Page::Glyphs => "gallery-glyphs",
             Page::StatusShapes => "gallery-status-shapes",
             Page::KitGlyphs => "gallery-kit-glyphs",
@@ -301,6 +311,8 @@ pub struct Samples {
     pub window: main_window::Samples,
     pub small_window: main_window::Samples,
     settings: settings::Samples,
+    /// The same for the pages of the first start.
+    pub start: start::Samples,
     /// What the lock screen on the page "Ferris" shows, and how many vaults
     /// were made there.
     night: Night,
@@ -338,6 +350,7 @@ impl Samples {
             window: main_window::Samples::new(false, window, cx),
             small_window: main_window::Samples::new(true, window, cx),
             settings: settings::Samples::new(cx),
+            start: start::Samples::new(window, cx),
             night: Night::default(),
             new_vaults: Rc::default(),
         };
@@ -359,6 +372,7 @@ impl Samples {
         *self.actions.borrow_mut() = actions_for(Some(system()));
         self.window.follow_language(window, cx);
         self.small_window.follow_language(window, cx);
+        self.start.follow_language(window, cx);
     }
 
     /// The inputs of the text field with text and of the masked one that
@@ -405,6 +419,8 @@ pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
         Page::MainWindowHardCases => main_window::hard_cases::page(&samples.window, cx),
         Page::Security => main_window::security::page(&samples.window, cx),
         Page::Settings => settings::page(&samples.settings, cx),
+        Page::FirstStart => start::page(&samples.start, start::MAKE, cx),
+        Page::FirstStartShared => start::page(&samples.start, start::JOIN, cx),
         Page::Glyphs => glyphs(cx),
         Page::StatusShapes => status_shapes(cx),
         Page::KitGlyphs => kit_glyph_page(samples, cx),

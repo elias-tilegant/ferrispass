@@ -150,10 +150,10 @@ fn an_offer_changes_no_status(cx: &mut TestAppContext) {
     });
 }
 
-/// "Back" after a sign-in that did not work leads to a new vault. The next
-/// token is for that one.
+/// Somebody connects a new vault after a sign-in that did not work. The next
+/// token is for the new one.
 #[gpui::test]
-fn back_to_the_providers_forgets_the_vault(cx: &mut TestAppContext) {
+fn a_new_vault_forgets_the_one_that_signs_in(cx: &mut TestAppContext) {
     let state = mine_behind_another(cx);
     state.update(cx, |state, cx| {
         state.overlay = Overlay::Connect;
@@ -481,4 +481,42 @@ fn a_vault_that_arrives_leaves_an_editor_alone(cx: &mut TestAppContext) {
             assert!(state.connect_flow.is_none());
         });
     }
+}
+
+/// What was written is what the vault goes on with: the settings as they are
+/// on disk by then, and the account that signed in.
+#[gpui::test]
+fn a_new_sign_in_arrives_in_the_vault(cx: &mut TestAppContext) {
+    use crate::sync::{config, tokens};
+    let keychain = tokens::fake::empty();
+    let _microsoft = fake::serve(|asked| {
+        let is_me = asked.url.contains("/me?");
+        let me = r#"{"id": "arrives", "mail": "arrives@example.invalid"}"#;
+        let file = r#"{"id": "file", "eTag": "e", "name": "vault.kdbx"}"#;
+        (200, if is_me { me } else { file }.into())
+    });
+    let state = cx.new(|_| AppState::default());
+    let vault = path("a new sign-in arrives");
+    let mut old = sign_in(vault.clone());
+    old.provider = SyncProvider::SharePoint;
+    old.account_email = "Arrives@example.invalid".into();
+    config::save(&old).unwrap();
+    let token = AccessToken {
+        refresh_token: "new".into(),
+        ..AccessToken::provider_placeholder()
+    };
+    state.update(cx, |state, cx| {
+        open(state, vault.clone());
+        state.finish_reconnect(old, token, cx);
+    });
+    cx.run_until_parked();
+    let written = config::load(&vault).unwrap().expect("settings");
+    assert_eq!(written.account_id, config::AccountId::new("arrives"));
+    assert_eq!(written.account_email, "arrives@example.invalid");
+    state.read_with(cx, |state, _| {
+        let bound = state.sync_binding().expect("it syncs again");
+        assert_eq!(bound.config, written);
+    });
+    assert_eq!(keychain.entries(), [("arrives".into(), "new".into())]);
+    crate::sync::service::disconnect(&vault).unwrap();
 }

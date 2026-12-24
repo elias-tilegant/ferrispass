@@ -51,6 +51,11 @@ const EARLIER_VERSIONS_BYTES: isize = 6 * 1024 * 1024;
 pub enum CreateError {
     /// A file with this name is there.
     NameTaken,
+    /// No file is there, but the vault that was is still open.
+    IsOpen,
+    /// No file is there, but a vault that FerrisPass is connected with has its
+    /// place there.
+    FileMissing,
     /// FerrisPass may not write to the folder, or nobody may.
     NotAllowed,
     /// The disk is full.
@@ -66,7 +71,8 @@ pub enum CreateError {
 impl From<SaveTrouble> for CreateError {
     fn from(trouble: SaveTrouble) -> Self {
         match trouble {
-            // Nothing but a file that is there already can have changed.
+            // Nothing but a file that is there already can have changed, or be
+            // read at all.
             SaveTrouble::ChangedElsewhere
             | SaveTrouble::JustChanged
             | SaveTrouble::BothChanged
@@ -74,6 +80,8 @@ impl From<SaveTrouble> for CreateError {
             | SaveTrouble::NoVault
             | SaveTrouble::CostQuestion
             | SaveTrouble::FileTooLarge
+            | SaveTrouble::FileTooMuch
+            | SaveTrouble::FileTooDeep
             | SaveTrouble::FileTooCostly
             | SaveTrouble::SecondName => Self::NameTaken,
             SaveTrouble::NotAllowed => Self::NotAllowed,
@@ -82,6 +90,7 @@ impl From<SaveTrouble> for CreateError {
             SaveTrouble::InUse
             | SaveTrouble::Unconfirmed
             | SaveTrouble::TooLarge
+            | SaveTrouble::TooMuch
             | SaveTrouble::OldFormat
             | SaveTrouble::Other => Self::Other,
         }

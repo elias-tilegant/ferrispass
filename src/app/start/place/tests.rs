@@ -52,9 +52,27 @@ fn the_ending_is_not_doubled() {
 
 #[test]
 fn nothing_is_no_name() {
-    for typed in ["", "   ", ".", "...", ".kdbx", "~", "\u{200b}"] {
+    for typed in [
+        "",
+        "   ",
+        ".",
+        "...",
+        ".kdbx",
+        "~",
+        "\u{200b}",
+        "\u{3164}\u{2800}",
+        "\u{200d}\u{fe0f}.kdbx",
+    ] {
         assert_eq!(name(typed), None, "{typed:?}");
     }
+}
+
+/// A sign that belongs to the one in front of it is part of the name.
+#[test]
+fn a_name_keeps_its_emoji() {
+    let typed = "👩\u{200d}💻 \u{2764}\u{fe0f}\u{202e}Haus";
+    let file = "👩\u{200d}💻 \u{2764}\u{fe0f} Haus.kdbx";
+    assert_eq!(name(typed).as_deref(), Some(file));
 }
 
 proptest! {

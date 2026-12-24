@@ -76,6 +76,12 @@ impl AppState {
         document.snapshot().find_entry(&key.id)
     }
 
+    /// Closes one open vault. The others stay.
+    pub(crate) fn close_for_test(&mut self, vault: OpenVaultId) {
+        let path = self.open_vault_path(vault).expect("open").to_path_buf();
+        self.close_vault(&path);
+    }
+
     pub(crate) fn lock_for_test(&mut self) {
         self.lock_vault_now();
     }
@@ -117,7 +123,9 @@ fn config(path: &Path, provider: SyncProvider) -> SyncConfig {
     SyncConfig {
         schema_version: 2,
         provider,
+        account_id: None,
         account_email: "someone@example.com".into(),
+        tenant: None,
         site_id: "site".into(),
         drive_id: "drive".into(),
         item_id: "item".into(),
@@ -125,7 +133,6 @@ fn config(path: &Path, provider: SyncProvider) -> SyncConfig {
         local_path: path.to_path_buf(),
         remote_url: "https://example.invalid/team.kdbx".into(),
         authenticated_at: None,
-        tenant: None,
         remote_bookmark: None,
         uploaded_local_revision: None,
     }

@@ -414,6 +414,7 @@ fn list(
             scope: Some(line),
             kinds: Vec::new(),
             more: Vec::new(),
+            more_left_out: 0,
         },
         items: items.into(),
     }

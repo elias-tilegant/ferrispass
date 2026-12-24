@@ -955,3 +955,109 @@ proptest::proptest! {
         }
     }
 }
+
+/// What stands behind the first thousands of letters says nothing about an
+/// entry, and is not looked at: the kind is read with every key and in every
+/// frame.
+#[test]
+fn of_a_long_text_only_the_start_is_read() {
+    let kind = |entry: &VaultEntry| classify(entry, None);
+    for (blanks, is_read) in [(1_000, true), (20_000, false)] {
+        let blanks = " ".repeat(blanks);
+        let title = entry(&format!("NHP{blanks}100"), &[]);
+        assert_eq!(matches!(kind(&title), EntryKind::Sap(_)), is_read);
+        let word = entry(&format!("Nordhafen{blanks}VPN"), &[]);
+        assert_eq!(matches!(kind(&word), EntryKind::Remote(_)), is_read);
+    }
+    let program = "x".repeat(20_000);
+    let EntryKind::Remote(remote) = kind(&entry("Nordhafen", &[("REMOTE_CLIENT", &program)]))
+    else {
+        panic!("a field names the program");
+    };
+    let Some(RemoteProgram::Other(program)) = remote.program else {
+        panic!("a program of its own name");
+    };
+    assert_eq!(program.len(), 10_000);
+}
+
+/// Blanks at the start or the end count as part of a long text: to find where
+/// they end is to go through all of it.
+#[test]
+fn a_long_value_is_cut_before_its_blanks_are() {
+    let read = |value: &str| match classify(&entry("Nordhafen", &[("REMOTE_CLIENT", value)]), None)
+    {
+        EntryKind::Remote(remote) => remote.program,
+        _ => None,
+    };
+    let blanks = " ".repeat(20_000);
+    assert_eq!(read("  Citrix  "), Some(RemoteProgram::Citrix));
+    assert_eq!(read(&format!("{blanks}Citrix")), None);
+    assert_eq!(
+        read(&format!("Citrix{blanks}")),
+        Some(RemoteProgram::Citrix)
+    );
+    assert_eq!(
+        read(&format!("Citrix{blanks}2")),
+        Some(RemoteProgram::Citrix),
+        "without the blanks it was cut in"
+    );
+}
+
+/// Of two fields with one name the first counts, for whoever leaves out the
+/// protected ones too. No vault that was read has two.
+#[test]
+fn behind_a_protected_field_no_other_of_its_name_counts() {
+    let mut both = entry("Nordhafen", &[]);
+    for (value, protected) in [("NHP", true), ("NHQ", false)] {
+        both.custom_fields.push(CustomField {
+            key: KEY_SID.into(),
+            value: value.into(),
+            protected,
+        });
+    }
+    assert_eq!(field(&both, KEY_SID), Some("NHP"));
+    assert_eq!(unprotected_fields(&both).count(), 0);
+    both.custom_fields.reverse();
+    assert_eq!(field(&both, KEY_SID), Some("NHQ"));
+    let shown: Vec<&str> = unprotected_fields(&both)
+        .map(|field| field.value.as_str())
+        .collect();
+    assert_eq!(shown, ["NHQ"]);
+}
+
+/// The kind is read with every key, of every entry. Of many tags the first ones
+/// count. A field counts wherever it is, since a launch would find it as well,
+/// and a hundred thousand others do not make that slow.
+#[test]
+fn of_many_tags_the_first_are_read_and_of_many_fields_the_right_ones() {
+    for (others, is_read) in [(900, true), (100_000, false)] {
+        let many: Vec<String> = (0..others)
+            .map(|number| format!("SAP_{number:06}"))
+            .collect();
+        let mut by_field = entry("Nordhafen", &[]);
+        by_field.custom_fields = many
+            .iter()
+            .map(|key| (key.as_str(), "x"))
+            .chain([("SAP_SID", "NHP")])
+            .map(|(key, value)| CustomField {
+                key: key.to_string(),
+                value: value.to_string(),
+                protected: false,
+            })
+            .collect();
+        let start = std::time::Instant::now();
+        for _ in 0..2_000 {
+            assert!(classify(&by_field, None).is_production());
+        }
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        assert_eq!(unprotected_fields(&by_field).count(), 1);
+
+        let mut by_tag = entry("Nordhafen", &[]);
+        by_tag.tags = many;
+        by_tag.tags.push("VPN".into());
+        assert_eq!(
+            matches!(classify(&by_tag, None), EntryKind::Remote(_)),
+            is_read
+        );
+    }
+}

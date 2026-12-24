@@ -68,7 +68,7 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
         ),
         ConnectFlow::Downloading => (3, render_downloading(cx)),
         ConnectFlow::ICloudTransferring { message, .. } => (3, render_icloud_transferring(message)),
-        ConnectFlow::Failed(msg) => (1, render_failed(msg, cx)),
+        ConnectFlow::Failed(msg) => (1, render_failed(msg, state.signs_in_again(), cx)),
     };
 
     div()
@@ -660,7 +660,7 @@ fn render_downloading(_cx: &mut Context<AppShell>) -> AnyElement {
 
 // ---------------- Failure ----------------
 
-fn render_failed(msg: &str, cx: &mut Context<AppShell>) -> AnyElement {
+fn render_failed(msg: &str, signs_in_again: bool, cx: &mut Context<AppShell>) -> AnyElement {
     let msg_owned = msg.to_string();
     v_flex()
         .gap_4()
@@ -682,12 +682,10 @@ fn render_failed(msg: &str, cx: &mut Context<AppShell>) -> AnyElement {
                 .child(msg_owned),
         )
         .child(h_flex().gap_3().pt_2().child(secondary_button(
-            "Back",
-            "back-to-providers",
+            if signs_in_again { "Try again" } else { "Back" },
+            "connect-again",
             cx,
-            |state, cx| {
-                state.begin_connect_flow(cx);
-            },
+            |state, cx| state.connect_again(cx),
         )))
         .into_any_element()
 }
@@ -776,6 +774,7 @@ fn secondary_button(
 ) -> AnyElement {
     div()
         .id(id)
+        .debug_selector(move || id.into())
         .h(px(30.))
         .px(px(14.))
         .rounded(px(6.))

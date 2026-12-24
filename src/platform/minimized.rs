@@ -11,9 +11,16 @@
 
 use gpui::Window;
 
-/// Puts `window` in the Dock, as its yellow button does.
-pub fn minimize(window: &mut Window) {
-    system::minimize(window);
+/// Puts `window` in the Dock once it was drawn again. The Dock shows the last
+/// picture there was, so whoever calls this covers first what must not be on it.
+pub fn minimize_after_the_next_picture(window: &mut Window) {
+    #[cfg(test)]
+    fake::ask();
+    // What waits for the next frame runs before that one is drawn, and what
+    // waits for the one after it when it has been.
+    window.on_next_frame(|window, _| {
+        window.on_next_frame(|window, _| system::minimize(window));
+    });
 }
 
 /// Whether the window called `title` is in the Dock.
@@ -80,12 +87,20 @@ pub(crate) mod fake {
 
     thread_local! {
         static IN_THE_DOCK: RefCell<Option<String>> = const { RefCell::new(None) };
+        static ASKED: Cell<usize> = const { Cell::new(0) };
         static SENT_THERE: Cell<usize> = const { Cell::new(0) };
     }
 
-    /// How many windows were sent to the Dock since the last call.
-    pub(crate) fn take_sent_there() -> usize {
-        SENT_THERE.take()
+    /// A window goes to the Dock after its next picture.
+    pub(super) fn ask() {
+        ASKED.set(ASKED.get() + 1);
+    }
+
+    /// How many windows were to go to the Dock since the last call, and how
+    /// many were sent there. A test draws no frame that macOS asks for, so one
+    /// that is sent there went with the picture from before.
+    pub(crate) fn take() -> (usize, usize) {
+        (ASKED.take(), SENT_THERE.take())
     }
 
     /// The window called `title` goes to the Dock, or none is there.

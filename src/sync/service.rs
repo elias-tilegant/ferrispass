@@ -25,9 +25,10 @@ use thiserror::Error;
 
 use crate::sync::auth::{self, AccessToken, AuthError};
 use crate::sync::config::{self, ConfigError, SyncConfig, SyncProvider};
-use crate::sync::graph::{self, DriveItem, DriveItemHit, GraphError, UploadOutcome};
+use crate::sync::graph::{self, DriveItem, DriveItemHit, GraphError, UploadOutcome, User};
 use crate::sync::icloud::{self, ICloudError};
-use crate::sync::tokens::{self, TokenError};
+use crate::sync::sign_in::{self, Opener};
+use crate::sync::tokens::TokenError;
 
 #[derive(Debug, Error)]
 pub enum ServiceError {
@@ -48,15 +49,26 @@ pub enum ServiceError {
         source: std::io::Error,
     },
     /// Reconnect signed in as a different Microsoft account than the one
-    /// this vault is bound to. We refuse to rebind because the stored
-    /// drive/item ids belong to `expected`'s tenant - a `got` token can't
-    /// address them. Reversible: the user can sign in with the original
-    /// account, or Disconnect and Connect afresh.
+    /// this vault is bound to. Nothing was changed: the user can sign in with
+    /// the original account, or Disconnect and Connect afresh.
     #[error(
         "signed in as {got}, but this vault is connected to {expected}. \
          Sign in with the original account, or Disconnect and reconnect to pick a different file."
     )]
     AccountMismatch { expected: String, got: String },
+    /// The same, and nobody would see it from the two addresses: a private and
+    /// a work account can have the same one.
+    #[error(
+        "signed in with another Microsoft account that has the same address, {0}. \
+         Sign in with the one this vault is connected to."
+    )]
+    AccountOfTheSameAddress(String),
+    /// The settings don't say which account it was, and this one does not get
+    /// to the file.
+    #[error("{0} cannot open the file of this vault in SharePoint or OneDrive")]
+    FileRefused(String),
+    #[error("the sync settings of this vault have changed during the sign-in. Try again.")]
+    SettingsChanged,
     #[error("remote vault response did not identify the downloaded revision")]
     MissingRemoteEtag,
     /// Reading the local vault bytes failed or the file changed under us
@@ -148,6 +160,20 @@ pub struct ConnectResult {
     pub remote_bytes: Vec<u8>,
 }
 
+/// Prepared Reconnect result: whose sign-in it is by now, for a vault whose
+/// settings were `before` when that began.
+pub struct SignedInAgain {
+    before: SyncConfig,
+    user: User,
+    opener: Opener,
+}
+
+impl SignedInAgain {
+    pub fn into_access_token(self) -> AccessToken {
+        self.opener.token
+    }
+}
+
 /// Result of `upload_after_save`: either we synced cleanly, or the server
 /// already had a newer version and we've fetched it for conflict handling.
 pub enum UploadAfterSave {
@@ -218,6 +244,7 @@ pub fn prepare_connect_picked(
     let cfg = SyncConfig {
         schema_version: 2,
         provider: SyncProvider::SharePoint,
+        account_id: user.id,
         account_email: user.email,
         site_id: hit.site_id.clone(),
         drive_id: hit.drive_id.clone(),
@@ -304,7 +331,11 @@ pub fn publish_icloud_binding(
 /// this while the operation is current; once publication begins it either
 /// rolls back the local file on error or completes as a discoverable vault.
 pub fn persist_connect_picked(result: &ConnectResult) -> Result<(), ServiceError> {
-    if config::load(&result.config.local_path)?.is_some() {
+    // A copy that is gone comes back to its place, and the new record takes
+    // that of the old one as a whole.
+    if config::load(&result.config.local_path)?
+        .is_some_and(|old| !old.is_of_the_same_vault(&result.config))
+    {
         return Err(already_configured(&result.config.local_path));
     }
     let mut staged = StagedVault::new(&result.config.local_path, &result.remote_bytes)?;
@@ -328,43 +359,52 @@ pub fn persist_connect_picked(result: &ConnectResult) -> Result<(), ServiceError
     Ok(())
 }
 
-/// Write the binding: the config, then the token that belongs to it. Runs
-/// inside the cross-process lock, so every read and write here is unlocked.
-///
-/// The config goes first because it is the half that can be taken back. A
-/// refresh token is account-scoped, so removing one signs out every other
-/// vault bound to the same account; a config belongs to this vault alone.
+/// Runs inside the cross-process lock, so every read and write here is
+/// unlocked.
 fn publish_binding(result: &ConnectResult) -> Result<(), PublishFailure> {
     // The guard from the caller, asked again where it means something: two
     // processes that both passed the unlocked check must not both write.
-    match config::load_unlocked(&result.config.local_path) {
-        Ok(None) => {}
-        Ok(Some(_)) => {
+    let old = match config::load_unlocked(&result.config.local_path) {
+        Ok(Some(old)) if !old.is_of_the_same_vault(&result.config) => {
             return Err(PublishFailure::rolled_back(already_configured(
                 &result.config.local_path,
             )));
         }
+        Ok(old) => old,
         Err(error) => return Err(PublishFailure::rolled_back(error)),
-    }
-    if let Err(error) = config::save_unlocked(&result.config) {
-        return Err(PublishFailure::rolled_back(error));
-    }
-    if result.config.provider != SyncProvider::SharePoint {
-        return Ok(());
-    }
-    let Err(error) = tokens::store_unlocked(
-        &result.config.account_email,
-        &result.access_token.refresh_token,
-    ) else {
-        return Ok(());
     };
-    // A config with no token is not a state to leave behind: the next
-    // attempt meets the guard above and cannot get past it.
-    Err(PublishFailure::after_token_failure(
-        &result.config.account_email,
-        error,
-        config::delete_unlocked(&result.config.local_path),
-    ))
+    let sign_in = &result.access_token.refresh_token;
+    write_binding(&result.config, old.as_ref(), sign_in)
+}
+
+/// Write the binding: the config, then the token that belongs to it. What only
+/// the `old` one needed goes. The caller has the lock.
+///
+/// The config goes first because it is the half that can be taken back without
+/// asking macOS. One that was there before comes back.
+fn write_binding(
+    new: &SyncConfig,
+    old: Option<&SyncConfig>,
+    sign_in: &str,
+) -> Result<(), PublishFailure> {
+    // The other vaults matter only if `old` leaves a sign-in behind. Otherwise
+    // settings of one of them that cannot be read are no reason to stop here.
+    let leaves_one = old.is_some_and(|old| !sign_in::nobody_needs(old, &[new]).is_empty());
+    let others = if leaves_one {
+        config::others_than(&new.local_path).map_err(PublishFailure::rolled_back)?
+    } else {
+        Vec::new()
+    };
+    config::write_unlocked(new).map_err(PublishFailure::rolled_back)?;
+    // A config with no token is not a state to leave behind: the next attempt
+    // to connect meets the guard above and cannot get past it.
+    sign_in::put(new, old, &others, sign_in).map_err(|error| {
+        let taken_back = match old {
+            Some(old) => config::write_unlocked(old),
+            None => config::delete_unlocked(&new.local_path),
+        };
+        PublishFailure::after_token_failure(&new.account_email, error, taken_back)
+    })
 }
 
 fn already_configured(local_path: &Path) -> ServiceError {
@@ -378,37 +418,80 @@ fn already_configured(local_path: &Path) -> ServiceError {
 }
 
 /// Prepare re-authentication for a vault whose refresh token expired. Takes
-/// the existing `SyncConfig` and a fresh interactive token, then:
-///   1. verifies the re-authed account matches `config.account_email`
-///      (case-insensitive) - refuses with `AccountMismatch` otherwise, so
-///      we never store a token that can't reach the bound drive item;
-///   2. re-stamps `authenticated_at` in memory.
+/// the existing `SyncConfig` and a fresh interactive token, and refuses any
+/// account but the one the vault syncs with, so we never store a token that
+/// can't reach the bound drive item:
+///   - The id says which one that is. The address can be another one by now.
+///   - Settings without an id only have the address. Another account can have
+///     the same one, so the file has to answer too.
 ///
 /// Persistence is deliberately deferred to `persist_reconnect_rebind`, which
 /// the caller runs only while its cancellation gate still owns the operation.
 pub fn prepare_reconnect_rebind(
-    mut config: SyncConfig,
-    token: &AccessToken,
-) -> Result<SyncConfig, ServiceError> {
-    let user = graph::me(token)?;
-    if !user.email.eq_ignore_ascii_case(&config.account_email) {
-        return Err(ServiceError::AccountMismatch {
-            expected: config.account_email,
-            got: user.email,
-        });
+    config: SyncConfig,
+    token: AccessToken,
+) -> Result<SignedInAgain, ServiceError> {
+    let found = match &config.account_id {
+        Some(_) => Some(Opener {
+            token: token.clone(),
+            tenant: config.tenant.clone(),
+        }),
+        None => sign_in::what_opens_the_file(&config, &token)?,
+    };
+    let user = graph::me(found.as_ref().map_or(&token, |found| &found.token))?;
+    let is_the_same = match &config.account_id {
+        Some(id) => user.id.as_ref() == Some(id),
+        None => user.email.eq_ignore_ascii_case(&config.account_email),
+    };
+    if !is_the_same {
+        return Err(another_account(&config, user.email));
     }
-    config.authenticated_at = now_unix();
-    Ok(config)
+    let Some(opener) = found else {
+        return Err(ServiceError::FileRefused(user.email));
+    };
+    Ok(SignedInAgain {
+        before: config,
+        user,
+        opener,
+    })
+}
+
+fn another_account(config: &SyncConfig, got: String) -> ServiceError {
+    if got.eq_ignore_ascii_case(&config.account_email) {
+        return ServiceError::AccountOfTheSameAddress(got);
+    }
+    ServiceError::AccountMismatch {
+        expected: config.account_email.clone(),
+        got,
+    }
 }
 
 /// Publish a prepared reconnect while the caller holds its operation gate.
-pub fn persist_reconnect_rebind(
-    config: &SyncConfig,
-    token: &AccessToken,
-) -> Result<(), ServiceError> {
-    tokens::store(&config.account_email, &token.refresh_token)?;
-    config::save(config)?;
-    Ok(())
+/// Returns the settings the vault has now. They are the ones on disk with the
+/// account that signed in, since a sync can have written them meanwhile.
+pub fn persist_reconnect_rebind(again: &SignedInAgain) -> Result<SyncConfig, ServiceError> {
+    let (user, opener) = (&again.user, &again.opener);
+    // They can name an account by now, and another one than this.
+    let is_of_this_one = |now: &SyncConfig| {
+        config::same_relationship(now, &again.before)
+            && (now.account_id.is_none() || now.account_id == user.id)
+    };
+    super::lock::held(super::lock::INTERACTIVE, || {
+        let old = config::load_unlocked(&again.before.local_path)?
+            .filter(is_of_this_one)
+            .ok_or(ServiceError::SettingsChanged)?;
+        let new = SyncConfig {
+            account_id: user.id.clone(),
+            account_email: user.email.clone(),
+            tenant: opener.tenant.clone(),
+            authenticated_at: now_unix(),
+            ..old.clone()
+        };
+        write_binding(&new, Some(&old), &opener.token.refresh_token)
+            .map_err(|failure| failure.error)?;
+        Ok(new)
+    })
+    .unwrap_or_else(|reason| Err(ConfigError::from(reason).into()))
 }
 
 struct StagedVault {
@@ -698,7 +781,6 @@ impl ServiceError {
     pub fn is_busy(&self) -> bool {
         match self {
             Self::Config(error) => error.is_busy(),
-            Self::Tokens(error) => error.is_busy(),
             _ => false,
         }
     }
@@ -803,56 +885,12 @@ fn stable_fallback_etag(before: &str, after: &str) -> bool {
     !before.trim().is_empty() && before == after
 }
 
-/// Refresh the access token using the keychain-stored refresh token.
-/// On `InvalidGrant` the refresh token is gone forever - caller should
-/// transition the UI to "reconnect required".
-pub fn refresh_access_token(
-    account_email: &str,
-    tenant: Option<&str>,
-) -> Result<AccessToken, ServiceError> {
-    let refresh = tokens::load(account_email)?.ok_or_else(|| {
-        ServiceError::Auth(AuthError::InvalidGrant(Some(
-            "no stored refresh token for this account".into(),
-        )))
-    })?;
-    let token = auth::refresh(&refresh, tenant)?;
-    // Microsoft sometimes rotates the refresh token; persist whatever came
-    // back, but only while the one we refreshed from is still the one stored.
-    // This runs on a background task and can finish after the user has
-    // disconnected, which deleted the entry, or after they have connected the
-    // same account again, which wrote a newer one.
-    if token.refresh_token != refresh {
-        // A `false` here means something else already wrote a newer token for
-        // this account: another vault on the same account refreshing at the
-        // same moment, or a reconnect. Theirs is the one to keep, and ours
-        // has served its purpose, so this is not an error to report.
-        let _stored = tokens::replace(account_email, &refresh, &token.refresh_token)?;
-    }
-    Ok(token)
-}
-
-/// Make sure `token` is fresh enough to use; refresh in-place if not.
-/// Slack of 60 s rides out clock skew + a typical Graph round-trip.
-pub fn ensure_fresh(
-    token: AccessToken,
-    account_email: &str,
-    tenant: Option<&str>,
-) -> Result<AccessToken, ServiceError> {
-    if token.is_near_expiry(std::time::Duration::from_secs(60)) {
-        refresh_access_token(account_email, tenant)
-    } else {
-        Ok(token)
-    }
-}
-
 /// Restore the runtime credential/state required by a persisted provider.
 /// iCloud authentication belongs to macOS, so validating the bookmark is the
 /// equivalent of SharePoint's refresh-token exchange.
 pub fn restore_provider(config: &mut SyncConfig) -> Result<AccessToken, ServiceError> {
     match config.provider {
-        SyncProvider::SharePoint => {
-            refresh_access_token(&config.account_email, config.tenant.as_deref())
-        }
+        SyncProvider::SharePoint => sign_in::refresh(config),
         SyncProvider::ICloudDrive => {
             let bookmark = config
                 .remote_bookmark
@@ -867,34 +905,79 @@ pub fn restore_provider(config: &mut SyncConfig) -> Result<AccessToken, ServiceE
     }
 }
 
+/// The same for the app, which also notes in the settings which account the
+/// vault syncs with. See `sign_in::note_account`.
+pub fn restore_provider_in_app(config: &mut SyncConfig) -> Result<AccessToken, ServiceError> {
+    let token = restore_provider(config)?;
+    Ok(match config.provider {
+        SyncProvider::SharePoint => sign_in::note_account(config, token),
+        SyncProvider::ICloudDrive => token,
+    })
+}
+
 pub fn ensure_provider_ready(
     config: &SyncConfig,
     token: AccessToken,
 ) -> Result<AccessToken, ServiceError> {
     match config.provider {
-        SyncProvider::SharePoint => {
-            ensure_fresh(token, &config.account_email, config.tenant.as_deref())
-        }
+        SyncProvider::SharePoint => sign_in::ensure_fresh(config, token),
         SyncProvider::ICloudDrive => Ok(token),
     }
 }
 
-/// Tear down one vault's sync binding. The vault-local config is removed
-/// first, so a later Keychain failure cannot silently reconnect it on restart.
-/// The account-level refresh token stays while another vault still uses it.
+/// How far [`disconnect`] got. The vault has its settings in each case.
+#[derive(Debug, Error)]
+pub enum StillConnected {
+    /// Nothing was deleted. Another FerrisPass has the lock, or some settings
+    /// cannot be read, and then nobody knows who needs the sign-in.
+    #[error("nothing was deleted: {0}")]
+    AsBefore(#[from] ConfigError),
+    #[error("the sign-in was not deleted: {0}")]
+    SignInStays(#[from] TokenError),
+    /// The sign-in can be gone by then.
+    #[error("the sync settings were not deleted: {0}")]
+    SettingsStay(#[source] ConfigError),
+}
+
+impl StillConnected {
+    pub fn is_busy(&self) -> bool {
+        matches!(self, Self::AsBefore(error) if error.is_busy())
+    }
+
+    /// The file that cannot be read, if that is why. Trying again does not help
+    /// then. It can be the one of another vault.
+    pub fn unreadable(&self) -> Option<PathBuf> {
+        match self {
+            Self::AsBefore(ConfigError::Io(path, _)) => Some(path.clone()),
+            Self::AsBefore(ConfigError::Lock(_)) => super::lock::path().ok(),
+            _ => None,
+        }
+    }
+}
+
+/// Ends the sync of one vault, as its settings are on disk now: the sign-in if
+/// no other vault needs it, and then the settings.
+///
+/// If macOS does not delete the sign-in, the settings are still there. The
+/// vault stays connected, and the same can be asked for again. The other way
+/// round nothing would lead to the entry any more.
 ///
 /// All of it is one hold of the lock. A vault that is connected with the same
-/// account comes before the question who else uses it, or after the removal,
+/// account comes before the question who else needs it, or after the removal,
 /// and keeps the token it has just got.
-pub fn disconnect(config: &SyncConfig) -> Result<(), ServiceError> {
+pub fn disconnect(local_path: &Path) -> Result<(), StillConnected> {
     super::lock::held(super::lock::INTERACTIVE, || {
-        config::delete_unlocked(&config.local_path)?;
-        if config.provider == SyncProvider::SharePoint
-            && !config::has_account_binding(&config.account_email)?
-        {
-            tokens::delete_unlocked(&config.account_email)?;
+        match config::load_unlocked(local_path) {
+            Ok(Some(gone)) => {
+                let left = config::others_than(local_path)?;
+                sign_in::let_go(&gone, &left.iter().collect::<Vec<_>>())?;
+            }
+            Ok(None) => return Ok(()),
+            // Damaged ones name no account. They go all the same.
+            Err(ConfigError::Parse(..)) => {}
+            Err(error) => return Err(error.into()),
         }
-        Ok(())
+        config::delete_unlocked(local_path).map_err(StillConnected::SettingsStay)
     })
     .unwrap_or_else(|reason| Err(ConfigError::from(reason).into()))
 }
@@ -922,8 +1005,9 @@ pub fn read_local(path: &Path) -> Result<Vec<u8>, ServiceError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ConfigError, PublishFailure, SyncConfig, SyncProvider, TokenError, disconnect,
-        persist_downloaded_vault, sort_kdbx_files, stable_fallback_etag,
+        AccessToken, ConfigError, ConnectResult, PublishFailure, SyncConfig, SyncProvider,
+        TokenError, disconnect, persist_connect_picked, persist_downloaded_vault, sort_kdbx_files,
+        stable_fallback_etag,
     };
     use crate::sync::graph::DriveItemHit;
     use crate::sync::{config, lock, tokens};
@@ -948,15 +1032,58 @@ mod tests {
         let (first, last) = (vault("first"), vault("last"));
         config::save(&first).unwrap();
         config::save(&last).unwrap();
-        tokens::store(account, "sign-in").unwrap();
+        keychain.put(account, "sign-in");
 
         for (vault, stays) in [(&first, Some("sign-in")), (&last, None)] {
             let before = lock::holds();
-            disconnect(vault).unwrap();
+            disconnect(&vault.local_path).unwrap();
             assert_eq!(lock::holds() - before, 1);
             assert_eq!(config::load(&vault.local_path).unwrap(), None);
             assert_eq!(keychain.read(account).unwrap().as_deref(), stays);
         }
+    }
+
+    /// A place that has a record is free only for the vault the record is
+    /// about, and only while its copy is gone. A step that fails leaves the
+    /// record as it was.
+    #[test]
+    fn a_record_gives_way_only_to_its_own_vault() {
+        let folder = tempfile::tempdir().unwrap();
+        let place = folder.path().join("Haus.kdbx");
+        let record = |item: &str, etag: &str| -> SyncConfig {
+            serde_json::from_value(serde_json::json!({
+                "provider": "SharePoint", "account_email": "a@b.test", "site_id": "",
+                "drive_id": "drive", "item_id": item, "last_etag": etag,
+                "local_path": place, "remote_url": "",
+            }))
+            .unwrap()
+        };
+        let connect = |item: &str, etag: &str| {
+            persist_connect_picked(&ConnectResult {
+                config: record(item, etag),
+                access_token: AccessToken::provider_placeholder(),
+                remote_bytes: b"a vault".to_vec(),
+            })
+        };
+        let on_record = || config::load(&place).unwrap();
+        let old = record("own", "old");
+        config::save(&old).unwrap();
+
+        tokens::fake::empty();
+        assert!(connect("another", "new").is_err());
+        assert_eq!((on_record(), place.exists()), (Some(old.clone()), false));
+        tokens::fake::denied();
+        let before = lock::holds();
+        assert!(connect("own", "new").is_err());
+        let holds = lock::holds() - before;
+        assert_eq!(holds, 2, "one to look, one to write and to take it back");
+        assert_eq!((on_record(), place.exists()), (Some(old), false));
+        tokens::fake::empty();
+        assert!(connect("own", "new").is_ok());
+        let new = record("own", "new");
+        assert_eq!((on_record(), place.exists()), (Some(new.clone()), true));
+        assert!(connect("own", "newer").is_err(), "its copy is there");
+        assert_eq!(on_record(), Some(new));
     }
 
     /// Disconnect is reached by opening the vault, so a config that would not
@@ -965,7 +1092,8 @@ mod tests {
     /// Support, and the next Connect refusing with "already configured".
     #[test]
     fn a_config_that_will_not_go_keeps_the_vault_that_reaches_disconnect() {
-        let removed = PublishFailure::after_token_failure("a@b.test", TokenError::Busy, Ok(()));
+        let removed =
+            PublishFailure::after_token_failure("a@b.test", TokenError::StillThere, Ok(()));
         assert!(
             !removed.keep_vault,
             "a connect that left nothing behind leaves no vault either"
@@ -973,7 +1101,7 @@ mod tests {
 
         let stuck = PublishFailure::after_token_failure(
             "a@b.test",
-            TokenError::Busy,
+            TokenError::StillThere,
             Err(ConfigError::NoSupportDir("$HOME not set".into())),
         );
         assert!(stuck.keep_vault);
@@ -991,12 +1119,13 @@ mod tests {
     fn a_failure_that_keeps_the_vault_says_so_to_its_caller() {
         let stuck = PublishFailure::after_token_failure(
             "a@b.test",
-            TokenError::Busy,
+            TokenError::StillThere,
             Err(ConfigError::NoSupportDir("$HOME not set".into())),
         );
         assert_eq!(stuck.keep_vault, stuck.error.left_a_local_vault());
 
-        let removed = PublishFailure::after_token_failure("a@b.test", TokenError::Busy, Ok(()));
+        let removed =
+            PublishFailure::after_token_failure("a@b.test", TokenError::StillThere, Ok(()));
         assert_eq!(removed.keep_vault, removed.error.left_a_local_vault());
     }
 

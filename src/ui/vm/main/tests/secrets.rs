@@ -166,7 +166,8 @@ impl Texts {
 
     fn place(&mut self, place: &Place) {
         match place {
-            Place::Group(text) | Place::Tag(text) => self.say(text),
+            Place::Group(id) => self.say(id),
+            Place::Tag(tag) => self.say(tag),
             Place::AllItems
             | Place::Favorites
             | Place::RecentlyUsed
@@ -204,10 +205,16 @@ impl Texts {
             entries,
             live: _,
             folders,
+            heads: _,
             deleted,
+            deleted_at,
             by_key,
+            folder_at,
+            ways: _,
             expiries: _,
         } = &**index;
+        deleted_at.keys().for_each(|key| self.key(key));
+        folder_at.keys().for_each(|id| self.say(id));
         for Deleted {
             key,
             own_name,
@@ -259,6 +266,7 @@ impl Texts {
                 has_code: _,
                 times: _,
                 in_lines: _,
+                line_at: _,
                 tags,
             } = entry;
             self.key(key);
@@ -285,6 +293,7 @@ impl Texts {
     fn sidebar(&mut self, sidebar: &SidebarVm) {
         let SidebarVm {
             rows,
+            groups: _,
             vault,
             sync: _,
             sync_text,
@@ -304,6 +313,7 @@ impl Texts {
                 current: _,
                 end: _,
                 naming: _,
+                among: _,
             } = row;
             self.may_say(words);
             match item {
@@ -350,6 +360,7 @@ impl Texts {
             scope,
             kinds,
             more,
+            more_left_out: _,
         } = head;
         self.say(name);
         self.may_say(scope);
@@ -499,6 +510,7 @@ impl Texts {
             second,
             fields,
             line,
+            left_out,
             facts,
             notes,
             changed,
@@ -567,6 +579,7 @@ impl Texts {
                 role: _,
                 word,
                 systems,
+                left_out: _,
             } in stops
             {
                 self.say(word);
@@ -585,7 +598,7 @@ impl Texts {
             label,
             value,
             identifier: _,
-        } in facts
+        } in left_out.iter().chain(facts)
         {
             self.say(label);
             self.say(value);
@@ -640,7 +653,7 @@ impl Texts {
 
     fn field_id(&mut self, field: &FieldId) {
         match field {
-            FieldId::Custom(key) => self.say(key),
+            FieldId::Custom(key) => self.say(key.as_str()),
             FieldId::User | FieldId::Password | FieldId::Code | FieldId::Address => {}
         }
     }
@@ -845,7 +858,7 @@ fn debug_names_no_secret_and_nobodys_data() {
             for number in MARKS {
                 assert!(
                     !printed.contains(&mark(number)),
-                    "secret {number} in \"{state}\": {printed}"
+                    "secret {number} in \"{state}\""
                 );
             }
             for name in [
@@ -861,7 +874,7 @@ fn debug_names_no_secret_and_nobodys_data() {
                 "nonexistent",
                 "Umzug",
             ] {
-                assert!(!printed.contains(name), "{name} in \"{state}\": {printed}");
+                assert!(!printed.contains(name), "{name} in \"{state}\"");
             }
         }
     });
@@ -885,10 +898,10 @@ fn debug_of_a_button_names_no_system_and_no_program() {
     for (path, name) in [("Werk/NHP 100", "NHP"), ("Werk/Zugang", "GlobalProtect")] {
         window.pick(path);
         let action = window.entry().action.as_ref().expect("an action");
-        assert!(action.label.contains(name), "{}", action.label);
+        assert!(action.label.contains(name), "{path}");
         let printed = format!("{action:?}");
-        assert!(!printed.contains(name), "{printed}");
-        assert!(printed.contains(&format!("{:?}", action.does)), "{printed}");
+        assert!(!printed.contains(name), "{path}");
+        assert!(printed.contains(&format!("{:?}", action.does)), "{path}");
         if let Some(second) = &window.entry().second {
             assert_eq!(
                 format!("{second:?}"),
@@ -1177,28 +1190,28 @@ const WITH_A_SEED: &[(&str, &str)] = &[
 /// the window reads.
 #[test]
 fn no_form_of_a_password_or_a_seed_is_shown_in_any_field() {
-    let mut shown = Vec::new();
-    let mut look = |place: &str, form: &str, secret: &str, entry: New| {
+    // Where one is shown, and the number of the form it is written in.
+    let mut shown: Vec<(&str, usize)> = Vec::new();
+    let mut look = |place: &'static str, at: usize, secret: &str, entry: New| {
         let secret: String = plain(secret);
-        if let Some(text) = texts_with(entry)
-            .into_iter()
-            .find(|text| plain(text).contains(&secret))
-        {
-            shown.push(format!("{place}: {form} as \"{text}\""));
+        let texts = texts_with(entry);
+        if texts.iter().any(|text| plain(text).contains(&secret)) {
+            shown.push((place, at));
         }
     };
     let system = || new("NHP 100").password("pw").server("nhp.example");
     let seeds = WITH_A_SEED.iter().map(|(_, value)| (*value, SEED));
-    for (form, secret) in WITH_A_PASSWORD
+    for (at, (form, secret)) in WITH_A_PASSWORD
         .iter()
         .map(|form| (*form, PASSWORD))
         .chain(WITH_A_TOKEN.iter().copied())
         .chain(seeds.filter(|(value, _)| !value.ends_with('!')))
+        .enumerate()
     {
-        look("the address", form, secret, new("Zugang").url(form));
+        look("the address", at, secret, new("Zugang").url(form));
         let remote = new("Werk VPN").url(form);
-        look("the portal", form, secret, remote);
-        look("a field", form, secret, new("Zugang").field("Raum", form));
+        look("the portal", at, secret, remote);
+        look("a field", at, secret, new("Zugang").field("Raum", form));
         for key in [
             "SAP_HOST",
             "SAP_INSTANCE",
@@ -1208,15 +1221,15 @@ fn no_form_of_a_password_or_a_seed_is_shown_in_any_field() {
         ] {
             let mut entry = system();
             entry.fields.retain(|(known, _, _)| known != key);
-            look(key, form, secret, entry.field(key, form));
+            look(key, at, secret, entry.field(key, form));
         }
         let remote = new("Werk VPN").login("nora").field("REMOTE_CLIENT", form);
-        look("REMOTE_CLIENT", form, secret, remote);
+        look("REMOTE_CLIENT", at, secret, remote);
     }
-    for (key, value) in WITH_A_SEED {
-        look(key, value, SEED, new("Zugang").field(key, value));
+    for (at, (key, value)) in WITH_A_SEED.iter().enumerate() {
+        look(key, at, SEED, new("Zugang").field(key, value));
     }
-    assert!(shown.is_empty(), "{}", shown.join("\n"));
+    assert_eq!(shown, []);
 }
 
 /// `text` in small letters without spaces and dashes: a seed is the same one
@@ -1236,7 +1249,7 @@ fn what_is_hidden_out_of_caution_is_as_easy_to_use_as_a_password() {
     let token = "https://b.example/start?token=geheim";
     let system = || new("NHP 100").login("N.WEISS").field("SAP_INSTANCE", "00");
     let remote = || new("Werk VPN").login("nora");
-    let key = |key: &str| FieldId::Custom(key.to_string().into());
+    let key = |key: &str| FieldId::Custom(key.into());
     for (entry, id, value, name) in [
         (
             new("Portal").field("Handbuch", token),
@@ -1295,7 +1308,7 @@ fn what_is_hidden_out_of_caution_is_as_easy_to_use_as_a_password() {
         let document = window.state.document_for_test();
         let read = match &id {
             FieldId::Custom(key) => document
-                .custom_field_value(page.key.as_str(), key)
+                .custom_field_value(page.key.as_str(), key.as_str())
                 .map(|value| value.to_string()),
             _ => document
                 .snapshot()
@@ -1449,19 +1462,23 @@ fn a_key_is_hidden_and_a_host_a_number_and_a_word_are_not() {
             new("Zugang").field(key, value).add(root);
         }));
         window.pick("Zugang");
-        let fields = &window.entry().fields;
-        assert_eq!(fields.len(), 1, "{key}: {value}");
-        fields[0].is_secret()
+        match &window.entry().fields[..] {
+            [field] => Some(field.is_secret()),
+            _ => None,
+        }
     };
     let shown: Vec<&&str> = CALLED_A_SECRET
         .iter()
-        .filter(|key| !is_hidden(key, "Nordhafen"))
-        .chain(TOKENS.iter().filter(|value| !is_hidden("Raum", value)))
+        .filter(|key| is_hidden(key, "Nordhafen") != Some(true))
         .collect();
     assert!(shown.is_empty(), "not hidden: {shown:#?}");
+    let shown: Vec<usize> = (0..TOKENS.len())
+        .filter(|at| is_hidden("Raum", TOKENS[*at]) != Some(true))
+        .collect();
+    assert!(shown.is_empty(), "tokens that are not hidden: {shown:?}");
     let hidden: Vec<&&str> = NO_SECRET
         .iter()
-        .filter(|value| is_hidden("Raum", value))
+        .filter(|value| is_hidden("Raum", value) != Some(false))
         .chain(
             [
                 "Key User",
@@ -1476,7 +1493,7 @@ fn a_key_is_hidden_and_a_host_a_number_and_a_word_are_not() {
                 "Schlüsseldienst",
             ]
             .iter()
-            .filter(|key| is_hidden(key, "Nordhafen")),
+            .filter(|key| is_hidden(key, "Nordhafen") != Some(false)),
         )
         .collect();
     assert!(hidden.is_empty(), "hidden for nothing: {hidden:#?}");
@@ -1485,13 +1502,13 @@ fn a_key_is_hidden_and_a_host_a_number_and_a_word_are_not() {
 /// A token somebody put into the place of the address is no host.
 #[test]
 fn a_token_in_the_place_of_the_address_is_hidden() {
-    for token in TOKENS {
+    for (at, token) in TOKENS.iter().enumerate() {
         let texts = texts_with(new("Zugang").url(token));
         assert!(
             !texts
                 .iter()
                 .any(|text| plain(text).contains(&plain(token)[..12])),
-            "{token}: {texts:?}"
+            "token {at}"
         );
     }
     for host in [

@@ -38,10 +38,12 @@ use zeroize::Zeroizing;
 
 use crate::app::services::settings::SettingsStore;
 
+mod beside;
 mod binding;
 mod browse;
 mod changed_file;
 mod connect;
+pub(crate) use beside::Fetching;
 pub(crate) use connect::Fetched;
 mod editor;
 mod failed_saves;
@@ -374,8 +376,8 @@ pub struct AppState {
     recents: Vec<RecentEntry>,
     /// The vaults that were made on this Mac.
     made_here: MadeHere,
-    /// See `set_held`.
-    held_elsewhere: Vec<Held>,
+    /// What is held, and when that was last changed. See `set_held`.
+    held_elsewhere: Vec<(Held, std::time::SystemTime)>,
     /// Favicon-download progress. Driven by `start_favicon_download`;
     /// the UI reads it to render a live "X/Y downloaded" label and
     /// disable the trigger button while a run is in flight.
@@ -934,7 +936,7 @@ impl SyncActivity {
 
 /// Live sync binding for an open synced vault. Owns the access token in
 /// memory; the refresh token lives in the keychain (loaded on demand by
-/// `service::refresh_access_token`).
+/// `sync::sign_in`).
 #[derive(Debug)]
 pub struct SyncBinding {
     pub config: SyncConfig,
@@ -1038,7 +1040,8 @@ pub struct ConflictState {
     pub local_db: Database,
     pub remote_db: Database,
     pub remote_etag: String,
-    pub report: ConflictReport,
+    /// Shared with the screen, which reads it in every frame.
+    pub report: Arc<ConflictReport>,
     pub picks: crate::keepass::merge::Resolutions,
     /// `VaultDocument::generation` from before the remote was decrypted, which
     /// is also before `local_db` was cloned. `commit_merged_for` compares against the live document before
@@ -1156,7 +1159,7 @@ pub enum LibrarySelection {
     Favorites,
     RecentlyUsed,
     Trash,
-    Tag(String),
+    Tag(Arc<str>),
     /// Entries with a TOTP secret configured. Decoupled from the tag
     /// system on purpose - used to be a synthetic "2FA" tag, but that
     /// lied to users (and disagreed with KeePassXC). Driven by the real
@@ -1174,7 +1177,7 @@ impl LibrarySelection {
 
     pub fn tag(&self) -> Option<&str> {
         match self {
-            LibrarySelection::Tag(name) => Some(name.as_str()),
+            LibrarySelection::Tag(name) => Some(name),
             _ => None,
         }
     }
@@ -1313,16 +1316,31 @@ pub struct VaultBrowserModel {
     /// the group tree, recently-used count, etc. without re-cloning.
     pub snapshot: Arc<VaultSnapshot>,
     pub selection: LibrarySelection,
-    pub selection_label: String,
     pub selected_entry_id: Option<String>,
     /// Currently-visible entries (after selection + search filter), shared by
     /// `Rc` so the virtual list, scroll handler, and detail-pane all read from
     /// the same allocation.
     pub entries: Rc<Vec<VaultEntry>>,
-    pub selected_entry: Option<VaultEntry>,
+    pub selected_entry: Option<ShownEntry>,
     pub selected_strength: Option<StrengthReport>,
     pub search_query: String,
     pub showing_search_results: bool,
+}
+
+/// An entry of the list that is shown. It shares the list: a copy of the entry
+/// in every frame, and for every click handler, can be hundreds of megabytes.
+#[derive(Clone, Debug)]
+pub struct ShownEntry {
+    entries: Rc<Vec<VaultEntry>>,
+    place: usize,
+}
+
+impl std::ops::Deref for ShownEntry {
+    type Target = VaultEntry;
+
+    fn deref(&self) -> &VaultEntry {
+        &self.entries[self.place]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1390,23 +1408,8 @@ fn entries_for_selection(
     }
 }
 
-fn selection_label_for(selection: &LibrarySelection, snapshot: &VaultSnapshot) -> String {
-    match selection {
-        LibrarySelection::Group(id) => snapshot
-            .find_group(id)
-            .map(|g| g.name.clone())
-            .unwrap_or_else(|| snapshot.root.name.clone()),
-        LibrarySelection::AllItems => "All items".to_string(),
-        LibrarySelection::Favorites => "Favorites".to_string(),
-        LibrarySelection::RecentlyUsed => "Recently used".to_string(),
-        LibrarySelection::Trash => "Trash".to_string(),
-        LibrarySelection::Tag(name) => format!("Tag · {name}"),
-        LibrarySelection::TotpEnabled => "2FA enabled".to_string(),
-    }
-}
-
-fn non_empty_copy(value: String) -> Option<String> {
-    if value.is_empty() { None } else { Some(value) }
+fn non_empty_copy(value: &str) -> Option<Zeroizing<String>> {
+    (!value.is_empty()).then(|| Zeroizing::new(value.to_string()))
 }
 
 fn file_name(path: &Path) -> String {

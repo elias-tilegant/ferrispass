@@ -552,8 +552,13 @@ impl MainView {
 
     /// Hides what is shown and copies nothing any more.
     pub fn hide_secrets(&mut self, cx: &mut Context<Self>) {
-        self.vm.hide_secret();
+        self.cover_secrets(cx);
         self.stop_waiting(cx);
+    }
+
+    /// Hides what is shown. A copy that waits for its code goes on.
+    pub fn cover_secrets(&mut self, cx: &mut Context<Self>) {
+        self.vm.hide_secret();
         self.page_pane.update(cx, |_, cx| cx.notify());
     }
 
@@ -1163,6 +1168,6 @@ impl Render for MainView {
                     .left_0(),
             )
             .child(ground)
-            .children(self.row_menu(&cx.weak_entity(), cx))
+            .children(self.row_menu(&cx.weak_entity(), window, cx))
     }
 }

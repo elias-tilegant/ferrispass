@@ -11,7 +11,21 @@ fn start() -> FirstStart {
     FirstStart::new(folders, WordLanguage::German, "Persönlich".into(), about)
 }
 
-const FREE: fn(&Path) -> bool = |_| false;
+/// The same window for `purpose`.
+fn begin(purpose: Purpose) -> FirstStart {
+    match purpose {
+        Purpose::First => start(),
+        Purpose::Another(way) => FirstStart::another(
+            way,
+            Folders::new("/Users/anna".into(), true),
+            WordLanguage::German,
+            "Persönlich".into(),
+            Vec::new(),
+        ),
+    }
+}
+
+const FREE: fn(&Path) -> Result<(), CreateError> = |_| Ok(());
 
 fn at_the_words() -> FirstStart {
     let mut start = start();
@@ -173,7 +187,10 @@ fn a_name_that_is_taken_stops_before_the_words() {
     start.new_vault();
     assert!(
         start
-            .place_done(|file| file.ends_with("Persönlich.kdbx"))
+            .place_done(|file| {
+                assert!(file.ends_with("Persönlich.kdbx"));
+                Err(CreateError::NameTaken)
+            })
             .is_none()
     );
     assert_eq!(start.step(), Step::Place);
@@ -393,6 +410,7 @@ enum Do {
     Join,
     Joined,
     Unlocked,
+    GoesOn,
     ReadyDone,
     Switch(bool),
     Finish,
@@ -415,6 +433,7 @@ fn anything() -> impl Strategy<Value = Do> {
         Just(Do::ReadyDone),
         Just(Do::Finish),
         Just(Do::Unlocked),
+        Just(Do::GoesOn),
         Just(Do::NotFetched),
         Just(Do::Join),
         Just(Do::Joined),
@@ -460,6 +479,12 @@ fn anything() -> impl Strategy<Value = Do> {
     ]
 }
 
+const PURPOSES: [Purpose; 3] = [
+    Purpose::First,
+    Purpose::Another(Way::New),
+    Purpose::Another(Way::Join),
+];
+
 /// The disk and the background, for a walk.
 #[derive(Default)]
 struct World {
@@ -487,7 +512,10 @@ fn act(start: &mut FirstStart, world: &mut World, action: Do) {
         }
         Do::TypeName(name) => return start.type_name(name),
         Do::Choose(place) => return start.choose_place(place),
-        Do::PlaceDone { taken } => start.place_done(|_| taken),
+        Do::PlaceDone { taken } => start.place_done(|_| match taken {
+            true => Err(CreateError::NameTaken),
+            false => Ok(()),
+        }),
         Do::Roll => return start.roll(),
         Do::WordsBefore => return start.words_before(),
         Do::WordsDone => return start.words_done(),
@@ -542,6 +570,7 @@ fn act(start: &mut FirstStart, world: &mut World, action: Do) {
             return;
         }
         Do::Unlocked => return start.unlocked(CONTENTS),
+        Do::GoesOn => return start.goes_on_in_the_main_window(),
         Do::NotFetched => {
             start.not_fetched();
             return;
@@ -584,8 +613,12 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 400, ..ProptestConfig::default() })]
 
     #[test]
-    fn any_way_through_keeps_the_rules(walk in prop::collection::vec(anything(), 1..60)) {
-        let mut start = start();
+    fn any_way_through_keeps_the_rules(
+        purpose in prop::sample::select(&PURPOSES[..]),
+        walk in prop::collection::vec(anything(), 1..60),
+    ) {
+        let mut start = begin(purpose);
+        let another = purpose.is_another();
         let mut world = World::default();
         for action in walk {
             let before = (start.step(), start.is_making());
@@ -607,7 +640,20 @@ proptest! {
             // agree about it.
             prop_assert_eq!(start.is_making(), world.under_way.is_some());
             if before.1 && !answers {
-                prop_assert_eq!(step, before.0);
+                prop_assert!(step == before.0 || another && step == Step::Over);
+            }
+
+            // One more vault has no welcome, no page for a file and no last
+            // two pages, and once it is over nothing begins again.
+            if another {
+                let only_first = matches!(
+                    step,
+                    Step::Welcome | Step::Open | Step::Elsewhere | Step::Ready | Step::Reach
+                );
+                prop_assert!(!only_first, "{step:?}");
+                prop_assert!(before.0 != Step::Over || step == Step::Over);
+                prop_assert!(!start.files_are_for_it());
+                prop_assert_eq!(start.takes_a_file(), step != Step::Over);
             }
 
             // A sheet needs a vault, and the vault needs the confirm step.
@@ -620,9 +666,9 @@ proptest! {
                     Step::Sheet | Step::Ready | Step::Reach | Step::Over
                 );
                 let is_new = matches!(start.vault(), Some(Vault::New { .. }));
-                prop_assert!(after && is_new);
+                prop_assert!(after && (is_new || another && step == Step::Over));
             }
-            if matches!(step, Step::Ready | Step::Reach | Step::Over) {
+            if !another && matches!(step, Step::Ready | Step::Reach | Step::Over) {
                 prop_assert!(start.vault().is_some());
             }
             if let Some(create) = &world.under_way {
@@ -640,24 +686,25 @@ proptest! {
                     step,
                     shared: start.shared,
                     joins_from_elsewhere: start.joins_from_elsewhere,
-                    ..self::start()
+                    ..begin(purpose)
                 };
                 while out.back() {
                     left += 1;
                     prop_assert!(left <= 4);
                 }
-                prop_assert_eq!(out.step(), Step::Welcome);
+                let out_of_it = if another { Step::Over } else { Step::Welcome };
+                prop_assert_eq!(out.step(), out_of_it);
             }
         }
 
         // There is a way on from wherever this ended.
         for _ in 0..12 {
-            if start.step() == Step::Over {
-                break;
-            }
             if start.is_making() {
                 act(&mut start, &mut world, Do::Made(Ok(())));
                 continue;
+            }
+            if start.step() == Step::Over {
+                break;
             }
             for action in on(start.step()) {
                 act(&mut start, &mut world, action);
