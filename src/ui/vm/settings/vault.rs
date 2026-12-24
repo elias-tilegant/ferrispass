@@ -7,12 +7,14 @@
 //!
 //! - A locked vault has a way to unlock it, its file and the end, and nothing
 //!   that only the unlocked one can know.
-//! - A sentence stands only where it is true: that Touch ID goes on only with
-//!   Touch ID, that a setting applies to all vaults only with a second one,
-//!   Microsoft only where some vault is in SharePoint, and what a question
-//!   says will be deleted only where it exists.
-//! - The buttons follow the state of the sync, and each has a function
-//!   ([`Act`]). None of them does nothing.
+//! - A sentence stands only where it is true, and only as long. What stays,
+//!   what is deleted, what goes out right away and what is on this Mac only
+//!   each follow from the facts of this moment, in one place for the whole
+//!   page.
+//! - The buttons follow from them too, and each has a function ([`Act`]).
+//!   None of them does nothing.
+//! - What somebody has to know before a step stands beside that step, and how
+//!   it went below its row ([`Row::result`]).
 //! - Neither answer of a question is on Return, and Escape is the harmless
 //!   one.
 //!
@@ -24,11 +26,12 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Local};
 use gpui::{App, Entity, SharedString};
 
-use super::{say, set};
+use super::new_password::{self, Now};
+use super::{say, say_if_any, set};
 use crate::app::services::settings::SettingsStore;
 use crate::app::{
-    AppState, FaviconDownloadStatus, OpenVault, SignInAfterwards, StoredForVault, SyncFailure,
-    SyncQuestion, SyncStage, VaultSync,
+    AppState, FaviconDownloadStatus, PasswordChange, SignInAfterwards, StoredForVault, SyncFailure,
+    SyncQuestion, SyncStage, UnlockedVault, VaultIcons, VaultSync,
 };
 use crate::i18n::fmt;
 use crate::keepass::limits::KdfCost;
@@ -51,16 +54,24 @@ pub struct Facts {
     /// The file itself is in iCloud Drive.
     pub in_icloud: bool,
     /// `None` while the vault is locked.
-    pub open: Option<OpenVault>,
+    pub open: Option<UnlockedVault>,
     /// The key file is where it was when the vault was unlocked.
     pub key_file_is_there: bool,
+    /// Also for a locked vault: a change can end behind the lock.
+    pub password_change: Option<PasswordChange>,
     pub stored: StoredForVault,
+    /// Touch ID still has the master password from before the last change.
+    pub touch_id_is_outdated: bool,
+    /// Where the copy is, for a locked vault as well. `None` without a sync,
+    /// and when nobody can read where.
+    pub place: Option<SyncProvider>,
     /// What disconnecting would do with the Microsoft sign-in, with the names
     /// of the vaults that need it.
     pub sign_in: SignIn,
     pub often: Option<u64>,
-    /// How many vaults in the list are synced.
-    pub synced_vaults: usize,
+    /// How many vaults in the list are synced. `None` if that could not be
+    /// read.
+    pub synced_vaults: Option<usize>,
     /// One of them is in SharePoint.
     pub any_in_sharepoint: bool,
     pub now: DateTime<Local>,
@@ -120,6 +131,8 @@ pub struct Row {
     pub name: SharedString,
     pub sign: Sign,
     pub about: Option<SharedString>,
+    /// How it went, the last time one of its buttons was pressed.
+    pub result: Option<SharedString>,
     /// In the order they stand in.
     pub acts: Vec<Act>,
 }
@@ -186,7 +199,7 @@ pub struct Often {
     pub name: SharedString,
     /// What the button is called for VoiceOver.
     pub label: SharedString,
-    pub about: SharedString,
+    pub about: Option<SharedString>,
     pub choices: Vec<OftenChoice>,
 }
 
@@ -224,16 +237,20 @@ impl Row {
             name,
             sign: Sign::None,
             about: None,
+            result: None,
             acts: acts.to_vec(),
         }
     }
 
     fn about(self, sentences: impl IntoIterator<Item = SharedString>) -> Self {
-        let about = say(sentences);
         Self {
-            about: (!about.is_empty()).then_some(about),
+            about: say_if_any(sentences),
             ..self
         }
+    }
+
+    fn result(self, result: Option<SharedString>) -> Self {
+        Self { result, ..self }
     }
 
     fn sign(self, sign: Sign) -> Self {
@@ -250,12 +267,19 @@ impl Facts {
             .get()
             .auto_sync_secs_clamped();
         let state = state.read(cx);
-        let listed = state.recents().iter().map(|recent| recent.path.as_path());
-        let synced = crate::sync::config::synced_vaults().unwrap_or_default();
-        let synced: Vec<SyncProvider> = listed
-            .filter_map(|path| Some(synced.iter().find(|(vault, _)| vault == path)?.1))
-            .collect();
-        let open = state.open_vault(path);
+        let synced = crate::sync::config::synced_vaults().ok();
+        let on_record = synced.iter().flatten().find(|(vault, _)| vault == path);
+        let open = state.unlocked_vault(path);
+        let place = open
+            .as_ref()
+            .and_then(|open| open.sync.as_ref()?.place.as_ref())
+            .map(|(place, _)| *place)
+            .or(on_record.map(|(_, place)| *place));
+        let is_listed = |vault: &Path| state.recents().iter().any(|recent| recent.path == vault);
+        let synced: Option<Vec<SyncProvider>> = synced.map(|synced| {
+            let listed = synced.into_iter().filter(|(vault, _)| is_listed(vault));
+            listed.map(|(_, place)| place).collect()
+        });
         Self {
             path: path.into(),
             name: state.name_in_the_list(path),
@@ -267,6 +291,9 @@ impl Facts {
                 .and_then(|open| open.key_file.as_ref())
                 .is_some_and(|key_file| key_file.exists()),
             open,
+            password_change: state.password_change(path),
+            touch_id_is_outdated: state.touch_id_is_outdated(path),
+            place,
             stored: state.stored_for(path),
             sign_in: match state.sign_in_after_disconnect(path) {
                 SignInAfterwards::NotUsed | SignInAfterwards::Unknown => SignIn::Unsaid,
@@ -279,8 +306,9 @@ impl Facts {
                 ),
             },
             often,
-            synced_vaults: synced.len(),
-            any_in_sharepoint: synced.contains(&SyncProvider::SharePoint),
+            synced_vaults: synced.as_ref().map(Vec::len),
+            any_in_sharepoint: synced
+                .is_some_and(|synced| synced.contains(&SyncProvider::SharePoint)),
             now: Local::now(),
         }
     }
@@ -291,100 +319,199 @@ impl Facts {
         Page {
             name: self.name.clone(),
             state: open.is_none().then(|| tr!("vault_settings.locked.state")),
-            unlock: open
-                .is_none()
-                .then(|| Row::new(tr!("vault_settings.locked.more"), &[Act::Unlock])),
+            unlock: open.is_none().then(|| {
+                Row::new(tr!("vault_settings.locked.more"), &[Act::Unlock])
+                    .result(self.password_result())
+            }),
             password: open
                 .filter(|open| open.has_password)
                 .map(|_| self.password()),
-            key_file: open
-                .and_then(|open| open.key_file.as_deref())
-                .map(|path| self.key_file(path)),
+            key_file: open.and_then(|open| {
+                let path = open.key_file.as_deref()?;
+                Some(self.key_file(path, open.has_password))
+            }),
             sync: sync.map(|sync| match sync {
                 Some(sync) => self.synced(sync),
                 None => self.not_synced(),
             }),
-            often: sync
-                .flatten()
-                .and_then(|sync| sync.place.as_ref())
-                .map(|(place, _)| self.often(*place)),
+            often: sync.flatten().and_then(|sync| {
+                let (place, _) = sync.place.as_ref()?;
+                Some(self.often(*place, sync.stage))
+            }),
             file: self.file(),
-            icons: open.map(|open| icons(open.icons.as_ref())),
-            end: Row::new(tr!("vault_settings.remove.name"), &[Act::Remove])
-                .about([tr!("vault_settings.remove.stays")]),
+            icons: open.map(|open| icons(&open.icons)),
+            end: Row::new(tr!("vault_settings.remove.name"), &[Act::Remove]).about(
+                self.file_is_there
+                    .then(|| tr!("vault_settings.remove.stays")),
+            ),
+        }
+    }
+
+    fn sync(&self) -> Option<&VaultSync> {
+        self.open.as_ref()?.sync.as_ref()
+    }
+
+    /// Where the copy is, if there is one as far as anybody knows.
+    fn copy(&self) -> Option<&'static str> {
+        let gone = SyncStage::Failed(SyncFailure::FileGone);
+        let is_gone = self.sync().is_some_and(|sync| sync.stage == gone);
+        self.place.filter(|_| !is_gone).map(place_name)
+    }
+
+    /// What is left once FerrisPass lets go of the vault.
+    fn stays(&self) -> Option<SharedString> {
+        match (self.file_is_there, self.copy()) {
+            (true, Some(place)) => Some(tr!("vault_settings.disconnect.stays", place = place)),
+            (true, None) => Some(tr!("vault_settings.remove.stays")),
+            (false, Some(place)) => {
+                Some(tr!("vault_settings.disconnect.copy_stays", place = place))
+            }
+            (false, None) => None,
+        }
+    }
+
+    /// What becomes of the Microsoft sign-in with that.
+    fn sign_in_afterwards(&self) -> Option<SharedString> {
+        match &self.sign_in {
+            SignIn::Unsaid => None,
+            SignIn::Deleted => Some(tr!("vault_settings.disconnect.sign_in_deleted")),
+            SignIn::NeededBy(vaults) => Some(tp!(
+                "vault_settings.disconnect.sign_in_needed",
+                vaults.len(),
+                vaults = one_after_the_other(vaults),
+            )),
         }
     }
 
     /// That Touch ID goes on is a promise that
     /// `AppState::change_master_password` keeps or takes back in its answer.
     fn password(&self) -> Row {
-        let touch_id = self.stored.touch_id;
-        Row::new(tr!("glossary.password.master"), &[Act::ChangePassword]).about(
-            [tr!("vault_settings.password.about")]
+        let result = self.password_result();
+        let touch_id = if self.touch_id_is_outdated {
+            // The result says it as well, right after the change.
+            let is_said = new_password::says_that_touch_id_has_the_old(self.password_change);
+            (!is_said).then(|| tr!("vault_settings.touch_id.outdated"))
+        } else {
+            let is_on = self.stored.touch_id;
+            is_on.then(|| tr!("vault_settings.password.touch_id"))
+        };
+        let acts: &[Act] = match self.password_change {
+            Some(PasswordChange::Running) => &[],
+            _ => &[Act::ChangePassword],
+        };
+        Row::new(tr!("glossary.password.master"), acts)
+            .about(
+                [tr!("vault_settings.password.about")]
+                    .into_iter()
+                    .chain(touch_id),
+            )
+            .result(result)
+    }
+
+    /// How the last change of the master password went.
+    fn password_result(&self) -> Option<SharedString> {
+        let has_the_old = self.sync().is_some_and(|sync| sync.old_password);
+        let now = Now {
+            touch_id: self.stored.touch_id,
+            touch_id_is_outdated: self.touch_id_is_outdated,
+            old_copy: self.copy().filter(|_| has_the_old),
+        };
+        Some(new_password::outcome(self.password_change?, &now))
+    }
+
+    /// Who else needs the new master password. It stands beside the fields for
+    /// it, and there is nothing to say about a vault that is on this Mac
+    /// alone.
+    pub fn new_password_elsewhere(&self) -> Option<SharedString> {
+        let copy = self.copy();
+        let is_elsewhere = copy.is_some() || self.is_in_icloud_drive();
+        say_if_any(
+            copy.map(|place| tr!("vault_settings.new_password.copy", place = place))
                 .into_iter()
-                .chain(touch_id.then(|| tr!("vault_settings.password.touch_id"))),
+                .chain(is_elsewhere.then(|| tr!("vault_settings.new_password.other_devices"))),
         )
     }
 
-    fn key_file(&self, path: &Path) -> Row {
+    /// The file itself, without a sync of FerrisPass.
+    fn is_in_icloud_drive(&self) -> bool {
+        self.in_icloud && self.file_is_there
+    }
+
+    fn key_file(&self, path: &Path, has_password: bool) -> Row {
         let name = tr!("vault_settings.key_file.name", file = file_name(path));
-        let acts: &[Act] = if self.key_file_is_there {
-            &[Act::ShowKeyFile]
+        if !self.key_file_is_there {
+            return Row::new(name, &[])
+                .sign(Sign::Attention)
+                .about([tr!("vault_settings.key_file.gone")]);
+        }
+        let needed = if has_password {
+            tr!("vault_settings.key_file.needed_too")
         } else {
-            &[]
+            tr!("vault_settings.key_file.needed")
         };
-        Row::new(name, acts).about([tr!("vault_settings.key_file.about")])
+        Row::new(name, &[Act::ShowKeyFile]).about([needed, tr!("vault_settings.key_file.copy")])
     }
 
     fn not_synced(&self) -> Row {
         let name = tr!("vault_settings.sync.none");
         if self.in_icloud {
-            return Row::new(name, &[]).about([tr!("vault_settings.sync.in_icloud")]);
+            return Row::new(name, &[]).about(
+                self.is_in_icloud_drive()
+                    .then(|| tr!("vault_settings.sync.in_icloud")),
+            );
         }
-        Row::new(name, &[Act::SetUpSync]).about([tr!("vault_settings.sync.why_sync")])
+        let acts: &[Act] = if self.file_is_there {
+            &[Act::SetUpSync]
+        } else {
+            &[]
+        };
+        Row::new(name, acts).about([tr!("vault_settings.sync.why_sync")])
     }
 
     fn synced(&self, sync: &VaultSync) -> Row {
-        let place = || place_name(sync.place.as_ref().map(|(place, _)| *place));
-        let with = || match sync.place.as_ref()? {
-            (SyncProvider::ICloudDrive, _) => Some(tr!("vault_settings.sync.icloud")),
-            (SyncProvider::SharePoint, account) => Some(tr!(
+        let connecting = tr!("vault_settings.sync.connecting");
+        let Some((place, account)) = &sync.place else {
+            if sync.stage == SyncStage::Connecting {
+                return Row::new(connecting, &[Act::Disconnect]);
+            }
+            return Row::new(tr!("vault_settings.sync.failed"), &[Act::Disconnect])
+                .sign(Sign::Attention)
+                .about([tr!("vault_settings.sync.unreadable")]);
+        };
+        let with = match place {
+            SyncProvider::ICloudDrive => tr!("vault_settings.sync.icloud"),
+            SyncProvider::SharePoint => tr!(
                 "vault_settings.sync.with_account",
-                place = place()?,
+                place = place_name(*place),
                 account = display_untrusted(account),
-            )),
+            ),
         };
-        let last = || {
-            sync.last
-                .map(|at| tr!("vault_settings.sync.last", when = self.when(&at)))
-        };
-        let ahead = || sync.ahead.then(|| tr!("vault_settings.sync.ahead"));
-        // Nothing but the settings of the sync is broken without a place, and
-        // then there is no sentence about it either.
+        let place = place_name(*place);
+        let last = sync
+            .last
+            .map(|at| tr!("vault_settings.sync.last", when = self.when(&at)));
+        // While it runs, that is just about to change.
+        let is_moving = matches!(sync.stage, SyncStage::Connecting | SyncStage::Running);
+        let ahead = (sync.ahead && self.file_is_there && !is_moving)
+            .then(|| tr!("vault_settings.sync.ahead"));
+        let not_synced = || tr!("vault_settings.sync.failed");
+        let decision = || tr!("vault_settings.sync.decision");
         let (name, sign, about, act) = match sync.stage {
             SyncStage::UpToDate => {
-                let name = match sync.last {
-                    Some(at) => tr!("vault_settings.sync.up_to_date", time = self.time(&at)),
-                    None => tr!("vault_settings.sync.ready"),
-                };
-                (name, Sign::Good, vec![with()], Some(Act::SyncNow))
+                let (name, sign) = self.up_to_date(sync);
+                (name, sign, vec![Some(with)], Some(Act::SyncNow))
             }
             SyncStage::Ready => (
                 tr!("vault_settings.sync.ready"),
                 Sign::None,
-                vec![with()],
+                vec![Some(with)],
                 Some(Act::SyncNow),
             ),
-            SyncStage::Connecting => (
-                tr!("vault_settings.sync.connecting"),
-                Sign::None,
-                vec![last()],
-                None,
-            ),
+            SyncStage::Connecting => (connecting, Sign::None, vec![last], None),
             SyncStage::Running => (
                 tr!("vault_settings.sync.running"),
                 Sign::None,
-                vec![last()],
+                vec![last],
                 None,
             ),
             SyncStage::SignInNeeded => (
@@ -394,90 +521,131 @@ impl Facts {
                 Some(Act::SignIn),
             ),
             SyncStage::Conflict => (
-                tr!("vault_settings.sync.decision"),
+                decision(),
                 Sign::Decision,
                 vec![Some(tr!("msg.decision_needed", vault = self.name))],
                 Some(Act::LookAtVersions),
             ),
-            SyncStage::Question(SyncQuestion::Cost { .. }) => (
-                tr!("vault_settings.sync.decision"),
-                Sign::Decision,
-                vec![place().map(|place| {
-                    let long = tr!("vault_settings.cost.longer");
-                    tr!("vault_settings.cost.copy", place = place, long = long)
-                })],
-                Some(Act::LookAtCost),
-            ),
+            SyncStage::Question(SyncQuestion::Cost { .. }) => {
+                let long = tr!("vault_settings.cost.longer");
+                let copy = tr!("vault_settings.cost.copy", place = place, long = long);
+                (
+                    decision(),
+                    Sign::Decision,
+                    vec![Some(copy)],
+                    Some(Act::LookAtCost),
+                )
+            }
+            // Another try is the way on once the copy has been put right on
+            // the other device. A new password here tries by itself.
             SyncStage::Question(SyncQuestion::OtherPassword) => (
-                tr!("vault_settings.sync.failed"),
+                not_synced(),
                 Sign::Attention,
-                vec![place().map(|place| tr!("vault_settings.sync.other_password", place = place))],
+                self.other_password(place),
                 Some(Act::SyncNow),
             ),
             SyncStage::Failed(SyncFailure::Offline) => (
                 tr!("vault_settings.sync.offline"),
                 Sign::None,
-                vec![last(), ahead()],
+                vec![last],
                 Some(Act::SyncNow),
             ),
             // Another try would not find it either.
             SyncStage::Failed(SyncFailure::FileGone) => (
-                tr!("vault_settings.sync.failed"),
+                not_synced(),
                 Sign::Attention,
-                vec![place().map(|place| tr!("vault_settings.sync.file_gone", place = place))],
+                vec![Some(tr!("vault_settings.sync.file_gone", place = place))],
                 None,
             ),
             SyncStage::Failed(SyncFailure::Other) => (
-                tr!("vault_settings.sync.failed"),
+                not_synced(),
                 Sign::Attention,
-                vec![
-                    Some(tr!("vault_settings.sync.did_not_work")),
-                    last(),
-                    ahead(),
-                ],
+                vec![Some(tr!("vault_settings.sync.did_not_work")), last],
                 Some(Act::SyncNow),
             ),
         };
         let acts: Vec<Act> = [Act::Disconnect].into_iter().chain(act).collect();
         Row::new(name, &acts)
             .sign(sign)
-            .about(about.into_iter().flatten())
+            .about(about.into_iter().chain([ahead]).flatten())
     }
 
-    fn often(&self, place: SyncProvider) -> Often {
+    /// Both had the same, the last time FerrisPass looked. How good that is
+    /// depends on when it was, and on what has been saved since.
+    fn up_to_date(&self, sync: &VaultSync) -> (SharedString, Sign) {
+        if sync.ahead {
+            return (tr!("vault_settings.sync.partly"), Sign::None);
+        }
+        match &sync.last {
+            None => (tr!("vault_settings.sync.up_to_date"), Sign::Good),
+            Some(at) if at.date_naive() == self.now.date_naive() => {
+                let time = fmt::time(at);
+                let name = tr!("vault_settings.sync.up_to_date_at", time = time);
+                (name, Sign::Good)
+            }
+            Some(at) => {
+                let when = self.when(at);
+                (tr!("vault_settings.sync.last_on", when = when), Sign::None)
+            }
+        }
+    }
+
+    /// What the copy did not open with, and what helps.
+    fn other_password(&self, place: &'static str) -> Vec<Option<SharedString>> {
+        let open = self.open.as_ref();
+        let has_password = open.is_some_and(|open| open.has_password);
+        let has_key_file = open.is_some_and(|open| open.key_file.is_some());
+        let copy = match (has_password, has_key_file) {
+            (true, false) => tr!("vault_settings.sync.other_password", place = place),
+            (true, true) => tr!("vault_settings.sync.other_key", place = place),
+            (false, _) => tr!("vault_settings.sync.other_key_file", place = place),
+        };
+        vec![
+            Some(copy),
+            has_password.then(|| tr!("vault_settings.sync.the_same_here")),
+            Some(tr!("vault_settings.sync.or_disconnect")),
+        ]
+    }
+
+    fn often(&self, place: SyncProvider, stage: SyncStage) -> Often {
         let mut offered = OFTEN.to_vec();
         if !offered.contains(&self.often) {
             // Set by hand. It stays on the list for as long as it is set.
             offered.push(self.often);
             offered.sort_by_key(|seconds| seconds.unwrap_or(u64::MAX));
         }
-        let mut about = match self.often {
-            Some(_) => vec![
-                place_name(Some(place))
-                    .map(|place| tr!("vault_settings.often.at_once", place = place)),
-            ],
-            None => vec![
-                Some(tr!("vault_settings.often.only_by_hand")),
-                self.any_in_sharepoint
-                    .then(|| tr!("vault_settings.often.sign_in_ends")),
-            ],
+        let works = matches!(
+            stage,
+            SyncStage::UpToDate | SyncStage::Ready | SyncStage::Running
+        );
+        let waits_for_somebody = matches!(
+            stage,
+            SyncStage::SignInNeeded
+                | SyncStage::Conflict
+                | SyncStage::Question(_)
+                | SyncStage::Failed(SyncFailure::FileGone)
+        );
+        let what_follows = match self.often {
+            Some(_) => (works && self.file_is_there)
+                .then(|| tr!("vault_settings.often.at_once", place = place_name(place))),
+            None => (!waits_for_somebody).then(|| tr!("vault_settings.often.only_by_hand")),
         };
-        about.push((self.synced_vaults > 1).then(|| tr!("vault_settings.often.every_vault")));
+        let is_for_all = self.synced_vaults.is_none_or(|vaults| vaults > 1);
+        let microsoft = place == SyncProvider::SharePoint || self.any_in_sharepoint;
+        let about = [
+            what_follows,
+            is_for_all.then(|| tr!("vault_settings.often.every_vault")),
+            (self.often.is_none() && microsoft).then(|| tr!("vault_settings.often.sign_in_ends")),
+        ];
         Often {
             name: tr!("vault_settings.often.name"),
             label: tr!("vault_settings.often.label"),
-            about: say(about.into_iter().flatten()),
+            about: say_if_any(about.into_iter().flatten()),
             choices: offered
                 .into_iter()
                 .map(|seconds| OftenChoice {
                     seconds,
-                    name: match seconds {
-                        Some(seconds) => {
-                            let minutes = (seconds / 60).max(1) as usize;
-                            tp!("vault_settings.often.minutes", minutes)
-                        }
-                        None => tr!("vault_settings.often.never"),
-                    },
+                    name: interval(seconds),
                     current: seconds == self.often,
                 })
                 .collect(),
@@ -496,24 +664,11 @@ impl Facts {
 
     /// What "Disconnect ..." asks, or `None` when nothing is synced.
     pub fn disconnect(&self) -> Option<Question> {
-        let sync = self.open.as_ref()?.sync.as_ref()?;
-        let place = sync.place.as_ref().map(|(place, _)| *place);
-        let stays = match place_name(place) {
-            Some(place) => tr!("vault_settings.disconnect.stays", place = place),
-            None => tr!("vault_settings.disconnect.stays_here"),
-        };
-        let sign_in = match &self.sign_in {
-            SignIn::Unsaid if place == Some(SyncProvider::SharePoint) => None,
-            SignIn::Unsaid => Some(tr!("vault_settings.disconnect.no_more")),
-            SignIn::Deleted => Some(tr!("vault_settings.disconnect.sign_in_deleted")),
-            SignIn::NeededBy(vaults) => Some(tp!(
-                "vault_settings.disconnect.sign_in_needed",
-                vaults.len(),
-                vaults = one_after_the_other(vaults),
-            )),
-        };
+        self.sync()?;
+        let ends = Some(tr!("vault_settings.disconnect.no_more"));
+        let says = [self.stays(), ends, self.sign_in_afterwards()];
         Some(Question {
-            says: say([stays].into_iter().chain(sign_in)),
+            says: say(says.into_iter().flatten()),
             verb: tr!("vault_settings.disconnect.do_it"),
         })
     }
@@ -527,8 +682,10 @@ impl Facts {
             (false, true) => Some(tr!("vault_settings.remove.sync")),
             (false, false) => None,
         };
+        let says = [self.stays(), goes, self.sign_in_afterwards()];
         Question {
-            says: say([tr!("vault_settings.remove.stays")].into_iter().chain(goes)),
+            says: say_if_any(says.into_iter().flatten())
+                .unwrap_or_else(|| tr!("vault_settings.remove.only_the_list")),
             verb: tr!("vault_settings.remove.do_it"),
         }
     }
@@ -536,13 +693,15 @@ impl Facts {
     /// The question about the cost of unlocking, or `None` when the sync asks
     /// nothing like it.
     pub fn cost(&self) -> Option<CostQuestion> {
-        let sync = self.open.as_ref()?.sync.as_ref()?;
+        let sync = self.sync()?;
         let SyncStage::Question(SyncQuestion::Cost { here, there, .. }) = sync.stage else {
             return None;
         };
-        let place = place_name(sync.place.as_ref().map(|(place, _)| *place))?;
+        let (place, _) = sync.place.as_ref()?;
+        let place = place_name(*place);
         let long = match there.estimated_seconds() {
             seconds @ ..60 => tp!("vault_settings.cost.seconds", seconds as usize),
+            60 => tr!("vault_settings.cost.a_minute"),
             _ => tr!("vault_settings.cost.minutes"),
         };
         let settings = |cost: Option<&KdfCost>| match cost {
@@ -557,20 +716,11 @@ impl Facts {
             ],
             advice: say([
                 tr!("vault_settings.cost.yourself"),
-                tr!("vault_settings.cost.rests"),
+                tr!("vault_settings.cost.leave_it"),
             ]),
             leave: tr!("vault_settings.cost.leave"),
             accept: tr!("vault_settings.cost.accept"),
         })
-    }
-
-    /// The time alone, as long as it was today.
-    fn time(&self, at: &DateTime<Local>) -> SharedString {
-        if at.date_naive() == self.now.date_naive() {
-            fmt::time(at).into()
-        } else {
-            self.when(at)
-        }
     }
 
     fn when(&self, at: &DateTime<Local>) -> SharedString {
@@ -612,32 +762,54 @@ pub fn set_often(seconds: Option<u64>, cx: &mut App) {
     set(|settings| settings.auto_sync_secs = seconds, cx);
 }
 
-fn icons(status: Option<&FaviconDownloadStatus>) -> Row {
-    let name = tr!("vault_settings.icons.name");
-    let about = match status {
-        None | Some(FaviconDownloadStatus::Idle) => tr!("vault_settings.icons.about"),
-        Some(FaviconDownloadStatus::Running { done, total, .. }) => {
-            let about = tr!("vault_settings.icons.running", done = done, total = total);
-            return Row::new(name, &[]).about([about]);
+/// "every 15 minutes". One set by hand need not be whole minutes.
+fn interval(seconds: Option<u64>) -> SharedString {
+    let count = |count: u64| usize::try_from(count).unwrap_or(usize::MAX);
+    match seconds {
+        None => tr!("vault_settings.often.never"),
+        Some(seconds) if seconds % 60 == 0 => {
+            tp!("vault_settings.often.minutes", count(seconds / 60))
         }
-        Some(FaviconDownloadStatus::Finished { total: 0, .. }) => {
-            tr!("vault_settings.icons.none_missing")
-        }
-        Some(FaviconDownloadStatus::Finished { succeeded: 0, .. }) => {
-            tr!("vault_settings.icons.none_found")
-        }
-        Some(FaviconDownloadStatus::Finished { succeeded, .. }) => {
-            tp!("vault_settings.icons.found", *succeeded)
-        }
-    };
-    Row::new(name, &[Act::GetIcons]).about([about])
+        Some(seconds) => tp!("vault_settings.often.seconds", count(seconds)),
+    }
 }
 
-fn place_name(place: Option<SyncProvider>) -> Option<&'static str> {
-    Some(match place? {
+/// Where the icons come from is said wherever somebody can get them, also
+/// after the first time.
+fn icons(icons: &VaultIcons) -> Row {
+    let row = |acts: &[Act]| Row::new(tr!("vault_settings.icons.name"), acts);
+    if let FaviconDownloadStatus::Running { done, total, .. } = icons.download {
+        let about = tr!("vault_settings.icons.running", done = done, total = total);
+        return row(&[]).about([about]);
+    }
+    let result = match icons.download {
+        FaviconDownloadStatus::Finished { succeeded, .. } if succeeded > 0 => {
+            Some(tp!("vault_settings.icons.found", succeeded))
+        }
+        FaviconDownloadStatus::Finished {
+            total, unanswered, ..
+        } if total > 0 && icons.missing > 0 => Some(if unanswered == 0 {
+            tr!("vault_settings.icons.none_found")
+        } else {
+            tr!("vault_settings.icons.no_answer")
+        }),
+        _ => None,
+    };
+    let row = if icons.missing == 0 {
+        row(&[]).about([tr!("vault_settings.icons.none_missing")])
+    } else if icons.others_run {
+        row(&[]).about([tr!("vault_settings.icons.others_run")])
+    } else {
+        row(&[Act::GetIcons]).about([tr!("vault_settings.icons.about")])
+    };
+    row.result(result)
+}
+
+fn place_name(place: SyncProvider) -> &'static str {
+    match place {
         SyncProvider::SharePoint => "SharePoint",
         SyncProvider::ICloudDrive => "iCloud Drive",
-    })
+    }
 }
 
 fn file_name(path: &Path) -> SharedString {

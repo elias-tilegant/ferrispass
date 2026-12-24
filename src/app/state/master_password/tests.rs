@@ -452,10 +452,79 @@ fn touch_id_that_cannot_be_renewed_is_off(cx: &mut TestAppContext) {
         Some(PasswordChange::Done { touch_id })
     );
     assert_eq!(app.in_the_keychain(&file, cx).as_deref(), Some(NEW));
+
+    // That stays known, also once the page is read and the vault unlocked
+    // again, until it is renewed or deleted.
+    let outdated = |cx: &TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| state.touch_id_is_outdated(&file.path))
+    };
+    assert!(app.lock(cx));
+    app.unlock(&file, OLD, cx);
+    assert!(outdated(cx));
+    app.start(&file, OLD, NEW, cx).expect("it begins");
+    cx.run_until_parked();
+    let touch_id = TouchIdAfterwards::GoesOn;
+    assert_eq!(
+        app.result(&file, cx),
+        Some(PasswordChange::Done { touch_id })
+    );
+    assert!(!outdated(cx), "the keychain has the new one");
     app.state.update(cx, |state, cx| {
+        state.note_touch_id_is_outdated(&file.path, true);
         assert!(state.forget_biometric(&file.path, cx));
     });
+    assert!(!outdated(cx), "there is none");
     assert_eq!(app.keychain.entry_count(), 0);
+}
+
+/// An older copy of the file is back in its place, and Touch ID has opened it.
+#[gpui::test]
+fn a_password_that_opens_the_vault_is_not_outdated(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("personal.kdbx", cx);
+    app.use_touch_id(&file, OLD, cx);
+    app.state.update(cx, |state, _| {
+        state.note_touch_id_is_outdated(&file.path, true);
+    });
+    for (by_touch_id, outdated) in [(false, true), (true, false)] {
+        assert!(app.lock(cx));
+        let document = file.opened_with(OLD).expect("the password fits");
+        app.state.update(cx, |state, cx| {
+            state.begin_open(file.path.clone(), cx);
+            if by_touch_id {
+                state.biometric_attempt = BiometricAttempt::InFlight {
+                    path: file.path.clone(),
+                    generation: 0,
+                };
+            }
+            assert!(state.finish_open_attempt(file.path.clone(), Ok(document), cx));
+            assert_eq!(state.touch_id_is_outdated(&file.path), outdated);
+        });
+    }
+}
+
+/// Then nobody needs the new password as text any more.
+#[gpui::test]
+fn turning_touch_id_off_during_the_change_drops_the_new_password(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let (file, other) = (app.open("personal.kdbx", cx), app.open("other.kdbx", cx));
+    for file in [&file, &other] {
+        app.use_touch_id(file, OLD, cx);
+        app.start(file, OLD, NEW, cx).expect("it begins");
+    }
+    app.state.update(cx, |state, cx| {
+        assert!(state.forget_biometric(&file.path, cx));
+        for change in state.key_changes.values() {
+            assert_eq!(change.password.is_some(), change.target == other.path);
+        }
+    });
+    cx.run_until_parked();
+    let touch_id = TouchIdAfterwards::NotUsed;
+    let done = PasswordChange::Done { touch_id };
+    assert_eq!(app.result(&file, cx), Some(done));
+    assert_eq!(app.in_the_keychain(&other, cx).as_deref(), Some(NEW));
+    assert_eq!(app.keychain.entry_count(), 1);
 }
 
 /// The lock takes the new password as text at once. The file still gets it,

@@ -61,37 +61,62 @@ pub fn refused<R>(
         ),
         PasswordRefused::TooEasy(reason) => (Some(Field::New), too_easy(reason)),
         PasswordRefused::Running => (None, tr!("vault_settings.new_password.saving")),
-        PasswordRefused::Locked => (None, tr!("vault_settings.new_password.locked")),
+        PasswordRefused::Locked => (
+            None,
+            say([
+                tr!("vault_settings.new_password.locked"),
+                tr!("vault_settings.new_password.unchanged"),
+                tr!("vault_settings.new_password.unlock"),
+            ]),
+        ),
     }
 }
 
-/// How it went, in a sentence or two. What it says about Touch ID is what
-/// became of it, and not what was planned.
-pub fn outcome(change: PasswordChange) -> SharedString {
-    match change {
-        PasswordChange::Running => tr!("vault_settings.new_password.saving"),
-        PasswordChange::Failed(trouble) => say([
-            not_saved(trouble, false).said,
-            tr!("vault_settings.new_password.unchanged"),
-        ]),
-        PasswordChange::Done { touch_id } => {
-            let touch_id = match touch_id {
-                TouchIdAfterwards::NotUsed => None,
-                TouchIdAfterwards::GoesOn => {
-                    Some(tr!("vault_settings.new_password.touch_id_goes_on"))
-                }
-                TouchIdAfterwards::TurnedOff => {
-                    Some(tr!("vault_settings.new_password.touch_id_off"))
-                }
-                TouchIdAfterwards::KeepsTheOld => {
-                    Some(tr!("vault_settings.new_password.touch_id_has_the_old"))
-                }
-            };
-            say([tr!("vault_settings.new_password.done")]
-                .into_iter()
-                .chain(touch_id))
+/// What is true by now of what a change can have left behind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Now {
+    pub touch_id: bool,
+    pub touch_id_is_outdated: bool,
+    /// Where a copy is that may still have the password from before.
+    pub old_copy: Option<&'static str>,
+}
+
+/// How it went, in a sentence or two. Of what became of Touch ID and of the
+/// copy it says only what is still so.
+pub fn outcome(change: PasswordChange, now: &Now) -> SharedString {
+    let touch_id = match change {
+        PasswordChange::Running => return tr!("vault_settings.new_password.saving"),
+        PasswordChange::Failed(trouble) => {
+            return say([
+                not_saved(trouble, false).said,
+                tr!("vault_settings.new_password.unchanged"),
+            ]);
         }
-    }
+        PasswordChange::Done { touch_id } => touch_id,
+    };
+    let touch_id = match touch_id {
+        TouchIdAfterwards::GoesOn if now.touch_id && !now.touch_id_is_outdated => {
+            Some(tr!("vault_settings.new_password.touch_id_goes_on"))
+        }
+        TouchIdAfterwards::TurnedOff if !now.touch_id => {
+            Some(tr!("vault_settings.new_password.touch_id_off"))
+        }
+        TouchIdAfterwards::KeepsTheOld if now.touch_id_is_outdated => {
+            Some(tr!("vault_settings.touch_id.outdated"))
+        }
+        _ => None,
+    };
+    let copy = now
+        .old_copy
+        .map(|place| tr!("vault_settings.new_password.old_copy", place = place));
+    let done = Some(tr!("vault_settings.new_password.done"));
+    say([done, copy, touch_id].into_iter().flatten())
+}
+
+/// Whether [`outcome`] says that already, so that the row above need not.
+pub(super) fn says_that_touch_id_has_the_old(change: Option<PasswordChange>) -> bool {
+    let touch_id = TouchIdAfterwards::KeepsTheOld;
+    change == Some(PasswordChange::Done { touch_id })
 }
 
 #[cfg(test)]
@@ -122,28 +147,55 @@ mod tests {
         assert_eq!(typed_twice("a", "b").unwrap_err().0, Field::Again);
     }
 
-    /// Touch ID is promised only where it goes on, and a failure says that
-    /// the password is what it was.
+    /// It says what became of Touch ID and of the copy, and only for as long as
+    /// it is so. A failure says that the password is what it was.
     #[test]
-    fn the_outcome_says_what_became_of_touch_id() {
-        let done = |touch_id| outcome(PasswordChange::Done { touch_id });
-        let not_used = done(TouchIdAfterwards::NotUsed);
-        assert!(!not_used.contains("Touch ID"), "{not_used}");
-        assert_eq!(
-            done(TouchIdAfterwards::GoesOn),
-            "The new master password applies now. Touch ID works as before."
-        );
-        for (touch_id, words) in [
-            (TouchIdAfterwards::TurnedOff, "Touch ID is off now."),
-            (TouchIdAfterwards::KeepsTheOld, "still has the old one"),
+    fn the_outcome_says_what_is_still_so() {
+        use TouchIdAfterwards::{GoesOn, KeepsTheOld, NotUsed, TurnedOff};
+        let done = |touch_id, now: Now| outcome(PasswordChange::Done { touch_id }, &now);
+        let off = Now::default();
+        let on = Now {
+            touch_id: true,
+            ..off
+        };
+        let outdated = Now {
+            touch_id_is_outdated: true,
+            ..on
+        };
+        let is_active = "The new master password is active now.";
+        for (touch_id, now, words) in [
+            (NotUsed, off, ""),
+            (GoesOn, on, " Touch ID works as before."),
+            (
+                TurnedOff,
+                off,
+                " Touch ID is off now. Turn it on again if you want to keep using it.",
+            ),
+            (
+                KeepsTheOld,
+                outdated,
+                " Your login keychain still has the old master password. \
+                 Turn Touch ID off and on again.",
+            ),
+            // Since then somebody has turned it on or off.
+            (GoesOn, off, ""),
+            (TurnedOff, on, ""),
+            (KeepsTheOld, off, ""),
+            (KeepsTheOld, on, ""),
         ] {
-            let said = done(touch_id);
-            assert!(
-                said.contains(words) && !said.contains("as before"),
-                "{said}"
-            );
+            assert_eq!(done(touch_id, now), format!("{is_active}{words}"));
         }
-        let failed = outcome(PasswordChange::Failed(SaveTrouble::NoRoom));
+        let old_copy = Now {
+            old_copy: Some("SharePoint"),
+            ..off
+        };
+        assert_eq!(
+            done(NotUsed, old_copy),
+            format!(
+                "{is_active} Until the next sync the copy in SharePoint still has the old one."
+            )
+        );
+        let failed = outcome(PasswordChange::Failed(SaveTrouble::NoRoom), &old_copy);
         assert_eq!(
             failed,
             "Not saved. The disk is full. The password has not changed."

@@ -9,30 +9,42 @@ use crate::sync::service::ServiceError;
 
 /// The facts of one unlocked vault.
 #[derive(Clone, Debug, PartialEq)]
-pub struct OpenVault {
+pub struct UnlockedVault {
     /// A vault can have a key file and nothing else.
     pub has_password: bool,
     /// The key file it was opened with.
     pub key_file: Option<PathBuf>,
-    pub password_change: Option<PasswordChange>,
     /// `None` when FerrisPass does not sync it.
     pub sync: Option<VaultSync>,
-    /// The download of website icons, which there is one of at a time and
-    /// only for the vault in front.
-    pub icons: Option<FaviconDownloadStatus>,
+    pub icons: VaultIcons,
+}
+
+/// The website icons of one vault.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VaultIcons {
+    /// How many entries have the address of a website and no icon.
+    pub missing: usize,
+    /// The last download for this vault, or the one that runs.
+    pub download: FaviconDownloadStatus,
+    /// One for another vault runs. There is one at a time.
+    pub others_run: bool,
 }
 
 /// The sync of one vault.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VaultSync {
     /// Where the copy is and the account it is reached with. `None` when the
-    /// settings of the sync cannot be read.
+    /// settings of the sync cannot be read, or not right now: then it is
+    /// [`SyncStage::Connecting`].
     pub place: Option<(SyncProvider, String)>,
     pub stage: SyncStage,
     /// The last time both had the same, since FerrisPass was started.
     pub last: Option<DateTime<Local>>,
     /// Something in the vault's file has not reached the copy.
     pub ahead: bool,
+    /// The copy may still open with the master password from before the last
+    /// change.
+    pub old_password: bool,
 }
 
 /// [`SyncStatus`] without what it carries for the conflict screen.
@@ -79,17 +91,30 @@ impl SyncFailure {
 impl AppState {
     /// The facts of the vault at `target`, or `None` while it is locked. It
     /// may read a file, so not for every frame.
-    pub fn open_vault(&self, target: &Path) -> Option<OpenVault> {
+    pub fn unlocked_vault(&self, target: &Path) -> Option<UnlockedVault> {
         let session = self.vault_session_id_for(target)?;
         let document = self.document_for_session(target, session)?;
-        let in_front = self.is_active_vault(target);
-        Some(OpenVault {
+        Some(UnlockedVault {
             has_password: document.has_password(),
             key_file: document.keyfile_path().map(Path::to_path_buf),
-            password_change: self.password_change(target),
             sync: self.vault_sync(target, document),
-            icons: in_front.then(|| self.favicon_status.clone()),
+            icons: self.vault_icons(session, document),
         })
+    }
+
+    fn vault_icons(&self, session: VaultSessionId, document: &VaultDocument) -> VaultIcons {
+        let is_its_own = self.favicon_session == Some(session);
+        VaultIcons {
+            missing: Self::entries_without_icon(document)
+                .filter(|entry| crate::favicon::has_website(&entry.url))
+                .count(),
+            download: if is_its_own {
+                self.favicon_status.clone()
+            } else {
+                FaviconDownloadStatus::Idle
+            },
+            others_run: !is_its_own && self.favicon_status.is_running(),
+        }
     }
 
     fn vault_sync(&self, target: &Path, document: &VaultDocument) -> Option<VaultSync> {
@@ -99,8 +124,23 @@ impl AppState {
         if bound.is_none() && !crate::sync::config::is_on_record(target) {
             return None;
         }
-        let config = bound.or_else(|| crate::sync::config::load(target).ok().flatten());
+        let mut busy = false;
+        let config = match bound {
+            Some(config) => Some(config),
+            None => match crate::sync::config::load(target) {
+                Ok(Some(config)) => Some(config),
+                // Deleted since the look a few lines above.
+                Ok(None) => return None,
+                Err(error) => {
+                    // Somebody else has them right now, and that is no fault
+                    // of theirs.
+                    busy = error.is_busy();
+                    None
+                }
+            },
+        };
         let stage = match self.sync_status_for(target)? {
+            _ if busy => SyncStage::Connecting,
             SyncStatus::Connecting | SyncStatus::Restoring => SyncStage::Connecting,
             SyncStatus::Syncing => SyncStage::Running,
             SyncStatus::Disconnected | SyncStatus::Idle => SyncStage::Ready,
@@ -125,6 +165,7 @@ impl AppState {
                 .as_ref()
                 .and_then(|config| config.uploaded_local_revision.as_deref())
                 .is_some_and(|sent| !document.is_the_file(sent)),
+            old_password: document.the_cloud_may_have_an_old_key(),
             place: config.map(|config| (config.provider, config.account_email)),
         })
     }

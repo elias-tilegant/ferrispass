@@ -14,6 +14,8 @@ pub enum TouchIdRefused {
     /// Its master password is being changed right now, and which one it has
     /// afterwards is not known yet.
     PasswordChanging,
+    /// It has no master password, and Touch ID could keep nothing for it.
+    NoPassword,
     /// This is not its master password.
     WrongPassword,
     /// macOS did not take the password. There is none in the keychain, or, if
@@ -41,6 +43,9 @@ impl AppState {
         let document = self
             .document_for_session(target, session)
             .ok_or(TouchIdRefused::Locked)?;
+        if !document.has_password() {
+            return Err(TouchIdRefused::NoPassword);
+        }
         if !document.is_opened_by(password) {
             return Err(TouchIdRefused::WrongPassword);
         }
@@ -55,6 +60,27 @@ impl AppState {
     /// Whether Touch ID is on for the vault at `target`, locked or not.
     pub fn uses_touch_id(&self, target: &Path) -> bool {
         self.biometric_registry.get(target).is_some()
+    }
+
+    /// Whether the password that Touch ID has for the vault at `target` is from
+    /// before its master password was changed. It stays like that until Touch
+    /// ID is turned off, or on again.
+    pub fn touch_id_is_outdated(&self, target: &Path) -> bool {
+        self.biometric_registry.is_outdated(target)
+    }
+
+    pub(super) fn note_touch_id_is_outdated(&mut self, target: &Path, outdated: bool) {
+        if self.biometric_registry.note_outdated(target, outdated) {
+            let _ = crate::biometric::registry::save(&self.biometric_registry);
+        }
+    }
+
+    /// Whether the unlocked vault at `target` has a master password. `None`
+    /// for a locked one: only the key says that.
+    pub fn has_password(&self, target: &Path) -> Option<bool> {
+        let session = self.vault_session_id_for(target)?;
+        let document = self.document_for_session(target, session)?;
+        Some(document.has_password())
     }
 
     /// Whether it is on for any vault. Only then does it matter whether the

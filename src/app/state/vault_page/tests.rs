@@ -54,13 +54,13 @@ fn the_page_knows_what_is_true_of_an_unlocked_vault(cx: &mut TestAppContext) {
     }
     let folder = tempfile::tempdir().expect("a folder");
     let (state, path) = unlocked(folder.path(), cx);
-    let page = |cx: &TestAppContext| state.read_with(cx, |state, _| state.open_vault(&path));
+    let page = |cx: &TestAppContext| state.read_with(cx, |state, _| state.unlocked_vault(&path));
 
     let open = page(cx).expect("it is unlocked");
     assert!(open.has_password && open.key_file.is_none() && open.sync.is_none());
-    assert_eq!(open.icons, Some(FaviconDownloadStatus::Idle));
+    assert_eq!(open.icons, VaultIcons::default());
     state.read_with(cx, |state, _| {
-        assert_eq!(state.open_vault(Path::new("/nowhere/other.kdbx")), None);
+        assert_eq!(state.unlocked_vault(Path::new("/nowhere/other.kdbx")), None);
     });
 
     // The settings alone, before anything has come of them.
@@ -78,24 +78,70 @@ fn the_page_knows_what_is_true_of_an_unlocked_vault(cx: &mut TestAppContext) {
     let settings = crate::sync::config::config_path_for(&path).unwrap();
     fs::write(&settings, "damaged").unwrap();
     assert_eq!(sync(cx).place, None);
+    assert_eq!(sync(cx).stage, SyncStage::Ready);
+    // While somebody else has them, nobody says that they are unreadable.
+    let busy = crate::sync::lock::held(crate::sync::lock::INTERACTIVE, || sync(cx));
+    let busy = busy.expect("nobody else is here");
+    assert_eq!((busy.place, busy.stage), (None, SyncStage::Connecting));
     fs::remove_file(&settings).unwrap();
 
-    // Behind another vault everything but the icons is the same.
+    // Behind another vault everything is the same.
     state.update(cx, |state, _| {
         state.sync = Some(bound);
         state.sync_status = SyncStatus::Idle;
     });
     let in_front = page(cx).expect("unlocked");
     state.update(cx, |state, _| state.park_active());
-    let behind = page(cx).expect("still unlocked");
-    assert_eq!(behind.icons, None);
-    assert_eq!(
-        behind,
-        OpenVault {
-            icons: None,
-            ..in_front
+    assert_eq!(page(cx).expect("still unlocked"), in_front);
+}
+
+/// The icons that are missing are those a download would ask for, and how it
+/// went is said about the vault it was for.
+#[gpui::test]
+fn the_icons_belong_to_one_vault(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a folder");
+    let (state, path) = unlocked(folder.path(), cx);
+    state.update(cx, |state, _| {
+        for url in ["https://example.invalid/login", "", "in the drawer"] {
+            let document = state.document_for_test();
+            let group = document.snapshot().root.id.clone();
+            let draft = crate::keepass::EntryDraft {
+                title: "A site".into(),
+                url: url.into(),
+                ..Default::default()
+            };
+            document.create_entry(&group, &draft).expect("an entry");
         }
-    );
+        let icons =
+            |state: &AppState, path: &Path| state.unlocked_vault(path).expect("unlocked").icons;
+        assert_eq!(icons(state, &path).missing, 1);
+
+        let session = state.vault_session_id_for(&path);
+        let running = FaviconDownloadStatus::Running {
+            done: 0,
+            total: 1,
+            succeeded: 0,
+        };
+        state.favicon_status = running.clone();
+        state.favicon_session = session;
+        state.park_active();
+        let database = Database::new();
+        let snapshot = crate::keepass::repository::snapshot_from_database(&database);
+        let other = path.with_file_name("other.kdbx");
+        let document = VaultDocument::new(database, snapshot, PASSWORD.into(), None);
+        state.open_for_test(other.clone(), document);
+        let own = icons(state, &path);
+        assert_eq!((own.download, own.others_run), (running, false));
+        let others = icons(state, &other);
+        assert_eq!(others.download, FaviconDownloadStatus::Idle);
+        assert!(others.others_run, "there is one at a time");
+        state.favicon_status = FaviconDownloadStatus::Finished {
+            succeeded: 1,
+            total: 1,
+            unanswered: 0,
+        };
+        assert_eq!(icons(state, &other), VaultIcons::default());
+    });
 }
 
 /// "Your latest changes are on this Mac only" is said only if somebody can
@@ -113,7 +159,7 @@ fn a_file_that_was_not_sent_like_this_is_ahead(cx: &mut TestAppContext) {
     ] {
         state.update(cx, |state, _| {
             state.sync = Some(binding(&path, sent.clone()));
-            let sync = state.open_vault(&path).expect("unlocked").sync;
+            let sync = state.unlocked_vault(&path).expect("unlocked").sync;
             assert_eq!(sync.expect("it syncs").ahead, ahead, "{sent:?}");
         });
     }
@@ -135,7 +181,7 @@ fn why_it_failed_lasts_as_long_as_the_failure(cx: &mut TestAppContext) {
         state.sync = Some(binding(&path, None));
         let session = state.sync_session_for(&path).expect("unlocked");
         let stage = |state: &AppState| {
-            let open = state.open_vault(&path).expect("unlocked");
+            let open = state.unlocked_vault(&path).expect("unlocked");
             open.sync.expect("it syncs").stage
         };
         let cases = [

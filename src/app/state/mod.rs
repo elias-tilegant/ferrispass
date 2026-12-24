@@ -62,7 +62,7 @@ pub use removal::{AnotherConnects, RemovalRefused, SignInAfterwards, StoredForVa
 pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
 pub use sync_question::SyncQuestion;
 pub use touch_id::TouchIdRefused;
-pub use vault_page::{OpenVault, SyncFailure, SyncStage, VaultSync};
+pub use vault_page::{SyncFailure, SyncStage, UnlockedVault, VaultIcons, VaultSync};
 
 /// Process-wide ids prevent an async callback from ever confusing a newly
 /// opened copy of the same path with the vault session that started the work.
@@ -345,6 +345,8 @@ pub struct AppState {
     /// the UI reads it to render a live "X/Y downloaded" label and
     /// disable the trigger button while a run is in flight.
     favicon_status: FaviconDownloadStatus,
+    /// The vault that is about.
+    favicon_session: Option<VaultSessionId>,
     /// Auto-update flow state. Idle by default; transitions through
     /// Checking → Available → Downloading → ReadyToRestart on the happy path.
     /// Drives the welcome banner + the Settings → Updates row.
@@ -741,6 +743,7 @@ impl Default for AppState {
             reconnect_target: None,
             recents: Vec::new(),
             favicon_status: FaviconDownloadStatus::default(),
+            favicon_session: None,
             update_status: UpdateStatus::default(),
             whats_new_info: None,
             parked: HashMap::new(),
@@ -950,6 +953,8 @@ pub enum FaviconDownloadStatus {
     Finished {
         succeeded: usize,
         total: usize,
+        /// For how many no answer came, so that nobody knows about them.
+        unanswered: usize,
     },
 }
 

@@ -690,9 +690,9 @@ fn favicon_section(
         FaviconDownloadStatus::Running { done, total, .. } => {
             format!("Downloading… {done}/{total}").into()
         }
-        FaviconDownloadStatus::Finished { succeeded, total } => {
-            format!("Download favicons · last run: {succeeded}/{total}").into()
-        }
+        FaviconDownloadStatus::Finished {
+            succeeded, total, ..
+        } => format!("Download favicons · last run: {succeeded}/{total}").into(),
     };
 
     // Wrap the lone button in a row so it doesn't stretch to the full
@@ -718,6 +718,7 @@ fn favicon_section(
             FaviconDownloadStatus::Finished {
                 succeeded: 0,
                 total: 0,
+                ..
             },
         ) => "Every URL entry already has a custom icon. Nothing to do.",
         (true, _) => {

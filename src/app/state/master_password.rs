@@ -242,6 +242,16 @@ impl AppState {
         }
     }
 
+    /// Touch ID is off for the vault at `target`, so nobody needs its new
+    /// password as text any more.
+    pub(super) fn forget_new_password_of(&mut self, target: &Path) {
+        for change in self.key_changes.values_mut() {
+            if change.target == target {
+                change.password = None;
+            }
+        }
+    }
+
     /// Every vault leaves memory, and with it what was still on its way.
     pub(super) fn give_up_key_changes(&mut self) {
         for (_, change) in self.key_changes.drain() {
@@ -310,7 +320,10 @@ impl AppState {
         };
         if let Some(password) = password {
             match self.biometric.enroll(&enrollment.id, &password) {
-                Ok(()) => return TouchIdAfterwards::GoesOn,
+                Ok(()) => {
+                    self.note_touch_id_is_outdated(target, false);
+                    return TouchIdAfterwards::GoesOn;
+                }
                 Err(error) => {
                     crate::biometric::note_failure("Touch ID kept no new password", &error);
                 }
@@ -319,6 +332,7 @@ impl AppState {
         if self.forget_enrollment(target) {
             TouchIdAfterwards::TurnedOff
         } else {
+            self.note_touch_id_is_outdated(target, true);
             TouchIdAfterwards::KeepsTheOld
         }
     }

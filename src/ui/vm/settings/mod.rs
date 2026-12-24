@@ -18,6 +18,12 @@ fn say(sentences: impl IntoIterator<Item = SharedString>) -> SharedString {
     sentences.join(" ").into()
 }
 
+/// The same for a text that is not there without a sentence.
+fn say_if_any(sentences: impl IntoIterator<Item = SharedString>) -> Option<SharedString> {
+    let said = say(sentences);
+    (!said.is_empty()).then_some(said)
+}
+
 /// Changes a setting of the app and writes it to disk.
 fn set(change: impl FnOnce(&mut crate::app::AppSettings), cx: &mut App) {
     crate::app::services::settings::SettingsStore::handle(cx)

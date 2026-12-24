@@ -7,8 +7,11 @@
 //! - Turning it off deletes the password from the keychain
 //!   (`AppState::forget_biometric`). If that fails, the switch stays on.
 //! - A locked vault cannot check a password, so there it can only be turned
-//!   off.
-//! - The limit of Touch ID is said whether it is on or off.
+//!   off. The same holds for a vault that has none.
+//! - A password in the keychain that no longer fits is said at its switch for
+//!   as long as it is there.
+//! - Fingers are spoken of on a Mac with a sensor alone. There the limit of
+//!   Touch ID is said whether it is on or off.
 
 use std::path::PathBuf;
 
@@ -36,7 +39,11 @@ pub struct VaultFacts {
     pub path: PathBuf,
     pub name: SharedString,
     pub on: bool,
+    /// The password Touch ID has for it is from before the last change.
+    pub outdated: bool,
     pub open: bool,
+    /// A locked one keeps to itself whether it has one, and counts as if.
+    pub has_password: bool,
 }
 
 /// The group Touch ID. `None` of it on a Mac without a sensor, unless there
@@ -46,7 +53,7 @@ pub struct TouchId {
     pub switches: Vec<Switch>,
     /// Once below all of them.
     pub about: SharedString,
-    pub limit: SharedString,
+    pub limit: Option<SharedString>,
     /// Only while Touch ID is on for some vault. Before that there is nothing
     /// it could stand in for.
     pub mac_password: Option<MacPassword>,
@@ -59,8 +66,9 @@ pub struct Switch {
     /// For VoiceOver.
     pub label: SharedString,
     pub on: bool,
-    /// Why it cannot be turned on now. The switch is not enabled then.
-    pub not_now: Option<SharedString>,
+    /// Whether the switch is enabled. If not, `note` says why.
+    pub enabled: bool,
+    pub note: Option<SharedString>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,7 +95,9 @@ impl Facts {
                     path: recent.path.clone(),
                     name: state.name_in_the_list(&recent.path),
                     on: state.uses_touch_id(&recent.path),
+                    outdated: state.touch_id_is_outdated(&recent.path),
                     open: state.is_unlocked_path(&recent.path),
+                    has_password: state.has_password(&recent.path).unwrap_or(true),
                 })
                 .collect(),
             mac_password,
@@ -95,36 +105,55 @@ impl Facts {
     }
 
     pub fn group(&self) -> Option<TouchId> {
-        let any_on = self.vaults.iter().any(|vault| vault.on);
         // Without a sensor nobody is offered it. What is on can go off.
         let shown = |vault: &&VaultFacts| self.sensor || vault.on;
-        let switches: Vec<Switch> = self
-            .vaults
-            .iter()
-            .filter(shown)
-            .map(|vault| Switch {
-                path: vault.path.clone(),
-                name: vault.name.clone(),
-                label: tr!("vault_settings.touch_id.switch", vault = vault.name),
-                on: vault.on,
-                not_now: (!vault.on && !vault.open)
-                    .then(|| tr!("vault_settings.touch_id.unlock_first")),
-            })
-            .collect();
+        let switches: Vec<Switch> = self.vaults.iter().filter(shown).map(switch).collect();
+        let on = switches.iter().filter(|switch| switch.on).count();
         (!switches.is_empty()).then(|| TouchId {
             switches,
-            about: if any_on {
-                tr!("vault_settings.touch_id.turned_on")
-            } else {
-                tr!("vault_settings.touch_id.off")
+            about: match on {
+                0 => tr!("vault_settings.touch_id.off"),
+                1 => tr!("vault_settings.touch_id.turned_on"),
+                _ => tr!("vault_settings.touch_id.several_on"),
             },
-            limit: tr!("vault_settings.touch_id.limit"),
-            mac_password: any_on.then(|| MacPassword {
+            limit: self.sensor.then(|| tr!("vault_settings.touch_id.limit")),
+            mac_password: (on > 0).then(|| MacPassword {
                 name: tr!("vault_settings.touch_id.mac_password.name"),
-                about: tr!("vault_settings.touch_id.mac_password.about"),
+                about: if self.sensor {
+                    tr!("vault_settings.touch_id.mac_password.about")
+                } else {
+                    tr!("vault_settings.touch_id.mac_password.without_a_sensor")
+                },
                 on: self.mac_password,
             }),
         })
+    }
+}
+
+fn switch(vault: &VaultFacts) -> Switch {
+    let (enabled, note) = match vault {
+        VaultFacts {
+            on: true, outdated, ..
+        } => (
+            true,
+            outdated.then(|| tr!("vault_settings.touch_id.outdated")),
+        ),
+        VaultFacts { open: false, .. } => {
+            (false, Some(tr!("vault_settings.touch_id.unlock_first")))
+        }
+        VaultFacts {
+            has_password: false,
+            ..
+        } => (false, Some(tr!("vault_settings.touch_id.no_password"))),
+        _ => (true, None),
+    };
+    Switch {
+        path: vault.path.clone(),
+        name: vault.name.clone(),
+        label: tr!("vault_settings.touch_id.switch", vault = vault.name),
+        on: vault.on,
+        enabled,
+        note,
     }
 }
 
@@ -144,6 +173,7 @@ pub fn refused(why: TouchIdRefused) -> SharedString {
         TouchIdRefused::WrongPassword => tr!("vault_settings.touch_id.wrong"),
         TouchIdRefused::PasswordChanging => tr!("vault_settings.touch_id.changing"),
         TouchIdRefused::NotStored => tr!("vault_settings.touch_id.not_stored"),
+        TouchIdRefused::NoPassword => tr!("vault_settings.touch_id.no_password"),
         TouchIdRefused::Locked => say([
             tr!("vault_settings.new_password.locked"),
             tr!("vault_settings.touch_id.unlock_first"),
@@ -172,7 +202,9 @@ mod tests {
             path: name.into(),
             name: name.to_owned().into(),
             on,
+            outdated: false,
             open,
+            has_password: true,
         }
     }
 
@@ -185,22 +217,61 @@ mod tests {
         facts.group()
     }
 
-    /// Only an unlocked vault can check the password that turns it on.
+    /// Only an unlocked vault can check the password that turns it on, and
+    /// only one that has a password. What is on goes off in any case.
     #[test]
-    fn a_locked_vault_can_only_be_turned_off() {
+    fn a_switch_that_cannot_be_turned_on_says_why() {
+        let without = |on| VaultFacts {
+            has_password: false,
+            ..vault("without a password", on, true)
+        };
         let vaults = vec![
             vault("off, open", false, true),
             vault("off, locked", false, false),
+            without(false),
             vault("on, open", true, true),
             vault("on, locked", true, false),
+            without(true),
         ];
         let shown = group(true, vaults).expect("it is shown");
-        let blocked: Vec<bool> = shown
+        let notes: Vec<Option<&str>> = shown
             .switches
             .iter()
-            .map(|switch| switch.not_now.is_some())
+            .map(|switch| {
+                assert_eq!(switch.enabled, switch.note.is_none(), "{switch:?}");
+                switch.note.as_deref()
+            })
             .collect();
-        assert_eq!(blocked, [false, true, false, false]);
+        assert_eq!(
+            notes,
+            [
+                None,
+                Some("Unlock the vault first, then you can turn it on."),
+                Some("This vault unlocks without a master password. Touch ID needs one."),
+                None,
+                None,
+                None,
+            ]
+        );
+    }
+
+    /// Off and on again is the way out, so the switch is enabled.
+    #[test]
+    fn a_password_that_no_longer_fits_is_said_at_its_switch() {
+        for open in [true, false] {
+            let outdated = VaultFacts {
+                outdated: true,
+                ..vault("one", true, open)
+            };
+            let shown = group(true, vec![outdated, vault("two", true, true)]);
+            let [one, two] = &shown.expect("it is shown").switches[..] else {
+                panic!("two switches");
+            };
+            assert!(one.enabled && one.on);
+            let note = one.note.as_deref().expect("it says so");
+            assert!(note.contains("old master password"), "{note}");
+            assert_eq!(two.note, None);
+        }
     }
 
     #[test]
@@ -211,10 +282,16 @@ mod tests {
         let on = vec![vault("one", false, true), vault("two", true, false)];
         let on = group(true, on).expect("it is shown");
         assert!(on.mac_password.is_some_and(|row| row.on));
-        assert!(on.about.contains("it is deleted there"));
+        assert!(on.about.contains("holds the master password for this"));
+        assert!(on.limit.is_some());
         assert_eq!(on.limit, off.limit, "it is said either way");
+        let both = vec![vault("one", true, true), vault("two", true, false)];
+        let both = group(true, both).expect("it is shown");
+        assert!(both.about.contains("The master passwords"));
     }
 
+    /// The Mac password still opens the vault there, and nobody has a finger
+    /// to do it with.
     #[test]
     fn without_a_sensor_there_is_only_something_to_turn_off() {
         assert_eq!(group(false, vec![vault("one", false, true)]), None);
@@ -222,6 +299,15 @@ mod tests {
         let vaults = vec![vault("one", false, true), vault("two", true, true)];
         let shown = group(false, vaults).expect("one is on");
         assert_eq!(shown.switches.len(), 1);
-        assert!(shown.switches[0].on);
+        assert!(shown.switches[0].on && shown.switches[0].enabled);
+        assert_eq!(shown.limit, None);
+        let mac_password = shown.mac_password.expect("it can be turned off");
+        assert!(!format!("{} {}", shown.about, mac_password.about).contains("finger"));
+    }
+
+    #[test]
+    fn a_password_that_stays_in_the_keychain_is_said() {
+        let said = not_turned_off();
+        assert!(said.contains("login keychain") && said.contains("Touch ID stays on"));
     }
 }

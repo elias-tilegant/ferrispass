@@ -729,7 +729,10 @@ fn the_settings_read_what_there_is(cx: &mut TestAppContext) {
         cx.update(|cx| vault::Facts::read(&path, &app.state, cx))
     };
     let alone = read("one", cx);
-    assert_eq!((alone.synced_vaults, alone.any_in_sharepoint), (0, false));
+    assert_eq!(
+        (alone.synced_vaults, alone.any_in_sharepoint),
+        (Some(0), false)
+    );
     assert!(alone.open.is_none() && alone.file_is_there && !alone.in_icloud);
     assert_eq!(alone.stored, NOTHING);
     assert_eq!(alone.name, "one");
@@ -745,7 +748,7 @@ fn the_settings_read_what_there_is(cx: &mut TestAppContext) {
     // One that is not in the list any more counts for nothing.
     crate::sync::config::save(&icloud(Path::new("/nowhere/gone.kdbx"))).expect("it is written");
     let one = read("one", cx);
-    assert_eq!((one.synced_vaults, one.any_in_sharepoint), (3, true));
+    assert_eq!((one.synced_vaults, one.any_in_sharepoint), (Some(3), true));
     assert_eq!(one.stored, EVERYTHING);
     assert_eq!(one.sign_in, vault::SignIn::Unsaid);
     assert!(one.open.expect("unlocked").sync.is_some());

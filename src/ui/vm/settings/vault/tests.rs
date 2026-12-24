@@ -1,8 +1,9 @@
 use chrono::{TimeZone as _, Utc};
 
 use super::*;
-use crate::app::PasswordChange;
+use crate::app::{PasswordRefused, TouchIdAfterwards};
 use crate::i18n::{Language, shown_in};
+use crate::keepass::SaveTrouble;
 use crate::keepass::limits::Argon2Variant;
 
 /// Tests write every time in UTC, wherever they run.
@@ -11,13 +12,15 @@ fn at(day: u32, hour: u32, minute: u32) -> DateTime<Local> {
     time.single().expect("a time").with_timezone(&Local)
 }
 
-fn open() -> OpenVault {
-    OpenVault {
+fn open() -> UnlockedVault {
+    UnlockedVault {
         has_password: true,
         key_file: None,
-        password_change: None,
         sync: None,
-        icons: Some(FaviconDownloadStatus::Idle),
+        icons: VaultIcons {
+            missing: 4,
+            ..Default::default()
+        },
     }
 }
 
@@ -30,7 +33,8 @@ fn sync(place: SyncProvider, stage: SyncStage) -> VaultSync {
         place: Some((place, account.into())),
         stage,
         last: Some(at(23, 10, 42)),
-        ahead: true,
+        ahead: false,
+        old_password: false,
     }
 }
 
@@ -44,10 +48,13 @@ fn private() -> Facts {
         in_icloud: false,
         open: Some(open()),
         key_file_is_there: false,
+        password_change: None,
         stored: StoredForVault::default(),
+        touch_id_is_outdated: false,
+        place: None,
         sign_in: SignIn::Unsaid,
         often: Some(900),
-        synced_vaults: 0,
+        synced_vaults: Some(0),
         any_in_sharepoint: false,
         now: at(23, 10, 45),
     }
@@ -57,9 +64,15 @@ fn synced(place: SyncProvider, stage: SyncStage) -> Facts {
     let mut facts = private();
     facts.open.as_mut().expect("open").sync = Some(sync(place, stage));
     facts.stored.sync = true;
-    facts.synced_vaults = 1;
+    facts.place = Some(place);
+    facts.synced_vaults = Some(1);
     facts.any_in_sharepoint = place == SyncProvider::SharePoint;
     facts
+}
+
+fn sync_of(facts: &mut Facts) -> &mut VaultSync {
+    let open = facts.open.as_mut().expect("it is unlocked");
+    open.sync.as_mut().expect("it syncs")
 }
 
 fn cost() -> SyncQuestion {
@@ -134,8 +147,33 @@ fn a_locked_vault_has_a_way_to_unlock_it_its_file_and_the_end() {
     assert!(page.often.is_none());
     assert_eq!(facts.disconnect(), None);
     assert_eq!(facts.cost(), None);
-    // What goes with it is known for a locked one as well.
-    assert!(facts.remove().says.contains("Touch ID and sync"));
+    // What goes with it is known for a locked one as well, and what stays.
+    let says = facts.remove().says;
+    assert!(says.contains("Touch ID and sync"));
+    assert!(says.contains("here and in SharePoint"), "{says}");
+}
+
+/// A change of the master password can end behind the lock. The page says how,
+/// before and after the next unlock.
+#[test]
+fn how_the_change_went_is_there_behind_the_lock_too() {
+    let mut facts = private();
+    let touch_id = TouchIdAfterwards::TurnedOff;
+    facts.password_change = Some(PasswordChange::Done { touch_id });
+    let result = |facts: &Facts| {
+        let page = facts.page();
+        let row = page.unlock.or(page.password).expect("one of them");
+        row.result.map(String::from)
+    };
+    let said = result(&facts).expect("it says how");
+    assert!(
+        said.contains("is active now. Touch ID is off now."),
+        "{said}"
+    );
+    facts.open = None;
+    assert_eq!(result(&facts), Some(said));
+    facts.password_change = None;
+    assert_eq!(result(&facts), None);
 }
 
 #[test]
@@ -195,6 +233,8 @@ fn touch_id_is_promised_only_to_a_vault_that_uses_it() {
     assert!(!said(&facts).contains("Touch ID"));
     facts.stored.touch_id = true;
     assert!(said(&facts).ends_with("Touch ID keeps working."));
+    facts.touch_id_is_outdated = true;
+    assert!(said(&facts).ends_with("Turn Touch ID off and on again."));
     // A vault that opens with its key file alone has no password to change.
     facts.open.as_mut().unwrap().has_password = false;
     assert_eq!(facts.page().password, None);
@@ -209,8 +249,14 @@ fn a_key_file_is_shown_where_it_was_and_only_if_it_still_is() {
     let row = facts.page().key_file.expect("a row");
     assert_eq!(row.name, "Key file personal.keyx");
     assert_eq!(row.acts, [Act::ShowKeyFile]);
+    assert!(about(&row).contains("not even with the password"));
+    facts.open.as_mut().unwrap().has_password = false;
+    let alone = facts.page().key_file.expect("a row");
+    assert!(!about(&alone).contains("password"), "{alone:?}");
     facts.key_file_is_there = false;
-    assert_eq!(facts.page().key_file.expect("a row").acts, []);
+    let gone = facts.page().key_file.expect("a row");
+    assert_eq!((&*gone.acts, gone.sign), (&[][..], Sign::Attention));
+    assert!(about(&gone).contains("before you lock the vault"));
 }
 
 #[test]
@@ -282,8 +328,7 @@ fn the_state_of_the_sync_reads_like_the_design() {
             SharePoint,
             SyncStage::Failed(SyncFailure::Offline),
             "Offline",
-            "Zuletzt abgeglichen heute, 10:42. \
-             Deine letzten Änderungen liegen nur auf diesem Mac.",
+            "Zuletzt abgeglichen heute, 10:42.",
         ),
         (
             SharePoint,
@@ -311,62 +356,75 @@ fn the_state_of_the_sync_reads_like_the_design() {
 }
 
 /// The time of the last sync counts from the start of the app, and before the
-/// first one there is none. Yesterday's time does not pass for today's.
+/// first one there is none. Yesterday's time does not pass for today's, and
+/// what has been saved since is not up to date.
 #[test]
-fn a_time_is_shown_only_if_there_is_one_and_with_its_day() {
-    let mut facts = synced(SyncProvider::SharePoint, SyncStage::UpToDate);
-    let last = |facts: &mut Facts, last| {
-        facts.open.as_mut().unwrap().sync.as_mut().unwrap().last = last;
+fn up_to_date_is_only_what_is() {
+    let shown = |last, ahead| {
+        let mut facts = synced(SyncProvider::SharePoint, SyncStage::UpToDate);
+        sync_of(&mut facts).last = last;
+        sync_of(&mut facts).ahead = ahead;
+        let row = shown_in::with(Language::German, || sync_row(&facts));
+        (row.name.to_string(), row.sign)
     };
-    last(&mut facts, Some(at(22, 11, 5)));
-    let name = shown_in::with(Language::German, || sync_row(&facts).name);
-    assert_eq!(name, "Aktuell, gestern, 11:05");
-    last(&mut facts, Some(at(3, 11, 5)));
-    let name = shown_in::with(Language::German, || sync_row(&facts).name);
+    let today = Some(at(23, 10, 42));
+    assert_eq!(shown(today, false), ("Aktuell, 10:42".into(), Sign::Good));
+    assert_eq!(shown(None, false), ("Aktuell".into(), Sign::Good));
+    let yesterday = Some(at(22, 11, 5));
+    let name = "Zuletzt gestern, 11:05";
+    assert_eq!(shown(yesterday, false), (name.into(), Sign::None));
     // Tests write a date like this in every language.
-    assert_eq!(name, "Aktuell, 2026-12-03, 11:05");
-    for stage in stages() {
-        let mut facts = synced(SyncProvider::SharePoint, stage);
-        last(&mut facts, None);
-        let row = sync_row(&facts);
-        let shown = format!("{} {}", row.name, about(&row));
-        assert!(!shown.contains("Last synced"), "{shown}");
-        assert!(!shown.contains("Up to date,"), "{shown}");
-    }
+    let name = "Zuletzt 2026-12-03, 11:05";
+    assert_eq!(shown(Some(at(3, 11, 5)), false), (name.into(), Sign::None));
+    let name = "Noch nicht alles abgeglichen";
+    assert_eq!(shown(today, true), (name.into(), Sign::None));
 }
 
-/// What changed only here is said where the copy cannot have it, and only
-/// then.
+/// What the copy did not open with depends on what opens the vault here, and
+/// there is something to do for everybody.
 #[test]
-fn changes_on_this_mac_only_are_said_where_nothing_was_sent() {
-    let tells = |stage, ahead| {
+fn a_copy_that_does_not_open_says_what_helps() {
+    let said = |has_password, key_file: Option<&str>| {
+        let stage = SyncStage::Question(SyncQuestion::OtherPassword);
         let mut facts = synced(SyncProvider::SharePoint, stage);
-        facts.open.as_mut().unwrap().sync.as_mut().unwrap().ahead = ahead;
-        about(&sync_row(&facts)).contains("on this Mac only")
+        let open = facts.open.as_mut().unwrap();
+        open.has_password = has_password;
+        open.key_file = key_file.map(PathBuf::from);
+        shown_in::with(Language::German, || about(&sync_row(&facts)).to_owned())
     };
-    for stage in stages() {
-        assert!(!tells(stage, false), "{stage:?}");
-    }
-    assert!(tells(SyncStage::Failed(SyncFailure::Offline), true));
-    assert!(tells(SyncStage::Failed(SyncFailure::Other), true));
+    assert_eq!(
+        said(true, None),
+        "Dein Master-Passwort passt nicht zur Kopie in SharePoint. \
+         Hast du das Passwort auf einem anderen Gerät geändert, ändere es hier auf dasselbe. \
+         Weißt du nichts davon, trenne den Abgleich."
+    );
+    assert!(said(true, Some("/keys/a.keyx")).contains("Passwort und deiner Schlüsseldatei geht"));
+    assert_eq!(
+        said(false, Some("/keys/a.keyx")),
+        "Mit deiner Schlüsseldatei geht die Kopie in SharePoint nicht auf. \
+         Weißt du nichts davon, trenne den Abgleich."
+    );
 }
 
 /// Settings of a sync that cannot be read name no place, no page falls over
-/// that, and the sync can still be ended.
+/// that, and nothing but a new sync helps.
 #[test]
 fn a_sync_nobody_can_read_can_still_be_ended() {
     for stage in stages() {
         let mut facts = synced(SyncProvider::SharePoint, stage);
-        facts.open.as_mut().unwrap().sync.as_mut().unwrap().place = None;
+        sync_of(&mut facts).place = None;
+        facts.place = None;
         let row = sync_row(&facts);
-        assert_eq!(row.acts[0], Act::Disconnect);
-        assert!(!about(&row).contains("SharePoint"), "{row:?}");
+        assert_eq!(row.acts, [Act::Disconnect]);
+        // Somebody else may only have them right now.
+        let is_said = about(&row).contains("cannot be read");
+        assert_eq!(is_said, stage != SyncStage::Connecting, "{row:?}");
         assert_eq!(facts.page().often, None);
         assert_eq!(facts.cost(), None);
         let question = facts.disconnect().expect("it asks");
         assert_eq!(
             question.says,
-            "The file on this Mac stays. It is no longer synced."
+            "The file stays where it is. FerrisPass no longer syncs this vault."
         );
     }
 }
@@ -375,12 +433,13 @@ fn a_sync_nobody_can_read_can_still_be_ended() {
 fn how_often_says_what_follows_from_it() {
     use SyncProvider::{ICloudDrive, SharePoint};
     let shown = |facts: &Facts| shown_in::with(Language::German, || facts.page().often.unwrap());
+    let about = |facts: &Facts| shown(facts).about.unwrap_or_default().to_string();
     let mut facts = synced(ICloudDrive, SyncStage::UpToDate);
     let often = shown(&facts);
     assert_eq!(often.name, "Änderungen anderer Geräte holen");
     assert_eq!(
-        often.about,
-        "Was du hier sicherst, liegt gleich in iCloud Drive."
+        about(&facts),
+        "Was du hier sicherst, geht gleich zu iCloud Drive."
     );
     let names: Vec<&str> = often.choices.iter().map(|it| &*it.name).collect();
     assert_eq!(
@@ -401,67 +460,83 @@ fn how_often_says_what_follows_from_it() {
     // Never: they come only by hand, and where Microsoft is in it, its
     // sign-in runs out sooner.
     facts.often = None;
-    let often = shown(&facts);
-    assert_eq!(current(&often), [None]);
-    assert_eq!(
-        often.about,
-        "Dann kommen sie erst, wenn du sicherst oder selbst abgleichst."
-    );
+    assert_eq!(current(&shown(&facts)), [None]);
+    let by_hand = "Dann kommen sie erst, wenn du sicherst oder selbst abgleichst.";
+    let microsoft = "Für SharePoint musst du dich öfter neu anmelden.";
+    assert_eq!(about(&facts), by_hand);
     let mut facts = synced(SharePoint, SyncStage::UpToDate);
     facts.often = None;
-    assert!(shown(&facts).about.ends_with("öfter neu anmelden."));
+    assert_eq!(about(&facts), format!("{by_hand} {microsoft}"));
 
-    // It is one setting for all of them, which a single one need not know.
-    facts.synced_vaults = 2;
-    assert!(shown(&facts).about.ends_with("Gilt für alle Tresore."));
+    // It is one setting for all of them, which a single one need not know. If
+    // nobody can count them, it says so rather than hiding it, and SharePoint
+    // is still in it.
+    let all = "Gilt für alle Tresore.";
+    for (synced_vaults, any_in_sharepoint) in [(Some(2), true), (None, false)] {
+        facts.synced_vaults = synced_vaults;
+        facts.any_in_sharepoint = any_in_sharepoint;
+        assert_eq!(about(&facts), format!("{by_hand} {all} {microsoft}"));
+    }
 
-    // One set by hand stays a choice, in its place.
-    facts.often = Some(600);
-    let often = shown(&facts);
-    assert_eq!(often.choices[1].name, "alle 10 Minuten");
-    assert_eq!(current(&often), [Some(600)]);
+    // One set by hand stays a choice, in its place and under its own name.
+    for (seconds, name) in [(600, "alle 10 Minuten"), (330, "alle 330 Sekunden")] {
+        facts.often = Some(seconds);
+        let often = shown(&facts);
+        assert_eq!(often.choices[1].name, name);
+        assert_eq!(current(&often), [Some(seconds)]);
+    }
     // Without a sync there is nothing to get.
     assert_eq!(private().page().often, None);
 }
 
 #[test]
-fn disconnecting_says_what_becomes_of_the_sign_in() {
+fn disconnecting_says_what_stays_and_what_becomes_of_the_sign_in() {
     use SyncProvider::{ICloudDrive, SharePoint};
-    let asks = |place, sign_in| {
-        let facts = Facts {
-            sign_in,
-            ..synced(place, SyncStage::UpToDate)
-        };
-        shown_in::with(Language::German, || facts.disconnect().unwrap().says)
+    let asks = |facts: &Facts| {
+        shown_in::with(Language::German, || {
+            facts.disconnect().unwrap().says.to_string()
+        })
     };
-    assert_eq!(
-        asks(ICloudDrive, SignIn::Unsaid),
-        "Die Datei bleibt, hier und in iCloud Drive. Abgeglichen wird sie nicht mehr."
-    );
-    assert_eq!(
-        asks(SharePoint, SignIn::Deleted),
-        "Die Datei bleibt, hier und in SharePoint. \
-         Die Anmeldung bei Microsoft wird auf diesem Mac gelöscht."
-    );
-    assert_eq!(
-        asks(SharePoint, SignIn::Unsaid),
-        "Die Datei bleibt, hier und in SharePoint."
-    );
-    assert_eq!(
-        asks(SharePoint, SignIn::NeededBy(vec!["Hafen".into()])),
-        "Die Datei bleibt, hier und in SharePoint. \
-         Die Anmeldung bleibt auch, weil Hafen sie noch braucht."
-    );
+    let ends = "Danach gleicht FerrisPass diesen Tresor nicht mehr ab.";
+    let mut facts = synced(ICloudDrive, SyncStage::UpToDate);
+    let stays = "Die Datei bleibt, hier und in iCloud Drive.";
+    assert_eq!(asks(&facts), format!("{stays} {ends}"));
+    facts.file_is_there = false;
+    let stays = "Nur die Kopie in iCloud Drive bleibt.";
+    assert_eq!(asks(&facts), format!("{stays} {ends}"));
+    let gone = SyncStage::Failed(SyncFailure::FileGone);
+    sync_of(&mut facts).stage = gone;
+    assert_eq!(asks(&facts), ends);
+    facts.file_is_there = true;
+    let stays = "Die Datei bleibt, wo sie ist.";
+    assert_eq!(asks(&facts), format!("{stays} {ends}"));
+
+    let mut facts = synced(SharePoint, SyncStage::UpToDate);
+    let before = format!("Die Datei bleibt, hier und in SharePoint. {ends}");
+    assert_eq!(asks(&facts), before);
     let three = vec!["Hafen".into(), "Lager".into(), "Werft".into()];
-    assert!(
-        asks(SharePoint, SignIn::NeededBy(three))
-            .ends_with("weil Hafen, Lager und Werft sie noch brauchen.")
-    );
+    for (sign_in, says) in [
+        (
+            SignIn::Deleted,
+            "Die Anmeldung bei Microsoft wird auf diesem Mac gelöscht.",
+        ),
+        (
+            SignIn::NeededBy(vec!["Hafen".into()]),
+            "Weil Hafen sie noch braucht, bleibt die Anmeldung bei Microsoft.",
+        ),
+        (
+            SignIn::NeededBy(three),
+            "Weil Hafen, Lager und Werft sie noch brauchen, bleibt die Anmeldung bei Microsoft.",
+        ),
+    ] {
+        facts.sign_in = sign_in;
+        assert_eq!(asks(&facts), format!("{before} {says}"));
+    }
     assert_eq!(private().disconnect(), None);
 }
 
 #[test]
-fn removing_names_what_goes_and_only_that() {
+fn removing_names_what_goes_and_what_stays() {
     let asks = |touch_id, sync| {
         let facts = Facts {
             stored: StoredForVault { touch_id, sync },
@@ -483,6 +558,44 @@ fn removing_names_what_goes_and_only_that() {
         asks(true, true),
         format!("{stays} Touch ID and sync for this vault are deleted.")
     );
+
+    // A synced one, locked: the copy stays, and the sign-in goes along.
+    let mut facts = synced(SyncProvider::SharePoint, SyncStage::UpToDate);
+    facts.open = None;
+    facts.sign_in = SignIn::Deleted;
+    assert_eq!(
+        facts.remove().says,
+        "The file stays, here and in SharePoint. Sync for this vault is deleted. \
+         The sign-in to Microsoft is deleted on this Mac."
+    );
+    let nothing = Facts {
+        file_is_there: false,
+        ..private()
+    };
+    assert_eq!(nothing.remove().says, "It only leaves the list.");
+    assert_eq!(nothing.page().end.about, None);
+}
+
+/// Whoever gives the vault a new password reads beside the fields who else
+/// needs it.
+#[test]
+fn the_step_for_a_new_password_says_who_else_needs_it() {
+    assert_eq!(private().new_password_elsewhere(), None);
+    let devices = "You then need it on your other devices too.";
+    let in_icloud = Facts {
+        in_icloud: true,
+        ..private()
+    };
+    assert_eq!(in_icloud.new_password_elsewhere(), Some(devices.into()));
+    let facts = synced(SyncProvider::SharePoint, SyncStage::UpToDate);
+    let copy = "With the next sync the copy in SharePoint gets it too.";
+    assert_eq!(
+        facts.new_password_elsewhere(),
+        Some(format!("{copy} {devices}").into())
+    );
+    let gone = SyncStage::Failed(SyncFailure::FileGone);
+    let facts = synced(SyncProvider::SharePoint, gone);
+    assert_eq!(facts.new_password_elsewhere(), None);
 }
 
 #[test]
@@ -502,7 +615,35 @@ fn the_question_about_the_cost_shows_both_settings() {
     assert_eq!(here.1, "Argon2id, 64 MiB, 3 Durchläufe, 4 Threads");
     assert_eq!(there.0, "Dort");
     assert_eq!(there.1, "Argon2id, 256 MiB, 160 Durchläufe, 4 Threads");
-    assert!(question.advice.ends_with("Der Abgleich ruht so lange."));
+    assert_eq!(
+        question.advice,
+        "Hast du den Schutz selbst verstärkt, übernimm es. \
+         Das Entsperren dauert dann auch hier so lange. \
+         Wenn nicht, lass es. \
+         Der Abgleich ruht dann, bis du es übernimmst oder ihn trennst."
+    );
+
+    // The work of a second is 6 GiB.
+    let long = |seconds: u64| {
+        let there = KdfCost {
+            variant: Argon2Variant::Argon2id,
+            memory: 1 << 30,
+            iterations: 6 * seconds,
+            parallelism: 1,
+        };
+        assert_eq!(there.estimated_seconds(), seconds);
+        let question = SyncQuestion::Cost {
+            here: None,
+            there,
+            put_off: false,
+        };
+        let facts = synced(SyncProvider::SharePoint, SyncStage::Question(question));
+        facts.cost().expect("it asks").says.to_string()
+    };
+    assert!(long(1).contains("takes about 1 second to"));
+    assert!(long(59).contains("takes about 59 seconds to"));
+    assert!(long(60).contains("takes about a minute to"));
+    assert!(long(61).contains("takes more than a minute to"));
 
     // A vault with the older settings has no such numbers.
     let SyncQuestion::Cost { there, .. } = cost() else {
@@ -524,31 +665,60 @@ fn the_question_about_the_cost_shows_both_settings() {
     }
 }
 
+/// Where they come from stands wherever they can be fetched, also after the
+/// first time, and there is nothing to press for none.
 #[test]
-fn the_icons_say_how_far_they_are_and_what_came() {
-    let row = |status| {
+fn the_icons_say_where_they_come_from_and_what_came() {
+    let row = |missing, download, others_run| {
         let mut facts = private();
-        facts.open.as_mut().unwrap().icons = status;
+        facts.open.as_mut().unwrap().icons = VaultIcons {
+            missing,
+            download,
+            others_run,
+        };
         facts.page().icons.expect("a row")
     };
-    let running = row(Some(FaviconDownloadStatus::Running {
+    let finished = |succeeded, total, unanswered| FaviconDownloadStatus::Finished {
+        succeeded,
+        total,
+        unanswered,
+    };
+    let running = FaviconDownloadStatus::Running {
         done: 3,
         total: 12,
         succeeded: 1,
-    }));
-    assert_eq!(about(&running), "3 of 12 looked up");
-    assert!(running.acts.is_empty(), "there is one at a time");
-    let finished = |succeeded, total| {
-        let row = row(Some(FaviconDownloadStatus::Finished { succeeded, total }));
-        assert_eq!(row.acts, [Act::GetIcons]);
-        about(&row).to_owned()
     };
-    assert_eq!(finished(0, 0), "None is missing.");
-    assert_eq!(finished(0, 4), "DuckDuckGo has none for the missing ones.");
-    assert_eq!(finished(1, 4), "1 icon came in.");
-    assert_eq!(finished(3, 4), "3 icons came in.");
-    // Of a vault behind another one nobody knows anything yet.
-    assert!(about(&row(None)).contains("DuckDuckGo, which then sees"));
+    let from = "They come from DuckDuckGo, which then sees which websites you have entries for.";
+    let get = &[Act::GetIcons][..];
+    let none_missing = "No icons are missing.";
+    let has_none = "DuckDuckGo has none for the missing ones.";
+    let no_answer = "DuckDuckGo did not always answer. Try again later.";
+    let others = "The icons of another vault are being looked up right now.";
+    for (row, expected) in [
+        (row(4, FaviconDownloadStatus::Idle, false), (from, "", get)),
+        (row(4, running, false), ("3 of 12 looked up", "", &[][..])),
+        (row(4, finished(0, 4, 0), false), (from, has_none, get)),
+        (row(4, finished(0, 4, 1), false), (from, no_answer, get)),
+        (
+            row(3, finished(1, 4, 3), false),
+            (from, "1 icon added.", get),
+        ),
+        (
+            row(0, finished(4, 4, 0), false),
+            (none_missing, "4 icons added.", &[]),
+        ),
+        // New entries since the last time, or none left.
+        (row(1, finished(0, 0, 0), false), (from, "", get)),
+        (row(0, finished(0, 4, 0), false), (none_missing, "", &[])),
+        (row(4, FaviconDownloadStatus::Idle, true), (others, "", &[])),
+        (
+            row(0, FaviconDownloadStatus::Idle, true),
+            (none_missing, "", &[]),
+        ),
+    ] {
+        let result = row.result.as_deref().unwrap_or_default();
+        assert_eq!((about(&row), result, &*row.acts), expected);
+    }
 }
 
 /// Names come from file names, and whoever named the file is not trusted.
@@ -559,28 +729,393 @@ fn a_name_cannot_turn_the_writing_direction() {
     assert_eq!(facts.page().file.name, "ab.kdbx");
 }
 
-/// No page of any state in either language has a hole in a sentence, two
-/// sentences without a space, or the same button twice.
+/// One of `choices`, another one for every `number`.
+fn pick<T: Clone>(number: &mut u64, choices: &[T]) -> T {
+    *number = number
+        .wrapping_mul(0x5851_f42d_4c95_7f2d)
+        .wrapping_add(0x1405_7b7e_f767_814f);
+    choices[(*number >> 33) as usize % choices.len()].clone()
+}
+
+/// Every sync there can be: unlocked with none, with one whose settings nobody
+/// can read, and with one in each place at each stage. Without the outer
+/// `Some` the vault is locked.
+fn syncs() -> Vec<Option<Option<(Option<SyncProvider>, SyncStage)>>> {
+    let mut syncs = vec![None, Some(None)];
+    for stage in stages() {
+        for place in [None, Some(PLACES[0]), Some(PLACES[1])] {
+            // Only Microsoft wants somebody to sign in.
+            if (place, stage) != (Some(SyncProvider::ICloudDrive), SyncStage::SignInNeeded) {
+                syncs.push(Some(Some((place, stage))));
+            }
+        }
+    }
+    syncs
+}
+
+/// Hands every combination of the facts that decide about each other to
+/// `look`. What stands for itself gets another value each time.
+fn every_vault(mut look: impl FnMut(&Facts)) {
+    const BOTH: [bool; 2] = [true, false];
+    let done = |touch_id| Some(PasswordChange::Done { touch_id });
+    let changes = [
+        None,
+        Some(PasswordChange::Running),
+        Some(PasswordChange::Failed(SaveTrouble::NoRoom)),
+        done(TouchIdAfterwards::NotUsed),
+        done(TouchIdAfterwards::GoesOn),
+        done(TouchIdAfterwards::TurnedOff),
+        done(TouchIdAfterwards::KeepsTheOld),
+    ];
+    // A password, and a key file that is there or not.
+    let keys = [
+        (true, None),
+        (true, Some(true)),
+        (true, Some(false)),
+        (false, Some(true)),
+        (false, Some(false)),
+    ];
+    let finished = |succeeded, total, unanswered| FaviconDownloadStatus::Finished {
+        succeeded,
+        total,
+        unanswered,
+    };
+    let downloads = [
+        FaviconDownloadStatus::Idle,
+        FaviconDownloadStatus::Running {
+            done: 1,
+            total: 4,
+            succeeded: 1,
+        },
+        finished(0, 0, 0),
+        finished(0, 4, 0),
+        finished(0, 4, 4),
+        finished(2, 4, 1),
+    ];
+    let names = |count| (0..count).map(|it| format!("Vault {it}").into()).collect();
+    let mut number = 1;
+    for sync in syncs() {
+        for file_is_there in BOTH {
+            for (has_password, key_file) in keys {
+                for (touch_id, touch_id_is_outdated) in
+                    [(false, false), (true, false), (true, true)]
+                {
+                    for password_change in changes {
+                        for often in [Some(900), None] {
+                            for ahead in BOTH {
+                                let number = &mut number;
+                                // A locked vault does not say where, only its
+                                // settings do.
+                                let place = match sync {
+                                    None => pick(number, &[None, Some(PLACES[0]), Some(PLACES[1])]),
+                                    Some(sync) => sync.and_then(|(place, _)| place),
+                                };
+                                let in_sharepoint = place == Some(SyncProvider::SharePoint);
+                                let download = pick(number, &downloads);
+                                let others_run = pick(number, &BOTH) && !download.is_running();
+                                let open = sync.map(|sync| UnlockedVault {
+                                    has_password,
+                                    key_file: key_file.map(|_| "/keys/personal.keyx".into()),
+                                    sync: sync.map(|(place, stage)| VaultSync {
+                                        place: place.map(|place| (place, "anna".into())),
+                                        stage,
+                                        last: pick(
+                                            number,
+                                            &[None, Some(at(23, 10, 42)), Some(at(22, 11, 5))],
+                                        ),
+                                        ahead,
+                                        old_password: pick(number, &BOTH),
+                                    }),
+                                    icons: VaultIcons {
+                                        missing: pick(number, &[0, 4]),
+                                        download,
+                                        others_run,
+                                    },
+                                });
+                                let is_synced = place.is_some() || matches!(sync, Some(Some(_)));
+                                let sign_ins = [
+                                    SignIn::Unsaid,
+                                    SignIn::Deleted,
+                                    SignIn::NeededBy(names(1)),
+                                    SignIn::NeededBy(names(3)),
+                                ];
+                                look(&Facts {
+                                    file_is_there,
+                                    in_icloud: pick(number, &BOTH),
+                                    open,
+                                    key_file_is_there: key_file == Some(true),
+                                    password_change,
+                                    stored: StoredForVault {
+                                        touch_id,
+                                        sync: is_synced,
+                                    },
+                                    touch_id_is_outdated,
+                                    place,
+                                    sign_in: pick(
+                                        number,
+                                        &sign_ins[..if in_sharepoint { 4 } else { 1 }],
+                                    ),
+                                    often,
+                                    synced_vaults: pick(number, &[Some(1), Some(2), None]),
+                                    any_in_sharepoint: in_sharepoint || pick(number, &BOTH),
+                                    ..private()
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Everything that is on the page and unfolds on it, sentence by sentence.
+fn all_words(facts: &Facts, page: &Page) -> Vec<String> {
+    let mut words: Vec<Option<SharedString>> = Vec::new();
+    for row in rows(page) {
+        words.extend([
+            Some(row.name.clone()),
+            row.about.clone(),
+            row.result.clone(),
+        ]);
+    }
+    words.push(page.often.as_ref().and_then(|often| often.about.clone()));
+    words.push(facts.new_password_elsewhere());
+    words.extend([facts.disconnect(), Some(facts.remove())].map(|asks| Some(asks?.says)));
+    if let Some(cost) = facts.cost() {
+        words.extend([Some(cost.says), Some(cost.advice)]);
+    }
+    words.into_iter().flatten().map(String::from).collect()
+}
+
+/// Whether there is something behind the button.
+fn leads_somewhere(act: Act, facts: &Facts) -> bool {
+    let open = facts.open.as_ref();
+    let sync = open.and_then(|open| open.sync.as_ref());
+    let stage = sync.map(|sync| sync.stage);
+    let gone = SyncStage::Failed(SyncFailure::FileGone);
+    match act {
+        Act::Unlock => open.is_none(),
+        Act::ChangePassword => {
+            open.is_some_and(|open| open.has_password)
+                && facts.password_change != Some(PasswordChange::Running)
+        }
+        Act::ShowKeyFile => facts.key_file_is_there,
+        Act::ShowFile => facts.file_is_there,
+        Act::SetUpSync => sync.is_none() && facts.file_is_there && !facts.in_icloud,
+        Act::SyncNow => facts.place.is_some() && stage != Some(gone),
+        Act::SignIn => stage == Some(SyncStage::SignInNeeded),
+        Act::LookAtVersions => stage == Some(SyncStage::Conflict),
+        Act::LookAtCost => facts.cost().is_some(),
+        Act::Disconnect => facts.disconnect().is_some(),
+        Act::GetIcons => {
+            let icons = &open.expect("it is unlocked").icons;
+            icons.missing > 0 && !icons.others_run && !icons.download.is_running()
+        }
+        Act::Remove => true,
+    }
+}
+
+/// Holds the words of one page against what is true of the vault.
+fn check(facts: &Facts) {
+    let page = facts.page();
+    let words = all_words(facts, &page);
+    let has = |what: &str| words.iter().any(|words| words.contains(what));
+    let must = |holds: bool, rule: &str| assert!(holds, "{rule}\n{facts:#?}\n{words:#?}");
+    let same = |said: bool, fact: bool, rule: &str| must(said == fact, rule);
+
+    let open = facts.open.as_ref();
+    let sync = open.and_then(|open| open.sync.as_ref());
+    let stage = sync.map(|sync| sync.stage);
+    let file = facts.file_is_there;
+    let gone = SyncStage::Failed(SyncFailure::FileGone);
+    let copy = facts.place.is_some() && stage != Some(gone);
+    let moving = matches!(stage, Some(SyncStage::Connecting | SyncStage::Running));
+
+    // What stays, and only that.
+    same(has("The file stays"), file, "the file stays if it is there");
+    same(
+        has("here and in"),
+        file && copy,
+        "both stay if both are there",
+    );
+    let copy_stays = words
+        .iter()
+        .any(|it| it.contains("Only the copy in") && it.contains(" stays"));
+    same(copy_stays, copy && !file, "the copy stays if it is there");
+
+    // What goes out, and what is still here.
+    let goes_out = matches!(
+        stage,
+        Some(SyncStage::UpToDate | SyncStage::Ready | SyncStage::Running)
+    );
+    let is_known = sync.is_some_and(|sync| sync.place.is_some());
+    same(
+        has("right away"),
+        goes_out && is_known && file && facts.often.is_some(),
+        "it goes out right away as long as the sync does not rest",
+    );
+    let ahead = sync.is_some_and(|sync| sync.ahead);
+    same(
+        has("on this Mac only"),
+        ahead && is_known && file && !moving,
+        "changes that were not sent are said",
+    );
+    let is_good = page.sync.as_ref().is_some_and(|row| row.sign == Sign::Good);
+    let is_from_today = sync.is_some_and(|sync| {
+        sync.last
+            .is_none_or(|last| last.date_naive() == facts.now.date_naive())
+    });
+    same(
+        is_good,
+        stage == Some(SyncStage::UpToDate) && is_known && !ahead && is_from_today,
+        "good is only what was synced today, with everything in it",
+    );
+    same(has("Up to date"), is_good, "and only that is up to date");
+
+    // The password, Touch ID and the key file.
+    let has_password = open.is_some_and(|open| open.has_password);
+    let (on, outdated) = (facts.stored.touch_id, facts.touch_id_is_outdated);
+    same(
+        has("Touch ID keeps working"),
+        has_password && on && !outdated,
+        "Touch ID goes on with a password that fits",
+    );
+    let old = "still has the old master password";
+    let told = words.iter().filter(|words| words.contains(old)).count();
+    if open.is_some() {
+        must(told == usize::from(has_password && outdated), "said once");
+    }
+    must(told == 0 || outdated, "it has the old one");
+    must(!has("Touch ID is off") || !on, "Touch ID is off");
+    must(
+        !has("Touch ID works") || (on && !outdated),
+        "Touch ID works",
+    );
+    let with_a_key_file = open.is_some_and(|open| open.key_file.is_some());
+    same(
+        has("not even with the password"),
+        has_password && facts.key_file_is_there && with_a_key_file,
+        "no word of a password there is not",
+    );
+    let sync_words = page.sync.as_ref().map(about).unwrap_or_default();
+    must(
+        !sync_words.contains("password") || has_password,
+        "no password",
+    );
+    must(
+        !sync_words.contains("key file") || with_a_key_file,
+        "no key file",
+    );
+    let is_done = matches!(facts.password_change, Some(PasswordChange::Done { .. }));
+    let old_password = sync.is_some_and(|sync| sync.old_password);
+    let shows_result = open.is_none() || has_password;
+    same(
+        has("still has the old one."),
+        is_done && old_password && copy && shows_result,
+        "the copy has the old password until it is synced",
+    );
+    same(has("With the next sync the copy"), copy, "the copy gets it");
+
+    // Nobody hears of a cloud that no vault is in.
+    let microsoft = facts.any_in_sharepoint;
+    must(!has("SharePoint") || microsoft, "no vault is in SharePoint");
+    must(!has("Microsoft") || microsoft, "no vault needs Microsoft");
+    let icloud = facts.place == Some(SyncProvider::ICloudDrive) || (facts.in_icloud && file);
+    must(!has("iCloud") || icloud, "nothing is in iCloud Drive");
+
+    // Every button leads somewhere, and what it gives away stands beside it.
+    let acts: Vec<Act> = rows(&page)
+        .iter()
+        .flat_map(|row| row.acts.clone())
+        .collect();
+    for act in &acts {
+        must(
+            leads_somewhere(*act, facts),
+            &format!("{act:?} does nothing"),
+        );
+    }
+    same(
+        acts.contains(&Act::Disconnect),
+        sync.is_some(),
+        "it can be ended",
+    );
+    let look = acts.contains(&Act::LookAtCost);
+    same(
+        look,
+        facts.cost().is_some(),
+        "what is asked can be looked at",
+    );
+    same(
+        has("DuckDuckGo, which then sees"),
+        acts.contains(&Act::GetIcons),
+        "who sees the websites stands beside the button",
+    );
+
+    // Nothing is said twice in the rows.
+    let texts = rows(&page)
+        .into_iter()
+        .flat_map(|row| [&row.about, &row.result]);
+    let often = page.often.iter().map(|often| &often.about);
+    let mut said: Vec<&str> = Vec::new();
+    for sentence in texts.chain(often).flatten().flat_map(|it| it.split(". ")) {
+        let sentence = sentence.trim_end_matches('.');
+        must(!said.contains(&sentence), "said twice");
+        said.push(sentence);
+    }
+}
+
+/// A sentence that is right in the usual case must not stay when it no longer
+/// is. So this goes through all combinations of the facts.
+#[test]
+fn no_page_says_what_is_not_so() {
+    let mut count = 0;
+    every_vault(|facts| {
+        check(facts);
+        count += 1;
+    });
+    assert!(count > 20_000, "{count}");
+}
+
+/// No page in either language has a hole in a sentence, two sentences without
+/// a space, or the same button twice.
 #[test]
 fn every_page_is_whole() {
     for language in [Language::English, Language::German] {
         shown_in::with(language, || {
-            for place in PLACES {
-                for stage in stages() {
-                    let mut facts = synced(place, stage);
-                    let open = facts.open.as_mut().unwrap();
-                    open.password_change = Some(PasswordChange::Running);
-                    open.key_file = Some("/keys/personal.keyx".into());
-                    for row in rows(&facts.page()) {
-                        let shown = format!("{} {}", row.name, about(row));
-                        assert!(!shown.contains("%{") && !shown.contains("  "), "{shown}");
-                        let mut labels: Vec<_> = row.acts.iter().map(|it| it.label()).collect();
-                        let count = labels.len();
-                        labels.dedup();
-                        assert_eq!(labels.len(), count, "{row:?}");
-                    }
+            let mut count = 0;
+            every_vault(|facts| {
+                count += 1;
+                if count % 13 != 0 {
+                    return;
                 }
-            }
+                let page = facts.page();
+                for words in all_words(facts, &page) {
+                    let whole = !words.is_empty()
+                        && !words.contains("%{")
+                        && !words.contains("  ")
+                        && words.trim() == words;
+                    assert!(whole, "{words:?}");
+                }
+                for row in rows(&page) {
+                    let mut labels: Vec<_> = row.acts.iter().map(|it| it.label()).collect();
+                    let count = labels.len();
+                    labels.dedup();
+                    assert_eq!(labels.len(), count, "{row:?}");
+                }
+            });
         });
     }
+}
+
+/// The step for a new password that was refused because of the lock says that
+/// nothing has changed, and what to do.
+#[test]
+fn a_refusal_behind_the_lock_says_what_still_opens_the_vault() {
+    let (field, said) = new_password::refused::<&str>(PasswordRefused::Locked, |it| it.into());
+    assert_eq!(field, None);
+    assert_eq!(
+        said,
+        "The vault is locked now. The password has not changed. Unlock it and try again."
+    );
 }

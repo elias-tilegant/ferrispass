@@ -139,6 +139,29 @@ fn a_keychain_that_refuses_leaves_touch_id_as_it_was(cx: &mut TestAppContext) {
     assert_eq!(app.keychain.entry_count(), 0);
 }
 
+/// It would only keep an empty password, and the key file opens the vault
+/// without a finger.
+#[gpui::test]
+fn a_vault_without_a_password_has_nothing_for_touch_id(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let vault = path("three");
+    app.state.update(cx, |state, _| {
+        let database = Database::new();
+        let snapshot = crate::keepass::repository::snapshot_from_database(&database);
+        let document = VaultDocument::new(database, snapshot, String::new().into(), None);
+        state.park_active();
+        state.open_for_test(vault.clone(), document.opened_without_password(true));
+        assert_eq!(state.has_password(&vault), Some(false));
+        assert_eq!(state.has_password(&path("one")), Some(true));
+        assert_eq!(state.has_password(&path("four")), None);
+    });
+    for password in ["", PASSWORD] {
+        let refused = app.turn_on("three", password, cx);
+        assert_eq!(refused, Err(TouchIdRefused::NoPassword));
+    }
+    assert!(!app.is_on("three", cx));
+}
+
 /// The item of before is gone when the new one is refused. The list on disk
 /// has to say so too.
 #[gpui::test]

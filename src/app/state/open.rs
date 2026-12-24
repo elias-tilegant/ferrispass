@@ -102,6 +102,11 @@ impl AppState {
         }
         self.rotate_auto_type_context();
 
+        // An older copy of the file is back in its place.
+        if result.is_ok() && matches!(self.biometric_attempt, BiometricAttempt::InFlight { .. }) {
+            self.note_touch_id_is_outdated(&path, false);
+        }
+
         // Track whether the unlock succeeded so we can fire post-open
         // side-effects (recents push, sync rebind) below - they need a
         // `&mut self` borrow that conflicts with the match arm.
@@ -641,6 +646,7 @@ impl AppState {
         }
         self.biometric_registry.remove(path);
         let _ = crate::biometric::registry::save(&self.biometric_registry);
+        self.forget_new_password_of(path);
         true
     }
 }
