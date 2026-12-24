@@ -360,7 +360,7 @@ fn unlock(samples: &Samples, wrong: bool, cx: &App) -> StartPage {
                 .pt(u(12.))
                 .flex()
                 .justify_center()
-                .child(verb("start-key-file", tr!("start.existing.key_file"))),
+                .child(verb("start-key-file", tr!("lock.key_file.use"))),
         )
 }
 

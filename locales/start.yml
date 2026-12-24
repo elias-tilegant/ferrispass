@@ -490,10 +490,8 @@ start:
     in_icloud:
       en: In iCloud Drive. It stays there, and an encrypted copy will be kept on this Mac.
       de: In iCloud Drive. Sie bleibt dort, und eine verschlüsselte Kopie kommt auf diesen Mac.
-    key_file:
-      en: Unlock with a key file
-      de: Mit Schlüsseldatei entsperren
-    # In its place while there is one, chosen or found beside the vault.
+    # In the place of "lock.key_file.use" while there is a key file, chosen or
+    # found beside the vault.
     no_key_file:
       en: Unlock without a key file
       de: Ohne Schlüsseldatei entsperren

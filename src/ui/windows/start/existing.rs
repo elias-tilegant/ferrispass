@@ -462,7 +462,7 @@ impl StartView {
         } else {
             self.verb(
                 "start-key-file",
-                tr!("start.existing.key_file"),
+                tr!("lock.key_file.use"),
                 |view, window, cx| view.choose_a_key_file(window, cx),
                 cx,
             )
