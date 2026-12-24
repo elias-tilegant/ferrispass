@@ -46,7 +46,7 @@
 //! - Rows that would read the same say what tells them apart: the folder
 //!   they are in, or the host they lead to.
 //! - The panel shows an entry without its notes and its protected custom
-//!   fields ([`shown_fields`]): neither reaches a row, the preview or the
+//!   fields ([`identifier_view`]): neither reaches a row, the preview or the
 //!   bar. Four answers also read the whole entry, each a yes or no: whether
 //!   it is a production system, which it is when the fields the row shows
 //!   say so or the whole entry does, whether it is a note, whether SAP GUI
@@ -101,24 +101,26 @@ use std::time::{Duration, Instant};
 
 use gpui::{Keystroke, SharedString};
 
-use crate::app::kinds::{self, EntryKind, SapRole, SapSystem, Sid};
+use crate::app::kinds::{self, EntryKind, RemoteAccess, RemoteProgram, SapRole, SapSystem};
 use crate::app::registry::{
     self, AsksFirst, CommandCtx, CommandId, Enablement, SelectedKind, Selection, Surface, UrlKind,
 };
-use crate::app::search::rank::is_named;
+use crate::app::search::rank::{identifier_view, names_exactly, sid_and_client};
+use crate::app::search::{start_of, whole};
 use crate::app::services::copy_clock::CopyShown;
 use crate::app::unlock::locked_panel::{
     ReturnGate, exact_hit_takes_return_at_once, return_accepted, row_was_seen,
 };
 use crate::app::{AppState, VaultStatus};
-use crate::domain::{Favicon, FaviconImage, VaultEntry, VaultSnapshot};
+use crate::domain::{FaviconImage, VaultEntry, VaultSnapshot};
 use crate::launch::{
     self,
-    sap::{KEY_CLIENT, KEY_HOST, KEY_USER, normalize_client},
+    sap::{KEY_CLIENT, KEY_USER, normalize_client},
 };
 use crate::ui::ds::components::{
     ActionKey, Actions, BarNotice, BarStatus, GivesWay, ListSelection, ResultsDrawn, RowInView,
-    RowParts, Shortcut, ThreadState, move_selection, select_by_number, without_password,
+    RowParts, Shortcut, ThreadState, move_selection, select_by_number, start_of_address,
+    without_password,
 };
 use crate::ui::shown::{joined, line};
 use crate::ui::vm::question::Question;
@@ -180,9 +182,11 @@ pub struct Hit {
 }
 
 impl Hit {
-    /// The row for `entry`, read from [`shown_fields`]: its notes and its
-    /// protected custom fields reach neither the row nor the bar. Four
-    /// answers also read the whole entry, protected fields included, each a
+    /// The row for `entry`, read from [`identifier_view`]: its notes and its
+    /// protected custom fields reach neither the row nor the bar. Of long
+    /// texts that is a copy of the start, and the row shows still less of
+    /// them: rows are made with every key. A copy takes its value from the
+    /// vault. Four answers also read the whole entry, protected fields included, each a
     /// yes or no that keeps no value of such a field:
     ///
     /// - Whether the entry is a production system: it is when the fields
@@ -205,8 +209,13 @@ impl Hit {
     ///   ([`signs_in_as`]). The bar names them only then, so it never
     ///   names a login other than the one the launch uses.
     fn new(entry: &VaultEntry, twins: usize, exact: bool, vault: &SharedString) -> Self {
-        let shown = cut(shown_fields(entry));
+        let mut shown = identifier_view(entry);
         let mut kind = kinds::classify(&shown, None);
+        shorten(&mut kind);
+        for text in [&mut shown.title, &mut shown.username] {
+            *text = line(text);
+        }
+        shown.url = start_of_address(&entry.url).to_string();
         let production = kind.is_production() || kinds::classify(entry, None).is_production();
         if production && let EntryKind::Sap(sap) = &mut kind {
             sap.role = Some(SapRole::Prd);
@@ -227,13 +236,13 @@ impl Hit {
             title: shown.title.clone().into(),
             user: shown.username.clone().into(),
             about: about(&kind, UrlKind::of(&shown.url), note),
-            address: shown_address(&shown.url),
+            address: shown_address(&entry.url),
             folder: shown
                 .group_path
                 .iter()
-                .map(|name| line(name.trim()))
+                .map(|name| line(start_of(name).trim()))
                 .collect(),
-            host: host(&shown, &kind),
+            host: host(&shown.url, &kind),
             parts: row_parts(&shown, &kind, note, vault),
             icon: match &kind {
                 EntryKind::Web(_) => shown.favicon.image.clone(),
@@ -359,8 +368,11 @@ fn signs_in_as(entry: &VaultEntry, client: &str, user: &str) -> bool {
             .find(|field| field.key == key)
             .map(|field| field.value.as_str())
     };
-    let launched_client =
-        field(KEY_CLIENT).map_or_else(String::new, |value| normalize_client(value.trim()));
+    // A row never shows the whole of a longer one.
+    let Some(launched_client) = whole(field(KEY_CLIENT).unwrap_or_default()) else {
+        return false;
+    };
+    let launched_client = normalize_client(launched_client.trim());
     let launched_user = field(KEY_USER)
         .filter(|value| !value.is_empty())
         .unwrap_or(entry.username.as_str());
@@ -392,7 +404,7 @@ fn role_word(role: SapRole) -> SharedString {
 /// of its own. This reads the whole entry, the notes and the protected fields
 /// too, and keeps only the answer.
 fn is_note(entry: &VaultEntry, kind: &EntryKind) -> bool {
-    let is_empty = |text: &str| text.trim().is_empty();
+    let is_empty = |text: &str| whole(text).is_some_and(|text| text.trim().is_empty());
     matches!(kind, EntryKind::Web(_))
         && !is_empty(&entry.notes)
         && is_empty(&entry.username)
@@ -416,16 +428,14 @@ fn kind_word(kind: &EntryKind, url: UrlKind, note: bool) -> SharedString {
     }
 }
 
-/// Where an entry of `kind` leads: the host of an SAP system or of a website.
-/// Empty for an address that is not one of a website, which may hold anything.
-fn host(entry: &VaultEntry, kind: &EntryKind) -> SharedString {
-    if let EntryKind::Sap(_) = kind {
-        let host = entry.custom_fields.iter().find(|f| f.key == KEY_HOST);
-        return host.map_or_else(SharedString::default, |host| {
-            host.value.trim().to_string().into()
-        });
+/// Where an entry of `kind` with the address `url` leads: the host of an SAP
+/// system or of a website. Empty for an address that is not one of a website,
+/// which may hold anything.
+fn host(url: &str, kind: &EntryKind) -> SharedString {
+    if let EntryKind::Sap(sap) = kind {
+        return sap.host.clone().unwrap_or_default().into();
     }
-    web_url(&entry.url)
+    web_url(url)
         .and_then(|url| url::Url::parse(&url).ok())
         .and_then(|url| url.host_str().map(|host| line(host).into()))
         .unwrap_or_default()
@@ -532,66 +542,6 @@ pub fn row_parts(
         parts = parts.vault(vault.clone());
     }
     parts
-}
-
-/// What the panel shows of an entry: everything but its notes and its
-/// protected custom fields. A protected `SAP_USER` or `SAP_SID` therefore
-/// counts as not set, as it does for the search, and never reaches a row's
-/// name or the bar. `Hit::new` reads the whole entry for four answers
-/// only, each a yes or no.
-///
-/// Built field by field, so neither is copied, and so a field added to
-/// `VaultEntry` does not compile here until someone decides whether the
-/// panel may read it.
-pub fn shown_fields(entry: &VaultEntry) -> VaultEntry {
-    let VaultEntry {
-        id,
-        title,
-        username,
-        url,
-        notes: _,
-        has_password,
-        password_length,
-        has_otp,
-        updated,
-        tags,
-        starred,
-        favicon,
-        strength,
-        group_path,
-        in_recycle_bin,
-        auto_type_enabled,
-        auto_type_windows,
-        custom_fields,
-    } = entry;
-    VaultEntry {
-        id: id.clone(),
-        title: title.clone(),
-        username: username.clone(),
-        url: url.clone(),
-        notes: String::new(),
-        has_password: *has_password,
-        password_length: *password_length,
-        has_otp: *has_otp,
-        updated: updated.clone(),
-        tags: tags.clone(),
-        starred: *starred,
-        // The icon only. The letter comes from the title and is not shown.
-        favicon: Favicon {
-            image: favicon.image.clone(),
-            ..Favicon::default()
-        },
-        strength: *strength,
-        group_path: group_path.clone(),
-        in_recycle_bin: *in_recycle_bin,
-        auto_type_enabled: *auto_type_enabled,
-        auto_type_windows: auto_type_windows.clone(),
-        custom_fields: custom_fields
-            .iter()
-            .filter(|field| !field.protected)
-            .cloned()
-            .collect(),
-    }
 }
 
 /// What the bar says after a copy or a key, until the selection or the query
@@ -1898,103 +1848,39 @@ impl Login<'_> {
     }
 }
 
-/// `shown` with as much of each text as a line has room for ([`line`]): a row
-/// is drawn as a whole in every frame. A copy takes its value from the vault.
-/// The address and the names of the folders stay as they are.
-fn cut(mut shown: VaultEntry) -> VaultEntry {
-    let fields = shown.custom_fields.iter_mut().map(|field| &mut field.value);
-    let texts = [&mut shown.title, &mut shown.username];
-    for text in texts.into_iter().chain(&mut shown.tags).chain(fields) {
+/// Cuts the texts of a kind to what a line has room for ([`line`]): a row is
+/// drawn as a whole in every frame.
+fn shorten(kind: &mut EntryKind) {
+    let texts = match kind {
+        EntryKind::Sap(SapSystem {
+            sid: _,
+            client,
+            role: _,
+            line,
+            host,
+            instance,
+            user,
+            lang,
+            source: _,
+        }) => vec![client, line, host, instance, user, lang],
+        EntryKind::Remote(RemoteAccess {
+            program: Some(RemoteProgram::Other(name)),
+            source: _,
+        }) => {
+            *name = line(name);
+            Vec::new()
+        }
+        EntryKind::Remote(_) | EntryKind::Web(_) => Vec::new(),
+    };
+    for text in texts.into_iter().flatten() {
         *text = line(text);
     }
-    shown
 }
 
 /// An address for the preview. A password in it is taken out before the
 /// address is cut: without the `@` behind it nobody could tell it is one.
 fn shown_address(url: &str) -> SharedString {
-    line(&without_password(url.trim())).into()
-}
-
-/// Whether `query` names `entry` exactly, the way the search puts such an
-/// entry first: its whole title, or the SID and client of the SAP system it
-/// names, read without its notes and its protected fields. Neither case nor
-/// runs of whitespace count. When the SID and the client come from the
-/// title, the title has to be them and nothing else, or them and one role
-/// word: "NHP 100" and "NHP 100 PRD" name NHP 100, "NHP 100 Nordhafen alt"
-/// does not, unless its fields name it.
-///
-/// The search keeps this rule to itself, in a module the panel cannot reach,
-/// and lists the panel's rows without their tiers.
-/// `names_exactly_as_the_search_does` in `app::search::panel` holds the two
-/// together.
-pub fn names_exactly(entry: &VaultEntry, query: &str) -> bool {
-    let query = normalize(query);
-    if query.is_empty() {
-        return false;
-    }
-    if is_named(&entry.title, &query) {
-        return true;
-    }
-    if !query.contains(' ') {
-        return false;
-    }
-    system_named(&shown_fields(entry)).is_some_and(|system| system == query)
-}
-
-/// "nhp 100" for the SAP system `entry` names, read from its fields, or
-/// from its title when the title names only the system.
-fn system_named(entry: &VaultEntry) -> Option<String> {
-    let identifier = sid_and_client(&kinds::classify(entry, None))?;
-    let Some((sid, client)) = kinds::title_pattern(&entry.title) else {
-        return Some(identifier);
-    };
-    if identifier == identifier_of(&sid, &client)
-        && names_only_the_system(&entry.title, &sid, &client)
-    {
-        return Some(identifier);
-    }
-    let fields_only = VaultEntry {
-        title: String::new(),
-        ..entry.clone()
-    };
-    sid_and_client(&kinds::classify(&fields_only, None))
-}
-
-/// Whether `title` is `sid` and `client` and nothing else, or followed by
-/// one role word.
-fn names_only_the_system(title: &str, sid: &Sid, client: &str) -> bool {
-    let mut words = title.split_whitespace();
-    words.next() == Some(sid.as_str())
-        && words.next() == Some(client)
-        && words
-            .next()
-            .is_none_or(|role| SapRole::parse(role).is_some())
-        && words.next().is_none()
-}
-
-fn sid_and_client(kind: &EntryKind) -> Option<String> {
-    let EntryKind::Sap(kinds::SapSystem {
-        sid: Some(sid),
-        client: Some(client),
-        ..
-    }) = kind
-    else {
-        return None;
-    };
-    Some(identifier_of(sid, client))
-}
-
-fn identifier_of(sid: &Sid, client: &str) -> String {
-    normalize(&format!("{} {client}", sid.as_str()))
-}
-
-/// Lowercase words joined by single spaces.
-fn normalize(text: &str) -> String {
-    text.split_whitespace()
-        .map(str::to_lowercase)
-        .collect::<Vec<_>>()
-        .join(" ")
+    line(&without_password(whole(url).map_or(url, str::trim))).into()
 }
 
 /// The most characters of a name read from the disk the panel shows.
@@ -2003,13 +1889,15 @@ pub const NAME_MAX: usize = 60;
 /// `text` as the panel may show a name it read from the disk, such as a
 /// vault's file name: without control characters and the characters that
 /// turn the writing direction, and cut after [`NAME_MAX`] characters. The
-/// open panel and the locked panel both show names through it.
+/// open panel and the locked panel both show names through it. It looks only
+/// at the start of a long text: there can be a hundred million characters that
+/// are left out.
 pub fn display_untrusted(text: &str) -> SharedString {
-    let mut chars = text
+    let mut chars = start_of(text)
         .chars()
         .filter(|c| !c.is_control() && !turns_direction(*c));
     let mut shown: String = chars.by_ref().take(NAME_MAX).collect();
-    if chars.next().is_some() {
+    if chars.next().is_some() || whole(text).is_none() {
         shown.push('\u{2026}');
     }
     shown.into()
@@ -2056,6 +1944,7 @@ pub fn web_url(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::CustomField;
 
     /// Every row is drawn as a whole in every frame, and a text in a vault can
     /// have a hundred million letters.
@@ -2086,13 +1975,104 @@ mod tests {
     fn a_cut_address_shows_no_password() {
         for length in [1, 500, 5_000] {
             let password = "secret".repeat(length);
+            for url in [
+                format!("https://ida:{password}@example.com/"),
+                // A `/` in a password typed by hand, and an `@`.
+                format!("https://ida:ge/{password}@example.com/"),
+                format!("https://ida:ge@{password}@example.com/"),
+                format!("https://ida:20/{password}@example.com/"),
+                format!("ida:{password}@example.com"),
+                format!("https://{password}:{password}@example.com"),
+            ] {
+                let entry = VaultEntry {
+                    url,
+                    ..VaultEntry::default()
+                };
+                let hit = Hit::new(&entry, 0, false, &"Vault".into());
+                let (address, host) = (&hit.address, &hit.host);
+                let user_is_shown = entry.url.starts_with("https://secret") && length < 5_000;
+                assert!(user_is_shown || !address.contains("secret"), "{address}");
+                assert!(!host.contains("secret"), "{host}");
+            }
+        }
+    }
+
+    /// Rows are made with every key, for every entry that is found. Reading
+    /// what no row shows would stop the window. How long a row takes here says
+    /// nothing, only that two hundred times the text takes no longer.
+    #[test]
+    fn a_row_costs_the_same_however_long_the_texts_are() {
+        let best_of_ten = |letters: usize| {
+            let long = "\u{e4} ".repeat(letters);
             let entry = VaultEntry {
-                url: format!("https://ida:{password}@example.com/"),
+                title: long.clone(),
+                username: long.clone(),
+                url: format!("https://example.com/{long}"),
+                tags: vec![long.clone(); 2],
+                group_path: [long.as_str().into(), " ".repeat(3 * letters).into()].into(),
+                custom_fields: ["SAP_HOST", "SAP_CLIENT", "Comment"]
+                    .map(|key| CustomField {
+                        key: key.into(),
+                        value: long.clone(),
+                        protected: false,
+                    })
+                    .into(),
                 ..VaultEntry::default()
             };
-            let hit = Hit::new(&entry, 0, false, &"Vault".into());
-            assert!(!hit.address.contains("secret"), "{length}");
-        }
+            let row = || {
+                let start = Instant::now();
+                Hit::new(&entry, 0, names_exactly(&entry, "a b"), &"Vault".into());
+                start.elapsed()
+            };
+            (0..10).map(|_| row()).min().expect("ten rounds")
+        };
+        let (long, longer) = (best_of_ten(10_000), best_of_ten(2_000_000));
+        assert!(longer < 4 * long, "{longer:?} instead of {long:?}");
+    }
+
+    /// The search and the row read one start of a text, and the row reads it
+    /// before it is cut to what it shows.
+    #[test]
+    fn a_row_and_the_search_agree_about_the_kind() {
+        let far = "word ".repeat(1_000);
+        let remote = VaultEntry {
+            title: format!("{far}VPN"),
+            ..VaultEntry::default()
+        };
+        let hit = Hit::new(&remote, 0, false, &"Vault".into());
+        assert!(matches!(hit.kind, EntryKind::Remote(_)));
+
+        let field = |key: &str, value: String| CustomField {
+            key: key.into(),
+            value,
+            protected: false,
+        };
+        let system = VaultEntry {
+            username: "u".repeat(5_000),
+            custom_fields: vec![
+                field("SAP_SID", format!("{}NHP", " ".repeat(2_000))),
+                field("SAP_CLIENT", "100".into()),
+            ],
+            ..VaultEntry::default()
+        };
+        let hit = Hit::new(&system, 0, false, &"Vault".into());
+        assert!(hit.production, "NHP is a production system");
+        assert!(!hit.login_as_shown, "the row does not show the whole user");
+        let EntryKind::Sap(sap) = &hit.kind else {
+            panic!("the fields name a system");
+        };
+        assert!(sap.user.as_ref().is_some_and(|user| user.len() < 1_100));
+    }
+
+    #[test]
+    fn of_a_name_without_a_letter_only_the_start_is_looked_at() {
+        assert_eq!(display_untrusted("\n\u{202e}Vault"), "Vault");
+        let blanks = "\n".repeat(20_000);
+        assert_eq!(display_untrusted(&format!("{blanks}Vault")), "\u{2026}");
+        assert_eq!(
+            display_untrusted(&format!("Vault{blanks}")),
+            "Vault\u{2026}"
+        );
     }
 
     #[test]

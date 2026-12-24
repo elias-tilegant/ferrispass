@@ -46,6 +46,7 @@ use super::keycap::{keys_text, parse_keys};
 use super::otp::{MASKED_CODE, announced_seconds, ring_canvas, seconds_color, seconds_text};
 use super::secret_field::{MASK, copy_glyph};
 use super::{AccessibilityId, CopyState, OtpSize};
+use crate::app::search::{start_of, whole};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::{ColorSet, dimension};
@@ -249,7 +250,39 @@ const LEFT_OUT: &str = "\u{2026}";
 /// forgive. A backslash ends the host for a browser, but not in an address
 /// such as `smb://CORP\nora:geheim@files.example`, and someone who types a
 /// domain in front of the user name means the same in any address.
+///
+/// Of a very long address it is the start ([`start_of_address`]). What is cut
+/// off may hold one more `@`, so the start is read as if one came next.
 pub fn without_password(address: &str) -> String {
+    let start = start_of_address(address);
+    if start.len() == address.len() {
+        return without_password_in(address);
+    }
+    let shown = without_password_in(&format!("{start}@"));
+    let shown = shown.strip_suffix(LEFT_OUT).unwrap_or(&shown);
+    let shown = shown.strip_suffix('@').unwrap_or(shown);
+    format!("{shown}{LEFT_OUT}")
+}
+
+/// As much of an address as a window looks at. When that would end in front of
+/// the end of the host, it is the scheme alone: what stands there can be the
+/// start of a password, and nobody could tell.
+pub(crate) fn start_of_address(address: &str) -> &str {
+    if whole(address).is_some() {
+        return address;
+    }
+    let start = start_of(address);
+    let scheme = scheme_length(start);
+    let host = scheme + slashes(&start[scheme..]);
+    let browsed = opens_in_a_browser(&start[..scheme]);
+    if start[host..].contains(|c| ends_the_host(c, browsed)) {
+        start
+    } else {
+        &start[..host]
+    }
+}
+
+fn without_password_in(address: &str) -> String {
     let scheme = scheme_length(address);
     let start = scheme + slashes(&address[scheme..]);
     let rest = &address[start..];

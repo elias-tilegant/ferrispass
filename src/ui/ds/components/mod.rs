@@ -88,6 +88,7 @@ pub use chip::{Chip, ChipTone};
 pub use copy_thread::{CopyThread, ThreadState};
 pub use custom_icon::CustomIcon;
 pub use ferris::{BreathPhase, Ferris, LOCK_SCREEN_WIDTH, WakeUp};
+pub(crate) use field_card::start_of_address;
 pub use field_card::{FieldCard, without_password};
 pub use fitted_text::{FittedText, GivesWay};
 pub use otp::{OtpRing, OtpSize};

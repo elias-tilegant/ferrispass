@@ -185,7 +185,26 @@ impl<'a> GroupScores<'a> {
 /// a hundred million, which a small file can hold, would stop the window with
 /// every key.
 pub(crate) fn start_of(text: &str) -> &str {
-    &text[..text.floor_char_boundary(10_000)]
+    &text[..text.floor_char_boundary(START)]
+}
+
+const START: usize = 10_000;
+
+/// The text, if [`start_of`] cuts nothing off. What was cut can go on with
+/// anything, so it is not the same as another text.
+pub(crate) fn whole(text: &str) -> Option<&str> {
+    (text.len() <= START).then_some(text)
+}
+
+/// [`start_of`] for the tags of an entry, which count as one text: all of them
+/// together are no longer than that.
+pub(crate) fn start_of_tags(tags: &[String]) -> impl Iterator<Item = &str> {
+    let mut room = START;
+    tags.iter().map_while(move |tag| {
+        let start = (room > 0).then(|| &tag[..tag.floor_char_boundary(room)]);
+        room = room.saturating_sub(tag.len() + 1);
+        start
+    })
 }
 
 fn searched(text: &str) -> String {
@@ -247,11 +266,7 @@ fn build_haystacks(entry: &VaultEntry) -> Haystacks {
         url_host: extract_host(&url),
         url_full: url,
         username: searched(&entry.username),
-        tags: entry
-            .tags
-            .iter()
-            .map(|t| searched(t))
-            .collect::<Vec<String>>(),
+        tags: start_of_tags(&entry.tags).map(str::to_lowercase).collect(),
     }
 }
 
@@ -903,6 +918,31 @@ mod tests {
         let start = std::time::Instant::now();
         assert!(ranked_entries(&snapshot, "github").is_empty());
         assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    }
+
+    /// An entry can have a hundred thousand tags, and each of them is compared
+    /// with each word of a query.
+    #[test]
+    fn many_tags_count_as_one_long_text() {
+        let tags = |count: usize| {
+            let filler = (0..count).map(|number| format!("tag{number:06}"));
+            let mut entry = entry("a", "Login");
+            entry.tags = filler.chain(["github".into()]).collect();
+            entry
+        };
+        assert_eq!(
+            ids(&ranked_entries(&snapshot(vec![tags(900)]), "github")),
+            ["a"]
+        );
+        assert!(ranked_entries(&snapshot(vec![tags(1_000)]), "github").is_empty());
+
+        let tags = ["a".repeat(9_996), "\u{e4}\u{e4}".into(), "b".into()];
+        let looked_at: Vec<usize> = start_of_tags(&tags).map(str::len).collect();
+        assert_eq!(looked_at, [9_996, 2], "cut between two letters");
+        assert_eq!(
+            start_of_tags(&["a".repeat(20_000)]).next().map(str::len),
+            Some(10_000)
+        );
     }
 
     #[test]
