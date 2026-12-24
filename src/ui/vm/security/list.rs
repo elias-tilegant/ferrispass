@@ -46,10 +46,11 @@ pub struct First {
     pub verb: SharedString,
 }
 
-/// What went wrong and what becomes of it, as everywhere in the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnsavedVault {
+    /// Its name.
     pub title: SharedString,
+    /// What went wrong and what becomes of it, as everywhere in the window.
     pub why: SharedString,
 }
 
@@ -198,24 +199,18 @@ impl Files {
     fn of(state: &AppState, health: &VaultHealth<'_>) -> Self {
         let states = || {
             let vaults = health.vaults.iter();
-            vaults.map(|vault| state.file_state(vault.id))
+            vaults.map(|vault| (vault, state.file_state(vault.id)))
         };
-        let unsaved = states().filter_map(|file| match file {
-            Some(FileState::Failed(trouble)) => Some(trouble),
+        let unsaved = states().filter_map(|(vault, file)| match file {
+            Some(FileState::Failed(trouble)) => Some(UnsavedVault {
+                title: vault_name(vault.path),
+                why: not_saved(trouble, false).in_full(),
+            }),
             _ => None,
         });
         Self {
-            saving: states().any(|file| file == Some(FileState::Writing)),
-            unsaved: unsaved
-                .map(|trouble| {
-                    let not_saved = not_saved(trouble, false);
-                    let why = [not_saved.still_here, Some(not_saved.next)];
-                    UnsavedVault {
-                        title: not_saved.said,
-                        why: notice::sentences(why),
-                    }
-                })
-                .collect(),
+            saving: states().any(|(_, file)| file == Some(FileState::Writing)),
+            unsaved: unsaved.collect(),
         }
     }
 
@@ -452,7 +447,16 @@ pub(super) fn beside(
         (_, Some(progress @ Progress::NotSaved(_))) | (None, Some(progress)) => {
             notice::after_a_new_password(health, at, progress, next(items, key))
         }
-        (Some(finding), _) => notice::of(health, finding, around, saved.is_some()),
+        // The old date is there whatever the new password is, so it does not
+        // say that nothing else is left before that is known.
+        (Some(finding), Some(progress @ (Progress::Saving | Progress::Checking)))
+            if notice::is_only_a_date(health, finding) =>
+        {
+            notice::after_a_new_password(health, at, progress, next(items, key))
+        }
+        (Some(finding), progress) => {
+            notice::of(health, finding, around, progress == Some(Progress::Done))
+        }
         // Every row has one of the two.
         (None, None) => return overview(),
     };
@@ -473,12 +477,13 @@ fn rows(items: &[Item]) -> impl Iterator<Item = &Row> {
     })
 }
 
-/// The entry to go on with after `key`: the next in the list that still needs
-/// care, from the top again after the last one.
+/// The entry to go on with after `key`: the next other one in the list that
+/// still needs care, from the top again after the last one.
 fn next(items: &[Item], key: &EntryInVault) -> Option<(EntryInVault, SharedString)> {
     let behind = rows(items).skip_while(|row| row.key != *key);
     let mut from_here = behind.chain(rows(items));
-    let next = from_here.find(|row| row.state == RowState::NeedsCare && !row.hidden);
+    let next =
+        from_here.find(|row| row.state == RowState::NeedsCare && !row.hidden && row.key != *key);
     next.map(|row| (row.key.clone(), row.title.clone()))
 }
 

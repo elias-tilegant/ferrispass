@@ -781,6 +781,42 @@ fn after_a_new_password_only_the_old_date_is_left() {
     );
 }
 
+/// Until the new password is in the file and judged, nobody knows that the
+/// date is all that is left. This one is weak, so it is not.
+#[gpui::test]
+fn the_old_date_waits_until_the_new_password_is_known(cx: &mut TestAppContext) {
+    let expired = Held {
+        expires: Some(-3),
+        ..held("NHP 100", STRONG[0])
+    };
+    let entries = [expired, held("Shop", "monkey12")];
+    let state = cx.new(|_| opened(&vault("weak-and-old"), &entries));
+    let mut page = state.read_with(cx, |state, _| page(state));
+    state.update(cx, |state, cx| {
+        select(&mut page, state, "NHP 100");
+        let shop = row(&page, "Shop").key.clone();
+        change(state, &mut page, "NHP 100", "qwertz99");
+        // The page goes on with another entry, and not with the same one.
+        let checking = ["Checking the new password …", ">> Continue with Shop"];
+        page.refresh(state, &around());
+        assert_eq!(beside_entry(&page), checking);
+        assert_eq!(notice(&page).tone, Tone::Underway);
+
+        change(state, &mut page, "NHP 100", "qwertz88");
+        state.hide_notice(&shop, true, cx).expect("hidden");
+        page.refresh(state, &around());
+        assert_eq!(beside_entry(&page), ["Saving the new password …"]);
+        assert_eq!(notice(&page).tone, Tone::Underway);
+
+        state.save_for_test(shop.vault);
+        state.estimate_for_test(usize::MAX);
+        page.refresh(state, &around());
+        let said = beside_entry(&page);
+        assert_eq!(said[0], "Password expired 3 days ago");
+        assert_eq!(said.last().expect("a line"), ">> Change password");
+    });
+}
+
 #[test]
 fn saved_is_said_only_when_it_is_in_the_file() {
     let path = vault("not-in-the-file");
@@ -809,7 +845,10 @@ fn saved_is_said_only_when_it_is_in_the_file() {
     page.refresh(&state, &around());
     let lines = overview(&page);
     assert_eq!(lines[0], "Nothing else to do");
-    assert!(lines[2].starts_with("! Not saved."), "{lines:?}");
+    assert!(
+        lines[2].starts_with("! not-in-the-file Not saved."),
+        "{lines:?}"
+    );
     assert_eq!(lines.len(), 3, "nothing is called done: {lines:?}");
 
     // The next try goes through.
@@ -882,6 +921,24 @@ fn nothing_is_called_done_while_a_vault_is_not_in_its_file() {
     let lines = overview(&page);
     assert_eq!(lines[0], "Nothing else to do");
     assert!(!lines.iter().any(|line| line.starts_with('+')), "{lines:?}");
+}
+
+/// With several open vaults "Not saved" alone does not say where.
+#[test]
+fn the_overview_names_each_vault_that_was_not_saved() {
+    let mut state = AppState::default();
+    let vaults = ["private", "team", "shared"];
+    let ids = vaults.map(|name| state.open_in_front_for_test(&vault(name), database(&[])));
+    state.fail_vault_save_for_test(ids[0]);
+    state.fail_vault_save_for_test(ids[1]);
+    let page = page(&state);
+    let lines = overview(&page);
+    let named = |line: &&String| line.starts_with("! ");
+    let mut named: Vec<_> = lines.iter().filter(named).collect();
+    named.sort();
+    assert_eq!(named.len(), 2, "{lines:?}");
+    assert!(named[0].starts_with("! private Not saved."), "{lines:?}");
+    assert!(named[1].starts_with("! team Not saved."), "{lines:?}");
 }
 
 /// Weak again, and that is known, but another vault that has just been

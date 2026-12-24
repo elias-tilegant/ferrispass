@@ -474,7 +474,7 @@ impl Visitor {
                 );
             }
         }
-        if let Beside::Entry { notice, .. } = &vm.beside
+        if let Beside::Entry { key, notice, .. } = &vm.beside
             && let Some(MainVerb {
                 action: MainAction::GoOn(next),
                 ..
@@ -484,6 +484,7 @@ impl Visitor {
                 open.contains_key(next),
                 "it goes on with one that needs care"
             );
+            assert_ne!(next, key, "and not with the same one");
         }
     }
 
