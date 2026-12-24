@@ -582,15 +582,14 @@ fn is_same(version: &Entry, other: &Entry) -> bool {
         && version.fields == other.fields
 }
 
-/// The versions in `now` that are newer than all of these. The oldest ones may
-/// have made room for them.
-fn added<'a>(old: &Option<History>, now: &'a Option<History>) -> Vec<&'a Entry> {
-    let old: Vec<&Entry> = versions(old).collect();
-    let mut now: Vec<&Entry> = versions(now).collect();
-    let is_old = |at: &usize| old.starts_with(&now[*at..]);
-    let new = (0..now.len()).find(is_old).unwrap_or(now.len());
-    now.truncate(new);
-    now
+/// The versions in `now` that were not there before. A full list has given up
+/// others for them, and not always the last ones.
+pub(super) fn added<'a>(old: &Option<History>, now: &'a Option<History>) -> Vec<&'a Entry> {
+    let mut old: Vec<&Entry> = versions(old).collect();
+    // Of two that are the same, the newer one is the one that was added.
+    let oldest_first = versions(now).rev();
+    let new = oldest_first.filter(|version| takes(&mut old, |it| is_same(it, version)).is_none());
+    new.collect()
 }
 
 /// Takes out one such version. An entry can be the same as it was once, so each
@@ -600,7 +599,7 @@ fn takes<T>(from: &mut Vec<T>, is_it: impl Fn(&T) -> bool) -> Option<T> {
     Some(from.remove(at))
 }
 
-fn history_of(oldest_first: impl Iterator<Item = Entry>) -> History {
+pub(super) fn history_of(oldest_first: impl Iterator<Item = Entry>) -> History {
     let mut history = History::default();
     // Each is added in front of the others.
     oldest_first.for_each(|version| history.add_entry(version));
