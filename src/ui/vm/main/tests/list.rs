@@ -517,6 +517,22 @@ fn recently_used_stays_put_while_an_entry_is_selected() {
     assert_eq!(window.titles(), ["Postfach", "NHP 100"]);
 }
 
+/// The name of a network stands under its title. A protected one is as hidden
+/// there as on its page.
+#[test]
+fn a_network_says_its_name_unless_that_is_protected() {
+    let window = open(vault(|root| {
+        let network = |title: &str| new(title).password("pw");
+        network("Zuhause").field("SSID", "Gartenweg-7").add(root);
+        network("Garten").secret("SSID", "Laube-3").add(root);
+    }));
+    for (title, line) in [("Zuhause", Some("Gartenweg-7")), ("Garten", None)] {
+        let row = window.first_row(title);
+        assert_eq!(row.kind, ListKind::Wifi, "{title}");
+        assert_eq!(row.second_line.as_deref(), line, "{title}");
+    }
+}
+
 #[test]
 fn a_private_vault_reads_as_well_as_a_consultants() {
     in_german(|| {
