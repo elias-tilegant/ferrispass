@@ -49,6 +49,7 @@ mod vault;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Global,
@@ -63,7 +64,7 @@ use crate::app::actions::{LockVault, SETTINGS_CONTEXT, SettingsSelect};
 use crate::app::services::settings::{SettingsEvent, SettingsStore};
 use crate::app::services::{menubar, shortcuts};
 use crate::app::{AppState, RemovalRefused, VaultStatus};
-use crate::platform::minimized;
+use crate::platform::{minimized, on_display};
 use crate::tr;
 use crate::ui::AppShell;
 use crate::ui::ds::ActiveTokens as _;
@@ -79,6 +80,9 @@ use steps::{Fields, Step, Wrong};
 /// How large the window is, and how wide its sidebar, in points.
 const SIZE: (f32, f32) = (800., 660.);
 const SIDEBAR: f32 = 208.;
+
+/// Longer than a window takes on its way to the Dock.
+const TO_THE_DOCK: Duration = Duration::from_secs(1);
 
 /// A page of the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -179,14 +183,19 @@ pub(crate) fn close_in_front(cx: &mut App) -> bool {
     })
 }
 
-/// ⌘M.
+/// ⌘M. The Dock shows the last picture that was drawn, so the window goes
+/// there after the one without the password.
 pub(crate) fn minimize_in_front(cx: &mut App) -> bool {
     in_front(cx, |window, cx| {
         let view = cx.try_global::<SettingsWindow>();
         if let Some(view) = view.map(|open| open.view.clone()) {
             let _ = view.update(cx, |view, cx| view.put_passwords_away(window, cx));
         }
-        minimized::minimize(window);
+        // What waits for the next frame runs before that one is drawn, and
+        // what waits for the one after it when it has been.
+        window.on_next_frame(|window, _| {
+            window.on_next_frame(|window, _| minimized::minimize(window));
+        });
     })
 }
 
@@ -343,8 +352,15 @@ impl SettingsView {
             }),
             // The yellow button. ⌘M comes through `minimize_in_front`.
             cx.observe_window_visibility(window, |view, visibility, window, cx| {
-                if visibility == WindowVisibility::Hidden && minimized::is_minimized(&title()) {
-                    view.put_passwords_away(window, cx);
+                if visibility == WindowVisibility::Hidden && !view.is_in_the_dock(window, cx) {
+                    // Only once it has got there may macOS say so.
+                    cx.spawn_in(window, async move |view, cx| {
+                        cx.background_executor().timer(TO_THE_DOCK).await;
+                        let _ = view.update_in(cx, |view, window, cx| {
+                            view.is_in_the_dock(window, cx);
+                        });
+                    })
+                    .detach();
                 }
             }),
             // A button can go while it has the keyboard. The keys of the
@@ -374,6 +390,15 @@ impl SettingsView {
         };
         window.focus(&view.places_focus, cx);
         view
+    }
+
+    /// Whether the window is in the Dock. If it is, the passwords go.
+    fn is_in_the_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let is_there = minimized::is_minimized(&title());
+        if is_there {
+            self.put_passwords_away(window, cx);
+        }
+        is_there
     }
 
     /// Something in the app has changed. What is unfolded in a row that is
@@ -485,7 +510,7 @@ impl SettingsView {
     }
 
     /// The window takes the size of a new text size, and the buttons of macOS
-    /// the place they have in it.
+    /// the place they have in it. It stays on its display.
     fn fit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text_size = cx.ds().text_size;
         if std::mem::replace(&mut self.fits, text_size) == text_size {
@@ -494,6 +519,10 @@ impl SettingsView {
         window.defer(cx, move |window, cx| {
             window.resize(size_for(text_size, room(window.display(cx))));
             window.set_traffic_light_position(buttons_at(true, text_size));
+            // GPUI hands the size to macOS a moment later, in the order in
+            // which such things were asked for.
+            cx.spawn(async |_| on_display::keep_on_display(&title()))
+                .detach();
         });
     }
 

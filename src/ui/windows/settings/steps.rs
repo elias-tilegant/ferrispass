@@ -335,11 +335,14 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.wrong = Some(Wrong { field, words });
-        let input = self.fields.password(field.unwrap_or(Field::Current));
-        input.update(cx, |input, cx| {
-            input.focus(window, cx);
-            input.select_all(window, cx);
-        });
+        // What is about none of them stands under the last one, and the
+        // keyboard stays beside it.
+        if let Some(field) = field {
+            self.fields.password(field).update(cx, |input, cx| {
+                input.focus(window, cx);
+                input.select_all(window, cx);
+            });
+        }
         cx.notify();
     }
 

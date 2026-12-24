@@ -37,14 +37,16 @@ impl SettingsView {
         let fields = FIELDS.map(|(id, field)| {
             let label = field.label();
             let drawn = self.password_field(id, field, label.clone(), window, cx);
+            let wrong = self.wrong_at(Some(field));
             let drawn = div()
                 .pt(u(dimension::SPACE_12))
-                .child(drawn.label(label).error(self.wrong_at(Some(field))));
-            InView::new((id, 0usize), &self.scroll, drawn)
+                .child(drawn.label(label).error(wrong.clone()));
+            InView::new((id, 0usize), &self.scroll, drawn).says(wrong)
         });
-        let about_all = self
-            .wrong_at(None)
-            .map(|words| RowNote::new("password-wrong", NoteSign::Bad, words));
+        let about_all = self.wrong_at(None).map(|words| {
+            let note = RowNote::new("password-wrong", NoteSign::Bad, words.clone());
+            InView::new("password-wrong-note", &self.scroll, note).says(Some(words))
+        });
         let change = Button::primary("password-change", new_password::change())
             .size(ButtonSize::Capsule32)
             .on_click(cx.listener(|view, _, window, cx| view.send(window, cx)));

@@ -166,6 +166,60 @@ fn the_form_comes_along_in_a_small_window(cx: &mut TestAppContext) {
     }
 }
 
+/// The form unfolds from its top, and what is wrong with it can be read where
+/// the keyboard is, at the end of it.
+#[gpui::test]
+fn the_form_and_its_errors_are_seen_in_a_small_window(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    app.open(cx, vault("Work"));
+    let small = size_for(TEXT_SIZE_STANDARD, Some(size(px(1024.), px(340.))));
+    see(cx).simulate_resize(small);
+    cx.run_until_parked();
+    let settle = |cx: &mut TestAppContext| {
+        for _ in 0..2 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            with(cx, |_, window, _| window.refresh());
+            cx.run_until_parked();
+        }
+        with(cx, |view, _, _| view.scroll.bounds())
+    };
+    press_on(cx, &Stop::Act(vault_vm::Act::ChangePassword));
+    let view = settle(cx);
+    let form = see(cx).debug_bounds("fp-unfolds").expect("the form");
+    assert!(form.size.height > view.size.height, "no room for all of it");
+    assert!(form.top() > view.top(), "{form:?} in {view:?}");
+    let is_seen = |what: &str, cx: &mut TestAppContext| {
+        settle(cx);
+        let note = see(cx).debug_bounds("fp-row-note").expect("the error");
+        assert!(
+            note.top() >= view.top() && note.bottom() <= view.bottom(),
+            "{what}: {note:?} in {view:?}"
+        );
+    };
+    // Somebody has looked at the rows above meanwhile.
+    let look_up = |cx: &mut TestAppContext| {
+        with(cx, |view, _, _| {
+            view.scroll.set_offset(point(px(0.), px(0.)));
+        });
+        settle(cx);
+    };
+    for text in [PASSWORD, "wide awake gravel"] {
+        write(cx, text);
+        press(cx, "enter");
+    }
+    write(cx, "wide awake pebble");
+    look_up(cx);
+    press(cx, "enter");
+    is_seen("at a field", cx);
+    look_up(cx);
+    with(cx, |view, window, cx| {
+        view.is_wrong(None, "Not now.".into(), window, cx);
+    });
+    is_seen("about all of them", cx);
+}
+
 /// A finger goes down on the page of one vault. When it comes up, the next
 /// picture has the same button in the same place, on the page of another.
 #[gpui::test]
