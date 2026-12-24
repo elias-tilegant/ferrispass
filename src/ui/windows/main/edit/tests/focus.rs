@@ -25,6 +25,15 @@ impl App {
             .expect("the window")
     }
 
+    /// Takes the keyboard out of the fields, to a word in the head.
+    pub(super) fn is_beside_the_fields(&self, cx: &mut TestAppContext) {
+        self.with(cx, |view, window, cx| {
+            let editor = view.editor.as_ref().expect("open");
+            window.focus(&editor.focus.place, cx);
+        });
+        assert!(!self.is_in_a_field(cx));
+    }
+
     fn take_back(&self, cx: &mut TestAppContext, field: impl Into<FormField>) {
         let field = field.into();
         self.with(cx, |view, window, cx| view.take_back(&field, window, cx));
@@ -55,6 +64,8 @@ fn the_keyboard_stays_in_the_form(cx: &mut TestAppContext) {
         Key::OwnValue(number) => Key::OwnValue(number),
         _ => Key::OwnValue(pin),
     };
+    // Its cross has the keyboard, and goes with it.
+    app.is_beside_the_fields(cx);
     app.with(cx, |view, window, cx| view.remove_field(&last, window, cx));
     assert!(app.is_in_a_field(cx));
     app.wait(cx, QUESTION_RESTS);
@@ -69,6 +80,7 @@ fn the_keyboard_stays_in_the_form(cx: &mut TestAppContext) {
         let file = slots.find(|shown| matches!(shown.slot.field, FormField::File(_)));
         file.expect("the file").slot.clone()
     });
+    app.is_beside_the_fields(cx);
     app.with(cx, |view, window, cx| view.remove_file(&slot, window, cx));
     assert!(app.is_in_a_field(cx));
 }
@@ -83,7 +95,7 @@ fn the_menu_of_a_field_goes_back_to_its_word(cx: &mut TestAppContext) {
     let word = |cx: &mut TestAppContext| {
         app.is_focused(cx, |view| {
             let editor = view.editor.as_ref().expect("open");
-            editor.at(&key).expect("the field").tool.clone()
+            editor.at(&key).expect("the field").ends.list.clone()
         })
     };
     app.with(cx, |view, window, cx| {
@@ -205,4 +217,80 @@ fn tab_brings_a_choice_into_view(cx: &mut TestAppContext) {
     });
     assert!(seen.top() >= page.top() && seen.bottom() <= page.bottom());
     assert!(app.form(cx, |form| form.last.as_ref() == Some(&role)));
+}
+
+/// What stands at the end of a field is another element once the cursor has
+/// left it, and Tab has to get past it all the same.
+#[gpui::test]
+fn tab_goes_on_from_a_secret_somebody_typed(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    for shows in [false, true] {
+        app.edit_entry(cx, "Savings");
+        app.go(cx, EntryField::Password);
+        if shows {
+            app.eye(cx, EntryField::Password);
+        }
+        app.typed(cx, "7");
+        // The arrow, the eye, the die and its rule.
+        for tool in 0..4 {
+            app.keys(cx, "tab");
+            assert!(!app.is_in_a_field(cx), "{shows} {tool}");
+        }
+        app.keys(cx, "tab");
+        assert!(app.cursor_is_in(cx, EntryField::OneTimeCode), "{shows}");
+        app.leave_the_editor(cx);
+    }
+
+    // A key that is right gets its dots when the cursor leaves it, and the
+    // cross behind it keeps the keyboard.
+    let code = Key::from(EntryField::OneTimeCode);
+    app.edit_entry(cx, "Mailbox");
+    app.with(cx, |view, window, cx| {
+        view.add_field(crate::app::editor::Addition::OneTimeCode, window, cx);
+    });
+    app.typed(cx, "JBSWY3DPEHPK3PXP");
+    app.keys(cx, "tab");
+    assert!(app.form(cx, |form| form.at(&code).is_some_and(|it| it.secret)));
+    app.wait(cx, QUESTION_RESTS);
+    app.hold(cx, "space", 0);
+    assert!(app.form(cx, |form| !form.has(&code)), "the cross");
+}
+
+/// Whoever opens an eye with the keyboard can close it again.
+#[gpui::test]
+fn the_keyboard_stays_on_the_eye(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Savings");
+    app.go(cx, EntryField::Password);
+    app.keys(cx, "tab");
+    for shows in [true, false, true] {
+        app.hold(cx, "space", 0);
+        assert_eq!(app.form(cx, |form| form.shown.is_some()), shows);
+        assert!(!app.is_in_a_field(cx));
+    }
+    assert!(app.form(cx, |form| form.changes().is_empty()));
+}
+
+/// The arrow goes when the value is as it was, whoever put it back. GPUI says
+/// that the keyboard is lost while it still draws, and nobody would hear that
+/// the cursor is back.
+#[gpui::test]
+fn a_keyboard_that_is_lost_comes_back(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Savings");
+    app.go(cx, EntryField::Username);
+    app.typed(cx, "2");
+    app.keys(cx, "tab");
+    assert!(!app.is_in_a_field(cx), "the arrow");
+    app.with(cx, |view, window, cx| {
+        let editor = view.editor.as_mut().expect("open");
+        editor.session.set_text(EntryField::Username, "4711");
+        view.lay_out_form(window, cx);
+    });
+    assert!(app.cursor_is_in(cx, EntryField::Username));
+    let user = Key::from(EntryField::Username);
+    assert!(
+        app.form(cx, |form| form.cursor == Some(user)),
+        "and is told"
+    );
 }

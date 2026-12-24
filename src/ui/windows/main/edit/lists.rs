@@ -239,7 +239,7 @@ impl MainView {
                 // The menu of an own field is no part of its value.
                 Open::Picks(key @ Key::OwnValue(_), _) => {
                     if let Some(field) = editor.at(&key) {
-                        window.focus(&field.tool, cx);
+                        window.focus(&field.ends.list, cx);
                     }
                 }
                 Open::Picks(key, _) => editor.go_to(&key, window, cx),

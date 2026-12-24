@@ -479,6 +479,10 @@ impl AppShell {
                     {
                         view.update(cx, |view, cx| view.take_focus(window, cx));
                     }
+                    // GPUI says so while it still draws, and draws nothing
+                    // after it by itself. Without another frame nobody hears
+                    // that the focus is back.
+                    cx.defer_in(window, |_, window, _| window.refresh());
                 }
             }),
             cx.subscribe_in(&keyfile_input, window, Self::on_keyfile_input_event),

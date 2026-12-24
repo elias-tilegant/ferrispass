@@ -163,6 +163,7 @@ pub struct PasswordField {
     ringed: (bool, bool),
     room: Option<HangRoom>,
     focus: Option<FocusHandle>,
+    eye_focus: Option<FocusHandle>,
     roll_focus: Option<FocusHandle>,
     rule_focus: Option<FocusHandle>,
     list_focus: Option<FocusHandle>,
@@ -203,6 +204,7 @@ impl PasswordField {
             ringed: (false, false),
             room: None,
             focus: None,
+            eye_focus: None,
             roll_focus: None,
             rule_focus: None,
             list_focus: None,
@@ -333,7 +335,19 @@ impl PasswordField {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.change = Change::Undo(Rc::new(handler));
+        self.change = Change::undo(handler);
+        self
+    }
+
+    /// See [`EditField::undo_focus`].
+    pub fn undo_focus(mut self, focus: FocusHandle) -> Self {
+        self.change.arrow_has(focus);
+        self
+    }
+
+    /// The focus of the eye, for the same reason.
+    pub fn eye_focus(mut self, focus: FocusHandle) -> Self {
+        self.eye_focus = Some(focus);
         self
     }
 
@@ -458,7 +472,10 @@ impl PasswordField {
         let tool = Tool::new((self.id.clone(), "eye"), icon, name)
             .in_field()
             .on_click(move |event, window, cx| handler(event, window, cx));
-        Some(tool)
+        Some(match &self.eye_focus {
+            Some(focus) => tool.focus_handle(focus.clone()),
+            None => tool,
+        })
     }
 
     /// The die with its word. In a narrow entry the word goes once there is a
@@ -1513,6 +1530,7 @@ mod tests {
             ("x", format!("{SECRET}x")),
             ("backspace", SECRET[..SECRET.len() - 1].to_string()),
             ("cmd-c", SECRET.to_string()),
+            ("cmd-backspace", SECRET.to_string()),
         ] {
             let focus = cx.update(|cx| cx.focus_handle());
             let (state, cx) = shown_until_edited(cx, &focus);
@@ -1837,6 +1855,9 @@ mod tests {
             let verb = cx.debug_bounds("fp-quiet-verb").expect("the verb");
             assert!(verb.right() <= whole.right() + px(3.), "{step:?}: {verb:?}");
             assert!(verb.bottom() <= whole.bottom() + px(3.), "{step:?}");
+            let words = cx.debug_bounds("fp-other-words").expect("the words");
+            assert!(words.right() <= whole.right(), "{step:?}: {words:?}");
+            assert!(!words.intersects(&verb), "{step:?}: {words:?} {verb:?}");
         }
     }
 }

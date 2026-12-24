@@ -290,12 +290,14 @@ impl Form<'_> {
                 if let Some(width) = width {
                     secret = secret.width(width).dots(FEW_DOTS);
                 }
-                row.field(secret.marked(mark, self))
+                let secret = secret.marked(mark, self);
+                row.field(secret.undo_focus(place.ends.undo.clone()))
             }
             Body::Line(state) => {
                 let mut text = EditField::new(("edit", place.id), name, state)
                     .wrong(wrong)
-                    .marked(mark, self);
+                    .marked(mark, self)
+                    .undo_focus(place.ends.undo.clone());
                 if identifier {
                     text = text.identifier();
                 }
@@ -335,6 +337,7 @@ impl Form<'_> {
             FpIcon::Close,
             tr!("main.edit.remove", field = name),
         )
+        .focus_handle(place.ends.remove.clone())
         .on_click(self.click(move |main, window, cx| main.remove_field(&key, window, cx)))
     }
 
@@ -405,7 +408,7 @@ impl Form<'_> {
         // another.
         let opener = match &place.body {
             Body::Pick(_) => place.focus_handle(self.cx),
-            _ => place.tool.clone(),
+            _ => place.ends.list.clone(),
         };
         picks.focus(opener, editor.focus.pick_list.clone())
     }
@@ -453,19 +456,22 @@ impl Form<'_> {
                 self.secret(&key, place, state, label)
                     .menu(menu)
                     .tool(removes)
-                    .marked(at_value, self),
+                    .marked(at_value, self)
+                    .undo_focus(place.ends.undo.clone()),
             ),
             Body::Line(state) => row.field(
                 EditField::new(("edit", place.id), label, state)
                     .picks(menu)
                     .tool(removes)
-                    .marked(at_value, self),
+                    .marked(at_value, self)
+                    .undo_focus(place.ends.undo.clone()),
             ),
             Body::Area(state) => row.field(
                 EditField::area(("edit", place.id), label, state)
                     .picks(menu)
                     .tool(removes)
-                    .marked(at_value, self),
+                    .marked(at_value, self)
+                    .undo_focus(place.ends.undo.clone()),
             ),
             Body::Pick(_) => row,
         };
@@ -491,7 +497,9 @@ impl Form<'_> {
             field
         } else {
             let eye = key.clone();
-            field.on_eye(self.click(move |main, window, cx| main.toggle_eye(&eye, window, cx)))
+            field
+                .eye_focus(place.ends.eye.clone())
+                .on_eye(self.click(move |main, window, cx| main.toggle_eye(&eye, window, cx)))
         };
         let shows = editor.shows(key);
         if place.has_text(self.cx) {

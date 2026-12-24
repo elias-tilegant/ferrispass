@@ -237,7 +237,7 @@ impl PlaceWord {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.change = Change::Undo(Rc::new(handler));
+        self.change = Change::undo(handler);
         self
     }
 
@@ -639,7 +639,7 @@ mod tests {
         list: impl Fn(&mut Window, &mut App) -> Option<PlaceList> + 'static,
     ) -> (Rc<RefCell<Did>>, FocusHandle, &mut VisualTestContext) {
         let did = Rc::new(RefCell::new(Did::default()));
-        let focus = cx.update(|cx| cx.focus_handle());
+        let [focus, around] = cx.update(|cx| [cx.focus_handle(), cx.focus_handle()]);
         let (kept, handle) = (did.clone(), focus.clone());
         let cx = probe::window(cx, move |window, cx| {
             let [picks, moves, opens] = std::array::from_fn(|_| kept.clone());
@@ -649,7 +649,9 @@ mod tests {
                 .on_pick(move |pick, _, _| picks.borrow_mut().picks.push(pick))
                 .on_move(move |at, _, _| moves.borrow_mut().moves.push(at))
                 .on_open(move |open, _, _| opens.borrow_mut().opens.push(open));
+            // The window itself takes the keyboard where nothing else does.
             div()
+                .track_focus(&around)
                 .p(px(40.))
                 .w(px(640.))
                 .h(px(700.))

@@ -56,14 +56,38 @@ struct Put {
     seen: Zeroizing<String>,
 }
 
+/// The focus of what stands at the end of a field. The field is drawn in
+/// another way once somebody left it, or its eye was opened, and whoever is on
+/// one of these stays there.
+#[derive(Clone)]
+pub(super) struct Ends {
+    /// What opens its list or its menu.
+    pub list: FocusHandle,
+    pub undo: FocusHandle,
+    pub eye: FocusHandle,
+    /// The cross that takes the field away.
+    pub remove: FocusHandle,
+}
+
+impl Ends {
+    fn new(cx: &App) -> Self {
+        let [list, undo, eye, remove] = std::array::from_fn(|_| cx.focus_handle());
+        Self {
+            list,
+            undo,
+            eye,
+            remove,
+        }
+    }
+}
+
 /// One field that can have the cursor.
 pub(super) struct FieldBox {
     pub key: Key,
     /// For the ids of its elements.
     pub id: usize,
     pub body: Body,
-    /// The focus of what opens its list or its menu.
-    pub tool: FocusHandle,
+    pub ends: Ends,
     /// That of a secret of several lines while its eye is open. It is a text
     /// then, and no input is drawn.
     pub text: FocusHandle,
@@ -88,6 +112,7 @@ impl FieldBox {
         id: usize,
         sort: Sort,
         secret: bool,
+        ends: Ends,
         window: &mut Window,
         cx: &mut Context<MainView>,
     ) -> Self {
@@ -132,7 +157,7 @@ impl FieldBox {
             key,
             id,
             body,
-            tool: cx.focus_handle(),
+            ends,
             text: cx.focus_handle(),
             sort,
             secret,
@@ -329,7 +354,11 @@ impl Editor {
                 Some(at) => before.remove(at),
                 None => {
                     self.numbers += 1;
-                    FieldBox::new(key, self.numbers, sort, secret, window, cx)
+                    // The same field with another input.
+                    let same = before.iter().find(|field| field.key == key);
+                    let ends = same.map(|field| field.ends.clone());
+                    let ends = ends.unwrap_or_else(|| Ends::new(cx));
+                    FieldBox::new(key, self.numbers, sort, secret, ends, window, cx)
                 }
             };
             self.boxes.push(field);

@@ -269,7 +269,7 @@ pub(super) enum Change {
     /// It is new, and there is nothing to go back to: a field that was added.
     Added,
     /// The arrow takes it back.
-    Undo(ClickHandler),
+    Undo(ClickHandler, Option<FocusHandle>),
 }
 
 impl Change {
@@ -285,17 +285,30 @@ impl Change {
         }
     }
 
+    pub fn undo(handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        Self::Undo(Rc::new(handler), None)
+    }
+
+    /// The arrow, if there is one, has the caller's `focus`.
+    pub fn arrow_has(&mut self, focus: FocusHandle) {
+        if let Self::Undo(_, own) = self {
+            *own = Some(focus);
+        }
+    }
+
     /// The arrow of the control `id`, which is called `name`.
     pub fn tool(&self, id: &ElementId, name: &str) -> Option<Tool> {
-        let Self::Undo(handler) = self else {
+        let Self::Undo(handler, focus) = self else {
             return None;
         };
         let handler = handler.clone();
         let says = tr!("main.edit.undo", field = name);
-        Some(
-            Tool::new((id.clone(), "undo"), FpIcon::Undo, says)
-                .on_click(move |event, window, cx| handler(event, window, cx)),
-        )
+        let tool = Tool::new((id.clone(), "undo"), FpIcon::Undo, says)
+            .on_click(move |event, window, cx| handler(event, window, cx));
+        Some(match focus {
+            Some(focus) => tool.focus_handle(focus.clone()),
+            None => tool,
+        })
     }
 
     /// What VoiceOver hears after the name of a control.
@@ -501,7 +514,15 @@ impl EditField {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.change = Change::Undo(Rc::new(handler));
+        self.change = Change::undo(handler);
+        self
+    }
+
+    /// The focus of the arrow, for a field that is drawn in more than one way:
+    /// GPUI would give the arrow a new one each time, and whoever is on it
+    /// would lose the keyboard.
+    pub fn undo_focus(mut self, focus: FocusHandle) -> Self {
+        self.change.arrow_has(focus);
         self
     }
 
@@ -784,7 +805,7 @@ impl HiddenField {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.change = Change::Undo(Rc::new(handler));
+        self.change = Change::undo(handler);
         self
     }
 
@@ -1014,7 +1035,7 @@ impl SelectField {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.change = Change::Undo(Rc::new(handler));
+        self.change = Change::undo(handler);
         self
     }
 
@@ -1627,7 +1648,7 @@ impl RemovedField {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.change = Change::Undo(Rc::new(handler));
+        self.change = Change::undo(handler);
         self
     }
 }

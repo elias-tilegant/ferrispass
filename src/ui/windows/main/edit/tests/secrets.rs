@@ -9,14 +9,14 @@ use crate::ui::vm::main::SHOWN_BY_BUTTON;
 const PASSWORD: EntryField = EntryField::Password;
 
 impl App {
-    fn eye(&self, cx: &mut TestAppContext, key: impl Into<Key>) {
+    pub(super) fn eye(&self, cx: &mut TestAppContext, key: impl Into<Key>) {
         let key = key.into();
         self.with(cx, |view, window, cx| view.toggle_eye(&key, window, cx));
     }
 
     /// Runs `f` on the input of a field, as macOS does while two keys make a
     /// letter.
-    fn compose(
+    pub(super) fn compose(
         &self,
         cx: &mut TestAppContext,
         key: impl Into<Key>,
@@ -71,6 +71,12 @@ fn the_eye_opens_a_password_for_a_change(cx: &mut TestAppContext) {
     assert_eq!(app.value(cx, PASSWORD), "pw-bank7");
     app.wait(cx, SHOWN_BY_BUTTON * 3);
     assert!(!app.is_masked(cx, PASSWORD), "somebody is at it");
+    // The cursor stays where it is when the eye closes and opens.
+    app.keys(cx, "left");
+    app.eye(cx, PASSWORD);
+    app.eye(cx, PASSWORD);
+    app.typed(cx, "x");
+    assert_eq!(app.value(cx, PASSWORD), "pw-bankx7");
     app.go(cx, EntryField::Notes);
     assert_eq!(app.input(cx, PASSWORD), "");
     app.wait(cx, SHOWN_BY_BUTTON);
@@ -160,6 +166,28 @@ fn undo_brings_a_hidden_password_back(cx: &mut TestAppContext) {
     app.keys(cx, "cmd-z cmd-z cmd-z cmd-z");
     assert_eq!(app.value(cx, PASSWORD), "pw-bank");
     assert!(app.form(cx, |form| form.changes().is_empty()));
+}
+
+/// Only what was typed is taken back. The value from elsewhere that somebody
+/// took in its place stays.
+#[gpui::test]
+fn undo_leaves_the_value_from_elsewhere(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    let key = app.edit_entry(cx, "Mailbox");
+    app.go(cx, PASSWORD);
+    app.typed(cx, "x");
+    app.edit(cx, &key, |mine| {
+        mine.password = "elsewhere".to_string().into();
+    });
+    app.keys(cx, "cmd-s");
+    app.wait(cx, QUESTION_RESTS);
+    app.with(cx, |view, window, cx| {
+        view.answer(Answer::TakeOther(PASSWORD), None, window, cx);
+    });
+    assert_eq!(app.value(cx, PASSWORD), "elsewhere");
+    app.go(cx, PASSWORD);
+    app.keys(cx, "cmd-z");
+    assert_eq!(app.value(cx, PASSWORD), "elsewhere");
 }
 
 /// Nobody deletes a letter of what they do not see: all of it goes, and ⌘Z
@@ -293,6 +321,9 @@ fn half_a_letter_is_not_lost(cx: &mut TestAppContext) {
             state.replace_text_in_range(None, "\u{e9}", window, cx);
         });
     };
+    app.go(cx, PASSWORD);
+    app.wait(cx, QUESTION_RESTS);
+    assert!(app.at(cx, "fp-edit-picked").is_some(), "the dots");
     half(&app, cx, PASSWORD);
     assert!(app.at(cx, "fp-edit-picked").is_none(), "the dots are gone");
     app.eye(cx, PASSWORD);
@@ -303,6 +334,7 @@ fn half_a_letter_is_not_lost(cx: &mut TestAppContext) {
 
     half(&app, cx, EntryField::Username);
     app.with(cx, |view, window, cx| view.lay_out_form(window, cx));
+    assert_eq!(app.input(cx, EntryField::Username), "4711\u{b4}");
     whole(&app, cx, EntryField::Username);
     assert_eq!(app.value(cx, EntryField::Username), "4711\u{e9}");
 }
@@ -436,6 +468,20 @@ fn an_eye_does_not_outlive_its_field(cx: &mut TestAppContext) {
     app.eye(cx, Key::OwnValue(pin));
     app.with(cx, |view, window, cx| {
         view.remove_field(&Key::OwnValue(pin), window, cx);
+    });
+    assert!(!shown(cx));
+
+    // One that comes back has its dots again.
+    let code = EntryField::OneTimeCode;
+    app.wait(cx, QUESTION_RESTS);
+    app.eye(cx, code.clone());
+    assert!(shown(cx));
+    app.with(cx, |view, window, cx| {
+        view.remove_field(&code.clone().into(), window, cx);
+    });
+    app.wait(cx, QUESTION_RESTS);
+    app.with(cx, |view, window, cx| {
+        view.take_back(&code.into(), window, cx);
     });
     assert!(!shown(cx));
 }

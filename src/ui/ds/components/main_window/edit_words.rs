@@ -328,7 +328,7 @@ mod tests {
             shut.open = Some(false);
             let mut open = word("open");
             open.open = Some(true);
-            open.change = Change::Undo(Rc::new(nothing));
+            open.change = Change::undo(nothing);
             div()
                 .child(word("plain").alone(window, cx))
                 .child(shut.with_undo(window, cx))
