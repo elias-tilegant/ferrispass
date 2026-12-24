@@ -218,6 +218,8 @@ impl Hit {
         for text in [&mut shown.title, &mut shown.username] {
             *text = line(text);
         }
+        // It can end with the start of a password. What the row says of it is
+        // whether a browser opens it, and the host that one goes to.
         shown.url = start_of_address(&entry.url).to_string();
         let whole = kinds::classify(entry, None);
         let production = kind.is_production() || whole.is_production();
@@ -2000,6 +2002,54 @@ mod tests {
                 for text in texts(&hit) {
                     assert!(is_no_password || !text.contains("secret"), "{text}");
                 }
+            }
+        }
+    }
+
+    /// The host a browser goes to, read from the whole address.
+    fn browsed(url: &str) -> Option<String> {
+        let url = url::Url::parse(&web_url(url)?).ok()?;
+        url.host_str().map(ToString::to_string)
+    }
+
+    proptest::proptest! {
+        /// Of a long address the row reads the start, which can hold the start
+        /// of a password. Whatever stands in front of the cut, its host is the
+        /// one the whole address leads to, or none.
+        #[test]
+        fn a_cut_address_leads_nowhere_else(
+            blanks in proptest::prop_oneof![3 => 0..3_usize, 1 => 9_900..10_010_usize],
+            scheme in proptest::sample::select(vec![
+                "", "https://", "http:///", "//", "\\\\", "HTTPS:\\", "smb://", "https:", "https:// /",
+            ]),
+            user in "[a-d.\\\\]{0,8}",
+            password in proptest::collection::vec(
+                proptest::sample::select(vec!["q", "7", "20", "/", "\\", "@", ":", "?", "#", "%", "[", " "]),
+                0..8,
+            ),
+            filler in proptest::sample::select(vec![0_usize, 9_990, 12_000]),
+        ) {
+            let password = password.concat();
+            let url = format!(
+                "{}{scheme}{user}:{password}{}@host.example/x",
+                " ".repeat(blanks),
+                "y".repeat(filler),
+            );
+            let entry = VaultEntry { url: url.clone(), ..VaultEntry::default() };
+            let hit = Hit::new(&entry, 0, false, &"Vault".into());
+            // `https:\\a` opens as `https://https:\\a`, so its host is `https`.
+            let is_right = ["", "https"].contains(&&*hit.host)
+                || browsed(&url).as_deref() == Some(&*hit.host);
+            proptest::prop_assert!(is_right, "{:?} of {}", hit.host, url);
+            // Behind an `@` it is the host, whoever meant it as a password, and
+            // so it is behind `ab://`.
+            let is_a_scheme = scheme.is_empty()
+                && password.starts_with("//")
+                && user.starts_with(char::is_alphabetic)
+                && !user.contains('\\');
+            for text in texts(&hit) {
+                let is_hidden = password.contains('@') || is_a_scheme || !text.contains('q');
+                proptest::prop_assert!(is_hidden, "{} of {}", text, url);
             }
         }
     }

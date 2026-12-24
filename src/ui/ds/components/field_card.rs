@@ -317,15 +317,19 @@ fn without_password_in(address: &str) -> String {
             let path = if path.contains('@') { LEFT_OUT } else { path };
             format!("{user}{}{path}", &host[at..])
         }
-        // The last `@` is behind the host, and the colon in front of it is
-        // the one before the port, or those of an IPv6 address.
-        _ => match host
-            .rfind(':')
-            .filter(|colon| !host[*colon..].contains(']'))
-        {
-            Some(port) => format!("{}{LEFT_OUT}", &address[..start + port]),
-            None => unchanged(),
-        },
+        // The last `@` is behind the host. What follows the first colon is
+        // the port or a password, which can have colons and brackets of its
+        // own. The colons of an IPv6 address are neither.
+        _ => {
+            let name = match host.find(']') {
+                Some(end) if host.starts_with('[') => end,
+                _ => 0,
+            };
+            match host[name..].find(':') {
+                Some(port) => format!("{}{LEFT_OUT}", &address[..start + name + port]),
+                None => unchanged(),
+            }
+        }
     }
 }
 
@@ -367,11 +371,18 @@ fn opens_in_a_browser(scheme: &str) -> bool {
 }
 
 /// How much of `address` its scheme takes with the `://` after it, 0 without
-/// one. `nora:x://y@host` has none: a colon is no part of a scheme.
+/// one. `nora:x://y@host` has none: a colon is no part of a scheme. Nor has
+/// `://y/x@host`, where a password follows no user: a scheme starts with a
+/// letter.
 fn scheme_length(address: &str) -> usize {
     let is_part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.');
     match address.find("://") {
-        Some(at) if address[..at].chars().all(is_part) => at + 3,
+        Some(at)
+            if address.starts_with(|c: char| c.is_ascii_alphabetic())
+                && address[..at].chars().all(is_part) =>
+        {
+            at + 3
+        }
         _ => 0,
     }
 }
@@ -700,6 +711,7 @@ mod tests {
             ),
             ("nora:ge/heim@host.example", "nora@host.example"),
             ("nora:x://y@host.example", "nora@host.example"),
+            ("://ge/heim@host.example", "@host.example"),
             (
                 "https://nora:123456/7@host.example",
                 "https://nora@host.example",
@@ -757,6 +769,18 @@ mod tests {
             (
                 "rdp://CORP\\nora:20/26@srv.example",
                 "rdp://CORP\\nora\u{2026}",
+            ),
+            (
+                "smb://CORP\\nora:ge:he/im@files.example",
+                "smb://CORP\\nora\u{2026}",
+            ),
+            (
+                "smb://CORP\\nora:ge]he/im@files.example",
+                "smb://CORP\\nora\u{2026}",
+            ),
+            (
+                "smb://[::1]\\nora:ge:he/im@files.example",
+                "smb://[::1]\\nora\u{2026}",
             ),
             (
                 "https://CORP\\nora:geheim@proxy.example",
