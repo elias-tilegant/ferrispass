@@ -38,7 +38,7 @@ use crate::app::confirmed::SignInTarget;
 use crate::app::kinds::{self, EntryKind, RemoteAccess, RemoteProgram, Sid};
 use crate::app::read::{OpenVault, SnapshotId};
 use crate::app::registry::UrlKind;
-use crate::domain::{FaviconImage, VaultEntry, VaultGroup};
+use crate::domain::{FaviconImage, VaultEntry, VaultGroup, whole};
 use crate::keepass::repository::UNTITLED;
 use crate::keepass::{EntryTimes, FAVORITE_TAG};
 use crate::launch::sap::user_field;
@@ -590,10 +590,9 @@ const MOST_HEADS: usize = 20;
 /// folders like any other: each has a head in the sidebar with a button of its
 /// own.
 fn holds_customers(group: &VaultGroup) -> bool {
-    matches!(
-        group.name.trim().to_lowercase().as_str(),
-        "customers" | "kunden"
-    ) && group.groups.iter().any(|child| !child.in_recycle_bin)
+    let is_called_so = whole(&group.name)
+        .is_some_and(|name| matches!(&*name.trim().to_lowercase(), "customers" | "kunden"));
+    is_called_so && group.groups.iter().any(|child| !child.in_recycle_bin)
 }
 
 /// The entries of one folder in the order of the list.

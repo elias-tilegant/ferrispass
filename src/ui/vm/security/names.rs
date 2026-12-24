@@ -13,7 +13,7 @@ use std::sync::Arc;
 use gpui::SharedString;
 
 use crate::app::{AppState, OpenVaultId, VaultHealth};
-use crate::domain::VaultEntry;
+use crate::domain::{VaultEntry, whole};
 use crate::tr;
 use crate::ui::vm::lock::shown_name;
 use crate::ui::vm::panel::{NAME_MAX, display_untrusted};
@@ -38,15 +38,16 @@ impl VaultNames {
 /// `None` for one that is in no folder. The list of a place says the same,
 /// from its own index, which only the vault on screen has.
 pub(in crate::ui::vm) fn folder(entry: &VaultEntry) -> Option<SharedString> {
-    let holds_customers = |name: &str| matches!(name, "customers" | "kunden");
+    let holds_customers = |name: &str| {
+        whole(name)
+            .is_some_and(|name| matches!(&*name.trim().to_lowercase(), "customers" | "kunden"))
+    };
     let folders = match &entry.group_path[..] {
-        [first, rest @ ..] if !rest.is_empty() && holds_customers(&first.trim().to_lowercase()) => {
-            rest
-        }
+        [first, rest @ ..] if !rest.is_empty() && holds_customers(first) => rest,
         all => all,
     };
     let names = folders.iter().map(|folder| {
-        let name = display_untrusted(folder.trim());
+        let name = display_untrusted(whole(folder).map_or(folder, str::trim));
         if name.is_empty() {
             tr!("main.place.unnamed_folder")
         } else {
@@ -197,4 +198,61 @@ pub(in crate::ui::vm) fn under_the_title(
 ) -> Option<SharedString> {
     let parts: Vec<SharedString> = folder.into_iter().chain(line).cloned().collect();
     (!parts.is_empty()).then(|| parts.join(" · ").into())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    fn in_folders(names: &[&str]) -> VaultEntry {
+        VaultEntry {
+            group_path: names.iter().map(|name| Arc::from(*name)).collect(),
+            ..VaultEntry::default()
+        }
+    }
+
+    #[test]
+    fn a_folder_is_named_without_the_one_that_holds_all_customers() {
+        let spaces = " ".repeat(20_000);
+        for (names, said) in [
+            (&["Kunden", "Nordhafen AG", "SAP"][..], "Nordhafen AG, SAP"),
+            (&[" CUSTOMERS ", "Nordhafen AG"], "Nordhafen AG"),
+            (&["Kunden"], "Kunden"),
+            (&["\u{202e}", "SAP"], "Untitled folder, SAP"),
+            // Behind the blanks there may be more.
+            (&["SAP", &spaces], "SAP, \u{2026}"),
+        ] {
+            let said_so = folder(&in_folders(names)).expect("a folder");
+            assert_eq!(
+                said_so.split_whitespace().collect::<Vec<_>>().join(" "),
+                said
+            );
+        }
+        assert_eq!(folder(&in_folders(&[])), None);
+    }
+
+    /// Both pages ask for the folder of every entry that has a title another
+    /// one has too. How long it takes here says nothing, only that two hundred
+    /// times the name takes no longer.
+    #[test]
+    fn a_folder_costs_the_same_however_long_its_name_is() {
+        let best_of_ten = |letters: usize| {
+            let name = "\u{c4}b ".repeat(letters);
+            let entry = in_folders(&[&name, &name]);
+            let names = Names::default();
+            let ask = || {
+                let start = Instant::now();
+                for _ in 0..20 {
+                    folder(&entry);
+                    names.folder(&entry);
+                }
+                start.elapsed()
+            };
+            (0..10).map(|_| ask()).min().expect("ten rounds")
+        };
+        let (long, longer) = (best_of_ten(10_000), best_of_ten(2_000_000));
+        assert!(longer < 4 * long, "{longer:?} instead of {long:?}");
+    }
 }
