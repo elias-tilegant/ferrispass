@@ -55,7 +55,7 @@ mod title;
 
 pub use commands::commands;
 pub use switch::new_main_window;
-pub use title::{LEAST_SIZE, STRIP, moves_the_window, titlebar};
+pub use title::{LEAST_SIZE, STRIP, buttons_at, moves_the_window, titlebar};
 
 use std::path::PathBuf;
 use std::rc::Rc;

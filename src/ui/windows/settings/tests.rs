@@ -1,0 +1,658 @@
+//! The settings window as the app shows it: beside the main window, with
+//! vaults that are nowhere on the disk, driven by keys.
+
+use std::sync::Arc;
+
+use ::keepass::Database;
+use gpui::{Entity, TestAppContext, VisualTestContext};
+
+use super::*;
+use crate::app::actions;
+use crate::app::services::clipboard::ClipboardService;
+use crate::app::services::hotkeys::Shortcut;
+use crate::app::services::settings::{change_in_memory, keep_in_memory};
+use crate::app::settings::{TextSize, ThemeChoice};
+use crate::app::{SyncStatus, VaultStatus};
+use crate::biometric::BiometricRegistry;
+use crate::biometric::memory::InMemoryBiometricStore;
+use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
+use crate::keepass::VaultDocument;
+use crate::platform::secure_input::OsStatus;
+use crate::platform::secure_input::fake::{self as secure_input, Fake, FakeApi};
+use crate::platform::{finder, login_item};
+use crate::ui::ds::components::main_window::heard::{self, Heard};
+use crate::ui::ds::tokens::TEXT_SIZE_LARGE;
+use crate::ui::vm::settings::new_password::Field;
+use crate::ui::vm::settings::quick::OrderChoice;
+
+const PASSWORD: &str = "SENTINEL-MASTER";
+
+struct Bench {
+    state: Entity<AppState>,
+    main: AnyWindowHandle,
+    keychain: Arc<InMemoryBiometricStore>,
+    keys: Fake,
+}
+
+/// The app with the main window. Nothing of it reaches the keychain, the
+/// clipboard, the file with the settings or macOS.
+fn bench(cx: &mut TestAppContext) -> Bench {
+    crate::autotype::hotkey::fake::reset();
+    crate::autotype::typer::fake::take_typed();
+    crate::platform::activation::fake::reset();
+    crate::platform::status_item::fake::reset();
+    login_item::fake::reset();
+    crate::app::services::system_state::fake::reset();
+    crate::app::services::terminal_command::fake::reset(Default::default());
+    finder::shown::take();
+    let pasteboard = FakePasteboard::new(AccessBehavior::Default);
+    let keys = cx.update(|cx| {
+        gpui_component::init(cx);
+        keep_in_memory(cx);
+        actions::init(cx);
+        actions::bind_settings_keys(cx);
+        ClipboardService::install_for_test(cx, Box::new(pasteboard));
+        secure_input::install(cx, FakeApi::new())
+    });
+    let keychain = Arc::new(InMemoryBiometricStore::available());
+    let store = keychain.clone();
+    let state = cx.new(|_| AppState::with_biometric(store, BiometricRegistry::new()));
+    cx.update(|cx| crate::app::open_main_window_for_test(cx, state.clone()));
+    cx.run_until_parked();
+    let main = cx.update(|cx| actions::main_window(cx));
+    Bench {
+        state,
+        main: main.expect("the main window"),
+        keychain,
+        keys,
+    }
+}
+
+fn path(name: &str) -> PathBuf {
+    format!("/nonexistent/ferrispass-settings-tests/{name}.kdbx").into()
+}
+
+fn vault(name: &str) -> Place {
+    Place::Vault(path(name))
+}
+
+impl Bench {
+    /// Unlocks a vault, in front of those that are unlocked already.
+    fn unlock(&self, cx: &mut TestAppContext, name: &str) {
+        self.state.update(cx, |state, cx| {
+            state.park_for_test();
+            let database = Database::new();
+            let snapshot = crate::keepass::repository::snapshot_from_database(&database);
+            let document = VaultDocument::new(database, snapshot, PASSWORD.into(), None);
+            state.remember_for_test(path(name));
+            state.open_for_test(path(name), document);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    fn open(&self, cx: &mut TestAppContext, place: impl Into<Option<Place>>) {
+        let place = place.into();
+        cx.update(|cx| open(place, cx));
+        cx.run_until_parked();
+    }
+
+    fn is_unlocked(&self, cx: &mut TestAppContext, name: &str) -> bool {
+        self.state
+            .read_with(cx, |state, _| state.is_unlocked_path(&path(name)))
+    }
+
+    /// Whether the main window is the one in front.
+    fn main_is_in_front(&self, cx: &mut TestAppContext) -> bool {
+        self.main
+            .update(cx, |_, window, _| window.is_window_active())
+            .expect("the main window")
+    }
+
+    fn uses_touch_id(&self, cx: &mut TestAppContext, name: &str) -> bool {
+        self.state
+            .read_with(cx, |state, _| state.uses_touch_id(&path(name)))
+    }
+}
+
+fn is_open(cx: &mut TestAppContext) -> bool {
+    cx.update(|cx| cx.has_global::<SettingsWindow>())
+}
+
+fn handle(cx: &mut TestAppContext) -> AnyWindowHandle {
+    cx.update(|cx| cx.global::<SettingsWindow>().handle)
+}
+
+/// Runs `f` in the view, as a handler of one of its elements does.
+fn with<R>(
+    cx: &mut TestAppContext,
+    f: impl FnOnce(&mut SettingsView, &mut Window, &mut Context<SettingsView>) -> R,
+) -> R {
+    let handle = handle(cx);
+    let result = handle.update(cx, |_, window, cx| {
+        let view = cx.global::<SettingsWindow>().view.upgrade();
+        view.expect("the view")
+            .update(cx, |view, cx| f(view, window, cx))
+    });
+    cx.run_until_parked();
+    result.expect("the window")
+}
+
+fn see(cx: &mut TestAppContext) -> VisualTestContext {
+    let handle = handle(cx);
+    VisualTestContext::from_window(handle, cx)
+}
+
+fn press(cx: &mut TestAppContext, key: &str) {
+    heard::press(&mut see(cx), key);
+    cx.run_until_parked();
+}
+
+fn write(cx: &mut TestAppContext, text: &str) {
+    see(cx).simulate_input(text);
+    cx.run_until_parked();
+}
+
+fn place(cx: &mut TestAppContext) -> Place {
+    with(cx, |view, _, _| view.place.clone())
+}
+
+fn step(cx: &mut TestAppContext) -> Option<Step> {
+    with(cx, |view, _, _| view.step.clone())
+}
+
+/// Puts the keyboard on what unfolds something and presses it.
+fn press_on(cx: &mut TestAppContext, stop: &Stop) {
+    // A key first, so that the focus comes from the keyboard.
+    press(cx, "tab");
+    with(cx, |view, window, cx| {
+        assert!(view.is_there(stop, cx), "{stop:?} is on the page");
+        let focus = view.stop(stop.clone(), cx);
+        window.focus(&focus, cx);
+    });
+    press(cx, "space");
+}
+
+fn has_focus(cx: &mut TestAppContext, stop: &Stop) -> bool {
+    with(cx, |view, window, cx| {
+        view.stop(stop.clone(), cx).is_focused(window)
+    })
+}
+
+/// What is in the password fields.
+fn typed(cx: &mut TestAppContext) -> String {
+    with(cx, |view, _, cx| {
+        [Field::Current, Field::New, Field::Again]
+            .map(|field| view.fields.typed(field, cx).to_string())
+            .concat()
+    })
+}
+
+/// Everything VoiceOver gets of the next frame.
+fn said(cx: &mut TestAppContext) -> Vec<Heard> {
+    heard::in_a_frame(&mut see(cx))
+}
+
+fn says(cx: &mut TestAppContext, words: &str) -> bool {
+    let said = said(cx);
+    let mut texts = said.iter().flat_map(Heard::texts);
+    texts.any(|text| text.contains(words))
+}
+
+fn touch_id_of(name: &str) -> Stop {
+    Stop::TouchId(path(name))
+}
+
+// ----------------------------------------------------------- the window --
+
+/// Rule 1: asked for again, it comes to the front, on the page that was asked
+/// for or on the one it had.
+#[gpui::test]
+fn there_is_one_window(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    app.open(cx, None);
+    assert_eq!(cx.windows().len(), 2);
+    assert_eq!(place(cx), Place::App(Page::General));
+    let first = handle(cx);
+    app.open(cx, vault("Work"));
+    assert_eq!(place(cx), vault("Work"));
+    app.main
+        .update(cx, |_, window, _| window.activate_window())
+        .expect("the main window");
+    cx.run_until_parked();
+    assert!(app.main_is_in_front(cx));
+    app.open(cx, None);
+    assert!(!app.main_is_in_front(cx));
+    assert_eq!(place(cx), vault("Work"), "nobody asked for another page");
+    assert_eq!((cx.windows().len(), handle(cx)), (2, first));
+}
+
+/// Rule 2: ⌘W and the red button close it, and it alone. The next ⌘W is about
+/// the main window again, and that one locks.
+#[gpui::test]
+fn closing_it_locks_nothing(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    app.open(cx, None);
+    let own = handle(cx);
+    cx.simulate_keystrokes(own, "cmd-w");
+    cx.run_until_parked();
+    assert!(!is_open(cx));
+    assert_eq!(cx.windows(), [app.main]);
+    assert!(app.is_unlocked(cx, "Work"));
+
+    app.open(cx, None);
+    let own = handle(cx);
+    assert!(see(cx).simulate_close(), "nothing holds it");
+    assert!(!is_open(cx));
+    // What macOS does then.
+    own.update(cx, |_, window, _| window.remove_window())
+        .expect("the window");
+    assert!(app.is_unlocked(cx, "Work"));
+
+    app.main
+        .update(cx, |_, window, _| window.activate_window())
+        .expect("the main window");
+    cx.run_until_parked();
+    assert!(!cx.update(close_in_front));
+}
+
+/// ⌘L locks as it does in the main window, and the window stays.
+#[gpui::test]
+fn it_locks_like_the_main_window(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    app.open(cx, vault("Work"));
+    assert!(says(cx, "0 entries"));
+    press(cx, "cmd-l");
+    assert!(!app.is_unlocked(cx, "Work"));
+    assert_eq!(place(cx), vault("Work"));
+    assert!(says(cx, "Locked") && !says(cx, "0 entries"));
+}
+
+/// The size follows the text, so a page breaks its lines in the same places.
+#[gpui::test]
+fn it_is_as_large_as_its_text(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.open(cx, None);
+    let bounds = |cx: &mut TestAppContext| see(cx).update(|window, _| window.bounds().size);
+    assert_eq!(bounds(cx), size(px(800.), px(660.)));
+    with(cx, |_, _, cx| {
+        change_in_memory(cx, |settings| settings.text_size = TextSize::Large);
+        general::redraw(cx);
+    });
+    said(cx);
+    cx.run_until_parked();
+    assert_eq!(bounds(cx), size_for(TEXT_SIZE_LARGE));
+    assert_eq!(bounds(cx), size(px(924.), px(762.)));
+}
+
+// ------------------------------------------------------------ the pages --
+
+/// The sidebar has the keyboard first. The arrows go from page to page, and
+/// ⌘1 to ⌘9 to the one with the number, wherever the keyboard is.
+#[gpui::test]
+fn the_keys_go_through_the_pages(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    app.unlock(cx, "Home");
+    app.open(cx, None);
+    let places = with(cx, |view, _, cx| view.places(cx));
+    assert_eq!(places.len(), 5);
+    assert_eq!(places[..3], Page::ALL.map(Place::App));
+    for place_below in &places[1..] {
+        press(cx, "down");
+        assert_eq!(place(cx), *place_below);
+    }
+    press(cx, "home");
+    assert_eq!(place(cx), places[0]);
+    for (at, numbered) in places.iter().enumerate().rev() {
+        press(cx, "tab");
+        press(cx, &format!("cmd-{}", at + 1));
+        assert_eq!(place(cx), *numbered);
+    }
+    press(cx, "cmd-9");
+    assert_eq!(place(cx), places[0], "there is no ninth");
+}
+
+/// Every page says what it is, and nothing on it that takes a press is
+/// without a name.
+#[gpui::test]
+fn every_page_speaks(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    app.state.update(cx, |state, cx| {
+        state.sync_for_test(&path("Work"), SyncStatus::Idle, cx);
+    });
+    app.open(cx, None);
+    for to in with(cx, |view, _, cx| view.places(cx)) {
+        app.open(cx, to.clone());
+        let said = said(cx);
+        let title = match &to {
+            Place::App(page) => page.title(),
+            Place::Vault(_) => "Work".into(),
+        };
+        let heading = said.iter().find(|node| node.role == gpui::Role::Heading);
+        assert_eq!(heading.expect("a title").name, title);
+        for node in &said {
+            let what = format!("{to:?}: {node:?}");
+            assert!(!node.pressable || !node.name.is_empty(), "{what}");
+            let same = said.iter().filter(|other| other.key == node.key);
+            assert!(node.key.is_none() || same.count() == 1, "twice, {what}");
+        }
+    }
+}
+
+/// The page of a vault goes with the vault, whoever took it away.
+#[gpui::test]
+fn a_vault_that_goes_takes_its_page_along(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    app.unlock(cx, "Home");
+    app.open(cx, vault("Work"));
+    app.state.update(cx, |state, cx| {
+        state.remove_vault(&path("Work"), cx).expect("it goes");
+    });
+    cx.run_until_parked();
+    assert_eq!(place(cx), Place::App(Page::General));
+}
+
+/// A change that did not reach the disk is said on every page, until one did.
+#[gpui::test]
+fn it_says_when_a_change_was_not_saved(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.open(cx, None);
+    let words = "Your last change could not be saved.";
+    assert!(!says(cx, words));
+    let settings = cx.update(SettingsStore::handle);
+    settings.update(cx, |_, cx| {
+        cx.emit(SettingsEvent::NotSaved {
+            error: "SENTINEL-DETAIL".into(),
+        });
+    });
+    cx.run_until_parked();
+    assert!(says(cx, words));
+    assert!(!says(cx, "SENTINEL"), "nor what macOS says about it");
+    press(cx, "cmd-3");
+    assert!(says(cx, words));
+}
+
+// ------------------------------------------------------ what unfolds --
+
+/// Rule 3, with the question that ends something. Return answers it only once
+/// somebody has gone to an answer.
+#[gpui::test]
+fn a_question_folds_and_gives_the_focus_back(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    app.open(cx, vault("Work"));
+    let remove = Stop::Act(vault_vm::Act::Remove);
+    press_on(cx, &remove);
+    assert_eq!(step(cx), Some(Step::Remove));
+    press(cx, "enter");
+    assert_eq!(step(cx), Some(Step::Remove), "Return is no answer");
+    press(cx, "escape");
+    assert_eq!(step(cx), None);
+    assert!(has_focus(cx, &remove));
+    press(cx, "escape");
+    assert!(is_open(cx), "Escape never closes the window");
+
+    press_on(cx, &remove);
+    press(cx, "tab");
+    press(cx, "enter");
+    assert_eq!(place(cx), Place::App(Page::General));
+    let left = app.state.read_with(cx, |state, _| state.recents().len());
+    assert_eq!(left, 0);
+}
+
+/// One thing at a time, and another page folds it.
+#[gpui::test]
+fn one_thing_is_unfolded_at_a_time(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    app.unlock(cx, "Home");
+    app.open(cx, Place::App(Page::Locking));
+    press_on(cx, &touch_id_of("Work"));
+    write(cx, "secret");
+    press_on(cx, &touch_id_of("Home"));
+    assert_eq!(step(cx), Some(Step::TouchId(path("Home"))));
+    assert_eq!(typed(cx), "", "what was typed for the other one is gone");
+    press(cx, "cmd-1");
+    press(cx, "cmd-2");
+    assert_eq!(step(cx), None);
+}
+
+/// A question about something that is no longer so goes, and the keyboard is
+/// not left on nothing.
+#[gpui::test]
+fn a_question_goes_with_its_reason(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    app.state.update(cx, |state, cx| {
+        state.sync_for_test(&path("Work"), SyncStatus::Idle, cx);
+    });
+    app.open(cx, vault("Work"));
+    press_on(cx, &Stop::Act(vault_vm::Act::Disconnect));
+    assert_eq!(step(cx), Some(Step::Disconnect));
+    cx.update(|cx| {
+        crate::app::services::lock::lock_all(crate::app::services::lock::LockReason::Menu, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(step(cx), None);
+    assert!(with(cx, |view, window, _| view
+        .places_focus
+        .is_focused(window)));
+}
+
+// ---------------------------------------------------------- Touch ID --
+
+/// A wrong password says so and is selected, so the next key begins anew. The
+/// right one goes to the keychain, and the switch has the keyboard again.
+#[gpui::test]
+fn touch_id_asks_for_the_password(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    app.open(cx, Place::App(Page::Locking));
+    let switch = touch_id_of("Work");
+    press_on(cx, &switch);
+    write(cx, "wrong");
+    press(cx, "enter");
+    assert!(says(cx, "doesn’t match"), "it says what is wrong");
+    assert!(!app.uses_touch_id(cx, "Work"));
+    write(cx, PASSWORD);
+    assert_eq!(typed(cx), PASSWORD, "in the place of the wrong one");
+    press(cx, "enter");
+    assert_eq!(step(cx), None);
+    assert!(app.uses_touch_id(cx, "Work"));
+    assert!(has_focus(cx, &switch));
+    assert_eq!(app.keychain.entry_count(), 1);
+
+    press(cx, "space");
+    assert!(!app.uses_touch_id(cx, "Work"), "off without a question");
+    assert_eq!(app.keychain.entry_count(), 0);
+}
+
+/// Rule 4: whichever way the field goes, nothing that was typed stays, and
+/// the keys are kept from other programs for as long as it has them.
+#[gpui::test]
+fn no_password_outlives_its_field(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    type Way = fn(&Bench, &mut TestAppContext);
+    let ways: [(&str, Way); 4] = [
+        ("Escape", |_, cx| press(cx, "escape")),
+        ("another page", |_, cx| press(cx, "cmd-1")),
+        ("the end of the vault", |app, cx| {
+            app.state.update(cx, |state, cx| {
+                let _ = state.lock_vault(cx);
+            });
+            cx.run_until_parked();
+        }),
+        ("closing", |_, cx| {
+            with(cx, |view, window, cx| view.leave(window, cx));
+        }),
+    ];
+    for (what, go) in ways {
+        app.unlock(cx, "Work");
+        app.open(cx, Place::App(Page::Locking));
+        assert!(!app.keys.held(), "{what}");
+        press_on(cx, &touch_id_of("Work"));
+        write(cx, PASSWORD);
+        assert_eq!(typed(cx), PASSWORD);
+        assert!(app.keys.held(), "{what}");
+        go(&app, cx);
+        assert_eq!(typed(cx), "", "{what}");
+        assert!(!app.keys.held(), "{what}");
+        press(cx, "cmd-1");
+    }
+}
+
+/// macOS keeps the keys only for the window in front, and a refusal is said.
+#[gpui::test]
+fn the_keys_are_kept_from_other_programs(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    app.open(cx, Place::App(Page::Locking));
+    press_on(cx, &touch_id_of("Work"));
+    assert!(app.keys.held());
+    app.main
+        .update(cx, |_, window, _| window.activate_window())
+        .expect("the main window");
+    cx.run_until_parked();
+    assert!(!app.keys.held(), "another window is in front");
+    let refused = tr!("lock.secure_input_refused");
+    assert!(!says(cx, &refused));
+    app.keys.api.refuse_enables(OsStatus(-1));
+    app.open(cx, None);
+    assert!(says(cx, &refused));
+}
+
+// ------------------------------------------------------------ the pages --
+
+/// An option applies at once, in both windows.
+#[gpui::test]
+fn the_look_changes_at_once(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.open(cx, None);
+    let is_dark = |cx: &mut TestAppContext| cx.update(|cx| cx.ds().mode.is_dark());
+    for (theme, dark) in [(ThemeChoice::Dark, true), (ThemeChoice::Light, false)] {
+        with(cx, |_, _, cx| {
+            vm::general::choose_theme(theme, cx);
+            general::redraw(cx);
+        });
+        assert_eq!(is_dark(cx), dark);
+    }
+}
+
+/// A field that listens for a shortcut stops with its page and with the
+/// window. A shortcut is not taken by something nobody sees.
+#[gpui::test]
+fn a_shortcut_field_listens_on_its_page_only(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let listens = |cx: &mut TestAppContext| cx.update(|cx| shortcuts::is_listening(cx));
+    let listen = |cx: &mut TestAppContext| {
+        with(cx, |_, window, cx| {
+            shortcuts::listen(Shortcut::QuickAccess, window, cx);
+        });
+    };
+    app.open(cx, Place::App(Page::Quick));
+    listen(cx);
+    assert!(listens(cx));
+    press(cx, "escape");
+    assert!(!listens(cx) && is_open(cx));
+    listen(cx);
+    app.open(cx, Place::App(Page::General));
+    assert!(!listens(cx));
+    app.open(cx, Place::App(Page::Quick));
+    listen(cx);
+    see(cx).simulate_close();
+    assert!(!listens(cx));
+}
+
+/// The orders unfold under their row. An own one is written with Return and
+/// by leaving the field, and one that makes no sense is refused there.
+#[gpui::test]
+fn an_order_of_ones_own_is_written_in_its_row(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    cx.update(|cx| change_in_memory(cx, |settings| settings.auto_type_enabled = true));
+    app.open(cx, Place::App(Page::Quick));
+    let order = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let settings = SettingsStore::handle(cx).read(cx).get();
+            settings.auto_type_sequence.clone()
+        })
+    };
+    let before = order(cx);
+    press_on(cx, &Stop::Order);
+    assert_eq!(step(cx), Some(Step::Order { own: false }));
+    with(cx, |view, window, cx| {
+        view.choose_order(OrderChoice::Own, window, cx);
+    });
+    assert_eq!(step(cx), Some(Step::Order { own: true }));
+    assert_eq!(order(cx), before, "nothing yet");
+    with(cx, |view, window, cx| {
+        view.fields.order.update(cx, |input, cx| {
+            input.set_value("{NOPE}", window, cx);
+        });
+    });
+    press(cx, "enter");
+    assert_eq!(order(cx), before);
+    assert!(with(cx, |view, _, _| view.wrong.is_some()));
+    with(cx, |view, window, cx| {
+        view.fields.order.update(cx, |input, cx| {
+            input.set_value("{PASSWORD}{ENTER}", window, cx);
+        });
+    });
+    press(cx, "enter");
+    assert_eq!(order(cx), "{PASSWORD}{ENTER}");
+    press(cx, "escape");
+    assert_eq!(step(cx), None);
+    assert!(has_focus(cx, &Stop::Order));
+}
+
+// -------------------------------------------------- the page of a vault --
+
+/// Every button that is on the page does what it says.
+#[gpui::test]
+fn the_buttons_of_a_vault_do_something(cx: &mut TestAppContext) {
+    use vault_vm::Act;
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    app.unlock(cx, "Home");
+    app.open(cx, vault("Work"));
+    with(cx, |view, window, cx| view.run(Act::ShowFile, window, cx));
+    assert_eq!(finder::shown::take(), [path("Work")]);
+
+    // The way to a sync begins in the main window, with this vault in it.
+    with(cx, |view, window, cx| view.run(Act::SetUpSync, window, cx));
+    assert!(app.main_is_in_front(cx));
+    let shown = |cx: &mut TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| match state.vault_status() {
+                VaultStatus::Open { path, .. } => Some(path.clone()),
+                _ => None,
+            })
+    };
+    assert_eq!(shown(cx), Some(path("Work")));
+    let overlay = app.state.read_with(cx, |state, _| state.overlay().clone());
+    assert_eq!(overlay, crate::app::Overlay::Connect);
+}
+
+/// "Unlock ..." shows the lock screen of the main window for this vault.
+#[gpui::test]
+fn a_locked_vault_is_unlocked_in_the_main_window(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    app.open(cx, vault("Work"));
+    press(cx, "cmd-l");
+    press_on(cx, &Stop::Act(vault_vm::Act::Unlock));
+    assert!(app.main_is_in_front(cx));
+    let asks = app
+        .state
+        .read_with(cx, |state, _| match state.vault_status() {
+            VaultStatus::AwaitingPassword { path, .. } => Some(path.clone()),
+            _ => None,
+        });
+    assert_eq!(asks, Some(path("Work")));
+}

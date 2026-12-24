@@ -12,8 +12,17 @@ app_settings:
     quick:
       en: Quick Access
       de: Schnellzugriff
+  # Under the name of the page, when the file with the settings could not be
+  # written.
+  not_saved:
+    en: Your last change could not be saved. It stays until you quit FerrisPass.
+    de: Deine letzte Änderung ließ sich nicht sichern. Sie gilt, bis du FerrisPass beendest.
+
   # The heads above groups of options.
   group:
+    touch_id:
+      en: Touch ID
+      de: Touch ID
     look:
       en: Appearance
       de: Darstellung
