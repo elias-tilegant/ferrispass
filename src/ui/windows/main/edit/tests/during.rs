@@ -227,6 +227,39 @@ fn whoever_came_back_hears_that_the_save_failed(cx: &mut TestAppContext) {
     });
 }
 
+/// Somebody comes back during a save, types on and answers "Discard" on the way
+/// elsewhere, and the save fails. They stay, also when a later try gets the
+/// change into the file after all.
+#[gpui::test]
+fn nobody_goes_on_after_a_save_that_failed(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    let mailbox = app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let alarm = app.id(cx, "Alarm");
+    let here = saved.folder.path().to_path_buf();
+    let elsewhere = here.with_extension("elsewhere");
+    app.with(cx, |view, window, cx| {
+        view.saves(window, cx);
+        view.comes_back(&mailbox, window, cx);
+        view.types("Y", window, cx);
+        view.goes_to(&alarm, window, cx);
+        view.discard_changes(window, cx);
+        assert!(!view.asks_to_save());
+        std::fs::rename(&here, &elsewhere).expect("the folder is gone");
+    });
+    assert!(app.form(cx, Editor::failure).is_some());
+    app.with(cx, |view, window, _| {
+        assert!(view.save_has_the_keyboard(window));
+    });
+    std::fs::rename(&elsewhere, &here).expect("the folder is back");
+    app.state.update(cx, |state, cx| state.save_on_request(cx));
+    cx.run_until_parked();
+    assert_eq!(app.form(cx, |form| form.state), EditorState::InFile);
+    assert_eq!(app.shown(cx), Some(mailbox));
+    assert_eq!(saved.titles(), ["Alarm", "MailboxX", "Savings"]);
+}
+
 /// The file has the save before anybody has answered. What was typed since is
 /// still not saved, so the question stays, and `key` does what it says.
 fn the_question_outlives_the_save(key: &str, name: &str, cx: &mut TestAppContext) {
@@ -384,6 +417,19 @@ fn leaves_after_a_failed_save(with_a_sync: bool, cx: &mut TestAppContext) {
         view.answer(Answer::Close, None, window, cx);
         assert_eq!(view.asks_to_save(), with_a_sync);
         assert_eq!(view.is_editing(), with_a_sync);
+    });
+    if with_a_sync {
+        // The rest of the save still waits for the file.
+        app.answers(cx, "cmd-backspace");
+        assert!(!app.is_editing(cx));
+        assert_eq!(app.unsaved(cx), 1);
+    }
+    app.state.update(cx, |state, _| {
+        let now = state.document_for_test().open_entry(key.as_str());
+        let now = now.expect("the entry");
+        assert_eq!(now.group_id(), bank);
+        let password = if with_a_sync { "theirs" } else { "mine" };
+        assert_eq!(*now.fields().password, *password);
     });
 }
 

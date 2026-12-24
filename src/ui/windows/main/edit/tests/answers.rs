@@ -253,6 +253,54 @@ fn going_on_takes_the_question_back(cx: &mut TestAppContext) {
     }
 }
 
+/// The question goes under the keyboard: it was on "Discard", and somebody takes
+/// the roll of the die back or a file comes in.
+#[gpui::test]
+fn the_keyboard_outlives_every_verb_of_the_question(cx: &mut TestAppContext) {
+    type Way = fn(&App, &mut TestAppContext);
+    let ways: [(&str, Way); 2] = [
+        ("the roll", |app, cx| app.keys(cx, "cmd-z")),
+        ("a file", |app, cx| {
+            app.with(cx, |view, window, cx| view.form_changed(window, cx));
+        }),
+    ];
+    let app = open(cx, family());
+    for (name, goes_on) in ways {
+        app.unlock(cx, "Other", family());
+        app.edit_entry(cx, "Mailbox");
+        app.with(cx, |view, window, cx| view.roll(window, cx));
+        app.keys(cx, "cmd-l");
+        app.answers(cx, "shift-tab");
+        assert!(app.asks_to_save(cx), "{name}");
+        let on = |focus: fn(&Handles) -> &FocusHandle, cx: &mut _| app.focus_of(cx, focus);
+        assert!(!on(|it| &it.keep, cx) && !on(|it| &it.save, cx), "{name}");
+        assert!(!app.form(cx, |form| form.cursor.is_some()), "{name}");
+        goes_on(&app, cx);
+        assert!(!app.asks_to_save(cx), "{name}");
+        assert!(app.cursor_is_in(cx, EntryField::Title), "{name}");
+        app.leave_the_editor(cx);
+    }
+}
+
+/// Another wish takes the place of the one somebody is asked about. The answer
+/// that was on its way was not for that one.
+#[gpui::test]
+fn an_answer_is_for_one_wish_only(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let (alarm, savings) = (app.id(cx, "Alarm"), app.id(cx, "Savings"));
+    app.with(cx, |view, window, cx| view.pick(&alarm, window, cx));
+    app.wait(cx, QUESTION_RESTS);
+    app.with(cx, |view, window, cx| {
+        view.pick(&savings, window, cx);
+        view.answer(Answer::Discard, None, window, cx);
+        assert!(view.is_editing() && view.asks_to_save());
+    });
+    app.answers(cx, "cmd-backspace");
+    assert_eq!(app.shown(cx), Some(savings));
+}
+
 /// "Move to Trash" in the menu bar is about an entry. While one is edited it
 /// does nothing, and it never means "Discard". Neither does ⌘⌫ while somebody
 /// types: that deletes what is before the cursor.

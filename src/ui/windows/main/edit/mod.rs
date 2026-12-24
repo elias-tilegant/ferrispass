@@ -47,7 +47,7 @@ use crate::app::{AppState, EditorState};
 use crate::domain::FaviconImage;
 use crate::i18n::current_language;
 use crate::keepass::password_rule::PasswordRule;
-use crate::keepass::{Deleted, EntryField, FieldQuestion};
+use crate::keepass::{Deleted, EntryField, FieldQuestion, SaveTrouble};
 use crate::platform::key_repeat;
 use crate::ui::ds::components::main_window::{HangRoom, TileLetter};
 use crate::ui::vm::main::{EntryKey, ListKind};
@@ -156,7 +156,8 @@ pub(super) struct Editor {
     key_is_spent: bool,
     /// Where somebody wants to go, while they are asked whether to save.
     asks: Option<Then>,
-    /// The question came up during a save. It is about what was typed since.
+    /// The question is about what was typed since the last save, which the
+    /// vault has and the file does not.
     asks_about_the_rest: bool,
     /// Where they go once the save that runs is in the file. They have been
     /// asked and have answered.
@@ -165,6 +166,9 @@ pub(super) struct Editor {
     /// The entry was deleted while it was edited.
     deleted: Option<Deleted>,
     times_asked: usize,
+    /// The reason somebody was told that their save failed for, until they
+    /// save again.
+    told: Option<SaveTrouble>,
     /// What the bar of the last frame was about (`answer.rs`).
     bar_shown: Drawn<Asked>,
     /// Why nothing was saved, for what the model calls an error.
@@ -282,6 +286,7 @@ impl Editor {
             questions: Vec::new(),
             deleted: None,
             times_asked: 0,
+            told: None,
             bar_shown: Drawn::default(),
             refused: None,
             touched: false,
@@ -440,13 +445,26 @@ impl Editor {
     /// and is not in the file yet stays in the vault, and a new entry has a
     /// name from the search that nobody typed in here.
     fn would_lose(&self, state: &AppState) -> bool {
-        self.may_lose() && (self.odd_date.is_some() || !self.is_in_the_vault(state))
+        self.may_lose() && (self.has_loose_ends() || !self.is_in_the_vault(state))
     }
 
     /// The same for who cannot look into the vault. It is also true when
     /// somebody has typed something and deleted it again since the last save.
     fn may_lose(&self) -> bool {
-        self.touched && (self.session.is_unsaved() || !self.changes().is_empty())
+        let has_more = self.session.is_unsaved() || !self.changes().is_empty();
+        self.touched && (has_more || self.has_loose_ends())
+    }
+
+    /// Whether somebody typed something that is no change for the model yet: a
+    /// date nobody can read, or a value in an own field that has no name.
+    fn has_loose_ends(&self) -> bool {
+        let in_file = &self.session.fields_in_file().custom_fields;
+        let mut own = self.session.fields().custom_fields.iter();
+        self.odd_date.is_some()
+            || own.any(|field| {
+                let has_no_name = field.key.trim().is_empty() && !field.value.is_empty();
+                has_no_name && !in_file.contains(field)
+            })
     }
 
     /// Whether the vault has what is in the form, and only the file does not.
@@ -624,6 +642,7 @@ impl MainView {
         let state = self.state.read(cx).editor_state(&mut session);
         let mut editor = Editor::new(self.editors, session, rule, window, cx);
         editor.state = state;
+        editor.told = editor.trouble();
         editor.learn(self.state.read(cx));
         self.editor = Some(editor);
         self.lay_out_form(window, cx);

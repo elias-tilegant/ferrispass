@@ -7,8 +7,8 @@
 use gpui::{App, Context, Window};
 
 use super::MainView;
-use crate::app::EditorDiscard;
 use crate::app::read::VaultSession;
+use crate::app::{EditorDiscard, EditorState};
 
 /// What somebody wants to do once the editor is closed.
 pub(super) type Then = Box<dyn FnOnce(&mut MainView, &mut Window, &mut Context<MainView>)>;
@@ -61,7 +61,10 @@ impl MainView {
         self.close_list(false, window, cx);
         if let Some(editor) = &mut self.editor {
             editor.asks = Some(then);
-            editor.asks_about_the_rest = editor.is_on_its_way();
+            editor.asks_about_the_rest = editor.session.is_unsaved();
+            // It can take the place of another one, and what was on its way
+            // is no answer to this.
+            editor.times_asked += 1;
             window.focus(&editor.focus.keep, cx);
         }
         self.draw_page(cx);
@@ -117,13 +120,23 @@ impl MainView {
         }
     }
 
-    /// "Discard": form and vault are as the file is, and the editor closes.
-    /// During a save only what was typed since goes. What was saved is on its
-    /// way, and the form keeps it until the file has it.
+    /// "Discard". To whoever leaves it is about what the form alone has: what
+    /// was saved stays in the vault, which tries again until the file has it.
+    /// While that is on its way the form keeps it as well, for a save that
+    /// fails. After one that did and with nobody on the way out, form and
+    /// vault are as the file is.
     pub(super) fn discard_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = &mut self.editor else {
             return;
         };
+        let state = self.state.read(cx).editor_state(&mut editor.session);
+        if !matches!(state, EditorState::OnItsWay | EditorState::Locked)
+            && let Some(then) = editor.asks.take()
+        {
+            self.close_editor(window, cx);
+            then(self, window, cx);
+            return;
+        }
         let done = self.state.update(cx, |state, cx| {
             state.discard_editor(&mut editor.session, cx)
         });
@@ -147,12 +160,8 @@ impl MainView {
                 return;
             }
         };
-        let then = editor.asks.take();
         self.close_editor(window, cx);
-        match then {
-            Some(then) => then(self, window, cx),
-            None => self.back_to_reading(window, cx),
-        }
+        self.back_to_reading(window, cx);
         if let Some(words) = words {
             self.say(words, cx);
         }

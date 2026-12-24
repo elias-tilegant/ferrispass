@@ -901,8 +901,9 @@ main:
     save_first:
       en: Save first?
       de: Erst sichern?
-    # The same during a save, when somebody typed on after it began. "Discard"
-    # takes only that away, so "too" and "new" have to be in it.
+    # The same while a save is not in the file yet, because it runs or failed,
+    # and somebody typed on after it. "Discard" takes only that away, so "too"
+    # and "new" have to be in it.
     save_rest_first:
       en: Save the new changes too?
       de: Auch die neuen Änderungen sichern?

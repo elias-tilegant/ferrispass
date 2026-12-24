@@ -34,7 +34,7 @@ impl App {
 }
 
 /// The form of an entry with a change that did not get into the file.
-fn failed(cx: &mut TestAppContext) -> App {
+pub(super) fn failed(cx: &mut TestAppContext) -> App {
     let app = open(cx, family());
     app.edit_entry(cx, "Mailbox");
     app.typed(cx, "X");

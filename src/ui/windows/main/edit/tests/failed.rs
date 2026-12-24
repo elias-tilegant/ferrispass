@@ -1,0 +1,237 @@
+//! After a save that failed. What was saved is in the open vault and is tried
+//! again, so only what was typed since is anybody's to lose.
+
+use gpui::{point, px, size};
+
+use super::after::failed;
+use super::*;
+use crate::app::EditorState;
+use crate::app::settings::{TextSize, ThemeChoice};
+use crate::i18n::{Language, shown_in};
+use crate::keepass::EntryDraft;
+use crate::ui::ds::{self, components::main_window::heard};
+use crate::ui::windows::main::tests::consultant;
+
+const SAVED: [&str; 3] = ["Alarm", "MailboxX", "Savings"];
+
+impl App {
+    /// Whether the window says `words`, for VoiceOver as well.
+    fn hears(&self, cx: &mut TestAppContext, words: &str) -> bool {
+        let said = heard::in_a_frame(&mut self.see(cx));
+        said.iter().any(|it| it.name == words || it.value == words)
+    }
+
+    fn types_on(&self, cx: &mut TestAppContext) {
+        self.go(cx, EntryField::Title);
+        self.typed(cx, "Y");
+    }
+
+    fn goes_to_alarm(&self, cx: &mut TestAppContext) -> EntryKey {
+        let alarm = self.id(cx, "Alarm");
+        self.with(cx, |view, window, cx| view.pick(&alarm, window, cx));
+        assert!(self.asks_to_save(cx));
+        alarm
+    }
+
+    /// FerrisPass tries the save once more by itself. It fails again.
+    fn is_tried_again(&self, cx: &mut TestAppContext) {
+        let vault = self.state.read_with(cx, |state, _| state.unsaved_vaults());
+        let vault = vault.into_iter().next().expect("a vault that waits");
+        self.state.update(cx, |state, cx| {
+            state.save_unsaved_vault(vault, cx);
+        });
+        cx.run_until_parked();
+        let now = self.state.read_with(cx, |state, _| state.unsaved_vaults());
+        assert!(now.first().is_some_and(|now| *now != vault), "it was tried");
+    }
+}
+
+/// Whoever types on and leaves is asked about that alone, and "Discard" takes
+/// nothing else away. The bar that says that the save failed is about all of
+/// it, and so is its "Discard".
+#[gpui::test]
+fn discard_on_the_way_out_keeps_what_was_saved(cx: &mut TestAppContext) {
+    let app = failed(cx);
+    app.types_on(cx);
+    let alarm = app.goes_to_alarm(cx);
+    assert!(app.hears(cx, "Save the new changes too?"));
+    app.answers(cx, "cmd-backspace");
+    assert!(!app.is_editing(cx));
+    assert_eq!(app.shown(cx), Some(alarm));
+    assert_eq!(app.titles(cx), SAVED);
+    assert_eq!(app.unsaved(cx), 1, "it is tried again");
+
+    app.edit_entry(cx, "MailboxX");
+    app.leave_the_editor(cx);
+    assert_eq!(app.titles(cx), ["Alarm", "Mailbox", "Savings"]);
+    assert_eq!(app.unsaved(cx), 0);
+}
+
+/// It is the longest question the bar has. In German, with the largest text and
+/// in the smallest window it is one line, and its answers are one row.
+#[gpui::test]
+fn the_question_about_the_rest_fits_the_smallest_window(cx: &mut TestAppContext) {
+    let app = failed(cx);
+    cx.update(|cx| ds::apply_choice(ThemeChoice::Light, TextSize::Large, None, cx));
+    app.see(cx).simulate_resize(size(px(900.), px(600.)));
+    shown_in::with(Language::German, || {
+        app.types_on(cx);
+        app.goes_to_alarm(cx);
+        app.wait(cx, QUESTION_RESTS);
+        assert!(app.hears(cx, "Auch die neuen Änderungen sichern?"));
+        let mut at = |name| app.at(cx, name).expect(name);
+        let (zone, question) = (at("fp-entry-zone"), at("fp-edit-question"));
+        let (verbs, save) = (at("fp-edit-verbs"), at("fp-save-button"));
+        for part in [question, verbs, save, at("fp-quiet-verb")] {
+            assert!(part.left() >= zone.left() && part.right() <= zone.right());
+            assert!(part.bottom() <= zone.bottom(), "{part:?} in {zone:?}");
+        }
+        assert!(!question.intersects(&verbs));
+        assert!(question.size.height < save.size.height, "{question:?}");
+        assert!(verbs.size.height < save.size.height * 2., "{verbs:?}");
+    });
+}
+
+/// The same with an entry that the file has never had, on the way to a lock.
+#[gpui::test]
+fn a_new_entry_waits_behind_the_lock(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.keys(cx, "cmd-n");
+    app.typed(cx, "Dentist");
+    app.keys(cx, "cmd-s");
+    app.types_on(cx);
+    app.keys(cx, "cmd-l");
+    assert!(app.is_open(cx) && app.asks_to_save(cx));
+    app.answers(cx, "cmd-backspace");
+    assert!(!app.is_open(cx) && !app.is_editing(cx));
+    assert_eq!(app.unsaved(cx), 1);
+}
+
+/// What a sync has put over the save is in the form alone, so all of it is
+/// asked about. "Discard" leaves the vault as the sync has made it.
+#[gpui::test]
+fn discard_leaves_what_a_sync_has_brought(cx: &mut TestAppContext) {
+    let app = failed(cx);
+    app.a_sync_names_it_post(cx);
+    app.goes_to_alarm(cx);
+    assert!(app.hears(cx, "Save first?"));
+    app.answers(cx, "cmd-backspace");
+    assert!(!app.is_editing(cx));
+    assert_eq!(app.titles(cx), ["Alarm", "Post", "Savings"]);
+}
+
+impl App {
+    fn a_sync_names_it_post(&self, cx: &mut TestAppContext) {
+        let mailbox = self.edited(cx).expect("the entry");
+        self.state.update(cx, |state, cx| {
+            let theirs = |fields: &mut EntryDraft| fields.title = "Post".into();
+            state.pretend_a_sync_came(mailbox.as_str(), theirs, cx);
+        });
+        cx.run_until_parked();
+        let state = self.form(cx, |form| form.state);
+        assert_eq!(state, EditorState::Replaced { is_gone: false });
+    }
+}
+
+/// The question goes when a sync comes, and the keyboard was on it. The next
+/// step is "Save".
+#[gpui::test]
+fn a_sync_under_the_question_keeps_the_keyboard(cx: &mut TestAppContext) {
+    let app = failed(cx);
+    app.types_on(cx);
+    app.goes_to_alarm(cx);
+    assert!(app.focus_of(cx, |focus| &focus.keep));
+    app.a_sync_names_it_post(cx);
+    assert!(!app.asks_to_save(cx));
+    assert_eq!(app.value(cx, EntryField::Title), "MailboxXY");
+    assert!(app.focus_of(cx, |focus| &focus.save));
+}
+
+/// FerrisPass tries again by itself every few minutes. While that fails for
+/// the reason that is there already, nobody is taken from their field, and a
+/// question stays until somebody answers it.
+#[gpui::test]
+fn a_try_that_fails_again_disturbs_nobody(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.see(cx).simulate_resize(size(px(900.), px(600.)));
+    app.edit_entry(cx, "NHQ 100");
+    app.typed(cx, "X");
+    app.keys(cx, "cmd-s");
+    app.go(cx, EntryField::Notes);
+    app.with(cx, |view, _, _| {
+        let editor = view.editor.as_ref().expect("open");
+        let end = -editor.scroll.max_offset().y;
+        editor.scroll.set_offset(point(px(0.), end));
+    });
+    let offset = |cx: &mut TestAppContext| app.form(cx, |form| form.scroll.offset().y);
+    let far_down = offset(cx);
+    assert!(far_down < px(0.));
+    // Nothing was typed yet, and then something was.
+    for typed in ["", "a"] {
+        app.typed(cx, typed);
+        app.is_tried_again(cx);
+        assert!(app.cursor_is_in(cx, EntryField::Notes), "{typed:?}");
+        assert_eq!(offset(cx), far_down, "{typed:?}");
+    }
+    app.keys(cx, "cmd-l");
+    assert!(app.asks_to_save(cx));
+    app.is_tried_again(cx);
+    assert!(app.asks_to_save(cx) && app.focus_of(cx, |focus| &focus.keep));
+    // Whoever asks for the save hears that it failed, for the same reason too.
+    app.answers(cx, "cmd-s");
+    assert!(app.is_open(cx) && !app.asks_to_save(cx));
+    assert!(app.focus_of(cx, |focus| &focus.save));
+    assert_eq!(offset(cx), px(0.));
+}
+
+/// The same in a form that was opened after the save had failed: what is wrong
+/// stands there from the start.
+#[gpui::test]
+fn a_try_that_fails_again_is_no_news_to_who_came_back(cx: &mut TestAppContext) {
+    let app = failed(cx);
+    app.answers(cx, "escape");
+    assert!(!app.is_editing(cx));
+    app.edit_entry(cx, "MailboxX");
+    assert!(app.form(cx, Editor::failure).is_some());
+    assert!(app.cursor_is_in(cx, EntryField::Title));
+    app.is_tried_again(cx);
+    assert!(app.cursor_is_in(cx, EntryField::Title));
+}
+
+/// Somebody types on and answers "Discard" while such a try runs, and waits
+/// for it on the way elsewhere. It fails as before, and they are told.
+#[gpui::test]
+fn whoever_waits_for_a_try_hears_that_it_failed(cx: &mut TestAppContext) {
+    let app = failed(cx);
+    app.types_on(cx);
+    let (mailbox, alarm) = (app.shown(cx), app.id(cx, "Alarm"));
+    app.with(cx, |view, window, cx| {
+        view.state.update(cx, |state, cx| state.save_on_request(cx));
+        view.look_at_the_save(window, cx);
+        view.pick(&alarm, window, cx);
+        view.discard_changes(window, cx);
+        assert!(view.is_editing() && !view.asks_to_save());
+        window.focus(&view.list_focus, cx);
+    });
+    assert_eq!(app.shown(cx), mailbox);
+    assert_eq!(app.value(cx, EntryField::Title), "MailboxX");
+    assert!(
+        app.form(cx, |form| form.then.is_none()),
+        "nobody goes later"
+    );
+    assert!(app.focus_of(cx, |focus| &focus.save));
+}
+
+/// A value in an own field without a name is in no save, so the vault cannot
+/// have it.
+#[gpui::test]
+fn a_value_without_a_name_is_asked_about_as_well(cx: &mut TestAppContext) {
+    let app = failed(cx);
+    app.add(cx, crate::app::editor::Addition::OwnField);
+    let number = app.form(cx, |form| form.own.last().expect("the field").number);
+    app.go(cx, Key::OwnValue(number));
+    app.typed(cx, "4711");
+    app.goes_to_alarm(cx);
+    app.answers(cx, "escape");
+    assert_eq!(app.input(cx, Key::OwnValue(number)), "4711");
+}

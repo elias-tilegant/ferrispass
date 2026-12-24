@@ -130,7 +130,10 @@ impl Editor {
         if let Some(words) = &self.refused {
             return Some(words.clone());
         }
-        let trouble = self.trouble()?;
+        // It stays while FerrisPass tries again by itself. The fields under it
+        // would jump up and down with every try.
+        let told = self.told.filter(|_| self.is_on_its_way());
+        let trouble = self.trouble().or(told)?;
         Some(not_saved(trouble, false).in_full())
     }
 
@@ -218,6 +221,7 @@ impl MainView {
         match saved {
             Ok(EditorSave::Done(done)) => {
                 editor.touched = false;
+                editor.told = None;
                 editor.before_roll = None;
                 let id = editor.session.entry_id().filter(|_| done.new_password);
                 let id = id.map(str::to_string);
@@ -381,10 +385,13 @@ impl MainView {
                     }
                 }
             }
-            EditorState::NotSaved(_) => {
-                let is_news = !matches!(before, EditorState::NotSaved(_));
+            // FerrisPass tries again by itself every few minutes. When that
+            // fails for the reason that is there already, it is news only to
+            // somebody who waits for the save.
+            EditorState::NotSaved(trouble) => {
+                let is_news = editor.told.replace(trouble) != Some(trouble);
                 let was_asked = editor.asks.is_some();
-                if is_news && (was_asked || editor.saving.is_some()) {
+                if is_news || editor.then.is_some() {
                     editor.times_asked += 1;
                     editor.stays();
                     editor.scroll.set_offset(gpui::Point::default());
@@ -410,7 +417,8 @@ impl MainView {
                     let was_asked = editor.asks.is_some();
                     editor.times_asked += 1;
                     editor.stays();
-                    if before == EditorState::OnItsWay && (was_asked || !editor.touched) {
+                    let waited = before == EditorState::OnItsWay && !editor.touched;
+                    if was_asked || waited {
                         editor.scroll.set_offset(gpui::Point::default());
                         window.focus(&editor.focus.save, cx);
                     }

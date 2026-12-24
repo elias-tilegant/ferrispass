@@ -485,3 +485,60 @@ fn a_held_escape_does_not_answer(cx: &mut TestAppContext) {
     app.hold(cx, "escape", 5);
     assert!(app.asks_to_save(cx));
 }
+
+/// A value in an own field that has no name yet is something to lose as well,
+/// for whoever leaves or locks and for a sync that comes.
+#[gpui::test]
+fn a_value_without_a_name_is_not_lost(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    let mailbox = app.edit_entry(cx, "Mailbox");
+    app.add(cx, crate::app::editor::Addition::OwnField);
+    let number = app.form(cx, |form| form.own.last().expect("the field").number);
+    app.go(cx, Key::OwnValue(number));
+    app.typed(cx, "4711");
+    app.state.update(cx, |state, cx| {
+        let theirs = |fields: &mut crate::keepass::EntryDraft| fields.notes = "theirs".into();
+        state.pretend_a_sync_came(mailbox.as_str(), theirs, cx);
+    });
+    cx.run_until_parked();
+    let is_there = |cx: &mut TestAppContext| {
+        assert_eq!(app.input(cx, Key::OwnValue(number)), "4711");
+        assert!(
+            app.view
+                .read_with(cx, |view, cx| view.has_unsaved_entry(cx))
+        );
+    };
+    is_there(cx);
+    for keys in ["escape", "cmd-l"] {
+        app.keys(cx, keys);
+        assert!(app.is_open(cx) && app.asks_to_save(cx), "{keys}");
+        app.answers(cx, "escape");
+        is_there(cx);
+    }
+    // It cannot be saved without a name, so nobody gets away with "Save".
+    app.keys(cx, "cmd-l");
+    app.answers(cx, "cmd-s");
+    assert!(app.is_open(cx));
+    assert!(app.cursor_is_in(cx, Key::OwnName(number)));
+    is_there(cx);
+}
+
+/// One that the file has without a name is not from here, and nobody is asked
+/// about it.
+#[gpui::test]
+fn a_value_the_file_has_without_a_name_asks_nothing(cx: &mut TestAppContext) {
+    let odd = vault(|root| {
+        new("Alarm").add(root);
+        new("Odd").field("", "4711").add(root);
+    });
+    let app = open(cx, odd);
+    app.pick(cx, "Alarm");
+    let odd = app.id(cx, "Odd");
+    app.with(cx, |view, window, cx| {
+        let session = view.state.read(cx).open_editor(odd.as_str());
+        view.begin(session.expect("the entry"), window, cx);
+    });
+    app.typed(cx, "X");
+    app.keys(cx, "backspace escape");
+    assert!(!app.is_editing(cx) && !app.asks_to_save(cx));
+}

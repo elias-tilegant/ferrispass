@@ -55,7 +55,10 @@ const OWN_LINES: [&str; 5] = [KEY_NUMBER, KEY_CVV, KEY_PIN, KEY_HOLDER, KEY_SSID
 enum May {
     Nothing,
     Save,
+    /// The answer to the question on leaving, which is about the form alone.
     Discard,
+    /// "Discard" in the bar that says that the save failed.
+    GiveUp,
     /// Another copy of the vault brought other notes for this entry.
     Sync(String),
 }
@@ -163,6 +166,14 @@ impl Run {
             .read_with(cx, |view, cx| view.has_unsaved_entry(cx))
     }
 
+    /// Nothing can save such a field, so it goes only when somebody says so.
+    fn has_a_value_without_a_name(&self, cx: &mut TestAppContext) -> bool {
+        self.app.form(cx, |form| {
+            let mut own = form.session.fields().custom_fields.iter();
+            own.any(|field| field.key.trim().is_empty() && !field.value.is_empty())
+        })
+    }
+
     /// A sync can come at any time, also under a dialog or a question.
     fn a_sync_comes(&mut self, cx: &mut TestAppContext) -> May {
         let ids = in_order(&self.in_file);
@@ -263,6 +274,11 @@ impl Run {
             };
         }
         let app = &self.app;
+        if has_failed && self.dice.below(6) == 0 {
+            self.done.push("gives up what was not saved".into());
+            app.leave_the_editor(cx);
+            return May::GiveUp;
+        }
         // Without a password there is no die and no rule to press.
         let has_a_password = app.form(cx, |form| form.at(&EntryField::Password.into()).is_some());
         let step = match self.dice.below(34) {
@@ -463,6 +479,7 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
             let look = was_editing.then(|| run.form_look(cx));
             let half = run.half_typed(cx);
             let could_lose = was_editing && run.would_lose(cx);
+            let nameless = was_editing && run.has_a_value_without_a_name(cx);
             let entry = was_editing.then(|| run.app.form(cx, |form| form.entry.clone()));
             let place =
                 was_editing.then(|| run.app.form(cx, |form| form.session.folder().to_string()));
@@ -472,7 +489,7 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
             let form_now = run.form(cx);
             if form_now != form {
                 let is_over = match &may {
-                    May::Save | May::Discard => true,
+                    May::Save | May::Discard | May::GiveUp => true,
                     // After a save that failed the vault has what is in the
                     // form, and nobody has to be asked.
                     May::Nothing | May::Sync(_) => {
@@ -490,11 +507,16 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                     }
                 };
                 assert!(!could_lose || is_over, "it is lost: {done:?}");
+                let is_given_up = matches!(may, May::Discard | May::GiveUp);
+                assert!(!nameless || is_given_up, "a value is lost: {done:?}");
             }
             let opened = (form_now.is_some() && form_now != form).then(|| run.form_look(cx));
             let is_saved = may == May::Save && after != before;
             match may {
-                May::Nothing => assert!(after == before, "the vault changed: {done:?}"),
+                // What was saved stays, in the file or not.
+                May::Nothing | May::Discard => {
+                    assert!(after == before, "the vault changed: {done:?}");
+                }
                 May::Sync(id) => {
                     let mut wanted = before.clone();
                     wanted.insert(id.clone(), run.in_file[&id].clone());
@@ -503,7 +525,7 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                     run.synced = true;
                 }
                 // This entry is as in the file, and the others stay.
-                May::Discard => {
+                May::GiveUp => {
                     let mut wanted = before;
                     if let Some(entry) = entry.flatten() {
                         let id = entry.as_str().to_string();

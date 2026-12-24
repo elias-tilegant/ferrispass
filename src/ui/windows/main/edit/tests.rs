@@ -5,6 +5,7 @@ mod answers;
 mod changed_file;
 mod covered;
 mod during;
+mod failed;
 mod fields;
 mod focus;
 mod kept;
