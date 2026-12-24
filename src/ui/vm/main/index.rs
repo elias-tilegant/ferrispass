@@ -505,7 +505,7 @@ fn put_in_order(entries: &mut [Indexed]) {
 impl Indexed {
     /// `whole` is the entry with everything in it. It says the kind, the role
     /// and yes or no, and every text comes from what is shown of it.
-    fn read(
+    pub fn read(
         key: EntryKey,
         whole: &VaultEntry,
         folder: usize,

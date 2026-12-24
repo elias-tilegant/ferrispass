@@ -49,7 +49,7 @@ impl SidebarPane {
 type Numbered<'a> = (usize, &'a SidebarRow);
 
 impl MainView {
-    fn open_row(
+    pub(super) fn open_row(
         &mut self,
         item: &SidebarItem,
         click: &ClickEvent,
@@ -60,11 +60,13 @@ impl MainView {
         match item {
             SidebarItem::Head => return,
             SidebarItem::Place(place) => self.go_to(place.clone(), window, cx),
+            SidebarItem::Security => self.open_security(window, cx),
             SidebarItem::Vault {
                 standing: VaultStanding::Shown,
                 ..
             } => self.go_to(Place::AllItems, window, cx),
             SidebarItem::Vault { path, .. } => {
+                self.vm.switches_the_vault();
                 let open = self.host.open_vault.clone();
                 let path = path.clone();
                 // It ends in this view again, once the vault is another one.
@@ -131,9 +133,13 @@ fn place_row(this: &WeakEntity<MainView>, (at, row): Numbered<'_>, cx: &App) -> 
         SidebarItem::Place(Place::Favorites) => drawn.glyph(FpIcon::Star),
         SidebarItem::Place(Place::RecentlyUsed) => drawn.glyph(FpIcon::Clock),
         SidebarItem::Place(Place::Trash) => drawn.glyph(FpIcon::Trash),
+        SidebarItem::Security => drawn.glyph(FpIcon::Security),
         SidebarItem::Vault { .. } => drawn.vault(VaultMark::own()),
         SidebarItem::Place(_) | SidebarItem::Head => drawn,
     };
+    if let Some(words) = &row.words {
+        drawn = drawn.words(words.clone());
+    }
     match (row.end, &row.item) {
         (Some(EndSign::ShutChest), _) => drawn.sign(shut_chest(cx), tr!("main.place.vault_locked")),
         (Some(EndSign::Attention), _) => drawn.attention(tr!("main.place.vault_attention")),

@@ -29,8 +29,8 @@ use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{
-    DetailVm, EntryKey, FieldId, FieldValue, FieldVm, LineVm, ListKind, MainAction as EntryAction,
-    Notice, Page, ProductionQuestion, SystemRole,
+    DetailVm, Does, EntryKey, FieldId, FieldValue, FieldVm, LineVm, ListKind,
+    MainAction as EntryAction, Notice, Page, ProductionQuestion, SystemRole,
 };
 use crate::{tp, tr};
 
@@ -94,11 +94,11 @@ impl PagePane {
 }
 
 /// What an element of the page is drawn with.
-struct On<'a> {
-    main: &'a MainView,
-    this: &'a WeakEntity<MainView>,
-    page: &'a DetailVm,
-    shape: EntryShape,
+pub(super) struct On<'a> {
+    pub(super) main: &'a MainView,
+    pub(super) this: &'a WeakEntity<MainView>,
+    pub(super) page: &'a DetailVm,
+    pub(super) shape: EntryShape,
 }
 
 impl MainView {
@@ -222,7 +222,7 @@ impl On<'_> {
         })
     }
 
-    fn first_step(&self) -> Option<FirstStep> {
+    pub(super) fn first_step(&self) -> Option<FirstStep> {
         let first = self.page.first_step.as_ref()?;
         let (to_open, to_copy) = (first.key.clone(), first.key.clone());
         let key = self.page.key.clone();
@@ -254,8 +254,31 @@ impl On<'_> {
         )
     }
 
+    /// Whether the page asks something: about a production system, or whether
+    /// to delete the entry for good.
+    pub(super) fn asks(&self) -> bool {
+        self.page.question.is_some() || self.main.asks_to_delete(&self.page.key)
+    }
+
+    /// Whether the large button would sign in now.
+    pub(super) fn can_sign_in(&self) -> bool {
+        let action = self.page.action.as_ref();
+        action.is_some_and(|action| action.does == Does::SignIn && action.lacks.is_none())
+    }
+
+    /// What became of the last press on a button of this page.
+    pub(super) fn told(&self) -> Option<StateLine> {
+        match &self.main.told {
+            Some((key, told)) if *key == self.page.key => Some(match told {
+                Told::HandedOver(words) => StateLine::told("main-told", words.clone()),
+                Told::Failed(words) => StateLine::asks("main-failed", words.clone()),
+            }),
+            _ => None,
+        }
+    }
+
     /// The large button, what stands beside it, and the line under it.
-    fn action(&self) -> Option<MainAction> {
+    pub(super) fn action(&self) -> Option<MainAction> {
         let page = self.page;
         let action = page.action.as_ref();
         let asks = self.main.asks_to_delete(&page.key);
@@ -278,9 +301,13 @@ impl On<'_> {
         } else {
             (Button::Main, Button::Second)
         };
-        // Return in the list never deletes for good, so that answer is calm.
+        // Return in the list never deletes for good, and on "Security" it does
+        // not sign in, so those answers are calm.
+        let takes_return = !asks
+            && action.is_some_and(EntryAction::takes_return)
+            && self.main.vm.apart().is_none();
         let mut drawn = MainAction::new("main-action", self.shape, label)
-            .calm(asks || !action.is_some_and(EntryAction::takes_return))
+            .calm(!takes_return)
             .on_click(pressed(main_button));
         let second = if asks {
             Some(tr!("common.cancel"))
@@ -291,10 +318,6 @@ impl On<'_> {
             drawn =
                 drawn.second(QuietVerb::new("main-second", label).on_click(pressed(second_button)));
         }
-        let told = match &self.main.told {
-            Some((key, told)) if *key == page.key => Some(told),
-            _ => None,
-        };
         let hears = |question: StateLine| {
             let main = self.this.clone();
             question.on_seen(move |seen, _, cx| {
@@ -325,13 +348,10 @@ impl On<'_> {
                 says,
             )))
         } else {
-            match told {
-                Some(Told::HandedOver(words)) => Some(StateLine::told("main-told", words.clone())),
-                Some(Told::Failed(words)) => Some(StateLine::asks("main-failed", words.clone())),
-                None => action
-                    .and_then(|action| action.reason.clone())
-                    .map(|reason| StateLine::needs("main-needs", reason)),
-            }
+            self.told().or_else(|| {
+                let reason = action?.reason.clone()?;
+                Some(StateLine::needs("main-needs", reason))
+            })
         };
         Some(match state {
             Some(line) => drawn.state(line),
@@ -625,14 +645,20 @@ impl PagePane {
             ),
         });
         let mut top = EntryTop::new(on.title());
-        if let Some(notice) = page.notice {
+        // What to do about the password takes the place of what the entry is
+        // for. That a change is not in the file comes before both.
+        let advice = main.vm.advice().map(|notice| on.advice(notice));
+        let not_saved = |notice: &Notice| matches!(notice, Notice::NotSaved(_));
+        if let Some(notice) = page.notice.filter(|it| advice.is_none() || not_saved(it)) {
             top = top.notice(on.notice(notice));
         }
-        if let Some(first) = on.first_step() {
-            top = top.first(first);
-        }
-        if let Some(action) = on.action() {
-            top = top.action(action);
+        if advice.is_none() {
+            if let Some(first) = on.first_step() {
+                top = top.first(first);
+            }
+            if let Some(action) = on.action() {
+                top = top.action(action);
+            }
         }
         let secure = page.kind == ListKind::Note;
         let notes = on.notes();
@@ -649,18 +675,18 @@ impl PagePane {
             .children(on.facts())
             .children(after)
             .children(on.changed());
-        Some(
-            EntryColumn::new(
-                ElementId::from("main-entry"),
-                tr!("main.region.entry"),
-                on.shape,
-            )
-            .verbs(on.verbs(window, cx))
-            .scroll(&self.scroll)
-            .child(top)
-            .child(body)
-            .into_any_element(),
+        let mut column = EntryColumn::new(
+            ElementId::from("main-entry"),
+            tr!("main.region.entry"),
+            on.shape,
         )
+        .verbs(on.verbs(window, cx))
+        .scroll(&self.scroll)
+        .child(top);
+        if let Some(advice) = advice {
+            column = column.child(advice);
+        }
+        Some(column.child(body).into_any_element())
     }
 }
 

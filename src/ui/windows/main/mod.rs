@@ -6,7 +6,8 @@
 //!     SidebarPane          the places and the vaults
 //!     ListPane             search, copy thread, head of the list
 //!     RowsPane             the rows under it, a virtual list
-//!     PagePane             the entry, or what stands there without one
+//!     PagePane             the entry, or what stands there without one,
+//!                          "Security" for example (`security.rs`)
 //! ```
 //!
 //! What is shown is worked out in `ui::vm::main`, what it looks like in
@@ -46,6 +47,7 @@ mod empty;
 mod entry;
 mod list;
 mod menu;
+mod security;
 mod sidebar;
 mod sign_in;
 mod switch;
@@ -185,6 +187,7 @@ pub struct MainView {
     list_pane: Entity<ListPane>,
     rows_pane: Entity<RowsPane>,
     page_pane: Entity<entry::PagePane>,
+    security: security::Kept,
 
     _flash: Option<Task<()>>,
     _ends: Option<Task<()>>,
@@ -230,6 +233,7 @@ impl MainView {
         let list_pane = cx.new(|cx| ListPane::new(this.clone(), &clock, &search, cx));
         let sidebar_pane = cx.new(|_| SidebarPane::new(this.clone()));
         let page_pane = cx.new(|_| entry::PagePane::new(this));
+        let security = security::Kept::new(window, cx);
         let list_focus = cx.focus_handle();
         let menu_focus = cx.focus_handle();
         let searching = search.read(cx).focus_handle(cx);
@@ -301,6 +305,7 @@ impl MainView {
             list_pane,
             rows_pane,
             page_pane,
+            security,
             _flash: None,
             _ends: None,
             _told_ends: None,
@@ -332,6 +337,8 @@ impl MainView {
         if session.is_none() {
             return;
         }
+        // The sidebar says how many entries need care, wherever the window is.
+        self.state.update(cx, |state, cx| state.check_passwords(cx));
         if covered && !was_covered {
             // A dialog shows its own things, and what is under it is not
             // looked after: no secret, no menu, no copy that waits.
@@ -362,6 +369,7 @@ impl MainView {
     fn forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vm.refresh(self.state.read(cx), &Self::surroundings());
         self.close_menu(window, cx);
+        self.security.close(window, cx);
         self.presses = Presses::default();
         self.copied = None;
         self.waiting = None;
@@ -379,7 +387,11 @@ impl MainView {
         self.search
             .update(cx, |search, cx| search.set_value("", window, cx));
         self.sidebar_pane.update(cx, |sidebar, _| sidebar.forget());
-        self.rows_pane.update(cx, |rows, _| rows.forget());
+        // An entry of the list was picked that is in the vault that shows now:
+        // the list is the same, and so is what is in view of it.
+        if self.vm.apart().is_none() {
+            self.rows_pane.update(cx, |rows, _| rows.forget());
+        }
         self.page_pane.update(cx, |page, _| page.forget());
         self.draw_all(cx);
     }
@@ -469,6 +481,7 @@ impl MainView {
             self.list_pane.update(cx, |_, cx| cx.notify());
         }
         self.ends_later(cx);
+        self.care_settled(window, cx);
     }
 
     /// The same, after somebody did something. What an earlier press led to
@@ -560,6 +573,7 @@ impl MainView {
     fn pick(&mut self, key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) {
         self.vm.pick(key);
         self.acted(window, cx);
+        self.show_its_vault(window, cx);
     }
 
     /// Shows an entry of a link: in the list when it is in there, or else

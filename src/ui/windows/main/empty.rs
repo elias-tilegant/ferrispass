@@ -38,6 +38,7 @@ pub(super) fn page(
     let covered = main.covered || main.menu.is_some();
     let children = match main.vm.page()? {
         Page::Entry(_) => return None,
+        Page::Apart => return super::security::page(main, this, shape, scroll),
         Page::NewVault => return Some(new_vault(main, shape, covered)),
         Page::NoFavorites => return Some(no_favorites(this, shape, covered)),
         Page::NothingSelected(page) => nothing_selected(main, this, page, shape, covered),

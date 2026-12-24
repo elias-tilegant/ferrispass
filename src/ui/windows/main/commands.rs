@@ -260,6 +260,7 @@ impl MainView {
 
     fn stepped(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.acted(window, cx);
+        self.show_its_vault(window, cx);
         self.rows_pane.update(cx, |rows, cx| {
             rows.bring_into_view();
             cx.notify();
@@ -284,7 +285,12 @@ impl MainView {
         }
         // Nothing is deleted for good by Return in the list. That answer has a
         // button of its own.
-        if self.deleting.is_none() {
+        if self.deleting.is_some() {
+            return Then::Done;
+        }
+        if self.vm.apart().is_some() {
+            self.press_return_apart(window, cx);
+        } else {
             let now = cx.background_executor().now();
             self.press(PressedBy::Return, now, window, cx);
         }
@@ -315,6 +321,10 @@ impl MainView {
                 self.clear_search(window, cx);
                 self.focus_list(window, cx);
             }
+            // On "Security" there is a way back from an entry and from the
+            // page behind it. The search field is left first.
+            EscStep::GoToList | EscStep::Nothing
+                if !self.search_has_focus(window, cx) && self.go_back(window, cx) => {}
             EscStep::GoToList => self.focus_list(window, cx),
             EscStep::LeaveEditor | EscStep::AskToSave | EscStep::Nothing => {}
         }
@@ -365,7 +375,8 @@ impl MainView {
             _ => SharedString::default(),
         };
         let folder = match self.vm.place() {
-            Place::Group(folder) => Some(folder.clone()),
+            // "Security" shows no folder, whichever was open before.
+            Place::Group(folder) if self.vm.apart().is_none() => Some(folder.clone()),
             _ => None,
         };
         (title, folder)

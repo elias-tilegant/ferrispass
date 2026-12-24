@@ -45,6 +45,7 @@ fn folders_stand_in_the_middle_between_the_places_and_the_vaults() {
                 "Nordhafen AG 8",
                 "[Tresore]",
                 "Beratung",
+                "Sicherheit",
                 "Papierkorb 0",
             ]
         );
@@ -52,7 +53,7 @@ fn folders_stand_in_the_middle_between_the_places_and_the_vaults() {
         let zones: Vec<Zone> = sidebar.rows.iter().map(|row| row.zone).collect();
         assert_eq!(zones[..3], [Zone::Top; 3]);
         assert_eq!(zones[3..8], [Zone::Middle; 5]);
-        assert_eq!(zones[8..], [Zone::Foot]);
+        assert_eq!(zones[8..], [Zone::Foot; 2]);
         assert!(
             sidebar.rows.iter().all(
                 |row| row.takes_entries == row.name.contains("GmbH") || row.name.contains("AG")
@@ -75,6 +76,7 @@ fn a_vault_without_folders_has_no_head_for_them() {
             "Recently used",
             "[Vaults]",
             "Beratung",
+            "Security",
             "Trash 0",
         ]
     );

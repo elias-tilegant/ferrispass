@@ -10,6 +10,7 @@ mod presses;
 mod questions;
 mod quick_access;
 mod secrets;
+mod security;
 mod trash;
 
 use std::path::PathBuf;

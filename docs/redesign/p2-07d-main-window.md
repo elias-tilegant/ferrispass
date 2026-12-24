@@ -28,6 +28,7 @@ AppShell                 the root of the window: dialogs, the old screens, the l
 | `mod.rs` | `MainView`: what others change (`state_changed`), what is brought up to date (`settle`), what is forgotten with a vault (`forget`), and the focus |
 | `commands.rs` | The keys and menu items, on the root of the window |
 | `list.rs`, `sidebar.rs`, `entry.rs`, `empty.rs` | One pane each. `empty.rs` has the pages without an entry |
+| `security.rs` | The pages ["Security" and "When someone leaves"](security-page.md), and the notice of an entry on them |
 | `copy.rs`, `sign_in.rs` | Copying and showing a value; the main button and what changes an entry |
 | `menu.rs` | The two menus: the kinds of the list, and what else can be done with an entry |
 | `title.rs`, `switch.rs` | The title bar that is not drawn, the smallest size, the switch |
@@ -84,8 +85,8 @@ Tab stays in a dialog that lies over the window, whatever has the focus when it 
 |---|---|
 | ↑ ↓ Home End | Move in the list, also from the search field |
 | any letter, ⌘F | Search |
-| ⏎ | The main button |
-| Esc | Takes back one thing: the wait for a code, a menu, a question, the search |
+| ⏎ | The main button. On "Security" that is the one of the notice, and never "Sign in" |
+| Esc | Takes back one thing: the wait for a code, a menu, a question, the search, a step on "Security" |
 | ⌘C, ⇧⌘C, ⌥⌘C | Copy the user, the password, the one-time code |
 | ⌘Y | Show the password for 6 seconds |
 | ⌘N, ⌘E, ⌘D | New entry, edit, star |
@@ -129,7 +130,6 @@ Not there, and therefore not drawn. The old window has these:
 And these neither window has:
 
 - typing user and password into another program from a button, "Type in" and "Type there"; ⇧⌘T and the menu bar do it
-- the security page and its row in the sidebar
 - the list of earlier versions; the page says how many there are
 - what a sync brought: "New" and "Changed" at a row, "3 new" in the head
 - a search through all unlocked vaults at once

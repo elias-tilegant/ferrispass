@@ -32,6 +32,11 @@ pub enum Page {
     /// Another place without entries, with the sentence that says so.
     EmptyPlace(SharedString),
     NoMatch(NoMatch),
+    /// A page that is no place, without an entry selected: the overview of
+    /// "Security", or "When someone leaves". What it says is in
+    /// [`security`](super::MainWindowVm::security) and
+    /// [`leaving`](super::MainWindowVm::leaving).
+    Apart,
 }
 
 impl Page {

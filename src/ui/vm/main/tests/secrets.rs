@@ -61,7 +61,9 @@ impl Texts {
             question,
             confirmed,
             said_evening: _,
+            care,
         } = vm;
+        self.care(care);
         self.place(place);
         self.say(query);
         for choice in choice.iter().chain(before_search) {
@@ -82,6 +84,7 @@ impl Texts {
                 place,
                 vaults,
                 sync: _,
+                care: _,
             } = key;
             self.place(place);
             self.vaults(vaults);
@@ -243,12 +246,14 @@ impl Texts {
                 name,
                 indent: _,
                 count: _,
+                words,
                 current: _,
                 end: _,
                 takes_entries: _,
             } = row;
+            self.may_say(words);
             match item {
-                SidebarItem::Head => {}
+                SidebarItem::Head | SidebarItem::Security => {}
                 SidebarItem::Place(place) => self.place(place),
                 SidebarItem::Vault { path, standing: _ } => self.say(path.to_string_lossy()),
             }
@@ -268,6 +273,8 @@ impl Texts {
             used: _,
             day: _,
             expired: _,
+            // The page it came from, which `care` reads.
+            apart: _,
         } = key;
         self.say(vault);
         self.place(place);
@@ -279,6 +286,7 @@ impl Texts {
         let ListHead {
             name,
             count: _,
+            number: _,
             searching: _,
             scope,
             kinds,
@@ -298,6 +306,15 @@ impl Texts {
             match item {
                 ListItem::Head(name) => self.say(name),
                 ListItem::Entry(row) => self.row(row),
+                ListItem::End(ListEnd {
+                    does: _,
+                    words,
+                    verb,
+                    first: _,
+                }) => {
+                    self.say(words);
+                    self.may_say(verb);
+                }
             }
         }
     }
@@ -315,10 +332,21 @@ impl Texts {
             icon: _,
             letter,
             starred: _,
+            apart,
             folder,
             client,
             user,
         } = row;
+        if let Some(ApartRow {
+            vault,
+            names_vault: _,
+            says,
+            done: _,
+        }) = apart
+        {
+            self.say(vault);
+            self.may_say(says);
+        }
         self.letter(letter);
         self.key(key);
         self.say(title);
@@ -347,7 +375,7 @@ impl Texts {
                     rows.iter().for_each(|row| self.row(row));
                 }
             }
-            Page::NewVault | Page::NoFavorites => {}
+            Page::NewVault | Page::NoFavorites | Page::Apart => {}
             Page::EmptyPlace(sentence) => self.say(sentence),
             Page::NoMatch(NoMatch {
                 query,
@@ -479,6 +507,21 @@ impl Texts {
             self.say(label);
             self.say(value);
         }
+    }
+
+    /// The pages "Security" and "When someone leaves". What they print has all
+    /// they say.
+    fn care(&mut self, care: &Care) {
+        let Care {
+            shown: _,
+            security,
+            leaving,
+            advice,
+            back_to,
+        } = care;
+        self.say(format!("{:?}", security.vm()));
+        let leaving = leaving.as_ref().map(|(_, page)| page);
+        self.say(format!("{leaving:?} {advice:?} {back_to:?}"));
     }
 
     fn field_id(&mut self, field: &FieldId) {

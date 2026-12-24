@@ -5,6 +5,14 @@ security:
   title:
     en: Security
     de: Sicherheit
+  # At the end of its row in the sidebar.
+  sidebar:
+    one:
+      en: "%{count} notice"
+      de: "%{count} Hinweis"
+    other:
+      en: "%{count} notices"
+      de: "%{count} Hinweise"
   # Under the title of the list.
   head:
     urgent_first:
@@ -272,6 +280,10 @@ security:
       en: Continue with %{entry}
       de: Weiter mit %{entry}
   hidden:
+    # The settings of this Mac or the entry could not be changed.
+    not_kept:
+      en: This could not be changed. The notice stays as it was.
+      de: Das ließ sich nicht ändern. Der Hinweis bleibt, wie er war.
     # In the menu of the entry, with a check mark while it is on.
     hide:
       en: Hide notice

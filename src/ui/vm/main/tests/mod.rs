@@ -4,6 +4,7 @@
 //! have an NHP 100, and a household's, which has never heard of SAP. What
 //! holds for one has to read well in the other.
 
+mod apart;
 mod builds;
 mod keys;
 mod lines;
@@ -321,6 +322,7 @@ impl Window {
             .map(|item| match item {
                 ListItem::Head(name) => format!("[{name}]"),
                 ListItem::Entry(row) => row.title.to_string(),
+                ListItem::End(end) => format!("> {}", end.words),
             })
             .collect()
     }

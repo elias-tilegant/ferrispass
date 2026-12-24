@@ -47,6 +47,8 @@ pub(super) enum Runs {
     Show(Option<ListKind>),
     Duplicate,
     Move,
+    /// Hides the notice of the entry on "Security", or shows it again.
+    HideNotice(bool),
     ToTrash,
 }
 
@@ -98,11 +100,16 @@ impl MainView {
                 } else {
                     tr!("main.menu.to_trash")
                 };
-                vec![
+                let mut rows = vec![
                     row(tr!("main.menu.duplicate"), Runs::Duplicate, None),
                     row(tr!("main.menu.move"), Runs::Move, None),
-                    row(goes, Runs::ToTrash, Some("cmd-backspace")),
-                ]
+                ];
+                rows.extend(self.vm.hide_notice().map(|hide| MenuRow {
+                    chosen: Some(hide.on),
+                    ..row(hide.word.clone(), Runs::HideNotice(!hide.on), None)
+                }));
+                rows.push(row(goes, Runs::ToTrash, Some("cmd-backspace")));
+                rows
             }
         }
     }
@@ -194,6 +201,7 @@ impl MainView {
         match runs {
             Some(Runs::Show(kind)) => self.show_kind(kind, window, cx),
             Some(Runs::Duplicate) => self.hand_on(&DuplicateEntry, window, cx),
+            Some(Runs::HideNotice(hidden)) => self.hide_shown_notice(hidden, window, cx),
             Some(Runs::Move) => self.hand_on(&MoveEntryToGroup, window, cx),
             // Not by its key: that one waits when nobody has picked the entry,
             // and this menu is the one of the entry it hangs on.
@@ -275,6 +283,8 @@ fn list(
         MenuKind::Entry => tr!("main.tools.more"),
     };
     let of = rows.len();
+    // One row with a check mark moves all of them in.
+    let marks = rows.iter().any(|row| row.chosen == Some(true));
     let kind = open.kind;
     div()
         .id("main-menu")
@@ -350,7 +360,8 @@ fn list(
                 .on_click(on(&this, move |main, _: &ClickEvent, window, cx| {
                     main.run_menu_row(kind, at, window, cx);
                 }))
-                .when_some(row.chosen, |this, chosen| {
+                .when(marks, |this| {
+                    let chosen = row.chosen == Some(true);
                     this.child(div().flex_none().w(u(16.)).children(chosen.then(|| {
                         glyph(FpIcon::Check, IconSize::Standard16)
                             .text_color(colors.text_primary.hsla)

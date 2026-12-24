@@ -8,7 +8,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Context, ElementId, Entity, IntoElement, KeyDownEvent,
+    App, AppContext as _, ClickEvent, Context, ElementId, Entity, IntoElement, KeyDownEvent,
     ParentElement as _, Pixels, Render, SharedString, Size, Styled as _, WeakEntity, Window, div,
     point, px, size,
 };
@@ -26,12 +26,15 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
     Announcement, ENTRY_ROW_GAP, EntryList, EntryRow, EntryTile, FOLD, GROUP_HEAD,
     GROUP_HEAD_STICKS, GroupHead, KindWord, ListHead, ListZone, QuietVerb, RowName, RowWord,
-    SearchCapsule, TileLetter, Tool, Voice, WindowThread, more_below,
+    SearchCapsule, TileLetter, Tool, VaultMark, Voice, WindowThread, more_below,
 };
+use crate::ui::ds::components::security::ListEnd;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
 use crate::ui::ds::typography::u;
-use crate::ui::vm::main::{Density, EntryKey, EntryRow as RowVm, ListItem, ListKind};
+use crate::ui::vm::main::{
+    Apart, Density, EndDoes, EntryKey, EntryRow as RowVm, ListEnd as EndVm, ListItem, ListKind,
+};
 use crate::{tp, tr};
 
 /// What the second line of the head says, at most one thing at a time.
@@ -105,6 +108,19 @@ impl MainView {
             Says::Copied(copied, _) => {
                 Voice::News(tr!("main.head.copied_kept", field = copied.label), None)
             }
+            Says::Scope(words) if matches!(self.vm.apart(), Some(Apart::Leaving(_))) => {
+                Voice::Leads(
+                    words.clone(),
+                    Box::new(
+                        QuietVerb::new("main-back", tr!("after_leave.back"))
+                            .keys("escape")
+                            .on_click(on(this, |main, _: &ClickEvent, window, cx| {
+                                main.open_security(window, cx);
+                                main.focus_list(window, cx);
+                            })),
+                    ),
+                )
+            }
             Says::Scope(words) => Voice::Words(words.clone()),
         })
     }
@@ -141,7 +157,11 @@ impl MainView {
                 pick(tr!("main.group.rest")),
             ));
         }
-        let named = ListHead::new("main-list-head", head.name.clone()).count(head.count);
+        let named = ListHead::new("main-list-head", head.name.clone());
+        let named = match head.number {
+            Some(number) => named.count(number),
+            None => named,
+        };
         let chosen = head.kinds.iter().find(|kind| kind.chosen);
         Some(match chosen {
             Some(kind) => named.pick(pick(kind.word.clone())),
@@ -393,7 +413,7 @@ impl Measured {
             .min(last);
         let name = self.items[..=at].iter().rev().find_map(|item| match item {
             ListItem::Head(name) => Some(name),
-            ListItem::Entry(_) => None,
+            ListItem::Entry(_) | ListItem::End(_) => None,
         })?;
         let end = top + unit * GROUP_HEAD.0;
         let pushed = (at + 1..=last)
@@ -425,7 +445,13 @@ impl Measured {
         } else {
             px(0.)
         };
-        let (upper, lower) = (self.edges[at] - above, self.edges[at + 1] + px(FOLD * unit));
+        // Behind the last entry comes what ends the list, which no key goes to.
+        let ends = |item: &&ListItem| matches!(item, ListItem::End(_));
+        let ends = self.items[at + 1..].iter().take_while(ends).count();
+        let (upper, lower) = (
+            self.edges[at] - above,
+            self.edges[at + 1 + ends] + px(FOLD * unit),
+        );
         let last = (self.edges[self.items.len()] + px(ROOM * unit) - view).max(px(0.));
         let wanted = if upper < top {
             upper
@@ -571,6 +597,7 @@ impl RowsPane {
                 return GroupHead::new(name.clone()).into_any_element();
             }
             Some(ListItem::Entry(row)) => row,
+            Some(ListItem::End(end)) => return self.end(end),
             None => return div().into_any_element(),
         };
         let main = main.read(cx);
@@ -588,6 +615,26 @@ impl RowsPane {
             .pb(u(ENTRY_ROW_GAP))
             .child(drawn)
             .into_any_element()
+    }
+}
+
+impl RowsPane {
+    /// A row behind the entries.
+    fn end(&self, end: &EndVm) -> gpui::AnyElement {
+        let does = end.does;
+        let id = match does {
+            EndDoes::ShowHidden => "main-end-hidden",
+            EndDoes::SomeoneLeaves => "main-end-leaves",
+        };
+        let row = ListEnd::new(id, end.words.clone())
+            .ruled(end.first)
+            .on_click(on(&self.main, move |main, click, window, cx| {
+                main.press_end(does, click, window, cx);
+            }));
+        match &end.verb {
+            Some(verb) => row.verb(verb.clone()).into_any_element(),
+            None => row.into_any_element(),
+        }
     }
 }
 
@@ -663,8 +710,8 @@ pub(super) fn row_part(id: ElementId, row: &RowVm, vault: SharedString) -> Entry
         row.production,
     );
     let mut name = RowName::new(row.parts(&vault));
-    if let Some(state) = row.state_word() {
-        name = name.state(state);
+    if let Some(says) = row.says() {
+        name = name.state(says);
     }
     let mut drawn = EntryRow::new(id, tile, row.title.clone(), name);
     if let Some(second) = &row.second_line {
@@ -675,6 +722,12 @@ pub(super) fn row_part(id: ElementId, row: &RowVm, vault: SharedString) -> Entry
     }
     if let Some(state) = row.state_word() {
         drawn = drawn.word(RowWord::Due(state));
+    }
+    if let Some(apart) = &row.apart {
+        drawn = drawn.done(apart.done);
+        if apart.names_vault {
+            drawn = drawn.word(RowWord::Vault(VaultMark::own(), apart.vault.clone()));
+        }
     }
     drawn
 }

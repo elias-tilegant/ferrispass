@@ -20,6 +20,7 @@ Started from `rebuild` at `898cbf6` on 2026-12-23.
 | `index.rs` | One pass over the vault: kinds, order, folders, the way into the network |
 | `landscape.rs` | Which SAP systems belong together, as a pure function |
 | `rows.rs`, `sidebar.rs`, `detail.rs`, `pages.rs` | The list, the places, the page of an entry, the pages without one |
+| `apart.rs` | ["Security" and "When someone leaves"](security-page.md): two lists that are no place of the vault |
 | `rules.rs`, `clock.rs` | When a key has to wait, the order of Esc, what ends by itself |
 | `names.rs`, `words.rs` | Cleaning other people's text; words for kinds and roles |
 
@@ -172,7 +173,6 @@ None of these has a row, a zero or a guess in its place. Their words are in `loc
 |---|---|
 | A mark that a folder is a customer | the folder's name decides |
 | Which entries a sync brought or changed: the history has titles, no ids | no "new", no "changed", no "3 new since" |
-| The number for "Security" | no row |
 | Whether a vault is one's own or a team's | the vault stands with its name alone |
 | Whether SAP GUI is installed: nothing looks for it | `SapGui::Unknown`, and the button acts |
 | Typing into programs | `Surroundings::typing` is false, and a remote access copies its password |

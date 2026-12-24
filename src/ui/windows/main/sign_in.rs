@@ -416,7 +416,11 @@ impl MainView {
             return;
         }
         match button {
-            Button::Main if began.by_key => self.press(PressedBy::Return, began.at, window, cx),
+            // The keyboard is on the button itself, which is not Return in the
+            // list: on "Security" only the latter signs in to nothing.
+            Button::Main if began.by_key && self.vm.apart().is_none() => {
+                self.press(PressedBy::Return, began.at, window, cx)
+            }
             Button::Main => self.press(PressedBy::Click, began.at, window, cx),
             Button::DeleteForever => self.delete_forever(key, began.at, window, cx),
             Button::KeepIt => {
