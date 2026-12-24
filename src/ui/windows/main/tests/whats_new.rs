@@ -413,9 +413,12 @@ fn a_menu_and_the_page_go_one_after_the_other(cx: &mut TestAppContext) {
     opens(cx);
     app.with(cx, |view, window, cx| {
         view.open_news(About::Running, window, cx);
+        assert!(
+            view.menu.is_none(),
+            "at once: a key can come before a frame"
+        );
     });
     assert!(app.shows_news(cx));
-    assert!(!menu(cx));
 
     opens(cx);
     app.keys(cx, "escape");
@@ -425,13 +428,14 @@ fn a_menu_and_the_page_go_one_after_the_other(cx: &mut TestAppContext) {
     assert!(!app.shows_news(cx));
 }
 
-/// The name of a new folder is kept, as it is wherever somebody goes from there.
+/// The name of a new folder is kept, as it is wherever somebody goes from
+/// there, also when the settings ask for the page.
 #[gpui::test]
 fn a_name_that_was_written_is_kept(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     app.lock_screen_is_gone(cx);
     app.keys(cx, "cmd-shift-n t w o");
-    app.dispatch(cx, &OpenWhatsNew);
+    app.ask(cx, About::Running);
     assert!(app.shows_news(cx));
     assert!(app.news_have_the_keys(cx));
     assert!(app.view.read_with(cx, |view, _| view.naming.is_none()));
