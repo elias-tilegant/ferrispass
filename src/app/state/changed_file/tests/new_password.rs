@@ -919,6 +919,73 @@ fn a_change_keeps_its_turn_behind_the_saves_of_others(cx: &mut TestAppContext) {
     }
 }
 
+/// A change is to reach the cloud as well. Another session of the file cannot
+/// read it any more: it asks for a save, fails, and has asked once more
+/// meanwhile, in the place the change had.
+#[gpui::test]
+fn a_change_that_lost_its_place_reaches_the_cloud(cx: &mut TestAppContext) {
+    use crate::sync::auth::AccessToken;
+    use crate::sync::config::{SyncConfig, local_revision};
+    use crate::sync::test_cloud::TestCloud;
+
+    let app = bench(cx);
+    let mut met = 0;
+    for step in 0..STEPS {
+        let file = app.open(&format!("{step}.kdbx"), cx);
+        let other = app.hold_another(&file, cx);
+        let copy = file.read();
+        let mut config = SyncConfig::new_icloud(
+            file.path.clone(),
+            "/nowhere/personal.kdbx".into(),
+            "not a bookmark".into(),
+            local_revision(&copy),
+        );
+        config.last_etag = local_revision(&copy);
+        let cloud = TestCloud::with(copy);
+        app.state.update(cx, |state, _| {
+            state.sync = Some(SyncBinding {
+                config,
+                access_token: AccessToken::provider_placeholder(),
+            });
+            state.sync_status = SyncStatus::Idle;
+        });
+        app.start_change(&file, cx);
+        cx.run_until_parked();
+        assert!(Database::parse(&cloud.copy(), key(NEW)).is_ok(), "{step}");
+
+        let ask = |cx: &mut TestAppContext| {
+            app.state.update(cx, |state, cx| {
+                state.start_save(file.path.clone(), other, false, cx);
+            });
+        };
+        ask(cx);
+        for _ in 0..step {
+            cx.executor().tick();
+        }
+        let it_still_tries = app.state.read_with(cx, |state, _| {
+            let running = state.saves_in_flight.get(&file.path);
+            running.is_some_and(|running| running.owner == other)
+        });
+        if !it_still_tries {
+            break;
+        }
+        met += 1;
+        let back = zeroize::Zeroizing::new(PASSWORD.to_string());
+        let judge = |_: &str, _: &[&str]| Ok::<_, ()>(());
+        let begun = app.state.update(cx, |state, cx| {
+            state.change_master_password(&file.path, NEW, back, &[], judge, cx)
+        });
+        begun.expect("it begins");
+        ask(cx);
+        cx.run_until_parked();
+        assert_eq!(opened(&file).0, PASSWORD, "{step}");
+        let in_the_cloud = Database::parse(&cloud.copy(), key(PASSWORD));
+        assert!(in_the_cloud.is_ok(), "{step}: the copy has the old one");
+        app.the_other_one_goes(other, false, &step.to_string(), cx);
+    }
+    assert!(met > 2, "{met}");
+}
+
 /// Whatever it was that took its place: a change nobody writes is found when
 /// the next save of the file ends, also when nobody waits behind that one.
 #[gpui::test]
