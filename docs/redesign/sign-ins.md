@@ -28,6 +28,14 @@ So a vault that was connected or signed in again with 1.0 needs a new sign-in in
 
 A vault without an id still writes the entry, because it has no other one. The version after 1.0 stops that. Reading it stays longer than writing it, for whoever goes from 0.9.6 straight to a later version.
 
+## Signing in again
+
+One new sign-in is enough for all vaults of an account. The one it was started for and every other open one that waits for it sync at once. A locked one finds the sign-in in the keychain when it is unlocked.
+
+A vault whose settings have no id is left out, because another account can have the same address. It asks for a sign-in of its own.
+
+A sync can have asked with the old sign-in just before the new one is there. So before it says that a sign-in has run out, it looks into the keychain once more.
+
 ## What goes, and when
 
 An entry goes with the last vault that needs it:

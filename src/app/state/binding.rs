@@ -172,6 +172,55 @@ impl AppState {
         }
     }
 
+    /// Somebody has signed in again for the vault of `config`, which are the
+    /// settings it has now, and the sign-in is in the keychain. If the vault is
+    /// open it syncs at once, and so does every other one of the same account
+    /// that waits for this. A locked one finds it when it is unlocked.
+    pub(crate) fn signed_in_again(
+        &mut self,
+        config: SyncConfig,
+        access_token: AccessToken,
+        cx: &mut Context<Self>,
+    ) {
+        let vault = config.local_path.clone();
+        let account = config.clone();
+        if let Some(session) = self.waits_for_a_sign_in(&vault) {
+            let binding = SyncBinding {
+                config,
+                access_token,
+            };
+            self.rebind_sync_for_session(&vault, session, binding);
+            // Idle, not Synced: no file was looked at yet. The sync that begins
+            // here can wait behind another one, or fail.
+            self.apply_sync_status_for_session(&vault, session, SyncStatus::Idle, cx);
+            self.sync_now_for_path_inner(&vault, session, true, None, cx);
+        }
+        let others = cx
+            .background_spawn(async move { crate::sync::config::others_of_the_account(&account) });
+        cx.spawn(async move |this, cx| {
+            let others = others.await;
+            let _ = this.update(cx, |state, cx| {
+                for vault in others {
+                    // Its settings name the account, so it finds the sign-in
+                    // where they lead.
+                    if let Some(session) = state.waits_for_a_sign_in(&vault) {
+                        state.sync_now_for_path_inner(&vault, session, false, None, cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Not one that somebody disconnects at this moment.
+    fn waits_for_a_sign_in(&self, vault: &Path) -> Option<SyncSession> {
+        let is_waiting = matches!(
+            self.sync_status_for(vault)?,
+            SyncStatus::Reconnect { .. } | SyncStatus::Connecting
+        );
+        self.sync_session_for(vault).filter(|_| is_waiting)
+    }
+
     /// Re-run the sync-binding restore for the active vault after a
     /// transient failure (network blip at unlock). Dispatched by the
     /// Retry button on the Sync settings restore card. Safe to call

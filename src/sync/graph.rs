@@ -414,6 +414,17 @@ pub fn upload_content(
     request = request
         .header(reqwest::header::CONTENT_LENGTH, body.len())
         .body(body);
+    #[cfg(test)]
+    let request = match http::fake::answer(request) {
+        Ok(http::MetadataResponse { status, body, .. }) => {
+            return match status {
+                200 | 201 => uploaded(&body),
+                412 => Ok(UploadOutcome::Conflict),
+                _ => Err(refused(status, &body)),
+            };
+        }
+        Err(request) => *request,
+    };
 
     http::run_transfer(async move {
         let response = request.send().await.map_err(map_reqwest_error)?;
@@ -422,25 +433,28 @@ pub fn upload_content(
         }
         let response = reqwest_success(response).await?;
         let body = read_reqwest_text_limited(response, MAX_ITEM_RESPONSE_BYTES).await?;
-        let item_resp: ItemResponse = parse_json(&body)?;
-        let item = item_from_response(item_resp);
-        // Callers persist `new_etag` as the optimistic-concurrency
-        // revision for every future push, so an empty one must never
-        // escape. Do NOT patch it up with a metadata GET: between our
-        // PUT and that GET a concurrent client may have uploaded, and
-        // adopting *its* eTag would let our next push overwrite that
-        // change without ever seeing a conflict. Failing keeps the
-        // caller's previous eTag - the retry then gets a 412 and heals
-        // through the normal conflict/merge path.
-        if item.etag.trim().is_empty() {
-            return Err(GraphError::MissingField("eTag"));
-        }
-        Ok(UploadOutcome::Ok {
-            new_etag: item.etag.clone(),
-            item,
-        })
+        uploaded(&body)
     })
     .map_err(network_error)?
+}
+
+fn uploaded(answer: &str) -> Result<UploadOutcome, GraphError> {
+    let item_resp: ItemResponse = parse_json(answer)?;
+    let item = item_from_response(item_resp);
+    // Callers persist `new_etag` as the optimistic-concurrency revision for
+    // every future push, so an empty one must never escape. Do NOT patch it up
+    // with a metadata GET: between our PUT and that GET a concurrent client may
+    // have uploaded, and adopting *its* eTag would let our next push overwrite
+    // that change without ever seeing a conflict. Failing keeps the caller's
+    // previous eTag - the retry then gets a 412 and heals through the normal
+    // conflict/merge path.
+    if item.etag.trim().is_empty() {
+        return Err(GraphError::MissingField("eTag"));
+    }
+    Ok(UploadOutcome::Ok {
+        new_etag: item.etag.clone(),
+        item,
+    })
 }
 
 // ---------- internals ----------

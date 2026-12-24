@@ -117,16 +117,20 @@ pub(super) fn refresh(config: &SyncConfig) -> Result<AccessToken, ServiceError> 
             Err(why) => why,
         },
     };
-    if matches!(why, AuthError::InvalidGrant(_))
-        && let Some(token) = refresh_by_address(config, own.as_ref())?
-    {
-        if let Some(own) = &own {
-            // If macOS does not take it, the next time comes here again.
-            let _ = keep(name, own, &token.refresh_token);
-        }
-        return Ok(token);
+    if !matches!(why, AuthError::InvalidGrant(_)) {
+        return Err(why.into());
     }
-    Err(why.into())
+    if held(|| Ok(read(name)?))? != own {
+        // Somebody has signed in again while Microsoft was asked, for this vault
+        // or for another one of the account.
+        return refresh(config);
+    }
+    let token = refresh_by_address(config, own.as_ref())?.ok_or(why)?;
+    if let Some(own) = &own {
+        // If macOS does not take it, the next time comes here again.
+        let _ = keep(name, own, &token.refresh_token);
+    }
+    Ok(token)
 }
 
 /// The same with the entry under the address, once `own` is of no use any more:

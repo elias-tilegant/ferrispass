@@ -31,6 +31,8 @@ struct Microsoft {
     is_down: Cell<Option<(&'static str, u16)>>,
     /// Happens once, before `/me` is answered.
     meanwhile: RefCell<Option<Box<dyn FnOnce()>>>,
+    /// Happens once, before it says that a sign-in has run out.
+    before_it_refuses: RefCell<Option<Box<dyn FnOnce()>>>,
 }
 
 const FILE: &str = "https://nordhafen.sharepoint.com/sites/Team/Shared%20Documents/v.kdbx";
@@ -83,6 +85,9 @@ impl Microsoft {
         let (who, number) = sign_in.rsplit_once('-').unwrap();
         let is_guest = who.ends_with("guest");
         let has_run_out = self.run_out.borrow().contains(sign_in);
+        if has_run_out && let Some(meanwhile) = self.before_it_refuses.take() {
+            meanwhile();
+        }
         if has_run_out || (at != "common" && !is_guest) {
             return (400, r#"{"error": "invalid_grant"}"#.into());
         }
@@ -113,6 +118,7 @@ fn bench(test: &'static str) -> Bench {
         gives_new: Cell::default(),
         is_down: Cell::default(),
         meanwhile: RefCell::default(),
+        before_it_refuses: RefCell::default(),
     });
     let here = microsoft.clone();
     Bench {
@@ -644,6 +650,36 @@ fn signing_in_again_takes_only_the_account_it_was() {
     let moved = app.sign_in_again(&now, app.new_token("work", 3)).unwrap();
     assert_eq!(moved.account_email, app.other());
     app.entries([(work, of("work", 3))]);
+}
+
+/// Two vaults of one account ask at the same time, and somebody signs in again
+/// before the second one hears that the old sign-in has run out.
+#[test]
+fn a_sync_that_began_with_the_old_sign_in_takes_the_new_one() {
+    let app = bench("began-before");
+    let work = app.id("work");
+    app.lets_in(&work);
+    app.has("vault", Some("work"));
+    app.put(&work, "work", 1);
+    app.runs_out("work", 1);
+    let (keychain, new) = (app.keychain.clone(), app.sign_in("work", 2));
+    let name = work.clone();
+    *app.microsoft.before_it_refuses.borrow_mut() =
+        Some(Box::new(move || keychain.put(&name, &new)));
+    assert_eq!(app.unlock("vault").unwrap(), work);
+    app.entries([(work.clone(), app.sign_in("work", 2))]);
+
+    // Disconnected meanwhile: there is nothing to go on with.
+    app.runs_out("work", 2);
+    let (keychain, name) = (app.keychain.clone(), work);
+    *app.microsoft.before_it_refuses.borrow_mut() = Some(Box::new(move || keychain.forget(&name)));
+    let error = app.unlock("vault").unwrap_err();
+    assert!(
+        matches!(error, ServiceError::Auth(AuthError::InvalidGrant(_))),
+        "{error}"
+    );
+    app.entries([]);
+    service::disconnect(&app.path("vault")).unwrap();
 }
 
 /// A sync can write the settings while somebody signs in, and somebody can
