@@ -181,6 +181,9 @@ struct World {
     /// An edit has left versions behind that the entry does not have without
     /// it.
     versions_can_differ: bool,
+    /// Whether a list was full since the last save, so that a version can have
+    /// gone.
+    was_full: bool,
     /// The entries that have an open step in the file.
     steps_in_file: BTreeSet<String>,
     /// The file got an edit that was taken back while it was written.
@@ -540,6 +543,7 @@ impl World {
             folders_were_moved: false,
             is_synced: false,
             versions_can_differ: false,
+            was_full: false,
             steps_in_file: BTreeSet::new(),
             file_has_more: false,
             states: BTreeMap::new(),
@@ -1239,22 +1243,35 @@ impl World {
         let besides = |version: &Version| -> Vec<String> {
             files_and_tag(&version.files, &version.entry.tags)
         };
-        let is_there_anyway: BTreeSet<String> =
-            versions_in(&self.plain).iter().flat_map(besides).collect();
+        let without = versions_in(&self.plain);
+        let is_there_anyway: BTreeSet<String> = without.iter().flat_map(besides).collect();
         let typed: BTreeSet<&String> = self.typed.iter().map(|typed| &typed.text).collect();
         let has_no_file = editor.editing.in_file().is_none();
-        let counts = |text: &String| has_no_file || typed.contains(text);
         let knows = |text: &String| !editor.is_behind && editor.has_shown.contains(text);
-        let is_new = |text: &String| counts(text) && !knows(text);
         let versions = versions_in(&self.vault);
+        // Typed back to what the file has, it is no text of its own.
+        let plain = editor.entry().and_then(|entry| self.plain.held(entry));
+        let is_one_more = |version: &Version| {
+            let fields = &version.entry.fields;
+            let count = |versions: &[Version]| {
+                let same = versions.iter().filter(|it| it.entry.fields == *fields);
+                same.count()
+            };
+            let is_plain = plain
+                .as_ref()
+                .is_some_and(|it| it.written.fields == *fields);
+            count(&versions) > count(&without) + usize::from(is_plain)
+        };
         // A full list can have lost the version that has such a text. The
         // others stay all the same.
-        let is_full = versions.len() >= self.limit();
+        let is_full = self.was_full || versions.len() >= self.limit();
         let has_lost_one = is_full && typed.iter().any(|text| !knows(text));
         let mut can_stay = has_lost_one;
-        for version in versions {
+        for version in &versions {
             let mut texts = version.entry.fields.values().map(|value| value.get());
-            let mut others = besides(&version).into_iter();
+            let mut others = besides(version).into_iter();
+            let counts = has_no_file || is_one_more(version);
+            let is_new = |text: &String| (counts || typed.contains(text)) && !knows(text);
             if has_lost_one || texts.any(is_new) {
                 let password = version.entry.get_password().unwrap_or_default();
                 self.never_saved.retain(|it| it != password);
@@ -1588,6 +1605,7 @@ impl World {
         self.edits = self.vault.unsaved.values().map(|it| it.number).collect();
         if self.since.is_empty() {
             self.versions_can_differ = false;
+            self.was_full = false;
             self.folders_were_moved = false;
         }
         let entry = self.entry.clone().unwrap_or_default();
@@ -1669,6 +1687,9 @@ impl World {
     }
 
     fn the_vault_knows_it_without_the_edits(&mut self) {
+        let mut entries = self.vault.database.iter_all_entries();
+        let limit = self.limit();
+        self.was_full |= entries.any(|it| versions(&it.history).count() >= limit);
         if self.is_synced {
             return;
         }
@@ -1688,7 +1709,14 @@ impl World {
                 new += 1;
                 continue;
             };
-            assert_same(without, plain, "without the edit");
+            let mut looks = without.clone();
+            if self.folders_were_moved {
+                // It can be in the Trash because its folder is. Then it says
+                // where it came from the last time it was there by itself, and
+                // an edit nobody has any more can have had a part in that.
+                looks.previous_group = plain.previous_group;
+            }
+            assert_same(&looks, plain, "without the edit");
             let times = |held: &Held| {
                 let times = &held.times;
                 [times.last_modification, times.location_changed]

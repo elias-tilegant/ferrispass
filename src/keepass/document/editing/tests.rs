@@ -2617,6 +2617,24 @@ fn a_version_does_not_stay_twice_because_the_edit_has_moved_the_entry() {
     }
 }
 
+/// The list is full, and the version that the try has made leaves no room for the
+/// oldest one. That is not lost, whenever the vault looks at its limit.
+#[test]
+fn a_try_keeps_the_version_there_was_no_room_for() {
+    let mut bench = bench();
+    bench.star();
+    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    bench.save(&mut editing, "mine");
+    let mut edit = bench.doc.unsaved[&bench.entry].clone();
+    let earlier = edit.earlier();
+    assert_eq!(earlier.len(), 1);
+    let looked_at = bench.doc.look_at(&bench.entry, &mut Contents::default());
+    let (with, mut versions) = looked_at.expect("the entry");
+    versions.truncate(1);
+    edit.is_tried_again(edit.generation, with, versions);
+    assert!(edit.earlier() == earlier, "it comes back with giving up");
+}
+
 /// Another device moves the entry into the folder where the edit has put it.
 /// Its time tells the one move from the other.
 #[test]
