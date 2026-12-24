@@ -77,6 +77,89 @@ fn the_question_about_a_changed_file_can_be_seen(cx: &mut TestAppContext) {
     assert!(!vault_shows(cx));
 }
 
+/// The switcher takes the place of the question. The changes stay in memory,
+/// the window goes on saying that they are not saved, and the question is one
+/// press away again. In another vault nothing of it is there.
+#[gpui::test]
+fn the_question_waits_behind_the_switcher(cx: &mut TestAppContext) {
+    let (app, folder) = both_changed(cx);
+    let work = folder.path().join("Work.kdbx");
+    let changed = app.id(cx, "Mailbox");
+    let ask_again = |cx: &mut TestAppContext| {
+        app.state.read_with(cx, |state, _| {
+            assert_eq!(state.save_trouble(), Some(SaveTrouble::BothChanged));
+            let entry = changed.in_vault().and_then(|key| state.entry_in(&key));
+            assert_eq!(entry.expect("the entry").username, "ours");
+        });
+        let line = app.at(cx, "fp-list-voice").expect("it says what is wrong");
+        app.click(cx, point(line.right() - px(16.), line.center().y));
+        assert_eq!(app.overlay(cx), Overlay::FileConflict);
+    };
+    app.state.update(cx, |state, cx| {
+        state.remember_for_test(work.clone());
+        state.remember_for_test(path("Home"));
+        state.save_on_request(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(app.overlay(cx), Overlay::FileConflict);
+    for keys in ["cmd-o escape", "cmd-o cmd-o"] {
+        app.keys(cx, "cmd-o");
+        assert_eq!(app.overlay(cx), Overlay::VaultSwitcher);
+        app.keys(cx, "escape");
+        app.keys(cx, keys);
+        assert_eq!(app.overlay(cx), Overlay::None);
+        ask_again(cx);
+    }
+
+    // To the vault that is still locked, and back to the first one.
+    app.keys(cx, "cmd-o enter");
+    app.state.read_with(cx, |state, _| {
+        let status = state.vault_status();
+        let VaultStatus::AwaitingPassword { path: asked, .. } = status else {
+            panic!("another vault");
+        };
+        assert_eq!(*asked, path("Home"));
+    });
+    assert_eq!(app.overlay(cx), Overlay::None);
+    app.unlock(cx, "Home", consultant());
+    assert!(app.at(cx, "fp-main-window").is_some());
+    app.keys(cx, "cmd-o enter");
+    assert_eq!(app.vault_shown(cx), Some(work));
+    ask_again(cx);
+}
+
+/// Another window brings another vault to the front while something lies over
+/// the one that is there. It goes with its vault: a question without one would
+/// leave the main window empty.
+#[gpui::test]
+fn what_lies_over_a_vault_goes_with_it(cx: &mut TestAppContext) {
+    let (app, folder) = both_changed(cx);
+    let work = folder.path().join("Work.kdbx");
+    app.unlock_as_well(cx, "Home", consultant());
+    let bring = |cx: &mut TestAppContext, vault: &PathBuf| {
+        app.state
+            .update(cx, |state, cx| state.request_password(vault.clone(), cx));
+        cx.run_until_parked();
+        assert_eq!(app.vault_shown(cx).as_ref(), Some(vault));
+    };
+    bring(cx, &work);
+    app.state.update(cx, |state, cx| state.save_on_request(cx));
+    cx.run_until_parked();
+    assert_eq!(app.overlay(cx), Overlay::FileConflict);
+    bring(cx, &path("Home"));
+    assert_eq!(app.overlay(cx), Overlay::None);
+    assert!(app.at(cx, "fp-main-window").is_some());
+
+    // The editor for a new entry, with nothing in it so far.
+    app.state
+        .update(cx, |state, cx| state.open_overlay(Overlay::AddEntry, cx));
+    cx.run_until_parked();
+    assert_eq!(app.overlay(cx), Overlay::AddEntry);
+    bring(cx, &work);
+    assert_eq!(app.overlay(cx), Overlay::None);
+    assert!(app.at(cx, "fp-main-window").is_some());
+}
+
 /// What the sync cannot go on without is answered in the settings, and what it
 /// waits for stands there. The line at the foot leads to both.
 #[gpui::test]

@@ -155,6 +155,31 @@ impl AppState {
             .any(|queued| queued.owner == session_id || queued.pending_session == Some(session_id))
     }
 
+    /// The vault in front goes, and with it what lies over it: a question
+    /// about it, or an editor in it. Another window can have asked for another
+    /// vault meanwhile, so nothing here had to close first.
+    fn close_what_is_about_the_vault(&mut self) {
+        let goes_along = match self.overlay {
+            Overlay::AddEntry
+            | Overlay::EditEntry { .. }
+            | Overlay::AddGroup { .. }
+            | Overlay::RenameGroup { .. }
+            | Overlay::Conflict
+            | Overlay::FileConflict
+            | Overlay::NotSaved => true,
+            Overlay::None
+            | Overlay::Connect
+            | Overlay::Settings
+            | Overlay::VaultSwitcher
+            | Overlay::AddVault
+            | Overlay::WhatsNew { .. }
+            | Overlay::About => false,
+        };
+        if goes_along {
+            self.overlay = Overlay::None;
+        }
+    }
+
     /// Move the currently-active `Open` vault into the parked map, taking
     /// its save lifecycle + sync binding with it. No-op on every other
     /// `VaultStatus` (Empty/AwaitingPassword/Opening/Error carry no
@@ -166,9 +191,7 @@ impl AppState {
         self.explicit_selection = None;
         self.show_request = None;
         self.drop_file_conflict();
-        if self.overlay == Overlay::NotSaved {
-            self.overlay = Overlay::None;
-        }
+        self.close_what_is_about_the_vault();
         let session_id = self
             .active_vault_session_id
             .take()
