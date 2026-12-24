@@ -41,8 +41,9 @@ pub enum EditorDiscard {
     /// the entry stays in the one the editor put it into. The sentence says
     /// that, and which folder it is.
     ButTheFolder(String),
-    /// Nothing was done: a save is on its way, and nobody knows yet what the
-    /// file will have.
+    /// The last save is on its way and goes on, because nobody knows yet what
+    /// the file will have. What was typed since is given up, so the form shows
+    /// that save.
     StillSaving,
     /// Nothing was done: another vault is on screen, or none.
     OtherVault,
@@ -231,6 +232,21 @@ impl AppState {
         }
     }
 
+    /// Whether closing this editor loses nothing: the open vault has everything
+    /// that is in the form, in the file or not.
+    pub fn vault_has_all_of(&self, editor: &EditSession) -> bool {
+        let vault = editor.vault();
+        let path = self.path_for_vault_session(vault);
+        let document = path.and_then(|path| self.document_for_session(&path, vault));
+        let entry = document.zip(editor.entry_id());
+        let now = entry.and_then(|(document, entry_id)| document.open_entry(entry_id));
+        match now {
+            Some(now) => editor.is_all_in(&now),
+            // Gone, or never saved.
+            None => !editor.has_changes(),
+        }
+    }
+
     /// Saves what is in the form: into the open vault now, and from there into
     /// the file. If the last save did not get there, this one takes its place.
     ///
@@ -288,6 +304,8 @@ impl AppState {
             return Ok(EditorDiscard::OtherVault);
         }
         if self.editor_state(editor) == EditorState::OnItsWay {
+            editor.forget_the_rule();
+            editor.show_what_is_in_the_vault();
             return Ok(EditorDiscard::StillSaving);
         }
         let VaultStatus::Open { document, .. } = &mut self.vault else {

@@ -443,6 +443,11 @@ impl std::fmt::Debug for EditMerge {
 }
 
 impl EditMerge {
+    /// Whether the entry has all of the edit already.
+    pub fn is_all_there(&self) -> bool {
+        self.is_empty() && self.questions.is_empty()
+    }
+
     fn is_empty(&self) -> bool {
         self.writes.is_empty() && self.tags.is_none() && self.files.is_empty()
     }
