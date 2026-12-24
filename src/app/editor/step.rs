@@ -15,7 +15,7 @@ use crate::tr;
 mod tests;
 
 /// What to say under a new password that takes the place of another one.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum AfterRoll {
     /// The old one stays in the vault.
     Kept {
@@ -31,7 +31,7 @@ pub enum AfterRoll {
 }
 
 /// A new password that was saved and is not marked as changed elsewhere.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct OpenStep {
     /// What is still to be done, in one or two sentences.
     pub text: String,
@@ -42,12 +42,33 @@ pub struct OpenStep {
     pub has_previous: bool,
 }
 
+/// The sentences name the server or the entry, so they are not printed.
+impl std::fmt::Debug for AfterRoll {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Kept { .. } => "Kept",
+            Self::Lost(_) => "Lost",
+        })
+    }
+}
+
+impl std::fmt::Debug for OpenStep {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OpenStep")
+            .field("is_a_system", &self.signing_in.is_some())
+            .field("has_previous", &self.has_previous)
+            .finish_non_exhaustive()
+    }
+}
+
 impl EditSession {
-    /// Whether the password in the form was made here and replaces one that
-    /// the file has.
+    /// Whether the password in the form was made here and replaces another one
+    /// that the file has.
     pub(in crate::app) fn replaces_password(&self) -> bool {
         let in_file = &self.fields_in_file().password;
-        self.rolled().is_some() && !in_file.is_empty()
+        let is_another = self.fields().password != *in_file;
+        self.rolled().is_some() && !in_file.is_empty() && is_another
     }
 
     /// What to say under the password after a roll, below how strong it is.
@@ -57,7 +78,8 @@ impl EditSession {
         if !self.replaces_password() {
             return None;
         }
-        let elsewhere = Elsewhere::of(self.kind(), &self.to_save());
+        // As it is told once this is saved, see [`open_step`].
+        let elsewhere = Elsewhere::of(&self.to_save());
         if !keeps_versions {
             let text = tr!("editor.step.lost", place = elsewhere.place());
             return Some(AfterRoll::Lost(text.to_string()));
@@ -77,10 +99,14 @@ impl EditSession {
 
 /// What the entry says once the new password is saved.
 pub(in crate::app) fn open_step(entry: &EntryDraft, has_previous: bool) -> OpenStep {
-    let elsewhere = Elsewhere::of(EditKind::of(entry), entry);
+    let elsewhere = Elsewhere::of(entry);
     match &elsewhere {
         Elsewhere::System(name) => OpenStep {
-            text: tr!("editor.step.after_system", system = name).to_string(),
+            text: match name {
+                Some(name) => tr!("editor.step.after_system", system = name),
+                None => tr!("editor.step.after_system_unnamed"),
+            }
+            .to_string(),
             signing_in: Some(tr!("editor.step.signing_in").to_string()),
             has_previous,
         },
@@ -97,15 +123,17 @@ enum Elsewhere {
     Website,
     /// A server or a portal, by its name.
     Host(String),
-    System(String),
+    /// An SAP system, by its name if it has one.
+    System(Option<String>),
     Unknown,
 }
 
 impl Elsewhere {
-    fn of(kind: EditKind, entry: &EntryDraft) -> Self {
-        let host = match kind {
+    fn of(entry: &EntryDraft) -> Self {
+        let host = match EditKind::of(entry) {
             EditKind::Sap => {
-                let name = system_name(entry).unwrap_or_else(|| entry.title.trim().to_string());
+                let title = Some(entry.title.trim()).filter(|title| !title.is_empty());
+                let name = system_name(entry).or_else(|| title.map(str::to_string));
                 return Self::System(name);
             }
             EditKind::Server => server_name(&entry.url),
@@ -126,7 +154,8 @@ impl Elsewhere {
         match self {
             Self::Website => tr!("editor.step.place.website"),
             Self::Host(name) => tr!("editor.step.place.host", name = name),
-            Self::System(name) => tr!("editor.step.place.system", name = name),
+            Self::System(Some(name)) => tr!("editor.step.place.system", name = name),
+            Self::System(None) => tr!("editor.step.place.system_unnamed"),
             Self::Unknown => tr!("editor.step.place.unknown"),
         }
         .to_string()

@@ -5,7 +5,7 @@
 //! never stops saving something else.
 
 use super::{EditKind, EditSession, FormField};
-use crate::keepass::{EntryDraft, EntryField, OneTimeKey, check_one_time_key};
+use crate::keepass::{EntryField, OneTimeKey, check_one_time_key};
 use crate::launch::sap::{
     KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER, fits_launch_file,
 };
@@ -37,8 +37,10 @@ pub enum Wrong {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Remark {
     KeyRecognized,
-    /// SAP GUI can't be started with this value.
+    /// SAP GUI can't be started with this password.
     LaunchFile,
+    /// Nor with this value, and there is no other way for it.
+    LaunchValue,
 }
 
 impl Wrong {
@@ -59,6 +61,7 @@ impl Remark {
         match self {
             Self::KeyRecognized => tr!("editor.check.key_recognized"),
             Self::LaunchFile => tr!("editor.check.launch_file"),
+            Self::LaunchValue => tr!("editor.check.launch_value"),
         }
         .to_string()
     }
@@ -74,14 +77,23 @@ pub struct LinePart {
 impl EditSession {
     /// What is wrong with this field, if it was changed.
     pub fn wrong(&self, field: &EntryField) -> Option<Wrong> {
-        let wrong = wrong(self.kind(), field, &self.text(field))?;
-        self.is_changed(&field.clone().into()).then_some(wrong)
+        let wrong = wrong(self.is_a_system(), field, &self.text(field))?;
+        self.is_changed(&field.into()).then_some(wrong)
     }
 
-    /// What is worth saying about this field, if it was changed.
+    /// What is worth saying about this field, if it was changed and is not
+    /// wrong.
     pub fn remark(&self, field: &EntryField) -> Option<Remark> {
-        let remark = remark(self.kind(), field, self.fields())?;
-        self.is_changed(&field.clone().into()).then_some(remark)
+        let text = self.text(field);
+        let remark = remark(self.is_a_system(), field, &text)?;
+        let is_worth_it = wrong(self.is_a_system(), field, &text).is_none();
+        (is_worth_it && self.is_changed(&field.into())).then_some(remark)
+    }
+
+    /// A system stays one while its fields are there, whatever kind the form
+    /// shows.
+    fn is_a_system(&self) -> bool {
+        self.kind() == EditKind::Sap || self.kind_after_saving() == EditKind::Sap
     }
 
     /// The first thing that has to be put right before this can be saved.
@@ -91,16 +103,21 @@ impl EditSession {
         if no_name && (self.is_new() || changes.contains(&EntryField::Title.into())) {
             return Some(Unready::NoName);
         }
+        let in_file = &self.fields_in_file().custom_fields;
         let mut rows = self.fields().custom_fields.iter();
-        let unnamed = rows.position(|row| row.key.trim().is_empty() && !row.value.is_empty());
+        let unnamed = rows.position(|row| {
+            let is_unnamed = row.key.trim().is_empty() && !row.value.is_empty();
+            is_unnamed && !in_file.contains(row)
+        });
         if let Some(row) = unnamed {
             return Some(Unready::NoFieldName(row));
         }
+        let is_a_system = self.is_a_system();
         changes.into_iter().find_map(|change| {
             let FormField::Entry(field) = change else {
                 return None;
             };
-            let wrong = wrong(self.kind(), &field, &self.text(&field))?;
+            let wrong = wrong(is_a_system, &field, &self.text(&field))?;
             Some(Unready::Wrong(field, wrong))
         })
     }
@@ -110,17 +127,18 @@ impl EditSession {
     /// there is something in the way that is said elsewhere: a wrong value,
     /// or a new password the system doesn't know yet.
     pub fn sign_in_line(&self) -> Option<Vec<LinePart>> {
-        let missing = missing_to_sign_in(self.kind(), self.fields())?;
+        if self.kind() != EditKind::Sap {
+            return None;
+        }
+        let needed = [extra(KEY_INSTANCE), extra(KEY_HOST), EntryField::Password];
+        let is_empty = |field: &EntryField| self.text(field).trim().is_empty();
+        let missing: Vec<EntryField> = needed.into_iter().filter(is_empty).collect();
         if !missing.is_empty() {
             return Some(missing_line(&missing));
         }
-        let ready = !self.is_changed(&EntryField::Password.into())
-            && wrong(
-                self.kind(),
-                &extra(KEY_INSTANCE),
-                &self.text(extra(KEY_INSTANCE)),
-            )
-            .is_none()
+        let number = extra(KEY_INSTANCE);
+        let ready = !self.replaces_password()
+            && wrong(true, &number, &self.text(&number)).is_none()
             && launch_values()
                 .iter()
                 .all(|field| fits_launch_file(&self.text(field)));
@@ -137,14 +155,14 @@ fn extra(key: &str) -> EntryField {
     EntryField::Extra(key.to_string())
 }
 
-fn wrong(kind: EditKind, field: &EntryField, text: &str) -> Option<Wrong> {
+fn wrong(is_a_system: bool, field: &EntryField, text: &str) -> Option<Wrong> {
     match field {
         EntryField::OneTimeCode => match check_one_time_key(text)? {
             OneTimeKey::Usable => None,
             OneTimeKey::IsACode => Some(Wrong::CodeNotKey),
             OneTimeKey::Unusable => Some(Wrong::NoKey),
         },
-        EntryField::Extra(key) if kind == EditKind::Sap && key == KEY_INSTANCE => {
+        EntryField::Extra(key) if is_a_system && key == KEY_INSTANCE => {
             let text = text.trim();
             let is_number = text.bytes().all(|sign| sign.is_ascii_digit());
             let fits = is_number && matches!(text.len(), 0 | 2 | 4);
@@ -154,14 +172,18 @@ fn wrong(kind: EditKind, field: &EntryField, text: &str) -> Option<Wrong> {
     }
 }
 
-fn remark(kind: EditKind, field: &EntryField, fields: &EntryDraft) -> Option<Remark> {
-    let text = fields.value(field)?.text;
+fn remark(is_a_system: bool, field: &EntryField, text: &str) -> Option<Remark> {
     if *field == EntryField::OneTimeCode {
-        let is_key = check_one_time_key(&text) == Some(OneTimeKey::Usable);
+        let is_key = check_one_time_key(text) == Some(OneTimeKey::Usable);
         return is_key.then_some(Remark::KeyRecognized);
     }
-    let is_launched = kind == EditKind::Sap && launch_values().contains(field);
-    (is_launched && text.contains(['&', '='])).then_some(Remark::LaunchFile)
+    if !is_a_system || !launch_values().contains(field) || fits_launch_file(text) {
+        return None;
+    }
+    Some(match field {
+        EntryField::Password => Remark::LaunchFile,
+        _ => Remark::LaunchValue,
+    })
 }
 
 /// What the launch file for SAP GUI is written from.
@@ -175,19 +197,6 @@ fn launch_values() -> [EntryField; 7] {
         extra(KEY_USER),
         extra(KEY_LANG),
     ]
-}
-
-/// `None` for a kind FerrisPass can't sign in to by itself.
-fn missing_to_sign_in(kind: EditKind, fields: &EntryDraft) -> Option<Vec<EntryField>> {
-    if kind != EditKind::Sap {
-        return None;
-    }
-    let is_empty = |field: &EntryField| {
-        let value = fields.value(field);
-        value.is_none_or(|value| value.text.trim().is_empty())
-    };
-    let needed = [extra(KEY_INSTANCE), extra(KEY_HOST), EntryField::Password];
-    Some(needed.into_iter().filter(is_empty).collect())
 }
 
 /// Stands around each name while the sentence is put together, and is in no

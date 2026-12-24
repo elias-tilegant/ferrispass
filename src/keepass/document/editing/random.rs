@@ -626,10 +626,9 @@ impl World {
         self.never_saved.clear();
         assert!(!self.editing.is_unsaved());
         let entry = self.entry.as_deref();
-        if let Some(entry) = entry
-            && let Some(password) = self.vault.password_for_entry(entry)
-        {
-            self.saved.push(password.to_string());
+        if let Some(entry) = entry.filter(|it| self.vault.entry_id(it).is_some()) {
+            let password = self.vault.password_for_entry(entry);
+            self.saved.extend(password.map(|it| it.to_string()));
             self.saved.extend(passwords(&self.vault, entry));
         }
         self.step_in_file = entry.is_some_and(|entry| self.vault.has_open_step(entry));
@@ -665,9 +664,10 @@ impl World {
         let Some(entry) = self.entry.as_deref() else {
             return;
         };
-        let Some(now) = self.vault.password_for_entry(entry) else {
+        if self.vault.entry_id(entry).is_none() {
             return;
-        };
+        }
+        let now = self.vault.password_for_entry(entry).unwrap_or_default();
         let versions = passwords(&self.vault, entry);
         let mut earlier = versions.iter().filter(|it| **it != *now);
         let wrong = earlier.find(|it| self.never_saved.contains(it));

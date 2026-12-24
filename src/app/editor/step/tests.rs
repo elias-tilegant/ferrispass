@@ -153,3 +153,57 @@ fn nothing_is_said_unless_a_password_was_replaced_by_a_roll() {
     had_none.roll_password(rule());
     assert_eq!(had_none.after_roll(false), None);
 }
+
+/// It is told the same before and after saving, whatever kind is on screen.
+#[test]
+fn a_system_without_a_name_still_has_to_know_the_password() {
+    let mut unnamed = system();
+    unnamed.title = String::new();
+    let [before, lost, after] = said(&unnamed);
+    assert_eq!(
+        before,
+        "After saving, change it in the SAP system too, or it won't work there."
+    );
+    assert!(lost.ends_with("you may still need it in the SAP system."));
+    assert!(after.starts_with("The SAP system does not know the new password yet."));
+    let german = shown_in::with(Language::German, || said(&unnamed));
+    assert!(german[0].contains("auch im SAP-System, sonst"));
+    assert!(german[2].starts_with("Das SAP-System kennt"));
+
+    let mut as_login = editor(&system());
+    as_login.set_kind(EditKind::Login);
+    as_login.roll_password(rule());
+    let Some(AfterRoll::Kept { next, .. }) = as_login.after_roll(true) else {
+        panic!("the old one stays");
+    };
+    assert_eq!(next, said(&system())[0]);
+}
+
+#[test]
+fn the_same_password_again_replaces_nothing() {
+    let short = PasswordRule::new(RuleKind::Digits).with_length(4);
+    let mut pin = entry("Door", "");
+    let mut first = editor(&pin);
+    first.roll_password(short);
+    pin.password = first.fields().password.clone();
+    let mut same = editor(&pin);
+    // One in ten thousand is the one it had.
+    while same.fields().password != pin.password || same.rolled().is_none() {
+        same.roll_password(short);
+    }
+    assert_eq!(same.after_roll(true), None);
+}
+
+#[test]
+fn what_is_said_is_not_printed() {
+    let server = entry("Database", "ssh://mw-db02.north.example:22");
+    let mut rolled = editor(&server);
+    rolled.roll_password(rule());
+    let text = format!(
+        "{:?} {:?} {:?}",
+        rolled.after_roll(true),
+        rolled.after_roll(false),
+        open_step(&server, true)
+    );
+    assert!(text.contains("Kept") && !text.contains("mw-db02"), "{text}");
+}

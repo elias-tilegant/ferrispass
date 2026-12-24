@@ -693,6 +693,28 @@ fn giving_up_does_not_confirm_the_save_before(cx: &mut TestAppContext) {
     assert_eq!(trouble(cx), Some(SaveTrouble::Unconfirmed));
 
     let good = bench.point_to(cx, AWAY.into());
+    let only_asks = |state: &AppState, target: &Path| {
+        let session = state.active_vault_session_id.expect("an open vault");
+        state.only_confirmation_is_missing(target, session)
+    };
+    let again = |cx: &mut TestAppContext| {
+        bench
+            .state
+            .update(cx, |state, cx| state.save_on_request(cx));
+        cx.run_until_parked();
+    };
+    again(cx);
+    bench.state.read_with(cx, |state, _| {
+        assert!(
+            !only_asks(state, &good),
+            "there was no answer, so all is written again"
+        );
+    });
+    bench.point_to(cx, good.clone());
+    again(cx);
+    assert_eq!(trouble(cx), Some(SaveTrouble::Unconfirmed));
+
+    bench.point_to(cx, AWAY.into());
     bench.editor.set_text(EntryField::Password, "never saved");
     save(&mut bench.editor, cx);
     assert!(trouble(cx).is_some_and(|it| it != SaveTrouble::Unconfirmed));

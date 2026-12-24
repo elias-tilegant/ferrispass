@@ -1,10 +1,12 @@
 use std::path::PathBuf;
 
+use super::super::testing::{editor, new_editor, system};
 use super::*;
 use crate::app::AppState;
 use crate::domain::{VaultGroup, VaultSnapshot};
 use crate::keepass::VaultDocument;
 use crate::keepass::password_rule::RuleKind;
+use crate::launch::sap::KEY_HOST;
 
 fn extra(key: &str, value: &str) -> CustomField {
     CustomField {
@@ -310,4 +312,173 @@ fn a_session_prints_no_value() {
     for secret in ["in the file", "alice", "Portal", "south", "JBSW", "mail"] {
         assert!(!printed.contains(secret), "{secret}: {printed}");
     }
+}
+
+/// Blanks around a name are dropped when it is saved, so the row has that name
+/// already.
+#[test]
+fn an_extra_field_goes_by_the_name_it_will_have() {
+    let file = EntryDraft {
+        title: "Mail".into(),
+        custom_fields: vec![extra("Foo", "old")],
+        ..EntryDraft::default()
+    };
+    let rows = |editor: &EditSession| {
+        let rows = editor.fields().custom_fields.iter();
+        rows.map(|row| (row.key.clone(), row.value.clone()))
+            .collect::<Vec<_>>()
+    };
+    let foo = |text: &str| ("Foo".to_string(), text.to_string());
+    let typed = || {
+        let mut editor = editor(&file);
+        editor.set_extra(0, extra(" Foo ", "new"));
+        assert_eq!(editor.text(key("Foo")).as_str(), "new");
+        assert_eq!(editor.changes(), [key("Foo").into()]);
+        editor
+    };
+    let mut back = typed();
+    back.take_back(&key("Foo").into());
+    assert_eq!(rows(&back), [foo("old")]);
+
+    for theirs in [Some("theirs"), None] {
+        let mut asked = typed();
+        let question = FieldQuestion {
+            field: key("Foo"),
+            theirs: theirs.map(|text| FieldValue {
+                text: Zeroizing::new(text.into()),
+                protected: false,
+            }),
+            removed_here: false,
+            secret: false,
+        };
+        asked.answer(&question, true);
+        assert_eq!(rows(&asked), Vec::from_iter(theirs.map(foo)));
+    }
+
+    // A second row with the name of the first goes when that is taken back.
+    let mut twice = editor(&file);
+    twice.add_extra(extra("Foo ", "other"));
+    twice.add_extra(extra("Bar", "1"));
+    twice.add_extra(extra("Bar", "2"));
+    for name in ["Foo", "Bar"] {
+        twice.take_back(&key(name).into());
+    }
+    assert_eq!(rows(&twice), [foo("old")]);
+    assert!(!twice.has_changes());
+
+    // An entry from another program can have both, and then they are two.
+    let mut database = keepass::Database::new();
+    let mut root = database.root_mut();
+    let mut entry = root.add_entry();
+    entry.set_unprotected(" Foo", "1");
+    entry.set_unprotected("Foo", "2");
+    let id = entry.id().to_string();
+    let mut both = super::super::testing::editor_in(database, &id);
+    assert_eq!(both.fields().custom_fields.len(), 2);
+    both.set_extra(0, extra(" Foo", "x"));
+    assert_eq!(both.changes(), [key(" Foo").into()]);
+    both.take_back(&key(" Foo").into());
+    assert!(!both.has_changes());
+}
+
+/// Emptying one field of a system and filling another with the same text is no
+/// new name for the first.
+#[test]
+fn a_value_that_went_into_another_field_is_two_changes() {
+    let mut nhp = editor(&system());
+    nhp.set_text(key(KEY_HOST), "");
+    nhp.set_text(key("SAP_LINE"), "sap.example.com");
+    let changes = nhp.changes();
+    assert_eq!(changes, [key(KEY_HOST).into(), key("SAP_LINE").into()]);
+}
+
+/// Other programs write what they like into a date.
+#[test]
+fn no_date_in_a_file_is_too_far_away() {
+    for expires in [NaiveDateTime::MAX, NaiveDateTime::MIN] {
+        let mut odd = editor(&EntryDraft {
+            title: "Mail".into(),
+            ..EntryDraft::default()
+        });
+        odd.form.fields.expires = Some(expires);
+        assert!(odd.valid_until().is_some());
+        odd.set_valid_until(odd.valid_until());
+        odd.set_valid_until(None);
+        for hours in [-12, 14] {
+            let zone = chrono::FixedOffset::east_opt(hours * 3600).expect("a zone");
+            let day = day_of(&expires, &zone);
+            assert!((day - expires.date()).num_days().abs() <= 1);
+        }
+    }
+    for day in [NaiveDate::MAX, NaiveDate::MIN] {
+        let mut odd = new_editor(EditKind::Login);
+        odd.set_valid_until(Some(day));
+    }
+}
+
+/// A zone where the clocks went from 23:30 to 00:30 on the first of March.
+#[derive(Clone, Debug)]
+struct ShortDay;
+
+impl TimeZone for ShortDay {
+    type Offset = chrono::FixedOffset;
+
+    fn from_offset(_: &Self::Offset) -> Self {
+        Self
+    }
+
+    fn offset_from_local_date(&self, day: &NaiveDate) -> chrono::LocalResult<Self::Offset> {
+        self.offset_from_local_datetime(&day.and_time(NaiveTime::MIN))
+    }
+
+    fn offset_from_local_datetime(
+        &self,
+        local: &NaiveDateTime,
+    ) -> chrono::LocalResult<Self::Offset> {
+        let hours = |hours: i32| chrono::FixedOffset::east_opt(hours * 3600).expect("a zone");
+        let gap = march(1).and_hms_opt(23, 30, 0).expect("a time");
+        if *local < gap {
+            chrono::LocalResult::Single(hours(1))
+        } else if *local >= gap + TimeDelta::hours(1) {
+            chrono::LocalResult::Single(hours(2))
+        } else {
+            chrono::LocalResult::None
+        }
+    }
+
+    fn offset_from_utc_date(&self, day: &NaiveDate) -> Self::Offset {
+        self.offset_from_utc_datetime(&day.and_time(NaiveTime::MIN))
+    }
+
+    fn offset_from_utc_datetime(&self, utc: &NaiveDateTime) -> Self::Offset {
+        let is_after = *utc >= march(1).and_hms_opt(22, 30, 0).expect("a time");
+        chrono::FixedOffset::east_opt(if is_after { 7200 } else { 3600 }).expect("a zone")
+    }
+}
+
+fn march(day: u32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(2027, 3, day).expect("a day")
+}
+
+#[test]
+fn a_day_the_clocks_cut_short_ends_within_itself() {
+    for (day, hour, minute) in [(1, 22, 29), (2, 21, 59)] {
+        let end = end_of_day(march(day), &ShortDay);
+        let expected = march(day).and_hms_opt(hour, minute, 59).expect("a time");
+        assert_eq!(end, expected);
+        assert_eq!(day_of(&end, &ShortDay), march(day));
+    }
+}
+
+/// Choosing another kind writes nothing by itself. It is a change once the
+/// fields tell it.
+#[test]
+fn a_kind_that_is_not_saved_is_no_change() {
+    let mut mail = editor(&in_file());
+    assert_eq!(mail.kind(), EditKind::Login);
+    mail.set_kind(EditKind::Remote);
+    assert!(!mail.has_changes());
+    mail.set_text(key("REMOTE_CLIENT"), "Citrix");
+    let expected = [FormField::Kind, key("REMOTE_CLIENT").into()];
+    assert_eq!(mail.changes(), expected);
 }

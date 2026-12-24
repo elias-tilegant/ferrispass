@@ -146,6 +146,10 @@ editor:
     launch_file:
       en: The launch file for SAP GUI cannot carry & and =. FerrisPass can type the password in instead.
       de: Die Startdatei für SAP GUI kann & und = nicht übernehmen. FerrisPass kann das Passwort stattdessen eintippen.
+    # The same in the server, the user and the like.
+    launch_value:
+      en: With & or = in it, SAP GUI can't be opened from here.
+      de: Mit & oder = darin lässt sich SAP GUI von hier nicht öffnen.
     # What an SAP system lacks. The fields are named by the words below, and
     # each of them is a button.
     missing:
@@ -202,6 +206,10 @@ editor:
       system:
         en: in %{name}
         de: in %{name}
+      # One without a name.
+      system_unnamed:
+        en: in the SAP system
+        de: im SAP-System
       unknown:
         en: where you sign in with it
         de: dort, wo du dich damit anmeldest
@@ -221,6 +229,9 @@ editor:
     after_system:
       en: "%{system} does not know the new password yet. Change it there right away, or signing in fails."
       de: "%{system} kennt das neue Passwort noch nicht. Ändere es dort gleich, sonst scheitert das Anmelden."
+    after_system_unnamed:
+      en: The SAP system does not know the new password yet. Change it there right away, or signing in fails.
+      de: Das SAP-System kennt das neue Passwort noch nicht. Ändere es dort gleich, sonst scheitert das Anmelden.
     # Why the button that signs in to an SAP system has to wait.
     signing_in:
       en: Uses the new password, which is not valid there yet.
