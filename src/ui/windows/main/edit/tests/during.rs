@@ -489,3 +489,70 @@ fn a_value_without_a_name_keeps_the_form_open(cx: &mut TestAppContext) {
 fn a_value_without_a_name_keeps_the_question_open(cx: &mut TestAppContext) {
     a_value_without_a_name_outlives_the_save(true, cx);
 }
+
+/// Somebody has answered "Discard" during a save and waits for it. A sync takes
+/// the password of that save, and the folder is left. Then the save fails, or
+/// with `is_gone` another sync takes the entry as well. They hear of it wherever
+/// the keyboard is.
+fn waits_through_a_sync(is_gone: bool, cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Savings");
+    let bank = app.form(cx, |form| form.session.folder().to_string());
+    app.leave_the_editor(cx);
+    let mailbox = app.edit_entry(cx, "Mailbox");
+    app.go(cx, EntryField::Password);
+    app.typed(cx, "mine");
+    let alarm = app.id(cx, "Alarm");
+    app.with(cx, |view, window, cx| {
+        let editor = view.editor.as_mut().expect("the form is open");
+        editor.session.set_folder(&bank);
+        view.form_changed(window, cx);
+        view.saves(window, cx);
+        view.types("Y", window, cx);
+        view.goes_to(&alarm, window, cx);
+        view.discard_changes(window, cx);
+        window.focus(&view.list_focus, cx);
+        view.state.update(cx, |state, cx| {
+            let theirs = |fields: &mut EntryDraft| {
+                fields.password = "theirs".to_string().into();
+            };
+            state.pretend_a_sync_came(mailbox.as_str(), theirs, cx);
+        });
+        view.look_at_the_save(window, cx);
+        assert_eq!(view.form_state(), EditorState::OnItsWay);
+        let editor = view.editor.as_ref().expect("the form is open");
+        assert!(editor.then.is_some() && editor.touched);
+        if is_gone {
+            view.state.update(cx, |state, cx| {
+                state.document_for_test().synced_for_test(|vault| {
+                    let mut entries = vault.iter_all_entries();
+                    let ours = entries.find(|entry| entry.id().to_string() == mailbox.as_str());
+                    let ours = ours.map(|entry| entry.id()).expect("the entry");
+                    drop(entries);
+                    vault.entry_mut(ours).expect("the entry").remove();
+                });
+                cx.notify();
+            });
+        }
+    });
+    let state = app.form(cx, |form| form.state);
+    if is_gone {
+        assert_eq!(state, EditorState::Replaced { is_gone });
+    } else {
+        assert!(matches!(state, EditorState::NotSaved(_)), "{state:?}");
+    }
+    assert!(app.form(cx, |form| form.then.is_none()), "nobody goes");
+    assert_eq!(app.value(cx, NAME), "Mailbox");
+    assert_eq!(app.value(cx, EntryField::Password), "mine");
+    assert!(app.focus_of(cx, |focus| &focus.save));
+}
+
+#[gpui::test]
+fn whoever_waits_hears_of_a_failure_after_a_sync(cx: &mut TestAppContext) {
+    waits_through_a_sync(false, cx);
+}
+
+#[gpui::test]
+fn whoever_waits_hears_that_the_entry_is_gone(cx: &mut TestAppContext) {
+    waits_through_a_sync(true, cx);
+}

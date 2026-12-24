@@ -394,13 +394,14 @@ impl MainView {
             EditorState::NotSaved(trouble) => {
                 let is_news = editor.told.replace(trouble) != Some(trouble);
                 let was_asked = editor.asks.is_some();
-                if is_news || editor.then.is_some() {
+                let waits = editor.then.is_some();
+                if is_news || waits {
                     editor.times_asked += 1;
                     editor.stays();
                     editor.scroll.set_offset(gpui::Point::default());
                     // Somebody who typed on stays where they are, unless that
                     // was at the question, which is gone.
-                    if was_asked || !editor.touched {
+                    if was_asked || waits || !editor.touched {
                         window.focus(&editor.focus.save, cx);
                     }
                 }
@@ -418,10 +419,11 @@ impl MainView {
                 editor.saving = None;
                 if before != editor.state {
                     let was_asked = editor.asks.is_some();
+                    let waits =
+                        editor.then.is_some() || before == EditorState::OnItsWay && !editor.touched;
                     editor.times_asked += 1;
                     editor.stays();
-                    let waited = before == EditorState::OnItsWay && !editor.touched;
-                    if was_asked || waited {
+                    if was_asked || waits {
                         editor.scroll.set_offset(gpui::Point::default());
                         window.focus(&editor.focus.save, cx);
                     }
