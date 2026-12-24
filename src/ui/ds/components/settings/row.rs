@@ -318,8 +318,12 @@ impl RenderOnce for OptionRow {
                     .child(words),
             ),
         };
-        let grows = self.grows_in_view;
-        let follows = self.page.map(|page| follow(row, page, grows, window, cx));
+        let also = if self.grows_in_view {
+            Also::Height
+        } else {
+            Also::Nothing
+        };
+        let follows = self.page.map(|page| follow(row, page, also, window, cx));
         div()
             .debug_selector(|| "fp-option".into())
             .relative()
@@ -351,6 +355,16 @@ struct Seen {
     inside: FocusHandle,
     focused: Option<WeakFocusHandle>,
     height: Pixels,
+    says: Option<SharedString>,
+}
+
+/// What else than Tab brings a part of a page into view.
+enum Also {
+    Nothing,
+    /// Another height: a row in which something unfolds.
+    Height,
+    /// Other words than before.
+    Words(Option<SharedString>),
 }
 
 /// A part of a page that Tab goes to, in a row that can be higher than there is
@@ -360,6 +374,7 @@ pub struct InView {
     id: ElementId,
     page: ScrollHandle,
     part: AnyElement,
+    says: Option<SharedString>,
 }
 
 impl InView {
@@ -368,13 +383,21 @@ impl InView {
             id: id.into(),
             page: page.clone(),
             part: part.into_any_element(),
+            says: None,
         }
+    }
+
+    /// What is wrong with it, if anything is. The page comes along for new
+    /// words as well, wherever the focus is.
+    pub fn says(mut self, words: Option<SharedString>) -> Self {
+        self.says = words;
+        self
     }
 }
 
 impl RenderOnce for InView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (inside, follows) = follow(self.id, self.page, false, window, cx);
+        let (inside, follows) = follow(self.id, self.page, Also::Words(self.says), window, cx);
         div()
             .relative()
             .track_focus(&inside)
@@ -384,13 +407,18 @@ impl RenderOnce for InView {
 }
 
 /// Makes `page` scroll to a part of it when the keyboard takes the focus into
-/// it or on in it, and with `grows` whenever it gets another height. The part
-/// tracks the focus handle and holds the element. It does both in one place,
-/// since the two may happen in one frame.
+/// it or on in it, and for what `also` says. The part tracks the focus handle
+/// and holds the element. It does both in one place, since the two may happen
+/// in one frame.
+///
+/// The parts of a row come before the row. A row there is room for shows whole,
+/// and its parts with it. A higher one leaves it to them: it does nothing in a
+/// frame in which one of them has made the page scroll. What has just unfolded
+/// is no way to the focus yet, so a row that unfolds shows from its top.
 fn follow(
     id: ElementId,
     page: ScrollHandle,
-    grows: bool,
+    also: Also,
     window: &mut Window,
     cx: &mut App,
 ) -> (FocusHandle, AnyElement) {
@@ -398,6 +426,7 @@ fn follow(
         inside: cx.focus_handle(),
         focused: None,
         height: px(0.),
+        says: None,
     });
     let inside = seen.read(cx).inside.clone();
     let part = inside.clone();
@@ -405,25 +434,38 @@ fn follow(
         move |bounds, window, cx| {
             let has_focus = part.contains_focused(window, cx);
             let focused = window.focused(cx).filter(|_| has_focus);
+            let before = seen.read(cx);
             let comes = window.last_input_was_keyboard()
                 && focused.as_ref().is_some_and(|focused| {
-                    let before = &seen.read(cx).focused;
+                    let before = &before.focused;
                     before.as_ref().is_none_or(|before| before != focused)
                 });
-            let grew = grows && seen.read(cx).height != bounds.size.height;
+            let is_row = !matches!(also, Also::Words(_));
+            let calls = match &also {
+                Also::Nothing => comes,
+                Also::Height => comes || before.height != bounds.size.height,
+                Also::Words(says) => comes || (says.is_some() && *says != before.says),
+            };
             seen.update(cx, |seen, _| {
                 seen.focused = focused.map(|focused| focused.downgrade());
                 seen.height = bounds.size.height;
+                if let Also::Words(says) = also {
+                    seen.says = says;
+                }
             });
-            if !comes && !grew {
+            if !calls {
                 return;
             }
             let points = |points| u(points).to_pixels(window.rem_size());
-            let by = to_show(bounds, page.bounds(), points(FADE), points(FOLD));
+            let (view, top, bottom) = (page.bounds(), points(FADE), points(FOLD));
+            // Where this frame has it. A part of this one may have scrolled
+            // already.
+            let at = window.element_offset();
+            if is_row && is_higher(bounds, view, bottom) && page.offset() != at {
+                return;
+            }
+            let by = to_show(bounds, view, top, bottom);
             if by != px(0.) {
-                // Where this frame has it. A part of this one may have scrolled
-                // already, and this one shows more.
-                let at = window.element_offset();
                 page.set_offset(point(at.x, (at.y - by).min(px(0.))));
                 window.request_animation_frame();
             }
@@ -433,6 +475,11 @@ fn follow(
     (inside, follows.absolute().inset_0().into_any_element())
 }
 
+/// Whether there is no room for all of `row`.
+fn is_higher(row: Bounds<Pixels>, view: Bounds<Pixels>, bottom: Pixels) -> bool {
+    row.size.height > view.size.height - bottom
+}
+
 /// How far the page has to go down for `row` to show in `view`, where what is
 /// scrolled fades out at the top and at the bottom. A row that is higher than
 /// the view shows from its top, and once somebody has scrolled on in it, it
@@ -440,10 +487,9 @@ fn follow(
 fn to_show(row: Bounds<Pixels>, view: Bounds<Pixels>, top: Pixels, bottom: Pixels) -> Pixels {
     let above = row.top() - view.top();
     let below = row.bottom() - (view.bottom() - bottom);
-    let is_high = below > above;
     if above >= px(0.) {
         below.min(above).max(px(0.))
-    } else if is_high && row.bottom() > view.center().y {
+    } else if is_higher(row, view, bottom) && row.bottom() > view.center().y {
         px(0.)
     } else {
         above.max(below) - top

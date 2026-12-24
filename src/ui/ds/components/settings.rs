@@ -37,7 +37,7 @@
 //! unfolds after a click only, `moving.rs`. The options scroll under the title
 //! of the page, and a row with something unfolded stays in view,
 //! [`OptionRow::stays_in_view`]. If it is higher than there is room for, its
-//! parts do, [`InView`].
+//! parts do, [`InView`], also for an error under a field.
 
 use gpui::SharedString;
 

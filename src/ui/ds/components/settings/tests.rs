@@ -1265,6 +1265,83 @@ fn tab_brings_the_parts_of_a_high_row_into_view(cx: &mut TestAppContext) {
     }
 }
 
+/// Three rows and one with five parts, which is higher than the page. In the
+/// part with the number `wrong` something is.
+fn high_row(wrong: Option<usize>, scroll: &ScrollHandle) -> AnyElement {
+    let parts = (0..5_usize).map(|number| {
+        let words = (wrong == Some(number)).then(|| SharedString::from("Too short"));
+        let error = words.clone().map(|words| {
+            let error = div().debug_selector(|| "error".into());
+            error.h(px(40.)).child(words)
+        });
+        let button = Button::quiet(("stop", number), CHANGE).on_click(|_, _, _| {});
+        let button = div().h(px(120.)).child(button);
+        let part = div().child(button).children(error);
+        InView::new(("part", number), scroll, part).says(words)
+    });
+    let mut group = OptionGroup::new("group", "Password");
+    for number in 0..3_usize {
+        group = group.row(OptionRow::new(number, "Open at login"));
+    }
+    let row = OptionRow::new("row", "Master password")
+        .under(div().children(parts))
+        .stays_in_view(scroll);
+    let page = OptionPage::new("page", "General", scroll).group(group.row(row));
+    div().w(px(584.)).h(px(400.)).child(page).into_any_element()
+}
+
+fn assert_in_view(cx: &mut VisualTestContext, part: &'static str, when: usize) {
+    let (view, part) = (at(cx, "fp-option-scroll"), at(cx, part));
+    assert!(
+        part.top() >= view.top() && part.bottom() <= view.bottom(),
+        "{when}: {part:?} in {view:?}"
+    );
+}
+
+/// The row would show from its top, and in the same frame a part of it has to
+/// be seen, further down. That one goes first.
+#[gpui::test]
+fn a_high_row_leaves_the_page_to_its_parts(cx: &mut TestAppContext) {
+    let scroll = ScrollHandle::new();
+    let shown = scroll.clone();
+    let cx = window(cx, move |_, _| high_row(None, &shown));
+    draw(cx);
+    tab(cx);
+    for number in 1..5 {
+        // Somebody looks at the rows above.
+        scroll.set_offset(gpui::point(px(0.), px(-10.)));
+        draw(cx);
+        tab(cx);
+        draw(cx);
+        assert_in_view(cx, "fp-focus-ring", number);
+    }
+}
+
+/// What is wrong can be read, wherever it comes up and wherever the keyboard
+/// is. After that nobody is held there.
+#[gpui::test]
+fn an_error_in_a_high_row_comes_into_view(cx: &mut TestAppContext) {
+    let scroll = ScrollHandle::new();
+    let wrong = Held::new(Cell::new(None));
+    let (shown, number) = (scroll.clone(), wrong.clone());
+    let cx = window(cx, move |_, _| high_row(number.get(), &shown));
+    draw(cx);
+    draw(cx);
+    for number in [4, 0, 3, 1] {
+        wrong.set(Some(number));
+        draw(cx);
+        draw(cx);
+        assert_in_view(cx, "error", number);
+    }
+    let end = gpui::point(px(0.), -scroll.max_offset().y);
+    for offset in [gpui::point(px(0.), px(0.)), end] {
+        scroll.set_offset(offset);
+        draw(cx);
+        draw(cx);
+        assert_eq!(scroll.offset(), offset);
+    }
+}
+
 /// A page that somebody has scrolled comes back for the whole row, and only
 /// that far, although a part of the row wants to be seen as well.
 #[gpui::test]
