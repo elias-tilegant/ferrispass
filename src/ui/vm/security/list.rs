@@ -1,5 +1,6 @@
 //! The list and the overview beside it.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -11,7 +12,7 @@ use super::names::{self, Names, title};
 use super::{
     Around, Beside, EndRow, Item, KnownBy, Place, Row, RowState, Saved, SecurityVm, Visit, notice,
 };
-use crate::app::health::leaving::Standing;
+use crate::app::health::leaving::{Standing, end_of};
 use crate::app::health::{Due, Finding, Findings, Reason, SOON_DAYS, Shared};
 use crate::app::kinds::{EntryKind, classify};
 use crate::app::{AppState, EntryInVault, FileState, OpenVaultId, VaultHealth};
@@ -104,7 +105,16 @@ pub(super) struct Looked {
     found: Findings,
     checking: bool,
     names: Names,
+    /// Which passwords of a vault came after a day, for the days somebody has
+    /// asked about since the checks.
+    came: RefCell<HashMap<(OpenVaultId, NaiveDate), CameAfter>>,
 }
+
+/// The entries whose password came after a day, and since when each has it.
+type CameAfter = HashMap<String, Option<DateTime<Utc>>>;
+
+/// Before any vault of KeePass.
+const LONG_AGO: NaiveDate = NaiveDate::from_ymd_opt(1990, 1, 1).expect("a day");
 
 impl Looked {
     /// Every check is done and in the files, and what is left is hidden.
@@ -149,6 +159,7 @@ pub(super) fn build(
         names: Names::of(state, health, found.entries),
         found,
         checking,
+        came: RefCell::default(),
     };
     let (found, names) = (&looked.found, &looked.names);
 
@@ -268,13 +279,15 @@ fn keep_what_is_so(
 }
 
 /// The entries of a vault whose password came after `day`, as far as the vault
-/// shows it, and since when each has it.
+/// shows it. This looks through all of its passwords.
 fn came_after<Tz: TimeZone>(
     state: &AppState,
     vault: OpenVaultId,
     day: NaiveDate,
     zone: &Tz,
-) -> HashMap<String, Option<DateTime<Utc>>> {
+) -> CameAfter {
+    #[cfg(test)]
+    READ.set(READ.get() + 1);
     let Some(passwords) = state.vault_passwords(vault) else {
         return HashMap::new();
     };
@@ -286,6 +299,17 @@ fn came_after<Tz: TimeZone>(
     new.collect()
 }
 
+#[cfg(test)]
+thread_local! {
+    static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often a test has looked through the passwords of a vault so far.
+#[cfg(test)]
+pub(super) fn passwords_looked_through() -> usize {
+    READ.get()
+}
+
 /// Whether the password of an expired entry is known to be younger than the
 /// date: it was saved on this visit, or the vault shows that it came after
 /// that day.
@@ -293,6 +317,7 @@ fn is_younger_than_its_date(
     state: &AppState,
     health: &VaultHealth<'_>,
     now: &DateTime<Local>,
+    looked: &Looked,
     finding: &Finding,
     visit: &Visit,
 ) -> bool {
@@ -306,7 +331,24 @@ fn is_younger_than_its_date(
     let expired_on = now.date_naive().checked_sub_days(Days::new(days));
     health.entry(finding.at).has_password
         && expired_on.is_some_and(|day| {
-            came_after(state, key.vault, day, &now.timezone()).contains_key(&*key.id)
+            let zone = &now.timezone();
+            let mut came = looked.came.borrow_mut();
+            let mut after = |day| {
+                came.entry((key.vault, day))
+                    .or_insert_with(|| came_after(state, key.vault, day, zone))
+                    .get(&*key.id)
+                    .copied()
+            };
+            // One look through the vault says since when each entry has its
+            // password. That is before the date for most of those that have
+            // expired, whatever their dates are. An entry without the time of
+            // its last change needs the look for its own day.
+            let has_a_time = health.entry(finding.at).updated.is_some();
+            let is_older = has_a_time
+                && day > LONG_AGO
+                && after(LONG_AGO)
+                    .is_none_or(|since| since.is_some_and(|since| since < end_of(day, zone)));
+            !is_older && after(day).is_some()
         })
 }
 
@@ -591,8 +633,9 @@ pub(super) fn beside(
     }
     let selected = visit.selected.as_ref();
     let selected = selected.and_then(|key| Some((key, health.find(key)?)));
-    let is_younger =
-        |finding: &Finding| is_younger_than_its_date(state, health, &around.now, finding, visit);
+    let is_younger = |finding: &Finding| {
+        is_younger_than_its_date(state, health, &around.now, looked, finding, visit)
+    };
     let names = &looked.names;
     let overview = || {
         let first = looked.found.shown.first();
@@ -657,6 +700,7 @@ fn overview(health: &VaultHealth<'_>, looked: &Looked, files: Files, is_younger:
         found,
         checking,
         names,
+        ..
     } = looked;
     let locked = health.locked.iter().map(|path| locked(path, names));
     let locked: Vec<LockedVault> = locked.collect();

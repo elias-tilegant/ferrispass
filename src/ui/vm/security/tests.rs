@@ -1347,6 +1347,77 @@ fn a_password_younger_than_the_date_did_not_expire() {
     }
 }
 
+/// Whether a password is younger than its date takes a look through the whole
+/// vault. A key that is held goes from one expired entry to the next, and each
+/// has its own date.
+#[test]
+fn the_passwords_of_a_vault_are_looked_through_once() {
+    let entries = [("Door", 2), ("Films", 3), ("Radio", 4)];
+    let expired = |days| format!("Password expired {days} days ago");
+    let mut at = 0;
+    let held = entries.map(|(title, days)| {
+        at += 1;
+        Held {
+            expires: Some(-days),
+            ..held(title, STRONG[at])
+        }
+    });
+    let mut state = opened(&vault("through-once"), &held);
+    let before = list::passwords_looked_through();
+    let mut page = page(&state);
+    for (title, days) in entries.into_iter().chain(entries) {
+        select(&mut page, &state, title);
+        assert_eq!(beside_entry(&page)[0], expired(days));
+    }
+    assert_eq!(list::passwords_looked_through() - before, 1);
+
+    // A sync brings a new password for one of them. What was found before does
+    // not hold any more, and only that one needs a look for its own date.
+    let key = row(&page, "Films").key.clone();
+    write(&mut state, &key, "Yq5!wEr8@zXc2#N");
+    state.estimate_for_test(usize::MAX);
+    page.refresh(&state, &around());
+    select(&mut page, &state, "Films");
+    assert_eq!(beside_entry(&page)[1], "The date in the entry has passed.");
+    select(&mut page, &state, "Radio");
+    assert_eq!(beside_entry(&page)[0], expired(4));
+    assert_eq!(list::passwords_looked_through() - before, 3);
+}
+
+/// Without the time of the last change nothing says since when an entry has
+/// its password. An earlier version from after the date still says that it was
+/// replaced later.
+#[test]
+fn an_entry_without_a_time_is_judged_by_its_versions() {
+    for (what, replaced_days_ago, expected) in [
+        ("after the date", 1, "The date in the entry has passed."),
+        ("before it", 40, "Password expired 3 days ago"),
+    ] {
+        let entry = Held {
+            expires: Some(-3),
+            ..held("NHP 100", STRONG[0])
+        };
+        let mut database = database(&[entry]);
+        database.foreach_entry_mut(|mut entry| {
+            let replaced = now() - TimeDelta::days(replaced_days_ago);
+            entry.times.last_modification = Some(replaced.naive_utc());
+            let mut earlier = keepass::db::History::default();
+            earlier.add_entry((*entry).clone());
+            entry.history = Some(earlier);
+            entry.set_protected(fields::PASSWORD, STRONG[1]);
+            entry.times.last_modification = None;
+        });
+        let mut state = AppState::default();
+        state.open_in_front_for_test(&vault("without-a-time"), database);
+        state.estimate_for_test(usize::MAX);
+        assert_eq!(
+            first(&page(&state)),
+            format!("NHP 100: {expected}"),
+            "{what}"
+        );
+    }
+}
+
 /// The file changes its state without any change in the vault.
 #[test]
 fn the_page_hears_when_a_save_has_failed() {

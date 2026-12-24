@@ -102,7 +102,7 @@ The steps "Take away access" and "Change the team password" have no button yet: 
 
 ## What is built when
 
-Both pages are built when something they say can have changed, never for a frame. The check of the passwords ends with one change of the state. "Security" is built again then, and "When someone leaves" is not, because it says nothing about how good a password is. The rows of the vault on screen come from its index. For rows of other vaults their entries are read once for the whole list.
+Both pages are built when something they say can have changed, never for a frame. The check of the passwords ends with one change of the state. "Security" is built again then, and "When someone leaves" is not, because it says nothing about how good a password is. Whether a password is younger than its date takes a look through all the passwords of its vault. One look answers it for every entry whose password is older, until something in a vault changes. The rows of the vault on screen come from its index. For rows of other vaults their entries are read once for the whole list.
 
 `Debug` of both pages, and of the day somebody chose, prints which entry something is about by its id, and no text: the pages name logins, users and vaults, say who shares a password with whom, and when somebody was there last.
 
