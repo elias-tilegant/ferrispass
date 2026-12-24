@@ -39,11 +39,11 @@ use crate::app::kinds::{self, EntryKind, RemoteAccess, RemoteProgram, Sid};
 use crate::app::read::{OpenVault, SnapshotId};
 use crate::app::registry::UrlKind;
 use crate::domain::{FaviconImage, VaultEntry, VaultGroup, whole};
-use crate::keepass::repository::UNTITLED;
 use crate::keepass::{EntryTimes, FAVORITE_TAG};
 use crate::launch::sap::user_field;
 use crate::tr;
 use crate::ui::ds::components::main_window::TileLetter;
+use crate::ui::vm::readable::entry_title;
 
 /// What an entry is, in the order the list shows the kinds of one folder.
 ///
@@ -624,7 +624,8 @@ fn put_in_order(entries: &mut [Indexed]) {
 
 impl Indexed {
     /// `whole` is the entry with everything in it. It says the kind, the role
-    /// and yes or no, and every text comes from what is shown of it.
+    /// and yes or no. The title and the user name are cut here, and every other
+    /// text comes from what is shown of it.
     pub fn read(
         key: EntryKey,
         whole: &VaultEntry,
@@ -638,8 +639,8 @@ impl Indexed {
             key,
             folder,
             kind: list_kind,
-            own_title: names::some_name(&entry.title).filter(|_| entry.title != UNTITLED),
-            user: names::some_name(&entry.username),
+            own_title: entry_title(&whole.title).map(|title| names::name(&title)),
+            user: names::some_name(&whole.username),
             hides_user: false,
             address: None,
             sid: None,

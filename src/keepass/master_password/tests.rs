@@ -84,7 +84,7 @@ fn what_programs_try_first_is_refused_with_its_reason() {
 
 #[test]
 fn a_few_words_that_do_not_belong_together_are_enough() {
-    for password in [
+    for (at, password) in [
         "regen tuba blechdach sieben",
         "rain tuba tin seven",
         "Wand-Kurve-Lachs-Zoll",
@@ -93,8 +93,11 @@ fn a_few_words_that_do_not_belong_together_are_enough() {
         "Sommer2026 regen tuba",
         "Sommer2026 regen tuba lachs",
         "k7#Qm2pXv9!dR",
-    ] {
-        assert_eq!(judge(password), Ok(()), "{password}");
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(judge(password), Ok(()), "number {at}");
     }
 }
 
@@ -127,14 +130,14 @@ fn no_word_is_rolled_twice() {
     for _ in 0..3000 {
         let rolled = RolledWords::roll(WordLanguage::German);
         let words: BTreeSet<&str> = rolled.words().collect();
-        assert_eq!(words.len(), WORDS, "{:?}", rolled.password());
+        assert_eq!(words.len(), WORDS);
     }
 }
 
 /// A word that is on our lists as well stays as cheap as it is.
 #[test]
 fn a_name_on_our_lists_is_still_a_name() {
-    for (password, about) in [
+    for (at, (password, about)) in [
         ("Mark King 1985!", vec!["Mark King"]),
         ("mark king home 99", vec!["Mark King", "Home"]),
         ("mark-king.home", vec!["Mark King", "Home"]),
@@ -142,12 +145,19 @@ fn a_name_on_our_lists_is_still_a_name() {
         ("Anna Engel 1985!", vec!["Anna Engel"]),
         ("anna engel zuhause 99", vec!["Anna Engel", "Zuhause"]),
         ("Engel, Anna: Zuhause", vec!["Anna Engel", "Zuhause"]),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let judged = judge_master_password(password, &about);
-        assert_eq!(judged, Err(TooEasy::CommonWords), "{password}");
+        assert_eq!(judged, Err(TooEasy::CommonWords), "number {at}");
         // With two words that nobody expects it is a good one.
         let more = format!("{password} wand kurve lachs");
-        assert_eq!(judge_master_password(&more, &about), Ok(()), "{more}");
+        assert_eq!(
+            judge_master_password(&more, &about),
+            Ok(()),
+            "number {at}, with more words"
+        );
     }
 }
 
@@ -314,7 +324,7 @@ fn random_signs_and_four_words_are_let_in() {
 /// One password for each way to hide a word.
 #[test]
 fn a_name_that_is_dressed_up_is_still_a_name() {
-    for (password, about) in [
+    for (at, (password, about)) in [
         ("M4rk K1ng 1985!", vec!["Mark King"]),
         ("m4rk k1ng h0me", vec!["Mark King", "Home"]),
         ("m4rk:w0lf:1985!", vec!["Mark Wolf"]),
@@ -346,16 +356,19 @@ fn a_name_that_is_dressed_up_is_still_a_name() {
         // Eleven signs, but only three different ones.
         (" +. .+ +.+ ", vec![]),
         ("k#k#7#k7#7k#k77", vec![]),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let judged = judge_master_password(password, &about);
-        assert!(judged.is_err(), "{password}");
+        assert!(judged.is_err(), "number {at}");
     }
 }
 
 /// Long, but nobody has to try much for it.
 #[test]
 fn what_follows_by_itself_does_not_count() {
-    for password in [
+    for (at, password) in [
         // One after the other, also backwards and with something in between.
         "einszweidreivier",
         "fünf-vier-drei-zwei-eins",
@@ -377,8 +390,11 @@ fn what_follows_by_itself_does_not_count() {
         // Phone numbers.
         "01764829315",
         "0151-98853548",
-    ] {
-        assert!(judge(password).is_err(), "{password}");
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(judge(password).is_err(), "number {at}");
     }
 }
 
@@ -386,7 +402,7 @@ fn what_follows_by_itself_does_not_count() {
 /// row in what becomes of them.
 #[test]
 fn random_signs_are_no_words_and_no_rows() {
-    for password in [
+    for (at, password) in [
         "b<84I#eD[}q",
         "_gmn=48(3>T",
         "efV/&LYQ|33",
@@ -394,8 +410,11 @@ fn random_signs_are_no_words_and_no_rows() {
         "{QR5mmBG`AV",
         "#~'zWC.Qh1J",
         "pANytd$\\@t'",
-    ] {
-        assert_eq!(judge(password), Ok(()), "{password}");
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(judge(password), Ok(()), "number {at}");
     }
     // Three different signs only, but in no order.
     let mut roll = StdRng::seed_from_u64(7);
@@ -409,7 +428,7 @@ fn random_signs_are_no_words_and_no_rows() {
 /// would try there.
 #[test]
 fn a_word_by_chance_does_no_harm() {
-    for password in [
+    for (at, password) in [
         "9#K2!ThE7$x4@",
         "x7!ThE-9q#AnD-4m",
         "k9!2x7#-t_h-e",
@@ -417,9 +436,12 @@ fn a_word_by_chance_does_no_harm() {
         "7q!9zmAc4$x2#",
         "F0&<iS._1>9$$m",
         "@/9!;;+B1CXx8!",
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let judged = judge_master_password(password, &["Elias's Mac"]);
-        assert_eq!(judged, Ok(()), "{password}");
+        assert_eq!(judged, Ok(()), "number {at}");
     }
 }
 
@@ -472,16 +494,22 @@ fn each_word_is_known_by_its_first_place() {
 
 #[test]
 fn signs_between_letters_that_make_no_word_count() {
-    for password in ["k9-m2!x7#p4", "8v-2q_9x.4m/7z", "-x7.k2_p9+w4,"] {
-        assert_eq!(judge(password), Ok(()), "{password}");
+    for (at, password) in ["k9-m2!x7#p4", "8v-2q_9x.4m/7z", "-x7.k2_p9+w4,"]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(judge(password), Ok(()), "number {at}");
     }
     // Between words they are the first thing to try.
-    for password in [
+    for (at, password) in [
         "wand_kurve-lachs",
         "wand.kurve.lachs",
         "Wand / Kurve, Lachs",
-    ] {
-        assert_eq!(judge(password), Err(TooEasy::Short), "{password}");
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(judge(password), Err(TooEasy::Short), "number {at}");
     }
 }
 

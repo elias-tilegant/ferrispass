@@ -34,6 +34,7 @@ use crate::biometric::BiometricError;
 use crate::i18n::{self, fmt};
 use crate::keepass::limits::{Argon2Variant, KdfCost, LimitExceeded};
 use crate::ui::vm::panel::{display_untrusted, vault_name};
+use crate::ui::vm::readable::looks_like;
 use crate::{tp, tr};
 
 /// From this wrong password on, the screen says that nobody can look the
@@ -461,7 +462,7 @@ pub fn shown_name<'a>(path: &Path, known: impl IntoIterator<Item = &'a Path>) ->
             .map(|folder| folder.as_os_str().to_string_lossy().into_owned())
             .collect()
     };
-    let alike = |one: &str, other: &str| one.to_lowercase() == other.to_lowercase();
+    let alike = |one: &str, other: &str| looks_like(one) == looks_like(other);
     let own = folders(path);
     // As many folders as it takes to tell it from every other one.
     let needed = known
@@ -978,13 +979,21 @@ pub(crate) mod tests {
     }
 
     /// Most disks take "Work" and "work" for one name, and so does an eye in
-    /// a hurry.
+    /// a hurry. A sign nobody sees makes no difference to any eye.
     #[test]
-    fn a_name_that_differs_in_large_and_small_letters_only_is_the_same() {
+    fn a_name_that_looks_the_same_is_the_same() {
         let work = Path::new("/Users/me/Clients/Work.kdbx");
         let shown = |other: &str| shown_name(work, [Path::new(other)]);
         assert_eq!(shown("/Users/me/Private/work.kdbx"), "Work in Clients");
         assert_eq!(shown("/Users/you/CLIENTS/WORK.kdbx"), "Work in me/Clients");
+        assert_eq!(
+            shown("/Users/me/Private/Wo\u{200b}rk.kdbx"),
+            "Work in Clients"
+        );
+        assert_eq!(
+            shown("/Users/you/Cli\u{200b}ents/Work.kdbx"),
+            "Work in me/Clients"
+        );
     }
 
     #[test]

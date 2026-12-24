@@ -175,6 +175,7 @@ pub(super) fn folder(
 }
 
 /// What a sync does to the folder with this name.
+#[track_caller]
 pub(super) fn change_folder(
     database: &mut Database,
     name: &str,
@@ -184,11 +185,12 @@ pub(super) fn change_folder(
         .iter_all_groups()
         .find(|group| group.name == name)
         .map(|group| group.id())
-        .unwrap_or_else(|| panic!("no folder {name}"));
+        .expect("a folder of this name");
     change(database.group_mut(id).expect("the folder"));
 }
 
 /// What a sync does to the entry with this title.
+#[track_caller]
 pub(super) fn change_entry(
     database: &mut Database,
     title: &str,
@@ -198,7 +200,7 @@ pub(super) fn change_entry(
         .iter_all_entries()
         .find(|entry| entry.get_title() == Some(title))
         .map(|entry| entry.id())
-        .unwrap_or_else(|| panic!("no entry {title}"));
+        .expect("an entry with this title");
     change(database.entry_mut(id).expect("the entry"));
 }
 
@@ -463,20 +465,22 @@ impl App {
         cx.run_until_parked();
     }
 
+    #[track_caller]
     pub fn id(&self, cx: &mut TestAppContext, title: &str) -> EntryKey {
-        self.state.read_with(cx, |state, _| {
+        let key = self.state.read_with(cx, |state, _| {
             let vault = state.open_vault().expect("an open vault");
             let live = vault.snapshot().live_entries();
-            let entry = live.into_iter().find(|entry| entry.title == title);
-            let entry = entry.unwrap_or_else(|| panic!("no entry {title}"));
-            EntryKey::new(vault.id().session(), &entry.id)
-        })
+            let entry = live.into_iter().find(|entry| entry.title == title)?;
+            Some(EntryKey::new(vault.id().session(), &entry.id))
+        });
+        key.expect("an entry with this title")
     }
 
+    #[track_caller]
     pub fn pick(&self, cx: &mut TestAppContext, title: &str) -> EntryKey {
         let key = self.id(cx, title);
         self.with(cx, |view, window, cx| view.pick(&key, window, cx));
-        assert_eq!(self.shown(cx).as_ref(), Some(&key), "{title} is shown");
+        assert_eq!(self.shown(cx).as_ref(), Some(&key), "it is shown");
         key
     }
 

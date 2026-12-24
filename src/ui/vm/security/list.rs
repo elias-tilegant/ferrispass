@@ -8,7 +8,7 @@ use std::rc::Rc;
 use chrono::{DateTime, Days, NaiveDate, NaiveTime, Utc};
 use gpui::SharedString;
 
-use super::names::{Names, title};
+use super::names::{Names, shown_user, title};
 use super::{
     Around, Beside, EndRow, Item, KnownBy, Place, Row, RowState, Saved, SecurityVm, Visit, notice,
 };
@@ -18,7 +18,6 @@ use crate::app::kinds::{EntryKind, classify};
 use crate::app::{AppState, EntryInVault, FileState, OpenVaultId, VaultHealth};
 use crate::i18n::fmt;
 use crate::keepass::SaveTrouble;
-use crate::ui::vm::panel::display_untrusted;
 use crate::ui::vm::save::{InTheBar, not_saved};
 use crate::{tp, tr};
 
@@ -497,10 +496,7 @@ fn row(health: &VaultHealth<'_>, names: &Names, finding: &Finding) -> Row {
             .shared
             .as_ref()
             .and_then(|shared| same_as(health, names, shared)),
-        Reason::Guessable => {
-            let user = health.entry(finding.at).username.trim();
-            (!user.is_empty()).then(|| display_untrusted(user))
-        }
+        Reason::Guessable => shown_user(health.entry(finding.at)),
     };
     let reason = finding.reason();
     // The date alone would not say whether something expired or will.

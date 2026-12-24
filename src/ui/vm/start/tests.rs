@@ -548,11 +548,11 @@ fn the_page_of_an_own_password_is_right_with_every_verdict() {
         ("qwertzuiop", false),
         ("Regen tuba blechdach sieben", true),
     ];
-    for (password, is_good) in typed {
+    for (at, (password, is_good)) in typed.into_iter().enumerate() {
         let mut start = at_the_words();
         start.make_up_own();
         start.type_own(password);
-        let page = Page::new(password, || {
+        let page = Page::new(at, || {
             let page = own_page(&start);
             let mut texts = Texts::default();
             texts.say([tr!("start.password.nobody_resets")]);

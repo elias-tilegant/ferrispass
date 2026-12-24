@@ -51,7 +51,7 @@ fn the_main_action_goes_by_the_kind_of_the_entry() {
             .server("nhp.example")
             .field("SAP_CLIENT", "100")
     };
-    for (entry, does, label) in [
+    for (at, (entry, does, label)) in [
         (sap(), Some(Does::SignIn), "In NHP 100 anmelden"),
         (
             new("Portal").login("nora").url("https://portal.example"),
@@ -77,18 +77,24 @@ fn the_main_action_goes_by_the_kind_of_the_entry() {
         ),
         (new("Notiz").notes("Text"), None, ""),
         (new("Nur ein Name").user("nora"), None, ""),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         in_german(|| {
-            let title = entry.title.clone();
             let window = page_of(entry);
             let action = window.entry().action.clone();
-            assert_eq!(action.as_ref().map(|action| action.does), does, "{title}");
+            assert_eq!(
+                action.as_ref().map(|action| action.does),
+                does,
+                "entry {at}"
+            );
             let Some(action) = action else {
                 return;
             };
             assert_eq!(action.label, label);
-            assert!(action.takes_return(), "{title}");
-            assert_eq!(window.entry().second, None, "{title}");
+            assert!(action.takes_return(), "entry {at}");
+            assert_eq!(window.entry().second, None, "entry {at}");
         });
     }
 }
@@ -863,7 +869,7 @@ fn a_field_that_is_not_there_has_no_line() {
 /// to show. What it holds is there all the same.
 #[test]
 fn a_field_without_a_readable_name_is_shown() {
-    for name in ["", "  ", "\u{202e}\u{7}"] {
+    for name in ["", "  ", "\u{202e}\u{7}", "\u{200b}"] {
         let window = page_of(new("Router").login("nora").field(name, "Raum 417"));
         assert_eq!(
             window.entry().fields.last().map(|it| &*it.label),
@@ -1151,7 +1157,7 @@ fn two_customers_are_told_apart_when_their_systems_lie_deeper() {
 fn a_folder_without_a_readable_name_leaves_no_hole_in_the_path() {
     let mut window = open(vault(|root| {
         folder(root, "Werk", |group| {
-            folder(group, "\u{202E}\u{0007}", |group| {
+            folder(group, "\u{202E}\u{200B}", |group| {
                 system("NHP 100").add(group);
             });
         });
@@ -1223,7 +1229,7 @@ fn only_who_signs_in_is_named() {
         let question = window.entry().question.clone().expect("a question");
         assert_eq!(question.about, about);
         for said in [&question.about, &question.says, &question.asks] {
-            assert!(!said.contains("PROD_ADMIN"), "{said}");
+            assert!(!said.contains("PROD_ADMIN"), "{about}");
         }
         let row = window.row("Werk/NHP 100");
         assert_eq!(row.second_line.as_deref(), second_line, "{about}");
@@ -1358,7 +1364,7 @@ fn an_entry_without_a_title_says_so_in_the_language_of_the_window() {
     let mut window = open(vault(|root| {
         new("").login("nora").add(root);
         new("Zug").login("nora").add(root);
-        new("")
+        new("\u{200B}")
             .login("N.WEISS")
             .server("host.example")
             .field("SAP_ROLE", "DEV")
@@ -1381,6 +1387,22 @@ fn an_entry_without_a_title_says_so_in_the_language_of_the_window() {
             Some("In Ohne Titel anmelden")
         );
     });
+}
+
+/// A heart is red by a sign behind it that nobody sees. It stays, and what
+/// belongs to nothing goes before the title is cut.
+#[test]
+fn a_title_keeps_the_signs_that_belong_to_it() {
+    let unseen = "\u{200B}".repeat(300);
+    for (title, shown) in [
+        ("\u{2764}\u{FE0F} Haus", "\u{2764}\u{FE0F} Haus"),
+        ("Haus \u{2764}\u{FE0F}", "Haus \u{2764}\u{FE0F}"),
+        (&format!("{unseen}Haus \u{FE0F}"), "Haus"),
+    ] {
+        let window = page_of(new(title).login("nora"));
+        assert_eq!(window.titles(), [shown]);
+        assert_eq!(window.entry().title, shown);
+    }
 }
 
 #[test]
@@ -1737,8 +1759,8 @@ fn protected_fields_say_what_an_entry_is_and_nothing_else() {
         for path in ["Werk/Finanzen", "Werk/QXD 815", "Werk/Zugang"] {
             window.pick(path);
             for text in secrets::texts(&window.vm) {
-                for secret in ["geheim", "Geheim", "QXP"] {
-                    assert!(!text.contains(secret), "{secret} in {text}");
+                for (at, word) in ["geheim", "Geheim", "QXP"].iter().enumerate() {
+                    assert!(!text.contains(word), "word {at}, {path}");
                 }
             }
         }
@@ -1886,11 +1908,8 @@ fn two_users_of_one_system_are_told_apart_in_its_line() {
         *column = format!("{role}: {}", systems.join("|"));
     }
     assert_eq!(said[0], "Development: NHD 100*");
-    assert!(said[1].contains("NHQ 100, DDIC"), "{said:?}");
-    assert!(
-        said[2].contains("BASIS") && said[2].contains("N.WEISS"),
-        "{said:?}"
-    );
+    assert!(said[1].contains("NHQ 100, DDIC"));
+    assert!(said[2].contains("BASIS") && said[2].contains("N.WEISS"));
     window.pick("Allein/BWP 200");
     assert_eq!(window.entry().line, None, "one system is no line");
 }
@@ -1993,7 +2012,7 @@ fn a_vault_has_the_same_name_wherever_it_is_said() {
         window.vm.press(PressedBy::Click, std::time::Instant::now());
         window.refresh();
         let question = asked(&window).expect("a question");
-        assert!(question.starts_with(name), "{question}");
+        assert!(question.starts_with(name));
         let vaults = |window: &Window| -> Vec<String> {
             let rows = &window.vm.sidebar().expect("a sidebar").rows;
             rows.iter()
