@@ -140,6 +140,14 @@ fn as_https(address: &str) -> Option<Url> {
     url.filter(has_a_host)
 }
 
+/// What `address` leads to: a website, or whatever it has another scheme for.
+/// One with http or https that is no website leads nowhere, although the crate
+/// can read it.
+pub(crate) fn parsed(address: &str) -> Option<Url> {
+    let other = || Url::parse(read(address).ok()?).ok();
+    website(address).or_else(|| other().filter(|url| !is_web(url)))
+}
+
 /// Whether `host`, with its port when it has one, can be a host somebody opens
 /// something at. A backslash is not a part of any.
 pub(crate) fn is_a_host(host: &str) -> bool {

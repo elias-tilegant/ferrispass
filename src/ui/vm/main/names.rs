@@ -8,7 +8,6 @@
 //! this window has to.
 
 use gpui::SharedString;
-use url::Url;
 
 use crate::app::kinds::{self, KEY_LINE, KEY_ROLE, KEY_SID};
 use crate::app::search::rank::identifier_view;
@@ -108,7 +107,7 @@ pub(super) fn address(url: &str) -> Option<SharedString> {
     if url[end..].contains('@') && !only_names_a_profile(&url[start..end], &url[end..]) {
         return None;
     }
-    let parsed = web_address::website(url).or_else(|| Url::parse(url).ok())?;
+    let parsed = web_address::parsed(url)?;
     let Some(host) = parsed.host_str() else {
         // `sap.example:8000/start` reads like the scheme `sap.example`. The
         // number is a port or a PIN, so only what is before it is shown.

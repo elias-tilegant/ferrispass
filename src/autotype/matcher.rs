@@ -178,13 +178,11 @@ fn glob_match(pattern: &[char], text: &[char]) -> bool {
 /// both shapes rejects spaces, malformed ports and user-info edge cases that a
 /// manual splitter can accidentally reinterpret as a host.
 ///
-/// What the app neither shows nor opens ([`web_address::read`]) has none.
+/// What the app neither shows nor opens ([`web_address::parsed`]) has none.
 pub fn host_of(raw: &str) -> Option<String> {
     // Explicit schemes without a host, such as `mailto:` or `javascript:`, are
     // not reinterpreted as web addresses without a scheme.
-    let parsed =
-        web_address::website(raw).or_else(|| url::Url::parse(web_address::read(raw).ok()?).ok())?;
-    let host = parsed
+    let host = web_address::parsed(raw)?
         .host_str()?
         .trim_end_matches('.')
         .to_ascii_lowercase();
@@ -240,6 +238,9 @@ mod tests {
             "https://bank.example  @evil.example".into(),
             "https://bank.example\u{202e}@evil.example".into(),
             "https://bank.example/\u{2028}x".into(),
+            // macOS opens nothing with such a host.
+            "https://bank.example{}/x".into(),
+            "http://\"bank\".bank.example".into(),
             format!("https://bank.example/{}", far("a")),
             format!("https://bank.example.{}@evil.example/x", far("a")),
             format!("{}https://bank.example", far(" ")),
