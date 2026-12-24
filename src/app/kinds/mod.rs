@@ -156,29 +156,28 @@ const KEYS: [&str; 9] = [
 /// can hold an entry with a hundred thousand.
 pub(crate) const MOST_FIELDS: usize = 1_000;
 
-/// The first of the custom fields of `entry` that `is_it`.
-fn first_field(entry: &VaultEntry, is_it: impl Fn(&CustomField) -> bool) -> Option<&CustomField> {
+/// The custom field `key` of `entry`, the first one as the SAP launcher takes
+/// it. An entry read from a vault has each key once: keepass-rs keeps an
+/// entry's fields in a map.
+fn first_field<'a>(entry: &'a VaultEntry, key: &str) -> Option<&'a CustomField> {
     let mut fields = entry.custom_fields.iter().take(MOST_FIELDS);
-    fields.find(|field| is_it(field))
+    fields.find(|field| field.key == key)
 }
 
 /// The custom fields the kind of `entry` is read from when the protected ones
-/// count as not set.
+/// count as not set. Behind a protected one no other with its key counts.
 pub(crate) fn unprotected_fields(entry: &VaultEntry) -> impl Iterator<Item = &CustomField> {
     KEYS.iter()
-        .filter_map(|key| first_field(entry, |field| !field.protected && field.key == *key))
+        .filter_map(|key| first_field(entry, key))
+        .filter(|field| !field.protected)
 }
 
 /// The value of the custom field `key`, trimmed. `None` when the entry has no
 /// such field or the value is only whitespace. Of a very long one it is the
 /// start.
-///
-/// Takes the first field with that key, as the SAP launcher does. An entry
-/// read from a vault has each key once: keepass-rs keeps an entry's fields in
-/// a map.
 fn field<'a>(entry: &'a VaultEntry, key: &str) -> Option<&'a str> {
     debug_assert!(KEYS.contains(&key), "{key} is missing in KEYS");
-    first_field(entry, |field| field.key == key)
+    first_field(entry, key)
         .map(|field| start_of(&field.value).trim())
         .filter(|value| !value.is_empty())
 }

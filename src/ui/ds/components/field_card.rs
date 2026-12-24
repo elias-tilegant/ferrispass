@@ -235,7 +235,8 @@ fn host_and_rest(address: &str) -> (&str, &str) {
 /// What stands for the end of an address that is not shown.
 const LEFT_OUT: &str = "\u{2026}";
 
-/// `address` without a password in front of its host. The rest stays as the
+/// `address` without a password in front of its host, and without what stands
+/// in front of it all and shows nothing ([`is_unseen`]). The rest stays as the
 /// entry has it.
 ///
 /// A password typed by hand can hold a character that ends the host in an
@@ -255,8 +256,8 @@ const LEFT_OUT: &str = "\u{2026}";
 /// off may hold one more `@`, so the start is read as if one came next.
 pub fn without_password(address: &str) -> String {
     let start = start_of_address(address);
-    if start.len() == address.len() {
-        return without_password_in(address);
+    if whole(address).is_some() {
+        return without_password_in(start);
     }
     let shown = without_password_in(&format!("{start}@"));
     let shown = shown.strip_suffix(LEFT_OUT).unwrap_or(&shown);
@@ -264,14 +265,18 @@ pub fn without_password(address: &str) -> String {
     format!("{shown}{LEFT_OUT}")
 }
 
-/// As much of an address as a window looks at. When that would end in front of
-/// the end of the host, it is the scheme alone: what stands there can be the
-/// start of a password, and nobody could tell.
+/// As much of an address as says what kind of address it is and which host it
+/// leads to. It can hold a password, so it is not for the screen:
+/// [`without_password`] is.
+///
+/// When what is looked at ends in front of the end of the host, it is the
+/// scheme alone. The rest would read as the host, and it can be the start of a
+/// password.
 pub(crate) fn start_of_address(address: &str) -> &str {
+    let start = start_of(address).trim_start_matches(is_unseen);
     if whole(address).is_some() {
-        return address;
+        return start;
     }
-    let start = start_of(address);
     let scheme = scheme_length(start);
     let host = scheme + slashes(&start[scheme..]);
     let browsed = opens_in_a_browser(&start[..scheme]);
@@ -324,9 +329,27 @@ fn without_password_in(address: &str) -> String {
     }
 }
 
-/// How many slashes stand in front of a host.
+/// How much of `text` the slashes in front of a host take.
 fn slashes(text: &str) -> usize {
-    text.len() - text.trim_start_matches(['/', '\\']).len()
+    let host = text.trim_start_matches(|c| matches!(c, '/' | '\\') || is_unseen(c));
+    text.len() - host.len()
+}
+
+/// White space, control characters and the marks that take no room. A browser
+/// opens an address with some of them in it as if they were not there, and
+/// nobody sees why it should read differently here.
+fn is_unseen(c: char) -> bool {
+    c.is_whitespace()
+        || c.is_control()
+        || matches!(
+            c,
+            '\u{ad}'
+                | '\u{61c}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{feff}'
+        )
 }
 
 /// Whether `c` ends the host of an address, one that opens in a browser when
@@ -569,6 +592,8 @@ mod tests {
     use std::cell::Cell;
 
     use gpui::{Modifiers, Point, TestAppContext, VisualTestContext};
+    use proptest::prelude::*;
+    use proptest::sample::select;
 
     use super::super::probe;
     use super::*;
@@ -756,6 +781,71 @@ mod tests {
             };
             assert_eq!(value.as_ref(), shown);
             assert_eq!(card.field.accessible_value().as_deref(), Some(shown));
+        }
+    }
+
+    /// What stands in front of an address and shows nothing does not hide a
+    /// password from whoever looks for it.
+    #[test]
+    fn a_space_in_front_of_an_address_changes_nothing() {
+        for space in [" ", "\t", "\n", "\u{a0}", "\u{1}", "\u{200b}", " \u{202e} "] {
+            for (address, shown) in [
+                ("//ida:geheim@host.example", "//ida@host.example"),
+                (
+                    "https://ida:geheim@host.example/x",
+                    "https://ida@host.example/x",
+                ),
+                ("ida:geheim@host.example", "ida@host.example"),
+                ("https://host.example/x", "https://host.example/x"),
+            ] {
+                let address = format!("{space}{address}");
+                assert_eq!(without_password(&address), shown, "{address:?}");
+            }
+            // Between the slashes it hides the host no better.
+            let address = format!("https://{space}/ida:geheim@host.example");
+            assert!(
+                !without_password(&address).contains("geheim"),
+                "{address:?}"
+            );
+
+            // Only the start of a long one is looked at.
+            let long = format!("{space}https://ida:a@secret{}", ".x".repeat(10_000));
+            assert_eq!(start_of_address(&long), "https://");
+            assert_eq!(without_password(&long), "https://\u{2026}");
+            let path = format!(
+                "{space}https://ida:geheim@host.example/{}",
+                "x".repeat(10_000)
+            );
+            assert!(start_of_address(&path).starts_with("https://ida:geheim@host.example/x"));
+            assert_eq!(without_password(&path), "https://ida@host.example\u{2026}");
+            let far = format!("{}https://ida:geheim@host.example", space.repeat(10_000));
+            assert_eq!(start_of_address(&far), "");
+            assert_eq!(without_password(&far), "\u{2026}");
+        }
+    }
+
+    proptest! {
+        /// No matter what is in front of it, how long it is and what follows.
+        #[test]
+        fn no_address_shows_its_password(
+            unseen in "[ \t\r\n\u{a0}\u{200b}\u{202e}\u{feff}]{0,3}",
+            many in prop_oneof![3 => 0..3_usize, 1 => 3_000..10_010_usize],
+            scheme in select(vec!["", "https://", "http:///", "//", "\\\\", "smb://", "https:// /"]),
+            user in "[a-d.\\\\]{0,8}",
+            repeats in prop_oneof![3 => 1..4_usize, 1 => 1_000..2_500_usize],
+            sign in select(vec!["", "/", "@", ":", "?", "#", "%"]),
+            path in "(/[x-z@:]{0,6}){0,2}",
+            filler in select(vec![0_usize, 12_000]),
+        ) {
+            let password = format!("geheim{sign}").repeat(repeats);
+            let address = format!(
+                "{}{unseen}{scheme}{user}:{password}@host.example{path}{}",
+                " ".repeat(many),
+                "y".repeat(filler),
+            );
+            let shown = without_password(&address);
+            // Not even its first letter, which nothing else has.
+            prop_assert!(!shown.contains('g'), "{} of {}", shown, address);
         }
     }
 

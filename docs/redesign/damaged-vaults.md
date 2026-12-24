@@ -21,8 +21,9 @@ The rules for new code that reads a vault:
 | a search with every key | `VaultDocument::search_texts`, which the document keeps until something in it changes |
 | many entries by their ids | `AppState::entries_by_key`; `entry_in` goes through the vault for each |
 | what the main window shows of an entry | the functions in `src/ui/vm/main/names.rs`. A value or an address of more than 100,000 bytes is hidden there like a password, because only the whole of it says that it is no secret |
-| saying that a text is exactly another one | `search::whole`: a text that was cut is never the same as anything |
-| the start of an address | `start_of_address` in `src/ui/ds/components/field_card.rs`, which shows no part of a password |
+| saying that a text is exactly another one | `search::whole`: a text or a field that was cut is never the same as anything |
+| an address on the screen | `without_password` in `src/ui/ds/components/field_card.rs` |
+| what kind of address it is, and its host | `start_of_address` in the same file. It is not for the screen: with the end of the host in it, it has the password too |
 | a secret that shows | `line_of_a_secret` in `src/ui/shown.rs`, which leaves no copy behind |
 | sorting by title | `sort_by_cached_key` with `search::by_title` |
 | an icon from a vault | `src/custom_icon.rs`, which draws every icon again as a small picture |

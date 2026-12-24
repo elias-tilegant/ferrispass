@@ -696,6 +696,23 @@ fn edit_an_entry(document: &mut VaultDocument, entry: &str, rng: &mut StdRng) {
     }
 }
 
+const IN_AN_ADDRESS: &str = "geheim-in-an-address";
+
+/// An address nobody may see the whole of, with something in front of it that
+/// shows nothing.
+fn address_with_a_password(rng: &mut StdRng) -> String {
+    let mut pick = |from: &[&str]| from.choose(rng).expect("one of them").to_string();
+    let space = pick(&["", " ", "\t", "\u{a0}", " \t\u{a0} "]);
+    let scheme = pick(&["", "//", "https://", "smb://", "vnc://"]);
+    let far = [1, 1, 1, 3_330, 10_000].choose(rng).expect("one of them");
+    let long = [1, 1, 1, 900].choose(rng).expect("one of them");
+    let password = IN_AN_ADDRESS.repeat(*long);
+    format!(
+        "{}{scheme}ida:{password}@mail.example/a",
+        space.repeat(*far)
+    )
+}
+
 fn changed(draft: &EntryDraft, rng: &mut StdRng) -> EntryDraft {
     let mut draft = draft.clone();
     for _ in 0..rng.random_range(0..4) {
@@ -704,6 +721,7 @@ fn changed(draft: &EntryDraft, rng: &mut StdRng) -> EntryDraft {
             0 => draft.title = text,
             1 => draft.username = text,
             2 => draft.password = text.into(),
+            3 if rng.random() => draft.url = address_with_a_password(rng),
             3 => draft.url = text,
             4 => draft.notes = text,
             5 => draft.otp = text.into(),
@@ -741,6 +759,7 @@ fn show(database: &Database) {
         for hit in panel.results() {
             for text in [&hit.title, &hit.user, &hit.address] {
                 assert!(text.len() < 1_100, "a line of {} bytes", text.len());
+                assert!(!text.contains(&IN_AN_ADDRESS[..6]), "a password: {text}");
             }
         }
         for _ in 0..panel.results().len().min(20) {
