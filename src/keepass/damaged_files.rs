@@ -45,7 +45,7 @@ fn key() -> DatabaseKey {
 
 /// Run `case` once for every seed, each on a thread of its own. The thread has
 /// the seed for its name, which is what a stack that overflows says last.
-fn for_every_seed(cases: u64, case: fn(&mut StdRng)) {
+pub(crate) fn for_every_seed(cases: u64, case: fn(&mut StdRng)) {
     // The threads the app opens a vault on have half a megabyte. Without
     // optimizations the same calls take about four times as much.
     const STACK_SIZE: usize = 2 * 1024 * 1024;
@@ -606,6 +606,15 @@ fn any_file(rng: &mut StdRng) -> Vec<u8> {
         change_bytes(&mut sealed, rng);
     }
     sealed
+}
+
+/// The first of some files that opens.
+pub(crate) fn any_open_vault(rng: &mut StdRng) -> VaultDocument {
+    loop {
+        if let Ok(document) = KeePassRepository::open_bytes(&any_file(rng), PASSWORD, None) {
+            return document;
+        }
+    }
 }
 
 /// What the app does with a vault, short of showing it.

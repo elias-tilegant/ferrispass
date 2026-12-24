@@ -4,6 +4,7 @@
 mod add_vault;
 mod asked;
 mod commands;
+mod damaged;
 mod drag;
 mod drawing;
 mod first_star;
