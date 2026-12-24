@@ -35,6 +35,7 @@ mod entry_row;
 mod facts;
 mod field_line;
 mod fold;
+mod label;
 mod list_head;
 mod live;
 pub(super) mod main_action;

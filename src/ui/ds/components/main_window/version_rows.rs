@@ -12,8 +12,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, ElementId, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, RenderOnce, Role, ScrollHandle, SharedString,
+    App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, RenderOnce, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
     prelude::FluentBuilder as _, px,
 };
@@ -199,18 +199,28 @@ impl RenderOnce for VersionRows {
                 .flex()
                 .w_full()
                 .min_h(u(ROW - 1.))
-                .py(u(if stacked {
-                    dimension::SPACE_4
-                } else {
-                    above - 0.5
-                }))
-                .gap(u(dimension::SPACE_12))
+                .py(u(above - 0.5))
+        };
+        let words_of = || div().relative().flex().w_full().gap(u(dimension::SPACE_12));
+        // In a narrow entry the day stands in the row itself, over the words,
+        // so that the ring and the light of the pointer go around both.
+        let day_over = move |day: &SharedString| {
+            let day = stacked.then(|| label(shape, day.clone()));
+            day.map(|day| day.relative().text_color(colors.text_secondary.hsla))
         };
         let day_of = move |day: &SharedString, time: &Option<SharedString>| match time {
             Some(time) if stacked => format!("{day}, {time}").into(),
             _ => day.clone(),
         };
         let to_the_day = (ROW - TextStyle::Callout.line_height()) / 2. + 0.5;
+        let in_line = |day: Option<SharedString>, row: Div, cx: &App| {
+            if stacked {
+                let lined = div().w_full().border_t_1();
+                return lined.border_color(colors.entry_line.hsla).child(row);
+            }
+            let day = day.map(|day| label(shape, day));
+            line(shape, day, to_the_day, row, Hairline::Above, cx)
+        };
         let mut day_before: Option<SharedString> = None;
         let before = usize::from(self.now.is_some());
         let now = self.now.map(|now| {
@@ -219,22 +229,20 @@ impl RenderOnce for VersionRows {
             let row = row_of()
                 .debug_selector(|| "fp-version-now".into())
                 .text_color(colors.text_secondary.hsla)
-                .when(!stacked, |this| this.child(time_room(now.time)))
-                .child(wrapped(now.what).flex_1().min_w(px(0.)));
+                .flex_col()
+                .children(day_over(&day))
+                .child(
+                    words_of()
+                        .when(!stacked, |this| this.child(time_room(now.time)))
+                        .child(wrapped(now.what).flex_1().min_w(px(0.))),
+                );
             let row = row
                 .id((self.id.clone(), "now"))
                 .role(Role::ListItem)
                 .aria_label(now.says)
                 .aria_position_in_set(1)
                 .aria_size_of_set(before + count);
-            line(
-                shape,
-                Some(label(shape, day)),
-                to_the_day,
-                div().child(spoken(row)),
-                Hairline::Above,
-                cx,
-            )
+            in_line(Some(day), div().child(spoken(row)), cx)
         });
         let handles: Vec<FocusHandle> = self.rows.iter().map(|row| row.focus.clone()).collect();
         let rows: Vec<_> = self
@@ -262,33 +270,30 @@ impl RenderOnce for VersionRows {
                     .right(px(-REACH))
                     .rounded(px(dimension::RADIUS_MD))
                     .group_hover("fp-version", move |style| style.bg(hover));
-                let body = row_of()
-                    .debug_selector(move || format!("fp-version-{at}"))
-                    .group("fp-version")
-                    .child(light)
+                let words = words_of()
                     .when(!stacked, |this| {
                         this.child(time_room(row.time).text_color(colors.text_secondary.hsla))
                     })
                     .child(
                         wrapped(row.what)
                             .debug_selector(|| "fp-version-what".into())
-                            .relative()
                             .flex_1()
                             .min_w(px(0.))
                             .line_clamp(2),
                     )
                     .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_none()
-                            .h(u(TEXT))
-                            .items_center()
-                            .child(
-                                glyph(FpIcon::ChevronRight, IconSize::Chip12)
-                                    .text_color(colors.text_secondary.hsla),
-                            ),
-                    )
+                        div().flex().flex_none().h(u(TEXT)).items_center().child(
+                            glyph(FpIcon::ChevronRight, IconSize::Chip12)
+                                .text_color(colors.text_secondary.hsla),
+                        ),
+                    );
+                let body = row_of()
+                    .debug_selector(move || format!("fp-version-{at}"))
+                    .group("fp-version")
+                    .flex_col()
+                    .child(light)
+                    .children(day_over(&day))
+                    .child(words)
                     .children(ringed.then(|| {
                         inner_ring(colors.focus_ring.hsla, Some(dimension::RADIUS_MD))
                             .top_0()
@@ -313,15 +318,8 @@ impl RenderOnce for VersionRows {
                     cx.stop_propagation();
                     click(event, window, cx);
                 });
-                let shown = is_new_day || stacked;
-                let drawn = line(
-                    shape,
-                    shown.then(|| label(shape, day)),
-                    to_the_day,
-                    div().child(spoken(button)),
-                    Hairline::Above,
-                    cx,
-                );
+                let day = is_new_day.then_some(day);
+                let drawn = in_line(day, div().child(spoken(button)), cx);
                 InView::new((id, "in view"), &self.page, drawn)
             })
             .collect();
@@ -329,6 +327,7 @@ impl RenderOnce for VersionRows {
             let row = row_of()
                 .debug_selector(|| "fp-versions-left-out".into())
                 .text_color(colors.text_secondary.hsla)
+                .gap(u(dimension::SPACE_12))
                 .child(wrapped(words).flex_1().min_w(px(0.)))
                 .child(
                     // The word of a verb ends at the edge and not its box,
@@ -341,7 +340,7 @@ impl RenderOnce for VersionRows {
                         .mr(u(-dimension::SPACE_8))
                         .child(verb),
                 );
-            line(shape, None, 0., div().child(row), Hairline::Above, cx)
+            in_line(None, div().child(row), cx)
         });
         let on_move = self.on_move;
         spoken(
@@ -518,8 +517,16 @@ mod tests {
             let row = at(cx, row);
             assert_eq!((row.left(), row.right()), (whole.left(), whole.right()));
         }
-        let day = at(cx, "fp-label 10/28/2026, 16:10");
-        assert!(day.bottom() <= at(cx, "fp-version-2").top());
+        let row = at(cx, "fp-version-3");
+        let (day, words) = (at(cx, "fp-label no date"), at(cx, "fp-version-what"));
+        assert!(day.bottom() <= words.top());
+        assert_eq!(day.top() - row.top(), row.bottom() - words.bottom());
+        let (above, below) = (at(cx, "fp-version-1"), at(cx, "fp-version-2"));
+        assert_eq!(
+            above.bottom() + px(1.),
+            below.top(),
+            "the hairline and no more"
+        );
     }
 
     #[gpui::test]
