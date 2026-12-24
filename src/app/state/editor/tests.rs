@@ -311,6 +311,39 @@ fn a_merge_brings_the_edit_into_the_file(cx: &mut TestAppContext) {
     assert!(is_in_file, "the merge was counted as unsaved");
 }
 
+/// A new master password is written with everything the vault has by then. The
+/// editor hears that its entry is in the file, and has nothing to take back.
+#[gpui::test]
+fn a_new_master_password_takes_the_edit_along(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    bench.save(cx);
+    cx.run_until_parked();
+    assert!(matches!(bench.now(cx), EditorState::NotSaved(_)));
+    bench.repair(cx);
+    let there = bench.there();
+    let begun = bench.state.update(cx, |state, cx| {
+        let judge = |_: &str, _: &[&str]| Ok::<(), ()>(());
+        state.change_master_password(&there, "pw", "new".to_string().into(), &[], judge, cx)
+    });
+    begun.expect("it begins");
+    cx.run_until_parked();
+    assert_eq!(bench.now(cx), EditorState::InFile);
+    let in_file = |file: &std::path::Path, entry: &str| {
+        let vault = KeePassRepository::open_with_password(file, "new").expect("the file");
+        vault.password_for_entry(entry).expect("the entry")
+    };
+    assert_eq!(in_file(&there, &bench.entry).as_str(), "first try");
+    assert!(bench.discard(cx));
+    assert_eq!(bench.password(cx), "first try");
+    bench
+        .editor
+        .set_text(EntryField::Password, "after the change");
+    bench.save(cx);
+    cx.run_until_parked();
+    assert_eq!(bench.now(cx), EditorState::InFile);
+    assert_eq!(in_file(&there, &bench.entry).as_str(), "after the change");
+}
+
 /// The list and the new entry are on screen at once, and gone again when it is
 /// given up.
 #[gpui::test]

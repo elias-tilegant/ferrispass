@@ -585,6 +585,32 @@ fn a_question_does_not_follow_to_another_list(cx: &mut TestAppContext) {
     assert!(app.view.read_with(cx, |view, _| view.deleting.is_none()));
 }
 
+/// The settings can remove the vault that is looked through here, and leave
+/// another one unlocked.
+#[gpui::test]
+fn a_removed_vault_takes_its_page_along(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            new("Harbor").add(root);
+        }),
+    );
+    app.unlock_as_well(cx, "Second", two_weak_ones());
+    app.go_to_security(cx);
+    let says = |cx: &mut TestAppContext, words: &str| {
+        let said = heard::in_a_frame(&mut app.see(cx));
+        let mut texts = said.iter().flat_map(heard::Heard::texts);
+        texts.any(|text| text.contains(words))
+    };
+    assert!(says(cx, "Garden"));
+    app.state.update(cx, |state, cx| {
+        state.remove_vault(&path("Second"), cx).expect("it goes");
+    });
+    cx.run_until_parked();
+    assert_eq!(app.apart(cx), None);
+    assert!(!says(cx, "Garden") && !says(cx, "Second"));
+}
+
 #[gpui::test]
 fn nothing_of_the_page_stays_after_a_lock(cx: &mut TestAppContext) {
     let app = open(cx, two_weak_ones());
