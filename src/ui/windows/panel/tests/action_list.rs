@@ -398,7 +398,7 @@ fn a_system_with_a_website_lists_open_address(cx: &mut TestAppContext) {
     );
     go_to(cx, panel, CommandId::ENTRY_OPEN_URL);
     keys(cx, panel, "enter");
-    assert_eq!(cx.opened_url().as_deref(), Some("https://nhq.example"));
+    assert_eq!(cx.opened_url().as_deref(), Some("https://nhq.example/"));
     assert!(!panel_is_open(cx), "the website takes over");
 }
 
@@ -429,7 +429,7 @@ fn a_connection_in_protected_fields_is_no_row(cx: &mut TestAppContext) {
     assert_eq!(cx.opened_url(), None, "a sign-in opened the website");
     assert!(launches().is_empty());
     run_command_at_once(cx, panel, CommandId::ENTRY_OPEN_WEBSITE);
-    assert_eq!(cx.opened_url().as_deref(), Some("https://erp.example.com"));
+    assert_eq!(cx.opened_url().as_deref(), Some("https://erp.example.com/"));
 }
 
 /// While the list lies over the card of the one-time code, nothing draws its
@@ -473,7 +473,7 @@ fn the_row_of_return_goes_by_what_the_panel_shows(cx: &mut TestAppContext) {
     assert_eq!(main_action(cx), Some(CommandId::ENTRY_OPEN_WEBSITE));
     assert_eq!(stands_on(cx), Some(CommandId::ENTRY_OPEN_WEBSITE));
     keys(cx, panel, "enter");
-    assert_eq!(cx.opened_url().as_deref(), Some("https://erp.example.com"));
+    assert_eq!(cx.opened_url().as_deref(), Some("https://erp.example.com/"));
 }
 
 // ---------------------------------------------------- the bar and Return --

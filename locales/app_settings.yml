@@ -12,8 +12,17 @@ app_settings:
     quick:
       en: Quick Access
       de: Schnellzugriff
+  # Under the name of the page, when the file with the settings could not be
+  # written.
+  not_saved:
+    en: Your last change could not be saved. It stays until you quit FerrisPass.
+    de: Deine letzte Änderung ließ sich nicht sichern. Sie gilt, bis du FerrisPass beendest.
+
   # The heads above groups of options.
   group:
+    touch_id:
+      en: Touch ID
+      de: Touch ID
     look:
       en: Appearance
       de: Darstellung
@@ -221,9 +230,10 @@ app_settings:
       de: FerrisPass fragt dann bei GitHub nach. Installiert wird erst, wenn du es sagst.
 
   terminal:
+    # The name of the command comes after it.
     name:
-      en: Command ferrispass-cli
-      de: Befehl ferrispass-cli
+      en: Command
+      de: Befehl
     about:
       en: For scripts that need an entry.
       de: Für Skripte, die einen Eintrag brauchen.
@@ -376,7 +386,7 @@ app_settings:
       de: "%{keys} hat funktioniert."
     not_set_up:
       en: "%{keys} could not be set up, another app may have it. Choose other keys."
-      de: "%{keys} konnte nicht eingerichtet werden, vielleicht hat es ein anderes Programm. Nimm andere Tasten."
+      de: "%{keys} konnte FerrisPass nicht einrichten, vielleicht hat es ein anderes Programm. Nimm andere Tasten."
     refused:
       copies:
         en: "%{keys} copies in every app. Add %{add}."

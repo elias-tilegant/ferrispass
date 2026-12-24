@@ -92,6 +92,8 @@ impl AppState {
                 return MergeSaved::NotSaved { message, installed };
             }
         };
+        // The merge was made from it, whatever was typed since.
+        self.note_in_file(&target, vault, Some(base_generation));
         if self.document_generation_for_session(&target, vault) != Some(base_generation) {
             // What failed before is over all the same. The save that follows
             // is no repeat of it, and nobody may quit over it.
@@ -102,17 +104,18 @@ impl AppState {
         }
         let installed = merged
             .is_some_and(|merged| self.replace_database_for_session(&target, vault, merged, cx));
+        // As it is with the merge in it, which is what the file has.
+        let generation = installed
+            .then(|| self.document_generation_for_session(&target, vault))
+            .flatten();
+        self.note_in_file(&target, vault, generation);
         if let Some(error) = receipt.durability_error() {
             let message = format!("Merge was written, but directory sync failed: {error}");
-            // As it is with the merge in it, which is what the file has.
-            let generation = installed
-                .then(|| self.document_generation_for_session(&target, vault))
-                .flatten();
             self.save_unconfirmed(&target, vault, generation, sync_after, message.clone(), cx);
             return MergeSaved::Unconfirmed { message, installed };
         }
         if installed {
-            self.note_saved_state(vault, self.document_generation_for_session(&target, vault));
+            self.note_saved_state(vault, generation);
             if self.save_worked(vault) {
                 cx.notify();
             }

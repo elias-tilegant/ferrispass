@@ -1730,6 +1730,31 @@ fn entries_that_read_the_same_say_where_they_are() {
     );
 }
 
+/// Two titles that differ in signs nobody sees are the same to whoever reads
+/// them. Each is shown as it is.
+#[test]
+fn titles_that_look_the_same_say_where_they_are() {
+    let mut state = AppState::default();
+    state.open_in_front_for_test(
+        &vault("unseen"),
+        in_folders(&[
+            (&["Privat"], held("\u{2764}\u{fe0f} Haus", STRONG[0])),
+            (&["Brenner"], held("\u{2764} Ha\u{200b}us", STRONG[0])),
+        ]),
+    );
+    state.estimate_for_test(usize::MAX);
+    let mut rows = list(&page(&state))[1..].to_vec();
+    rows.sort_unstable();
+    let (red, black) = ("\u{2764}\u{fe0f} Haus", "\u{2764} Ha\u{200b}us");
+    let mut said = [
+        "[Reused]".to_string(),
+        format!("{red} / Privat · same as {black} in Brenner"),
+        format!("{black} / Brenner · same as {red} in Privat"),
+    ];
+    said.sort_unstable();
+    assert_eq!(rows, said);
+}
+
 /// An entry with a title nobody can read is one without a title, in a row and
 /// in a sentence.
 #[test]

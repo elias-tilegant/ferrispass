@@ -8,16 +8,17 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui::SharedString;
 
 use crate::app::{AppState, OpenVaultId, VaultHealth};
-use crate::domain::VaultEntry;
+use crate::domain::{VaultEntry, whole};
 use crate::keepass::repository::UNTITLED;
 use crate::tr;
 use crate::ui::vm::lock::shown_name;
 use crate::ui::vm::panel::{NAME_MAX, display_untrusted};
-use crate::ui::vm::readable::{entry_title_in_words, readable};
+use crate::ui::vm::readable::{entry_title_in_words, looks_like, readable_up_to};
 
 /// The vaults FerrisPass knows, to tell one from the others.
 #[derive(Default)]
@@ -39,16 +40,16 @@ impl VaultNames {
 /// `None` for one that is in no folder. The list of a place says the same,
 /// from its own index, which only the vault on screen has.
 pub(in crate::ui::vm) fn folder(entry: &VaultEntry) -> Option<SharedString> {
-    let holds_customers = |name: &str| matches!(name, "customers" | "kunden");
+    let holds_customers = |name: &str| {
+        whole(name)
+            .is_some_and(|name| matches!(&*name.trim().to_lowercase(), "customers" | "kunden"))
+    };
     let folders = match &entry.group_path[..] {
-        [first, rest @ ..] if !rest.is_empty() && holds_customers(&first.trim().to_lowercase()) => {
-            rest
-        }
+        [first, rest @ ..] if !rest.is_empty() && holds_customers(first) => rest,
         all => all,
     };
-    let names = folders.iter().map(|folder| match readable(folder) {
-        Some(name) => display_untrusted(&name),
-        None => tr!("main.place.unnamed_folder"),
+    let names = folders.iter().map(|folder| {
+        readable_up_to(NAME_MAX, folder).unwrap_or_else(|| tr!("main.place.unnamed_folder"))
     });
     let names: Vec<SharedString> = names.collect();
     (!names.is_empty()).then(|| names.join(", ").into())
@@ -61,9 +62,8 @@ pub(in crate::ui::vm) struct Needs {
     pub vault: bool,
 }
 
-/// What titles that read the same have in common. Large and small letters make
-/// no difference to somebody who reads in a hurry. Every title of a vault comes
-/// by here, and most are shown as they are.
+/// What titles that read the same have in common ([`looks_like`]). Every title
+/// of a vault comes by here, and most are shown as they are.
 pub(super) fn reads_as(title: &str) -> String {
     let plain = title.trim_ascii();
     let is_shown_as_it_is = !plain.is_empty()
@@ -72,7 +72,7 @@ pub(super) fn reads_as(title: &str) -> String {
     if is_shown_as_it_is && title != UNTITLED {
         plain.to_ascii_lowercase()
     } else {
-        shown_title(title).to_lowercase()
+        looks_like(&shown_title(title))
     }
 }
 
@@ -124,8 +124,14 @@ pub(super) struct Names {
     /// What was asked for already. A list has thousands of rows and few vaults
     /// and folders.
     said_vaults: RefCell<HashMap<PathBuf, SharedString>>,
-    said_folders: RefCell<HashMap<Vec<String>, Option<SharedString>>>,
+    said_folders: RefCell<HashMap<usize, SaidFolder>>,
 }
+
+/// The names of the folders an entry is in, and how they are said. All entries
+/// of a folder share the list of the names, so it is found by where that list
+/// is. To compare the names would go through a long one for every entry. The
+/// list is kept, so that no other one can come to its place.
+type SaidFolder = (Arc<[Arc<str>]>, Option<SharedString>);
 
 impl Names {
     /// `entries` is how many of them `health` has.
@@ -151,12 +157,11 @@ impl Names {
     /// [`folder`]
     pub fn folder(&self, entry: &VaultEntry) -> Option<SharedString> {
         let mut said = self.said_folders.borrow_mut();
-        if let Some(folder) = said.get(&entry.group_path[..]) {
-            return folder.clone();
-        }
-        let folder = folder(entry);
-        said.insert(entry.group_path.clone(), folder.clone());
-        folder
+        let place = entry.group_path.as_ptr().addr();
+        let (_, folder) = said
+            .entry(place)
+            .or_insert_with(|| (Arc::clone(&entry.group_path), folder(entry)));
+        folder.clone()
     }
 
     /// Whether the row of an entry has to say its folder.
@@ -189,7 +194,7 @@ pub(in crate::ui::vm) fn shown_title(title: &str) -> SharedString {
 
 /// The user of an entry as both pages show it.
 pub(in crate::ui::vm) fn shown_user(entry: &VaultEntry) -> Option<SharedString> {
-    readable(&entry.username).map(|user| display_untrusted(&user))
+    readable_up_to(NAME_MAX, &entry.username)
 }
 
 /// The second line of a row whose title another entry has too: the folder
@@ -200,4 +205,61 @@ pub(in crate::ui::vm) fn under_the_title(
 ) -> Option<SharedString> {
     let parts: Vec<SharedString> = folder.into_iter().chain(line).cloned().collect();
     (!parts.is_empty()).then(|| parts.join(" · ").into())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    fn in_folders(names: &[&str]) -> VaultEntry {
+        VaultEntry {
+            group_path: names.iter().map(|name| Arc::from(*name)).collect(),
+            ..VaultEntry::default()
+        }
+    }
+
+    #[test]
+    fn a_folder_is_named_without_the_one_that_holds_all_customers() {
+        let spaces = " ".repeat(20_000);
+        for (names, said) in [
+            (&["Kunden", "Nordhafen AG", "SAP"][..], "Nordhafen AG, SAP"),
+            (&[" CUSTOMERS ", "Nordhafen AG"], "Nordhafen AG"),
+            (&["Kunden"], "Kunden"),
+            (&["\u{202e}", "SAP"], "Untitled folder, SAP"),
+            // Behind the blanks there may be more.
+            (&["SAP", &spaces], "SAP, \u{2026}"),
+        ] {
+            let said_so = folder(&in_folders(names)).expect("a folder");
+            assert_eq!(
+                said_so.split_whitespace().collect::<Vec<_>>().join(" "),
+                said
+            );
+        }
+        assert_eq!(folder(&in_folders(&[])), None);
+    }
+
+    /// Both pages ask for the folder of every entry that has a title another
+    /// one has too. How long it takes here says nothing, only that two hundred
+    /// times the name takes no longer.
+    #[test]
+    fn a_folder_costs_the_same_however_long_its_name_is() {
+        let best_of_ten = |letters: usize| {
+            let name = "\u{c4}b ".repeat(letters);
+            let entry = in_folders(&[&name, &name]);
+            let names = Names::default();
+            let ask = || {
+                let start = Instant::now();
+                for _ in 0..20 {
+                    folder(&entry);
+                    names.folder(&entry);
+                }
+                start.elapsed()
+            };
+            (0..10).map(|_| ask()).min().expect("ten rounds")
+        };
+        let (long, longer) = (best_of_ten(10_000), best_of_ten(2_000_000));
+        assert!(longer < 4 * long, "{longer:?} instead of {long:?}");
+    }
 }

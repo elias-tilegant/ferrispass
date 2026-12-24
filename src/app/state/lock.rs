@@ -239,9 +239,19 @@ impl AppState {
     }
 
     /// `true` while a vault is being opened, also with the password Touch ID
-    /// gave. The vault is not `Opening` during that time.
+    /// gave, and beside the main window. The vault is not `Opening` during
+    /// that time.
     pub(crate) fn is_opening(&self) -> bool {
-        matches!(self.vault, VaultStatus::Opening { .. }) || self.biometric_answer_is_in()
+        matches!(self.vault, VaultStatus::Opening { .. })
+            || self.biometric_answer_is_in()
+            || self.is_held(Held::Unlock)
+    }
+
+    /// `true` when nobody has touched a master password on a page or in a field
+    /// for `window`, for the same check: whoever is typing one is back.
+    pub(crate) fn has_left_a_secret_for(&self, window: std::time::Duration) -> bool {
+        (self.held_elsewhere.iter())
+            .any(|(held, touched)| held.is_in_sight() && !is_within(Some(*touched), window))
     }
 
     /// Whether the deferred-lock screen may offer "Discard changes and

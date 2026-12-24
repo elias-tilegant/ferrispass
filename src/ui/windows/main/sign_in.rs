@@ -173,7 +173,6 @@ impl MainView {
                 let context = launch::LaunchContext {
                     entry,
                     password: password.as_deref().map(String::as_str),
-                    custom_fields: &entry.custom_fields,
                 };
                 super::super::panel::sign_in(&self.state, target, context, cx)
             });

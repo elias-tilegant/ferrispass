@@ -45,6 +45,7 @@ impl VaultDocument {
             .group_mut(group_id)
             .ok_or(MutationError::GroupNotFound)?
             .remove();
+        self.replaced = self.replaced.wrapping_add(1);
         self.database.deleted_objects.extend(gone);
         self.refresh_snapshot();
         Ok(())

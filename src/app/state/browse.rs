@@ -67,39 +67,16 @@ impl AppState {
         self.connect_flow.as_ref()
     }
 
-    /// Reset the Connect overlay to its initial step. Called when the user
-    /// opens Connect from Welcome.
+    /// Reset the Connect overlay to its initial step, for a new vault.
     pub fn begin_connect_flow(&mut self, cx: &mut Context<Self>) {
         if matches!(self.vault, VaultStatus::LockedPendingSave) {
             return;
         }
-        self.connect_operations.advance();
-        // Normal (first-time) Connect: make sure no stale reconnect target
-        // survives from an abandoned reconnect, or the token poll would
-        // rebind instead of showing the file picker.
-        self.reconnect_target = None;
+        // Normal (first-time) Connect: no stale reconnect target survives from
+        // an abandoned reconnect, or the token poll would rebind instead of
+        // showing the file picker.
+        self.begin_another_connection();
         self.connect_flow = Some(ConnectFlow::PickProvider);
-        cx.notify();
-    }
-
-    /// Drop any in-progress Connect flow state. Called by Cancel + on
-    /// successful completion.
-    pub fn clear_connect_flow(&mut self, cx: &mut Context<Self>) {
-        self.connect_operations.advance();
-        if self.connect_flow.is_some() {
-            self.connect_flow = None;
-            cx.notify();
-        }
-    }
-
-    /// Replace the current connect flow step. Used by the Connect overlay's
-    /// Back / provider-pick buttons.
-    pub fn connect_flow_set(&mut self, flow: ConnectFlow, cx: &mut Context<Self>) {
-        if matches!(self.vault, VaultStatus::LockedPendingSave) {
-            return;
-        }
-        self.connect_operations.advance();
-        self.connect_flow = Some(flow);
         cx.notify();
     }
 

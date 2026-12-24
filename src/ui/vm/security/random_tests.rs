@@ -19,6 +19,7 @@ use crate::app::health::{Due, Reason, due};
 use crate::i18n::{Language, shown_in};
 use crate::keepass::EntryDraft;
 use crate::ui::vm::after_leave::{Abilities, after_leave};
+use crate::ui::vm::readable::looks_like;
 
 /// The first two are easy to guess. None of them is part of a name.
 const PASSWORDS: [&str; 6] = [
@@ -602,7 +603,7 @@ proptest! {
             let (reads_as, shown) = shown_in::with(language, || {
                 (names::reads_as(&title), names::shown_title(&title))
             });
-            prop_assert_eq!(reads_as, shown.to_lowercase());
+            prop_assert_eq!(reads_as, looks_like(&shown));
         }
     }
 }

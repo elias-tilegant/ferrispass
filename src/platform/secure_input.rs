@@ -583,6 +583,14 @@ pub(crate) mod fake {
                 .unwrap_or_else(PoisonError::into_inner) = Some(status);
         }
 
+        /// Every Enable from now on works.
+        pub(crate) fn allow_enables(&self) {
+            *self
+                .refuses_now
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = None;
+        }
+
         /// Disables that succeeded.
         pub(crate) fn disables(&self) -> usize {
             self.disables.load(Ordering::SeqCst)

@@ -8,27 +8,64 @@
 
 use gpui::SharedString;
 
+use crate::domain::{shows_nothing, shows_nothing_alone, start_of, whole};
 use crate::keepass::repository::UNTITLED;
 use crate::tr;
 
 /// `text` without control characters and without the marks that turn the
 /// writing direction, so that it cannot read differently from what it is.
+/// Nothing is cut: who shows a text of any length looks at the start of it
+/// first, as the functions below do.
 pub fn cleaned(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_control() && !turns_direction(*c))
         .collect()
 }
 
-/// Whether there is anything in `name` that somebody could see.
+/// Whether there is anything in `name` that somebody could see. Of a very
+/// long one only the start is looked at, and the rest counts as something.
 pub fn can_be_read(name: &str) -> bool {
-    name.chars()
-        .any(|c| !c.is_control() && !c.is_whitespace() && !shows_nothing(c))
+    whole(name).is_none_or(|name| !name.chars().all(shows_nothing_alone))
 }
 
-/// `name` cleaned and without the spaces around it, or `None` when it cannot
-/// be read.
+/// `name` cleaned and without what nobody sees around it, or `None` when it
+/// cannot be read. Of a very long one it is the start.
 pub fn readable(name: &str) -> Option<SharedString> {
-    can_be_read(name).then(|| cleaned(name).trim().to_string().into())
+    readable_up_to(usize::MAX, name)
+}
+
+/// The same with room for `most` characters. What nobody sees goes first, so
+/// that it takes no room from the name.
+pub fn readable_up_to(most: usize, name: &str) -> Option<SharedString> {
+    let read = cleaned(start_of(name));
+    let shown = without_unseen_ends(&read);
+    let end = shown.char_indices().nth(most).map(|(end, _)| end);
+    if end.is_none() && whole(name).is_some() {
+        return (!shown.is_empty()).then(|| shown.to_string().into());
+    }
+    let start = shown[..end.unwrap_or(shown.len())].trim_end();
+    Some(format!("{start}\u{2026}").into())
+}
+
+/// `name` without the signs at both ends that nobody sees. A sign that changes
+/// how the one in front of it looks stays with that one: without it a red
+/// heart is black.
+fn without_unseen_ends(name: &str) -> &str {
+    let name = name.trim_start_matches(shows_nothing_alone);
+    let seen = name.trim_end_matches(shows_nothing_alone).len();
+    let behind = &name[seen..];
+    &name[..seen + behind.find(shows_nothing).unwrap_or(behind.len())]
+}
+
+/// What two names have in common that look the same to somebody who reads in a
+/// hurry: large and small letters make no difference, and no sign that nobody
+/// sees does.
+pub fn looks_like(name: &str) -> String {
+    let seen = name.chars().filter_map(|c| match c {
+        c if c.is_whitespace() => Some(' '),
+        c => (!shows_nothing_alone(c)).then_some(c),
+    });
+    seen.collect::<String>().to_lowercase()
 }
 
 /// The title of an entry, or `None` for an entry without one. An empty title
@@ -48,34 +85,6 @@ fn turns_direction(c: char) -> bool {
     matches!(
         c,
         '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
-    )
-}
-
-/// The characters that are drawn as nothing: every one Unicode lists as
-/// `Default_Ignorable_Code_Point`, the marks for the direction among them, and
-/// the Braille pattern without a dot. In a name with letters some of them
-/// matter, as between the parts of an emoji, so nobody takes them out.
-fn shows_nothing(c: char) -> bool {
-    matches!(
-        c,
-        '\u{00AD}'
-            | '\u{034F}'
-            | '\u{061C}'
-            | '\u{115F}'..='\u{1160}'
-            | '\u{17B4}'..='\u{17B5}'
-            | '\u{180B}'..='\u{180F}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{206F}'
-            | '\u{2800}'
-            | '\u{3164}'
-            | '\u{FE00}'..='\u{FE0F}'
-            | '\u{FEFF}'
-            | '\u{FFA0}'
-            | '\u{FFF0}'..='\u{FFF8}'
-            | '\u{1BCA0}'..='\u{1BCA3}'
-            | '\u{1D173}'..='\u{1D17A}'
-            | '\u{E0000}'..='\u{E0FFF}'
     )
 }
 
@@ -123,8 +132,65 @@ mod tests {
             (" NHP\u{7} \u{202E}100\u{2069} ", "NHP 100"),
             ("👩\u{200D}💻 Nora", "👩\u{200D}💻 Nora"),
             ("می\u{200C}خواهم", "می\u{200C}خواهم"),
+            // A red heart, and black without the sign behind it.
+            ("\u{2764}\u{FE0F} Haus", "\u{2764}\u{FE0F} Haus"),
+            ("Haus \u{2764}\u{FE0F}", "Haus \u{2764}\u{FE0F}"),
+            ("\u{FE0F}Haus\u{FE0F}\u{200B} \u{FE0F}", "Haus\u{FE0F}"),
+            ("\u{200D}Haus \u{FE0F}", "Haus"),
+            (
+                "\u{3164}\u{E0061}\u{2764}\u{FE0F}\u{2800}",
+                "\u{2764}\u{FE0F}",
+            ),
         ] {
             assert_eq!(readable(name).as_deref(), Some(shown));
+        }
+    }
+
+    #[test]
+    fn a_name_is_cut_behind_what_nobody_sees() {
+        let unseen = "\u{200B} \u{FE0F}".repeat(30);
+        for (name, shown) in [
+            (format!("{unseen}Haus"), "Haus"),
+            (format!("Haus{unseen}"), "Haus"),
+            (format!("{unseen}Hausrat"), "Hausr\u{2026}"),
+            ("Haus am See".to_string(), "Haus\u{2026}"),
+        ] {
+            let name = readable_up_to(5, &name);
+            assert_eq!(name.as_deref(), Some(shown));
+        }
+        assert_eq!(readable_up_to(5, &unseen), None);
+    }
+
+    /// There can be a hundred million characters. Of what was not looked at
+    /// nobody can say that it is nothing.
+    #[test]
+    fn of_a_very_long_name_only_the_start_is_read() {
+        for unseen in [" ", "\u{200B}", "\u{7}"] {
+            let unseen = unseen.repeat(20_000);
+            for (name, shown) in [
+                (format!("Haus{unseen}Garten"), "Haus\u{2026}"),
+                (format!("{unseen}Haus"), "\u{2026}"),
+            ] {
+                assert!(can_be_read(&name));
+                assert_eq!(readable(&name).as_deref(), Some(shown));
+            }
+        }
+        let long = readable(&"ä".repeat(1_000_000)).expect("a name");
+        assert!(long.len() < 11_000 && long.ends_with('\u{2026}'));
+    }
+
+    #[test]
+    fn names_look_the_same_whatever_nobody_sees_in_them() {
+        let name = looks_like("Haus am See");
+        for same in [
+            "haus AM see",
+            "Ha\u{200B}us am\u{A0}See",
+            "Haus\u{FE0F} am\u{202E} See",
+        ] {
+            assert_eq!(looks_like(same), name);
+        }
+        for other in ["Hausam See", "Haus am See 2", "Haus-am See"] {
+            assert_ne!(looks_like(other), name);
         }
     }
 

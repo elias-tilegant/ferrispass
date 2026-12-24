@@ -2,8 +2,11 @@
 //! notices.
 
 use super::*;
+use crate::app::start::purpose::Way;
 use crate::platform::key_repeat;
+use crate::tr;
 use crate::ui::vm::lock::Stage;
+use crate::ui::windows::settings;
 
 impl AppShell {
     pub(super) fn on_action_open_vault(
@@ -243,6 +246,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if self.entry_draft_blocks_close(cx) {
+            lock_service::lock_waits(cx);
             return;
         }
         self.note_vault_on_screen(cx);
@@ -351,6 +355,10 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.has_the_new_window() {
+            self.add_a_vault(Way::Join, cx);
+            return;
+        }
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
         if self.stays_with_this_vault(cx) {
@@ -371,6 +379,9 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if settings::open_beside_the_new_window(None, cx) {
+            return;
+        }
         if self.entry_draft_blocks_close(cx) {
             return;
         }
@@ -386,6 +397,9 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if settings::open_for_the_vault_in_front(cx) {
+            return;
+        }
         if self.entry_draft_blocks_close(cx) {
             return;
         }
@@ -536,7 +550,11 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.push_notification("Create-vault flow is coming soon.", cx);
+        if self.has_the_new_window() {
+            self.add_a_vault(Way::New, cx);
+        } else {
+            window.push_notification("Create-vault flow is coming soon.", cx);
+        }
     }
 
     pub(super) fn on_action_toggle_theme(
@@ -964,6 +982,10 @@ impl AppShell {
             window.push_notification("Select an entry to edit first.", cx);
             return;
         };
+        if opened.is_too_much_to_edit() {
+            window.push_notification(tr!("editor.too_much"), cx);
+            return;
+        }
 
         let entry_id = opened.entry_id().to_string();
         self.begin_entry_edit(opened, window, cx);

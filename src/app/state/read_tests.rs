@@ -3,7 +3,7 @@ use super::read::{KnownVault, VaultStanding};
 use super::*;
 use crate::domain::VaultGroup;
 use crate::keepass::FAVORITE_TAG;
-use crate::keepass::repository::snapshot_from_database;
+use crate::keepass::repository::{find_entry_id, snapshot_from_database};
 use gpui::TestAppContext;
 use keepass::db::{GroupMut, fields};
 
@@ -19,6 +19,10 @@ impl AppState {
     pub(crate) fn set_status_for_test(&mut self, save: SaveStatus, sync: SyncStatus) {
         self.save_status = save;
         self.sync_status = sync;
+    }
+
+    pub(crate) fn set_update_status_for_test(&mut self, status: UpdateStatus) {
+        self.update_status = status;
     }
 
     pub(crate) fn use_entry_for_test(&mut self, id: &str, at: DateTime<Local>) {
@@ -274,6 +278,30 @@ fn lists_what_the_old_window_lists() {
         }
     }
     assert!(found > 200, "the comparison has something to compare");
+}
+
+/// The texts a search looks through are kept from one letter to the next. After
+/// a change they are those of the vault as it is now.
+#[test]
+fn a_search_finds_what_has_just_changed() {
+    let mut state = open(mixed_vault());
+    let titles = |state: &AppState, query: &str| -> Vec<String> {
+        let vault = state.open_vault().expect("open");
+        let found = vault.entries_in(&LibrarySelection::AllItems, query);
+        found.iter().map(|entry| entry.title.clone()).collect()
+    };
+    assert_eq!(titles(&state, "ticketportal"), ["Ticketportal"]);
+    assert!(titles(&state, "zeiterfassung").is_empty());
+
+    // One that is called something else, and as many as before.
+    let document = state.document_for_test();
+    let id = find_entry_id(document.database(), &id_of(document, "Ticketportal"));
+    document.synced_for_test(|database| {
+        let mut entry = database.entry_mut(id.expect("there")).expect("there");
+        entry.set_unprotected(fields::TITLE, "Zeiterfassung");
+    });
+    assert_eq!(titles(&state, "zeiterfassung"), ["Zeiterfassung"]);
+    assert!(titles(&state, "ticketportal").is_empty());
 }
 
 fn last_used(state: &AppState) -> HashMap<String, DateTime<Local>> {

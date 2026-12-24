@@ -29,8 +29,25 @@ pub(super) enum Paint {
     Quiet,
 }
 
+/// What a figure stands before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Before {
+    /// The sheet, a page or the lock screen.
+    #[default]
+    Page,
+    /// The ground of the first start's window. His key is as green as the
+    /// ground there, so it takes the color of the fittings, and the Zzz that
+    /// of the quiet text on the ground.
+    Ground,
+}
+
 impl Paint {
-    pub(super) fn color(self, colors: &ColorSet) -> Hsla {
+    pub(super) fn color(self, before: Before, colors: &ColorSet) -> Hsla {
+        match (before, self) {
+            (Before::Ground, Self::Key) => return colors.brand_ferris_metal.hsla,
+            (Before::Ground, Self::Quiet) => return colors.ground_text_secondary.hsla,
+            _ => {}
+        }
         match self {
             Self::Chest => colors.brand_ferris_chest,
             Self::Hollow => colors.brand_ferris_hollow,
@@ -217,7 +234,8 @@ impl View {
     };
 }
 
-/// Draws `picture` into `bounds`, which show `view`.
+/// Draws `picture` into `bounds`, which show `view`, in the colors it has
+/// before what it stands in front of.
 ///
 /// Every sprite is drawn at a size and a place in whole pixels, as GPUI
 /// wants it, and the transformation carries the rest. So all parts stand
@@ -227,6 +245,7 @@ impl View {
 pub(super) fn paint(
     picture: &[Part],
     view: View,
+    before: Before,
     bounds: Bounds<Pixels>,
     colors: &ColorSet,
     window: &mut Window,
@@ -267,7 +286,7 @@ pub(super) fn paint(
             point(px(corner.0 / scale), px(corner.1 / scale)),
             size(px(raster.0 / scale), px(raster.1 / scale)),
         );
-        let color = sprite.paint().color(colors).opacity(place.opacity);
+        let color = sprite.paint().color(before, colors).opacity(place.opacity);
         // GPUI puts what does not overlap on one level, where the order is
         // that of the atlas, and it does not look at the transformation. A
         // layer for each sprite keeps the order of the picture.
@@ -351,14 +370,26 @@ mod tests {
                 (Paint::Key, colors.brand_ferris_key),
                 (Paint::Quiet, colors.text_secondary),
             ] {
-                assert_eq!(paint.color(colors), token.hsla, "{paint:?} in {mode:?}");
+                let color = paint.color(Before::Page, colors);
+                assert_eq!(color, token.hsla, "{paint:?} in {mode:?}");
             }
         }
         // The Zzz and the moth stand on the page and have to follow the mode.
         let quiet: HashSet<String> = Mode::ALL
-            .map(|mode| format!("{:?}", Paint::Quiet.color(mode.colors())))
+            .map(|mode| format!("{:?}", Paint::Quiet.color(Before::Page, mode.colors())))
             .into();
         assert_eq!(quiet.len(), 4);
+    }
+
+    /// His green key would be gone on the green ground.
+    #[test]
+    fn on_the_ground_his_key_and_the_zzz_can_be_seen() {
+        for colors in Mode::ALL.map(Mode::colors) {
+            let ground = |paint: Paint| paint.color(Before::Ground, colors);
+            assert_eq!(ground(Paint::Key), colors.brand_ferris_metal.hsla);
+            assert_eq!(ground(Paint::Quiet), colors.ground_text_secondary.hsla);
+            assert_eq!(ground(Paint::Shell), colors.brand_ferris_shell.hsla);
+        }
     }
 
     /// A sprite is drawn in whole pixels and in the proportions of its

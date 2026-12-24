@@ -15,6 +15,8 @@
 mod gallery;
 mod main_window;
 mod pages;
+mod settings;
+mod start;
 #[cfg(test)]
 mod tests;
 

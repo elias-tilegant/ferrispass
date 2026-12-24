@@ -103,6 +103,7 @@ pub struct Updates {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Command {
     pub name: SharedString,
+    pub command: &'static str,
     pub about: Note,
     pub remove: SharedString,
     /// macOS is asking for a password: the button does nothing.
@@ -192,6 +193,7 @@ impl Facts {
         };
         Some(Command {
             name: tr!("app_settings.terminal.name"),
+            command: crate::cli_install::CLI_NAME,
             about,
             remove: tr!("app_settings.terminal.remove"),
             busy: self.command_busy,

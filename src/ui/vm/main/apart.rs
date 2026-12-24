@@ -36,6 +36,14 @@ use crate::ui::vm::security::{
     Around, Beside, EndRow, Item, Notice, RowState, SecurityPage, SecurityVm,
 };
 
+/// What the window can do about the steps when somebody leaves. It does not
+/// know where the file is in the browser. A new password for the vault is on
+/// its page in the settings.
+const ABILITIES: Abilities = Abilities {
+    open_in_sharepoint: false,
+    change_team_password: true,
+};
+
 /// Which of the two pages is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Apart {
@@ -210,8 +218,7 @@ impl Care {
             return false;
         }
         self.advised.stale = true;
-        // Neither step can be done from here yet.
-        let page = after_leave::after_leave(state, vault, Abilities::default(), around.now);
+        let page = after_leave::after_leave(state, vault, ABILITIES, around.now);
         let Some(page) = page else {
             // It was locked, or nobody else reads it any more.
             self.shown = Some(Apart::Security);
@@ -407,6 +414,7 @@ fn list(
             scope: Some(line),
             kinds: Vec::new(),
             more: Vec::new(),
+            more_left_out: 0,
         },
         items: items.into(),
     }

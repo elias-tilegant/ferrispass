@@ -3,6 +3,7 @@
 use gpui::AppContext as _;
 
 use super::*;
+use crate::app::settings::ListDensity;
 
 #[test]
 fn a_folder_lists_the_way_in_then_lines_logins_servers_and_notes() {
@@ -706,8 +707,8 @@ fn heads_and_rows_have_the_heights_of_the_design() {
         (items[0].height(density), items[1].height(density))
     };
     assert!(matches!(window.list().items[0], ListItem::Head(_)));
-    assert_eq!(heights(Density::Comfortable), (34., 46.));
-    assert_eq!(heights(Density::Compact), (28., 28.));
+    assert_eq!(heights(ListDensity::TwoLines), (34., 46.));
+    assert_eq!(heights(ListDensity::Compact), (28., 28.));
 }
 
 #[test]

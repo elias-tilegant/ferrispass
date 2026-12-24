@@ -12,6 +12,8 @@
 
 use std::cell::OnceCell;
 use std::collections::HashMap;
+use std::hash::{BuildHasher as _, Hash, Hasher, RandomState};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use chrono::{DateTime, Days, Local, TimeZone};
@@ -22,13 +24,14 @@ use super::landscape::{self, System, SystemRole};
 use super::rows::{Expiry, expiry};
 use super::{EntryKey, names, words};
 use crate::app::kinds::{KEY_REMOTE_CLIENT, Sid};
-use crate::domain::{FaviconImage, VaultEntry};
+use crate::domain::web_address::{self, Unreadable};
+use crate::domain::{CustomField, FaviconImage, VaultEntry, field, said, whole as looked_at};
 use crate::i18n::fmt;
 use crate::keepass::SaveTrouble;
-use crate::launch;
 use crate::launch::sap::{
-    KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_USER, normalize_client, refused_field, user_field,
+    KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_USER, client_of, refusal, user_field,
 };
+use crate::launch::{self, LaunchError};
 use crate::ui::ds::components::main_window::TileLetter;
 use crate::ui::vm::save;
 use crate::{tp, tr};
@@ -70,6 +73,9 @@ pub enum Lacks {
     /// What this field is called. There is a sign in it that the launch file
     /// cannot carry.
     Refused(SharedString),
+    /// What this field is called. There is more in it than anybody reads
+    /// before a launch.
+    TooLong(SharedString),
     SapGui,
 }
 
@@ -171,8 +177,55 @@ pub enum FieldId {
     Password,
     Code,
     Address,
-    /// A field the entry has besides these, by its key in the vault.
-    Custom(SharedString),
+    /// A field the entry has besides these.
+    Custom(CustomKey),
+}
+
+/// The key a field somebody added has in the vault.
+///
+/// The window looks up the lines of a page by their ids in every frame, and a
+/// key in a file can have millions of letters. So a number stands for it that
+/// is made once, from the whole key. It is another number with each start of
+/// the app, so nobody can write two keys into a file that get the same one.
+#[derive(Clone)]
+pub struct CustomKey {
+    key: SharedString,
+    number: u64,
+}
+
+impl CustomKey {
+    pub fn as_str(&self) -> &str {
+        &self.key
+    }
+
+    /// What the page calls the field.
+    pub fn label(&self) -> SharedString {
+        label_of(&self.key)
+    }
+}
+
+impl From<&str> for CustomKey {
+    fn from(key: &str) -> Self {
+        static NUMBERS: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+        Self {
+            number: NUMBERS.hash_one(key),
+            key: key.to_string().into(),
+        }
+    }
+}
+
+impl PartialEq for CustomKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.number == other.number
+    }
+}
+
+impl Eq for CustomKey {}
+
+impl Hash for CustomKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.number.hash(state);
+    }
 }
 
 /// What the model knows of a field's value.
@@ -240,6 +293,8 @@ pub struct LineStop {
     pub word: SharedString,
     /// Empty for a gap, which the view words with "missing".
     pub systems: Vec<LineSystem>,
+    /// How many more there are. None in a line somebody has made by hand.
+    pub left_out: usize,
 }
 
 /// The systems that belong together, from development to production.
@@ -309,8 +364,11 @@ pub struct DetailVm {
     pub second: Option<SecondAction>,
     pub fields: Vec<FieldVm>,
     pub line: Option<LineVm>,
+    /// What there is of the two that the page does not show. Empty for what
+    /// somebody has made by hand.
+    pub left_out: Vec<Fact>,
     pub facts: Vec<Fact>,
-    /// Cleaned and whole, with its line breaks.
+    /// Cleaned, with its line breaks.
     pub notes: Option<SharedString>,
     /// When it was last changed, in words.
     pub changed: Option<SharedString>,
@@ -338,6 +396,7 @@ pub(super) fn build(
 ) -> DetailVm {
     let shown = names::shown(whole);
     let (action, second) = actions(entry, whole, around);
+    let line = line(index, entry);
     DetailVm {
         key: entry.key.clone(),
         kind: entry.kind,
@@ -363,8 +422,9 @@ pub(super) fn build(
         action,
         second,
         fields: fields(entry, &shown, whole, around.code_period),
-        line: line(index, entry),
-        facts: facts(entry, &shown),
+        left_out: left_out(entry.kind, whole, line.as_ref()),
+        line,
+        facts: facts(entry, &shown, &whole.url),
         notes: names::notes(&whole.notes),
         changed: entry.times.changed_at.map(|at| when(&at, &around.now)),
         earlier_versions: (entry.times.earlier_versions > 0)
@@ -409,7 +469,7 @@ fn actions(
             Some(second(Does::DeleteForever)),
         );
     }
-    let types_in = around.typing && (whole.has_password || !whole.username.trim().is_empty());
+    let types_in = around.typing && (whole.has_password || !names::is_blank(&whole.username));
     let (does, label, lacks) = match entry.kind {
         ListKind::Sap => {
             let lacks = lacks(whole, around.sap_gui);
@@ -431,7 +491,7 @@ fn actions(
     };
     let next = match (&lacks, does) {
         (Some(Lacks::Fields(_)), _) => Some(second(Does::Complete)),
-        (Some(Lacks::Refused(_)), _) => Some(SecondAction {
+        (Some(Lacks::Refused(_) | Lacks::TooLong(_)), _) => Some(SecondAction {
             does: Does::Complete,
             label: tr!("main.action.correct"),
         }),
@@ -467,17 +527,31 @@ fn second(does: Does) -> SecondAction {
 /// as the launch reads them: a protected host is there, and only whether it
 /// is there and can be used gets out. Whether the password can be used turns
 /// out at the launch, since no model has it.
+///
+/// A field that is too long comes before what is missing: it can look as if
+/// nothing was in it.
 fn lacks(whole: &VaultEntry, sap_gui: SapGui) -> Option<Lacks> {
     if sap_gui == SapGui::Missing {
         return Some(Lacks::SapGui);
     }
+    let called = |key: &str| match key {
+        KEY_USER if user_field(whole).is_some() => tr!("main.field.sap_user"),
+        KEY_USER => tr!("main.field.user"),
+        "title" => tr!("save.two_versions.field.title"),
+        _ => label_elsewhere(key),
+    };
+    let refusal = refusal(whole);
+    if let Some(LaunchError::TooLong { field }) = refusal {
+        return Some(Lacks::TooLong(called(field)));
+    }
     let mut missing = Vec::new();
-    for (key, field) in [
+    for (key, name) in [
         (KEY_HOST, SignInField::Server),
         (KEY_INSTANCE, SignInField::SystemNumber),
     ] {
-        if raw_field(whole, key).is_none_or(|value| value.trim().is_empty()) {
-            missing.push(field);
+        let field = field(&whole.custom_fields, key);
+        if field.and_then(|field| said(&field.value)).is_none() {
+            missing.push(name);
         }
     }
     if missing.is_empty() && launch::primary_launcher_for(whole).is_none() {
@@ -490,13 +564,10 @@ fn lacks(whole: &VaultEntry, sap_gui: SapGui) -> Option<Lacks> {
     if !missing.is_empty() {
         return Some(Lacks::Fields(missing));
     }
-    refused_field(whole).map(|key| {
-        Lacks::Refused(match key {
-            KEY_USER if user_field(&whole.custom_fields).is_some() => tr!("main.field.sap_user"),
-            KEY_USER => tr!("main.field.user"),
-            _ => label_elsewhere(key),
-        })
-    })
+    match refusal {
+        Some(LaunchError::UnsupportedCharacter { field }) => Some(Lacks::Refused(called(field))),
+        _ => None,
+    }
 }
 
 impl Lacks {
@@ -504,6 +575,7 @@ impl Lacks {
         match self {
             Self::SapGui => tr!("main.action.no_sap_gui"),
             Self::Refused(field) => tr!("main.action.refused", field = field),
+            Self::TooLong(field) => tr!("main.action.too_long", field = field),
             Self::Fields(fields) if fields[..] == [SignInField::SystemNumber] => {
                 tr!("msg.sap_missing_sysnr")
             }
@@ -602,15 +674,7 @@ fn sign_in_target(entry: &Indexed, whole: &VaultEntry) -> SharedString {
 /// Whether the launch file will hold this client. It compares, so nothing of
 /// a protected `SAP_CLIENT` leaves here.
 fn signs_in_to(whole: &VaultEntry, client: &str) -> bool {
-    raw_field(whole, KEY_CLIENT).is_some_and(|value| normalize_client(value.trim()) == client)
-}
-
-fn raw_field<'a>(entry: &'a VaultEntry, key: &str) -> Option<&'a str> {
-    entry
-        .custom_fields
-        .iter()
-        .find(|field| field.key == key)
-        .map(|field| field.value.as_str())
+    client_of(whole).is_ok_and(|launched| launched == client)
 }
 
 /// Whether the page of an entry of this kind has a fact, a tile, a line or a
@@ -635,13 +699,13 @@ fn label_elsewhere(key: &str) -> SharedString {
         KEY_INSTANCE => tr!("glossary.system_number"),
         KEY_CLIENT => tr!("glossary.sap_client"),
         KEY_REMOTE_CLIENT => tr!("main.facts.program"),
-        _ => field_name(key),
+        _ => label_of(key),
     }
 }
 
-/// What the window calls a field somebody added. Not every name can be read,
-/// and a line without a name cannot be drawn.
-pub fn field_name(key: &str) -> SharedString {
+/// What the page calls a field somebody added. A name can be empty or have
+/// nothing in it that shows, and a line without a name cannot be drawn.
+fn label_of(key: &str) -> SharedString {
     names::some_name(key).unwrap_or_else(|| tr!("main.field.unnamed"))
 }
 
@@ -649,14 +713,10 @@ pub fn field_name(key: &str) -> SharedString {
 /// the entry. It has a line of its own under an id of its own: a copy reads
 /// the value by the id, and has to give what the line shows.
 fn sap_user(entry: &Indexed, whole: &VaultEntry) -> Option<FieldVm> {
-    let field = whole
-        .custom_fields
-        .iter()
-        .find(|field| field.key == KEY_USER)
-        .filter(|field| entry.kind == ListKind::Sap && !field.value.trim().is_empty())?;
+    let field = user_field(whole).filter(|_| entry.kind == ListKind::Sap)?;
     let value = if names::is_secret(field) {
         FieldValue::Secret
-    } else if field.value.trim() == whole.username.trim() {
+    } else if looked_at(&whole.username).is_some_and(|user| user.trim() == field.value.trim()) {
         return None;
     } else {
         FieldValue::Text(names::some_name(&field.value)?)
@@ -668,8 +728,29 @@ fn sap_user(entry: &Indexed, whole: &VaultEntry) -> Option<FieldVm> {
     ))
 }
 
+/// How much of the fields somebody added is looked at for a secret, in bytes.
+/// What comes after that is hidden. An entry with so much in it is none that
+/// somebody can edit here either.
+const LOOKED_AT: usize = 1_000_000;
+
+/// How many of the fields somebody added the page goes through.
+pub(super) const MOST_FIELDS: usize = 1_000;
+
+/// How many systems of one role stand in a line.
+const MOST_SYSTEMS: usize = 500;
+
+/// The fields somebody added that the page goes through: the first ones, and
+/// of the others those it reads for a fact, wherever they stand.
+fn gone_through(kind: ListKind, whole: &VaultEntry) -> impl Iterator<Item = &CustomField> {
+    let fields = whole.custom_fields.iter().enumerate();
+    fields
+        .filter(move |(at, field)| *at < MOST_FIELDS || read_elsewhere(kind, &field.key))
+        .map(|(_, field)| field)
+}
+
 /// User, password, code and address, each where the entry has one, then the
-/// fields somebody added. A one-time code holds for `period`.
+/// fields somebody added ([`gone_through`]). A one-time code holds for
+/// `period`.
 fn fields(
     entry: &Indexed,
     shown: &VaultEntry,
@@ -700,9 +781,10 @@ fn fields(
     }
     // A remote access has its address among the facts, unless nobody can tell
     // where the login in it ends. Then it is there and hidden, on any page.
-    let address = names::address(&shown.url);
-    if !shown.url.trim().is_empty() && (entry.kind != ListKind::Remote || address.is_none()) {
-        let opens = opens_as_website(shown);
+    let address = names::address(&whole.url);
+    let is_there = web_address::read(&whole.url) != Ok("");
+    if is_there && (entry.kind != ListKind::Remote || address.is_none()) {
+        let opens = opens_as_website(whole);
         fields.push(FieldVm::new(
             FieldId::Address,
             if opens {
@@ -716,25 +798,31 @@ fn fields(
             }),
         ));
     }
-    for field in &whole.custom_fields {
-        if field.value.trim().is_empty() {
-            continue;
-        }
+    let mut looked_at = 0;
+    for field in gone_through(entry.kind, whole) {
         if read_elsewhere(entry.kind, &field.key) {
             // The facts leave out what is hidden. Where the vault says so,
             // that is what somebody wanted. Where only this window does, the
             // value stays in reach: a line says it is there, and the eye and
             // a copy work as for a password.
-            if !field.protected && names::is_secret(field) && field.key != KEY_USER {
+            if !field.protected
+                && field.key != KEY_USER
+                && !names::is_blank(&field.value)
+                && names::is_secret(field)
+            {
                 fields.push(FieldVm::new(
-                    FieldId::Custom(field.key.clone().into()),
+                    FieldId::Custom(field.key.as_str().into()),
                     label_elsewhere(&field.key),
                     FieldValue::Secret,
                 ));
             }
             continue;
         }
-        let value = if names::is_secret(field) {
+        looked_at += field.key.len() + field.value.len();
+        if looked_at <= LOOKED_AT && names::is_blank(&field.value) {
+            continue;
+        }
+        let value = if looked_at > LOOKED_AT || names::is_secret(field) {
             FieldValue::Secret
         } else {
             match names::some_name(&field.value) {
@@ -743,12 +831,41 @@ fn fields(
             }
         };
         fields.push(FieldVm::new(
-            FieldId::Custom(field.key.clone().into()),
-            field_name(&field.key),
+            FieldId::Custom(field.key.as_str().into()),
+            label_of(&field.key),
             value,
         ));
     }
     fields
+}
+
+/// How many fields and systems the page does not show, and why it covers an
+/// address.
+fn left_out(kind: ListKind, whole: &VaultEntry, line: Option<&LineVm>) -> Vec<Fact> {
+    let stops = line.into_iter().flat_map(|line| &line.stops);
+    let address = match web_address::read(&whole.url) {
+        Err(Unreadable::TooLong) => Some(tr!("main.facts.address_too_long")),
+        Err(Unreadable::Broken) if web_address::would_be_a_website(&whole.url) => {
+            Some(tr!("main.facts.address_broken"))
+        }
+        Ok("") => None,
+        _ => (names::address(&whole.url).is_none()).then(|| tr!("main.facts.address_hidden")),
+    };
+    let address = address.map(|why| Fact::text(tr!("main.field.address"), why));
+    let counted = [
+        (
+            tr!("main.facts.more_fields"),
+            whole.custom_fields.len() - gone_through(kind, whole).count(),
+        ),
+        (
+            tr!("main.facts.more_systems"),
+            stops.map(|stop| stop.left_out).sum(),
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, count)| *count > 0)
+    .map(|(label, count)| Fact::text(label, tp!("main.facts.not_shown", count)));
+    address.into_iter().chain(counted).collect()
 }
 
 /// The system line of an SAP system, or the systems a remote access leads
@@ -756,16 +873,16 @@ fn fields(
 fn line(index: &Index, entry: &Indexed) -> Option<LineVm> {
     match entry.kind {
         ListKind::Sap => {
-            let around = index.systems_around(entry);
-            let systems: Vec<System> = around.iter().map(|entry| entry.system()).collect();
-            let line = landscape::lines(&systems)
-                .into_iter()
-                .find(|line| line.members.iter().any(|at| systems[*at].key == entry.key))?;
+            let members: Vec<&Indexed> = index.line_of(entry).iter().collect();
+            let systems: Vec<System> = members.iter().map(|entry| entry.system()).collect();
+            let line = landscape::Line {
+                name: entry.line.clone(),
+                members: (0..systems.len()).collect(),
+            };
             let stops = landscape::stops(&line, &systems, &index.systems_near(entry));
-            let members: Vec<&Indexed> = line.members.iter().map(|at| around[*at]).collect();
             (!stops.is_empty()).then(|| LineVm {
                 label: tr!("main.line.label"),
-                name: line.name.as_ref().map(|name| names::name(name)),
+                name: line.name,
                 stops: worded(index, stops, &members, Some(&entry.key)),
             })
         }
@@ -842,34 +959,37 @@ fn worded(
     };
     let by_key: HashMap<&EntryKey, &Indexed> =
         members.iter().map(|entry| (&entry.key, *entry)).collect();
-    stops
-        .into_iter()
-        .map(|stop| LineStop {
+    let stop = |stop: landscape::Stop| {
+        let systems = stop.systems.iter().enumerate();
+        let systems: Vec<LineSystem> = systems
+            // The one that is shown is among them, wherever it stands.
+            .filter(|(at, key)| *at < MOST_SYSTEMS || shown == Some(key))
+            .filter_map(|(_, key)| by_key.get(key))
+            .map(|entry| LineSystem {
+                key: entry.key.clone(),
+                name: name(entry),
+                shown: shown == Some(&entry.key),
+            })
+            .collect();
+        LineStop {
             role: stop.role,
             word: match stop.role {
                 Some(role) => words::role(role),
                 None => tr!("main.role.unknown"),
             },
-            systems: stop
-                .systems
-                .iter()
-                .filter_map(|key| by_key.get(key))
-                .map(|entry| LineSystem {
-                    key: entry.key.clone(),
-                    name: name(entry),
-                    shown: shown == Some(&entry.key),
-                })
-                .collect(),
-        })
-        .collect()
+            left_out: stop.systems.len() - systems.len(),
+            systems,
+        }
+    };
+    stops.into_iter().map(stop).collect()
 }
 
 /// What is written down besides the fields. A value in a protected field is
 /// left out: the page says neither what it is nor that it is protected here,
 /// since signing in works all the same. One that is hidden although the vault
 /// does not say so has a line among the fields.
-fn facts(entry: &Indexed, shown: &VaultEntry) -> Vec<Fact> {
-    let of = |key: &str| raw_field(shown, key).and_then(names::some_name);
+fn facts(entry: &Indexed, shown: &VaultEntry, url: &str) -> Vec<Fact> {
+    let of = |key: &str| names::some_name(&field(&shown.custom_fields, key)?.value);
     let mut facts = Vec::new();
     match entry.kind {
         ListKind::Sap => {
@@ -887,7 +1007,7 @@ fn facts(entry: &Indexed, shown: &VaultEntry) -> Vec<Fact> {
             if let Some(program) = &entry.program {
                 facts.push(Fact::text(tr!("main.facts.program"), program.clone()));
             }
-            if let Some(portal) = names::address(&shown.url) {
+            if let Some(portal) = names::address(url) {
                 facts.push(Fact::identifier(tr!("main.facts.portal"), portal));
             }
         }

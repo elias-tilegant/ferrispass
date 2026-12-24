@@ -17,7 +17,7 @@ use crate::app::services::lock::{self, LockReason};
 use crate::app::services::settings::SettingsStore;
 use crate::app::{AppState, SyncNeeds, actions, show_main_window};
 use crate::platform::status_item::{self, Event};
-use crate::ui::windows::panel;
+use crate::ui::windows::{panel, settings};
 
 pub mod compose;
 mod copy;
@@ -134,11 +134,18 @@ fn run(command: CommandId, just_locked: bool, cx: &mut App) {
     // A veto must be visible even when the editor was hidden behind
     // Quick Access. Successful locks need not bring the app forward.
     panel::close(cx);
+    if command == CommandId::APP_SETTINGS && settings::open_beside_the_new_window(None, cx) {
+        return;
+    }
     let needs_main = match command {
         CommandId::APP_OPEN | CommandId::APP_SETTINGS => true,
         CommandId::APP_LOCK_ALL => {
-            if !just_locked && !an_unsaved_entry_blocks_it(cx) {
-                lock::lock_all(LockReason::Menu, cx);
+            if !just_locked {
+                if an_unsaved_entry_blocks_it(cx) {
+                    lock::lock_waits(cx);
+                } else {
+                    lock::lock_all(LockReason::Menu, cx);
+                }
             }
             crate::app::with_shared_state(cx, |state, _| {
                 state.has_any_unlocked()
@@ -181,13 +188,16 @@ fn sync_now(cx: &mut App) {
         return;
     };
     panel::close(cx);
+    if needs == SyncNeeds::Settings && settings::open_for_the_vault_in_front(cx) {
+        return;
+    }
     show_main(cx);
     if needs == SyncNeeds::Settings {
         dispatch(actions::OpenSyncSettings, cx);
     }
 }
 
-fn dispatch(action: impl gpui::Action, cx: &mut App) {
+pub(crate) fn dispatch(action: impl gpui::Action, cx: &mut App) {
     // The last focused input may have disappeared. Dispatch to the
     // shell itself.
     if let Some(main) = actions::main_window(cx)

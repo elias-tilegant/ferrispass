@@ -5,8 +5,8 @@
 use super::*;
 use crate::app::VaultStatus;
 use crate::domain::{CustomField, VaultGroup, VaultSnapshot};
-use crate::keepass::{DecodedDatabase, VaultDocument};
-use crate::ui::screens::entry_question::value_on_screen;
+use crate::keepass::{DecodedDatabase, EntryFile, VaultDocument};
+use crate::ui::screens::entry_question::{question_text, value_on_screen};
 use gpui::TestAppContext;
 use gpui_component::Root;
 
@@ -25,6 +25,11 @@ fn field(key: &str, value: &str, protected: bool) -> CustomField {
         value: value.into(),
         protected,
     }
+}
+
+fn key_file() -> EntryFile {
+    let contents = Zeroizing::new(b"-----BEGIN-----".to_vec());
+    EntryFile::new("key.pem", contents).expect("it is small")
 }
 
 /// Puts another content into the open vault, as a merge does.
@@ -56,10 +61,12 @@ fn bench(cx: &mut TestAppContext) -> Bench {
         notes: "line one\nline two\r\nline three".into(),
         tags: vec!["team".into(), "Favorite".into()],
         otp: Zeroizing::new("JBSWY3DPEHPK3PXP".into()),
+        expires: Some(chrono::DateTime::UNIX_EPOCH.naive_utc()),
         custom_fields: vec![
             field("KEY_FILE", "-----BEGIN-----\nabc\n-----END-----\n", true),
             field("SAP_CLIENT", "100", false),
         ],
+        files: vec![key_file()],
     };
     let entry = document.create_entry(&work, &draft).expect("an entry");
 
@@ -208,6 +215,8 @@ fn saving_writes_what_was_typed_and_keeps_the_rest(cx: &mut TestAppContext) {
     assert_eq!(now.tags, ["team", "Favorite", "new tag"]);
     // One line on screen, three in the vault: untouched, so they stay.
     assert_eq!(now.notes, before.notes);
+    assert_eq!(now.expires, before.expires, "the editor does not show it");
+    assert_eq!(now.files, [key_file()], "nor this");
     assert!(now.custom_fields.contains(&before.custom_fields[0]));
     assert!(
         now.custom_fields
@@ -299,6 +308,46 @@ fn the_other_secret_is_covered_until_its_eye_is_clicked(cx: &mut TestAppContext)
     assert_eq!(on_screen(&app, cx)[1], "from elsewhere");
     app.in_shell(cx, |shell, _, cx| shell.toggle_other_value(1, cx));
     assert!(on_screen(&app, cx)[1].starts_with('•'));
+}
+
+/// For the picture in the Dock. Nothing that was typed is lost.
+#[gpui::test]
+fn covering_puts_dots_over_whatever_an_eye_has_shown(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.typed(cx, EntryField::Password, "typed here");
+    app.fields_elsewhere(cx, |entry| {
+        entry.password = Zeroizing::new("from elsewhere".into());
+    });
+    app.save(cx);
+    let secrets = |shell: &AppShell| {
+        let rows = shell.new_entry_custom_fields.iter();
+        let own = rows.filter(|row| row.protected);
+        let own: Vec<_> = own.map(|row| row.value_input.clone()).collect();
+        assert_eq!(own.len(), 1, "the key is protected");
+        let fields = [
+            &shell.password_input,
+            &shell.new_entry_password_input,
+            &shell.new_entry_otp_input,
+        ];
+        own.into_iter().chain(fields.map(Clone::clone))
+    };
+    app.in_shell(cx, |shell, window, cx| {
+        for field in secrets(shell) {
+            field.update(cx, |field, cx| field.set_masked(false, window, cx));
+        }
+        shell.toggle_other_value(0, cx);
+        shell.toggle_password_reveal(app.entry.clone(), cx);
+    });
+    app.in_shell(cx, |shell, window, cx| shell.cover_secrets(window, cx));
+    app.shell.read_with(cx, |shell, cx| {
+        for field in secrets(shell) {
+            assert!(field.read(cx).presentation().is_masked());
+        }
+        assert!(value_on_screen(&shell.entry_edit().asked()[0]).starts_with('•'));
+        assert!(!shell.is_password_revealed(&app.entry));
+        let typed = shell.new_entry_password_input.read(cx).value();
+        assert_eq!(typed, "typed here");
+    });
 }
 
 #[gpui::test]
@@ -995,4 +1044,72 @@ fn the_folder_in_the_editor_is_the_one_it_opened_with(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(shown(&app, cx), Some(app.personal.clone()), "it is gone");
+}
+
+/// The value of the other side is drawn in every frame.
+#[gpui::test]
+fn a_question_shows_the_start_of_a_long_value(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.typed(cx, EntryField::Notes, "typed here");
+    app.fields_elsewhere(cx, |entry| entry.notes = "from elsewhere ".repeat(100_000));
+    app.save(cx);
+    let shown = app.shell.read_with(cx, |shell, _| {
+        let asked = shell.entry_edit().asked();
+        asked.iter().map(value_on_screen).collect::<Vec<_>>()
+    });
+    assert!(shown[0].starts_with("from elsewhere"));
+    assert!(shown[0].len() < 1_100, "{} bytes", shown[0].len());
+
+    let question = question_text(&FieldQuestion {
+        field: EntryField::Extra("a long name ".repeat(100_000)),
+        theirs: None,
+        removed_here: false,
+        secret: false,
+    });
+    assert!(question.contains("a long name"));
+    assert!(question.len() < 1_200, "{} bytes", question.len());
+}
+
+/// The editor has two text fields for every extra field, and draws all of
+/// them. An entry with a hundred thousand would never open in it, and nothing
+/// else in the window would answer. It reads all tags with every key.
+#[gpui::test]
+fn an_entry_with_too_much_in_it_stays_out_of_the_editor(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    for (fields, tags, files, letters, opens) in [
+        (1_000, 1_000, 1_000, 1, true),
+        (1_001, 1, 1, 1, false),
+        (1, 1_001, 1, 1, false),
+        (1, 1, 1_001, 1, false),
+        (1, 1, 1, 2_000_000, false),
+    ] {
+        app.state.update(cx, |state, cx| {
+            let _ = state.close_overlay(cx);
+        });
+        assert!(!app.editor_is_open(cx));
+        app.fields_elsewhere(cx, |entry| {
+            entry.notes = "a".repeat(letters);
+            entry.tags = (0..tags).map(|number| format!("tag{number}")).collect();
+            entry.custom_fields = (0..fields)
+                .map(|number| field(&format!("Field {number}"), "", false))
+                .collect();
+            let file = |number| EntryFile::new(&format!("{number}.txt"), Zeroizing::default());
+            entry.files = (0..files)
+                .map(|number| file(number).expect("it is small"))
+                .collect();
+        });
+        app.in_shell(cx, |shell, window, cx| {
+            shell.begin_edit_selected_entry(window, cx);
+        });
+        assert_eq!(
+            app.editor_is_open(cx),
+            opens,
+            "{fields}, {tags}, {files}, {letters}"
+        );
+        assert_eq!(
+            app.fields(cx).custom_fields.len(),
+            fields,
+            "nothing is lost"
+        );
+    }
 }

@@ -8,12 +8,14 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Sizable as _, h_flex, v_flex};
+use zeroize::Zeroizing;
 
 use crate::keepass::{Deleted, EntryField, FieldQuestion};
 use crate::ui::app_shell::AppShell;
 use crate::ui::app_shell::entry_edit::{Asked, Choice};
 use crate::ui::palette;
 use crate::ui::widgets::interaction::{Interaction as _, Labelled as _};
+use crate::ui::widgets::line;
 use crate::{tp, tr};
 
 /// Nothing while there is nothing to ask.
@@ -104,7 +106,7 @@ fn deleted_question(deleted: Deleted, cx: &mut Context<AppShell>) -> AnyElement 
         .into_any_element()
 }
 
-fn question_text(question: &FieldQuestion) -> SharedString {
+pub(crate) fn question_text(question: &FieldQuestion) -> SharedString {
     match &question.field {
         EntryField::Title => tr!("editor.changed.title"),
         EntryField::Username => tr!("editor.changed.username"),
@@ -112,14 +114,15 @@ fn question_text(question: &FieldQuestion) -> SharedString {
         EntryField::Url => tr!("editor.changed.url"),
         EntryField::Notes => tr!("editor.changed.notes"),
         EntryField::OneTimeCode => tr!("editor.changed.one_time_code"),
+        EntryField::Expires => tr!("editor.changed.expires"),
         EntryField::Folder => tr!("editor.changed.folder"),
         EntryField::Extra(key) if question.removed_here => {
-            tr!("editor.changed.extra_removed_here", field = key)
+            tr!("editor.changed.extra_removed_here", field = line(key))
         }
         EntryField::Extra(key) if question.theirs.is_none() => {
-            tr!("editor.changed.extra_gone", field = key)
+            tr!("editor.changed.extra_gone", field = line(key))
         }
-        EntryField::Extra(key) => tr!("editor.changed.extra", field = key),
+        EntryField::Extra(key) => tr!("editor.changed.extra", field = line(key)),
     }
 }
 
@@ -171,7 +174,7 @@ fn is_covered(asked: &Asked) -> bool {
     asked.question.secret && !asked.shown
 }
 
-/// The other value as the editor writes it out. A covered one has the same
+/// The start of the other value ([`line`]). A covered one has the same
 /// number of dots whatever it is, so that not even its length shows. GPUI has
 /// no string type that wipes itself, so for a value that is shown the wrapper
 /// ends here, for the frames in which it is on screen.
@@ -180,10 +183,8 @@ pub(crate) fn value_on_screen(asked: &Asked) -> SharedString {
         return "••••••••••••".into();
     }
     let theirs = asked.question.theirs.as_ref();
-    theirs
-        .map(|value| value.text.to_string())
-        .unwrap_or_default()
-        .into()
+    let shown = theirs.map(|value| Zeroizing::new(line(&value.text)));
+    SharedString::new(shown.as_deref().map_or("", String::as_str))
 }
 
 /// The other value, so that the person knows what they choose between. A

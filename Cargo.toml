@@ -1,6 +1,6 @@
 [package]
 name = "ferrispass"
-version = "0.9.5"
+version = "0.9.6"
 authors = ["Elias Tilegant <45147025+elias-tilegant@users.noreply.github.com>"]
 edition = "2024"
 publish = false
@@ -34,9 +34,11 @@ async-channel = "2"
 # when another one is removed, plus the attachment-aware and custom-icon-aware
 # merge this app relies on, which compares icons by the picture behind the
 # reference rather than by its id and keeps what stands in a folder that was
-# deleted elsewhere. Re-evaluate the pin if those land upstream; bump it
-# deliberately and re-run the interop round trip against KeePassXC first.
-keepass = { git = "https://github.com/elias-tilegant/keepass-rs", rev = "a1c3e0a", features = ["save_kdbx4", "totp", "_merge"] }
+# deleted elsewhere. A damaged or prepared file gives an error there instead of
+# a panic, and what a file unpacks to is measured before it is read or saved.
+# Re-evaluate the pin if those land upstream; bump it deliberately and re-run
+# the interop round trip against KeePassXC first.
+keepass = { git = "https://github.com/elias-tilegant/keepass-rs", rev = "eff485a", features = ["save_kdbx4", "totp", "_merge"] }
 # GPUI ships as the crates.io snapshot family `gpui-pre` (0.3.8 = zed@279fe07).
 # gpui-component requires exactly this snapshot (=0.3.8); these pins must match it,
 # or resolution fails loudly instead of drifting. On every bump: diff the snapshot
@@ -65,6 +67,9 @@ rust-embed = "8"
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 zxcvbn = { version = "3", default-features = false }
+# Takes the marks off letters, so that "Muller" is found in "Müller". It is in
+# the lock already, because `url` brings it.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 thiserror = "2"
 rand = "0.9"
 # The only HTTP transport: sign-in, Graph metadata, vault and update-bundle
@@ -167,9 +172,17 @@ core-foundation = "0.10"
 # the NSError deref in the reply block); that's why the workspace lint
 # is `unsafe_code = "deny"` rather than `forbid`.
 objc2-local-authentication = "0.3"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSBitmapImageRep", "NSButton", "NSControl", "NSEvent", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSPasteboard", "NSPasteboardItem", "NSWorkspace", "libc"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSBitmapImageRep", "NSButton", "NSControl", "NSEvent", "NSFont", "NSFontDescriptor", "NSImage", "NSImageRep", "NSImageView", "NSMenu", "NSMenuItem", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSPasteboard", "NSPasteboardItem", "NSWorkspace", "libc"] }
 objc2-foundation = "0.3"
+# The emergency sheet is set with CoreText on a page of CoreGraphics
+# (`src/platform/paper.rs`). GPUI already brings all three.
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFAttributedString", "CFCGTypes", "CFData", "CFDictionary", "CFString"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor", "CGContext", "CGDataConsumer", "CGPDFContext", "CGPath"] }
+objc2-core-text = { version = "0.3", default-features = false, features = ["std", "CTFont", "CTFontDescriptor", "CTFontManager", "CTLine", "CTStringAttributes", "CTTypesetter", "objc2-core-graphics"] }
 objc2 = "0.6"
+# GPUI hands its native view over through this crate, and the print dialog
+# needs the window that view is in.
+raw-window-handle = "0.6"
 block2 = "0.6"
 
 [dev-dependencies]
@@ -185,6 +198,9 @@ proptest = "1"
 # library build then fails to resolve `gpui_kit`.
 gpui = { package = "gpui-pre", version = "=0.3.8", features = ["test-support"] }
 gpui-component = { version = "=0.7.1", features = ["test-support"] }
+# To make vault files that are damaged but have the right checksums. The keepass
+# dependency has the same version.
+chacha20 = "0.10"
 # The text tests in src/i18n/ read design/glossary.toml and apply its rules.
 # Both crates are already in the tree (rust-i18n reads TOML, regex comes in
 # through several crates), so the lock gains no package.

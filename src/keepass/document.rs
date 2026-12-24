@@ -1,3 +1,4 @@
+use crate::app::search::SearchTexts;
 use crate::custom_icon::CustomIcons;
 use crate::domain::{CustomField, VaultSnapshot};
 use crate::keepass::history::{self, archive};
@@ -7,7 +8,7 @@ use crate::keepass::save_trouble::SaveTrouble;
 use chrono::{DateTime, Utc};
 use keepass::{
     Database, DatabaseKey,
-    db::{EntryMut, GroupId, Times, fields},
+    db::{EntryMut, GroupId, GroupRef, MAX_GROUP_DEPTH, Times, fields},
 };
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -16,34 +17,45 @@ use std::{
     io::{self, Read as _, Write as _},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use thiserror::Error;
 use zeroize::Zeroizing;
 
 mod changed_file;
+mod editing;
 mod entry_edit;
+mod files;
 mod folders;
 mod health;
 mod master_key;
+mod open_steps;
+mod previous;
 
 pub(crate) use changed_file::{ChangedFile, Unmergeable};
+pub use editing::Editing;
 pub use entry_edit::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryField, FieldQuestion, FieldValue, FieldWrite,
     OpenedEntry, merge_edit,
 };
+pub use files::{EntryFile, FileTrouble};
 use health::Strengths;
 pub use health::{
     EntryPast, HeldEntry, KnownStrength, PasswordStamp, PasswordState, PasswordToEstimate,
     is_reference,
 };
 pub(crate) use master_key::{KeyNumber, NewKey, is_wrong_key, open_with_one_of};
+pub(crate) use open_steps::OpenSince;
 
 /// Tag we use to mark favourites. Compared case-insensitively on read so
 /// vaults that already use "favorite" / "FAVORITE" / etc. just work.
 /// Single canonical casing on write keeps the database tidy.
 pub const FAVORITE_TAG: &str = "Favorite";
+
+/// What the trash is called in the file. KeePass and KeePassXC look for it by
+/// its id, and the app has its own word for it.
+pub(super) const RECYCLE_BIN: &str = "Recycle Bin";
 
 /// A database with its custom icons decoded: the only form in which
 /// [`VaultDocument::replace_database`] takes one. A merge can bring in icons
@@ -92,6 +104,9 @@ impl DecodedDatabase {
 pub struct VaultDocument {
     database: Database,
     snapshot: Arc<VaultSnapshot>,
+    /// What a search in the snapshot looks through, once there was one. It is
+    /// gone with the snapshot, and with the document.
+    search_texts: OnceLock<SearchTexts>,
     /// The custom icons the snapshot shows, decoded. They stay from one
     /// snapshot to the next and go away with the document.
     icons: CustomIcons,
@@ -121,6 +136,14 @@ pub struct VaultDocument {
     generation: u64,
     /// How strong the passwords are, as far as the page "Security" has asked.
     strengths: Strengths,
+    /// The newest `generation` that is in the file.
+    in_file: u64,
+    /// See [`Self::has_open_step`].
+    open_steps: HashMap<String, OpenSince>,
+    /// How often a merged database took the place of this one or an entry was
+    /// removed for good. An entry from before cannot be put back after that:
+    /// the files and icons it refers to may have other numbers or be gone.
+    replaced: u64,
     /// Canonical write target plus the exact bytes revision that was opened or
     /// last saved. Shared with background save payloads so a completed save
     /// advances the baseline before a queued save snapshots again.
@@ -282,6 +305,7 @@ impl VaultDocument {
         Self {
             database,
             snapshot: Arc::new(snapshot),
+            search_texts: OnceLock::new(),
             icons: CustomIcons::default(),
             keyfile_path,
             database_key,
@@ -292,6 +316,9 @@ impl VaultDocument {
             has_password: true,
             generation: 0,
             strengths: Strengths::default(),
+            in_file: 0,
+            replaced: 0,
+            open_steps: HashMap::new(),
             storage: Arc::new(Mutex::new(None)),
         }
     }
@@ -314,6 +341,7 @@ impl VaultDocument {
         Self {
             database,
             snapshot: Arc::new(snapshot),
+            search_texts: OnceLock::new(),
             icons: CustomIcons::default(),
             keyfile_path,
             database_key,
@@ -324,6 +352,9 @@ impl VaultDocument {
             has_password: true,
             generation: 0,
             strengths: Strengths::default(),
+            in_file: 0,
+            replaced: 0,
+            open_steps: HashMap::new(),
             storage: Arc::new(Mutex::new(Some(StorageState {
                 path: storage_path,
                 own_revision: revision.clone(),
@@ -349,6 +380,21 @@ impl VaultDocument {
 
     pub fn snapshot(&self) -> &VaultSnapshot {
         &self.snapshot
+    }
+
+    /// The texts a search in [`Self::snapshot`] looks through.
+    pub fn search_texts(&self) -> &SearchTexts {
+        self.search_texts
+            .get_or_init(|| SearchTexts::of(&self.snapshot))
+    }
+
+    /// False for a vault in an older KeePass format. It can be read, and only
+    /// KDBX 4 is written ([`SaveError::UnwritableFormat`]).
+    pub fn can_be_written(&self) -> bool {
+        matches!(
+            self.database.config.version,
+            keepass::config::DatabaseVersion::KDB4(_)
+        )
     }
 
     /// Optional keyfile path - same reason as `password()`. `None` for
@@ -528,15 +574,9 @@ impl VaultDocument {
     pub fn totp_for_entry_at(&self, entry_id: &str, now: Duration) -> Option<OtpDisplay> {
         let entry = self
             .database
-            .iter_all_entries()
-            .find(|e| e.id().to_string() == entry_id)?;
+            .entry(find_entry_id(&self.database, entry_id)?)?;
         let raw = entry.get_raw_otp_value()?;
         let totp = parse_otp_value(raw)?;
-        if totp.period == 0 {
-            // A code that holds for no time is no code, and the crate would
-            // divide by it.
-            return None;
-        }
         let period = Duration::from_secs(totp.period);
         let code = totp.value_at(now.as_secs());
         let into_the_second = Duration::from_nanos(now.subsec_nanos().into());
@@ -602,6 +642,7 @@ impl VaultDocument {
         let DecodedDatabase { database, icons } = merged;
         self.database = database;
         self.icons = icons;
+        self.replaced = self.replaced.wrapping_add(1);
         self.refresh_snapshot();
     }
 
@@ -680,6 +721,12 @@ impl VaultDocument {
         let mut entry = group.add_entry();
         apply_draft_to_entry(&mut entry, draft);
         entry.tags = draft.tags.clone();
+        if draft.expires.is_some() {
+            entry_edit::set_expiry(&mut entry.times, draft.expires);
+        }
+        for file in &draft.files {
+            entry.add_attachment(file.name(), file.value());
+        }
         let id = entry.id().to_string();
         self.refresh_snapshot();
         Ok(id)
@@ -726,6 +773,11 @@ impl VaultDocument {
             .fields
             .get(fields::TITLE)
             .is_some_and(|value| value.is_protected());
+        let sizes = source.named_attachments();
+        let sizes = sizes.map(|(_, attachment)| attachment.data.get().len() as u64);
+        if files::are_too_large(sizes) {
+            return Err(MutationError::FilesTooLarge);
+        }
         let attachments: Vec<(String, keepass::db::Value<Vec<u8>>)> = source
             .named_attachments()
             .map(|(name, attachment)| (name.to_string(), attachment.data.clone()))
@@ -964,6 +1016,7 @@ impl VaultDocument {
                 .max(entry.times.location_changed),
         );
         history::delete(entry);
+        self.replaced = self.replaced.wrapping_add(1);
         // `EntryTrack::remove` uses wall-clock seconds directly. A rapid edit
         // may already have advanced the entry timestamp to preserve ordering,
         // so make the tombstone monotonic as well or native merge can mistake
@@ -1026,9 +1079,10 @@ impl VaultDocument {
 
     /// Create a new group under `parent_id_str` and return its stringified id.
     /// Trims the name and rejects empty values up front so we don't end up
-    /// with anonymous rows in the sidebar. A parent in the trash is refused:
-    /// a sync can have put it there since somebody chose it. Caller is
-    /// expected to schedule a background save afterwards.
+    /// with anonymous rows in the sidebar. One in the Trash is refused as a
+    /// parent: a sync can have put it there since somebody chose it, and
+    /// whatever is put into the new group would be deleted along with the
+    /// rest. Caller is expected to schedule a background save afterwards.
     pub fn create_group(
         &mut self,
         parent_id_str: &str,
@@ -1039,6 +1093,9 @@ impl VaultDocument {
             return Err(MutationError::GroupNameEmpty);
         }
         let parent_id = self.folder_outside_trash(parent_id_str)?;
+        if depth_of(&self.database, parent_id) >= MAX_GROUP_DEPTH {
+            return Err(MutationError::GroupTooDeep);
+        }
         let mut parent = self
             .database
             .group_mut(parent_id)
@@ -1116,6 +1173,7 @@ impl VaultDocument {
         {
             return Ok(());
         }
+        check_depth(&group, target_id)?;
         let changed_at = next_change_time(group.times.location_changed);
         let mut group = self
             .database
@@ -1158,14 +1216,19 @@ impl VaultDocument {
         {
             return Err(MutationError::CannotDeleteRecycleBin);
         }
-        let recycle_bin_id = self.ensure_recycle_bin();
+        let recycle_bin_id = self.database.recycle_bin().map(|bin| bin.id());
         let group = self
             .database
             .group(group_id)
             .ok_or(MutationError::GroupNotFound)?;
         let previous_parent = group.parent().ok_or(MutationError::CannotDeleteRoot)?.id();
-        if group_is_within(&self.database, previous_parent, recycle_bin_id) {
+        if recycle_bin_id.is_some_and(|bin| group_is_within(&self.database, previous_parent, bin)) {
             return Ok(());
+        }
+        // One that is still to be made stands at the top.
+        let depth_of_the_bin = recycle_bin_id.map_or(1, |bin| depth_of(&self.database, bin));
+        if depth_of_the_bin + levels(&group) > MAX_GROUP_DEPTH {
+            return Err(MutationError::GroupTooDeepForRecycleBin);
         }
         let changed_at = next_change_time(
             group
@@ -1173,6 +1236,7 @@ impl VaultDocument {
                 .last_modification
                 .max(group.times.location_changed),
         );
+        let recycle_bin_id = self.ensure_recycle_bin();
         let mut group = self
             .database
             .group_mut(group_id)
@@ -1190,7 +1254,8 @@ impl VaultDocument {
     }
 
     /// Restore a group from the Recycle Bin to its previous parent, falling
-    /// back to the root if that parent no longer exists or is also trashed.
+    /// back to the root if that parent no longer exists, is also trashed or
+    /// was moved so far down that the group does not fit into it any more.
     pub fn restore_group(&mut self, group_id_str: &str) -> Result<(), MutationError> {
         let group_id =
             find_group_id(&self.database, group_id_str).ok_or(MutationError::GroupNotFound)?;
@@ -1210,6 +1275,7 @@ impl VaultDocument {
                 self.database.group(*candidate).is_some()
                     && !recycle_bin_id
                         .is_some_and(|rb| group_is_within(&self.database, *candidate, rb))
+                    && check_depth(&group, *candidate).is_ok()
             })
             .unwrap_or(root_id);
         let changed_at = next_change_time(group.times.location_changed);
@@ -1240,7 +1306,7 @@ impl VaultDocument {
         }
         let mut root = self.database.root_mut();
         let mut bin = root.add_group();
-        bin.name = "Recycle Bin".to_string();
+        bin.name = RECYCLE_BIN.to_string();
         let id = bin.id();
         self.database.meta.recyclebin_enabled = Some(true);
         self.database.meta.recyclebin_uuid = Some(id.uuid());
@@ -1261,6 +1327,7 @@ impl VaultDocument {
         self.database.prune_unused_custom_icons();
         self.generation = self.generation.wrapping_add(1);
         self.snapshot = Arc::new(snapshot_with_icons(&self.database, &mut self.icons));
+        self.search_texts = OnceLock::new();
     }
 }
 
@@ -1328,12 +1395,16 @@ pub struct EntryDraft {
     /// that generates every future code, and wiped on drop for the same
     /// reason as the password beside it.
     pub otp: Zeroizing<String>,
+    /// When the entry expires, in UTC. `None` if it never does.
+    pub expires: Option<chrono::NaiveDateTime>,
     /// Non-standard string fields (KeePassXC's "Additional attributes").
     /// Drives our launcher detection (`SAP_CONN`, etc.) and round-trips
     /// through other clients. Entries with empty `key` are skipped on
     /// write, so the editor can keep blank rows around without polluting
     /// the saved database.
     pub custom_fields: Vec<CustomField>,
+    /// The files by their names, which are all different.
+    pub files: Vec<EntryFile>,
 }
 
 /// The password must stay in a zeroizing container. A plain `String`
@@ -1383,7 +1454,9 @@ impl fmt::Debug for EntryDraft {
             .field("notes_chars", &self.notes.chars().count())
             .field("tag_count", &self.tags.len())
             .field("has_otp", &!self.otp.is_empty())
+            .field("expires", &self.expires.is_some())
             .field("custom_field_count", &self.custom_fields.len())
+            .field("file_count", &self.files.len())
             .field(
                 "protected_custom_field_count",
                 &self
@@ -1396,7 +1469,7 @@ impl fmt::Debug for EntryDraft {
     }
 }
 
-/// Fill a new entry from `draft`, all but its tags.
+/// Fill a new entry from `draft`, all but its tags, its expiry and its files.
 fn apply_draft_to_entry<E>(entry: &mut E, draft: &EntryDraft)
 where
     E: std::ops::DerefMut<Target = keepass::db::Entry>,
@@ -1465,6 +1538,27 @@ pub(crate) fn group_is_within(
     false
 }
 
+/// How many groups are above this one. KeePass does not open a vault with more
+/// than [`MAX_GROUP_DEPTH`] above any, and the fork does not save one.
+pub(super) fn depth_of(database: &Database, group: GroupId) -> usize {
+    let above = |id: &GroupId| Some(database.group(*id)?.parent()?.id());
+    std::iter::successors(above(&group), above).count()
+}
+
+/// How many groups there are from this one down to the deepest in it.
+fn levels(group: &GroupRef<'_>) -> usize {
+    let deepest = group.groups().map(|group| levels(&group)).max();
+    1 + deepest.unwrap_or(0)
+}
+
+/// Whether a group can go into another one with all that is in it.
+fn check_depth(group: &GroupRef<'_>, target: GroupId) -> Result<(), MutationError> {
+    if depth_of(group.database(), target) + levels(group) > MAX_GROUP_DEPTH {
+        return Err(MutationError::GroupTooDeep);
+    }
+    Ok(())
+}
+
 /// KDBX timestamps have one-second precision. Advancing past an existing
 /// timestamp avoids creating two divergent revisions that native merge cannot
 /// order when a user performs multiple mutations during the same second.
@@ -1529,6 +1623,12 @@ pub enum MutationError {
     BuiltInFieldName(&'static str),
     #[error("two custom fields have the same name")]
     FieldNameTwice,
+    #[error("groups cannot be nested more than {MAX_GROUP_DEPTH} deep")]
+    GroupTooDeep,
+    #[error("the group has too many levels to go into the recycle bin")]
+    GroupTooDeepForRecycleBin,
+    #[error("the files of the entry are too large together to be copied")]
+    FilesTooLarge,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1597,14 +1697,55 @@ fn parse_otp_value(raw: &str) -> Option<keepass::db::TOTP> {
         format!("{base}{sep}digits=6")
     };
     let key: keepass::db::TOTP = url.parse().ok()?;
-    // The crate divides by the one and by a power of the other. An entry in a
-    // shared vault can say anything here, and must not end the app.
+    // The crate divides by the one and by a power of the other.
     let gives_codes = key.period > 0 && (1..=LONGEST_CODE).contains(&key.digits);
     gives_codes.then_some(key)
 }
 
 /// A code is a number below 2^31, which has ten digits.
 const LONGEST_CODE: u32 = 10;
+
+/// What somebody gave as the key of their one-time codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OneTimeKey {
+    Usable,
+    /// Six or eight digits and nothing else: one of the codes. Digits can be
+    /// part of a key, so as a key they would even give codes, and wrong ones.
+    IsACode,
+    /// No codes can be made from it, or it is too short to be a key: any word
+    /// without the letters and digits that keys leave out reads as one.
+    Unusable,
+}
+
+/// The shortest key in use, 80 bits. A link says by itself what it is, so
+/// there a shorter one is taken as well.
+const SHORTEST_KEY: usize = 16;
+
+/// `None` for nothing but blanks.
+pub fn check_one_time_key(raw: &str) -> Option<OneTimeKey> {
+    let raw = raw.trim();
+    let is_sign = |sign: &char| !sign.is_whitespace() && *sign != '-';
+    let signs = raw.chars().filter(is_sign);
+    let length = signs.clone().filter(|sign| *sign != '=').count();
+    if length == 0 {
+        return None;
+    }
+    if matches!(length, 6 | 8) && signs.clone().all(|sign| sign.is_ascii_digit()) {
+        return Some(OneTimeKey::IsACode);
+    }
+    let is_link = raw.contains("://");
+    // The other kind of link counts how often it was used, which the file has
+    // no place for.
+    let by_time = !is_link || raw.starts_with("otpauth://totp");
+    let usable = by_time
+        && (is_link || length >= SHORTEST_KEY)
+        && parse_otp_value(raw).is_some_and(|key| !Zeroizing::new(key.get_secret()).is_empty());
+    Some(if usable {
+        OneTimeKey::Usable
+    } else {
+        OneTimeKey::Unusable
+    })
+}
 
 /// Cheap "is `key=` set in this URL's query string?" check. Avoids
 /// pulling in a full URL parser just to inspect one parameter - we
@@ -2011,10 +2152,15 @@ fn lock_bounded_with(
     }
 }
 
+/// The file next to a vault that two saves of it meet at.
+pub(super) fn lock_file_of(vault: &Path) -> PathBuf {
+    let mut name = vault.as_os_str().to_owned();
+    name.push(".ferrispass.lock");
+    PathBuf::from(name)
+}
+
 fn acquire_save_lock(target: &Path) -> Result<fs::File, SaveError> {
-    let mut lock_name = target.as_os_str().to_owned();
-    lock_name.push(".ferrispass.lock");
-    let lock_path = PathBuf::from(lock_name);
+    let lock_path = lock_file_of(target);
     let mut options = fs::OpenOptions::new();
     options.read(true).write(true).create(true);
     #[cfg(unix)]
@@ -2312,6 +2458,9 @@ pub enum SaveError {
     #[error("the vault has grown larger than FerrisPass opens")]
     TooLarge,
 
+    #[error("there is more in the vault than FerrisPass opens")]
+    TooMuch,
+
     #[error("vault storage state is unavailable")]
     StorageState,
 
@@ -2348,6 +2497,10 @@ fn encode_error(error: keepass::error::DatabaseSaveError) -> SaveError {
         // The library writes straight into the temp file, so a full disk
         // comes back through it.
         keepass::error::DatabaseSaveError::Io(source) => SaveError::WriteTemp(source),
+        // Measured before anything is written, by the limits for opening.
+        keepass::error::DatabaseSaveError::Limit(keepass::error::LimitError::TooLarge) => {
+            SaveError::TooMuch
+        }
         other => SaveError::Encode(other.to_string()),
     }
 }
@@ -2399,6 +2552,17 @@ mod tests {
     /// over and over, with nothing in it about the format or the way out.
     #[test]
     fn an_older_format_is_told_apart_from_a_failed_write() {
+        let mut database = Database::new();
+        for (version, written) in [
+            (keepass::config::DatabaseVersion::KDB3(1), false),
+            (keepass::config::DatabaseVersion::KDB4(0), true),
+        ] {
+            database.config.version = version;
+            let snapshot = VaultSnapshot::new(VaultGroup::default());
+            let document = VaultDocument::new(database.clone(), snapshot, "pw".into(), None);
+            assert_eq!(document.can_be_written(), written);
+        }
+
         let old = encode_error(keepass::error::DatabaseSaveError::UnsupportedVersion);
         assert!(matches!(old, SaveError::UnwritableFormat));
         let told = old.to_string();
@@ -2410,6 +2574,80 @@ mod tests {
         ));
         assert_eq!(broken.trouble(), crate::keepass::SaveTrouble::NoRoom);
     }
+
+    /// The library measures what it saves by the limits for opening. Another
+    /// try would find the same vault.
+    #[test]
+    fn a_vault_with_too_much_in_it_is_not_tried_again() {
+        let error = encode_error(keepass::error::DatabaseSaveError::Limit(
+            keepass::error::LimitError::TooLarge,
+        ));
+        assert!(!error.trouble().remedy().saving_again_helps());
+    }
+
+    /// The library does not save what KeePass would not open, so nothing in
+    /// the app may make groups deeper than that.
+    #[test]
+    fn groups_go_no_deeper_than_can_be_saved() {
+        let snapshot = VaultSnapshot::new(VaultGroup::default());
+        let mut doc = VaultDocument::new(Database::new(), snapshot, "vault-pw".to_string(), None);
+        let save = |doc: &VaultDocument| {
+            let key = DatabaseKey::new().with_password("vault-pw");
+            doc.database.save(&mut Vec::new(), key)
+        };
+
+        let root = doc.database.root().id().to_string();
+        let mut groups = vec![root.clone()];
+        let too_deep = loop {
+            match doc.create_group(groups.last().expect("the root"), "Group") {
+                Ok(group) => groups.push(group),
+                Err(error) => break error,
+            }
+        };
+        assert!(matches!(too_deep, MutationError::GroupTooDeep));
+        assert_eq!(groups.len() - 1, MAX_GROUP_DEPTH);
+        save(&doc).expect("the deepest that is allowed");
+
+        let outer = doc.create_group(&root, "Outer").expect("a group");
+        doc.create_group(&outer, "Inner").expect("a group");
+        let deepest = groups.len() - 1;
+        let moved = doc.move_group(&outer, &groups[deepest - 1]);
+        assert!(matches!(moved, Err(MutationError::GroupTooDeep)));
+        doc.move_group(&outer, &groups[deepest - 2]).expect("fits");
+        // The Recycle Bin would be one more above all of them. It is not even
+        // made for that.
+        let deleted = doc.delete_group(&groups[1]);
+        assert!(matches!(
+            deleted,
+            Err(MutationError::GroupTooDeepForRecycleBin)
+        ));
+        assert!(doc.database.recycle_bin().is_none());
+        save(&doc).expect("nothing went too deep");
+    }
+
+    /// While a group is in the Trash, the one it came from can be moved
+    /// further down. Then there is no way back to there, but out of the Trash.
+    #[test]
+    fn a_group_that_no_longer_fits_comes_back_at_the_top() {
+        let snapshot = VaultSnapshot::new(VaultGroup::default());
+        let mut doc = VaultDocument::new(Database::new(), snapshot, "vault-pw".to_string(), None);
+        let root = doc.database.root().id().to_string();
+        let mut deepest = root.clone();
+        for _ in 0..MAX_GROUP_DEPTH - 1 {
+            deepest = doc.create_group(&deepest, "Group").expect("a group");
+        }
+        let home = doc.create_group(&root, "Home").expect("a group");
+        let deleted = doc.create_group(&home, "Deleted").expect("a group");
+        doc.delete_group(&deleted).expect("goes to the Trash");
+        doc.move_group(&home, &deepest).expect("the last that fits");
+
+        doc.restore_group(&deleted).expect("comes back");
+        let id = find_group_id(&doc.database, &deleted).expect("the group");
+        let restored = doc.database.group(id).expect("the group");
+        let parent = restored.parent().expect("a group above");
+        assert_eq!(parent.id().to_string(), root);
+    }
+
     #[test]
     fn history_is_trimmed_to_keepass_default_on_repeated_edits() {
         let mut db = Database::new();
@@ -2547,11 +2785,13 @@ mod tests {
             notes: sentinels[4].into(),
             tags: vec![sentinels[5].into()],
             otp: Zeroizing::new(sentinels[6].to_string()),
+            expires: None,
             custom_fields: vec![CustomField {
                 key: sentinels[7].into(),
                 value: sentinels[8].into(),
                 protected: true,
             }],
+            files: Vec::new(),
         };
         let otp = OtpDisplay {
             code: sentinels[9].into(),
@@ -2993,7 +3233,9 @@ mod tests {
             notes: "Personal account".to_string(),
             tags: vec!["Work".to_string(), "2FA".to_string()],
             otp: Zeroizing::new(String::new()),
+            expires: None,
             custom_fields: Vec::new(),
+            files: Vec::new(),
         };
         let new_id = doc
             .create_entry(&root_id, &draft)
@@ -3918,6 +4160,7 @@ mod tests {
                     notes: "Development system".into(),
                     tags: vec!["SAP".into()],
                     otp: Zeroizing::new(String::new()),
+                    expires: None,
                     custom_fields: vec![
                         CustomField {
                             key: "SAP_CLIENT".into(),
@@ -3930,6 +4173,7 @@ mod tests {
                             protected: true,
                         },
                     ],
+                    files: Vec::new(),
                 },
             )
             .expect("create");
@@ -4230,6 +4474,23 @@ mod tests {
             work.entries.iter().any(|e| e.id == entry_id),
             "the entry stays where it was"
         );
+    }
+
+    #[test]
+    fn no_group_is_made_in_the_recycle_bin() {
+        let (mut doc, work_id, personal_id, _) = doc_with_entry_in_work();
+        doc.delete_group(&personal_id).expect("trash the group");
+        let bin = doc.snapshot().recycle_bin_id.clone().expect("the Trash");
+        for parent in [&bin, &personal_id] {
+            assert!(matches!(
+                doc.create_group(parent, "New"),
+                Err(MutationError::GroupInRecycleBin)
+            ));
+        }
+        let trashed = doc.snapshot().find_group(&personal_id).expect("in there");
+        assert!(trashed.groups.is_empty());
+        doc.create_group(&work_id, "New")
+            .expect("elsewhere it works");
     }
 
     #[test]
@@ -4570,7 +4831,7 @@ mod tests {
                 ..EntryDraft::default()
             };
             let id = doc.create_entry(&root_id, &draft).expect("an entry");
-            let code = doc.totp_for_entry(&id);
+            let code = doc.totp_for_entry_at(&id, Duration::from_secs(59));
             assert_eq!(code.is_some(), works, "{numbers}");
         }
     }

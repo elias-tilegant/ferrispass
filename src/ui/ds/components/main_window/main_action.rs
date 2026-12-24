@@ -27,7 +27,7 @@ use super::super::keycap::{Keycap, keys_text, parse_keys};
 use super::EntryShape;
 use super::axis::{Hairline, line, thirds};
 use super::control::{Press, QuietVerb, outside_ring};
-use super::name::{CutValue, wrapped};
+use super::name::{CutValue, tip, wrapped};
 use super::nodes::{announced, spoken};
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
@@ -77,7 +77,15 @@ type Seen = Box<dyn Fn(bool, Pixels, &mut Window, &mut App)>;
 enum StateKind {
     Told,
     Needs,
+    Plain,
     Asks,
+}
+
+impl StateKind {
+    /// Whether it begins with the sign for attention.
+    fn has_sign(self) -> bool {
+        matches!(self, Self::Needs | Self::Asks)
+    }
 }
 
 impl StateLine {
@@ -92,6 +100,11 @@ impl StateLine {
     /// VoiceOver has it with the action.
     pub fn needs(id: impl Into<ElementId>, words: impl Into<SharedString>) -> Self {
         Self::of(id, StateKind::Needs, words)
+    }
+
+    /// The same without the sign, for an entry whose notice has one already.
+    pub fn plain(id: impl Into<ElementId>, words: impl Into<SharedString>) -> Self {
+        Self::of(id, StateKind::Plain, words)
     }
 
     /// The question somebody has to answer before the action runs, with the
@@ -175,7 +188,7 @@ impl RenderOnce for StateLine {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
         let says = self.says();
-        let signed = self.kind != StateKind::Told && !self.bare;
+        let signed = self.kind.has_sign() && !self.bare;
         let bare = self.bare;
         let line = div()
             .id(self.id)
@@ -205,7 +218,9 @@ impl RenderOnce for StateLine {
         match self.kind {
             StateKind::Told => announced(line, says, Live::Polite).into_any_element(),
             StateKind::Asks => announced(line, says, Live::Assertive).into_any_element(),
-            StateKind::Needs => spoken(line.role(Role::Status).aria_label(says)).into_any_element(),
+            StateKind::Needs | StateKind::Plain => {
+                spoken(line.role(Role::Status).aria_label(says)).into_any_element()
+            }
         }
     }
 }
@@ -287,6 +302,7 @@ pub struct MainAction {
     shape: EntryShape,
     keys: &'static str,
     calm: bool,
+    why_not: Option<SharedString>,
     alone: bool,
     second: Option<QuietVerb>,
     state: Option<StateLine>,
@@ -304,6 +320,7 @@ impl MainAction {
             shape,
             keys: "enter",
             calm: false,
+            why_not: None,
             alone: false,
             second: None,
             state: None,
@@ -320,6 +337,18 @@ impl MainAction {
     /// has to say why.
     pub fn calm(mut self, calm: bool) -> Self {
         self.calm = calm;
+        self
+    }
+
+    /// It cannot run yet, and `why` is what VoiceOver and the tooltip say
+    /// about that. It is calm then.
+    pub fn why_not(mut self, why: Option<impl Into<SharedString>>) -> Self {
+        if let Some(why) = why {
+            let why = why.into();
+            self.press.description = Some(why.clone());
+            self.why_not = Some(why);
+            self.calm = true;
+        }
         self
     }
 
@@ -432,7 +461,8 @@ impl RenderOnce for MainAction {
         let capsule = spoken(
             capsule
                 .active(|style| style.opacity(PRESSED_OPACITY))
-                .when(!calm, |this| this.aria_keyshortcuts(keys_text(&keys))),
+                .when(!calm, |this| this.aria_keyshortcuts(keys_text(&keys)))
+                .when_some(self.why_not, |this, why| this.tooltip(tip(why))),
         )
         .children(ringed.then(|| outside_ring(colors.focus_ring.hsla, None)));
         if self.alone {
@@ -547,7 +577,7 @@ mod tests {
     #[gpui::test]
     fn the_line_under_the_button_is_read_out_when_it_comes_up(cx: &mut TestAppContext) {
         type State = fn() -> StateLine;
-        let lines: [(State, Option<(&str, Live)>); 3] = [
+        let lines: [(State, Option<(&str, Live)>); 4] = [
             (
                 || StateLine::told("line", "Handed over, 10:44."),
                 Some(("Handed over, 10:44.", Live::Polite)),
@@ -557,6 +587,7 @@ mod tests {
                 Some(("Sign in to production?", Live::Assertive)),
             ),
             (|| StateLine::needs("line", "SAP GUI is missing."), None),
+            (|| StateLine::plain("line", "Takes the new password."), None),
         ];
         for (state, read) in lines {
             let said = heard::of(cx, move |_, _| {
@@ -769,5 +800,18 @@ mod tests {
         let before = clicks.get();
         cx.simulate_click(button.center(), Modifiers::default());
         assert_eq!(clicks.get(), before + 1);
+    }
+    /// What the action needs and what it asks begin with the sign for
+    /// attention. A plain line has none: the notice over it has one.
+    #[test]
+    fn a_plain_line_has_no_sign() {
+        let signs = [
+            StateLine::told("line", "Handed over."),
+            StateLine::plain("line", "Takes the new password."),
+            StateLine::needs("line", "SAP GUI is missing."),
+            StateLine::asks("line", "Sign in?"),
+        ]
+        .map(|line| line.kind.has_sign());
+        assert_eq!(signs, [false, false, true, true]);
     }
 }

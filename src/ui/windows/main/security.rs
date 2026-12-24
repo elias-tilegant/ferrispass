@@ -32,11 +32,12 @@ use crate::ui::ds::components::security::{
     PageHead, RowMark, SideNote, Tallies, Tally, ThinBar,
 };
 use crate::ui::ds::icons::FpIcon;
-use crate::ui::vm::after_leave::AfterLeaveVm;
+use crate::ui::vm::after_leave::{AfterLeaveVm, StepAction as LeavingAction};
 use crate::ui::vm::main::{Apart, EndDoes, EntryKey, ListKind, Page, PressedBy};
 use crate::ui::vm::security::{
     Beside, Check, MainAction, Notice, Overview, SecurityVm, StepAction, Tone,
 };
+use crate::ui::windows::settings::{self, Place};
 
 /// What the view keeps for the two pages.
 pub(super) struct Kept {
@@ -329,6 +330,27 @@ impl MainView {
         }
         self.back_to_the_list(click, window, cx);
     }
+
+    /// The button of a step on the page "When someone leaves". Nothing
+    /// happens for a vault that was locked meanwhile.
+    pub(super) fn run_leaving_step(
+        &mut self,
+        vault: OpenVaultId,
+        action: LeavingAction,
+        cx: &mut Context<Self>,
+    ) {
+        let path = self.state.read(cx).open_vault_path(vault);
+        let Some(path) = path.map(PathBuf::from) else {
+            return;
+        };
+        match action {
+            // This view is there only in the new window, and the settings
+            // are a window of their own beside it.
+            LeavingAction::ChangeTeamPassword => settings::open(Some(Place::Vault(path)), cx),
+            // Not offered while the address of the file is not known.
+            LeavingAction::OpenInSharePoint => {}
+        }
+    }
 }
 
 /// How long a wait for the clock is at most.
@@ -393,7 +415,7 @@ impl On<'_> {
                     quiet = quiet.tone(VerbTone::Primary);
                 }
                 if action == StepAction::OpenWebsite {
-                    quiet = quiet.leaves();
+                    quiet = quiet.leads_out();
                 }
                 drawn = drawn.verb(quiet);
             }
@@ -438,7 +460,7 @@ pub(super) fn page(
             Beside::Overview(overview) => self::overview(main, this, overview, shape),
             Beside::Entry { .. } => return None,
         },
-        Apart::Leaving(_) => leaving(main, main.vm.leaving()?, shape),
+        Apart::Leaving(_) => leaving(main, this, main.vm.leaving()?, shape),
     };
     let mut column = EntryColumn::new("main-page", tr!("main.region.entry"), shape).scroll(scroll);
     for child in children {
@@ -582,7 +604,12 @@ fn of_the_vault(name: &'static str, path: &Path) -> ElementId {
     ElementId::from((ElementId::from(name), SharedString::from(path)))
 }
 
-fn leaving(main: &MainView, page: &AfterLeaveVm, shape: EntryShape) -> Vec<AnyElement> {
+fn leaving(
+    main: &MainView,
+    this: &WeakEntity<MainView>,
+    page: &AfterLeaveVm,
+    shape: EntryShape,
+) -> Vec<AnyElement> {
     let day = &page.day;
     let mut parts = vec![
         PageHead::new("main-leaving-title", shape, page.title.clone())
@@ -623,6 +650,15 @@ fn leaving(main: &MainView, page: &AfterLeaveVm, shape: EntryShape) -> Vec<AnyEl
             steps = of,
             title = step.title
         ));
+        if let Some((word, action)) = &step.verb {
+            let (vault, action) = (page.vault, *action);
+            let verb = QuietVerb::new(("main-leaving-verb", step.number), word.clone())
+                .description(step.title.clone())
+                .on_click(on(this, move |main, _: &ClickEvent, _, cx| {
+                    main.run_leaving_step(vault, action, cx);
+                }));
+            row = row.verb(verb);
+        }
         if let Some(bar) = &step.progress {
             row = row.bar(ThinBar::new(
                 "main-leaving-bar",

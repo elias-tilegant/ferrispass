@@ -18,15 +18,15 @@ Each glyph is one SVG file under `assets/icons/fp/`, named in kebab case with a 
 - Glyphs for a state are filled: `star-fill` for a set favourite, and the five `print-*` shapes that make up the print of a version.
 - No transforms, no CSS, no text, at most 2 KB per file.
 
-There are 61 glyphs in six groups:
+There are 66 glyphs in six groups:
 
 | Group | Glyphs |
 |---|---|
-| Kinds of entry | `type-sap`, `type-remote`, `type-web`, `type-server`, `type-note` |
+| Kinds of entry | `type-sap`, `type-remote`, `type-web`, `type-server`, `type-note`, `type-wifi`, `type-card` |
 | Vaults and the lock | `vault-personal`, `vault-team`, `vault-other`, `lock-closed`, `lock-open`, `shell`, `chest-base`, `chest-lid`, `chest-shut` |
 | Status | `status-ok`, `status-attention`, `status-decision`, `status-danger` |
 | Navigation | `all-entries`, `star`, `star-fill`, `clock`, `customer`, `security`, `trash`, `folder`, `tag`, `sidebar` |
-| Actions | `search`, `copy`, `eye`, `eye-off`, `open-external`, `plus`, `check`, `close`, `more`, `chevron-left`, `chevron-right`, `chevron-down`, `dice`, `dice-1` to `dice-6`, `keyboard`, `clipboard`, `fingerprint`, `sliders`, `person`, `file`, `cloud`, `key`, `link`, `update` |
+| Actions | `search`, `copy`, `eye`, `eye-off`, `open-external`, `plus`, `minus`, `undo`, `check`, `close`, `more`, `chevron-left`, `chevron-right`, `chevron-down`, `dice`, `dice-1` to `dice-6`, `keyboard`, `clipboard`, `fingerprint`, `sliders`, `person`, `file`, `cloud`, `key`, `link`, `update`, `message` |
 | Print of a version | `print-triangle`, `print-circle`, `print-square`, `print-diamond`, `print-star` |
 
 The drawings are the ones in the glyph library and the boards of the design spec, copied as they are, with two changes for the grid: dots that sat in a path with lines moved into a path of their own at a stroke of 2, and the turn of the tipped lid in `lock-open` worked into its coordinates instead of a group transform. Where the spec names a glyph and its form without a drawing, it is built from the parts it names: `status-ok` is the ring with the check from `security`, `status-danger` a near-regular octagon with an exclamation mark, `eye-off` the eye with a slash, `vault-personal` the shell without its keyhole and `vault-other` the same shell dashed. The print shapes are the board's filled shapes, moved onto the grid and given the same stroke so their corners are round. The four status glyphs have four shapes, so a status never rests on color alone.
@@ -176,7 +176,7 @@ Not run yet; it comes with the preview build and the design gallery.
 
 ## Not done
 
-- Six glyphs the spec lists have no drawing anywhere in it: `archive`, `history`, `message`, `pin`, `way` and `import`. They are not in `FpIcon`. A screen that needs one uses a Kit icon until they are drawn.
+- Five glyphs the spec lists have no drawing anywhere in it: `archive`, `history`, `pin`, `way` and `import`. They are not in `FpIcon`. A screen that needs one uses a Kit icon until they are drawn.
 - `Moment` and the springs have no callers yet. Ferris's moments and the first moving parts come with later packages.
 
 The agents spent about 2 hours on this, including review and fixes.

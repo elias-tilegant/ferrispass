@@ -730,7 +730,7 @@ mod tests {
         assert_eq!(copied, ("Password copied".into(), Live::Polite));
 
         let nodes = |cx: &mut TestAppContext, bar: fn() -> ActionBar| {
-            announced::heard_in_a_frame(cx, move |_, _| bar().into_any_element())
+            announced::heard_again(cx, move |_, _| bar().into_any_element())
         };
         let news = nodes(cx, || full().news(true));
         assert_eq!(news, [("Password copied".into(), Live::Polite)]);

@@ -20,7 +20,7 @@ fn set(draft: &mut EntryDraft, field: &EntryField, value: &str) {
         EntryField::Url => draft.url = value.into(),
         EntryField::Notes => draft.notes = value.into(),
         EntryField::OneTimeCode => draft.otp = Zeroizing::new(value.into()),
-        EntryField::Extra(_) | EntryField::Folder => panic!("not a fixed field"),
+        _ => panic!("not a fixed field"),
     }
 }
 
@@ -32,7 +32,7 @@ fn get(draft: &EntryDraft, field: &EntryField) -> String {
         EntryField::Url => draft.url.clone(),
         EntryField::Notes => draft.notes.clone(),
         EntryField::OneTimeCode => draft.otp.to_string(),
-        EntryField::Extra(_) | EntryField::Folder => panic!("not a fixed field"),
+        _ => panic!("not a fixed field"),
     }
 }
 
@@ -54,7 +54,9 @@ fn full_draft() -> EntryDraft {
         notes: "one\ntwo".into(),
         tags: vec!["work".into()],
         otp: Zeroizing::new("JBSWY3DPEHPK3PXP".into()),
+        expires: None,
         custom_fields: vec![extra("SAP_CLIENT", "100", false)],
+        files: Vec::new(),
     }
 }
 
@@ -317,6 +319,66 @@ fn tags_are_added_and_taken_away_one_by_one() {
             "{opened:?} opened, {mine:?} here, {current:?} there"
         );
     }
+}
+
+/// The same rule as [`merge_tags`], written the short and slow way.
+fn merged_one_by_one(opened: &[String], mine: &[String], current: &[String]) -> Vec<String> {
+    let find = |tags: &[String], tag: &str| -> Option<String> {
+        let mut tags = tags.iter();
+        tags.find(|other| other.to_lowercase() == tag.to_lowercase())
+            .cloned()
+    };
+    let kept = current
+        .iter()
+        .filter_map(|tag| match (find(opened, tag), find(mine, tag)) {
+            (Some(_), None) => None,
+            (Some(was), Some(now)) if was == *tag => Some(now),
+            _ => Some(tag.clone()),
+        });
+    let added = mine
+        .iter()
+        .filter(|tag| find(opened, tag).is_none() && find(current, tag).is_none());
+    kept.chain(added.cloned()).collect()
+}
+
+proptest::proptest! {
+    #[test]
+    fn tags_changed_on_both_sides_are_put_together(
+        opened in proptest::collection::vec("[aAbBcC]", 0..5),
+        mine in proptest::collection::vec("[aAbBcC]", 0..5),
+        current in proptest::collection::vec("[aAbBcC]", 0..5),
+    ) {
+        let merged = merge_tags(&opened, &mine, &current).unwrap_or_else(|| current.clone());
+        let expected = match decide(&opened, &mine, &current) {
+            Side::Current => current,
+            Side::Mine => mine,
+            Side::Ask => merged_one_by_one(&opened, &mine, &current),
+        };
+        proptest::prop_assert_eq!(merged, expected);
+    }
+}
+
+/// A file can have a tag or a field for every few bytes in it.
+#[test]
+fn many_tags_and_fields_are_saved_in_a_moment() {
+    let many = |word: &str| -> Vec<String> {
+        (0..20_000)
+            .map(|number| format!("{word} {number}"))
+            .collect()
+    };
+    let start = std::time::Instant::now();
+    let (opened, mut mine, mut current) = (many("Tag"), many("Tag"), many("Tag"));
+    mine.push("here".into());
+    current.push("there".into());
+    let merged = merge_tags(&opened, &mine, &current).expect("both changed them");
+    assert_eq!(merged.len(), 20_002);
+    let fields: Vec<CustomField> = many("Field")
+        .iter()
+        .map(|name| extra(name, "", false))
+        .collect();
+    check_names(&fields, &[&fields]).expect("every name is there once");
+    let taken = start.elapsed();
+    assert!(taken.as_secs() < 5, "{taken:?}");
 }
 
 fn small_text() -> impl proptest::strategy::Strategy<Value = String> {
@@ -686,6 +748,126 @@ fn an_edit_that_changed_nothing_leaves_no_trace() {
     assert!(!done(outcome.expect("nothing to do")).wrote());
     assert_eq!(bench.versions(), before);
     assert_eq!(bench.doc.generation(), generation);
+}
+
+fn time(day: u64) -> Option<NaiveDateTime> {
+    let first = chrono::DateTime::UNIX_EPOCH.naive_utc();
+    Some(first + chrono::Days::new(day))
+}
+
+/// `None` is an entry that never expires, and as much an answer as a date.
+#[test]
+fn the_expiry_is_written_when_this_side_alone_changed_it() {
+    let table = [
+        (time(1), time(1), Side::Current),
+        (time(2), time(1), Side::Mine),
+        (None, time(1), Side::Mine),
+        (time(1), time(3), Side::Current),
+        (time(3), time(3), Side::Current),
+        (time(2), time(3), Side::Ask),
+        (None, time(3), Side::Ask),
+        (time(2), None, Side::Ask),
+    ];
+    for (mine_value, their_value, expected) in table {
+        let with = |expires| EntryDraft {
+            expires,
+            ..full_draft()
+        };
+        let merge = merge_edit(&with(time(1)), &with(mine_value), &with(their_value));
+        let case = format!("{mine_value:?} here, {their_value:?} there");
+        let times = |value: &Option<FieldValue>| value.as_ref().and_then(FieldValue::time);
+        match expected {
+            Side::Current => assert_eq!(merge, EditMerge::default(), "{case}"),
+            Side::Mine => {
+                assert!(merge.questions.is_empty(), "{case}");
+                assert_eq!(merge.writes.len(), 1, "{case}");
+                assert_eq!(merge.writes[0].field, EntryField::Expires, "{case}");
+                assert_eq!(times(&merge.writes[0].value), mine_value, "{case}");
+            }
+            Side::Ask => {
+                assert!(merge.writes.is_empty(), "{case}");
+                assert_eq!(merge.questions.len(), 1, "{case}");
+                let question = &merge.questions[0];
+                assert_eq!(question.field, EntryField::Expires, "{case}");
+                assert_eq!(times(&question.theirs), their_value, "{case}");
+                assert_eq!(question.removed_here, mine_value.is_none(), "{case}");
+                let mut taken = with(mine_value);
+                taken.put(&question.field, question.theirs.clone());
+                assert_eq!(taken.expires, their_value, "{case}");
+            }
+        }
+    }
+}
+
+/// Fields, tags, expiry and folder are one change of the entry, so they are
+/// one earlier version and one step of its clock.
+#[test]
+fn everything_changed_at_once_leaves_one_earlier_version() {
+    let mut bench = bench();
+    let opened = bench.doc.open_entry(&bench.entry).expect("the entry");
+    let before = bench.versions();
+    let mut mine = opened.fields().clone();
+    mine.password = Zeroizing::new("second".into());
+    mine.notes = "three".into();
+    mine.custom_fields[0].value = "200".into();
+    mine.tags = vec!["home".into()];
+    mine.expires = time(20_000);
+    let personal = bench.personal.clone();
+    let saved = bench.doc.save_edit(&opened, &mine, Some(&personal), None);
+    assert!(done(saved.expect("it works")).wrote());
+    assert_eq!(bench.versions(), before + 1);
+    assert_eq!(bench.fields(), mine);
+    assert_eq!(bench.folder(), personal);
+}
+
+/// Other programs write a date into every entry, also into one that never
+/// expires. It means nothing there, and it stays when an entry stops expiring.
+#[test]
+fn a_date_that_does_not_count_is_left_alone() {
+    let mut bench = bench();
+    let id = find_entry_id(&bench.doc.database, &bench.entry).expect("the entry");
+    let times = |bench: &Bench| {
+        let entry = bench.doc.database.entry(id).expect("the entry");
+        (entry.times.expires, entry.times.expiry)
+    };
+    for expires in [Some(false), None] {
+        let mut entry = bench.doc.database.entry_mut(id).expect("the entry");
+        entry.times.expires = expires;
+        entry.times.expiry = time(7);
+        assert_eq!(bench.fields().expires, None);
+        let opened = bench.doc.open_entry(&bench.entry).expect("the entry");
+        let mut mine = opened.fields().clone();
+        mine.notes.push('x');
+        let saved = bench.doc.save_edit(&opened, &mine, None, None);
+        done(saved.expect("it works"));
+        assert_eq!(times(&bench), (expires, time(7)));
+    }
+    for (expires, there) in [
+        (time(9), (Some(true), time(9))),
+        (None, (Some(false), time(9))),
+    ] {
+        let changed = bench
+            .doc
+            .change_entry(&bench.entry, |entry| entry.expires = expires);
+        changed.expect("the entry");
+        assert_eq!(times(&bench), there);
+        assert_eq!(bench.fields().expires, expires);
+    }
+}
+
+/// A new entry can have all of it from the start.
+#[test]
+fn a_new_entry_can_expire() {
+    let mut bench = bench();
+    let draft = EntryDraft {
+        expires: time(20_000),
+        ..full_draft()
+    };
+    bench.entry = bench
+        .doc
+        .create_entry(&bench.work, &draft)
+        .expect("an entry");
+    assert_eq!(bench.fields(), draft);
 }
 
 #[test]

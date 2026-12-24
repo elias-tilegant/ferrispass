@@ -63,7 +63,7 @@ mod title;
 
 pub use commands::commands;
 pub use switch::new_main_window;
-pub use title::{LEAST_SIZE, STRIP, moves_the_window, titlebar};
+pub use title::{LEAST_SIZE, STRIP, buttons_at, moves_the_window, titlebar};
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -273,7 +273,7 @@ impl MainView {
         let clock = cx.new(CopyClock::new);
         let clipboard = ClipboardService::handle(cx);
         let this = cx.weak_entity();
-        let rows_pane = cx.new(|_| RowsPane::new(this.clone()));
+        let rows_pane = cx.new(|cx| RowsPane::new(this.clone(), cx));
         let list_pane = cx.new(|cx| ListPane::new(this.clone(), &clock, &search, cx));
         let sidebar_pane = cx.new(|cx| SidebarPane::new(this.clone(), cx));
         let page_pane = cx.new(|_| entry::PagePane::new(this));
@@ -552,8 +552,13 @@ impl MainView {
 
     /// Hides what is shown and copies nothing any more.
     pub fn hide_secrets(&mut self, cx: &mut Context<Self>) {
-        self.vm.hide_secret();
+        self.cover_secrets(cx);
         self.stop_waiting(cx);
+    }
+
+    /// Hides what is shown. A copy that waits for its code goes on.
+    pub fn cover_secrets(&mut self, cx: &mut Context<Self>) {
+        self.vm.hide_secret();
         self.page_pane.update(cx, |_, cx| cx.notify());
     }
 
@@ -1163,6 +1168,6 @@ impl Render for MainView {
                     .left_0(),
             )
             .child(ground)
-            .children(self.row_menu(&cx.weak_entity(), cx))
+            .children(self.row_menu(&cx.weak_entity(), window, cx))
     }
 }

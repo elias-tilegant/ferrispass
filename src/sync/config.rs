@@ -59,6 +59,10 @@ pub struct SyncConfig {
     /// ("Connected" with no date) instead of failing to load.
     #[serde(default)]
     pub authenticated_at: Option<u64>,
+    /// The organization to sign in to, if the vault was joined through a
+    /// link (see `auth::request_device_code`). Without it the account decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tenant: Option<String>,
     /// Ordinary (non security-scoped) NSURL bookmark for an iCloud Drive
     /// file chosen by the user. Empty for network providers and old configs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -134,6 +138,7 @@ impl SyncConfig {
             remote_url: remote_path.display().to_string(),
             authenticated_at: now_unix(),
             remote_bookmark: Some(bookmark),
+            tenant: None,
         }
     }
 
@@ -143,6 +148,29 @@ impl SyncConfig {
 
     pub fn provider_name(&self) -> &'static str {
         self.provider.display_name()
+    }
+
+    /// Whether both connect the same vault, wherever its copies are.
+    pub fn is_of_the_same_vault(&self, other: &Self) -> bool {
+        match other.provider {
+            SyncProvider::SharePoint => self.is_of_remote_file(&other.drive_id, &other.item_id),
+            SyncProvider::ICloudDrive => {
+                self.is_of_icloud_file(Path::new(&other.remote_url), now_at)
+            }
+        }
+    }
+
+    fn is_of_icloud_file(&self, file: &Path, now_at: impl Fn(&str) -> Option<PathBuf>) -> bool {
+        // The bookmark knows better than the path it was made for.
+        let now = || self.remote_bookmark.as_deref().and_then(now_at);
+        self.provider == SyncProvider::ICloudDrive
+            && now().unwrap_or_else(|| PathBuf::from(&self.remote_url)) == file
+    }
+
+    fn is_of_remote_file(&self, drive_id: &str, item_id: &str) -> bool {
+        self.provider == SyncProvider::SharePoint
+            && self.drive_id == drive_id
+            && self.item_id == item_id
     }
 }
 
@@ -272,6 +300,34 @@ pub(super) fn delete_unlocked(local_path: &Path) -> Result<(), ConfigError> {
     deleted
 }
 
+/// Every connected vault, also one whose file is not there at the moment.
+pub fn on_record() -> Vec<SyncConfig> {
+    sync_dir().map_or_else(|_| Vec::new(), |dir| all_in(&dir).collect())
+}
+
+/// Where the copies on this Mac are that a vault in iCloud Drive is opened
+/// through, also one whose file is gone. A vault that was moved or renamed
+/// there is found by its bookmark.
+pub fn copies_of_icloud_file(file: &Path) -> Vec<PathBuf> {
+    copies(|config| config.is_of_icloud_file(file, now_at))
+}
+
+/// The same for a vault in SharePoint or OneDrive.
+pub fn copies_of_remote_file(drive_id: &str, item_id: &str) -> Vec<PathBuf> {
+    copies(|config| config.is_of_remote_file(drive_id, item_id))
+}
+
+fn copies(are_of_it: impl Fn(&SyncConfig) -> bool) -> Vec<PathBuf> {
+    let copies = on_record().into_iter().filter(are_of_it);
+    copies.map(|config| config.local_path).collect()
+}
+
+/// Where the file of a bookmark is now.
+fn now_at(bookmark: &str) -> Option<PathBuf> {
+    let (path, _) = super::icloud::resolve_bookmark(bookmark).ok()?;
+    Some(path)
+}
+
 /// Whether another vault still relies on the account-level refresh token.
 /// Disconnect uses this after deleting its own config so one vault cannot
 /// revoke every other vault connected to the same Microsoft account.
@@ -370,6 +426,15 @@ pub(crate) fn delete_in(dir: &Path, local_path: &Path) -> Result<(), ConfigError
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(ConfigError::Io(path, e)),
     }
+}
+
+/// The bindings of all vaults that are still on this Mac. One that cannot be
+/// read is left out.
+fn all_in(dir: &Path) -> impl Iterator<Item = SyncConfig> + use<> {
+    (fs::read_dir(dir).into_iter().flatten().flatten())
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ending| ending == "json"))
+        .filter_map(|path| serde_json::from_slice::<SyncConfig>(&fs::read(path).ok()?).ok())
 }
 
 pub(crate) fn has_account_binding_in(dir: &Path, account_email: &str) -> Result<bool, ConfigError> {
@@ -582,6 +647,7 @@ mod tests {
                 .into(),
             authenticated_at: Some(1_700_000_000),
             remote_bookmark: None,
+            tenant: None,
             uploaded_local_revision: None,
         }
     }
@@ -604,6 +670,7 @@ mod tests {
             remote_url: "/iCloud/team.kdbx".into(),
             authenticated_at: None,
             remote_bookmark: Some("bookmark-a".into()),
+            tenant: None,
             uploaded_local_revision: None,
         };
 
@@ -722,6 +789,39 @@ mod tests {
         let cfg = fixture("/tmp/still-bound.kdbx");
         save_in(dir.path(), &cfg).unwrap();
         assert!(has_account_binding_in(dir.path(), &cfg.account_email).unwrap());
+    }
+
+    #[test]
+    fn the_copy_of_a_file_in_icloud_drive_is_found_wherever_the_file_is_now() {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join("corrupt.json"), "{ no").unwrap();
+        save_in(dir.path(), &fixture("/tmp/sharepoint.kdbx")).unwrap();
+        for (local, remote) in [("/a.kdbx", "/drive/A.kdbx"), ("/b.kdbx", "/drive/B.kdbx")] {
+            let bookmark = format!("bookmark of {remote}");
+            let config =
+                SyncConfig::new_icloud(local.into(), remote.into(), bookmark, String::new());
+            save_in(dir.path(), &config).unwrap();
+        }
+        let found = |file: &str, resolve: &dyn Fn(&str) -> Option<PathBuf>| {
+            let mut found = all_in(dir.path())
+                .filter(|config| config.is_of_icloud_file(Path::new(file), resolve))
+                .map(|config| config.local_path);
+            (found.next(), found.next())
+        };
+        let only = |copy: &str| (Some(PathBuf::from(copy)), None);
+        let gone = |_: &str| None;
+        assert_eq!(found("/drive/A.kdbx", &gone), only("/a.kdbx"));
+        assert_eq!(found("/drive/B.kdbx", &gone), only("/b.kdbx"));
+        assert_eq!(found("/drive/C.kdbx", &gone), (None, None));
+        let shared = fixture("/tmp/sharepoint.kdbx").remote_url;
+        assert_eq!(found(&shared, &gone), (None, None));
+
+        // Renamed in the Finder, and another file has the old name now.
+        let moved = |bookmark: &str| {
+            (bookmark == "bookmark of /drive/A.kdbx").then(|| PathBuf::from("/drive/Neu.kdbx"))
+        };
+        assert_eq!(found("/drive/Neu.kdbx", &moved), only("/a.kdbx"));
+        assert_eq!(found("/drive/A.kdbx", &moved), (None, None));
     }
 
     #[test]

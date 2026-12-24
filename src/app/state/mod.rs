@@ -3,6 +3,8 @@
 
 use crate::app::confirmed::Confirmed;
 use crate::app::recents::{self, RecentEntry};
+use crate::app::start::flow::Contents;
+use crate::app::start::made_here::MadeHere;
 use crate::app::sync_history::{self, SyncHistoryEntry};
 use crate::app::unlock::failure::UnlockFailure;
 use crate::autotype::CancellationToken;
@@ -14,8 +16,8 @@ use crate::domain::{VaultEntry, VaultSnapshot};
 use crate::keepass::limits::KdfCost;
 use crate::keepass::merge::{ConflictKind, ConflictReport, Side};
 use crate::keepass::{
-    DecodedDatabase, Deleted, EditOutcome, EntryDraft, KeyNumber, MutationError, OpenedEntry,
-    OtpDisplay, PublishedBytes, SavePayload, StrengthReport, VaultDocument,
+    DecodedDatabase, Deleted, EditDone, EditOutcome, EntryDraft, KeyNumber, MutationError,
+    OpenedEntry, OtpDisplay, PublishedBytes, SavePayload, StrengthReport, VaultDocument,
 };
 use crate::sync::auth::{AccessToken, DeviceCodeChallenge};
 use crate::sync::config::SyncConfig;
@@ -36,10 +38,14 @@ use zeroize::Zeroizing;
 
 use crate::app::services::settings::SettingsStore;
 
+mod beside;
 mod binding;
 mod browse;
 mod changed_file;
 mod connect;
+pub(crate) use beside::Fetching;
+pub(crate) use connect::Fetched;
+mod editor;
 mod failed_saves;
 mod health;
 mod held;
@@ -56,6 +62,8 @@ mod routing;
 mod save;
 mod select;
 mod session;
+mod start;
+pub(crate) use start::Held;
 mod sync;
 mod sync_all;
 mod sync_question;
@@ -64,6 +72,7 @@ mod updates;
 mod vault_page;
 
 pub use changed_file::FileConflict;
+pub use editor::{EditorSave, EditorState, PreviousCopy};
 pub(crate) use failed_saves::UnsavedVault;
 pub use health::{
     EntryInVault, FileState, HealthStamp, HideError, OpenVaultId, VaultHealth, VaultPasswords,
@@ -221,7 +230,7 @@ impl Drop for ReservedCleanup {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct VaultSessionId(u64);
+pub(in crate::app) struct VaultSessionId(u64);
 
 impl VaultSessionId {
     fn next() -> Self {
@@ -365,6 +374,10 @@ pub struct AppState {
     /// construction (`with_resume`), prepended on every successful unlock,
     /// persisted async. Most-recent first.
     recents: Vec<RecentEntry>,
+    /// The vaults that were made on this Mac.
+    made_here: MadeHere,
+    /// What is held, and when that was last changed. See `set_held`.
+    held_elsewhere: Vec<(Held, std::time::SystemTime)>,
     /// Favicon-download progress. Driven by `start_favicon_download`;
     /// the UI reads it to render a live "X/Y downloaded" label and
     /// disable the trigger button while a run is in flight.
@@ -784,6 +797,8 @@ impl Default for AppState {
             update_status: UpdateStatus::default(),
             last_update_look: None,
             whats_new_info: None,
+            made_here: MadeHere::default(),
+            held_elsewhere: Vec::new(),
             parked: HashMap::new(),
             parked_order: Vec::new(),
             unpersisted_vault_sessions: HashSet::new(),
@@ -1025,7 +1040,8 @@ pub struct ConflictState {
     pub local_db: Database,
     pub remote_db: Database,
     pub remote_etag: String,
-    pub report: ConflictReport,
+    /// Shared with the screen, which reads it in every frame.
+    pub report: Arc<ConflictReport>,
     pub picks: crate::keepass::merge::Resolutions,
     /// `VaultDocument::generation` from before the remote was decrypted, which
     /// is also before `local_db` was cloned. `commit_merged_for` compares against the live document before
@@ -1087,7 +1103,7 @@ pub enum ConnectFlow {
     /// User picked a file; downloading + persisting config.
     Downloading,
     /// Coordinated iCloud download/publication is running.
-    ICloudTransferring { message: String },
+    ICloudTransferring { message: String, publishes: bool },
     /// Anything went wrong before we hit the unlock screen. Carries a
     /// human-readable message for the UI.
     Failed(String),
@@ -1143,7 +1159,7 @@ pub enum LibrarySelection {
     Favorites,
     RecentlyUsed,
     Trash,
-    Tag(String),
+    Tag(Arc<str>),
     /// Entries with a TOTP secret configured. Decoupled from the tag
     /// system on purpose - used to be a synthetic "2FA" tag, but that
     /// lied to users (and disagreed with KeePassXC). Driven by the real
@@ -1161,7 +1177,7 @@ impl LibrarySelection {
 
     pub fn tag(&self) -> Option<&str> {
         match self {
-            LibrarySelection::Tag(name) => Some(name.as_str()),
+            LibrarySelection::Tag(name) => Some(name),
             _ => None,
         }
     }
@@ -1300,16 +1316,31 @@ pub struct VaultBrowserModel {
     /// the group tree, recently-used count, etc. without re-cloning.
     pub snapshot: Arc<VaultSnapshot>,
     pub selection: LibrarySelection,
-    pub selection_label: String,
     pub selected_entry_id: Option<String>,
     /// Currently-visible entries (after selection + search filter), shared by
     /// `Rc` so the virtual list, scroll handler, and detail-pane all read from
     /// the same allocation.
     pub entries: Rc<Vec<VaultEntry>>,
-    pub selected_entry: Option<VaultEntry>,
+    pub selected_entry: Option<ShownEntry>,
     pub selected_strength: Option<StrengthReport>,
     pub search_query: String,
     pub showing_search_results: bool,
+}
+
+/// An entry of the list that is shown. It shares the list: a copy of the entry
+/// in every frame, and for every click handler, can be hundreds of megabytes.
+#[derive(Clone, Debug)]
+pub struct ShownEntry {
+    entries: Rc<Vec<VaultEntry>>,
+    place: usize,
+}
+
+impl std::ops::Deref for ShownEntry {
+    type Target = VaultEntry;
+
+    fn deref(&self) -> &VaultEntry {
+        &self.entries[self.place]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1377,23 +1408,8 @@ fn entries_for_selection(
     }
 }
 
-fn selection_label_for(selection: &LibrarySelection, snapshot: &VaultSnapshot) -> String {
-    match selection {
-        LibrarySelection::Group(id) => snapshot
-            .find_group(id)
-            .map(|g| g.name.clone())
-            .unwrap_or_else(|| snapshot.root.name.clone()),
-        LibrarySelection::AllItems => "All items".to_string(),
-        LibrarySelection::Favorites => "Favorites".to_string(),
-        LibrarySelection::RecentlyUsed => "Recently used".to_string(),
-        LibrarySelection::Trash => "Trash".to_string(),
-        LibrarySelection::Tag(name) => format!("Tag · {name}"),
-        LibrarySelection::TotpEnabled => "2FA enabled".to_string(),
-    }
-}
-
-fn non_empty_copy(value: String) -> Option<String> {
-    if value.is_empty() { None } else { Some(value) }
+fn non_empty_copy(value: &str) -> Option<Zeroizing<String>> {
+    (!value.is_empty()).then(|| Zeroizing::new(value.to_string()))
 }
 
 fn file_name(path: &Path) -> String {

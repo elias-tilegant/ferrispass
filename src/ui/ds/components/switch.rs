@@ -48,9 +48,11 @@ type ChangeHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 pub struct Switch {
     id: ElementId,
     label: SharedString,
+    words: bool,
     note: Option<SharedString>,
     checked: bool,
     disabled: bool,
+    at_the_end: bool,
     frame: Option<FocusHandle>,
     on_change: Option<ChangeHandler>,
 }
@@ -64,9 +66,11 @@ impl Switch {
         Self {
             id: id.into(),
             label,
+            words: true,
             note: None,
             checked: false,
             disabled: false,
+            at_the_end: false,
             frame: None,
             on_change: None,
         }
@@ -82,10 +86,24 @@ impl Switch {
         self
     }
 
+    /// The label comes first and the track stands at the end of the line, as
+    /// in a list of settings that has its values there.
+    pub fn at_the_end(mut self) -> Self {
+        self.at_the_end = true;
+        self
+    }
+
     /// The handle of the frame around the track, from the screen: it
     /// contains the focus while the switch has it.
     pub fn track_focus(mut self, frame: &FocusHandle) -> Self {
         self.frame = Some(frame.clone());
+        self
+    }
+
+    /// Without the words beside the track, for a row that has them already.
+    /// VoiceOver still hears them.
+    pub fn without_words(mut self) -> Self {
+        self.words = false;
         self
     }
 
@@ -139,6 +157,9 @@ impl RenderOnce for Switch {
             .child(
                 div()
                     .flex()
+                    .when(self.at_the_end, |this| {
+                        this.flex_row_reverse().justify_between()
+                    })
                     .items_center()
                     .gap(u(dimension::SPACE_8))
                     .child(
@@ -149,7 +170,7 @@ impl RenderOnce for Switch {
                             .child(switch)
                             .children(ring),
                     )
-                    .child(
+                    .children(self.words.then(|| {
                         div()
                             .text_style(TextStyle::Body)
                             .text_color(if self.disabled {
@@ -157,8 +178,8 @@ impl RenderOnce for Switch {
                             } else {
                                 colors.text_primary.hsla
                             })
-                            .child(self.label),
-                    ),
+                            .child(self.label)
+                    })),
             )
             .children(note)
     }
@@ -338,5 +359,36 @@ mod tests {
             note.bounds().top() >= switch.bounds().bottom(),
             "the sentence is below the switch: {note:?}, switch {switch:?}"
         );
+    }
+    /// In a list of settings the track stands at the end of the line, and the
+    /// label still belongs to it.
+    #[gpui::test]
+    fn the_track_can_stand_at_the_end(cx: &mut TestAppContext) {
+        let changed = Rc::new(Cell::new(None));
+        let kept = changed.clone();
+        let cx = probe::window(cx, move |_, _| {
+            let kept = kept.clone();
+            let switch = Switch::new("symbols", text("Symbols"))
+                .at_the_end()
+                .on_change(move |on, _, _| kept.set(Some(*on)));
+            div().w(px(300.)).child(switch).into_any_element()
+        });
+        let track = cx.debug_bounds("fp-switch-track").expect("the track");
+        assert_eq!(track.right(), px(300.));
+        cx.simulate_click(track.center(), Modifiers::default());
+        assert_eq!(changed.get(), Some(true));
+    }
+
+    /// A row that has the words already gets the track alone.
+    #[gpui::test]
+    fn the_words_can_stand_elsewhere(cx: &mut TestAppContext) {
+        let cx = probe::window(cx, |_, _| {
+            let switch = Switch::new("login", text("Start with the Mac")).without_words();
+            let around = div().debug_selector(|| "around".into()).child(switch);
+            div().flex().child(around).into_any_element()
+        });
+        let around = cx.debug_bounds("around").expect("what is around it");
+        let track = cx.debug_bounds("fp-switch-track").expect("the track");
+        assert_eq!(around.size.width, track.size.width);
     }
 }

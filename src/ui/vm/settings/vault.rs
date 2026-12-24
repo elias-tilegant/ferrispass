@@ -5,8 +5,8 @@
 //! page, and [`Facts::disconnect`], [`Facts::remove`] and [`Facts::cost`] what
 //! a row asks when it unfolds. The rules:
 //!
-//! - A locked vault has a way to unlock it, its file and the end, and nothing
-//!   that only the unlocked one can know.
+//! - A locked vault has a way to unlock it, its emergency sheet, its file and
+//!   the end, and nothing that only the unlocked one can know.
 //! - A sentence stands only where it is true, and only as long. What stays,
 //!   what is deleted, what goes out right away and what is on this Mac only
 //!   each follow from the facts of this moment, in one place for the whole
@@ -27,7 +27,8 @@ use chrono::{DateTime, Local};
 use gpui::{App, Entity, SharedString};
 
 use super::new_password::{self, Now};
-use super::{change, say, say_if_any, touch_id};
+use super::{Note, Tone, change, say, say_if_any, touch_id};
+use crate::app::services::emergency_sheet;
 use crate::app::services::settings::SettingsStore;
 use crate::app::{
     AppState, FaviconDownloadStatus, PasswordChange, SignInAfterwards, StoredForVault, SyncFailure,
@@ -37,7 +38,7 @@ use crate::i18n::fmt;
 use crate::keepass::limits::KdfCost;
 use crate::sync::config::SyncProvider;
 use crate::ui::vm::lock::cost_settings;
-use crate::ui::vm::panel::display_untrusted;
+use crate::ui::vm::panel::{display_untrusted, vault_name};
 use crate::{tp, tr};
 
 /// How often the changes of other devices can come, in seconds.
@@ -53,6 +54,8 @@ pub struct Facts {
     pub file_is_there: bool,
     /// The file itself is in iCloud Drive.
     pub in_icloud: bool,
+    /// Its emergency sheet sends people to iCloud Drive.
+    pub sheet_is_for_icloud: bool,
     /// `None` while the vault is locked.
     pub open: Option<UnlockedVault>,
     /// The key file is where it was when the vault was unlocked.
@@ -61,6 +64,8 @@ pub struct Facts {
     pub password_change: Option<PasswordChange>,
     /// It is locked with changes that are not in its file.
     pub unsaved_behind_the_lock: bool,
+    /// The main window asks about its file.
+    pub asks_elsewhere: bool,
     pub stored: StoredForVault,
     /// Touch ID still has the master password from before the last change.
     pub touch_id_is_outdated: bool,
@@ -93,10 +98,11 @@ pub enum SignIn {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Page {
     pub name: SharedString,
-    /// Below the name, while it is locked.
-    pub state: Option<SharedString>,
+    /// Below the name: how many entries it has, or that it is locked.
+    pub state: SharedString,
     pub unlock: Option<Row>,
     pub password: Option<Row>,
+    pub sheet: Option<Row>,
     pub key_file: Option<Row>,
     pub sync: Option<Row>,
     pub often: Option<Often>,
@@ -105,10 +111,27 @@ pub struct Page {
     pub end: Row,
 }
 
+impl Page {
+    /// Every row with buttons that there is, from the top.
+    pub fn rows(&self) -> impl Iterator<Item = &Row> {
+        let rows = [
+            self.unlock.as_ref(),
+            self.password.as_ref(),
+            self.sheet.as_ref(),
+            self.key_file.as_ref(),
+            self.sync.as_ref(),
+            Some(&self.file),
+            self.icons.as_ref(),
+            Some(&self.end),
+        ];
+        rows.into_iter().flatten()
+    }
+}
+
 /// The groups of the page, each with its name in the column on the left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
-    /// Password and key file.
+    /// Password, emergency sheet and key file.
     Password,
     /// The sync and how often.
     Sync,
@@ -133,10 +156,12 @@ impl Section {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub name: SharedString,
+    /// The name of a file after it.
+    pub file: Option<SharedString>,
     pub sign: Sign,
     pub about: Option<SharedString>,
     /// How it went, the last time one of its buttons was pressed.
-    pub result: Option<SharedString>,
+    pub result: Option<Note>,
     /// In the order they stand in.
     pub acts: Vec<Act>,
 }
@@ -158,6 +183,9 @@ pub enum Act {
     Unlock,
     /// Unfolds the step that ends in `AppState::change_master_password`.
     ChangePassword,
+    /// `emergency_sheet::print`. No password is on it, so the vault may be
+    /// locked.
+    PrintSheet,
     ShowKeyFile,
     ShowFile,
     /// The choice of a place, in the main window with this vault in front.
@@ -185,6 +213,7 @@ impl Act {
         match self {
             Self::Unlock => tr!("vault_settings.locked.unlock"),
             Self::ChangePassword => tr!("vault_settings.password.change"),
+            Self::PrintSheet => tr!("start.sheet.print"),
             Self::ShowKeyFile | Self::ShowFile => tr!("vault_settings.file.show"),
             Self::SetUpSync => tr!("vault_settings.sync.set_up"),
             Self::SyncNow => tr!("vault_settings.sync.now"),
@@ -239,6 +268,7 @@ impl Row {
     fn new(name: SharedString, acts: &[Act]) -> Self {
         Self {
             name,
+            file: None,
             sign: Sign::None,
             about: None,
             result: None,
@@ -253,7 +283,14 @@ impl Row {
         }
     }
 
-    fn result(self, result: Option<SharedString>) -> Self {
+    fn file(self, name: SharedString) -> Self {
+        Self {
+            file: Some(name),
+            ..self
+        }
+    }
+
+    fn result(self, result: Option<Note>) -> Self {
         Self { result, ..self }
     }
 
@@ -290,6 +327,7 @@ impl Facts {
             folder: folder_of(path),
             file_is_there: path.exists(),
             in_icloud: crate::sync::icloud::is_icloud_item(path),
+            sheet_is_for_icloud: emergency_sheet::is_for_icloud(path),
             key_file_is_there: open
                 .as_ref()
                 .and_then(|open| open.key_file.as_ref())
@@ -297,6 +335,7 @@ impl Facts {
             open,
             password_change: state.password_change(path),
             unsaved_behind_the_lock: state.holds_unsaved_changes_of(path),
+            asks_elsewhere: state.asks_about_the_file(path),
             touch_id_is_outdated: state.touch_id_is_outdated(path),
             sensor: touch_id::has_sensor(state),
             place,
@@ -324,7 +363,10 @@ impl Facts {
         let sync = open.map(|open| open.sync.as_ref());
         Page {
             name: self.name.clone(),
-            state: open.is_none().then(|| tr!("vault_settings.locked.state")),
+            state: match open {
+                Some(open) => tp!("vault_settings.entries", open.entries),
+                None => tr!("vault_settings.locked.state"),
+            },
             unlock: open.is_none().then(|| {
                 Row::new(tr!("vault_settings.locked.more"), &[Act::Unlock])
                     .result(self.password_result())
@@ -332,6 +374,7 @@ impl Facts {
             password: open
                 .filter(|open| open.has_password)
                 .map(|_| self.password()),
+            sheet: self.sheet(),
             key_file: open.and_then(|open| {
                 let path = open.key_file.as_deref()?;
                 Some(self.key_file(path, open.has_password))
@@ -422,12 +465,34 @@ impl Facts {
             .result(result)
     }
 
+    /// The sheet that the first start has promised to be here. It tells where
+    /// the vault is and has room for the master password, so there is none for
+    /// a vault that is not there or has no password.
+    fn sheet(&self) -> Option<Row> {
+        let is_there = match self.place {
+            Some(SyncProvider::ICloudDrive) => self.copy().is_some(),
+            _ => self.file_is_there,
+        };
+        let open = self.open.as_ref();
+        let has_password = open.is_none_or(|open| open.has_password);
+        let needs_a_key_file = open.is_some_and(|open| open.key_file.is_some());
+        let why = if self.sheet_is_for_icloud {
+            tr!("start.sheet.text_icloud")
+        } else {
+            tr!("start.sheet.text")
+        };
+        let key_file = needs_a_key_file.then(|| tr!("vault_settings.sheet.key_file"));
+        let row = Row::new(tr!("start.paper.title"), &[Act::PrintSheet]);
+        (is_there && has_password).then(|| row.about([why].into_iter().chain(key_file)))
+    }
+
     /// How the last change of the master password went.
-    fn password_result(&self) -> Option<SharedString> {
+    fn password_result(&self) -> Option<Note> {
         let has_the_old = self.sync().is_some_and(|sync| sync.old_password);
         let now = Now {
             locked: self.open.is_none(),
             unsaved_behind_the_lock: self.unsaved_behind_the_lock,
+            asks_elsewhere: self.asks_elsewhere,
             touch_id: self.stored.touch_id,
             touch_id_is_outdated: self.touch_id_is_outdated,
             sensor: self.sensor,
@@ -455,9 +520,9 @@ impl Facts {
     }
 
     fn key_file(&self, path: &Path, has_password: bool) -> Row {
-        let name = tr!("vault_settings.key_file.name", file = file_name(path));
+        let row = |acts| Row::new(tr!("vault_settings.key_file.name"), acts).file(file_name(path));
         if !self.key_file_is_there {
-            return Row::new(name, &[])
+            return row(&[])
                 .sign(Sign::Attention)
                 .about([tr!("vault_settings.key_file.gone")]);
         }
@@ -466,7 +531,7 @@ impl Facts {
         } else {
             tr!("vault_settings.key_file.needed")
         };
-        Row::new(name, &[Act::ShowKeyFile]).about([needed, tr!("vault_settings.key_file.copy")])
+        row(&[Act::ShowKeyFile]).about([needed, tr!("vault_settings.key_file.copy")])
     }
 
     fn not_synced(&self) -> Row {
@@ -687,7 +752,12 @@ impl Facts {
     }
 
     fn file(&self) -> Row {
-        let name = file_name(&self.path);
+        let mut name = file_name(&self.path);
+        // Nothing in it may be a sign that shows, and then the row needs a
+        // word.
+        if name.trim().is_empty() {
+            name = vault_name(&self.path);
+        }
         if self.file_is_there {
             Row::new(name, &[Act::ShowFile])
                 .about([tr!("vault_settings.file.folder", folder = self.folder)])
@@ -820,14 +890,15 @@ fn icons(icons: &VaultIcons) -> Row {
     }
     let result = match icons.download {
         FaviconDownloadStatus::Finished { succeeded, .. } if succeeded > 0 => {
-            Some(tp!("vault_settings.icons.found", succeeded))
+            let found = tp!("vault_settings.icons.found", succeeded);
+            Some(Note::of(Tone::Good, found))
         }
         FaviconDownloadStatus::Finished {
             total, unanswered, ..
         } if total > 0 && icons.missing > 0 => Some(if unanswered == 0 {
-            tr!("vault_settings.icons.none_found")
+            Note::plain(tr!("vault_settings.icons.none_found"))
         } else {
-            tr!("vault_settings.icons.no_answer")
+            Note::bad(tr!("vault_settings.icons.no_answer"))
         }),
         _ => None,
     };

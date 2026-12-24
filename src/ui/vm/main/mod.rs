@@ -56,7 +56,7 @@ pub use apart::Apart;
 pub use clock::{Reveal, RevealBy, SHOWN_BY_BUTTON, SHOWN_BY_KEY, Step, UNDO, Undo};
 pub use detail::{
     DetailVm, Does, Fact, FieldId, FieldValue, FieldVm, FirstStep, Lacks, LineStop, LineSystem,
-    LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction, Unsaved, field_name,
+    LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction, Unsaved,
 };
 pub use folders::{FolderPage, FolderRow, Goal, Holds, Naming, ToDelete};
 pub use index::{ListKind, Narrow, SignInField};
@@ -64,12 +64,13 @@ pub use landscape::SystemRole;
 pub use menu::{MenuCommand, Subject};
 pub use pages::{NamedVault, NoMatch, NothingSelected, Offered, Page, evening};
 pub use rows::{
-    ApartRow, Density, EXPIRES_SOON_DAYS, EndDoes, EntryRow, Expiry, KindCount, ListEnd, ListHead,
-    ListItem, ListVm, RowState, expiry,
+    ApartRow, EXPIRES_SOON_DAYS, EndDoes, EntryRow, Expiry, KindCount, ListEnd, ListHead, ListItem,
+    ListVm, RowState, expiry,
 };
 pub use rules::{CopyShown, EscState, EscStep, esc};
 pub use sidebar::{
-    Adds, EndSign, SidebarItem, SidebarRow, SidebarVm, SyncState, Zone, vaults_by_name,
+    Adds, EndSign, SidebarGroup, SidebarItem, SidebarRow, SidebarVm, SyncState, Zone,
+    vaults_by_name,
 };
 pub use update_hint::UpdateHint;
 
@@ -1075,6 +1076,11 @@ impl MainWindowVm {
     /// A folder that is gone, or is in the trash by now, is no place, and
     /// neither is a tag that no entry has any more.
     fn keep_place(&mut self, index: &Index, vault: &OpenVault<'_>) {
+        // It was there when the list was made that shows this state of it.
+        let shown = self.list.as_ref().map(|(key, _)| key);
+        if shown.is_some_and(|key| key.snapshot == index.id && key.place == self.place) {
+            return;
+        }
         let is_there = match &self.place {
             Place::Group(id) => index.folder(id).is_some(),
             Place::Tag(tag) => !vault.snapshot().entries_with_tag(tag).is_empty(),

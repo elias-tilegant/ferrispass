@@ -22,6 +22,7 @@ use crate::app::ConnectFlow;
 use crate::app::actions::CancelUnlock;
 use crate::sync::auth::DeviceCodeChallenge;
 use crate::sync::graph::DriveItemHit;
+use crate::tr;
 use crate::ui::app_shell::AppShell;
 use crate::ui::icons::AppIcon;
 use crate::ui::palette;
@@ -36,6 +37,19 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
         .connect_flow()
         .cloned()
         .unwrap_or(ConnectFlow::PickProvider);
+
+    // Another window can have brought another vault to the front since.
+    let state = shell.state().read(cx);
+    let about = state
+        .connects_for()
+        .filter(|vault| state.current_vault_path().as_deref() != Some(*vault))
+        .map(|vault| {
+            let vault = state.name_in_the_list(vault);
+            div()
+                .debug_selector(|| "connects-another-vault".into())
+                .text_sm()
+                .child(tr!("vault_settings.connect.for_vault", vault = vault))
+        });
 
     let (step_index, body) = match &flow {
         ConnectFlow::PickProvider => (1usize, render_pick_provider(cx)),
@@ -53,8 +67,8 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
             render_picking(shell, results, query, *loading, error.as_deref(), cx),
         ),
         ConnectFlow::Downloading => (3, render_downloading(cx)),
-        ConnectFlow::ICloudTransferring { message } => (3, render_icloud_transferring(message)),
-        ConnectFlow::Failed(msg) => (1, render_failed(msg, cx)),
+        ConnectFlow::ICloudTransferring { message, .. } => (3, render_icloud_transferring(message)),
+        ConnectFlow::Failed(msg) => (1, render_failed(msg, state.signs_in_again(), cx)),
     };
 
     div()
@@ -85,6 +99,7 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
                             step_index,
                             cx,
                         ))
+                        .children(about)
                         .child(body),
                 )
                 .child(footer(cx)),
@@ -645,7 +660,7 @@ fn render_downloading(_cx: &mut Context<AppShell>) -> AnyElement {
 
 // ---------------- Failure ----------------
 
-fn render_failed(msg: &str, cx: &mut Context<AppShell>) -> AnyElement {
+fn render_failed(msg: &str, signs_in_again: bool, cx: &mut Context<AppShell>) -> AnyElement {
     let msg_owned = msg.to_string();
     v_flex()
         .gap_4()
@@ -667,12 +682,10 @@ fn render_failed(msg: &str, cx: &mut Context<AppShell>) -> AnyElement {
                 .child(msg_owned),
         )
         .child(h_flex().gap_3().pt_2().child(secondary_button(
-            "Back",
-            "back-to-providers",
+            if signs_in_again { "Try again" } else { "Back" },
+            "connect-again",
             cx,
-            |state, cx| {
-                state.connect_flow_set(ConnectFlow::PickProvider, cx);
-            },
+            |state, cx| state.connect_again(cx),
         )))
         .into_any_element()
 }
@@ -761,6 +774,7 @@ fn secondary_button(
 ) -> AnyElement {
     div()
         .id(id)
+        .debug_selector(move || id.into())
         .h(px(30.))
         .px(px(14.))
         .rounded(px(6.))

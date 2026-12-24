@@ -11,6 +11,51 @@ use super::*;
 use crate::app::time::wall_clock;
 use crate::app::unlock::held::Unlocked;
 
+/// What a vault shows when it was just unlocked: everything in it.
+pub(super) struct FirstLook {
+    pub selection: LibrarySelection,
+    pub selected_entry_id: Option<String>,
+    pub visible_entries: Rc<Vec<VaultEntry>>,
+    pub selected_strength: Option<StrengthReport>,
+}
+
+impl FirstLook {
+    pub fn at(document: &VaultDocument) -> Self {
+        let snapshot = document.snapshot();
+        let selection = LibrarySelection::Group(snapshot.root.id.clone());
+        let selected_entry_id = snapshot.root.entries.first().map(|entry| entry.id.clone());
+        let entries = entries_for_selection(snapshot, &selection, "", &HashMap::new());
+        let visible_entries = Rc::new(entries);
+        let selected_strength = selected_entry_id
+            .as_deref()
+            .and_then(|id| document.strength_for_entry(id));
+        Self {
+            selection,
+            selected_entry_id,
+            visible_entries,
+            selected_strength,
+        }
+    }
+}
+
+impl UnlockPrompt {
+    pub(crate) fn new(
+        path: &Path,
+        keyfile: Option<PathBuf>,
+        error: Option<UnlockFailure>,
+        kdf_confirmation: Option<KdfCost>,
+    ) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            file_name: file_name(path),
+            display_path: path.display().to_string(),
+            keyfile,
+            error,
+            kdf_confirmation,
+        }
+    }
+}
+
 impl AppState {
     pub fn set_unlock_keyfile(&mut self, keyfile: Option<PathBuf>, cx: &mut Context<Self>) {
         if let VaultStatus::AwaitingPassword {
@@ -136,18 +181,12 @@ impl AppState {
         self.vault = match result {
             Ok((document, held)) => {
                 held_session = held;
-                let snapshot = document.snapshot();
-                let selection = LibrarySelection::Group(snapshot.root.id.clone());
-                let selected_entry_id = snapshot.root.entries.first().map(|entry| entry.id.clone());
-                let visible_entries = Rc::new(entries_for_selection(
-                    snapshot,
-                    &selection,
-                    "",
-                    &HashMap::new(),
-                ));
-                let selected_strength = selected_entry_id
-                    .as_deref()
-                    .and_then(|id| document.strength_for_entry(id));
+                let FirstLook {
+                    selection,
+                    selected_entry_id,
+                    visible_entries,
+                    selected_strength,
+                } = FirstLook::at(&document);
 
                 opened_path = Some(path.clone());
                 opened_session_id = Some(held.unwrap_or_else(VaultSessionId::next));
@@ -183,6 +222,11 @@ impl AppState {
             },
         };
         self.active_vault_session_id = opened_session_id;
+        if let Some(opened) = &opened_path
+            && !matches!(self.biometric_attempt, BiometricAttempt::InFlight { .. })
+        {
+            self.count_typed_unlock(opened, cx);
+        }
         // Either branch ends the in-flight Touch ID attempt for this
         // path: on success the unlock screen is gone anyway, on
         // failure we replace any stale BiometricAttempt::Error with
@@ -227,6 +271,10 @@ impl AppState {
     /// and we don't want a transient disk error to surface as a UI toast.
     pub(super) fn push_recent(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         recents::push_front_in(&mut self.recents, path, recents::MAX_RECENTS);
+        self.save_recents(cx);
+    }
+
+    pub(super) fn save_recents(&self, cx: &mut Context<Self>) {
         let snapshot = recents::RecentVaults {
             entries: self.recents.clone(),
         };
@@ -272,14 +320,12 @@ impl AppState {
                 path,
                 keyfile,
                 error,
-            } => Some(UnlockPrompt {
-                path: path.clone(),
-                file_name: file_name(path),
-                display_path: path.display().to_string(),
-                keyfile: keyfile.clone(),
-                error: *error,
-                kdf_confirmation: self.kdf_confirmation_for_pending(),
-            }),
+            } => Some(UnlockPrompt::new(
+                path,
+                keyfile.clone(),
+                *error,
+                self.kdf_confirmation_for_pending(),
+            )),
             _ => None,
         }
     }

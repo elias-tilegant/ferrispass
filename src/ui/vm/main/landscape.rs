@@ -17,7 +17,7 @@
 //! several lines. That shows too little, and it must not become a wrong claim:
 //! before a role is called missing, [`stops`] looks at the other folders too.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use gpui::SharedString;
 
@@ -124,32 +124,28 @@ fn named(system: &System) -> Option<String> {
 /// the systems nothing ties to a line, in the order they came. Lines of
 /// different folders never mix; the folders keep the order they came in.
 pub fn lines(systems: &[System]) -> Vec<Line> {
-    // Which named lines the second rule leads to, per folder.
-    let mut leads: BTreeMap<(&str, (String, String)), Vec<String>> = BTreeMap::new();
+    // The named line the second rule leads to, per folder, and `None` where
+    // there are several.
+    let mut leads: BTreeMap<(&str, (String, String)), Option<String>> = BTreeMap::new();
     for system in systems {
         if let (Some(name), Some(alike)) = (named(system), alike(system)) {
-            let names = leads.entry((system.folder.as_ref(), alike)).or_default();
-            if !names.contains(&name) {
-                names.push(name);
-            }
+            let folder = system.folder.as_ref();
+            let lead = leads.entry((folder, alike)).or_insert(Some(name.clone()));
+            lead.take_if(|only| *only != name);
         }
     }
 
-    let mut folders: Vec<&str> = Vec::new();
+    // The folders by their place in the order they came in.
+    let mut folders: HashMap<&str, usize> = HashMap::new();
     let mut groups: BTreeMap<(usize, Bond), Vec<usize>> = BTreeMap::new();
     for (at, system) in systems.iter().enumerate() {
         let folder = system.folder.as_ref();
-        let place = folders
-            .iter()
-            .position(|known| *known == folder)
-            .unwrap_or_else(|| {
-                folders.push(folder);
-                folders.len() - 1
-            });
+        let next = folders.len();
+        let place = *folders.entry(folder).or_insert(next);
         let bond = match (named(system), alike(system)) {
             (Some(name), _) => Bond::Named(name),
-            (None, Some(alike)) => match leads.get(&(folder, alike.clone())).map(Vec::as_slice) {
-                Some([only]) => Bond::Named(only.clone()),
+            (None, Some(alike)) => match leads.get(&(folder, alike.clone())) {
+                Some(Some(only)) => Bond::Named(only.clone()),
                 _ => Bond::Alike(alike.0, alike.1),
             },
             (None, None) => Bond::Alone(at),

@@ -35,6 +35,7 @@ use gpui::{
 
 use super::super::AccessibilityId;
 use super::super::button::{ClickHandler, PRESSED_OPACITY, voiceover_press};
+use super::super::focus_ring::is_here;
 use super::super::keycap::{keys_text, parse_keys};
 use super::EntryShape;
 use super::name::{CutValue, tip};
@@ -190,7 +191,7 @@ impl Press {
 /// again, so a press that starts on a control and ends beside it would click
 /// the row around it. `focus` gets the focus, as it does by itself without
 /// this: the control's own, or that of the zone it stands in.
-pub(super) fn keep_press<E: gpui::InteractiveElement>(
+pub(in crate::ui::ds::components) fn keep_press<E: gpui::InteractiveElement>(
     control: E,
     focus: impl Into<Option<FocusHandle>>,
 ) -> E {
@@ -228,8 +229,18 @@ pub(in crate::ui::ds::components) fn inside_ring(color: Hsla, radius: Option<f32
     inner_ring(color, radius).top_0().left_0().size_full()
 }
 
+/// The same around a row something is dragged over, which does not have the
+/// keyboard.
+pub(super) fn inside_edge(color: Hsla, radius: Option<f32>) -> Div {
+    inner_edge(color, radius).top_0().left_0().size_full()
+}
+
 /// The same ring without a place: the caller says where its four sides are.
 pub(super) fn inner_ring(color: Hsla, radius: Option<f32>) -> Div {
+    inner_edge(color, radius).child(is_here())
+}
+
+fn inner_edge(color: Hsla, radius: Option<f32>) -> Div {
     div()
         .debug_selector(|| "fp-focus-ring-inside".into())
         .absolute()
@@ -243,6 +254,12 @@ pub(super) fn inner_ring(color: Hsla, radius: Option<f32>) -> Div {
 
 /// The focus ring of a button, outside it with a gap of 1.
 pub(in crate::ui::ds::components) fn outside_ring(color: Hsla, radius: Option<f32>) -> Div {
+    outside_edge(color, radius).child(is_here())
+}
+
+/// The same around something that is wrong and does not have the keyboard. No
+/// page scrolls there for it.
+pub(in crate::ui::ds::components) fn outside_edge(color: Hsla, radius: Option<f32>) -> Div {
     let outset = dimension::FOCUS_GAP + dimension::FOCUS_WIDTH;
     div()
         .debug_selector(|| "fp-focus-ring".into())
@@ -257,6 +274,18 @@ pub(in crate::ui::ds::components) fn outside_ring(color: Hsla, radius: Option<f3
             Some(radius) => this.rounded(px(radius + outset)),
             None => this.rounded_full(),
         })
+}
+
+/// The same around a field with an edge of its own, which is inside of it.
+/// The edge has to go meanwhile, or the two stand side by side.
+pub(in crate::ui::ds::components) fn ring_instead_of_edge(color: Hsla, radius: f32) -> Div {
+    div()
+        .absolute()
+        .top(px(-1.))
+        .left(px(-1.))
+        .right(px(-1.))
+        .bottom(px(-1.))
+        .child(outside_ring(color, Some(radius)))
 }
 
 /// `name` and the keys that do the same, for a tooltip.
@@ -467,6 +496,7 @@ pub struct QuietVerb {
     tone: VerbTone,
     on: Underlay,
     keys: Option<&'static str>,
+    keys_unseen: bool,
     icon: Option<FpIcon>,
     chevron: Option<FpIcon>,
     expanded: Option<bool>,
@@ -474,9 +504,15 @@ pub struct QuietVerb {
     narrow: bool,
     wordless: bool,
     busy: bool,
+    ringed: bool,
+    rings_for_any_focus: bool,
 }
 
 impl QuietVerb {
+    /// The room at both sides of the word, in points. Where the word stands at
+    /// the edge of a page, this much hangs over.
+    pub const PADDING: f32 = dimension::SPACE_8;
+
     /// `label` is also the name VoiceOver reads.
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self {
@@ -485,6 +521,7 @@ impl QuietVerb {
             tone: VerbTone::Secondary,
             on: Underlay::Entry,
             keys: None,
+            keys_unseen: false,
             icon: None,
             chevron: None,
             expanded: None,
@@ -492,6 +529,8 @@ impl QuietVerb {
             narrow: false,
             wordless: false,
             busy: false,
+            ringed: false,
+            rings_for_any_focus: false,
         }
     }
 
@@ -523,6 +562,20 @@ impl QuietVerb {
         self
     }
 
+    /// Draws the focus ring without the focus, for a picture of it.
+    pub fn ringed(mut self, ringed: bool) -> Self {
+        self.ringed = ringed;
+        self
+    }
+
+    /// The ring shows whenever the verb has the focus, also after a click:
+    /// something brought the focus here that the pointer did not ask for, and
+    /// Return would take an answer nobody sees.
+    pub(super) fn rings_for_any_focus(mut self) -> Self {
+        self.rings_for_any_focus = true;
+        self
+    }
+
     pub fn tone(mut self, tone: VerbTone) -> Self {
         self.tone = tone;
         self
@@ -540,6 +593,13 @@ impl QuietVerb {
         self
     }
 
+    /// Where the narrow bar of the editor has no room for the keys. VoiceOver
+    /// reads them all the same.
+    pub(super) fn keys_unseen(mut self) -> Self {
+        self.keys_unseen = true;
+        self
+    }
+
     /// A glyph before the word.
     pub fn icon(mut self, icon: FpIcon) -> Self {
         self.icon = Some(icon);
@@ -552,8 +612,8 @@ impl QuietVerb {
         self
     }
 
-    /// An arrow out of a box: the verb opens another app, such as the browser.
-    pub fn leaves(mut self) -> Self {
+    /// An arrow out of a box: the verb opens another program.
+    pub fn leads_out(mut self) -> Self {
         self.chevron = Some(FpIcon::OpenExternal);
         self
     }
@@ -598,6 +658,8 @@ impl QuietVerb {
 
     /// The verb as it is drawn, with its node.
     pub(super) fn build(mut self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+        let focused = self.press.focus_or_own(window, cx).is_focused(window);
+        let shows_ring = self.ringed || (self.rings_for_any_focus && focused);
         let colors = cx.ds().colors;
         let (secondary, primary) = self.on.ink(colors);
         let ink = match self.tone {
@@ -626,9 +688,9 @@ impl QuietVerb {
             (None, self.short)
         };
         // The keys take room as well, so a verb without its word loses them.
-        let shown_keys = keys.clone().filter(|_| !self.wordless);
-        let whole =
-            (self.wordless || short.is_some()).then(|| with_keys(&self.press.name, keys.as_ref()));
+        let shown_keys = keys.clone().filter(|_| !self.wordless && !self.keys_unseen);
+        let whole = (self.wordless || short.is_some() || self.keys_unseen)
+            .then(|| with_keys(&self.press.name, keys.as_ref()));
         let label = short.unwrap_or_else(|| self.press.name.clone());
         let drawn = |icon, size| {
             glyph(icon, size)
@@ -646,7 +708,7 @@ impl QuietVerb {
             .items_center()
             .gap(u(dimension::SPACE_6))
             .h(u(height))
-            .px(u(dimension::SPACE_8))
+            .px(u(QuietVerb::PADDING))
             .rounded(px(radius))
             .whitespace_nowrap()
             .map(|this| {
@@ -664,18 +726,16 @@ impl QuietVerb {
             .children((!self.wordless).then(|| CutValue::at_end(label).or(fewer)))
             // The chevron stands 2 closer than a word would, on both sides.
             // Its box is that much smaller: a negative margin would be left
-            // out of the width the verb asks for. The arrow out of a box is
-            // wider than a chevron and ends with its own.
+            // out of the width the verb asks for.
             .children(self.chevron.map(|icon| {
-                let width = if icon == FpIcon::OpenExternal {
-                    10.
-                } else {
-                    dimension::SPACE_8
-                };
+                if icon == FpIcon::OpenExternal {
+                    // This one fills its box.
+                    return div().flex_none().child(drawn(icon, IconSize::Chip12));
+                }
                 div()
                     .flex_none()
                     .relative()
-                    .w(u(width))
+                    .w(u(dimension::SPACE_8))
                     .h(u(dimension::SPACE_12))
                     .child(
                         drawn(icon, IconSize::Chip12)
@@ -707,7 +767,7 @@ impl QuietVerb {
                 .when_some(keys, |this, keys| this.aria_keyshortcuts(keys))
                 .when_some(self.expanded, |this, open| this.aria_expanded(open)),
         )
-        .children(ringed.then(|| outside_ring(focus, Some(radius))))
+        .children((ringed || shows_ring).then(|| outside_ring(focus, Some(radius))))
     }
 }
 

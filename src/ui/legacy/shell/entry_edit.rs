@@ -12,6 +12,7 @@ use crate::keepass::{
     repository::UNTITLED,
 };
 use crate::tr;
+use crate::ui::widgets::line;
 
 #[cfg(test)]
 mod tests;
@@ -89,6 +90,15 @@ pub struct EntryEdit {
 }
 
 impl EntryEdit {
+    /// The other values of secrets have dots again.
+    pub fn cover_other_values(&mut self) {
+        for asked in &mut self.asked {
+            asked.shown = false;
+        }
+    }
+}
+
+impl EntryEdit {
     pub fn asked(&self) -> &[Asked] {
         &self.asked
     }
@@ -151,7 +161,7 @@ impl AppShell {
             EntryField::Url => &self.new_entry_url_input,
             EntryField::Notes => &self.new_entry_notes_input,
             EntryField::OneTimeCode => &self.new_entry_otp_input,
-            EntryField::Extra(_) | EntryField::Folder => return None,
+            EntryField::Extra(_) | EntryField::Expires | EntryField::Folder => return None,
         })
     }
 
@@ -225,14 +235,16 @@ impl AppShell {
             password: text(EntryField::Password),
             url: text(EntryField::Url).to_string(),
             notes: text(EntryField::Notes).to_string(),
-            // The editor does not show the tags.
+            // The editor shows neither tags nor expiry nor files.
             tags: opened.fields().tags.clone(),
+            expires: opened.fields().expires,
             otp: text(EntryField::OneTimeCode),
             custom_fields: self
                 .typed_rows(cx)
                 .into_iter()
                 .map(|(_, row)| row)
                 .collect(),
+            files: opened.fields().files.clone(),
         }
     }
 
@@ -400,7 +412,7 @@ impl AppShell {
         let folder = |id: &Option<String>| -> Option<String> {
             let browser = self.state.read(cx).vault_browser()?;
             let group = browser.snapshot.find_group(id.as_deref()?)?;
-            Some(group.name.clone())
+            Some(line(&group.name))
         };
         if !done.wrote() {
             return None;
@@ -612,7 +624,7 @@ impl AppShell {
             browser
                 .snapshot
                 .find_group(group_id)
-                .map(|group| group.name.clone())
+                .map(|group| line(&group.name))
         })
     }
 }

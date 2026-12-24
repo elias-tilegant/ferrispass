@@ -64,6 +64,8 @@ glyphs! {
     TypeWeb => "type-web",
     TypeServer => "type-server",
     TypeNote => "type-note",
+    TypeWifi => "type-wifi",
+    TypeCard => "type-card",
     // Vaults and the lock. The shell with a keyhole is the lock; a vault of
     // one's own is the shell without one.
     VaultPersonal => "vault-personal",
@@ -95,6 +97,8 @@ glyphs! {
     EyeOff => "eye-off",
     OpenExternal => "open-external",
     Plus => "plus",
+    Minus => "minus",
+    Undo => "undo",
     Check => "check",
     Close => "close",
     More => "more",
@@ -112,6 +116,8 @@ glyphs! {
     Update => "update",
     Key => "key",
     Link => "link",
+    Message => "message",
+    Mac => "mac",
     // The print of a version, filled.
     PrintTriangle => "print-triangle",
     PrintCircle => "print-circle",
@@ -143,8 +149,8 @@ pub fn all() -> &'static [FpIcon] {
     FpIcon::ALL
 }
 
-/// The three sizes a glyph is drawn at, in points at text size 13. They grow
-/// with the text size like everything else.
+/// The sizes a glyph is drawn at, in points at text size 13. They grow with
+/// the text size like everything else.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconSize {
     /// In chips and badges only.
@@ -153,6 +159,13 @@ pub enum IconSize {
     Standard16,
     /// On the lock screen, in onboarding and on large buttons.
     Large20,
+    /// On a door of the first start.
+    Door22,
+    /// The die and the eye beside the five words.
+    Words24,
+    /// The file on the area it is dragged to, and the chest on the last page
+    /// of the first start.
+    Drop32,
 }
 
 impl IconSize {
@@ -161,6 +174,9 @@ impl IconSize {
             Self::Chip12 => 12.0,
             Self::Standard16 => 16.0,
             Self::Large20 => 20.0,
+            Self::Door22 => 22.0,
+            Self::Words24 => 24.0,
+            Self::Drop32 => 32.0,
         }
     }
 }

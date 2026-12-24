@@ -81,6 +81,27 @@ impl AppShell {
         self.cancel_waiting_code(cx);
     }
 
+    /// Covers every secret this window shows, for the picture the Dock keeps
+    /// of it. They are all still there, and their eyes show them again.
+    pub(crate) fn cover_secrets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.revealed_entry_id = None;
+        if let Some(view) = &self.main_view {
+            view.update(cx, |view, cx| view.cover_secrets(cx));
+        }
+        let own = self.new_entry_custom_fields.iter();
+        let own = own.filter(|row| row.protected).map(|row| &row.value_input);
+        let fields = [
+            &self.password_input,
+            &self.new_entry_password_input,
+            &self.new_entry_otp_input,
+        ];
+        for field in fields.into_iter().chain(own) {
+            field.update(cx, |field, cx| field.set_masked(true, window, cx));
+        }
+        self.entry_edit.cover_other_values();
+        cx.notify();
+    }
+
     /// Moves the focus into the vault search. Since GPUI Kit 0.7 a text field
     /// passes Cmd+F on to the shell, so this also runs from inside a field; that
     /// is intended, Cmd+F always searches. While an overlay is open the search

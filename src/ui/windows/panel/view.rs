@@ -110,6 +110,7 @@ use crate::ui::vm::panel::{
 };
 
 use super::super::press::{Began, Presses};
+use super::super::settings;
 use super::locked::Locked;
 use super::parts::{
     CodeTime, CopyHandler, action_bar, assemble_preview, missing, page, preview, search_group,
@@ -692,7 +693,15 @@ impl PanelView {
 
     /// Cmd+, in the open and in the locked panel.
     fn on_settings(&mut self, _: &PanelSettings, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_in_app(InApp::Opening(Box::new(OpenSettings)), window, cx);
+        self.settings(window, cx);
+    }
+
+    fn settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if settings::open_beside_the_new_window(None, cx) {
+            self.close(window, cx);
+        } else {
+            self.show_in_app(InApp::Opening(Box::new(OpenSettings)), window, cx);
+        }
     }
 
     /// Cmd+N while a vault is open: the main window, with a new entry.
@@ -860,9 +869,7 @@ impl PanelView {
                 self.show_in_app(InApp::Opening(Box::new(GeneratePassword)), window, cx);
             }
             CommandId::APP_OPEN => self.show_in_app(InApp::AsItIs, window, cx),
-            CommandId::APP_SETTINGS => {
-                self.show_in_app(InApp::Opening(Box::new(OpenSettings)), window, cx);
-            }
+            CommandId::APP_SETTINGS => self.settings(window, cx),
             CommandId::APP_LOCK_ALL => Self::lock_all(cx),
             CommandId::PANEL_CLOSE => self.close(window, cx),
             _ => {}
@@ -1146,7 +1153,6 @@ impl PanelView {
         let context = launch::LaunchContext {
             entry: &entry,
             password: password.as_deref().map(String::as_str),
-            custom_fields: &entry.custom_fields,
         };
         match super::sign_in(&self.state, target, context, cx) {
             Ok(()) => {
