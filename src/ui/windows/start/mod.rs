@@ -49,8 +49,7 @@ use crate::ui::ds::a11y_prefs;
 use crate::ui::ds::components::main_window::{EntryShape, MainAction, QuietVerb};
 use crate::ui::ds::components::start::{DropArea, StartFrame};
 use crate::ui::ds::{ActiveTokens as _, DsTokens};
-use crate::ui::vm::panel::display_untrusted;
-use crate::ui::vm::start::name_of_the_vault;
+use crate::ui::vm::panel::{display_untrusted, vault_name};
 use crate::ui::widgets::secret_input::SecretInput;
 use crate::ui::windows::{input, main};
 
@@ -821,7 +820,7 @@ impl StartView {
             return None;
         }
         let vault = self.state.read(cx).current_vault_path()?;
-        Some(name_of_the_vault(&vault))
+        Some(vault_name(&vault))
     }
 
     /// Whether the way back from this page is the main window.

@@ -8,7 +8,7 @@ use super::services::lock::{self, LockReason};
 use super::services::settings::SettingsStore;
 use super::services::terminal_command;
 use super::state::QuitWaits;
-use crate::platform::minimized;
+use crate::platform::{activation, minimized};
 use crate::tr;
 use crate::ui::windows::start;
 
@@ -282,18 +282,23 @@ pub(crate) fn notify_main_window(
 }
 
 /// Says why nobody can quit or close `window` yet, in the main window. That one
-/// comes to the front for it: the settings can lie over it, and whoever tries
-/// again without having read that loses something. The window of the first start
-/// has no place for such words, so the main one opens beside it.
+/// comes to the front for it: the settings can lie over it, or another app
+/// while somebody presses the red button. Whoever tries again without having
+/// read that loses something. The window of the first start has no place for
+/// such words, so the main one opens beside it.
 fn say_what_holds_it_back(window: Option<&mut Window>, message: SharedString, cx: &mut App) {
     let start = start::handle(cx);
     if let Some(window) = window.filter(|window| Some(window.window_handle()) != start) {
         window.activate_window();
+        activation::come_forward(cx);
         window.push_notification(message, cx);
         return;
     }
     cx.defer(move |cx| {
-        start::with_the_main_window(cx, |cx| notify_main_window(None, message, cx));
+        start::with_the_main_window(cx, |cx| {
+            activation::come_forward(cx);
+            notify_main_window(None, message, cx);
+        });
     });
 }
 

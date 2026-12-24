@@ -189,6 +189,17 @@ impl AppState {
         }
     }
 
+    /// The same for what is known before anything has begun. The dialog for a
+    /// file stays open for as long as somebody likes. If something else is being
+    /// connected by then, that goes on.
+    fn cannot_connect(&mut self, why: String) {
+        if matches!(self.connect_flow, None | Some(ConnectFlow::ICloudActions)) {
+            self.connecting_failed(why);
+        } else {
+            self.leave_pending_notice(why);
+        }
+    }
+
     fn say_what_stayed(
         &mut self,
         deleted: gpui::Task<Option<String>>,
@@ -693,7 +704,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if self.is_unlocked_path(&local_path) {
-            self.connecting_failed("That local vault is already open.".into());
+            self.cannot_connect("That local vault is already open.".into());
             cx.notify();
             return;
         }
@@ -701,7 +712,7 @@ impl AppState {
             .parent()
             .is_some_and(crate::sync::icloud::is_icloud_item)
         {
-            self.connecting_failed(
+            self.cannot_connect(
                 "Choose a local destination outside iCloud Drive; FerrisPass keeps a separate working copy."
                     .into(),
             );
@@ -774,7 +785,8 @@ impl AppState {
         let Some(session) = self.sync_session_for(&local_path) else {
             return;
         };
-        if self.has_sync_binding_for(&local_path) || self.is_being_connected(&local_path) {
+        // It can have got a new sign-in while somebody chose the place.
+        if self.has_sync_binding_for(&local_path) || self.connects_for() == Some(&*local_path) {
             return;
         }
         // The page that offered it is about the vault in front. When another
@@ -788,7 +800,7 @@ impl AppState {
         }
         if crate::sync::icloud::is_icloud_item(&local_path) {
             let vault = self.name_in_the_list(&local_path);
-            self.connecting_failed(
+            self.cannot_connect(
                 crate::tr!("vault_settings.connect.already_there", vault = vault).into(),
             );
             cx.notify();
@@ -917,6 +929,10 @@ impl AppState {
         let path = config.local_path.clone();
         let Some(session) = self.sync_session_for(&path) else {
             self.give_up_connection();
+            if matches!(self.overlay, Overlay::Connect) {
+                self.overlay = Overlay::None;
+            }
+            cx.notify();
             return;
         };
         let generation = self.connect_operations.advance();

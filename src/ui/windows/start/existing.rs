@@ -29,7 +29,7 @@ use crate::ui::ds::components::{Button, CapsuleField, Ferris, NoteTone, field_no
 use crate::ui::ds::motion::{self, Input};
 use crate::ui::ds::typography::u;
 use crate::ui::vm::lock::{Ask, CostOnScreen, Facts, Progress, Sensor, Stage, Way};
-use crate::ui::vm::panel::display_untrusted;
+use crate::ui::vm::panel::{display_untrusted, vault_name};
 use crate::ui::vm::start as vm;
 use crate::ui::widgets::secret_input::SecretInput;
 
@@ -330,7 +330,7 @@ impl StartView {
             saved_password_outdated: false,
             vault: prompt
                 .as_ref()
-                .map(|prompt| vm::name_of_the_vault(&prompt.path))
+                .map(|prompt| vault_name(&prompt.path))
                 .unwrap_or_default(),
             wrong_passwords: self.lock.wrong_passwords,
             password_wanted: true,
@@ -349,7 +349,7 @@ impl StartView {
         let opened = self.service.read(cx).opened();
         let through_a_copy = opened.is_some_and(|opened| opened != file);
         let (title, lead) = if joined {
-            (vm::name_of_the_vault(&file), tr!("join.its_password"))
+            (vault_name(&file), tr!("join.its_password"))
         } else {
             (
                 display_untrusted(file_name(&file)),

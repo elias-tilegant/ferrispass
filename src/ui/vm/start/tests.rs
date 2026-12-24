@@ -179,7 +179,7 @@ fn a_name_that_cannot_be_shown_leaves_no_hole() {
     let folders = Folders::new("/Users/anna".into(), true);
     let file = Path::new("/Users/anna/\u{202e}/\u{202e}.kdbx");
     assert_eq!(german(|| way(file, &folders)), "Benutzerordner");
-    assert_eq!(name_of_the_vault(file), ".kdbx");
+    assert_eq!(german(|| vault_name(file)), "Tresor ohne Namen");
     let said = german(|| new_file_sentence(file, &folders));
     assert_eq!(said, "„.kdbx“ liegt dann in einem Ordner ohne Namen.");
     let mut start = start();

@@ -721,7 +721,7 @@ fn the_search_for_the_vault_can_be_tried_again(cx: &mut TestAppContext) {
 /// has no text for an IT, and Return signs in once more.
 #[gpui::test]
 fn a_refusal_without_an_organization_has_nothing_to_copy(cx: &mut TestAppContext) {
-    http::fake::serve(|request| {
+    let _server = http::fake::serve(|request| {
         if request.url.contains("devicecode") {
             let code = r#"{"user_code": "KTRW4HPQ", "device_code": "d", "interval": 5,
                 "expires_in": 900, "verification_uri": "https://microsoft.com/devicelogin"}"#;

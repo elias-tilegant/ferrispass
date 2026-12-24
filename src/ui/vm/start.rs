@@ -50,13 +50,6 @@ fn folder_name(start: Start, depth: usize, name: &str) -> SharedString {
     }
 }
 
-/// The name of the vault, or of the file if nothing of the other can be shown.
-pub fn name_of_the_vault(file: &Path) -> SharedString {
-    Some(vault_name(file))
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| name_of_the_file(file))
-}
-
 fn name_of_the_file(file: &Path) -> SharedString {
     display_untrusted(&file.file_name().unwrap_or_default().to_string_lossy())
 }
@@ -385,7 +378,7 @@ pub fn sheet_page(start: &FirstStart) -> Option<SheetPage> {
         } else {
             tr!("start.sheet.text")
         },
-        slip_vault: tr!("start.sheet.slip.vault", vault = name_of_the_vault(file)),
+        slip_vault: tr!("start.sheet.slip.vault", vault = vault_name(file)),
         slip_file: name_of_the_file(file),
         slip_way: way(file, folders),
         to_copy: start.has_secret_to_copy().then(|| match start.takes_own() {
@@ -455,7 +448,7 @@ pub fn ready_page(start: &FirstStart, touch_id_later: bool, is_locked: bool) -> 
     Some(match start.vault()? {
         Vault::New { file } => {
             let folders = start.folders();
-            let vault = name_of_the_vault(file);
+            let vault = vault_name(file);
             ReadyPage {
                 title: tr!("start.ready.made"),
                 text: match (folders.way_to(file).0, start.place()) {

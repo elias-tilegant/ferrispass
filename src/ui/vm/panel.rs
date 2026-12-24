@@ -1994,14 +1994,15 @@ fn turns_direction(c: char) -> bool {
     )
 }
 
-/// The vault's name without `.kdbx`, as the panel shows it.
+/// The vault's name without `.kdbx`, as the windows show it. The name of a file
+/// can have nothing in it that shows, and a row without a name cannot be drawn.
 pub fn vault_name(path: &Path) -> SharedString {
-    display_untrusted(
-        &path
-            .file_stem()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-    )
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    let name = display_untrusted(&name);
+    if name.trim().is_empty() {
+        return tr!("main.place.unnamed_vault");
+    }
+    name
 }
 
 /// The address the panel may open for an entry: http and https only, and
@@ -2025,6 +2026,14 @@ pub fn web_url(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_vault_has_a_name_whatever_its_file_is_called() {
+        for file in ["\u{202e}.kdbx", " \u{7}.kdbx", "  .kdbx", ""] {
+            assert_eq!(vault_name(Path::new(file)), "Untitled vault", "{file:?}");
+        }
+        assert_eq!(vault_name(Path::new("/a/ Work.kdbx")), " Work");
+    }
 
     #[test]
     fn only_http_and_https_addresses_open() {

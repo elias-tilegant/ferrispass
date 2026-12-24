@@ -402,6 +402,7 @@ impl MainView {
         let was = std::mem::replace(&mut self.session, session);
         let same = matches!((was, session), (Some(was), Some(is)) if was.same_session(is));
         let picked = !same && self.vm.wants_vault().is_some();
+        let clicked = picked && self.noticed.clicked;
         if was.is_some() && !same {
             // Locked, or another unlocked vault took its place at once.
             self.forget(window, cx);
@@ -416,6 +417,7 @@ impl MainView {
             // looked after: no secret, no menu, no copy that waits.
             self.hide_secrets(cx);
             self.close_menu(window, cx);
+            self.security.close(window, cx);
         }
         if let Some(id) = &asked {
             self.vm
@@ -423,6 +425,9 @@ impl MainView {
         }
         // What somebody asked to see is no surprise.
         self.bring_up_to_date(asked.is_some() || picked, window, cx);
+        if clicked {
+            self.noticed.rests.for_the_mouse();
+        }
         self.search_follows(window, cx);
         if asked.is_some() {
             self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
@@ -451,7 +456,7 @@ impl MainView {
         if self.carrying.take().is_some() {
             self.vm.fold_back();
         }
-        self.security.close(window, cx);
+        self.security.forget_the_day(window, cx);
         if let Some(field) = &self.naming {
             field
                 .input
@@ -499,7 +504,7 @@ impl MainView {
             covered: _,
             rested,
             assistive: _,
-            security: _,
+            security,
             sidebar_pane,
             list_pane,
             rows_pane,
@@ -518,6 +523,7 @@ impl MainView {
         (*led_by_a_key, *keys_came_to_the_list) = Default::default();
         (*settled, *noticed, *rested) = (Settled::default(), Noticed::default(), true);
         (*flash, *ends, *told_ends, *rest) = Default::default();
+        security.ends = None;
         search.update(cx, |search, cx| search.set_value("", window, cx));
         sidebar_pane.update(cx, |sidebar, _| sidebar.forget());
         list_pane.update(cx, |list, _| list.forget());

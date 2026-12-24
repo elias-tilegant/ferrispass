@@ -61,7 +61,7 @@ impl Bench {
     }
 
     fn main_says(&self, cx: &mut TestAppContext, words: &str) -> bool {
-        let said = heard::in_a_frame(&mut self.main(cx));
+        let said = heard::again(&mut self.main(cx));
         let mut texts = said.iter().flat_map(Heard::texts);
         texts.any(|text| text.contains(words))
     }

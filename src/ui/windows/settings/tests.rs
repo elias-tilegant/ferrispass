@@ -25,7 +25,7 @@ use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::keepass::VaultDocument;
 use crate::platform::secure_input::OsStatus;
 use crate::platform::secure_input::fake::{self as secure_input, Fake, FakeApi};
-use crate::platform::{finder, login_item};
+use crate::platform::{activation, finder, login_item};
 use crate::ui::ds::components::main_window::heard::{self, Heard};
 use crate::ui::ds::tokens::TEXT_SIZE_LARGE;
 use crate::ui::vm::settings::new_password::{self, Field};
@@ -199,7 +199,7 @@ pub(crate) fn typed(cx: &mut TestAppContext) -> String {
 
 /// Everything VoiceOver gets of the next frame.
 fn said(cx: &mut TestAppContext) -> Vec<Heard> {
-    heard::in_a_frame(&mut see(cx))
+    heard::again(&mut see(cx))
 }
 
 fn says(cx: &mut TestAppContext, words: &str) -> bool {
@@ -1018,8 +1018,10 @@ fn a_warning_of_the_main_window_comes_to_the_front(cx: &mut TestAppContext) {
         cx.run_until_parked();
         app.open(cx, None);
         assert!(!app.main_is_in_front(cx));
+        activation::fake::came_forward();
         go(cx);
         assert!(app.main_is_in_front(cx));
+        assert!(activation::fake::came_forward(), "also of another app");
         assert!(app.is_unlocked(cx, "Work"));
         // Escape twice gives the entry up.
         for _ in 0..2 {

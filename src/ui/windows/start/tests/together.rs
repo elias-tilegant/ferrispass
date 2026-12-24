@@ -100,7 +100,7 @@ pub(super) fn notices(cx: &mut TestAppContext, window: AnyWindowHandle) -> usize
 }
 
 fn says(cx: &mut TestAppContext, window: AnyWindowHandle, words: &str) -> bool {
-    let said = heard::in_a_frame(&mut VisualTestContext::from_window(window, cx));
+    let said = heard::again(&mut VisualTestContext::from_window(window, cx));
     let mut texts = said.iter().flat_map(Heard::texts);
     texts.any(|text| text.contains(words))
 }

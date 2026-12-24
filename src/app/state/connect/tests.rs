@@ -253,11 +253,18 @@ fn a_copy_that_came_about_closes_only_its_dialog(cx: &mut TestAppContext) {
 /// It stays as it is.
 #[gpui::test]
 fn a_first_copy_does_not_end_another_connection(cx: &mut TestAppContext) {
+    const ANOTHER: &str = "being connected right now";
     let others = [
-        (ConnectFlow::Authorizing, Some(sign_in(path("Other")))),
-        (ConnectFlow::ICloudActions, None),
+        (
+            ConnectFlow::Authorizing,
+            Some(sign_in(path("Other"))),
+            ANOTHER,
+        ),
+        (ConnectFlow::ICloudActions, None, ANOTHER),
+        // This vault is what the dialog is about, which is there to see.
+        (ConnectFlow::Authorizing, Some(sign_in(path("Mine"))), ""),
     ];
-    for (step, target) in others {
+    for (step, target, says) in others {
         mine_behind_another(cx).update(cx, |state, cx| {
             state.overlay = Overlay::Connect;
             state.connect_flow = Some(step.clone());
@@ -268,9 +275,75 @@ fn a_first_copy_does_not_end_another_connection(cx: &mut TestAppContext) {
             let stays = format!("{:?}", Some(step));
             assert_eq!(format!("{:?}", state.connect_flow), stays);
             assert_eq!(status(state, "Mine"), DISCONNECTED);
-            assert!(notice(state).contains("being connected right now"));
+            let said = notice(state);
+            assert!(said.contains(says) && said.is_empty() == says.is_empty());
         });
     }
+}
+
+/// The dialogs for the two files stay open for as long as somebody likes. By
+/// the time a place comes out of them that cannot be, something else can be
+/// under way, and that goes on.
+#[gpui::test]
+fn a_place_that_cannot_be_ends_no_other_connection(cx: &mut TestAppContext) {
+    let drive = tempfile::tempdir().expect("a folder");
+    fake_drive::add(drive.path());
+    let places = [path("Mine"), drive.path().join("New.kdbx")];
+    let others = [
+        (
+            Overlay::Connect,
+            ConnectFlow::Authorizing,
+            Some(sign_in(path("Other"))),
+        ),
+        (
+            Overlay::Connect,
+            ConnectFlow::ICloudTransferring {
+                message: String::new(),
+                publishes: true,
+            },
+            None,
+        ),
+        (Overlay::None, ConnectFlow::Downloading, None),
+    ];
+    for place in places {
+        for (overlay, step, target) in others.clone() {
+            mine_behind_another(cx).update(cx, |state, cx| {
+                state.overlay = overlay.clone();
+                state.connect_flow = Some(step.clone());
+                state.reconnect_target = target;
+                let operation = state.connect_operations.advance();
+                state.connect_icloud_existing("/nowhere/New.kdbx".into(), place.clone(), cx);
+                assert!(state.connect_operations.is_current(operation));
+                let stays = format!("{:?}", Some(step));
+                assert_eq!(format!("{:?}", state.connect_flow), stays);
+                assert_eq!(state.overlay, overlay);
+                assert_ne!(notice(state), "", "and it is said");
+            });
+        }
+        // The page that asked for the place says it itself.
+        mine_behind_another(cx).update(cx, |state, cx| {
+            state.overlay = Overlay::Connect;
+            state.connect_flow = Some(ConnectFlow::ICloudActions);
+            state.connect_icloud_existing("/nowhere/New.kdbx".into(), place.clone(), cx);
+            assert!(matches!(state.connect_flow, Some(ConnectFlow::Failed(_))));
+            assert_eq!(notice(state), "");
+        });
+    }
+}
+
+/// The vault was closed while somebody signed in for it. The dialog has
+/// nothing more to say.
+#[gpui::test]
+fn a_new_sign_in_for_a_vault_that_is_gone_closes_the_dialog(cx: &mut TestAppContext) {
+    mine_behind_another(cx).update(cx, |state, cx| {
+        let gone = sign_in(path("Gone"));
+        state.overlay = Overlay::Connect;
+        state.connect_flow = Some(ConnectFlow::Authorizing);
+        state.reconnect_target = Some(gone.clone());
+        state.finish_reconnect(gone, AccessToken::provider_placeholder(), cx);
+        assert_eq!(state.overlay, Overlay::None);
+        assert!(state.connect_flow.is_none() && state.connects_for().is_none());
+    });
 }
 
 /// A vault in iCloud Drive gets no copy there, and the dialog of another one
@@ -335,7 +408,7 @@ fn a_new_sign_in_pushes_a_first_copy_aside(cx: &mut TestAppContext) {
     if !run_in_own_home(module_path!(), "a_new_sign_in_pushes_a_first_copy_aside") {
         return;
     }
-    fake::serve(|_| (400, "{}".into()));
+    let _server = fake::serve(|_| (400, "{}".into()));
     let mut config = sign_in(path("Other"));
     config.provider = SyncProvider::SharePoint;
     crate::sync::config::save(&config).expect("written down");

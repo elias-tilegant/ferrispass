@@ -22,8 +22,7 @@ use crate::sync::auth;
 use crate::sync::graph::DriveItemHit;
 use crate::sync::link::Keeper;
 use crate::sync::shared_vault::{Account, RemotePlace, Stop, place_of};
-use crate::ui::vm::panel::display_untrusted;
-use crate::ui::vm::start::name_of_the_vault;
+use crate::ui::vm::panel::{display_untrusted, vault_name};
 use crate::{tp, tr};
 
 /// What stands below the field with the link.
@@ -349,7 +348,7 @@ pub fn found_page(join: &Join, now: DateTime<Local>) -> Option<FoundPage> {
 }
 
 fn name_of(file: &DriveItemHit) -> SharedString {
-    name_of_the_vault(Path::new(&file.name))
+    vault_name(Path::new(&file.name))
 }
 
 /// Above the list, and where it is empty: whose vaults these are.

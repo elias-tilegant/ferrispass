@@ -42,7 +42,7 @@ fn keys(cx: &mut TestAppContext) -> Fake {
 }
 
 fn refusal(app: &Start, cx: &mut TestAppContext) -> bool {
-    let said = heard::in_a_frame(&mut app.see(cx));
+    let said = heard::again(&mut app.see(cx));
     let mut texts = said.iter().flat_map(Heard::texts);
     texts.any(|text| text.contains(&*tr!("lock.secure_input_refused")))
 }
