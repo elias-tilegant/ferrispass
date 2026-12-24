@@ -686,6 +686,28 @@ fn a_notice_says_no_more_than_what_is_so(cx: &mut TestAppContext) {
     assert_eq!(app.how_to_get_to(cx, &copy), None);
 }
 
+/// Somebody joins the vault that is on the screen already. They are there, so
+/// nothing has to be said.
+#[gpui::test]
+fn the_vault_in_front_needs_no_notice(cx: &mut TestAppContext) {
+    let _microsoft = microsoft("Schon vorn", 500);
+    let copy = joined_before("Schon vorn");
+    let app = another(Way::Join, cx);
+    app.main.state.update(cx, |state, cx| {
+        state.park_for_test();
+        state.open_for_test(copy.clone(), consultant());
+        cx.notify();
+    });
+    write_an_entry(&app, cx);
+    bring_forward(app.start.window, cx);
+    up_to_the_password(&app, cx);
+    app.is_over(cx);
+    assert!(has_a_draft(&app, cx));
+    assert_eq!(app.on_screen(cx), (Some(copy), true));
+    assert_eq!(app.notices(cx), 0);
+    assert!(app.how_to_get_to(cx, Path::new(WORK)).is_some());
+}
+
 #[gpui::test]
 fn a_question_that_came_up_meanwhile_stays(cx: &mut TestAppContext) {
     for (n, question) in [Overlay::Conflict, Overlay::FileConflict, Overlay::NotSaved]
