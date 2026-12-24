@@ -904,6 +904,10 @@ impl AppState {
         let path = config.local_path.clone();
         let Some(session) = self.sync_session_for(&path) else {
             self.give_up_connection();
+            if matches!(self.overlay, Overlay::Connect) {
+                self.overlay = Overlay::None;
+            }
+            cx.notify();
             return;
         };
         let generation = self.connect_operations.advance();

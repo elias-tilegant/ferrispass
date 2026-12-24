@@ -331,6 +331,21 @@ fn a_place_that_cannot_be_ends_no_other_connection(cx: &mut TestAppContext) {
     }
 }
 
+/// The vault was closed while somebody signed in for it. The dialog has
+/// nothing more to say.
+#[gpui::test]
+fn a_new_sign_in_for_a_vault_that_is_gone_closes_the_dialog(cx: &mut TestAppContext) {
+    mine_behind_another(cx).update(cx, |state, cx| {
+        let gone = sign_in(path("Gone"));
+        state.overlay = Overlay::Connect;
+        state.connect_flow = Some(ConnectFlow::Authorizing);
+        state.reconnect_target = Some(gone.clone());
+        state.finish_reconnect(gone, AccessToken::provider_placeholder(), cx);
+        assert_eq!(state.overlay, Overlay::None);
+        assert!(state.connect_flow.is_none() && state.connects_for().is_none());
+    });
+}
+
 /// A vault in iCloud Drive gets no copy there, and the dialog of another one
 /// does not say so.
 #[gpui::test]
