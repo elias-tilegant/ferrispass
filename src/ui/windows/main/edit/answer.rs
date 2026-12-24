@@ -75,6 +75,7 @@ impl MainView {
         if !self.is_an_answer(click, cx) {
             return;
         }
+        let rests = click.is_some() || matches!(answer, Answer::Discard);
         match answer {
             Answer::Leave | Answer::Close => self.leave_editor(window, cx),
             Answer::Save => self.save_entry(window, cx),
@@ -82,6 +83,10 @@ impl MainView {
             Answer::Discard => self.discard_changes(window, cx),
             Answer::TakeOther(field) => self.take_the_other(&field, window, cx),
             Answer::SeeOther(field) => self.toggle_the_other(&field, window, cx),
+        }
+        // Its key a second time is "Move to Trash" on the page.
+        if rests && self.editor.is_none() {
+            self.let_the_page_rest();
         }
     }
 

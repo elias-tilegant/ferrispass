@@ -2,6 +2,7 @@
 //! notices.
 
 use super::*;
+use crate::app::actions::run_in_the_main_window;
 use crate::platform::key_repeat;
 use crate::ui::vm::lock::Stage;
 
@@ -12,7 +13,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.draft_keeps_the_vault(|cx| cx.dispatch_action(&OpenVault), cx) {
+        if self.draft_keeps_the_vault(|cx| run_in_the_main_window(&OpenVault, cx), cx) {
             return;
         }
         self.prompt_for_vault_path(window, cx);
@@ -26,7 +27,7 @@ impl AppShell {
     ) {
         // Opening the switcher replaces the entry editor, so the draft has
         // to be settled first.
-        if self.draft_keeps_the_vault(|cx| cx.dispatch_action(&OpenVaultSwitcher), cx) {
+        if self.draft_keeps_the_vault(|cx| run_in_the_main_window(&OpenVaultSwitcher, cx), cx) {
             return;
         }
         // Toggle: ⌘O while the switcher is already open closes it. Same
@@ -54,7 +55,7 @@ impl AppShell {
     ) {
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
-        if self.draft_keeps_the_vault(|cx| cx.dispatch_action(&OpenAddVault), cx) {
+        if self.draft_keeps_the_vault(|cx| run_in_the_main_window(&OpenAddVault, cx), cx) {
             return;
         }
         self.state
@@ -286,7 +287,7 @@ impl AppShell {
     ) {
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
-        if self.draft_keeps_the_vault(|cx| cx.dispatch_action(&OpenConnect), cx) {
+        if self.draft_keeps_the_vault(|cx| run_in_the_main_window(&OpenConnect, cx), cx) {
             return;
         }
         // The input entity outlives an individual Connect overlay. Clear its
@@ -308,7 +309,7 @@ impl AppShell {
     ) {
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
-        if self.draft_keeps_the_vault(|cx| cx.dispatch_action(&OpenReconnect), cx) {
+        if self.draft_keeps_the_vault(|cx| run_in_the_main_window(&OpenReconnect, cx), cx) {
             return;
         }
         // Token-only re-auth of the active synced vault - NOT the full
@@ -327,7 +328,7 @@ impl AppShell {
     ) {
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
-        if self.draft_keeps_the_vault(|cx| cx.dispatch_action(&AddSharePointVault), cx) {
+        if self.draft_keeps_the_vault(|cx| run_in_the_main_window(&AddSharePointVault, cx), cx) {
             return;
         }
         self.picker_query_input

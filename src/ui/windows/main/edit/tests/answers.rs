@@ -71,6 +71,32 @@ fn a_double_click_on_cancel_only_asks(cx: &mut TestAppContext) {
     assert_eq!(app.titles(cx), ["Alarm", "Mailbox", "Savings"]);
 }
 
+/// The page comes up where the bar was, and its buttons are not what a second
+/// press on "Cancel" was meant for.
+#[gpui::test]
+fn a_double_click_on_cancel_presses_nothing_on_the_page(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.wait(cx, QUESTION_RESTS);
+    let edit = app.at(cx, "fp-edit-bar").expect("the bar");
+    let cancel = app.at(cx, "fp-quiet-verb").expect("cancel").center();
+    app.press(cx, cancel, 1);
+    assert!(!app.is_editing(cx));
+    let along = |cx: &mut TestAppContext| {
+        for step in 1..60 {
+            let at = point(edit.right() - px(8. * step as f32), edit.center().y);
+            app.press(cx, at, 1);
+            if app.is_editing(cx) {
+                return true;
+            }
+        }
+        false
+    };
+    assert!(!along(cx), "nobody has seen the page yet");
+    app.wait(cx, QUESTION_RESTS);
+    assert!(along(cx), "\"Edit\" stands where the bar was");
+}
+
 /// The same for a key that went down before anybody could read the question.
 #[gpui::test]
 fn a_key_that_was_on_its_way_answers_nothing(cx: &mut TestAppContext) {

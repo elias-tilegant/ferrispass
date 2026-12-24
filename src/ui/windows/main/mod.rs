@@ -716,7 +716,9 @@ impl MainView {
             main.draw_all(cx);
             main.search_follows(window, cx);
             main.rows_pane.update(cx, |rows, _| rows.bring_into_view());
-            main.focus_list(window, cx);
+            if !main.covered {
+                main.focus_list(window, cx);
+            }
         };
         self.leave_then(shows, window, cx);
     }

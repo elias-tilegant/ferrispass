@@ -223,6 +223,19 @@ pub(crate) fn main_window(cx: &App) -> Option<AnyWindowHandle> {
     cx.try_global::<MainWindow>().map(|main| main.0)
 }
 
+/// Runs a command of the main window there. It may have waited for a save, and
+/// another window or another app can be in front by now.
+pub(crate) fn run_in_the_main_window(action: &impl gpui::Action, cx: &mut App) {
+    match main_window(cx) {
+        Some(main) => {
+            let _ = main.update(cx, |_root, window, cx| {
+                window.dispatch_action(action.boxed_clone(), cx);
+            });
+        }
+        None => cx.dispatch_action(action),
+    }
+}
+
 /// Shows `message` in `window`, the main window when one is in hand, or else
 /// in the main window. Without a main window the message is dropped.
 fn notify_main_window(window: Option<&mut Window>, message: impl Into<SharedString>, cx: &mut App) {

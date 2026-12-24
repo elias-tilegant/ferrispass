@@ -692,9 +692,10 @@ impl PagePane {
             ),
         });
         let mut top = EntryTop::new(on.title());
-        // That something is not in the file yet comes first. There is no step
-        // before it is.
-        if let Some(step) = &on.step {
+        // That something is not in the file yet comes first. The step may be
+        // from the save before.
+        let trouble = page.notice.filter(|notice| notice.is_trouble());
+        if let (Some(step), None) = (&on.step, trouble) {
             top = top.notice(on.open_step(step));
         } else if let Some(notice) = page.notice {
             top = top.notice(on.notice(notice));

@@ -48,6 +48,7 @@ fn a_save_that_cannot_be_goes_to_the_reason(cx: &mut TestAppContext) {
     app.keys(cx, "cmd-backspace escape");
     app.answers(cx, "cmd-backspace");
     assert!(!app.is_editing(cx));
+    app.wait(cx, QUESTION_RESTS);
 
     app.edit_entry(cx, "Mailbox");
     app.with(cx, |view, window, cx| {
@@ -63,6 +64,7 @@ fn a_save_that_cannot_be_goes_to_the_reason(cx: &mut TestAppContext) {
 
     app.keys(cx, "escape");
     app.answers(cx, "cmd-backspace");
+    app.wait(cx, QUESTION_RESTS);
     app.edit_entry(cx, "Mailbox");
     app.keys(cx, "cmd-s");
     assert!(app.is_editing(cx), "there is nothing to save");
@@ -253,6 +255,34 @@ fn a_rolled_password_leaves_a_step_open(cx: &mut TestAppContext) {
     app.tap(cx, "enter");
     assert_eq!(step(cx), None);
     assert!(app.list_has_focus(cx));
+}
+
+/// That a change is not in the file comes before what the last save left to
+/// do.
+#[gpui::test]
+fn a_failed_save_is_said_before_the_open_step(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    let key = app.edit_entry(cx, "Mailbox");
+    app.with(cx, |view, window, cx| view.roll(window, cx));
+    app.keys(cx, "cmd-s");
+    let step = app
+        .state
+        .read_with(cx, |state, _| state.open_step(key.as_str()));
+    assert!(step.is_some());
+    let _ = std::fs::remove_dir_all(saved.folder.path());
+    app.edit(cx, &key, |mine| mine.username = "nora2".into());
+    app.wait(cx, QUESTION_RESTS);
+    let failure = |cx: &mut TestAppContext| {
+        let unsaved = app.state.read_with(cx, |state, _| state.unsaved_vaults());
+        *unsaved.first().expect("a vault that waits")
+    };
+    let first = failure(cx);
+    // Its button is another try.
+    let notice = app.at(cx, "fp-notice").expect("the notice");
+    let verb = gpui::point(notice.right() - gpui::px(16.), notice.top() + gpui::px(14.));
+    app.click(cx, verb);
+    assert!(!failure(cx).is_the_same_failure(&first));
 }
 
 /// SAP GUI would get a password the system does not know yet, so Return in
