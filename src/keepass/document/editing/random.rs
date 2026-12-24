@@ -1288,6 +1288,31 @@ impl World {
         assert_eq!(wrong, None, "no file ever had it: {versions:?}");
     }
 
+    /// An entry with an edit is newer than it is without, and no version is
+    /// there twice. Two that differ can be of one second: something else was
+    /// changed with and without the edit then, or somebody took an edit back
+    /// and the try of another editor has stayed. A merge keeps both.
+    fn the_versions_are_older(&self) {
+        let time = |times: &Times| times.last_modification;
+        for edit in self.vault.unsaved.values().filter(|edit| !edit.is_gone()) {
+            let without = edit.without.as_ref();
+            let is_newer = without.is_none_or(|it| time(&edit.with.times) > time(&it.times));
+            assert!(is_newer || edit.is_touched, "as old as without the edit");
+        }
+        for vault in [&self.vault, &self.plain] {
+            for entry in vault.database.iter_all_entries() {
+                let looks = looks(vault, &entry.id().to_string());
+                for (at, look) in looks.iter().enumerate() {
+                    let is_twice = looks[at + 1..].iter().any(|it| {
+                        let mut differs = look.differs_in(it).into_iter();
+                        time(&it.times) == time(&look.times) && differs.all(|part| part == "times")
+                    });
+                    assert!(!is_twice, "a version is there twice");
+                }
+            }
+        }
+    }
+
     fn the_vault_knows_it_without_the_edits(&mut self) {
         if self.is_synced {
             return;
@@ -1315,7 +1340,9 @@ impl World {
                 have_twins(&versions)
             });
         }
-        assert!(!self.is_in_order() || !self.has_twins, "two of one second");
+        if self.is_in_order() {
+            self.the_versions_are_older();
+        }
         let was_full = &self.were_full;
         for entry in self.vault.database.iter_all_entries() {
             let id = entry.id().to_string();
