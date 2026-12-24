@@ -128,7 +128,7 @@ impl VaultDocument {
         }
     }
 
-    fn open_changed_file(
+    pub(in crate::keepass) fn open_changed_file(
         bytes: &[u8],
         key: DatabaseKey,
         known: CustomIcons,

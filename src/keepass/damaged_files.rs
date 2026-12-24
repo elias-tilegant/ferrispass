@@ -11,18 +11,29 @@
 //! leaves some of the processor to others.
 
 use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use chrono::{Local, NaiveDate};
 use keepass::db::{CustomDataItem, Entry, GroupRef};
+use keepass::error::{DatabaseSaveError, LimitError};
 use keepass::{Database, DatabaseKey};
 use rand::{Rng as _, RngCore as _, SeedableRng as _, rngs::StdRng, seq::IndexedRandom as _};
 
 use super::merge::{Resolutions, Side, apply_picks, diff};
 use super::repository::{parse_database_bytes, snapshot_from_database};
-use super::{EntryDraft, KeePassRepository, VaultDocument};
+use super::{
+    DecodedDatabase, EditOutcome, EntryDraft, KeePassRepository, SaveAbortHandle, VaultDocument,
+};
+use crate::app::{AppState, services::copy_clock::CopyShown};
 use crate::autotype::{matcher, sequence, window::ForegroundInfo};
-use crate::domain::FaviconImage;
+use crate::domain::{CustomField, FaviconImage};
+use crate::ui::ds::components::ThreadState;
+use crate::ui::vm::after_leave::{Abilities, after_leave};
+use crate::ui::vm::panel::PanelVm;
+use crate::ui::vm::security::{Around, Item, SecurityPage};
 pub(crate) use seal::PASSWORD;
 use seal::{Dictionary, Fields, Kdbx3, Kdbx4};
 
@@ -646,9 +657,8 @@ fn use_vault(document: &mut VaultDocument, rng: &mut StdRng) {
             3 => document.delete_entry_permanent(entry),
             4 => document.restore_entry(entry),
             _ => {
-                let opened = document.open_entry(entry).expect("an entry of the vault");
-                let empty = EntryDraft::default();
-                document.save_edit(&opened, &empty, None, None).map(drop)
+                edit_an_entry(document, entry, rng);
+                Ok(())
             }
         };
     }
@@ -659,6 +669,105 @@ fn use_vault(document: &mut VaultDocument, rng: &mut StdRng) {
         2 => document.restore_group(group),
         _ => document.create_group(group, "New").map(drop),
     };
+}
+
+/// Save an edit of an entry that was changed elsewhere since the editor opened.
+fn edit_an_entry(document: &mut VaultDocument, entry: &str, rng: &mut StdRng) {
+    let mut opened = document.open_entry(entry).expect("an entry of the vault");
+    let _ = opened.is_too_much_to_edit();
+    let mine = changed(opened.fields(), rng);
+    let _ = document.change_entry(entry, |theirs| *theirs = changed(theirs, rng));
+    if let Ok(EditOutcome::Ask(questions)) = document.save_edit(&opened, &mine, None, None) {
+        for question in &questions {
+            opened.answered(question, rng.random());
+        }
+        let outcome = document.save_edit(&opened, &mine, None, None);
+        let outcome = outcome.expect("only the answers were missing");
+        assert!(matches!(outcome, EditOutcome::Done(_)), "asked twice");
+    }
+}
+
+fn changed(draft: &EntryDraft, rng: &mut StdRng) -> EntryDraft {
+    let mut draft = draft.clone();
+    for _ in 0..rng.random_range(0..4) {
+        let text = odd_text(rng);
+        match rng.random_range(0..9) {
+            0 => draft.title = text,
+            1 => draft.username = text,
+            2 => draft.password = text.into(),
+            3 => draft.url = text,
+            4 => draft.notes = text,
+            5 => draft.otp = text.into(),
+            // A comma or a semicolon ends a tag in the file.
+            6 => draft.tags = vec![text.replace([',', ';'], " "), "Work".into()],
+            7 => drop(draft.custom_fields.pop()),
+            _ => draft.custom_fields.push(CustomField {
+                key: odd_text(rng),
+                value: text,
+                protected: rng.random(),
+            }),
+        }
+    }
+    draft
+}
+
+/// What the windows make of a vault: quick access, the page "Security" and the
+/// one about somebody who leaves.
+fn show(database: &Database) {
+    let path = Path::new("/nowhere/changed-at-random.kdbx");
+    let mut state = AppState::default();
+    let vault = state.open_in_front_for_test(path, database.clone());
+    static IS_SHARED: Once = Once::new();
+    IS_SHARED.call_once(|| {
+        AppState::share_for_test(path);
+        let day = NaiveDate::from_ymd_opt(2026, 1, 1);
+        state
+            .keep_last_day(vault, day)
+            .expect("it stays on this Mac");
+    });
+
+    let mut panel = PanelVm::default();
+    for query in ["", "mail", "a", "exmaple com", "ä", "abc 100"] {
+        panel.set_query(query, &state);
+        for hit in panel.results() {
+            for text in [&hit.title, &hit.user, &hit.address] {
+                assert!(text.len() < 1_100, "a line of {} bytes", text.len());
+            }
+        }
+        for _ in 0..panel.results().len().min(20) {
+            panel.preview();
+            panel.main_action();
+            panel.bar(CopyShown {
+                held: false,
+                thread: ThreadState::Idle,
+            });
+            panel.move_selection(1);
+        }
+    }
+
+    let around = Around {
+        now: Local::now(),
+        sap_gui: true,
+        typing: true,
+    };
+    let mut page = SecurityPage::default();
+    page.refresh(&state, &around);
+    state.estimate_for_test(usize::MAX);
+    page.show_hidden();
+    page.refresh(&state, &around);
+    let vm = page.vm().expect("a vault is open").clone();
+    for item in vm.items.iter().take(20) {
+        let Item::Entry(row) = item else { continue };
+        assert!(
+            row.title.len() < 1_100,
+            "a line of {} bytes",
+            row.title.len()
+        );
+        page.select(Some(row.key.clone()));
+        page.refresh(&state, &around);
+    }
+    let left = after_leave(&state, vault, Abilities::default(), around.now);
+    assert!(left.is_some(), "a page for a shared vault");
 }
 
 /// All that can be read in a vault, sorted: the library does not keep the order
@@ -715,7 +824,10 @@ fn assert_same(one: &Database, other: &Database) {
 /// Save a vault if it can be saved. Then it opens again and has lost nothing.
 fn save(database: &Database) {
     let mut file = Vec::new();
-    if database.save(&mut file, key()).is_ok() {
+    let saved = database.save(&mut file, key());
+    let too_deep = matches!(saved, Err(DatabaseSaveError::Limit(LimitError::TooDeep)));
+    assert!(!too_deep, "it opened, so nothing in it was too deep");
+    if saved.is_ok() {
         let read = parse_database_bytes(&file, key()).expect("what was saved opens");
         assert_eq!(read.num_entries(), database.num_entries());
         assert_eq!(read.num_groups(), database.num_groups());
@@ -730,39 +842,67 @@ fn open_use_merge_and_save(rng: &mut StdRng) {
         let file = Kdbx4::new(original.into_bytes());
         file.seal(&file.header(), &file.payload())
     };
-    let original = parse_database_bytes(&original, key()).expect("the unchanged vault opens");
+    let mut original =
+        KeePassRepository::open_bytes(&original, PASSWORD, None).expect("the unchanged vault");
 
-    let Ok(mut document) = KeePassRepository::open_bytes(&any_file(rng), PASSWORD, None) else {
+    let file = any_file(rng);
+    let Ok(mut document) = KeePassRepository::open_bytes(&file, PASSWORD, None) else {
         return;
     };
     save(document.database());
-    for [ours, theirs] in [
-        [&original, document.database()],
-        [document.database(), &original],
-    ] {
-        let report = diff(ours, theirs);
-        let mut picks = Resolutions::default();
-        let mut side = || {
-            if rng.random() {
-                Side::Local
-            } else {
-                Side::Remote
-            }
-        };
-        for conflict in &report.conflicts {
-            picks.entries.insert(conflict.id.clone(), side());
-        }
-        for conflict in &report.group_conflicts {
-            picks.groups.insert(conflict.id.clone(), side());
-        }
-        picks.metadata = Some(side());
-        if let Ok(merged) = apply_picks(ours, theirs, &picks, &report) {
-            snapshot_from_database(&merged);
-            save(&merged);
-        }
-    }
+    merge(document.database(), original.database(), rng);
     use_vault(&mut document, rng);
+    show(document.database());
     save(document.database());
+
+    // The same file, written by another program over the one of an open vault.
+    use_vault(&mut original, rng);
+    let abort = SaveAbortHandle::new();
+    let icons = original.known_icons();
+    let Ok(changed) = VaultDocument::open_changed_file(&file, key(), icons, &abort) else {
+        return;
+    };
+    if let Some(mut merged) = merge(original.database(), changed.database(), rng) {
+        merged.config = changed.database().config.clone();
+        save(&merged);
+        let icons = original.known_icons_with(&changed);
+        let merged = DecodedDatabase::with_abort(merged, icons, &abort);
+        original.replace_database(merged.expect("nobody stops it"));
+        use_vault(&mut original, rng);
+        show(original.database());
+        save(original.database());
+    }
+}
+
+/// Merge two vaults, with any answers to the questions.
+fn merge(ours: &Database, theirs: &Database, rng: &mut StdRng) -> Option<Database> {
+    let report = diff(ours, theirs);
+    let mut picks = Resolutions::default();
+    let mut side = || {
+        if rng.random() {
+            Side::Local
+        } else {
+            Side::Remote
+        }
+    };
+    let mut rows = Vec::new();
+    for conflict in &report.conflicts {
+        picks.entries.insert(conflict.id.clone(), side());
+        rows.extend(&conflict.fields);
+    }
+    for conflict in &report.group_conflicts {
+        picks.groups.insert(conflict.id.clone(), side());
+        rows.extend(&conflict.fields);
+    }
+    picks.metadata = Some(side());
+    rows.extend(report.metadata_conflict.iter().flat_map(|it| &it.fields));
+    for row in rows {
+        assert!(!row.label.shown().is_empty(), "a question without a name");
+    }
+    let merged = apply_picks(ours, theirs, &picks, &report).ok()?;
+    snapshot_from_database(&merged);
+    save(&merged);
+    Some(merged)
 }
 
 /// Protected values are encrypted one after the other over the whole document,

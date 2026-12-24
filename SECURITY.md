@@ -122,7 +122,7 @@ Anybody who can write to the place where a vault is stored can replace the file,
 - What cannot be read at all gives an error that says the file is damaged, and the file is not changed. The error quotes nothing from inside the file, also not on the command line or in a message about a sync.
 - Of a very long text the search, the kind of an entry and quick access look at the first 10,000 bytes, and a list shows less than that. The whole text is still there and is what a copy takes. An entry with more than 1,000 extra fields or more than 1 MB of text cannot be edited in the window.
 
-A test in the repository (`src/keepass/damaged_files.rs`) changes vaults at random, seals them again and opens, merges and saves them. It also checks that every value that was not changed is still the same.
+A test in the repository (`src/keepass/damaged_files.rs`) changes vaults at random, seals them again and opens, merges, edits and saves them, and builds quick access and the page "Security" from them. It also checks that every value that was not changed is still the same.
 
 What this does not cover: a file that is made for it can still be slow to open, to merge or to scroll through. And FerrisPass cannot tell who changed a vault. Somebody with the password can change or delete entries like you can.
 
