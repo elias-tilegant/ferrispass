@@ -46,7 +46,7 @@ use super::super::otp::{announced_seconds, ring_canvas, seconds_text};
 use super::EntryShape;
 use super::axis::{Hairline, REACH, label, line};
 use super::control::{Press, QuietVerb, Tool, inner_ring};
-use super::name::{CutValue, Fitting, Yielding, joins, yields};
+use super::name::{CutValue, Fitting, Yielding, joins, starts, wrapped, yields};
 use super::nodes::{announced, spoken};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::FpIcon;
@@ -538,6 +538,23 @@ fn in_card_number(typed: &str, at: usize) -> usize {
     digits + digits / 4
 }
 
+/// Where two shown secrets begin to differ: the byte, for the line under each
+/// of them, and which character that is, counted from one as somebody sees
+/// them. `None` for two that are the same.
+pub fn differ_at(here: &str, there: &str) -> Option<(usize, usize)> {
+    if here == there {
+        return None;
+    }
+    let same = here.chars().zip(there.chars());
+    let same = same.take_while(|(here, there)| here == there);
+    let same: usize = same.map(|(c, _)| c.len_utf8()).sum();
+    let with_end = |text: &str| starts(text).chain([text.len()]).collect::<Vec<_>>();
+    let both = with_end(here).into_iter().zip(with_end(there)).enumerate();
+    // An accent of its own belongs to the letter before it.
+    let begins = both.take_while(|(_, (here, there))| here == there && *here <= same);
+    begins.last().map(|(count, (at, _))| (at, count + 1))
+}
+
 /// The line under what differs, from the byte `at` to the end of `secret`.
 fn differs(secret: &str, at: usize, colors: &ColorSet) -> Option<(Range<usize>, HighlightStyle)> {
     let differs = at < secret.len() && secret.is_char_boundary(at);
@@ -611,6 +628,8 @@ impl RenderOnce for FieldLine {
         let in_tree = self.spoken_value();
         let revealed = matches!(self.shown, Shown::Secret(Some(_)));
         let running = matches!(self.copied, Copied::Running { .. });
+        // Two long names can differ in their middle, so a side keeps it.
+        let whole = form != Form::Field && matches!(self.shown, Shown::Text(_));
 
         let dots_fit = match self.copied {
             Copied::No => true,
@@ -627,6 +646,12 @@ impl RenderOnce for FieldLine {
         let mut ring: Option<Div> = None;
         let identifier = (TextStyle::Identifier, TextStyle::Identifier.weight());
         let shown: Option<AnyElement> = match self.shown {
+            Shown::Text(value) if whole => {
+                let (style, weight) = form.text(shape);
+                let text = wrapped(value).text_style(style).font_weight(weight);
+                let text = text.debug_selector(|| "fp-field-whole".into());
+                Some(text.min_w(px(0.)).into_any_element())
+            }
             Shown::Text(value) => Some(cut(value, form.text(shape)).into_any_element()),
             Shown::Identifier(value) => Some(cut(value, identifier).into_any_element()),
             Shown::Secret(Some(secret)) => {
@@ -746,8 +771,13 @@ impl RenderOnce for FieldLine {
                     .items_center()
                     .when(!revealed, |this| this.gap(u(SAID_GAP)))
                     // The room over and under several lines of a long secret.
-                    .when(revealed && !shape.stacked(), |this| {
-                        let line = form.secret(shape).line_height();
+                    .when((revealed || whole) && !shape.stacked(), |this| {
+                        let style = if whole {
+                            form.text(shape).0
+                        } else {
+                            form.secret(shape)
+                        };
+                        let line = style.line_height();
                         let room = (height - line) / 2.;
                         // A side has its first line where a short one is, or
                         // the two would not start level with their tools.
@@ -1636,6 +1666,69 @@ mod tests {
                 assert!((at(value).center().y - label).abs() <= px(1.), "{case}");
                 assert!((at("fp-tool").center().y - label).abs() <= px(1.), "{case}");
             }
+        }
+    }
+
+    /// Two long names can differ in their middle. A side shows all of it, and
+    /// its label stays at the first line; the field of an entry cuts it.
+    #[gpui::test]
+    fn a_side_shows_all_of_its_text(cx: &mut TestAppContext) {
+        let shape = EntryShape::for_width(px(628.), px(13.));
+        for (form, whole) in [
+            (Form::Side, true),
+            (Form::Close, true),
+            (Form::Field, false),
+        ] {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(13.));
+                let name = format!("{} here {}", "Haus ".repeat(20), "Garten ".repeat(20));
+                let mut line = FieldLine::text("side", shape, "This Mac", name);
+                line.form = form;
+                div()
+                    .debug_selector(|| "around".into())
+                    .w(px(560.))
+                    .child(line)
+                    .into_any_element()
+            });
+            let mut at = |name| cx.debug_bounds(name);
+            let around = at("around").expect("the line");
+            assert_eq!(at("fp-field-value").is_none(), whole, "{form:?}");
+            let Some(text) = at("fp-field-whole") else {
+                assert!(around.size.height <= px(48.), "{form:?}");
+                continue;
+            };
+            assert!(text.size.height > px(30.), "{form:?}: several lines");
+            assert!(around.contains(&text.origin) && text.right() <= around.right());
+            assert!(text.bottom() <= around.bottom(), "{form:?}");
+            let label = at("fp-label-line-0").expect("the label").center().y;
+            let first = text.top() + px(form.text(shape).0.line_height() / 2.);
+            assert!((first - label).abs() <= px(2.), "{form:?}");
+        }
+    }
+
+    /// The place is the start of a character as somebody sees it, in both,
+    /// and the number is the one they would count to.
+    #[test]
+    fn two_secrets_part_at_a_whole_character() {
+        for (number, here, there, at) in [
+            (1, "Rabe-7", "Rabe-7", None),
+            (2, "Rabe-7", "Rabe-8", Some((5, 6))),
+            (3, "Rabe", "Rabe-8", Some((4, 5))),
+            (4, "", "Rabe", Some((0, 1))),
+            (5, "xRabe", "yRabe", Some((0, 1))),
+            (6, "Gr\u{fc}n", "Gr\u{fc}ner", Some((5, 5))),
+            // An accent of its own, and a tone of skin.
+            (7, "Cafe\u{301}", "Cafe\u{300}", Some((3, 4))),
+            (8, "Cafe\u{301}", "Cafe", Some((3, 4))),
+            (
+                9,
+                "a\u{1F44D}\u{1F3FB}",
+                "a\u{1F44D}\u{1F3FF}",
+                Some((1, 2)),
+            ),
+        ] {
+            assert_eq!(differ_at(here, there), at, "case {number}");
+            assert_eq!(differ_at(there, here), at, "case {number}, turned");
         }
     }
 

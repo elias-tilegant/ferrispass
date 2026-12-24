@@ -286,12 +286,37 @@ differences:
   copy:
     en: Copy %{field} %{from}
     de: "%{field} %{from} kopieren"
+  # At the end of the line with the question: so many fields are hidden below.
+  more:
+    one:
+      en: "%{count} more detail"
+      de: "%{count} weitere Angabe"
+    other:
+      en: "%{count} more details"
+      de: "%{count} weitere Angaben"
+  more_in_short:
+    en: "%{count} more"
+    de: "%{count} weitere"
   differs_from:
     en: different from character %{at} on
     de: verschieden ab Zeichen %{at}
   either_way:
     en: The same either way
     de: Gilt in beiden Fällen
+  # For somebody who is not sure: what helps to find out which one works.
+  doubt:
+    word:
+      en: Not sure?
+      de: Unsicher?
+    try_one:
+      en: Copy one and sign in with it.
+      de: Kopier eins und melde dich damit an.
+    ask_the_team:
+      en: Ask the team who changed the password.
+      de: Frag im Team, wer das Passwort gewechselt hat.
+    sap_locks:
+      en: After several wrong attempts SAP locks the user.
+      de: Nach mehreren falschen Versuchen sperrt SAP den Benutzer.
   # The question over the two answers.
   question:
     password:
@@ -396,6 +421,10 @@ differences:
     folder_goes:
       en: The other folder is not kept.
       de: Der andere Ordner wird nicht aufgehoben.
+    # The same in one sentence, where only the folder is not kept.
+    stay_but_folder:
+      en: The other details stay under Earlier versions, the other folder does not.
+      de: Die anderen Angaben bleiben unter Frühere Versionen, der andere Ordner nicht.
     no_versions_of_settings:
       en: Settings have no earlier versions.
       de: Für Einstellungen gibt es keine frühere Version.

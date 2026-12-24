@@ -6,7 +6,7 @@
 
 mod apart;
 mod builds;
-mod differences;
+pub(crate) mod differences;
 mod folders;
 mod keys;
 mod lines;

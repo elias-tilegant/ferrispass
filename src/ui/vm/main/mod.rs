@@ -53,7 +53,7 @@ mod versions;
 mod words;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use apart::Apart;
 pub use clock::{Reveal, RevealBy, SHOWN_BY_BUTTON, SHOWN_BY_KEY, Step, UNDO, Undo};

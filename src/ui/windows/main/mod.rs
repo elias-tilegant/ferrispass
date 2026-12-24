@@ -46,6 +46,9 @@
 
 mod commands;
 mod copy;
+// Nothing opens the page before the app knows what differs.
+#[cfg_attr(not(test), expect(dead_code))]
+mod differences;
 mod drag;
 mod empty;
 mod entry;

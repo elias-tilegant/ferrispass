@@ -86,7 +86,7 @@ pub use entry_head::{EntryTitle, EntryTop, FirstStep, Notice, NoticeTone};
 pub use entry_list::EntryList;
 pub use entry_row::{ENTRY_ROW, ENTRY_ROW_GAP, EntryRow, RowName, RowWord};
 pub use facts::{Fact, Facts, NoteText};
-pub use field_line::FieldLine;
+pub use field_line::{FieldLine, differ_at};
 pub use fold::{FOLD, fold, more_below};
 pub use held::{Edge, HeldBlock, MoreBelow};
 pub use in_view::{DRAWN_WHOLE, brought_into_view, rows_to_draw};

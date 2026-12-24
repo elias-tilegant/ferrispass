@@ -27,6 +27,9 @@ pub enum Value {
     Lines(SharedString),
     /// Covered until somebody asks to see it.
     Secret,
+    /// The one-time code of this side, as it runs. Its key is never shown:
+    /// whoever sees it has the code for good.
+    Code,
 }
 
 /// What a difference is called.
@@ -78,8 +81,8 @@ pub(super) fn both(difference: &Difference, other: Other, now: DateTime<Local>) 
     let Difference { what, values } = difference;
     let here = value(what, &values.here, now);
     let there = value(what, &values.there, now);
-    let is_covered = here == Value::Secret || there == Value::Secret;
-    if is_covered || here != there {
+    let reads = |value: &Value| matches!(value, Value::Words(_) | Value::Lines(_));
+    if !reads(&here) || here != there {
         return Both { here, there };
     }
     let on = on(other, Side::Local);
@@ -87,7 +90,7 @@ pub(super) fn both(difference: &Difference, other: Other, now: DateTime<Local>) 
     let there = match there {
         Value::Words(words) => Value::Words(differs(words)),
         Value::Lines(lines) => Value::Lines(differs(lines)),
-        Value::Secret => Value::Secret,
+        Value::Secret | Value::Code => there,
     };
     Both { here, there }
 }
@@ -101,9 +104,7 @@ pub(super) fn value(what: &What, shown: &Shown, now: DateTime<Local>) -> Value {
     Value::Words(match shown {
         Shown::NotSet if is_there => tr!("differences.value.not_there"),
         Shown::NotSet => tr!("differences.value.not_set"),
-        // Nobody signs in with the key of a one-time code, and whoever sees
-        // it has the code for good.
-        Shown::Text(_) if *what == What::OneTimeKey => tr!("differences.value.set_up"),
+        Shown::Text(_) if *what == What::OneTimeKey => return Value::Code,
         Shown::Text(text) if text.is_hidden() => return Value::Secret,
         Shown::Text(text) => return text_value(what, text.reveal()),
         Shown::Time(at) => fmt::date_time(&at.and_utc().with_timezone(&now.timezone())).into(),
@@ -122,6 +123,7 @@ pub(super) fn value(what: &What, shown: &Shown, now: DateTime<Local>) -> Value {
         }
         Shown::Picture(_) => tr!("save.two_versions.value.own_image"),
         Shown::Color([red, green, blue]) => format!("#{red:02X}{green:02X}{blue:02X}").into(),
+        // In a form this app makes no code from.
         Shown::Present if *what == What::OneTimeKey => tr!("differences.value.set_up"),
         Shown::Present => tr!("differences.value.there"),
     })
@@ -149,6 +151,11 @@ fn text_value(what: &What, value: &str) -> Value {
         _ => Some(text(value)),
     };
     shown.map_or(Value::Secret, Value::Words)
+}
+
+/// Whether it is an address the page can show, and so one it can open.
+pub(super) fn is_an_address(shown: &Shown) -> bool {
+    matches!(shown, Shown::Text(text) if !text.is_hidden() && names::address(text.reveal()).is_some())
 }
 
 /// There is something, and no sign of it can be shown.

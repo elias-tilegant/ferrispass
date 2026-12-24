@@ -7,6 +7,7 @@ mod asks_on_the_page;
 mod blank_names;
 mod commands;
 mod damaged;
+mod differences;
 mod drag;
 mod drawing;
 mod first_star;

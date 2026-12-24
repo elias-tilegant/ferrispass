@@ -95,6 +95,7 @@ pub struct DifferencePage {
     /// Whether `once` holds with either answer, so that it stands under a head
     /// that says so.
     pub is_either_way: bool,
+    pub doubt: Option<DoubtVm>,
     pub question: SharedString,
     pub answers: [AnswerVm; 2],
     /// What becomes of the side nobody takes, and then when it is saved.
@@ -111,6 +112,15 @@ pub struct TwoSides {
     pub what: What,
     pub name: SharedString,
     pub sides: [SideVm; 2],
+}
+
+/// What helps to find out which of two passwords works.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DoubtVm {
+    pub word: SharedString,
+    pub helps: Vec<SharedString>,
+    /// The website of the entry is there to try one.
+    pub opens_website: bool,
 }
 
 /// One field with one value.
@@ -348,6 +358,7 @@ pub fn page(question: &Question, around: &Around) -> DifferencePage {
         why: why(question, around),
         left_out: question.differences.len() - fields.len(),
         fields,
+        doubt: doubt(question, around.shared.is_some()),
         once: once(question, around.now),
         is_either_way: question.deleted.is_none(),
         question: asks(question),
@@ -382,7 +393,7 @@ fn two_sides(difference: &Difference, question: &Question, around: &Around) -> T
 /// both answers leave them as they are. Of a deleted entry all it holds, apart
 /// from its title and its folder, which the head of the page has.
 fn once(question: &Question, now: DateTime<Local>) -> Vec<OnceVm> {
-    if !matches!(question.thing, Thing::Entry(_)) {
+    if !matches!(question.thing, Thing::Entry(_)) || is_only_place(question) {
         return Vec::new();
     }
     let is_deleted = question.deleted.is_some();
@@ -401,6 +412,35 @@ fn once(question: &Question, now: DateTime<Local>) -> Vec<OnceVm> {
             value: values::value(what, shown, now),
         })
         .collect()
+}
+
+/// Trying one tells which password works. For an SAP system it is better to
+/// ask: a few wrong ones, and nobody signs in any more.
+fn doubt(question: &Question, is_shared: bool) -> Option<DoubtVm> {
+    let mut differ = question.differences.iter().map(|one| &one.what);
+    let is_entry = matches!(question.thing, Thing::Entry(_));
+    if !is_entry || !differ.clone().any(|what| *what == What::Password) {
+        return None;
+    }
+    let is_for_sap = |what: &What| matches!(what, What::Own(key) if names::is_read_for_sap(key));
+    let mut settled = question.settled.iter().map(|(what, _)| what);
+    let word = tr!("differences.doubt.word");
+    if settled.any(is_for_sap) || differ.any(is_for_sap) {
+        let ask = is_shared.then(|| tr!("differences.doubt.ask_the_team"));
+        let locks = tr!("differences.doubt.sap_locks");
+        return Some(DoubtVm {
+            word,
+            helps: ask.into_iter().chain([locks]).collect(),
+            opens_website: false,
+        });
+    }
+    let mut websites = question.settled.iter();
+    let website = websites.find(|(what, _)| *what == What::Website);
+    Some(DoubtVm {
+        word,
+        helps: vec![tr!("differences.doubt.try_one")],
+        opens_website: website.is_some_and(|(_, shown)| values::is_an_address(shown)),
+    })
 }
 
 fn heading(question: &Question, other: Other) -> SharedString {
@@ -681,6 +721,10 @@ fn fate(question: &Question, around: &Around) -> (Vec<SharedString>, bool) {
     };
     match &question.thing {
         Thing::Entry(_) => {
+            let all_stay = question.other_stays.here && question.other_stays.there;
+            if question.place.is_some() && all_stay {
+                return (vec![tr!("differences.fate.stay_but_folder")], false);
+            }
             let (mut says, lost) = fate_of_an_entry(question, around, is_one, gone);
             if question.place.is_some() {
                 says.push(tr!("differences.fate.folder_goes"));

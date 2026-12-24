@@ -324,12 +324,28 @@ impl Element for MoreBelow {
             return;
         }
         let (words, short) = (self.words)(below);
-        let leads = self.leads.clone();
-        let verb = QuietVerb::new("more-below", words)
-            .short(short)
-            .tone(VerbTone::Primary)
-            .leads_down()
-            .on_click(move |event, window, cx| leads(event, window, cx));
+        let verb = || {
+            let leads = self.leads.clone();
+            QuietVerb::new("more-below", words.clone())
+                .tone(VerbTone::Primary)
+                .leads_down()
+                .on_click(move |event, window, cx| leads(event, window, cx))
+        };
+        let over = u(QuietVerb::PADDING).to_pixels(window.rem_size());
+        let free = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+        let mut fits = |verb: QuietVerb| {
+            let wide = verb.into_any_element().layout_as_root(free, window, cx);
+            wide.width <= bounds.size.width + over
+        };
+        // With fewer words it is as wide as those, or its arrow would stand
+        // apart from them. Without room for a word the number says enough.
+        let verb = if fits(verb()) {
+            verb()
+        } else if fits(verb().always_short(short.clone())) {
+            verb().always_short(short)
+        } else {
+            verb().always_short(below.to_string())
+        };
         // The word ends where the line does. The box is higher than the line.
         let mut verb = div()
             .flex()
@@ -339,7 +355,7 @@ impl Element for MoreBelow {
             .child(div().flex().min_w(px(0.)).max_w_full().child(verb))
             .into_any_element();
         let mut room = bounds;
-        room.size.width += u(QuietVerb::PADDING).to_pixels(window.rem_size());
+        room.size.width += over;
         let space = size(
             AvailableSpace::Definite(room.size.width),
             AvailableSpace::Definite(room.size.height),
@@ -529,6 +545,33 @@ mod tests {
             ..ScrollWheelEvent::default()
         });
         assert_eq!(shown.scroll.offset().y, px(-50.));
+    }
+
+    /// Without room for all of its words the verb has fewer, and its arrow
+    /// stands right after those. It still ends where the column does.
+    #[gpui::test]
+    fn fewer_words_keep_their_arrow(cx: &mut TestAppContext) {
+        const WHOLE: &str = "12 more details";
+        const FEWER: &str = "12 more";
+        let mut verb = |room: f32, words: &'static str| {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(13.));
+                let edge = Edge::default();
+                edge.0.below.set(12);
+                let more =
+                    MoreBelow::new(&edge, move |_| (words.into(), FEWER.into()), |_, _, _| {});
+                div().flex().w(px(room)).child(more).into_any_element()
+            });
+            let verb = at(cx, "fp-quiet-verb");
+            assert!((verb.right() - px(room + QuietVerb::PADDING)).abs() < px(0.5));
+            verb.size.width
+        };
+        let fewer = verb(300., FEWER);
+        assert!(verb(300., WHOLE) > fewer + px(20.));
+        assert_eq!(verb(90., WHOLE), fewer);
+        // Not even for those: the number, and never "1…".
+        let number = verb(40., WHOLE);
+        assert!(number < fewer - px(20.) && number > px(30.));
     }
 
     /// The fade is over the block, and never a second one at the edge.

@@ -23,7 +23,7 @@ use crate::sync::config::SyncProvider;
 const ICLOUD: Other = Other::Cloud(SyncProvider::ICloudDrive);
 
 /// Everything secret in these vaults has this in it.
-const SECRET: &str = "s3cret";
+pub(crate) const SECRET: &str = "s3cret";
 
 fn utc(at: DateTime<Local>) -> NaiveDateTime {
     at.to_utc().naive_utc()
@@ -148,7 +148,7 @@ fn add_folder(vault: &mut Database, above: GroupId, name: &str) -> GroupId {
 }
 
 /// Between this Mac and iCloud Drive, with nothing answered.
-fn around() -> Around {
+pub(crate) fn around() -> Around {
     Around {
         other: ICLOUD,
         now: now(),
@@ -180,7 +180,77 @@ fn read(value: &Value) -> String {
     match value {
         Value::Words(words) | Value::Lines(words) => words.to_string(),
         Value::Secret => "•••".into(),
+        Value::Code => "123456".into(),
     }
+}
+
+/// Two passwords from today, which is the usual case.
+pub(crate) fn two_passwords() -> Question {
+    let mut copies = copies();
+    copies.passwords(today());
+    copies.asked()
+}
+
+/// The password and an own secret field.
+pub(crate) fn two_secrets() -> Question {
+    let mut copies = copies();
+    copies.change(at_once(), |entry, side| {
+        entry.set_protected(fields::PASSWORD, format!("{SECRET}-{side}"));
+        entry.set_protected("PIN", format!("{SECRET} {side}"));
+    });
+    copies.asked()
+}
+
+/// An entry with a new password that one side has deleted.
+pub(crate) fn deleted(there: bool) -> Question {
+    let mut copies = copies();
+    let [changed, _] = today();
+    copies.passwords([changed, changed]);
+    let shop = copies.shop;
+    let vault = if there {
+        &mut copies.there
+    } else {
+        &mut copies.here
+    };
+    vault.entry_mut(shop).expect("the entry").remove();
+    vault
+        .deleted_objects
+        .insert(shop.uuid(), Some(utc(at(23, 10, 20))));
+    copies.asked()
+}
+
+/// The entry, moved to two folders.
+pub(crate) fn two_folders() -> Question {
+    let mut copies = copies();
+    let root = copies.there.root().id();
+    let old = add_folder(&mut copies.there, root, "Alt");
+    add_folder(&mut copies.there, old, "Reisen");
+    copies.put_into(["Urlaub", "Reisen"], at(23, 9, 15));
+    copies.asked()
+}
+
+/// A folder with one difference.
+pub(crate) fn a_folder(change: impl Fn(&mut GroupMut<'_>, &str)) -> Question {
+    let mut copies = copies();
+    for (vault, side) in [(&mut copies.here, "here"), (&mut copies.there, "there")] {
+        let home = folder_named(vault, "Haushalt");
+        let mut home = vault.group_mut(home).expect("the folder");
+        change(&mut home, side);
+        home.times.last_modification = Some(utc(at(23, 9, 15)));
+    }
+    copies.asked()
+}
+
+/// One setting of the vault, or two.
+pub(crate) fn settings(two: bool) -> Question {
+    let mut copies = copies();
+    copies.here.meta.history_max_items = Some(10);
+    copies.there.meta.history_max_items = Some(2_000);
+    if two {
+        copies.here.meta.maintenance_history_days = Some(1);
+        copies.there.meta.maintenance_history_days = Some(30);
+    }
+    copies.asked()
 }
 
 const TODAY: [(u32, u32, u32); 2] = [(23, 10, 12), (23, 9, 15)];
@@ -249,6 +319,51 @@ fn two_passwords_are_the_usual_case() {
             "Das andere bleibt unter Frühere Versionen. Mit dem Klick wird gesichert."
         );
     });
+}
+
+/// Trying a password tells which one works, unless a few wrong ones lock
+/// somebody out.
+#[test]
+fn somebody_unsure_hears_what_helps() {
+    let mut copies = copies();
+    copies.passwords(today());
+    let shared = Around {
+        shared: Some("Beratung".into()),
+        ..around()
+    };
+    let doubt = page(&copies.asked(), &shared).doubt.expect("a doubt");
+    assert_eq!(doubt.word, "Not sure?");
+    assert_eq!(all(&doubt.helps), "Copy one and sign in with it.");
+    assert!(doubt.opens_website);
+
+    // Nothing opens what nobody can read.
+    let mut dark = self::copies();
+    dark.change(at_once(), |entry, _| {
+        entry.set_unprotected(fields::URL, "  ")
+    });
+    dark.passwords(today());
+    let doubt = page(&dark.asked(), &around()).doubt.expect("a doubt");
+    assert!(!doubt.opens_website);
+
+    let mut system = self::copies();
+    system.change(at_once(), |entry, _| {
+        entry.set_unprotected("SAP_HOST", "nhp.nordhafen.example");
+    });
+    system.passwords(today());
+    let doubt = page(&system.asked(), &around()).doubt.expect("a doubt");
+    let locks = "After several wrong attempts SAP locks the user.";
+    assert_eq!(all(&doubt.helps), locks);
+    assert!(!doubt.opens_website);
+    let doubt = page(&system.asked(), &shared).doubt.expect("a doubt");
+    let ask = "Ask the team who changed the password.";
+    assert_eq!(all(&doubt.helps), format!("{ask} {locks}"));
+
+    // Two notes nobody has to try.
+    let mut notes = self::copies();
+    notes.change(at_once(), |entry, side| {
+        entry.set_unprotected(fields::NOTES, side);
+    });
+    assert!(page(&notes.asked(), &around()).doubt.is_none());
 }
 
 /// Next to a file nothing is said of a Mac or of iCloud Drive.
@@ -430,8 +545,18 @@ fn everything(entry: &mut EntryMut<'_>, side: &str) {
     entry.times.expiry = Some(utc(expires));
 }
 
-fn all_different() -> Question {
+pub(crate) fn all_different() -> Question {
     let mut copies = copies();
+    copies.change(at_once(), everything);
+    copies.asked()
+}
+
+/// The same in a vault that keeps no earlier versions, so that the side nobody
+/// takes is gone.
+pub(crate) fn all_different_without_versions() -> Question {
+    let mut copies = copies();
+    copies.here.meta.history_max_items = Some(0);
+    copies.there.meta.history_max_items = Some(0);
     copies.change(at_once(), everything);
     copies.asked()
 }
@@ -555,12 +680,7 @@ fn a_line_says_what_differs_and_what_was_answered() {
 /// and no sentence says more about the rest of the entry than is known.
 #[test]
 fn an_entry_in_two_folders_asks_where_it_belongs() {
-    let mut copies = copies();
-    let root = copies.there.root().id();
-    let old = add_folder(&mut copies.there, root, "Alt");
-    add_folder(&mut copies.there, old, "Reisen");
-    copies.put_into(["Urlaub", "Reisen"], at(23, 9, 15));
-    let question = copies.asked();
+    let question = two_folders();
     let asks = page(&question, &around());
     assert_eq!(asks.what, "Put in two different folders");
     assert_eq!(row(&asks, 0), ["Urlaub", "Alt / Reisen"]);
@@ -569,6 +689,7 @@ fn an_entry_in_two_folders_asks_where_it_belongs() {
         Some("FerrisPass can't tell which came last.")
     );
     assert_eq!(asks.question, "Where should the entry be?");
+    assert!(asks.once.is_empty(), "nobody has to sign in for this");
     let labels = asks.answers.each_ref().map(|answer| answer.label.clone());
     assert_eq!(labels, ["As on this Mac", "As in iCloud Drive"]);
     assert_eq!(
@@ -596,9 +717,16 @@ fn a_folder_beside_a_password_is_not_kept() {
         Some("Your answer applies to both.")
     );
     assert_eq!(
-        all(&asks.fate[..2]),
-        "The others stay under Earlier versions. The other folder is not kept."
+        asks.fate[0],
+        "The other details stay under Earlier versions, the other folder does not."
     );
+    assert_eq!(asks.fate.len(), 2);
+    // Without earlier versions the folder is only one more thing that is gone.
+    let mut question = question;
+    question.other_stays.there = false;
+    let asks = page(&question, &around());
+    assert_eq!(asks.fate[2], "The other folder is not kept.");
+    assert!(asks.look_first.is_some());
 }
 
 /// Which version is gone depends on the side somebody takes. As long as
@@ -719,20 +847,8 @@ fn the_page_says_when_it_is_saved() {
 #[test]
 fn a_deleted_entry_shows_what_it_holds() {
     for deleted_there in [true, false] {
-        let mut copies = copies();
         let [changed, _] = today();
-        copies.passwords([changed, changed]);
-        let shop = copies.shop;
-        let vault = if deleted_there {
-            &mut copies.there
-        } else {
-            &mut copies.here
-        };
-        vault.entry_mut(shop).expect("the entry").remove();
-        vault
-            .deleted_objects
-            .insert(shop.uuid(), Some(utc(at(23, 10, 20))));
-        let mut question = copies.asked();
+        let mut question = deleted(deleted_there);
         let mut deletion = question.deleted.expect("it is about a deletion");
         let [then, after] = [changed, at(23, 10, 20)].map(|at| fmt::time(&at));
         let asks = page(&question, &around());
@@ -796,7 +912,7 @@ fn a_deleted_entry_shows_what_it_holds() {
             "FerrisPass can't tell which came last."
         );
         // The entries of a folder are counted, and it is called a folder.
-        question.thing = Thing::Folder(shop.uuid());
+        question.thing = Thing::Folder(Uuid::from_u128(7));
         deletion.entries = 3;
         question.deleted = Some(deletion);
         let asks = page(&question, &around());
@@ -828,14 +944,7 @@ fn a_folder_says_whom_it_touches() {
             "The search also applies to the entries in the folder.",
         ),
     ] {
-        let mut copies = copies();
-        for (vault, side) in [(&mut copies.here, "here"), (&mut copies.there, "there")] {
-            let home = folder_named(vault, "Haushalt");
-            let mut home = vault.group_mut(home).expect("the folder");
-            change(&mut home, side);
-            home.times.last_modification = Some(utc(at(23, 9, 15)));
-        }
-        let question = copies.asked();
+        let question = a_folder(change);
         let asks = page(&question, &around());
         assert_eq!(asks.fields[0].name, field, "{number}");
         assert_eq!(asks.why.last().map(|last| &**last), Some(says), "{number}");
@@ -849,10 +958,7 @@ fn a_folder_says_whom_it_touches() {
 
 #[test]
 fn a_setting_is_called_by_its_name() {
-    let mut copies = copies();
-    copies.here.meta.history_max_items = Some(10);
-    copies.there.meta.history_max_items = Some(2_000);
-    let question = copies.asked();
+    let question = settings(false);
     assert_eq!(
         line(&question, None, ICLOUD).says,
         "Earlier versions per entry, Vault settings, open"
@@ -870,9 +976,7 @@ fn a_setting_is_called_by_its_name() {
         "The other one is gone then. Settings have no earlier versions. \
          With 10, FerrisPass deletes the oldest where there are more."
     );
-    copies.here.meta.maintenance_history_days = Some(1);
-    copies.there.meta.maintenance_history_days = Some(30);
-    let question = copies.asked();
+    let question = settings(true);
     let asks = page(&question, &around());
     assert_eq!(asks.name, "Vault settings");
     assert_eq!(row(&asks, 1), ["1 day", "30 days"]);
@@ -899,7 +1003,7 @@ fn the_values_are_said_without_a_secret() {
         rows,
         [
             "Password: ••• | •••".to_string(),
-            "One-time code: set up | set up (not the same as on this Mac)".into(),
+            "One-time code: 123456 | 123456".into(),
             "PIN: ••• | •••".into(),
             "Title: Buchladen here | Buchladen there".into(),
             "User: nora here | nora there".into(),
@@ -1076,6 +1180,10 @@ fn everything_said(page: &DifferencePage) -> Vec<SharedString> {
         says.push(field.name.clone());
         says.extend(field.sides.iter().flat_map(side));
     }
+    if let Some(doubt) = &page.doubt {
+        says.push(doubt.word.clone());
+        says.extend(doubt.helps.iter().cloned());
+    }
     for one in &page.once {
         says.extend([one.name.clone(), read(&one.value).into()]);
     }
@@ -1161,8 +1269,8 @@ fn any_question_is_asked_in_whole_sentences() {
         prop_assert_eq!(page.fields.len(), question.differences.len());
         for field in &page.fields {
             let [here, there] = &field.sides;
-            let are_covered = here.value == Value::Secret && there.value == Value::Secret;
-            prop_assert!(are_covered || here.value != there.value);
+            let covered = [Value::Secret, Value::Code];
+            prop_assert!(covered.contains(&here.value) || here.value != there.value);
         }
         prop_assert_eq!(
             page.answers.each_ref().map(|it| it.side),
