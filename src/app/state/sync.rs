@@ -992,6 +992,7 @@ impl AppState {
                     // state back over the merged file on disk, and its
                     // chained sync re-runs the 412 → diff → merge cycle
                     // against that state, so neither side loses changes.
+                    state.note_in_file(&callback_path, session.vault, Some(base_generation));
                     if state.document_generation_for_session(&callback_path, session.vault)
                         != Some(base_generation)
                     {
@@ -1031,17 +1032,18 @@ impl AppState {
                         state.append_sync_history_for(&callback_path, entries);
                     }
 
+                    // As it is with the merge in it, which is what the file
+                    // has.
+                    let generation = installed
+                        .then(|| {
+                            state.document_generation_for_session(&callback_path, session.vault)
+                        })
+                        .flatten();
+                    state.note_in_file(&callback_path, session.vault, generation);
                     let durable = receipt.is_durable();
                     if let Some(error) = receipt.durability_error() {
                         let message =
                             format!("Merge was written, but directory sync failed: {error}");
-                        // As it is with the merge in it, which is what the
-                        // file has.
-                        let generation = installed
-                            .then(|| {
-                                state.document_generation_for_session(&callback_path, session.vault)
-                            })
-                            .flatten();
                         state.save_unconfirmed(
                             &callback_path,
                             session.vault,

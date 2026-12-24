@@ -1653,6 +1653,10 @@ const MEANT_ALIKE: [&[&str]; 7] = [
 /// the same message written twice.
 const SAME_OPENING: usize = 4;
 
+/// One message in several forms, of which a page shows the one that fits. To
+/// the rule they are one text, as the two forms of a plural are.
+const FORMS: [&str; 2] = ["start.ready.vault", "start.where"];
+
 /// The first words of `text`, lower case, placeholders as `%`. `None` for a
 /// text too short to compare.
 fn opening(text: &str) -> Option<String> {
@@ -1679,6 +1683,11 @@ fn near_duplicates(texts: &BTreeMap<String, String>) -> Vec<String> {
             let message = key
                 .strip_suffix(".one")
                 .or_else(|| key.strip_suffix(".other"))
+                .or_else(|| {
+                    FORMS.into_iter().find(|message| {
+                        (key.strip_prefix(message)).is_some_and(|form| form.starts_with('.'))
+                    })
+                })
                 .unwrap_or(key);
             by_opening.entry(opening).or_default().insert(message);
         }

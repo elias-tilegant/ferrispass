@@ -112,6 +112,7 @@ fn question_text(question: &FieldQuestion) -> SharedString {
         EntryField::Url => tr!("editor.changed.url"),
         EntryField::Notes => tr!("editor.changed.notes"),
         EntryField::OneTimeCode => tr!("editor.changed.one_time_code"),
+        EntryField::Expires => tr!("editor.changed.expires"),
         EntryField::Folder => tr!("editor.changed.folder"),
         EntryField::Extra(key) if question.removed_here => {
             tr!("editor.changed.extra_removed_here", field = key)

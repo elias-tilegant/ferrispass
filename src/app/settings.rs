@@ -16,6 +16,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::app::editor::PasswordRules;
+
 const FILE_NAME: &str = "settings.json";
 
 /// `None` on a timeout field means "disabled" - i.e. never auto-lock /
@@ -173,6 +175,11 @@ pub struct AppSettings {
     /// cost costs the same. A header that asks for more asks again.
     #[serde(default)]
     pub confirmed_kdf_costs: Vec<crate::keepass::limits::KdfCost>,
+    /// How a new password is made, for each kind of entry where somebody
+    /// chose something else than what it starts with. The rule only, never a
+    /// password.
+    #[serde(default)]
+    pub password_rules: PasswordRules,
 }
 
 /// Which appearance the app uses.
@@ -390,6 +397,7 @@ impl Default for AppSettings {
             list_density: ListDensity::TwoLines,
             window: None,
             confirmed_kdf_costs: Vec::new(),
+            password_rules: PasswordRules::default(),
         }
     }
 }

@@ -449,7 +449,10 @@ fn nothing_ends_while_another_vault_is_being_connected(cx: &mut TestAppContext) 
         (Some(ConnectFlow::Failed("no network".into())), None, true),
         (Some(ConnectFlow::Downloading), None, false),
         (
-            Some(ConnectFlow::ICloudTransferring { message }),
+            Some(ConnectFlow::ICloudTransferring {
+                message,
+                publishes: true,
+            }),
             None,
             false,
         ),

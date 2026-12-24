@@ -8,6 +8,12 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) const MAX_KDBX_BYTES: u64 = 250_000_000;
 
+/// A file that is added to an entry can have this much. All of a vault is read
+/// and written at once, on every device it is synced to, and it keeps the file
+/// in the earlier versions of the entry as well. What a vault already has can
+/// be larger.
+pub(crate) const MAX_NEW_FILE_BYTES: u64 = 10_000_000;
+
 const VERSION_HEADER_LEN: usize = 12;
 const KDB_HEADER_LEN: usize = 124;
 

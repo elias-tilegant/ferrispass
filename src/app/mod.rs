@@ -1,6 +1,8 @@
 pub mod actions;
 pub mod assets;
 pub mod confirmed;
+
+pub mod editor;
 pub mod kinds;
 mod recents;
 pub mod registry;
@@ -8,6 +10,7 @@ mod search;
 pub mod services;
 pub mod settings;
 pub mod shortcuts;
+pub mod start;
 mod state;
 pub mod sync_history;
 pub(crate) mod time;
@@ -19,11 +22,11 @@ pub use settings::AppSettings;
 pub use state::read;
 pub use state::{
     AnotherConnects, AppState, BiometricAttempt, BiometricLaunch, ConflictState, ConnectFlow,
-    CopyValueKind, FaviconDownloadStatus, LibrarySelection, Overlay, PasswordChange,
-    PasswordRefused, RemovalRefused, SaveStatus, SignInAfterwards, StoredForVault, SyncActivity,
-    SyncBinding, SyncFailure, SyncNeeds, SyncOverview, SyncQuestion, SyncStage, SyncStatus,
-    SyncTone, SyncTrouble, TouchIdAfterwards, TouchIdRefused, UnlockPrompt, UnlockedVault,
-    VaultBrowserModel, VaultIcons, VaultStatus, VaultSummary, VaultSync,
+    CopyValueKind, EditorSave, EditorState, FaviconDownloadStatus, LibrarySelection, Overlay,
+    PasswordChange, PasswordRefused, PreviousCopy, RemovalRefused, SaveStatus, SignInAfterwards,
+    StoredForVault, SyncActivity, SyncBinding, SyncFailure, SyncNeeds, SyncOverview, SyncQuestion,
+    SyncStage, SyncStatus, SyncTone, SyncTrouble, TouchIdAfterwards, TouchIdRefused, UnlockPrompt,
+    UnlockedVault, VaultBrowserModel, VaultIcons, VaultStatus, VaultSummary, VaultSync,
 };
 pub use sync_history::{SyncChangeKind, SyncHistoryEntry};
 
@@ -115,6 +118,7 @@ pub fn run() {
     // Cmd+W locks the vault and closes the window without ending the process,
     // so clicking the Dock icon has to bring it back.
     application.on_reopen(show_main_window);
+    let incoming = services::incoming::listen(&application);
 
     application.run(|cx| {
         // Asked first: macOS says it only while it hands out the launch.
@@ -157,6 +161,7 @@ pub fn run() {
         share_state(&app_state, cx);
         services::menubar::install(app_state.clone(), cx);
         open_main_window(cx, app_state, startup_settings.window, on_screen);
+        services::incoming::install(incoming, cx);
     });
 }
 

@@ -1,0 +1,134 @@
+//! After a new password was made: it is new only here, and has to be changed
+//! where somebody signs in with it, too.
+//!
+//! It is said twice, in the editor before saving and next to the entry
+//! afterwards. Only for a password FerrisPass made in place of another one:
+//! one that somebody typed or pasted may already be the one that counts there.
+
+use super::layout::{host_as_typed, server_name, system_name};
+use super::{EditKind, EditSession};
+use crate::app::registry::UrlKind;
+use crate::keepass::EntryDraft;
+use crate::tr;
+
+#[cfg(test)]
+mod tests;
+
+/// What to say under a new password that takes the place of another one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AfterRoll {
+    /// The old one stays in the vault.
+    Kept {
+        where_it_stays: String,
+        /// The same where there is little room.
+        short: String,
+        /// What is still to be done elsewhere.
+        next: String,
+    },
+    /// The vault keeps no earlier versions. This has a consequence, so it is
+    /// said instead of everything else.
+    Lost(String),
+}
+
+/// A new password that was saved and is not marked as changed elsewhere.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenStep {
+    /// What is still to be done, in one or two sentences.
+    pub text: String,
+    /// Why signing in to an SAP system is no good idea yet. `None` for every
+    /// other entry.
+    pub signing_in: Option<String>,
+    /// Whether there is a button that copies the previous password.
+    pub has_previous: bool,
+}
+
+impl EditSession {
+    /// Whether the password in the form was made here and replaces one that
+    /// the file has.
+    pub(in crate::app) fn replaces_password(&self) -> bool {
+        let in_file = &self.fields_in_file().password;
+        self.rolled().is_some() && !in_file.is_empty()
+    }
+
+    /// What to say under the password after a roll, below how strong it is.
+    /// `keeps_versions` is [`crate::app::AppState::keeps_earlier_versions`].
+    /// `None` if there is nothing to change anywhere else.
+    pub fn after_roll(&self, keeps_versions: bool) -> Option<AfterRoll> {
+        if !self.replaces_password() {
+            return None;
+        }
+        let elsewhere = Elsewhere::of(self.kind(), &self.to_save());
+        if !keeps_versions {
+            let text = tr!("editor.step.lost", place = elsewhere.place());
+            return Some(AfterRoll::Lost(text.to_string()));
+        }
+        let reason = match elsewhere {
+            Elsewhere::System(_) => tr!("editor.step.or_it_fails").to_string(),
+            _ => String::new(),
+        };
+        let place = elsewhere.place();
+        Some(AfterRoll::Kept {
+            where_it_stays: tr!("editor.step.kept").to_string(),
+            short: tr!("editor.step.kept_short").to_string(),
+            next: tr!("editor.step.before", place = place, reason = reason).to_string(),
+        })
+    }
+}
+
+/// What the entry says once the new password is saved.
+pub(in crate::app) fn open_step(entry: &EntryDraft, has_previous: bool) -> OpenStep {
+    let elsewhere = Elsewhere::of(EditKind::of(entry), entry);
+    match &elsewhere {
+        Elsewhere::System(name) => OpenStep {
+            text: tr!("editor.step.after_system", system = name).to_string(),
+            signing_in: Some(tr!("editor.step.signing_in").to_string()),
+            has_previous,
+        },
+        _ => OpenStep {
+            text: tr!("editor.step.after", place = elsewhere.place()).to_string(),
+            signing_in: None,
+            has_previous,
+        },
+    }
+}
+
+/// Where the password has to be changed as well.
+enum Elsewhere {
+    Website,
+    /// A server or a portal, by its name.
+    Host(String),
+    System(String),
+    Unknown,
+}
+
+impl Elsewhere {
+    fn of(kind: EditKind, entry: &EntryDraft) -> Self {
+        let host = match kind {
+            EditKind::Sap => {
+                let name = system_name(entry).unwrap_or_else(|| entry.title.trim().to_string());
+                return Self::System(name);
+            }
+            EditKind::Server => server_name(&entry.url),
+            EditKind::Remote => host_as_typed(&entry.url).map(str::to_string),
+            EditKind::Login | EditKind::Note => {
+                let is_website = UrlKind::of(&entry.url) == UrlKind::Web;
+                return if is_website {
+                    Self::Website
+                } else {
+                    Self::Unknown
+                };
+            }
+        };
+        host.map_or(Self::Unknown, Self::Host)
+    }
+
+    fn place(&self) -> String {
+        match self {
+            Self::Website => tr!("editor.step.place.website"),
+            Self::Host(name) => tr!("editor.step.place.host", name = name),
+            Self::System(name) => tr!("editor.step.place.system", name = name),
+            Self::Unknown => tr!("editor.step.place.unknown"),
+        }
+        .to_string()
+    }
+}

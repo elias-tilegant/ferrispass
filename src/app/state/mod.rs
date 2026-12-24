@@ -3,6 +3,8 @@
 
 use crate::app::confirmed::Confirmed;
 use crate::app::recents::{self, RecentEntry};
+use crate::app::start::flow::Contents;
+use crate::app::start::made_here::MadeHere;
 use crate::app::sync_history::{self, SyncHistoryEntry};
 use crate::app::unlock::failure::UnlockFailure;
 use crate::autotype::CancellationToken;
@@ -14,8 +16,8 @@ use crate::domain::{VaultEntry, VaultSnapshot};
 use crate::keepass::limits::KdfCost;
 use crate::keepass::merge::{ConflictKind, ConflictReport, Side};
 use crate::keepass::{
-    DecodedDatabase, Deleted, EditOutcome, EntryDraft, KeyNumber, MutationError, OpenedEntry,
-    OtpDisplay, PublishedBytes, SavePayload, StrengthReport, VaultDocument,
+    DecodedDatabase, Deleted, EditDone, EditOutcome, EntryDraft, KeyNumber, MutationError,
+    OpenedEntry, OtpDisplay, PublishedBytes, SavePayload, StrengthReport, VaultDocument,
 };
 use crate::sync::auth::{AccessToken, DeviceCodeChallenge};
 use crate::sync::config::SyncConfig;
@@ -39,6 +41,8 @@ use crate::app::services::settings::SettingsStore;
 mod binding;
 mod browse;
 mod connect;
+pub(crate) use connect::Fetched;
+mod editor;
 mod failed_saves;
 mod launch_file;
 mod lock;
@@ -52,6 +56,8 @@ mod routing;
 mod save;
 mod select;
 mod session;
+mod start;
+pub(crate) use start::Held;
 mod sync;
 mod sync_all;
 mod sync_question;
@@ -59,6 +65,7 @@ mod touch_id;
 mod updates;
 mod vault_page;
 
+pub use editor::{EditorSave, EditorState, PreviousCopy};
 pub(crate) use failed_saves::UnsavedVault;
 pub use master_password::{PasswordChange, PasswordRefused, TouchIdAfterwards};
 pub use removal::{AnotherConnects, RemovalRefused, SignInAfterwards, StoredForVault};
@@ -212,7 +219,7 @@ impl Drop for ReservedCleanup {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct VaultSessionId(u64);
+pub(in crate::app) struct VaultSessionId(u64);
 
 impl VaultSessionId {
     fn next() -> Self {
@@ -350,6 +357,10 @@ pub struct AppState {
     /// construction (`with_resume`), prepended on every successful unlock,
     /// persisted async. Most-recent first.
     recents: Vec<RecentEntry>,
+    /// The vaults that were made on this Mac.
+    made_here: MadeHere,
+    /// See `set_held`.
+    held_elsewhere: Vec<Held>,
     /// Favicon-download progress. Driven by `start_favicon_download`;
     /// the UI reads it to render a live "X/Y downloaded" label and
     /// disable the trigger button while a run is in flight.
@@ -760,6 +771,8 @@ impl Default for AppState {
             update_status: UpdateStatus::default(),
             last_update_look: None,
             whats_new_info: None,
+            made_here: MadeHere::default(),
+            held_elsewhere: Vec::new(),
             parked: HashMap::new(),
             parked_order: Vec::new(),
             unpersisted_vault_sessions: HashSet::new(),
@@ -1053,7 +1066,7 @@ pub enum ConnectFlow {
     /// User picked a file; downloading + persisting config.
     Downloading,
     /// Coordinated iCloud download/publication is running.
-    ICloudTransferring { message: String },
+    ICloudTransferring { message: String, publishes: bool },
     /// Anything went wrong before we hit the unlock screen. Carries a
     /// human-readable message for the UI.
     Failed(String),

@@ -173,8 +173,10 @@ pub enum RefreshCheck {
 
 /// Step 1 of connect: request a device code. Just wraps `auth::` so the
 /// caller doesn't need to know about both modules.
-pub fn request_device_code() -> Result<auth::DeviceCodeChallenge, ServiceError> {
-    Ok(auth::request_device_code()?)
+pub fn request_device_code(
+    tenant: Option<&str>,
+) -> Result<auth::DeviceCodeChallenge, ServiceError> {
+    Ok(auth::request_device_code(tenant)?)
 }
 
 /// Step 2 of connect, after sign-in: enumerate every `.kdbx` file the
@@ -186,7 +188,7 @@ pub fn list_kdbx_files(token: &AccessToken) -> Result<Vec<DriveItemHit>, Service
     Ok(hits)
 }
 
-fn sort_kdbx_files(hits: &mut [DriveItemHit]) {
+pub(super) fn sort_kdbx_files(hits: &mut [DriveItemHit]) {
     // Graph returns lastModifiedDateTime as ISO 8601 UTC, whose lexical order
     // is chronological. Reversing the comparison puts newest entries first
     // and naturally leaves missing timestamps (empty strings) at the bottom.
@@ -206,6 +208,7 @@ fn sort_kdbx_files(hits: &mut [DriveItemHit]) {
 pub fn prepare_connect_picked(
     hit: &DriveItemHit,
     token: AccessToken,
+    tenant: Option<String>,
     local_path: &Path,
 ) -> Result<ConnectResult, ServiceError> {
     let user = graph::me(&token)?;
@@ -223,6 +226,7 @@ pub fn prepare_connect_picked(
         local_path: local_path.to_path_buf(),
         remote_url: hit.web_url.clone(),
         authenticated_at: now_unix(),
+        tenant,
         remote_bookmark: None,
         // The download is what the local file is about to become, so the two
         // start out identical.
@@ -802,13 +806,16 @@ fn stable_fallback_etag(before: &str, after: &str) -> bool {
 /// Refresh the access token using the keychain-stored refresh token.
 /// On `InvalidGrant` the refresh token is gone forever - caller should
 /// transition the UI to "reconnect required".
-pub fn refresh_access_token(account_email: &str) -> Result<AccessToken, ServiceError> {
+pub fn refresh_access_token(
+    account_email: &str,
+    tenant: Option<&str>,
+) -> Result<AccessToken, ServiceError> {
     let refresh = tokens::load(account_email)?.ok_or_else(|| {
         ServiceError::Auth(AuthError::InvalidGrant(Some(
             "no stored refresh token for this account".into(),
         )))
     })?;
-    let token = auth::refresh(&refresh)?;
+    let token = auth::refresh(&refresh, tenant)?;
     // Microsoft sometimes rotates the refresh token; persist whatever came
     // back, but only while the one we refreshed from is still the one stored.
     // This runs on a background task and can finish after the user has
@@ -826,9 +833,13 @@ pub fn refresh_access_token(account_email: &str) -> Result<AccessToken, ServiceE
 
 /// Make sure `token` is fresh enough to use; refresh in-place if not.
 /// Slack of 60 s rides out clock skew + a typical Graph round-trip.
-pub fn ensure_fresh(token: AccessToken, account_email: &str) -> Result<AccessToken, ServiceError> {
+pub fn ensure_fresh(
+    token: AccessToken,
+    account_email: &str,
+    tenant: Option<&str>,
+) -> Result<AccessToken, ServiceError> {
     if token.is_near_expiry(std::time::Duration::from_secs(60)) {
-        refresh_access_token(account_email)
+        refresh_access_token(account_email, tenant)
     } else {
         Ok(token)
     }
@@ -839,7 +850,9 @@ pub fn ensure_fresh(token: AccessToken, account_email: &str) -> Result<AccessTok
 /// equivalent of SharePoint's refresh-token exchange.
 pub fn restore_provider(config: &mut SyncConfig) -> Result<AccessToken, ServiceError> {
     match config.provider {
-        SyncProvider::SharePoint => refresh_access_token(&config.account_email),
+        SyncProvider::SharePoint => {
+            refresh_access_token(&config.account_email, config.tenant.as_deref())
+        }
         SyncProvider::ICloudDrive => {
             let bookmark = config
                 .remote_bookmark
@@ -859,7 +872,9 @@ pub fn ensure_provider_ready(
     token: AccessToken,
 ) -> Result<AccessToken, ServiceError> {
     match config.provider {
-        SyncProvider::SharePoint => ensure_fresh(token, &config.account_email),
+        SyncProvider::SharePoint => {
+            ensure_fresh(token, &config.account_email, config.tenant.as_deref())
+        }
         SyncProvider::ICloudDrive => Ok(token),
     }
 }
