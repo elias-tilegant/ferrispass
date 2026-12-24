@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use super::folders::KeysAt;
-use super::on_screen::Drawn;
+use super::on_screen::{Drawn, ThePlaces};
 use super::{MainView, on};
 use crate::app::actions::{
     InstallUpdate, MainToggleSidebar, OpenReconnect, OpenSettings, OpenSyncSettings,
@@ -27,11 +27,12 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::Chest;
 use crate::ui::ds::components::main_window::{
     Carried, HintLine, Measured, PlaceRow, PlaceZone, Sidebar, SyncLine, SyncState as Mark, Tool,
-    VaultMark, ZoneHead,
+    VaultMark, ZoneHead, places_to_draw,
 };
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::vm::main::{
-    Adds, EndSign, Place, SidebarItem, SidebarRow, Subject, SyncState, UpdateHint, Zone,
+    Adds, EndSign, Place, SidebarGroup, SidebarItem, SidebarRow, SidebarVm, Subject, SyncState,
+    UpdateHint, Zone,
 };
 use crate::ui::vm::save::InTheBar;
 
@@ -47,12 +48,15 @@ pub(super) struct SidebarPane {
     /// and all rows.
     keys: Option<KeysAt>,
     pub shown_item: Drawn<SidebarItem>,
-    pub shown_places: Drawn<Vec<SidebarItem>>,
+    pub shown_places: Drawn<ThePlaces>,
     /// The plus over the vaults: its stop for Tab, and where it is.
     pub new_vault: FocusHandle,
     pub new_vault_at: Measured,
     #[cfg(test)]
     pub drawn: usize,
+    /// How many rows the last frame has.
+    #[cfg(test)]
+    pub rows: std::cell::Cell<usize>,
 }
 
 impl SidebarPane {
@@ -69,6 +73,8 @@ impl SidebarPane {
             new_vault_at: Measured::default(),
             #[cfg(test)]
             drawn: 0,
+            #[cfg(test)]
+            rows: Default::default(),
         }
     }
 
@@ -453,43 +459,69 @@ fn place_zone(
         Zone::Middle => "main-places-middle",
         Zone::Foot => "main-places-foot",
     };
-    let mut groups: Vec<(Option<&SidebarRow>, Vec<&SidebarRow>)> = Vec::new();
-    let rows = main.vm.sidebar().map(|sidebar| sidebar.rows.iter());
-    for row in rows.into_iter().flatten().filter(|row| row.zone == zone) {
-        if matches!(row.item, SidebarItem::Head(_)) {
-            groups.push((Some(row), Vec::new()));
-        } else if let Some((_, rows)) = groups.last_mut() {
-            rows.push(row);
-        } else {
-            groups.push((None, vec![row]));
-        }
-    }
+    let cursor = main.cursor_in(zone);
     let mut drawn = PlaceZone::new(id, name, main.zone_focus[zone as usize].clone())
-        .cursor(main.cursor_in(zone))
+        .cursor(cursor)
         .on_move({
             let this = this.clone();
             move |to, _, cx| {
                 let _ = this.update(cx, |main, cx| main.move_cursor(zone, to, cx));
             }
         });
+    let Some(sidebar) = main.vm.sidebar() else {
+        return drawn;
+    };
+    let groups = sidebar.groups.iter();
+    let groups: Vec<_> = groups
+        .filter(|group| group.zone == zone && !group.rows.is_empty())
+        .collect();
+    let heights: Vec<(bool, usize)> = groups
+        .iter()
+        .map(|group| (group.head.is_some(), group.rows.len()))
+        .collect();
+    let named = named_in(main, sidebar, &groups);
+    let to_draw = places_to_draw(&heights, cursor, named, &pane.scroll, window);
     let has_keys = main.zone_focus[zone as usize].is_focused(window);
-    let keys_on = has_keys.then(|| main.rows_of(zone).nth(main.cursor_in(zone)));
-    let keys_on = keys_on.flatten().map(|row| &row.item);
-    for (head, rows) in groups {
-        let rows = rows.into_iter().map(|row| {
-            let drawn = place_row(main, this, row, cx);
-            if keys_on == Some(&row.item) {
-                drawn.measured(&pane.at_the_keys)
-            } else {
-                drawn
+    let mut before = 0;
+    for group in groups {
+        let all = &sidebar.rows[group.rows.clone()];
+        let end = before + all.len();
+        let pieces = to_draw.iter();
+        let numbers = pieces.flat_map(|piece| piece.start.max(before)..piece.end.min(end));
+        let rows = numbers.map(|number| {
+            #[cfg(test)]
+            pane.rows.update(|rows| rows + 1);
+            let row = &all[number - before];
+            let mut drawn = place_row(main, this, row, cx).among(row.among);
+            if has_keys && number == cursor {
+                drawn = drawn.measured(&pane.at_the_keys);
             }
+            (number - before, drawn)
         });
-        drawn = match head {
-            Some(head) => drawn.group(zone_head(main, this, head, pane, window), rows),
-            None => drawn.rows(rows),
-        };
+        let head = group.head.map(|head| &sidebar.rows[head]);
+        let head = head.map(|head| zone_head(main, this, head, pane, window));
+        drawn = drawn.some_rows(head, all.len(), rows.collect());
+        before = end;
     }
     drawn
+}
+
+/// The row of a zone that gets a name, or the first one under the head that
+/// does.
+fn named_in(main: &MainView, sidebar: &SidebarVm, groups: &[&SidebarGroup]) -> Option<usize> {
+    main.naming.as_ref()?;
+    let mut before = 0;
+    for group in groups {
+        if group.head.is_some_and(|head| sidebar.rows[head].naming) {
+            return Some(before);
+        }
+        let mut rows = sidebar.rows[group.rows.clone()].iter();
+        if let Some(at) = rows.position(|row| row.naming) {
+            return Some(before + at);
+        }
+        before += group.rows.len();
+    }
+    None
 }
 
 impl Render for SidebarPane {
@@ -497,6 +529,7 @@ impl Render for SidebarPane {
         #[cfg(test)]
         {
             self.drawn += 1;
+            self.rows.set(0);
         }
         let around = div().size_full();
         let this = self.main.clone();

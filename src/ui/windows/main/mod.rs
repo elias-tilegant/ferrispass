@@ -1157,6 +1157,6 @@ impl Render for MainView {
                     .left_0(),
             )
             .child(ground)
-            .children(self.row_menu(&cx.weak_entity(), cx))
+            .children(self.row_menu(&cx.weak_entity(), window, cx))
     }
 }

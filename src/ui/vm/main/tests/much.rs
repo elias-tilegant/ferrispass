@@ -4,6 +4,7 @@
 use super::page::columns;
 use super::*;
 use crate::app::kinds::MOST_FIELDS;
+use crate::ui::shown::MOST_ROWS;
 
 fn left_out(window: &Window) -> Vec<String> {
     let facts = window.entry().left_out.iter();
@@ -74,6 +75,32 @@ fn a_line_shows_the_first_systems_and_the_one_on_the_page() {
     assert_eq!(shows("NHP 100 007"), first);
     let last = (501, "NHP 100 502*".to_string(), more(2));
     assert_eq!(shows("NHP 100 502"), last);
+}
+
+/// A chosen tag that is no choice any more could not be taken back.
+#[test]
+fn the_chosen_tag_is_among_the_choices() {
+    let mut window = open(vault(|root| {
+        // Of one entry the first thousand count.
+        for card in 0..=MOST_ROWS / 1_000 {
+            let mut entry = new(&format!("Card {card}")).login("nora");
+            for at in card * 1_000..((card + 1) * 1_000).min(MOST_ROWS + 3) {
+                entry = entry.tagged(&format!("Tag {at:05}"));
+            }
+            entry.add(root);
+        }
+    }));
+    let choices = |window: &Window| {
+        let head = &window.list().head;
+        let last = head.more.last().expect("a tag");
+        (last.word.to_string(), last.chosen, head.more_left_out)
+    };
+    window.go_to(Place::AllItems);
+    assert_eq!(choices(&window), ("#Tag 04999".to_string(), false, 3));
+    window.vm.narrow(Some(Narrow::Tag("Tag 05001".into())));
+    window.refresh();
+    assert_eq!(window.titles(), ["Card 5"]);
+    assert_eq!(choices(&window), ("#Tag 05001".to_string(), true, 2));
 }
 
 /// Each group of customers has a head and buttons of its own in the sidebar,

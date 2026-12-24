@@ -25,13 +25,14 @@
 //! them wait as well ([`MainView::pressed_with`]): the second half of a double
 //! click does not mean them.
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{App, Context, SharedString, Window};
 
 use super::MainView;
 use super::menu::{MenuKind, Runs};
-use crate::ui::vm::main::{Does, EntryKey, Page, SidebarItem, Step, Subject};
+use crate::ui::vm::main::{Does, EntryKey, Page, SidebarRow, Step, Subject};
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::security::MainAction;
 
@@ -137,6 +138,19 @@ pub(super) struct TheAdvice {
     does: MainAction,
 }
 
+/// The rows of the sidebar, in their order. They are the same when they stand
+/// for the same, whatever else is new about them. As long as the model has not
+/// built them again nobody has to look at each.
+#[derive(Clone)]
+pub(super) struct ThePlaces(Rc<[SidebarRow]>);
+
+impl PartialEq for ThePlaces {
+    fn eq(&self, other: &Self) -> bool {
+        let (mine, theirs) = (self.0.iter(), other.0.iter());
+        Rc::ptr_eq(&self.0, &other.0) || mine.map(|row| &row.item).eq(theirs.map(|row| &row.item))
+    }
+}
+
 /// How long the next frame has to stand on the screen before a press means
 /// what is new in it.
 #[derive(Clone, Copy, Default)]
@@ -162,7 +176,7 @@ pub(super) struct Noticed {
     buttons: Option<TheButtons>,
     advice: Option<TheAdvice>,
     undo: Option<Step>,
-    places: Option<Vec<SidebarItem>>,
+    places: Option<ThePlaces>,
     pub rests: Rests,
 }
 
@@ -215,10 +229,8 @@ impl MainView {
         self.vm.undo_step(now).cloned()
     }
 
-    /// The rows of the sidebar, in their order.
-    pub(super) fn the_places(&self) -> Option<Vec<SidebarItem>> {
-        let rows = &self.vm.sidebar()?.rows;
-        Some(rows.iter().map(|row| row.item.clone()).collect())
+    pub(super) fn the_places(&self) -> Option<ThePlaces> {
+        Some(ThePlaces(Rc::clone(&self.vm.sidebar()?.rows)))
     }
 
     fn the_menu(&self) -> Option<TheMenu> {

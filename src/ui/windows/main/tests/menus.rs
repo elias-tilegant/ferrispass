@@ -163,12 +163,12 @@ fn a_menu_without_a_row_is_not_drawn(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     app.pick(cx, "NHQ 100");
     app.open_menu(cx, MenuKind::Kinds);
-    app.with(cx, |view, _, cx| {
+    app.with(cx, |view, window, cx| {
         let this = cx.weak_entity();
-        assert!(menu::hanging(view, MenuKind::Kinds, &this, cx).is_some());
+        assert!(menu::hanging(view, MenuKind::Kinds, &this, window, cx).is_some());
         view.vm = MainWindowVm::default();
         assert!(view.menu_rows(MenuKind::Kinds).is_empty());
-        assert!(menu::hanging(view, MenuKind::Kinds, &this, cx).is_none());
+        assert!(menu::hanging(view, MenuKind::Kinds, &this, window, cx).is_none());
     });
 }
 

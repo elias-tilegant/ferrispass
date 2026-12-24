@@ -41,6 +41,7 @@ use crate::keepass::EntryTimes;
 use crate::tr;
 use crate::ui::ds::components::RowParts;
 use crate::ui::ds::components::main_window::TileLetter;
+use crate::ui::shown::MOST_ROWS;
 
 /// How many days before its date an entry says that it expires. Two weeks
 /// leave time to ask somebody for a new password.
@@ -284,6 +285,8 @@ pub struct ListHead {
     /// the tags. Each only while some of the entries have it and others not,
     /// or while it is chosen.
     pub more: Vec<KindCount>,
+    /// How many tags are not among them. None with those of a few people.
+    pub more_left_out: usize,
 }
 
 impl ListHead {
@@ -365,7 +368,7 @@ pub(super) fn build(index: &Index, vault: &OpenVault<'_>, asked: &Asked<'_>) -> 
     if kinds.len() == 1 && !searching && !kinds[0].chosen {
         kinds.clear();
     }
-    let more = more_choices(&listed, filter);
+    let (more, more_left_out) = more_choices(&listed, filter);
     let deleted: &[_] = match asked.place {
         Place::Trash if !searching => &index.deleted,
         _ => &[],
@@ -426,14 +429,17 @@ pub(super) fn build(index: &Index, vault: &OpenVault<'_>, asked: &Asked<'_>) -> 
             scope: searching.then(|| tr!("main.search.scope", vault = asked.vault)),
             kinds,
             more,
+            more_left_out,
         },
         items,
     }
 }
 
 /// The choices beside the kinds. What all entries have, or none, would leave
-/// the list as it is, so it is no choice, unless it was chosen before.
-fn more_choices(listed: &[&Indexed], filter: Option<&Narrow>) -> Vec<KindCount> {
+/// the list as it is, so it is no choice, unless it was chosen before. Of more
+/// than [`MOST_ROWS`] tags it is the first ones and how many are left: a
+/// search finds the others.
+fn more_choices(listed: &[&Indexed], filter: Option<&Narrow>) -> (Vec<KindCount>, usize) {
     let choice = |to: Narrow, word: SharedString, count: usize| KindCount {
         chosen: filter == Some(&to),
         to: Some(to),
@@ -445,15 +451,27 @@ fn more_choices(listed: &[&Indexed], filter: Option<&Narrow>) -> Vec<KindCount> 
     for tag in listed.iter().flat_map(|entry| &entry.tags) {
         *tags.entry(tag).or_default() += 1;
     }
-    let mut tags: Vec<_> = tags.into_iter().collect();
+    let is_chosen = |tag| matches!(filter, Some(Narrow::Tag(chosen)) if chosen == tag);
+    let mut tags: Vec<_> = tags
+        .into_iter()
+        .filter(|(tag, count)| *count < listed.len() || is_chosen(*tag))
+        .collect();
     tags.sort_by_cached_key(|(tag, _)| tag.to_lowercase());
-    std::iter::once(choice(Narrow::WithCode, tr!("main.kind.code"), codes))
-        .chain(tags.into_iter().map(|(tag, count)| {
+    let count = tags.len();
+    let first = tags.into_iter().enumerate();
+    // The one that is chosen is there, or nobody could take it back.
+    let tags: Vec<_> = first
+        .filter(|(at, (tag, _))| *at < MOST_ROWS || is_chosen(tag))
+        .map(|(_, (tag, count))| {
             let word = format!("#{tag}");
             choice(Narrow::Tag(tag.clone()), word.into(), count)
-        }))
-        .filter(|choice| choice.chosen || (1..listed.len()).contains(&choice.count))
-        .collect()
+        })
+        .collect();
+    let left_out = count - tags.len();
+    let code = choice(Narrow::WithCode, tr!("main.kind.code"), codes);
+    let is_a_choice = code.chosen || (1..listed.len()).contains(&codes);
+    let choices = is_a_choice.then_some(code).into_iter().chain(tags);
+    (choices.collect(), left_out)
 }
 
 /// The entries of the place or of the search, in the order of the list. A

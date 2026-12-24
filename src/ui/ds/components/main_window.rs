@@ -27,6 +27,7 @@ mod entry_row;
 mod facts;
 mod field_line;
 mod fold;
+mod in_view;
 mod list_head;
 mod live;
 pub(super) mod main_action;
@@ -53,6 +54,7 @@ pub use entry_row::{ENTRY_ROW, ENTRY_ROW_GAP, EntryRow, RowName, RowWord};
 pub use facts::{Fact, Facts, NoteText};
 pub use field_line::FieldLine;
 pub use fold::{FOLD, fold, more_below};
+pub use in_view::{DRAWN_WHOLE, brought_into_view, rows_to_draw};
 pub use list_head::{
     GROUP_HEAD, GROUP_HEAD_STICKS, GroupHead, KindWord, ListHead, ListZone, SearchCapsule, Voice,
     VoiceLine, WindowThread,
@@ -68,6 +70,7 @@ pub use nodes::Announcement;
 pub use sheet::{GROUND_MARGIN, WindowGround, sheet_radius};
 pub use sidebar::{
     HintLine, Measured, PlaceRow, PlaceZone, Sidebar, SyncLine, SyncState, ZoneHead, moved,
+    neighbors, places_to_draw,
 };
 pub use system_line::{SystemLine, SystemRole, SystemStop};
 pub use tile::{EntryTile, TileLetter};

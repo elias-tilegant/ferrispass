@@ -180,6 +180,7 @@ impl On<'_> {
                 self.main,
                 MenuKind::Entry,
                 self.this,
+                window,
                 cx,
             ),
         ]

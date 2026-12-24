@@ -291,6 +291,7 @@ impl Texts {
     fn sidebar(&mut self, sidebar: &SidebarVm) {
         let SidebarVm {
             rows,
+            groups: _,
             vault,
             sync: _,
             sync_text,
@@ -310,6 +311,7 @@ impl Texts {
                 current: _,
                 end: _,
                 naming: _,
+                among: _,
             } = row;
             self.may_say(words);
             match item {
@@ -356,6 +358,7 @@ impl Texts {
             scope,
             kinds,
             more,
+            more_left_out: _,
         } = head;
         self.say(name);
         self.may_say(scope);

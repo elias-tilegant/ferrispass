@@ -261,6 +261,14 @@ main:
     code:
       en: With one-time code
       de: Mit Einmalcode
+    # Below the last tag in that menu, where there are thousands of them.
+    more_tags:
+      one:
+        en: "%{count} more tag is not in this menu"
+        de: "%{count} weiteres Schlagwort steht nicht in diesem Menü"
+      other:
+        en: "%{count} more tags are not in this menu"
+        de: "%{count} weitere Schlagwörter stehen nicht in diesem Menü"
     # An entry without an address, such as a Wi-Fi password.
     password:
       en: Password

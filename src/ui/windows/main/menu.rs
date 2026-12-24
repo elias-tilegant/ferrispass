@@ -10,6 +10,7 @@
 //! list of commands (`app::registry`). The menu of a row has nothing that is
 //! only in there.
 
+use std::ops::Range;
 use std::time::Instant;
 
 use gpui::{
@@ -28,14 +29,15 @@ use crate::app::actions::{
 };
 use crate::app::registry::CommandId;
 use crate::platform::key_repeat;
-use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::Shortcut;
+use crate::ui::ds::components::main_window::{DRAWN_WHOLE, brought_into_view, rows_to_draw};
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
 use crate::ui::vm::main::{Does, EntryKey, FieldId, MenuCommand, Narrow, PressedBy, Subject};
 use crate::ui::vm::question::QUESTION_RESTS;
+use crate::{tp, tr};
 
 /// How wide a menu is, in points.
 pub(super) const WIDTH: f32 = 240.;
@@ -186,7 +188,7 @@ impl MainView {
             .unwrap_or(0);
         self.close_menu(window, cx);
         self.menu = Some(OpenMenu { kind, at: Some(at) });
-        self.menu_scroll.scroll_to_item(at);
+        self.show_in_menu(&rows, at, window);
         self.opens_over_the_page();
         window.focus(&self.menu_focus, cx);
         self.menu_changed(kind, cx);
@@ -351,32 +353,57 @@ impl MainView {
 
     /// ↑ and ↓ in the open menu. They stop at its ends. From no row they come
     /// to the first and the last one.
-    pub(super) fn move_in_menu(&mut self, delta: isize, cx: &mut Context<Self>) {
-        if let Some(menu) = self.menu {
-            let last = self.menu_rows(menu.kind).len().saturating_sub(1);
-            let at = match menu.at {
-                Some(at) => at.saturating_add_signed(delta).min(last),
-                None if delta > 0 => 0,
-                None => last,
-            };
-            self.go_in_menu(menu, at, cx);
-        }
+    pub(super) fn move_in_menu(&mut self, delta: isize, window: &Window, cx: &mut Context<Self>) {
+        self.go_in_menu(window, cx, |at, last| match at {
+            Some(at) => at.saturating_add_signed(delta).min(last),
+            None if delta > 0 => 0,
+            None => last,
+        });
     }
 
     /// Home and End in the open menu.
-    pub(super) fn move_to_end_of_menu(&mut self, last: bool, cx: &mut Context<Self>) {
-        if let Some(menu) = self.menu {
-            let end = self.menu_rows(menu.kind).len().saturating_sub(1);
-            self.go_in_menu(menu, if last { end } else { 0 }, cx);
-        }
+    pub(super) fn move_to_end_of_menu(
+        &mut self,
+        last: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.go_in_menu(window, cx, |_, end| if last { end } else { 0 });
     }
 
-    fn go_in_menu(&mut self, menu: OpenMenu, at: usize, cx: &mut Context<Self>) {
-        // Many tags are more than the menu has room for.
-        self.menu_scroll.scroll_to_item(at);
+    /// Marks the row that `to` makes out of the one with the mark and the last
+    /// one.
+    fn go_in_menu(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+        to: impl FnOnce(Option<usize>, usize) -> usize,
+    ) {
+        let Some(menu) = self.menu else {
+            return;
+        };
+        let rows = self.menu_rows(menu.kind);
+        let at = to(menu.at, rows.len().saturating_sub(1));
+        self.show_in_menu(&rows, at, window);
         let at = Some(at);
         self.menu = Some(OpenMenu { at, ..menu });
         self.menu_changed(menu.kind, cx);
+    }
+
+    /// Scrolls the menu to its row `at`. Many tags are more than it has room
+    /// for.
+    fn show_in_menu(&self, rows: &[MenuRow], at: usize, window: &Window) {
+        if rows.len() <= DRAWN_WHOLE {
+            self.menu_scroll.scroll_to_item(at);
+            return;
+        }
+        // The row has no element yet to scroll to. So many rows are always
+        // higher than the menu can get.
+        let scrolled = -self.menu_scroll.offset().y;
+        let top = row_tops(rows, window);
+        let row = (top(at), top(at + 1));
+        let to = brought_into_view(scrolled, menu_height(window), row, px(0.));
+        self.menu_scroll.set_offset(point(px(0.), -to));
     }
 
     /// The row `at` of the menu `kind` was chosen, by a press that began at
@@ -491,9 +518,14 @@ impl MainView {
     }
 
     /// The menu of a row over the whole window, while it is open.
-    pub(super) fn row_menu(&self, this: &WeakEntity<Self>, cx: &App) -> Option<AnyElement> {
+    pub(super) fn row_menu(
+        &self,
+        this: &WeakEntity<Self>,
+        window: &Window,
+        cx: &App,
+    ) -> Option<AnyElement> {
         let menu = self.row_menu.as_ref()?;
-        let drawn = drawn(self, MenuKind::Row, this, cx)?;
+        let drawn = drawn(self, MenuKind::Row, this, window, cx)?;
         let hung = anchored()
             .position(menu.hangs)
             .snap_to_window_with_margin(px(dimension::SPACE_8))
@@ -507,6 +539,7 @@ fn drawn(
     main: &MainView,
     kind: MenuKind,
     this: &WeakEntity<MainView>,
+    window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
     let open = main.menu.filter(|menu| menu.kind == kind)?;
@@ -523,7 +556,57 @@ fn drawn(
             tr!("main.menu.about", name = about.unwrap_or_default())
         }
     };
-    Some(list(name, rows, open, main, this.clone(), cx))
+    let head = main.vm.list().map(|list| &list.head);
+    let left_out = match (kind, head) {
+        (MenuKind::Kinds, Some(head)) => head.more_left_out,
+        _ => 0,
+    };
+    let rows = MenuRows { rows, left_out };
+    Some(list(name, rows, open, main, this.clone(), window, cx))
+}
+
+/// What a menu shows.
+struct MenuRows {
+    rows: Vec<MenuRow>,
+    /// How many tags there are that have no row.
+    left_out: usize,
+}
+
+/// The rows to draw of a menu that is scrolled down by `scrolled`, by their
+/// number: all of a few, and of many tags those that can show in the next
+/// frame. The row `at` with the mark and those with a line before them are
+/// always there.
+fn rows_in_view(
+    rows: &[MenuRow],
+    at: Option<usize>,
+    scrolled: Pixels,
+    window: &Window,
+) -> Vec<Range<usize>> {
+    let shows = scrolled..scrolled + menu_height(window);
+    let lines = (0..rows.len()).filter(|at| rows[*at].apart);
+    rows_to_draw(rows.len(), row_tops(rows, window), [shows], lines.chain(at))
+}
+
+/// Where each row begins, from the first line of the menu, and the last one
+/// ends. A line that sets a row apart belongs to the row.
+fn row_tops(rows: &[MenuRow], window: &Window) -> impl Fn(usize) -> Pixels {
+    let points = |points| u(points).to_pixels(window.rem_size());
+    let (start, row) = (points(dimension::SPACE_6), row_height(window));
+    let line = points(dimension::SPACE_6) * 2. + px(1.);
+    let lines: Vec<usize> = (0..rows.len()).filter(|at| rows[*at].apart).collect();
+    move |at| {
+        let lines = lines.iter().filter(|line| **line < at).count();
+        start + row * at as f32 + line * lines as f32
+    }
+}
+
+/// The most room a menu has for its rows.
+fn menu_height(window: &Window) -> Pixels {
+    u(HEIGHT).to_pixels(window.rem_size())
+}
+
+fn row_height(window: &Window) -> Pixels {
+    window.pixel_snap(u(dimension::HEIGHT_ACTION).to_pixels(window.rem_size()))
 }
 
 /// The menu `kind` while it is open, hung with its right upper corner under
@@ -532,13 +615,14 @@ pub(super) fn hanging(
     main: &MainView,
     kind: MenuKind,
     this: &WeakEntity<MainView>,
+    window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
     let hung = anchored()
         .anchor(Anchor::TopRight)
         .offset(point(px(0.), px(dimension::SPACE_4)))
         .snap_to_window_with_margin(px(dimension::SPACE_8))
-        .child(drawn(main, kind, this, cx)?);
+        .child(drawn(main, kind, this, window, cx)?);
     Some(
         div()
             .size_0()
@@ -554,6 +638,7 @@ pub(super) fn with_menu(
     main: &MainView,
     kind: MenuKind,
     this: &WeakEntity<MainView>,
+    window: &Window,
     cx: &App,
 ) -> AnyElement {
     div()
@@ -562,7 +647,7 @@ pub(super) fn with_menu(
         .flex_none()
         .child(anchor)
         .children(
-            hanging(main, kind, this, cx)
+            hanging(main, kind, this, window, cx)
                 .map(|menu| div().absolute().right_0().bottom_0().child(menu)),
         )
         .into_any_element()
@@ -570,10 +655,11 @@ pub(super) fn with_menu(
 
 fn list(
     name: SharedString,
-    rows: Vec<MenuRow>,
+    MenuRows { rows, left_out }: MenuRows,
     open: OpenMenu,
     main: &MainView,
     this: WeakEntity<MainView>,
+    window: &Window,
     cx: &App,
 ) -> AnyElement {
     let colors = cx.ds().colors;
@@ -598,6 +684,33 @@ fn list(
     } else {
         0.
     };
+    let scrolled = -main.menu_scroll.offset().y;
+    let pieces = rows_in_view(&rows, open.at, scrolled, window);
+    let not_drawn = |rows: usize| {
+        let room = div().flex_none().h(row_height(window) * rows as f32);
+        (rows > 0).then(|| room.into_any_element())
+    };
+    let mut content: Vec<AnyElement> = Vec::new();
+    let mut next = 0;
+    for (at, row) in rows.into_iter().enumerate() {
+        if !pieces.iter().any(|piece| piece.contains(&at)) {
+            continue;
+        }
+        content.extend(not_drawn(at - next));
+        next = at + 1;
+        content.push(menu_row(row, at, of, marks, open, &this, cx));
+    }
+    content.extend(not_drawn(of - next));
+    content.extend((left_out > 0).then(|| {
+        div()
+            .debug_selector(|| "fp-main-menu-left-out".into())
+            .flex_none()
+            .p(u(dimension::SPACE_8))
+            .text_style(TextStyle::Caption)
+            .text_color(colors.text_secondary.hsla)
+            .child(tp!("main.kind.more_tags", left_out))
+            .into_any_element()
+    }));
     div()
         .id("main-menu")
         .debug_selector(|| "fp-main-menu".into())
@@ -618,104 +731,117 @@ fn list(
         .on_mouse_down_out(on(&this, move |main, _, window, cx| {
             main.close_menu(window, cx);
         }))
-        .children(rows.into_iter().enumerate().map(|(at, row)| {
-            let line = row.apart.then(|| {
+        .children(content)
+        .into_any_element()
+}
+
+/// The row `at` of a menu with `of` rows, with the line that sets it apart.
+fn menu_row(
+    row: MenuRow,
+    at: usize,
+    of: usize,
+    marks: bool,
+    open: OpenMenu,
+    this: &WeakEntity<MainView>,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.ds().colors;
+    let kind = open.kind;
+    let line = row.apart.then(|| {
+        div()
+            .flex_none()
+            .h(px(1.))
+            .mx(u(dimension::SPACE_8))
+            .my(u(dimension::SPACE_6))
+            .bg(colors.border_separator.hsla)
+    });
+    let label = match row.count {
+        Some(count) => SharedString::from(format!("{}, {count}", row.label)),
+        None => row.label.clone(),
+    };
+    let keys = row
+        .keys
+        .map(|keys| Shortcut::from_keystroke(keys, row.label.clone()).keys_text());
+    let drawn = div()
+        .id(("main-menu-row", at))
+        .debug_selector(move || format!("fp-main-menu-row-{at}"))
+        .role(Role::MenuItem)
+        .aria_label(label)
+        .aria_position_in_set(at + 1)
+        .aria_size_of_set(of)
+        .when_some(keys.clone(), |this, keys| this.aria_keyshortcuts(keys))
+        .when_some(row.chosen, |this, chosen| {
+            this.aria_toggled(if chosen {
+                accesskit::Toggled::True
+            } else {
+                accesskit::Toggled::False
+            })
+        })
+        .flex()
+        .items_center()
+        .gap(u(dimension::SPACE_8))
+        .h(u(dimension::HEIGHT_ACTION))
+        .px(u(dimension::SPACE_8))
+        .rounded(px(dimension::RADIUS_SM))
+        .cursor_pointer()
+        .text_style(TextStyle::Body)
+        .text_color(colors.text_primary.hsla)
+        .relative()
+        // The mark of the list in quick access. Its edge shows with
+        // increased contrast only.
+        .when(open.at == Some(at), |this| {
+            this.bg(colors.action_selected_bg.hsla).child(
                 div()
-                    .flex_none()
-                    .h(px(1.))
-                    .mx(u(dimension::SPACE_8))
-                    .my(u(dimension::SPACE_6))
-                    .bg(colors.border_separator.hsla)
-            });
-            let label = match row.count {
-                Some(count) => SharedString::from(format!("{}, {count}", row.label)),
-                None => row.label.clone(),
-            };
-            let keys = row
-                .keys
-                .map(|keys| Shortcut::from_keystroke(keys, row.label.clone()).keys_text());
-            let drawn = div()
-                .id(("main-menu-row", at))
-                .debug_selector(move || format!("fp-main-menu-row-{at}"))
-                .role(Role::MenuItem)
-                .aria_label(label)
-                .aria_position_in_set(at + 1)
-                .aria_size_of_set(of)
-                .when_some(keys.clone(), |this, keys| this.aria_keyshortcuts(keys))
-                .when_some(row.chosen, |this, chosen| {
-                    this.aria_toggled(if chosen {
-                        accesskit::Toggled::True
-                    } else {
-                        accesskit::Toggled::False
-                    })
-                })
-                .flex()
-                .items_center()
-                .gap(u(dimension::SPACE_8))
-                .h(u(dimension::HEIGHT_ACTION))
-                .px(u(dimension::SPACE_8))
-                .rounded(px(dimension::RADIUS_SM))
-                .cursor_pointer()
-                .text_style(TextStyle::Body)
-                .text_color(colors.text_primary.hsla)
-                .relative()
-                // The mark of the list in quick access. Its edge shows with
-                // increased contrast only.
-                .when(open.at == Some(at), |this| {
-                    this.bg(colors.action_selected_bg.hsla).child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .border_1()
-                            .border_color(colors.row_selected_border.hsla)
-                            .rounded(px(dimension::RADIUS_SM)),
-                    )
-                })
-                .on_mouse_move(on(&this, move |main, _, _, cx| {
-                    main.point_in_menu(kind, at, cx);
-                }))
-                .on_a11y_action(accesskit::Action::Click, {
-                    let this = this.clone();
-                    move |_, window, cx| {
-                        let _ = this.update(cx, |main, cx| {
-                            let now = cx.background_executor().now();
-                            main.run_menu_row(kind, at, now, window, cx);
-                        });
-                    }
-                })
-                .on_click(on(&this, move |main, click: &ClickEvent, window, cx| {
-                    let began = main.began(click, cx);
-                    main.run_menu_row(kind, at, began.at, window, cx);
-                }))
-                .when(marks, |this| {
-                    let chosen = row.chosen == Some(true);
-                    this.child(div().flex_none().w(u(MARK)).children(chosen.then(|| {
-                        glyph(FpIcon::Check, IconSize::Standard16)
-                            .text_color(colors.text_primary.hsla)
-                    })))
-                })
-                .child(div().flex_1().min_w(px(0.)).child(row.label.clone()))
-                // As beside every other verb of this window.
-                .children(keys.map(|keys| {
-                    div()
-                        .flex_none()
-                        .text_style(TextStyle::Caption)
-                        .text_color(colors.text_tertiary.hsla)
-                        .child(keys)
-                }))
-                .children(row.count.map(|count| {
-                    div()
-                        .flex_none()
-                        .font_features(tabular_figures())
-                        .text_color(colors.text_secondary.hsla)
-                        .child(count.to_string())
-                }));
+                    .absolute()
+                    .inset_0()
+                    .border_1()
+                    .border_color(colors.row_selected_border.hsla)
+                    .rounded(px(dimension::RADIUS_SM)),
+            )
+        })
+        .on_mouse_move(on(this, move |main, _, _, cx| {
+            main.point_in_menu(kind, at, cx);
+        }))
+        .on_a11y_action(accesskit::Action::Click, {
+            let this = this.clone();
+            move |_, window, cx| {
+                let _ = this.update(cx, |main, cx| {
+                    let now = cx.background_executor().now();
+                    main.run_menu_row(kind, at, now, window, cx);
+                });
+            }
+        })
+        .on_click(on(this, move |main, click: &ClickEvent, window, cx| {
+            let began = main.began(click, cx);
+            main.run_menu_row(kind, at, began.at, window, cx);
+        }))
+        .when(marks, |this| {
+            let chosen = row.chosen == Some(true);
+            this.child(div().flex_none().w(u(MARK)).children(chosen.then(|| {
+                glyph(FpIcon::Check, IconSize::Standard16).text_color(colors.text_primary.hsla)
+            })))
+        })
+        .child(div().flex_1().min_w(px(0.)).child(row.label.clone()))
+        // As beside every other verb of this window.
+        .children(keys.map(|keys| {
             div()
                 .flex_none()
-                .flex()
-                .flex_col()
-                .children(line)
-                .child(drawn)
+                .text_style(TextStyle::Caption)
+                .text_color(colors.text_tertiary.hsla)
+                .child(keys)
         }))
+        .children(row.count.map(|count| {
+            div()
+                .flex_none()
+                .font_features(tabular_figures())
+                .text_color(colors.text_secondary.hsla)
+                .child(count.to_string())
+        }));
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .children(line)
+        .child(drawn)
         .into_any_element()
 }

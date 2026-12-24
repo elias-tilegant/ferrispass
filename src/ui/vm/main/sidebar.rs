@@ -13,6 +13,7 @@
 //! called, in the person's word and not in the language of the app, and it is
 //! where that folder gets another name.
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use chrono::{DateTime, Local};
@@ -25,6 +26,7 @@ use super::update_hint::UpdateHint;
 use crate::app::read::{KnownVault, VaultStanding};
 use crate::app::{SyncQuestion, SyncStatus};
 use crate::i18n::fmt;
+use crate::ui::ds::components::main_window::neighbors;
 use crate::ui::vm::lock::shown_name;
 use crate::ui::vm::panel::vault_name;
 use crate::{tp, tr};
@@ -111,6 +113,41 @@ pub struct SidebarRow {
     pub end: Option<EndSign>,
     /// Somebody writes the name of this folder.
     pub naming: bool,
+    /// Which place the row has among those in the same folder, and how many
+    /// they are.
+    pub among: (usize, usize),
+}
+
+/// The rows under one head, or those of a zone without one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SidebarGroup {
+    pub zone: Zone,
+    /// Where the head stands among all rows, and where the others do.
+    pub head: Option<usize>,
+    pub rows: Range<usize>,
+}
+
+fn grouped(rows: &mut [SidebarRow]) -> Vec<SidebarGroup> {
+    let mut groups: Vec<SidebarGroup> = Vec::new();
+    for (at, row) in rows.iter().enumerate() {
+        let is_head = matches!(row.item, SidebarItem::Head(_));
+        match groups.last_mut() {
+            Some(group) if group.zone == row.zone && !is_head => group.rows.end = at + 1,
+            _ => groups.push(SidebarGroup {
+                zone: row.zone,
+                head: is_head.then_some(at),
+                rows: at + usize::from(is_head)..at + 1,
+            }),
+        }
+    }
+    for group in &groups {
+        let rows = &mut rows[group.rows.clone()];
+        let depths: Vec<usize> = rows.iter().map(|row| row.indent).collect();
+        for (row, among) in rows.iter_mut().zip(neighbors(&depths)) {
+            row.among = among;
+        }
+    }
+    groups
 }
 
 impl SidebarRow {
@@ -125,6 +162,7 @@ impl SidebarRow {
             current: false,
             end: None,
             naming: false,
+            among: (0, 1),
         }
     }
 
@@ -216,6 +254,7 @@ impl SyncState {
 #[derive(Clone, PartialEq)]
 pub struct SidebarVm {
     pub rows: Rc<[SidebarRow]>,
+    pub groups: Vec<SidebarGroup>,
     /// What the shown vault is called, here and everywhere else in the
     /// window: its name, and the folder it is in where another one FerrisPass
     /// knows has the same. A row's spoken name takes it.
@@ -414,6 +453,7 @@ pub(super) fn build(
         Some(trash),
     ));
     SidebarVm {
+        groups: grouped(&mut rows),
         rows: rows.into(),
         vault: shown,
         sync,

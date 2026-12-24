@@ -69,7 +69,8 @@ pub use rows::{
 };
 pub use rules::{CopyShown, EscState, EscStep, esc};
 pub use sidebar::{
-    Adds, EndSign, SidebarItem, SidebarRow, SidebarVm, SyncState, Zone, vaults_by_name,
+    Adds, EndSign, SidebarGroup, SidebarItem, SidebarRow, SidebarVm, SyncState, Zone,
+    vaults_by_name,
 };
 pub use update_hint::UpdateHint;
 
