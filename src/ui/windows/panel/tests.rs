@@ -1098,10 +1098,10 @@ fn a_name_nobody_can_read_is_none(cx: &mut TestAppContext) {
     };
     assert_eq!(title, "Radio");
     assert_eq!(user.as_deref(), Some("N.WEISS"));
-    assert!(name.contains("N.WEISS"), "{name}");
+    assert!(name.contains("N.WEISS"));
     let says = words(cx).expect("the bar says what Return does");
-    assert!(!says.contains("WEISS"), "{says}");
-    assert!(!says.contains('\u{202e}'), "{says}");
+    assert!(!says.contains("WEISS"));
+    assert!(!says.contains('\u{202e}'));
 }
 
 /// Return always has an answer. On a production system it asks first, the

@@ -195,11 +195,11 @@ fn the_list_says_why_and_in_which_vault() {
     ];
     assert_eq!(window.lines(), lines);
     let labels = window.labels();
-    assert!(labels[0].starts_with("NHP 100 / "), "{labels:?}");
-    assert!(!labels[0].contains(" in Beratung"), "{labels:?}");
-    assert!(labels[2].contains(" in Privat"), "{labels:?}");
+    assert!(labels[0].starts_with("NHP 100 / "));
+    assert!(!labels[0].contains(" in Beratung"));
+    assert!(labels[2].contains(" in Privat"));
     // Its second line is the user, so VoiceOver hears the reason besides.
-    assert!(labels[3].contains("Easy to guess"), "{labels:?}");
+    assert!(labels[3].contains("Easy to guess"));
     let nhp = window.first_row("NHP 100");
     assert_eq!(nhp.kind, ListKind::Sap);
     assert!(nhp.production, "with the role it has everywhere");
@@ -460,7 +460,7 @@ fn entries_that_read_the_same_are_told_apart() {
             .map(|row| {
                 let folder = row.folder.as_deref().expect("a folder");
                 let name = row.accessible_name(&"".into());
-                assert!(name.contains(folder), "VoiceOver hears it: {name}");
+                assert!(name.contains(folder), "VoiceOver hears it");
                 row.second_line.clone().expect("a line").to_string()
             })
             .collect();

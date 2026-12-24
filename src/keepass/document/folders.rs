@@ -119,7 +119,13 @@ mod tests {
         assert_eq!(after.num_entries(), 1);
         assert!(after.root().group_by_name("Stays").is_some());
         assert!(document.snapshot().find_group(&nord).is_none());
-        for id in ids {
+        let parts = [
+            "the folder",
+            "its entry",
+            "the one in it",
+            "the entry there",
+        ];
+        for (id, part) in ids.into_iter().zip(parts) {
             let gone = after.deleted_objects.get(&id).copied().flatten();
             let changed =
                 |times: &keepass::db::Times| times.last_modification.max(times.location_changed);
@@ -134,7 +140,7 @@ mod tests {
                     entry.map(|entry| changed(&entry.times))
                 })
                 .expect("it was there");
-            assert!(gone > last, "{id} is not younger than its last change");
+            assert!(gone > last, "{part} goes after its last change");
         }
     }
 

@@ -206,7 +206,7 @@ fn whatever_is_asked_is_on_the_page(cx: &mut TestAppContext) {
                                 Some((_, Told::HandedOver(words))) => words.clone(),
                                 _ => panic!("nothing was said: {says}"),
                             });
-                            assert_eq!(app.hears(cx, &told).0, 1, "{told}: {says}");
+                            assert_eq!(app.hears(cx, &told).0, 1, "handed over: {says}");
                         }
                     }
                 }

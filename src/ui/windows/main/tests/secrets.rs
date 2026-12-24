@@ -204,10 +204,9 @@ fn no_sentence_names_a_secret(cx: &mut TestAppContext) {
         });
     }
     assert!(said.len() > 8, "something was said");
-    for words in &said {
-        for secret in secrets {
-            assert!(!words.contains(secret), "{words}");
-        }
+    for (at, words) in said.iter().enumerate() {
+        let is_in = secrets.iter().position(|secret| words.contains(secret));
+        assert_eq!(is_in, None, "text {at} has the secret of this number");
     }
 }
 
