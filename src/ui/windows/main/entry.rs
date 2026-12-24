@@ -646,8 +646,9 @@ impl PagePane {
         }
         let ids: Vec<FieldId> = page.fields.iter().map(|field| field.id.clone()).collect();
         // What another entry had, or this one before a change, is no stop any
-        // more, and nothing gives the keyboard to a line that is gone. Of two
-        // fields with one name both lines have the one stop.
+        // more, and nothing gives the keyboard to a line that is gone. No two
+        // lines share a stop, which would hold the keyboard on its way back: a
+        // vault has each field of an entry once.
         let mut before: HashMap<FieldId, FocusHandle> = self.lines.drain(..).collect();
         for id in &ids {
             let focus = before

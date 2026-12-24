@@ -1,6 +1,9 @@
 //! More than anybody has made by hand: the window shows the first of it and
 //! says how much more there is.
 
+use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
+
 use super::detail::MOST_FIELDS;
 use super::page::columns;
 use super::*;
@@ -103,6 +106,40 @@ fn a_line_shows_the_first_systems_and_the_one_on_the_page() {
     assert_eq!(shows("NHP 100 502"), last);
 }
 
+/// The window looks up the lines of a page by their ids in every frame, and a
+/// name in a file can have millions of letters.
+#[test]
+fn a_field_with_a_long_name_has_a_short_id() {
+    struct Read(usize);
+    impl Hasher for Read {
+        fn write(&mut self, bytes: &[u8]) {
+            self.0 += bytes.len();
+        }
+        fn finish(&self) -> u64 {
+            0
+        }
+    }
+    let long = "a".repeat(1_000_000);
+    let names = [format!("{long}1"), format!("{long}2"), "Room".into()];
+    let mut window = open(vault(|root| {
+        let entry = new("Router").login("nora");
+        let named = names
+            .iter()
+            .fold(entry, |entry, name| entry.field(name, "417"));
+        named.add(root);
+    }));
+    window.pick("Router");
+    let ids = window.entry().fields.iter().map(|field| field.id.clone());
+    let ids: HashSet<FieldId> = ids.collect();
+    assert_eq!(ids.len(), 2 + names.len(), "each has one of its own");
+    for id in ids {
+        let mut read = Read(0);
+        id.hash(&mut read);
+        assert!(read.0 < 100, "{} bytes for {id:?}", read.0);
+    }
+}
+
+/// A chosen tag that is no choice any more could not be taken back.
 #[test]
 fn the_chosen_tag_is_among_the_choices() {
     let mut window = open(vault(|root| {

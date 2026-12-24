@@ -12,6 +12,8 @@
 
 use std::cell::OnceCell;
 use std::collections::HashMap;
+use std::hash::{BuildHasher as _, Hash, Hasher, RandomState};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use chrono::{DateTime, Days, Local, TimeZone};
@@ -174,8 +176,55 @@ pub enum FieldId {
     Password,
     Code,
     Address,
-    /// A field the entry has besides these, by its key in the vault.
-    Custom(SharedString),
+    /// A field the entry has besides these.
+    Custom(CustomKey),
+}
+
+/// The key a field somebody added has in the vault.
+///
+/// The window looks up the lines of a page by their ids in every frame, and a
+/// key in a file can have millions of letters. So a number stands for it that
+/// is made once, from the whole key. It is another number with each start of
+/// the app, so nobody can write two keys into a file that get the same one.
+#[derive(Clone)]
+pub struct CustomKey {
+    key: SharedString,
+    number: u64,
+}
+
+impl CustomKey {
+    pub fn as_str(&self) -> &str {
+        &self.key
+    }
+
+    /// What the page calls the field.
+    pub fn label(&self) -> SharedString {
+        label_of(&self.key)
+    }
+}
+
+impl From<&str> for CustomKey {
+    fn from(key: &str) -> Self {
+        static NUMBERS: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+        Self {
+            number: NUMBERS.hash_one(key),
+            key: key.to_string().into(),
+        }
+    }
+}
+
+impl PartialEq for CustomKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.number == other.number
+    }
+}
+
+impl Eq for CustomKey {}
+
+impl Hash for CustomKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.number.hash(state);
+    }
 }
 
 /// What the model knows of a field's value.
@@ -760,7 +809,7 @@ fn fields(
                 && names::is_secret(field)
             {
                 fields.push(FieldVm::new(
-                    FieldId::Custom(field.key.clone().into()),
+                    FieldId::Custom(field.key.as_str().into()),
                     label_elsewhere(&field.key),
                     FieldValue::Secret,
                 ));
@@ -780,7 +829,7 @@ fn fields(
             }
         };
         fields.push(FieldVm::new(
-            FieldId::Custom(field.key.clone().into()),
+            FieldId::Custom(field.key.as_str().into()),
             label_of(&field.key),
             value,
         ));

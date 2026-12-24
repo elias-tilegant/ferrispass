@@ -932,7 +932,7 @@ fn a_copy_gives_what_the_line_shows() {
                     .find_entry(id)
                     .map(|entry| entry.username.clone()),
                 FieldId::Custom(key) => document
-                    .custom_field_value(id, key)
+                    .custom_field_value(id, key.as_str())
                     .map(|value| value.to_string()),
                 other => panic!("{other:?} is no text"),
             };

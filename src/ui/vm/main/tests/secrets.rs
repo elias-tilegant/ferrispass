@@ -620,7 +620,7 @@ impl Texts {
 
     fn field_id(&mut self, field: &FieldId) {
         match field {
-            FieldId::Custom(key) => self.say(key),
+            FieldId::Custom(key) => self.say(key.as_str()),
             FieldId::User | FieldId::Password | FieldId::Code | FieldId::Address => {}
         }
     }
@@ -1216,7 +1216,7 @@ fn what_is_hidden_out_of_caution_is_as_easy_to_use_as_a_password() {
     let token = "https://b.example/start?token=geheim";
     let system = || new("NHP 100").login("N.WEISS").field("SAP_INSTANCE", "00");
     let remote = || new("Werk VPN").login("nora");
-    let key = |key: &str| FieldId::Custom(key.to_string().into());
+    let key = |key: &str| FieldId::Custom(key.into());
     for (entry, id, value, name) in [
         (
             new("Portal").field("Handbuch", token),
@@ -1275,7 +1275,7 @@ fn what_is_hidden_out_of_caution_is_as_easy_to_use_as_a_password() {
         let document = window.state.document_for_test();
         let read = match &id {
             FieldId::Custom(key) => document
-                .custom_field_value(page.key.as_str(), key)
+                .custom_field_value(page.key.as_str(), key.as_str())
                 .map(|value| value.to_string()),
             _ => document
                 .snapshot()
