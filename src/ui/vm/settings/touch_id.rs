@@ -54,8 +54,8 @@ pub struct TouchId {
     /// Once below all of them.
     pub about: SharedString,
     pub limit: Option<SharedString>,
-    /// Only while Touch ID is on for some vault. Before that there is nothing
-    /// it could stand in for.
+    /// Only while Touch ID is on for some vault and can open it. Before that
+    /// there is nothing it could stand in for.
     pub mac_password: Option<MacPassword>,
 }
 
@@ -85,9 +85,8 @@ impl Facts {
             .get()
             .biometric_allow_passcode_fallback;
         let state = state.read(cx);
-        let store = state.biometric_store();
         Self {
-            sensor: store.is_available() || store.is_supported(),
+            sensor: has_sensor(state),
             vaults: state
                 .recents()
                 .iter()
@@ -107,8 +106,17 @@ impl Facts {
     pub fn group(&self) -> Option<TouchId> {
         // Without a sensor nobody is offered it. What is on can go off.
         let shown = |vault: &&VaultFacts| self.sensor || vault.on;
-        let switches: Vec<Switch> = self.vaults.iter().filter(shown).map(switch).collect();
+        let switches: Vec<Switch> = self
+            .vaults
+            .iter()
+            .filter(shown)
+            .map(|vault| switch(vault, self.sensor))
+            .collect();
         let on = switches.iter().filter(|switch| switch.on).count();
+        // Where the old password is still stored, the lock screen offers
+        // neither. Without a sensor nobody can store the new one.
+        let opens = |vault: &VaultFacts| vault.on && (self.sensor || !vault.outdated);
+        let opens_any = self.vaults.iter().any(opens);
         (!switches.is_empty()).then(|| TouchId {
             switches,
             about: match on {
@@ -117,7 +125,7 @@ impl Facts {
                 _ => tr!("vault_settings.touch_id.several_on"),
             },
             limit: self.sensor.then(|| tr!("vault_settings.touch_id.limit")),
-            mac_password: (on > 0).then(|| MacPassword {
+            mac_password: opens_any.then(|| MacPassword {
                 name: tr!("vault_settings.touch_id.mac_password.name"),
                 about: if self.sensor {
                     tr!("vault_settings.touch_id.mac_password.about")
@@ -130,14 +138,27 @@ impl Facts {
     }
 }
 
-fn switch(vault: &VaultFacts) -> Switch {
+/// This Mac has a sensor, also one that is out of reach right now.
+pub(super) fn has_sensor(state: &AppState) -> bool {
+    let store = state.biometric_store();
+    store.is_available() || store.is_supported()
+}
+
+/// The password in the keychain is from before the last change. Only a sensor
+/// makes it possible to turn it on again.
+pub(super) fn outdated(sensor: bool) -> SharedString {
+    if sensor {
+        tr!("vault_settings.touch_id.outdated")
+    } else {
+        tr!("vault_settings.touch_id.outdated_for_good")
+    }
+}
+
+fn switch(vault: &VaultFacts, sensor: bool) -> Switch {
     let (enabled, note) = match vault {
         VaultFacts {
             on: true, outdated, ..
-        } => (
-            true,
-            outdated.then(|| tr!("vault_settings.touch_id.outdated")),
-        ),
+        } => (true, outdated.then(|| self::outdated(sensor))),
         VaultFacts { open: false, .. } => {
             (false, Some(tr!("vault_settings.touch_id.unlock_first")))
         }
@@ -246,7 +267,7 @@ mod tests {
             notes,
             [
                 None,
-                Some("Unlock the vault first, then you can turn it on."),
+                Some("Touch ID can only be turned on while the vault is unlocked."),
                 Some("This vault unlocks without a master password. Touch ID needs one."),
                 None,
                 None,
@@ -303,6 +324,25 @@ mod tests {
         assert_eq!(shown.limit, None);
         let mac_password = shown.mac_password.expect("it can be turned off");
         assert!(!format!("{} {}", shown.about, mac_password.about).contains("finger"));
+    }
+
+    /// The lock screen offers nothing for a password that no longer fits, and
+    /// there nobody can store the new one.
+    #[test]
+    fn without_a_sensor_an_old_password_can_only_go() {
+        let outdated = |name| VaultFacts {
+            outdated: true,
+            ..vault(name, true, true)
+        };
+        let both = || vec![outdated("one"), outdated("two")];
+        let shown = group(false, both()).expect("they are on");
+        assert_eq!(shown.mac_password, None, "it opens neither");
+        let note = shown.switches[0].note.as_deref().expect("it says so");
+        assert!(note.ends_with("Turn Touch ID off."), "{note}");
+        let shown = group(false, vec![outdated("one"), vault("two", true, true)]);
+        assert!(shown.expect("they are on").mac_password.is_some());
+        let shown = group(true, both()).expect("they are on");
+        assert!(shown.mac_password.is_some(), "off and on again helps");
     }
 
     #[test]

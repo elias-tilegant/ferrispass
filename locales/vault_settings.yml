@@ -103,8 +103,12 @@ vault_settings:
       en: Touch ID works as before.
       de: Touch ID funktioniert weiter.
     touch_id_off:
-      en: Touch ID is off now. Turn it on again if you want to keep using it.
-      de: Touch ID ist jetzt aus. Schalte es neu ein, wenn du es weiter benutzen willst.
+      en: Touch ID is off now.
+      de: Touch ID ist jetzt aus.
+    # After it, on a Mac with a sensor.
+    touch_id_again:
+      en: Turn it on again if you want to keep using it.
+      de: Schalte es neu ein, wenn du es weiter benutzen willst.
     # Until the next sync.
     old_copy:
       en: Until the next sync the copy in %{place} still has the old one.
@@ -191,6 +195,13 @@ vault_settings:
     or_disconnect:
       en: If you know nothing about it, disconnect.
       de: Weißt du nichts davon, trenne den Abgleich.
+    # The same two for a vault that opens with its key file alone.
+    change_it_back:
+      en: If you changed what unlocks it on another device, change it back there and sync again.
+      de: Hast du auf einem anderen Gerät geändert, was sie aufschließt, mach das dort rückgängig und gleiche noch einmal ab.
+    else_disconnect:
+      en: Otherwise disconnect.
+      de: Sonst trenne den Abgleich.
     unreadable:
       en: The sync settings cannot be read. Disconnect and set sync up again.
       de: Die Angaben zum Abgleich sind nicht lesbar. Trenne ihn und richte ihn neu ein.
@@ -386,6 +397,13 @@ vault_settings:
     touch_id_is_off:
       en: Touch ID is already off for it.
       de: Touch ID ist dafür schon aus.
+    # A notice as well, with what is off.
+    unlocked_again:
+      en: The vault “%{vault}” was unlocked again and stays in the list.
+      de: Der Tresor „%{vault}“ wurde wieder entsperrt und bleibt in der Liste.
+    sync_is_off:
+      en: It no longer syncs.
+      de: Abgeglichen wird er nicht mehr.
   # Neither removing nor disconnecting goes on beside that.
   another_connects:
     en: A vault is being connected right now. Finish or cancel that first.
@@ -403,8 +421,8 @@ vault_settings:
       de: Die Datei bleibt, hier und in %{place}.
     # The file on this Mac is gone.
     copy_stays:
-      en: Only the copy in %{place} stays.
-      de: Nur die Kopie in %{place} bleibt.
+      en: In %{place} the copy stays.
+      de: In %{place} bleibt die Kopie.
     # The file itself can be in iCloud Drive, and macOS goes on with it.
     no_more:
       en: FerrisPass no longer syncs this vault.
@@ -452,6 +470,10 @@ vault_settings:
     outdated:
       en: Your login keychain still has the old master password. Turn Touch ID off and on again.
       de: Noch liegt das alte Master-Passwort in deinem Anmelde-Schlüsselbund. Schalte Touch ID aus und wieder ein.
+    # The same on a Mac without a sensor.
+    outdated_for_good:
+      en: The old master password is still in your login keychain. Turn Touch ID off.
+      de: Das alte Master-Passwort liegt noch in deinem Anmelde-Schlüsselbund. Schalte Touch ID aus.
     limit:
       en: Whoever knows your Mac password can also add a finger.
       de: Wer dein Mac-Passwort kennt, kann auch einen Finger hinzufügen.
@@ -462,8 +484,8 @@ vault_settings:
       en: Turn on
       de: Einschalten
     unlock_first:
-      en: Unlock the vault first, then you can turn it on.
-      de: Entsperre den Tresor erst, dann kannst du es einschalten.
+      en: Touch ID can only be turned on while the vault is unlocked.
+      de: Touch ID lässt sich nur bei entsperrtem Tresor einschalten.
     no_password:
       en: This vault unlocks without a master password. Touch ID needs one.
       de: Dieser Tresor geht ohne Master-Passwort auf. Touch ID braucht eins.

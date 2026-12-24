@@ -320,9 +320,9 @@ pub struct AppState {
     /// Cancels stale async Connect callbacks and orders persistent publication
     /// against cleanup without blocking the UI thread.
     connect_operations: ConnectOperationGate,
-    /// The vault whose new sign-in was written last, and with which of the
-    /// operations. Its screen closes before that is done.
-    rebinding: Option<(PathBuf, u64)>,
+    /// The vault whose new sign-in or first copy in iCloud Drive was started
+    /// last, and with which of the operations.
+    connecting: Option<(PathBuf, u64)>,
     /// SharePoint binding created by the Connect flow for a vault that has
     /// been downloaded locally but not unlocked yet. Installed only after
     /// the matching vault unlock succeeds so the previously-active vault's
@@ -738,7 +738,7 @@ impl Default for AppState {
             sync_history: Vec::new(),
             connect_flow: None,
             connect_operations: ConnectOperationGate::default(),
-            rebinding: None,
+            connecting: None,
             pending_sync: None,
             reconnect_target: None,
             recents: Vec::new(),

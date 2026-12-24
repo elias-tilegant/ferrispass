@@ -111,6 +111,7 @@ impl AppState {
         if !self.forget_enrollment(target) {
             return Err(RemovalRefused::TouchIdStays);
         }
+        let was_synced = self.stored_for(target).sync;
         // Also for one without a sync that anybody knows of: it can have been
         // locked while its connection was being written.
         let sync_data_is_gone = self.end_sync_of(target, cx);
@@ -132,8 +133,26 @@ impl AppState {
                     };
                     state.leave_pending_notice(notice);
                 } else if state.vault_session_id_for(&target).is_none() {
-                    // Unlocked again meanwhile, it stays: somebody wants it.
                     state.remove_recent(&target, cx);
+                } else {
+                    // Unlocked again meanwhile, it stays: somebody wants it.
+                    // The unlock can have read the settings of the sync just
+                    // before they went.
+                    state.unbind(&target);
+                    if was_synced || used_touch_id {
+                        let vault = state.name_in_the_list(&target);
+                        let mut says = vec![crate::tr!(
+                            "vault_settings.remove.unlocked_again",
+                            vault = vault
+                        )];
+                        if was_synced {
+                            says.push(crate::tr!("vault_settings.remove.sync_is_off"));
+                        }
+                        if used_touch_id {
+                            says.push(crate::tr!("vault_settings.remove.touch_id_is_off"));
+                        }
+                        state.leave_pending_notice(says.join(" "));
+                    }
                 }
                 cx.notify();
             });

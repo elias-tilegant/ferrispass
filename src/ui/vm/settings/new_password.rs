@@ -7,7 +7,7 @@
 
 use gpui::SharedString;
 
-use super::say;
+use super::{say, touch_id};
 use crate::app::{PasswordChange, PasswordRefused, TouchIdAfterwards};
 use crate::tr;
 use crate::ui::vm::save::not_saved;
@@ -77,6 +77,8 @@ pub fn refused<R>(
 pub struct Now {
     pub touch_id: bool,
     pub touch_id_is_outdated: bool,
+    /// Without a sensor Touch ID can only be turned off.
+    pub sensor: bool,
     /// Where a copy is that may still have the password from before.
     pub old_copy: Option<&'static str>,
 }
@@ -99,10 +101,12 @@ pub fn outcome(change: PasswordChange, now: &Now) -> SharedString {
             Some(tr!("vault_settings.new_password.touch_id_goes_on"))
         }
         TouchIdAfterwards::TurnedOff if !now.touch_id => {
-            Some(tr!("vault_settings.new_password.touch_id_off"))
+            let off = tr!("vault_settings.new_password.touch_id_off");
+            let again = || tr!("vault_settings.new_password.touch_id_again");
+            Some(say([off].into_iter().chain(now.sensor.then(again))))
         }
         TouchIdAfterwards::KeepsTheOld if now.touch_id_is_outdated => {
-            Some(tr!("vault_settings.touch_id.outdated"))
+            Some(touch_id::outdated(now.sensor))
         }
         _ => None,
     };
@@ -153,7 +157,10 @@ mod tests {
     fn the_outcome_says_what_is_still_so() {
         use TouchIdAfterwards::{GoesOn, KeepsTheOld, NotUsed, TurnedOff};
         let done = |touch_id, now: Now| outcome(PasswordChange::Done { touch_id }, &now);
-        let off = Now::default();
+        let off = Now {
+            sensor: true,
+            ..Now::default()
+        };
         let on = Now {
             touch_id: true,
             ..off
@@ -176,6 +183,16 @@ mod tests {
                 outdated,
                 " Your login keychain still has the old master password. \
                  Turn Touch ID off and on again.",
+            ),
+            // Without a sensor nobody can turn it on again.
+            (TurnedOff, Now::default(), " Touch ID is off now."),
+            (
+                KeepsTheOld,
+                Now {
+                    sensor: false,
+                    ..outdated
+                },
+                " The old master password is still in your login keychain. Turn Touch ID off.",
             ),
             // Since then somebody has turned it on or off.
             (GoesOn, off, ""),

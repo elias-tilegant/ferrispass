@@ -82,3 +82,14 @@ pub(super) fn publish(expected: &str, bytes: &[u8]) -> Option<Result<ICloudRead,
         Some(answer(held))
     })
 }
+
+/// What [`super::icloud::create_remote`] does in a test with a cloud.
+pub(super) fn create(bytes: &[u8]) -> Option<Result<ICloudRead, ICloudError>> {
+    CLOUD.with_borrow_mut(|held| {
+        let held = held.as_mut()?;
+        if held.online {
+            held.copy = bytes.to_vec();
+        }
+        Some(answer(held))
+    })
+}
