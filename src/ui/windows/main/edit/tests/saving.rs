@@ -1,5 +1,7 @@
 //! Saving, and what can stand in its way.
 
+use gpui::VisualTestContext;
+
 use super::*;
 use crate::app::EditorState;
 use crate::app::actions::EditEntry;
@@ -79,6 +81,8 @@ fn a_failed_save_keeps_the_form(cx: &mut TestAppContext) {
     ));
     assert!(app.form(cx, Editor::failure).is_some());
     assert_eq!(app.form(cx, |form| form.changes().len()), 1);
+    let save = |view: &MainView| view.editor.as_ref().expect("open").focus.save.clone();
+    assert!(app.is_focused(cx, save), "the next try is one key away");
 
     // "Close" leaves the change in the open vault, and does not ask.
     app.with(cx, |view, window, cx| view.close_unsaved(window, cx));
@@ -91,6 +95,21 @@ fn a_failed_save_keeps_the_form(cx: &mut TestAppContext) {
     app.with(cx, |view, window, cx| view.discard_changes(window, cx));
     assert!(!app.is_editing(cx));
     assert_eq!(app.titles(cx), ["Alarm", "MailboxX", "Savings"]);
+}
+
+/// Who types on while the file is written is not taken out of the field when
+/// that fails.
+#[gpui::test]
+fn a_failed_save_leaves_the_cursor_to_who_types_on(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    app.with(cx, |view, window, cx| {
+        view.save_entry(window, cx);
+        view.editor.as_mut().expect("open").touched = true;
+    });
+    assert!(app.form(cx, Editor::failure).is_some());
+    assert!(app.cursor_is_in(cx, EntryField::Title));
 }
 
 /// What did not get into the file is still a change when the entry is opened
@@ -147,6 +166,26 @@ fn a_change_from_elsewhere_is_asked_about(cx: &mut TestAppContext) {
     }
 }
 
+/// The name and the folder stand over the fields, so what is asked about them
+/// comes before the first field and does not repeat what stands there.
+#[gpui::test]
+fn a_name_from_elsewhere_stands_under_the_head(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    let key = app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "1");
+    app.edit(cx, &key, |mine| mine.title = "Elsewhere".into());
+    app.keys(cx, "cmd-s");
+    assert_eq!(app.form(cx, |form| form.questions.len()), 1);
+    let first = app.form(cx, |form| {
+        let field = form.boxes.get(1).expect("the first field");
+        field.seen.get().expect("it is drawn")
+    });
+    let mut window = VisualTestContext::from_window(app.window, cx);
+    let other = window.debug_bounds("fp-other-version");
+    let other = other.expect("the name from elsewhere");
+    assert!(other.bottom() <= first.top());
+}
+
 /// The entry went to the trash meanwhile: a second save brings it back.
 #[gpui::test]
 fn a_deleted_entry_comes_back(cx: &mut TestAppContext) {
@@ -159,6 +198,10 @@ fn a_deleted_entry_comes_back(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(app.is_editing(cx), "what is in the form is not lost");
+    assert!(
+        app.form(cx, |form| form.picture.is_some()),
+        "it still looks like itself"
+    );
     app.keys(cx, "cmd-s");
     assert!(app.form(cx, |form| form.deleted.is_some()));
     app.wait(cx, QUESTION_RESTS);

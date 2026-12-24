@@ -15,7 +15,7 @@ use gpui::{
 use zeroize::Zeroizing;
 
 use super::lists::Open;
-use super::{Editor, Key, MainView, dates};
+use super::{Editor, Key, MainView, Picture, dates};
 use crate::app::editor::{EditKind, FormField};
 use crate::app::kinds::{KEY_ROLE, KEY_SID, SapRole, Sid};
 use crate::i18n::current_language;
@@ -74,6 +74,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.editor_is_drawn(self.shape(window, cx).narrow(), window, cx);
+        self.keep_the_picture();
         let editor = self.editor.as_ref()?;
         let form = Form {
             main: self,
@@ -85,6 +86,22 @@ impl MainView {
             cx,
         };
         Some(form.page())
+    }
+}
+
+impl MainView {
+    fn keep_the_picture(&mut self) {
+        let edited = self.edited();
+        let page = self.vm.page().and_then(Page::entry);
+        let page = page.filter(|page| Some(&page.key) == edited.as_ref());
+        let picture = page.map(|page| Picture {
+            kind: page.kind,
+            icon: page.icon.clone(),
+            letter: page.letter.clone(),
+        });
+        if let (Some(picture), Some(editor)) = (picture, &mut self.editor) {
+            editor.picture = Some(picture);
+        }
     }
 }
 
@@ -147,6 +164,7 @@ impl Form<'_> {
         .lists(&editor.room)
         .child(self.placed(self.title(), &[Editor::name()]))
         .child(self.says());
+        column = add_all(column, Some(self.asked_about_the_head()));
         let lines: Vec<AnyElement> = editor.lines.iter().map(|line| self.line(line)).collect();
         // What is gone stands where it stood, before the notes.
         let last = lines.len().saturating_sub(1).max(1);
@@ -293,9 +311,10 @@ impl Form<'_> {
         let sid = (kind == ListKind::Sap)
             .then(|| Sid::parse(self.said(KEY_SID).trim()))
             .flatten();
-        let page = self.read().filter(|page| page.kind == kind);
-        let icon = page.and_then(|page| page.icon.clone());
-        let letter = page.and_then(|page| page.letter.clone());
+        let picture = self.editor.picture.as_ref();
+        let picture = picture.filter(|picture| picture.kind == kind);
+        let icon = picture.and_then(|picture| picture.icon.clone());
+        let letter = picture.and_then(|picture| picture.letter.clone());
         if kind == ListKind::Web && icon.is_none() && letter.is_none() {
             return EntryTile::new(FpIcon::TypeWeb);
         }
@@ -487,22 +506,41 @@ impl Form<'_> {
 
     // -------------------------------------------------- around the lines --
 
-    /// The fields that are gone and were there when the entry was saved, and
-    /// the questions about fields that are not on the page.
+    fn is_shown(&self, field: &FormField) -> bool {
+        let mut slots = self.editor.lines.iter().flatten();
+        slots.any(|shown| shown.slot.field == *field)
+    }
+
+    /// The questions about what is not among the lines: the name and the
+    /// folder. What was changed here stands right over them.
+    fn asked_about_the_head(&self) -> Vec<AnyElement> {
+        let editor = self.editor;
+        let mut lines: Vec<AnyElement> = Vec::new();
+        for (at, question) in editor.questions.iter().enumerate() {
+            let field = FormField::from(&question.field);
+            let is_url = question.field == EntryField::Url && self.is_shown(&FormField::Address);
+            if self.is_shown(&field) || is_url || question.removed_here {
+                continue;
+            }
+            let line = EditLine::new(self.shape, editor.label(&field))
+                .field(self.other_version(question))
+                .under(EditNote::new(("edit-asked", at), self.yours(question)));
+            lines.push(line.into_any_element());
+        }
+        lines
+    }
+
+    /// The fields that are gone and were there when the entry was saved.
     fn removed(&self) -> Vec<AnyElement> {
         let editor = self.editor;
         let session = &editor.session;
-        let shown = |field: &FormField| {
-            let mut slots = editor.lines.iter().flatten();
-            slots.any(|shown| shown.slot.field == *field)
-        };
         let has_place = |field: &FormField| {
             let elsewhere = [
                 FormField::Kind,
                 EntryField::Title.into(),
                 EntryField::Folder.into(),
             ];
-            elsewhere.contains(field) || shown(field)
+            elsewhere.contains(field) || self.is_shown(field)
         };
         let mut gone: Vec<FormField> = Vec::new();
         if !session.is_new() {
@@ -536,36 +574,11 @@ impl Form<'_> {
                 line = line.under(EditNote::new(("edit-gone-says", at), note));
             }
             if let Some(question) = self.question(field) {
-                line = self.asks_about(line, question);
+                line = line.under(self.other_version(question).last());
             }
             lines.push(line.into_any_element());
         }
-        for (at, question) in editor.questions.iter().enumerate() {
-            let field = FormField::from(&question.field);
-            let is_url = question.field == EntryField::Url && shown(&FormField::Address);
-            if gone.contains(&field) || shown(&field) || is_url {
-                continue;
-            }
-            let label = editor.label(&field);
-            let nothing = div().child(self.editor_shows(&field));
-            let id = ("edit-asked", at);
-            let field = EditField::framing(id, label.clone(), nothing, None);
-            let line = EditLine::new(self.shape, label).field(field);
-            lines.push(self.asks_about(line, question).into_any_element());
-        }
         lines
-    }
-
-    /// The own value of a field that has no place among the lines: the name
-    /// and the folder stand over them, and a removed one shows nothing.
-    fn editor_shows(&self, field: &FormField) -> SharedString {
-        match field {
-            FormField::Entry(EntryField::Title) => {
-                let name = self.editor.session.text(EntryField::Title);
-                name.to_string().into()
-            }
-            _ => SharedString::default(),
-        }
     }
 
     fn additions(&self) -> AddLine {

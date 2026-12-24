@@ -297,7 +297,8 @@ impl MainView {
                 if is_news && editor.saving.is_some() {
                     editor.asks = None;
                     editor.scroll.set_offset(gpui::Point::default());
-                    if editor.cursor.is_none() {
+                    // Somebody who typed on stays where they are.
+                    if !editor.touched {
                         window.focus(&editor.focus.save, cx);
                     }
                 }

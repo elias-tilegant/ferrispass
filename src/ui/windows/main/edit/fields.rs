@@ -12,7 +12,7 @@ use super::draw::{Form, does, with};
 use super::lists::{Open, OwnVerb, ROLES, rule_row};
 use super::{Key, MainView, Shown, dates};
 use crate::app::editor::{
-    AfterRoll, EditKind, FormField, rolled_text, rule_kinds, size_text, typed_text,
+    AfterRoll, EditKind, FormField, Remark, rolled_text, rule_kinds, size_text, typed_text,
 };
 use crate::app::kinds::{KEY_LINE, KEY_ROLE, KEY_SID, SapRole};
 use crate::i18n::current_language;
@@ -135,7 +135,12 @@ impl Form<'_> {
                 }
             }
             if let Some(question) = self.question(&shown.slot.field) {
-                row = self.asks_about(row, question);
+                let other = self.other_version(question);
+                row = row.under(if question.removed_here {
+                    other.last()
+                } else {
+                    other
+                });
             }
             if let Some(note) = self.says_under(shown) {
                 row = row.under(note);
@@ -561,10 +566,13 @@ impl Form<'_> {
             return self.about_the_password(id);
         }
         let remark = session.remark(field).filter(|_| !is_in)?;
-        Some(EditNote::new(id, remark.text()))
+        Some(match remark {
+            Remark::KeyRecognized => EditNote::new(id, remark.text()),
+            Remark::LaunchFile | Remark::LaunchValue => EditNote::hint(id, remark.text()),
+        })
     }
 
-    fn yours(&self, question: &FieldQuestion) -> SharedString {
+    pub fn yours(&self, question: &FieldQuestion) -> SharedString {
         if question.field != EntryField::Password {
             return tr!("main.edit.yours_applies_field");
         }
@@ -618,8 +626,8 @@ impl Form<'_> {
         Some(note.away(away))
     }
 
-    /// The value from elsewhere, under the field it is a question about.
-    pub fn asks_about(&self, row: EditLine, question: &FieldQuestion) -> EditLine {
+    /// The value from elsewhere, with what takes it over.
+    pub fn other_version(&self, question: &FieldQuestion) -> OtherVersion {
         let editor = self.editor;
         let field = question.field.clone();
         let at = editor.questions.iter().position(|asked| asked == question);
@@ -654,7 +662,7 @@ impl Form<'_> {
         };
         let other = OtherVersion::new(("edit-other", id), self.shape, there, label, take)
             .assistive(self.main.assistive);
-        let other = match text {
+        match text {
             None => other.open(""),
             Some(text) if !question.secret => other.open(text.to_string()),
             Some(text) => {
@@ -667,8 +675,7 @@ impl Form<'_> {
                     main.toggle_the_other(&field, window, cx);
                 }))
             }
-        };
-        row.under(other)
+        }
     }
 }
 

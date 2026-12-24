@@ -32,8 +32,8 @@ use super::drop_list::{Hands, HangRoom, Hangs, cover, hang};
 use super::edit_picks::Picks;
 use super::edit_rule::{Hung, RuleHandler, RuleList, RulePick};
 use super::editor::{
-    CLOSE, Change, EditField, EditPart, Framed, HiddenField, INSET, MakeInput, close_ring, ends,
-    frame, sized,
+    CLOSE, Change, EditField, EditPart, FIELD, Framed, HiddenField, INSET, MakeInput, close_ring,
+    ends, frame, sized,
 };
 use super::field_line::{DOT_GAP, DOTS, card_number, dots_with_room, secret_colors};
 use super::name::{tip, wrapped};
@@ -770,6 +770,8 @@ pub struct OtherVersion {
     assistive: bool,
     on_eye: Option<ClickHandler>,
     take: QuietVerb,
+    alone: bool,
+    last: bool,
 }
 
 impl OtherVersion {
@@ -793,7 +795,16 @@ impl OtherVersion {
             assistive: false,
             on_eye: None,
             take: take.size(VerbSize::Field).tone(VerbTone::Primary),
+            alone: false,
+            last: false,
         }
+    }
+
+    /// No sentence stands under it, so it keeps the room to the next line
+    /// itself.
+    pub fn last(mut self) -> Self {
+        self.last = true;
+        self
     }
 
     /// The value is no secret, and there are no dots: a user, an address. It
@@ -826,6 +837,19 @@ impl OtherVersion {
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_eye = Some(Rc::new(handler));
+        self
+    }
+}
+
+/// Beside a label of its own, where the field it is about stands in the head of
+/// the entry: the name, the folder.
+impl EditPart for OtherVersion {
+    fn is_changed(&self) -> bool {
+        true
+    }
+
+    fn placed(mut self, _: EntryShape, _: bool) -> Self {
+        self.alone = true;
         self
     }
 }
@@ -910,14 +934,17 @@ impl RenderOnce for OtherVersion {
             .flex()
             .items_center()
             .gap(u(dimension::SPACE_2))
-            .min_h(u(26.))
+            .min_h(u(if self.alone { FIELD } else { 26. }))
             .child(value)
             .children(eye);
         div()
             .debug_selector(|| "fp-other-version".into())
-            .mt(u(dimension::SPACE_2))
-            // What a sentence under it has over it belongs to a field.
-            .mb(u(-3.))
+            .map(|this| match (self.alone, self.last) {
+                (true, _) => this.flex_auto().min_w(px(0.)),
+                (_, true) => this.mt(u(dimension::SPACE_2)).mb(u(5.)),
+                // What a sentence under it has over it belongs to a field.
+                _ => this.mt(u(dimension::SPACE_2)).mb(u(-3.)),
+            })
             .pl(px(INSET))
             .map(|this| {
                 if below {

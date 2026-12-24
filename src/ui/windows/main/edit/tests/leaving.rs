@@ -1,7 +1,10 @@
 //! The ways in and out.
 
 use super::*;
-use crate::app::actions::{self, GeneratePassword, OpenAddVault, OpenVaultSwitcher};
+use crate::app::actions::{
+    self, AddSharePointVault, GeneratePassword, OpenAddVault, OpenConnect, OpenReconnect,
+    OpenVault, OpenVaultSwitcher,
+};
 use crate::app::services::lock::{LockReason, lock_all};
 use crate::ui::vm::main::Place;
 
@@ -51,6 +54,28 @@ fn a_new_entry_begins_where_somebody_is(cx: &mut TestAppContext) {
     assert_eq!(app.value(cx, EntryField::Title), "zoo");
     app.keys(cx, "escape");
     assert!(!app.is_editing(cx), "nobody typed anything into the form");
+}
+
+/// The commands that bring up another vault wait for the answer too.
+#[gpui::test]
+fn another_vault_waits_for_the_answer(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let commands: [&dyn gpui::Action; 5] = [
+        &OpenVault,
+        &OpenAddVault,
+        &OpenConnect,
+        &OpenReconnect,
+        &AddSharePointVault,
+    ];
+    for command in commands {
+        app.dispatch(cx, command);
+        assert!(app.asks_to_save(cx), "{}", command.name());
+        assert_eq!(app.overlay(cx), Overlay::None);
+        app.with(cx, |view, window, cx| view.keep_editing(window, cx));
+        assert!(app.is_editing(cx) && !app.asks_to_save(cx));
+    }
 }
 
 /// Everything that leads away from a changed entry asks first, does nothing

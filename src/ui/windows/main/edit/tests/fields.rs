@@ -99,6 +99,58 @@ fn the_input_shows_what_is_kept_of_a_text(cx: &mut TestAppContext) {
 
 /// Tab goes through everything there is and comes back, and never gets stuck
 /// in a field.
+/// The three fields of a server show what is saved, whichever of them it was
+/// typed into.
+#[gpui::test]
+fn an_address_and_its_port_stay_together(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            let server = new("Attic").login("root", "pw-attic");
+            server.url("ssh://attic.example").add(root);
+        }),
+    );
+    app.edit_entry(cx, "Attic");
+    app.go(cx, Key::Field(FormField::Address));
+    app.typed(cx, ":2222");
+    assert_eq!(
+        app.input(cx, Key::Field(FormField::Address)),
+        "attic.example:2222"
+    );
+    assert_eq!(
+        app.input(cx, Key::Field(FormField::Port)),
+        "2222",
+        "at once"
+    );
+
+    app.go(cx, Key::Field(FormField::Port));
+    app.typed(cx, "299");
+    assert_eq!(
+        app.input(cx, Key::Field(FormField::Port)),
+        "22222",
+        "no port is longer"
+    );
+    assert_eq!(
+        app.input(cx, Key::Field(FormField::Address)),
+        "attic.example"
+    );
+    assert_eq!(app.value(cx, EntryField::Url), "ssh://attic.example:22222");
+}
+
+/// What SAP GUI cannot be started with is said once somebody is done with it.
+#[gpui::test]
+fn a_value_sap_gui_cannot_take_has_a_hint(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.edit_entry(cx, "NHD 200");
+    let notes = |cx: &mut TestAppContext| app.at(cx, "fp-edit-note").is_some();
+    assert!(!notes(cx));
+    app.go(cx, EntryField::Username);
+    app.typed(cx, "&");
+    assert!(!notes(cx), "not while it is typed");
+    app.go(cx, EntryField::Notes);
+    assert!(notes(cx));
+}
+
 #[gpui::test]
 fn tab_reaches_every_field(cx: &mut TestAppContext) {
     let app = open(cx, family());
@@ -183,6 +235,15 @@ fn a_date_is_read_and_removed(cx: &mut TestAppContext) {
         view.remove_field(&EntryField::Expires.into(), window, cx);
     });
     assert!(app.form(cx, |form| form.changes().is_empty()));
+
+    // One that nobody can read is not in the form of the model, and still
+    // something that would be lost.
+    app.add(cx, Addition::ValidUntil);
+    app.typed(cx, "soon");
+    let changes = app.form(cx, |form| form.changes());
+    assert!(changes == [EntryField::Expires.into()]);
+    app.keys(cx, "escape");
+    assert!(app.asks_to_save(cx));
 }
 
 /// Files are read once they are chosen, and what is chosen for one form does

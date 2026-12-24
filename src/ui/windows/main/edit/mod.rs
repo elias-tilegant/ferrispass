@@ -42,11 +42,12 @@ use crate::app::EditorState;
 use crate::app::editor::{EditKind, EditSession, FormField, Slot};
 use crate::app::read::SnapshotId;
 use crate::app::services::settings::SettingsStore;
+use crate::domain::FaviconImage;
 use crate::i18n::current_language;
 use crate::keepass::password_rule::PasswordRule;
 use crate::keepass::{Deleted, EntryField, FieldQuestion};
-use crate::ui::ds::components::main_window::HangRoom;
-use crate::ui::vm::main::EntryKey;
+use crate::ui::ds::components::main_window::{HangRoom, TileLetter};
+use crate::ui::vm::main::{EntryKey, ListKind};
 use boxes::FieldBox;
 use leave::Then;
 use lists::Open;
@@ -102,6 +103,10 @@ pub(super) struct Editor {
     /// was removed.
     labels: Vec<(FormField, SharedString)>,
 
+    /// The picture of the entry, from the page it was read on. An entry that
+    /// was deleted meanwhile has no page any more.
+    picture: Option<Picture>,
+
     /// The field somebody is in, and the last one somebody was in.
     cursor: Option<Key>,
     last: Option<Key>,
@@ -149,6 +154,14 @@ pub(super) struct Editor {
     works: bool,
     _hides: Option<Task<()>>,
     _searches: Subscription,
+}
+
+/// What an entry of a website shows in its tile.
+#[derive(Clone)]
+struct Picture {
+    kind: ListKind,
+    icon: Option<FaviconImage>,
+    letter: Option<TileLetter>,
 }
 
 /// The focus of everything in the editor that opens a list or is one. The
@@ -207,6 +220,7 @@ impl Editor {
             own: Vec::new(),
             numbers: 0,
             labels: Vec::new(),
+            picture: None,
             cursor: None,
             last: None,
             bring: Cell::new(None),

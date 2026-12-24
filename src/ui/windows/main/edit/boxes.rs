@@ -356,6 +356,13 @@ impl Editor {
                 put_beside_the_cursor(&state, &text, &now, window, cx);
             }
         }
+        // An address brings its port along, and a new port takes the old one
+        // out of the address.
+        match &key {
+            Key::Field(FormField::Address) => self.show_again(FormField::Port, window, cx),
+            Key::Field(FormField::Port) => self.show_again(FormField::Address, window, cx),
+            _ => {}
+        }
         self.touched = true;
         self.refused = None;
         self.asks = None;
@@ -370,6 +377,16 @@ impl Editor {
             .into_iter()
             .filter(|judged| *judged != key || self.is_wrong(judged))
             .collect();
+    }
+
+    /// Puts what the form has for `field` into its input, if that is not there
+    /// already.
+    fn show_again(&self, field: FormField, window: &mut Window, cx: &mut Context<MainView>) {
+        let key = Key::Field(field);
+        let now = self.text(&key);
+        if let Some(field) = self.at(&key).filter(|field| *field.typed(cx) != *now) {
+            field.put(&now, window, cx);
+        }
     }
 
     /// Writes `text` into the form.
@@ -593,7 +610,8 @@ fn put_beside_the_cursor(
         let at = if gone == 0 {
             before.len()
         } else {
-            before.bytes().filter(u8::is_ascii_digit).count()
+            let digits = before.bytes().filter(u8::is_ascii_digit).count();
+            digits.min(now.len())
         };
         state.set_value(now.to_string(), window, cx);
         state.set_selected_range(at..at, cx);
