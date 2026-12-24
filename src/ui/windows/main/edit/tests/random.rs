@@ -70,9 +70,6 @@ struct Run {
     /// The form as it was opened, and whether a sync came since.
     opened: Look,
     synced: bool,
-    /// One for each run: it is dated later than what is saved here after it,
-    /// and another one would put it back.
-    sync_is_left: bool,
 }
 
 /// The place of the notes in [`Look`].
@@ -206,8 +203,7 @@ impl Run {
             matches!(state, Some(EditorState::NotSaved(_)))
         });
         let odds = if has_failed { 3 } else { 24 };
-        if self.sync_is_left && self.dice.below(odds) == 0 {
-            self.sync_is_left = false;
+        if self.dice.below(odds) == 0 {
             return self.a_sync_comes(cx);
         }
         if self.dialog {
@@ -421,7 +417,6 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
         dialog: false,
         opened: Look::new(),
         synced: false,
-        sync_is_left: true,
     };
     for number in 0..RUNS {
         let mut document = family();
@@ -438,7 +433,6 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
         run.dice = Dice(number);
-        run.sync_is_left = true;
         run.done = vec![format!("run {number}")];
         run.in_file = run.stored(cx);
         for _ in 0..STEPS {
