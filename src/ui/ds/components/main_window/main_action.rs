@@ -9,8 +9,9 @@
 //! The line has its room whether it says something or not, so that nothing
 //! moves when it does. In a narrow entry the second verb stands under the
 //! capsule, and the room is the one for both. The question before a
-//! production system fits into it at every width: its first word stands
-//! where labels do.
+//! production system fits into it: its first word stands where labels do.
+//! Only in the narrowest entry, which large text reaches, can its sentence
+//! take a second line, and what is below moves down by it.
 
 use std::rc::Rc;
 
@@ -55,7 +56,8 @@ pub struct StateLine {
     /// What VoiceOver reads, where that is more than the line shows.
     says: Option<SharedString>,
     question: Option<Question>,
-    /// The sentence of a question alone: no sign, and as wide as its words.
+    /// The sentence of a question alone: no sign, and as wide as its words
+    /// where there is room for them.
     bare: bool,
     seen: Option<Seen>,
 }
@@ -182,7 +184,7 @@ impl RenderOnce for StateLine {
             .flex()
             .map(|this| {
                 if bare {
-                    this.flex_none()
+                    this.min_w(px(0.))
                 } else {
                     this.w_full()
                 }
@@ -195,7 +197,8 @@ impl RenderOnce for StateLine {
             .when(signed, |this| this.child(sign(cx)))
             .child(
                 div()
-                    .when(!bare, |this| this.flex_1().min_w(px(0.)))
+                    .min_w(px(0.))
+                    .when(!bare, |this| this.flex_1())
                     .child(self.words),
             )
             .children(self.seen.map(watch));
@@ -209,7 +212,8 @@ impl RenderOnce for StateLine {
 
 /// The question before a production system under a capsule of `shape`: one
 /// line, or two in a narrow entry, where the way out stands at the end of the
-/// second.
+/// second. The sentence is never cut: where it is longer than its line, it
+/// goes on below itself.
 fn question(
     shape: EntryShape,
     mut asks: StateLine,
@@ -232,13 +236,20 @@ fn question(
         .min_w(px(0.))
         .text_color(colors.text_primary.hsla)
         .child(CutValue::at_end(about));
-    let row = || div().flex().w_full().items_center().h(u(LINE));
-    let marked = |row: Div| row.gap(u(dimension::SPACE_4)).child(sign(cx)).child(word);
+    let label = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(u(LINE))
+        .gap(u(dimension::SPACE_4))
+        .child(sign(cx))
+        .child(word);
+    let first = div().flex().w_full();
     let (label, first) = if shape.stacked() {
-        (None, marked(row()).child(asks))
+        let first = first.gap(u(dimension::SPACE_4)).child(label).child(asks);
+        (None, first)
     } else {
-        let label = marked(div().flex().flex_none().items_center().h(u(LINE)));
-        (Some(label), row().child(asks))
+        (Some(label), first.child(asks))
     };
     let value = if shape.narrow() {
         div()
@@ -247,7 +258,11 @@ fn question(
             .gap(u(NARROW_ROOM - NARROW_TOP - 2. * LINE))
             .child(first)
             .child(
-                row()
+                div()
+                    .flex()
+                    .w_full()
+                    .items_center()
+                    .h(u(LINE))
                     .gap(u(dimension::SPACE_8))
                     .child(about)
                     .children(no.map(|no| {
