@@ -7,11 +7,16 @@ use std::hash::{Hash, Hasher};
 use super::detail::MOST_FIELDS;
 use super::page::columns;
 use super::*;
+use crate::keepass::append_version;
 use crate::launch::sap::{KEY_HOST, KEY_SID};
 use crate::ui::shown::MOST_ROWS;
 
 fn left_out(window: &Window) -> Vec<String> {
-    let facts = window.entry().left_out.iter();
+    facts_in_words(&window.entry().left_out)
+}
+
+fn facts_in_words(facts: &[Fact]) -> Vec<String> {
+    let facts = facts.iter();
     facts
         .map(|fact| format!("{}: {}", fact.label, fact.value))
         .collect()
@@ -105,6 +110,42 @@ fn a_line_shows_the_first_systems_and_the_one_on_the_page() {
     assert_eq!(shows("NHP 100 007"), first);
     let last = (501, "NHP 100 502*".to_string(), more(2));
     assert_eq!(shows("NHP 100 502"), last);
+}
+
+/// A version has no line of systems, so none is missing there.
+#[test]
+fn a_version_says_that_it_has_more_fields() {
+    let mut document = vault(|root| {
+        folder(root, "Nordhafen AG", |group| {
+            new("NHQ 100").login("nora").add(group);
+            for at in 0..503 {
+                new(&format!("NHP 100 {at:03}")).login("nora").add(group);
+            }
+        });
+    });
+    document.synced_for_test(|database| {
+        let mut entries = database.iter_all_entries();
+        let system = entries.find(|entry| entry.get_title() == Some("NHP 100 007"));
+        let id = system.expect("the system").id();
+        drop(entries);
+        let mut system = database.entry_mut(id).expect("the system");
+        for at in 0..MOST_FIELDS + 3 {
+            system.set_unprotected(format!("Port {at:04}"), "belegt");
+        }
+        append_version(&mut system);
+        system.set_unprotected(fields::NOTES, "since today");
+    });
+    let mut window = open(document);
+    window.pick("Nordhafen AG/NHP 100 007");
+    let fields = "More fields: 3 are not shown here".to_string();
+    let systems = "More systems: 3 are not shown here".to_string();
+    assert_eq!(left_out(&window), [fields.clone(), systems]);
+    window.vm.open_versions();
+    window.refresh();
+    window.vm.open_version(0);
+    window.refresh();
+    let page = &window.vm.versions().expect("a version").page;
+    assert_eq!(facts_in_words(&page.left_out), [fields]);
 }
 
 /// The window looks up the lines of a page by their ids in every frame, and a

@@ -53,10 +53,67 @@ impl App {
         if self.at(cx, "fp-sheet-entry").is_some() {
             self.scroll_page(cx, 50_000.);
         }
+        if rng.random_bool(0.1) {
+            self.through_the_versions(cx, rng);
+        }
         if rng.random_bool(0.3) {
             let kinds = [MenuKind::Kinds, MenuKind::Entry, MenuKind::Row];
             let kind = *kinds.choose(rng).expect("a menu");
             self.through_a_menu(cx, kind);
+        }
+    }
+
+    /// Reads the earlier versions of the entry, reveals what they hide, and
+    /// sometimes brings one back.
+    fn through_the_versions(&self, cx: &mut TestAppContext, rng: &mut StdRng) {
+        let versions = self.view.read_with(cx, |view, _| {
+            let page = view.vm.page().and_then(Page::entry)?;
+            page.earlier_versions.as_ref()?;
+            Some(page.key.clone())
+        });
+        let Some(key) = versions else { return };
+        let press = ClickEvent::default();
+        self.with(cx, |view, window, cx| {
+            view.open_versions(&press, &key, window, cx);
+        });
+        for number in 0..3 {
+            self.wait(cx, Duration::from_millis(500));
+            self.with(cx, |view, window, cx| {
+                view.open_version(&press, number, window, cx);
+            });
+            let hidden = self.view.read_with(cx, |view, _| {
+                let (page, _) = view.vm.open_version_page()?;
+                let hidden = page.page.fields.iter().filter(|field| field.is_secret());
+                Some(hidden.map(|field| field.id.clone()).collect::<Vec<_>>())
+            });
+            let Some(hidden) = hidden else { break };
+            self.wait(cx, Duration::from_millis(500));
+            for field in hidden.into_iter().take(ENOUGH) {
+                self.with(cx, |view, window, cx| {
+                    view.toggle_in_version(&press, field, window, cx);
+                });
+            }
+            if rng.random_bool(0.2) {
+                for _ in 0..2 {
+                    self.with(cx, |view, window, cx| view.bring_back(&press, window, cx));
+                    self.wait(cx, Duration::from_secs(1));
+                }
+            }
+            if self
+                .view
+                .read_with(cx, |view, _| view.vm.shown_versions().is_none())
+            {
+                return;
+            }
+            self.keys(cx, "escape");
+        }
+        for _ in 0..3 {
+            if self
+                .view
+                .read_with(cx, |view, _| view.vm.shown_versions().is_some())
+            {
+                self.keys(cx, "escape");
+            }
         }
     }
 

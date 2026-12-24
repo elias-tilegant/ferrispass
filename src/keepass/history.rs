@@ -24,17 +24,10 @@ use super::document::history_cap;
 use super::merge::{Contents, history_version_digest};
 
 /// A history with these versions, given from the oldest to the newest.
-fn history_of(versions: Vec<Entry>) -> History {
+pub(crate) fn history_of(versions: Vec<Entry>) -> History {
     // `add_entry` puts one version in front of all others, which takes minutes
     // for the longest list a small file can hold.
     History::from(versions)
-}
-
-/// The earlier versions of an entry from the one the last change replaced to
-/// the oldest, for a list somebody reads.
-pub(crate) fn newest_first(entry: &Entry) -> impl Iterator<Item = &Entry> {
-    let history = entry.history.iter();
-    history.flat_map(|history| history.get_entries().iter().rev())
 }
 
 /// Take an entry out of the database and leave the record that it was deleted.
@@ -122,6 +115,82 @@ pub(crate) fn append(entry: &mut EntryMut<'_>) {
     entry.history = Some(history_of(versions));
 }
 
+/// The place of the earlier version with this number, counted from the newest.
+pub(crate) fn place_of(entry: &Entry, number: usize) -> Option<usize> {
+    let held = entry.history.as_ref()?.get_entries().len();
+    held.checked_sub(number)?.checked_sub(1)
+}
+
+/// Archive what an entry holds now, before it gets back what its earlier
+/// version `number` holds.
+pub(crate) fn archive_before_bringing_back(entry: &mut EntryMut<'_>, number: usize) {
+    let stay = stay_when_brought_back(&entry.as_ref(), number);
+    append(entry);
+    let Some((_, stay)) = stay else {
+        return;
+    };
+    let earlier = entry.history.take().unwrap_or_default();
+    let versions = earlier.get_entries();
+    let versions = stay.into_iter().filter_map(|at| versions.get(at).cloned());
+    entry.history = Some(history_of(versions.collect()));
+}
+
+/// What [`archive_before_bringing_back`] lets go of because of the limit of
+/// the vault: whether what the entry holds now, and how many of the other
+/// versions. What is still there in another version is not lost, nor what the
+/// entry is going to hold.
+pub(crate) fn lost_by_bringing_back(entry: &EntryRef<'_>, number: usize) -> (bool, usize) {
+    let Some((versions, stay)) = stay_when_brought_back(entry, number) else {
+        return (false, 0);
+    };
+    let now = versions.len() - 1;
+    let brought_back = place_of(entry, number).map(|at| versions[at].1);
+    let there = stay.iter().map(|at| versions[*at].1);
+    let there: HashSet<_> = there.chain(brought_back).chain([versions[now].1]).collect();
+    let lost = versions.iter().map(|version| version.1);
+    let lost: HashSet<_> = lost.filter(|held| !there.contains(held)).collect();
+    (!stay.contains(&now), lost.len())
+}
+
+/// The versions of an entry with what it holds now as the last one, and the
+/// places of those that stay when it gets back what version `number` holds.
+/// `None` if all of them do.
+///
+/// In a history that is full that version makes room, with every other one
+/// that holds the same, and not the oldest: the entry holds it from then on,
+/// all but where it is found, so nothing is gone.
+fn stay_when_brought_back(entry: &EntryRef<'_>, number: usize) -> Option<(Vec<Key>, Vec<usize>)> {
+    let cap = history_cap(entry.database())?;
+    let earlier = entry.history.as_ref().map_or(0, |h| h.get_entries().len());
+    let mut over = (earlier + 1).checked_sub(cap).filter(|over| *over > 0)?;
+    let mut contents = Contents::default();
+    let mut versions = keys(entry, &mut contents);
+    versions.push(key(entry, &mut contents));
+    let back = place_of(entry, number).map(|at| versions[at].1);
+    let mut stay: Vec<usize> = (0..versions.len()).collect();
+    stay.retain(|at| {
+        let goes = over > 0 && Some(versions[*at].1) == back;
+        over -= usize::from(goes);
+        !goes
+    });
+    let left: Vec<Key> = stay.iter().map(|at| versions[*at]).collect();
+    let stay = newest(&left, cap).into_iter().map(|at| stay[at]).collect();
+    Some((versions, stay))
+}
+
+/// What tells an entry with all its earlier versions from the same one after
+/// any change. Not from one in another folder.
+pub(crate) fn fingerprint(entry: &EntryRef<'_>) -> [u8; 32] {
+    let mut contents = Contents::default();
+    let mut hasher = Sha256::new();
+    let now = key(entry, &mut contents);
+    for (time, held) in std::iter::once(now).chain(keys(entry, &mut contents)) {
+        hasher.update(time.and_utc().timestamp().to_le_bytes());
+        hasher.update(held);
+    }
+    hasher.finalize().into()
+}
+
 /// Trim every entry's history to the vault's `HistoryMaxItems`. The fork's
 /// merge does not, so repeated merges would grow the vault without bound -
 /// until the 250 MB save limit refuses to write it at all.
@@ -130,9 +199,7 @@ pub(crate) fn enforce_limits(db: &mut Database) {
     db.foreach_entry_mut(|mut entry| keep_the_newest(&mut entry, &mut contents));
 }
 
-/// Drop as many as are over the vault's `HistoryMaxItems`: first second copies
-/// of a version, which merges up to 0.9.5 left behind, then the ones at the
-/// front.
+/// Drop as many as are over the vault's `HistoryMaxItems`.
 // ponytail: HistoryMaxSize (byte cap) is not enforced, only the item count;
 // add it if vaults with huge notes/attachment history show up in practice.
 fn keep_the_newest(entry: &mut EntryMut<'_>, contents: &mut Contents) {
@@ -141,20 +208,24 @@ fn keep_the_newest(entry: &mut EntryMut<'_>, contents: &mut Contents) {
     let Some(cap) = history_cap(now.database()).filter(|cap| held > *cap) else {
         return;
     };
-    let mut seen = HashSet::new();
-    let mut only_copy: Vec<bool> = keys(&now, contents)
-        .into_iter()
-        .rev()
-        .map(|key| seen.insert(key))
-        .collect();
-    only_copy.reverse();
-    let mut places: Vec<usize> = (0..held).collect();
-    places.sort_by_key(|at| only_copy[*at]);
-    let mut kept = places.split_off(held - cap);
-    kept.sort_unstable();
+    let kept = newest(&keys(&now, contents), cap);
     let versions = kept.into_iter().filter_map(|at| now.historical(at));
     let versions = versions.map(|version| Entry::clone(&version)).collect();
     entry.history = Some(history_of(versions));
+}
+
+/// The places of the versions that stay where a vault keeps `cap` of them:
+/// first second copies go, which merges up to 0.9.5 left behind, then the ones
+/// at the front.
+fn newest(versions: &[Key], cap: usize) -> Vec<usize> {
+    let mut seen = HashSet::new();
+    let mut only_copy: Vec<bool> = versions.iter().rev().map(|key| seen.insert(key)).collect();
+    only_copy.reverse();
+    let mut places: Vec<usize> = (0..versions.len()).collect();
+    places.sort_by_key(|at| only_copy[*at]);
+    let mut kept = places.split_off(versions.len().saturating_sub(cap));
+    kept.sort_unstable();
+    kept
 }
 
 /// What tells one version of an entry from every other: the second it was
@@ -184,6 +255,16 @@ pub(crate) fn hold_the_same(
     [here, there]: &mut [Contents; 2],
 ) -> bool {
     key(one, here).1 == key(other, there).1
+}
+
+/// A digest of what the entry holds now and of each of its earlier versions,
+/// whenever they were made.
+#[cfg(test)]
+pub(crate) fn digests(entry: &EntryRef<'_>) -> Vec<[u8; 32]> {
+    let mut contents = Contents::default();
+    let now = key(entry, &mut contents);
+    let all = std::iter::once(now).chain(keys(entry, &mut contents));
+    all.map(|(_, held)| held).collect()
 }
 
 fn keys(entry: &EntryRef<'_>, contents: &mut Contents) -> Vec<Key> {

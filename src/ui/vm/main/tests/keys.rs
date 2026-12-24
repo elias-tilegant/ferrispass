@@ -759,6 +759,7 @@ fn esc_takes_back_one_thing_at_a_time_in_this_order() {
         question: true,
         editing: true,
         changed: true,
+        versions: true,
         searching: true,
         in_list: false,
     };
@@ -778,6 +779,8 @@ fn esc_takes_back_one_thing_at_a_time_in_this_order() {
     state.changed = false;
     assert_eq!(esc(state), EscStep::LeaveEditor);
     state.editing = false;
+    assert_eq!(esc(state), EscStep::LeaveVersions);
+    state.versions = false;
     assert_eq!(esc(state), EscStep::ClearSearch);
     state.searching = false;
     assert_eq!(esc(state), EscStep::GoToList);

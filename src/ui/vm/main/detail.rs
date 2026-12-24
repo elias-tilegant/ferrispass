@@ -21,13 +21,14 @@ use gpui::SharedString;
 
 use super::index::{Index, Indexed, ListKind, SignInField, opens_as_website};
 use super::landscape::{self, System, SystemRole};
+use super::named::tags_and_files;
 use super::rows::{Expiry, expiry};
 use super::{EntryKey, names, words};
 use crate::app::kinds::{KEY_REMOTE_CLIENT, Sid};
 use crate::domain::web_address::{self, Unreadable};
 use crate::domain::{CustomField, FaviconImage, VaultEntry, field, said, whole as looked_at};
 use crate::i18n::fmt;
-use crate::keepass::SaveTrouble;
+use crate::keepass::{FileNames, SaveTrouble, VersionPart};
 use crate::launch::sap::{
     KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_USER, client_of, refusal, user_field,
 };
@@ -202,6 +203,11 @@ impl CustomKey {
     pub fn label(&self) -> SharedString {
         label_of(&self.key)
     }
+
+    /// What stands for the key as long as the app runs.
+    pub fn number(&self) -> u64 {
+        self.number
+    }
 }
 
 impl From<&str> for CustomKey {
@@ -225,6 +231,19 @@ impl Eq for CustomKey {}
 impl Hash for CustomKey {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.number.hash(state);
+    }
+}
+
+impl FieldId {
+    /// The same in an earlier version. A code of today is not read from one.
+    pub fn in_a_version(&self) -> Option<VersionPart<&str>> {
+        match self {
+            Self::User => Some(VersionPart::User),
+            Self::Password => Some(VersionPart::Password),
+            Self::Address => Some(VersionPart::Address),
+            Self::Custom(key) => Some(VersionPart::Field(key.as_str())),
+            Self::Code => None,
+        }
     }
 }
 
@@ -316,7 +335,7 @@ pub struct Fact {
 }
 
 impl Fact {
-    fn text(label: SharedString, value: SharedString) -> Self {
+    pub(super) fn text(label: SharedString, value: SharedString) -> Self {
         Self {
             label,
             value,
@@ -386,6 +405,7 @@ pub(super) struct Around {
     pub vault: SharedString,
     /// How long a one-time code of the entry holds, if it has a readable one.
     pub code_period: Option<Duration>,
+    pub files: FileNames,
 }
 
 pub(super) fn build(
@@ -424,9 +444,13 @@ pub(super) fn build(
         fields: fields(entry, &shown, whole, around.code_period),
         left_out: left_out(entry.kind, whole, line.as_ref()),
         line,
-        facts: facts(entry, &shown, &whole.url),
+        facts: facts(entry, &shown, &whole.url, &around.files),
         notes: names::notes(&whole.notes),
-        changed: entry.times.changed_at.map(|at| when(&at, &around.now)),
+        changed: match entry.times.changed_at {
+            Some(at) => Some(when(&at, &around.now)),
+            // The way to the earlier versions is on that line.
+            None => (entry.times.earlier_versions > 0).then(|| tr!("versions.no_date")),
+        },
         earlier_versions: (entry.times.earlier_versions > 0)
             .then(|| tp!("main.facts.earlier_versions", entry.times.earlier_versions)),
     }
@@ -693,7 +717,7 @@ fn read_elsewhere(kind: ListKind, key: &str) -> bool {
 }
 
 /// What the page calls a field it reads for a fact.
-fn label_elsewhere(key: &str) -> SharedString {
+pub(super) fn label_elsewhere(key: &str) -> SharedString {
     match key {
         KEY_HOST => tr!("main.facts.server"),
         KEY_INSTANCE => tr!("glossary.system_number"),
@@ -841,7 +865,7 @@ fn fields(
 
 /// How many fields and systems the page does not show, and why it covers an
 /// address.
-fn left_out(kind: ListKind, whole: &VaultEntry, line: Option<&LineVm>) -> Vec<Fact> {
+pub(super) fn left_out(kind: ListKind, whole: &VaultEntry, line: Option<&LineVm>) -> Vec<Fact> {
     let stops = line.into_iter().flat_map(|line| &line.stops);
     let address = match web_address::read(&whole.url) {
         Err(Unreadable::TooLong) => Some(tr!("main.facts.address_too_long")),
@@ -988,7 +1012,7 @@ fn worded(
 /// left out: the page says neither what it is nor that it is protected here,
 /// since signing in works all the same. One that is hidden although the vault
 /// does not say so has a line among the fields.
-fn facts(entry: &Indexed, shown: &VaultEntry, url: &str) -> Vec<Fact> {
+fn facts(entry: &Indexed, shown: &VaultEntry, url: &str, files: &FileNames) -> Vec<Fact> {
     let of = |key: &str| names::some_name(&field(&shown.custom_fields, key)?.value);
     let mut facts = Vec::new();
     match entry.kind {
@@ -1023,6 +1047,7 @@ fn facts(entry: &Indexed, shown: &VaultEntry, url: &str) -> Vec<Fact> {
             fmt::date(&at.with_timezone(&Local)).into(),
         ));
     }
+    facts.extend(tags_and_files(&entry.tags, files));
     facts
 }
 

@@ -145,7 +145,7 @@ fn a_copy_is_cleared_and_said_in_one_place(cx: &mut TestAppContext) {
     assert_eq!(app.copied().as_deref(), Some("pw-nhq"));
     let places = |cx: &mut TestAppContext| {
         app.view.read_with(cx, |view, cx| {
-            let field = view.copy_at(&key, &FieldId::Password).0 != Face::Nothing;
+            let field = view.copy_at(&key, &FieldId::Password, None).0 != Face::Nothing;
             let head = matches!(view.says(cx), Some(list::Says::Copied(..)));
             (field, head)
         })
@@ -237,7 +237,7 @@ fn a_wait_for_the_code_keeps_the_countdown_of_the_copy(cx: &mut TestAppContext) 
     let (waits, face) = app.view.read_with(cx, |view, _| {
         (
             view.waits_for_code(),
-            view.copy_at(&key, &FieldId::Password).0,
+            view.copy_at(&key, &FieldId::Password, None).0,
         )
     });
     assert!(waits);
