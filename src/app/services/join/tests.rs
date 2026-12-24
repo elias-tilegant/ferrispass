@@ -27,6 +27,8 @@ pub(crate) struct Microsoft {
     still_typing: Cell<u32>,
     /// It wants to be asked less often, as long as they are not.
     slow_down: Cell<bool>,
+    /// It has no time to look for a file.
+    pub(crate) is_busy: Cell<bool>,
     /// The id of the file behind the link, and its name. The tests share one
     /// home folder, so each one has its own.
     item: &'static str,
@@ -54,6 +56,7 @@ pub(crate) fn microsoft(item: &'static str, download: u16) -> Answering {
     let microsoft = Rc::new(Microsoft {
         still_typing: Cell::new(2),
         slow_down: Cell::new(false),
+        is_busy: Cell::new(false),
         item,
         download,
         asked: RefCell::default(),
@@ -88,6 +91,7 @@ pub(crate) fn microsoft(item: &'static str, download: u16) -> Answering {
                 let own = "https://nordhafen-my.sharepoint.com/personal/n_weiss_nordhafen_example";
                 (200, format!(r#"{{"webUrl": "{own}/Documents"}}"#))
             }
+            "driveItem" if here.is_busy.get() => (504, String::new()),
             "driveItem" => {
                 let file = format!(
                     r#"{{"id": "{item}", "name": "{item}.kdbx", "file": {{}},
@@ -109,7 +113,7 @@ pub(crate) fn microsoft(item: &'static str, download: u16) -> Answering {
 
 impl Microsoft {
     /// How often it was asked for something since the last time.
-    fn asked_for(&self, what: &str) -> usize {
+    pub(crate) fn asked_for(&self, what: &str) -> usize {
         let asked = self.asked.take();
         let ends = |address: &&String| address.rsplit('/').next() == Some(what);
         asked.iter().filter(ends).count()
@@ -123,17 +127,21 @@ struct Bench {
 }
 
 fn bench(cx: &mut TestAppContext) -> Bench {
+    bench_for(Purpose::First, cx)
+}
+
+fn bench_for(purpose: Purpose, cx: &mut TestAppContext) -> Bench {
     fs::create_dir_all(home()).unwrap();
     let state = cx.new(|_| AppState::default());
     let service = cx.update(|cx| {
         share_state_for_test(cx, state.clone());
-        cx.new(|cx| JoinService::new(state.clone(), cx))
+        cx.new(|cx| JoinService::new(state.clone(), purpose, cx))
     });
     let joined = Rc::new(RefCell::new(Vec::new()));
     let log = joined.clone();
     cx.update(|cx| {
-        cx.subscribe(&service, move |_, Joined(copy), _| {
-            log.borrow_mut().push(copy.clone());
+        cx.subscribe(&service, move |_, joined: &Joined, _| {
+            log.borrow_mut().push(joined.copy.clone());
         })
         .detach();
     });
@@ -203,7 +211,7 @@ fn copy_of(name: &str) -> PathBuf {
 }
 
 /// Remembers a vault as a copy of the file `item`.
-fn joined_before(item: &str) -> PathBuf {
+pub(crate) fn joined_before(item: &str) -> PathBuf {
     let copy = home().join(format!("{item}.kdbx"));
     fs::create_dir_all(home()).unwrap();
     fs::write(&copy, "").unwrap();

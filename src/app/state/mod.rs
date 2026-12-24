@@ -38,10 +38,12 @@ use zeroize::Zeroizing;
 
 use crate::app::services::settings::SettingsStore;
 
+mod beside;
 mod binding;
 mod browse;
 mod changed_file;
 mod connect;
+pub(crate) use beside::Fetching;
 pub(crate) use connect::Fetched;
 mod editor;
 mod failed_saves;
@@ -374,8 +376,8 @@ pub struct AppState {
     recents: Vec<RecentEntry>,
     /// The vaults that were made on this Mac.
     made_here: MadeHere,
-    /// See `set_held`.
-    held_elsewhere: Vec<Held>,
+    /// What is held, and when that was last changed. See `set_held`.
+    held_elsewhere: Vec<(Held, std::time::SystemTime)>,
     /// Favicon-download progress. Driven by `start_favicon_download`;
     /// the UI reads it to render a live "X/Y downloaded" label and
     /// disable the trigger button while a run is in flight.

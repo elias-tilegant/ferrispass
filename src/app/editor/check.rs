@@ -126,7 +126,7 @@ impl EditSession {
                 .all(|field| fits_launch_file(&self.text(field)));
         ready.then(|| {
             vec![LinePart {
-                text: tr!("editor.check.all_there").to_string(),
+                text: tr!("main.edit.complete").to_string(),
                 field: None,
             }]
         })

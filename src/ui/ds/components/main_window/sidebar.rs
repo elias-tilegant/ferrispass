@@ -47,7 +47,8 @@ use gpui_component::input::{Input, InputState};
 use super::super::AccessibilityId;
 use super::super::button::{ClickHandler, PRESSED_OPACITY, voiceover_press};
 use super::control::{
-    MenuHandler, Press, Tool, Underlay, inside_ring, keep_press, opens_menu, outside_ring,
+    MenuHandler, Press, Tool, Underlay, inside_edge, inside_ring, keep_press, opens_menu,
+    outside_ring,
 };
 use super::fold::{FOLD, fold, more_below};
 use super::in_view::{DRAWN_WHOLE, brought_into_view, rows_to_draw};
@@ -325,7 +326,7 @@ impl PlaceRow {
                     })
                     .on_drop::<T>(on_drop)
                     .child(
-                        inside_ring(transparent_black(), Some(dimension::RADIUS_MD))
+                        inside_edge(transparent_black(), Some(dimension::RADIUS_MD))
                             .debug_selector(|| "fp-place-accept".into())
                             .can_drop(move |what, _, cx| may(what, cx))
                             // GPUI looks at the style for a drag only where an
@@ -683,7 +684,7 @@ impl RenderOnce for PlaceRow {
             .children(chevron)
             .when(self.dropping, |this| {
                 this.child(
-                    inside_ring(edge, Some(dimension::RADIUS_MD))
+                    inside_edge(edge, Some(dimension::RADIUS_MD))
                         .debug_selector(|| "fp-place-drop".into()),
                 )
             })

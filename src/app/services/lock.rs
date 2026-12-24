@@ -20,11 +20,13 @@
 //!    `a_lock_and_its_wipe_have_one_place` in `tests/architecture.rs` holds
 //!    who may call what.
 //! 4. A view clears what is its own and nothing else.
-//! 5. The idle check runs while a vault is unlocked and one of the two idle
-//!    times is set. The watch on the session runs while there is anything a
-//!    lock takes away, which includes a password typed on the unlock screen
-//!    and an unlock under way: a vault must not open behind a locked screen.
-//!    Both end with the lock and start again with the next vault.
+//! 5. The idle check runs while a vault is unlocked, or a master password is
+//!    on the pages of the first start or typed on the unlock screen, and one of
+//!    the two idle times is set.
+//!    The watch on the session runs while there is anything a lock takes away,
+//!    which includes a password typed on the unlock screen and an unlock under
+//!    way: a vault must not open behind a locked screen. Both end with the lock
+//!    and start again with the next vault.
 
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
@@ -92,12 +94,20 @@ pub struct Locked {
     pub lost_draft: bool,
 }
 
+/// Somebody locks everything, and the main window asks about an entry that is
+/// not saved before it does. For the windows beside it: what is typed or to be
+/// read there does not wait for the answer.
+#[derive(Clone, Copy, Debug)]
+pub struct LockWaits;
+
 struct SharedLock(Entity<LockService>);
 
 impl Global for SharedLock {}
 
 pub struct LockService {
     state: Entity<AppState>,
+    /// How often somebody or something wanted everything locked.
+    locks: u64,
     /// The vault on screen and whether it was open, when last looked.
     vault_seen: (Option<PathBuf>, bool),
     idle_check: Option<Task<()>>,
@@ -115,6 +125,7 @@ struct SessionWatch {
 }
 
 impl EventEmitter<Locked> for LockService {}
+impl EventEmitter<LockWaits> for LockService {}
 
 /// The app's lock service for `state`. The first call starts it.
 pub fn install(state: &Entity<AppState>, cx: &mut App) -> Entity<LockService> {
@@ -149,11 +160,33 @@ pub fn lock_all(reason: LockReason, cx: &mut App) {
     panel::close_and_forget(cx);
     // Queued before the state's own change, so that is the order in which
     // the views hear of the two. Both wait for the end of this update.
-    service.update(cx, |_, cx| cx.emit(Locked { reason, lost_draft }));
+    service.update(cx, |service, cx| {
+        service.locks += 1;
+        cx.emit(Locked { reason, lost_draft });
+    });
     state.update(cx, |state, cx| {
         let _ = state.lock_vault(cx);
     });
     wipe(cx);
+}
+
+/// Instead of [`lock_all`], while the main window asks. Every way to a lock
+/// that somebody chooses has to come here then. It counts already: what is
+/// about to open must not come up over the question.
+pub(crate) fn lock_waits(cx: &mut App) {
+    if let Some(service) = cx.try_global::<SharedLock>().map(|shared| shared.0.clone()) {
+        service.update(cx, |service, cx| {
+            service.locks += 1;
+            cx.emit(LockWaits);
+        });
+    }
+}
+
+/// How often somebody or something wanted everything locked. Whoever opens
+/// something a moment later finds out by it that a lock came in between.
+pub(crate) fn locks(cx: &App) -> u64 {
+    cx.try_global::<SharedLock>()
+        .map_or(0, |shared| shared.0.read(cx).locks)
 }
 
 /// Clears our copy on the clipboard, if it is still the newest thing there,
@@ -163,7 +196,7 @@ pub(crate) fn wipe(cx: &mut App) {
     launches::delete_all(cx);
 }
 
-/// Locks if an unlocked vault has been idle for longer than the settings
+/// Locks if nobody has used the app or the Mac for longer than the settings
 /// allow, and returns whether it did. The idle check comes here on every
 /// tick, and the menu bar item before a click or a command, since an open
 /// menu can hold up the tick.
@@ -171,7 +204,7 @@ pub(crate) fn lock_if_overdue(cx: &mut App) -> bool {
     let Some(service) = cx.try_global::<SharedLock>().map(|shared| shared.0.clone()) else {
         return false;
     };
-    if !service.read(cx).state.read(cx).has_any_unlocked() || !is_overdue(cx) {
+    if !service.read(cx).state.read(cx).locks_when_idle() || !is_overdue(cx) {
         return false;
     }
     lock_all(LockReason::Idle, cx);
@@ -213,6 +246,7 @@ impl LockService {
     fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let settings = SettingsStore::handle(cx);
         let mut service = Self {
+            locks: 0,
             vault_seen: state.read(cx).vault_on_screen(),
             idle_check: None,
             #[cfg(target_os = "macos")]
@@ -257,23 +291,23 @@ impl LockService {
         }
     }
 
-    /// Runs the idle check while a vault is unlocked, also a parked one
-    /// behind an unlock screen, and either idle time is set.
+    /// Runs the idle check while there is something it is for, also a parked
+    /// vault behind an unlock screen, and either idle time is set.
     fn sync_idle_check(&mut self, cx: &mut Context<Self>) {
-        let on = self.state.read(cx).has_any_unlocked() && idle_times(cx) != (None, None);
+        let on = self.state.read(cx).locks_when_idle() && idle_times(cx) != (None, None);
         if !on {
             self.idle_check = None;
         } else if self.idle_check.is_none() {
-            // Idle time from before this vault was opened doesn't count.
+            // Idle time from before this vault was opened doesn't count. The
+            // check does not end with a lock but with what it was for: that can
+            // stay a moment longer, and another vault can be open by then.
             activity::reset(SystemTime::now());
             self.idle_check = Some(cx.spawn(async move |_, cx| {
                 loop {
                     cx.background_executor()
                         .timer(Duration::from_secs(IDLE_CHECK_SECS))
                         .await;
-                    if cx.update(lock_if_overdue) {
-                        break;
-                    }
+                    cx.update(lock_if_overdue);
                 }
             }));
         }
@@ -318,7 +352,7 @@ impl LockService {
         let Some(vault) = self.state.read(cx).failed_save_behind_the_lock() else {
             return;
         };
-        if actions::main_window(cx).is_some_and(|main| cx.windows().contains(&main)) {
+        if actions::real_main_window(cx).is_some_and(|main| cx.windows().contains(&main)) {
             return;
         }
         let notice = crate::tr!("lock.not_saved", vault = vault);
@@ -337,8 +371,11 @@ impl LockService {
 ///
 /// So there has to be a vault that is unlocked, or one that is being opened
 /// for longer than a user who is back would have been at it: an unlock from
-/// before the sleep, however late its vault opens. A vault that is locked and
-/// only waits for its last save gets another try at that save, but not at the
+/// before the sleep, however late its vault opens. The same goes for a master
+/// password on a page or on the lock screen that nobody has touched for as
+/// long, unless an unlock has just begun: a lock would end that one, also if
+/// the password is in the other window. A vault that is locked and only
+/// waits for its last save gets another try at that save. Neither comes at the
 /// price of an open panel. And whoever has just started the unlock of every
 /// vault that is open is back.
 #[cfg(target_os = "macos")]
@@ -352,9 +389,12 @@ fn session_changed(event: SessionLockEvent, cx: &mut App) {
         return;
     };
     let state = shared.0.read(cx).state.read(cx);
+    let has_just_sent_one = state.is_opening() && state.unlock_started_within(POST_UNLOCK_GRACE);
     let something_to_lock = state.has_any_unlocked()
-        || state.is_opening() && !state.unlock_started_within(POST_UNLOCK_GRACE)
-        || matches!(state.vault_status(), VaultStatus::LockedPendingSave) && !panel::is_open(cx);
+        || state.is_opening() && !has_just_sent_one
+        || !panel::is_open(cx)
+            && (matches!(state.vault_status(), VaultStatus::LockedPendingSave)
+                || !has_just_sent_one && state.has_left_a_secret_for(POST_UNLOCK_GRACE));
     let user_is_back = state.unlocked_within(POST_UNLOCK_GRACE);
     if event == SessionLockEvent::PostWake && (user_is_back || !something_to_lock) {
         panel::locked::look_at_the_clock(cx);

@@ -219,6 +219,7 @@ fn every_command_has_its_keys() {
         ("vault.show_vault", &[]),
         ("vault.unlock", &[]),
         ("vault.sync_vault", &["cmd-r"]),
+        ("vault.new_vault", &[]),
         ("vault.open_vault_file", &[]),
         ("vault.add_sharepoint", &[]),
         ("app.new_entry", &["cmd-n"]),

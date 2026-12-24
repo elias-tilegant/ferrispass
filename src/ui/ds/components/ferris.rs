@@ -33,7 +33,8 @@
 //! Ferris is decoration. No figure has an element id, a role or a name, so
 //! GPUI writes no node for it, and every state it shows also stands on the
 //! screen as text. Where he may appear and where never is in
-//! `docs/redesign/p2-07c-ferris-moments.md`.
+//! `docs/redesign/p2-07c-ferris-moments.md`, and for the first start in
+//! `docs/redesign/start-pages.md`.
 
 pub mod evening;
 pub mod moments;
@@ -51,7 +52,7 @@ use gpui::{
 };
 
 use self::poses::RIDE;
-use self::sprites::{Part, Place, Sprite, View, paint};
+use self::sprites::{Before, Part, Place, Sprite, View, paint};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::motion::{
     self, Input, Moment, Occasion, between, ease_in, ease_in_out, ease_out,
@@ -317,7 +318,7 @@ impl Pose {
 
 /// `picture` on a figure `width` points wide at text size 13, as high as its
 /// `view` makes it. Nothing here cuts it off: a raised claw reaches outside.
-fn figure(picture: Vec<Part>, view: View, width: f32) -> Div {
+fn figure(picture: Vec<Part>, view: View, before: Before, width: f32) -> Div {
     #[cfg(test)]
     drawings::note(&picture);
     div()
@@ -331,7 +332,7 @@ fn figure(picture: Vec<Part>, view: View, width: f32) -> Div {
                 |_, _, _| {},
                 move |bounds, _, window, cx| {
                     let colors = cx.ds().colors;
-                    paint(&picture, view, bounds, colors, window, cx);
+                    paint(&picture, view, before, bounds, colors, window, cx);
                 },
             )
             .size_full(),
@@ -365,7 +366,7 @@ impl FirstStar {
         }
         window.request_animation_frame();
         let picture = poses::first_star(elapsed.as_secs_f32() * 1000.0);
-        Some(figure(picture, poses::STAR, Self::WIDTH))
+        Some(figure(picture, poses::STAR, Before::Page, Self::WIDTH))
     }
 }
 
@@ -427,6 +428,7 @@ enum Show {
 pub struct Ferris {
     show: Show,
     width: f32,
+    before: Before,
     phase: BreathPhase,
     ride: Option<Ride>,
 }
@@ -440,6 +442,7 @@ impl Ferris {
         Self {
             show,
             width: LOCK_SCREEN_WIDTH,
+            before: Before::Page,
             phase: BreathPhase::default(),
             ride: None,
         }
@@ -487,6 +490,13 @@ impl Ferris {
         Self::still(Pose::Riding(elapsed))
     }
 
+    /// On the ground of the first start's window, where his Zzz takes the
+    /// color of the quiet text there.
+    pub fn on_the_ground(mut self) -> Self {
+        self.before = Before::Ground;
+        self
+    }
+
     /// The width in points at text size 13. The height is four fifths of it.
     pub fn width(mut self, points: f32) -> Self {
         self.width = points;
@@ -522,7 +532,7 @@ impl RenderOnce for Ferris {
             Pose::Breath(phase) => phase,
             Pose::Asleep | Pose::Waking { .. } | Pose::Riding(_) => 0.0,
         });
-        figure(pose.picture(), View::CANVAS, self.width)
+        figure(pose.picture(), View::CANVAS, self.before, self.width)
     }
 }
 

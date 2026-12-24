@@ -346,6 +346,7 @@ impl AppShell {
         // Same gate as Cmd+L: locking clears the editor, and the button and
         // the shortcut are the same action.
         if self.entry_draft_blocks_close(cx) {
+            lock_service::lock_waits(cx);
             return;
         }
         self.note_vault_on_screen(cx);

@@ -184,9 +184,6 @@ editor:
       password:
         en: password
         de: Passwort
-    all_there:
-      en: Everything is there to sign in.
-      de: Alles da zum Anmelden.
   # A new password was made for an entry that had one. It is new only in
   # FerrisPass: the website or the system still has the old one.
   step:

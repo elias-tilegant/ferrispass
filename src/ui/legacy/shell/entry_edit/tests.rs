@@ -310,6 +310,46 @@ fn the_other_secret_is_covered_until_its_eye_is_clicked(cx: &mut TestAppContext)
     assert!(on_screen(&app, cx)[1].starts_with('•'));
 }
 
+/// For the picture in the Dock. Nothing that was typed is lost.
+#[gpui::test]
+fn covering_puts_dots_over_whatever_an_eye_has_shown(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.typed(cx, EntryField::Password, "typed here");
+    app.fields_elsewhere(cx, |entry| {
+        entry.password = Zeroizing::new("from elsewhere".into());
+    });
+    app.save(cx);
+    let secrets = |shell: &AppShell| {
+        let rows = shell.new_entry_custom_fields.iter();
+        let own = rows.filter(|row| row.protected);
+        let own: Vec<_> = own.map(|row| row.value_input.clone()).collect();
+        assert_eq!(own.len(), 1, "the key is protected");
+        let fields = [
+            &shell.password_input,
+            &shell.new_entry_password_input,
+            &shell.new_entry_otp_input,
+        ];
+        own.into_iter().chain(fields.map(Clone::clone))
+    };
+    app.in_shell(cx, |shell, window, cx| {
+        for field in secrets(shell) {
+            field.update(cx, |field, cx| field.set_masked(false, window, cx));
+        }
+        shell.toggle_other_value(0, cx);
+        shell.toggle_password_reveal(app.entry.clone(), cx);
+    });
+    app.in_shell(cx, |shell, window, cx| shell.cover_secrets(window, cx));
+    app.shell.read_with(cx, |shell, cx| {
+        for field in secrets(shell) {
+            assert!(field.read(cx).presentation().is_masked());
+        }
+        assert!(value_on_screen(&shell.entry_edit().asked()[0]).starts_with('•'));
+        assert!(!shell.is_password_revealed(&app.entry));
+        let typed = shell.new_entry_password_input.read(cx).value();
+        assert_eq!(typed, "typed here");
+    });
+}
+
 #[gpui::test]
 fn each_question_waits_for_its_own_answer(cx: &mut TestAppContext) {
     let app = bench(cx);

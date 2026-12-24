@@ -11,7 +11,7 @@ The unlock screen of the main window is new: Ferris asleep on the treasure chest
 | Touch ID set up and in reach | "Unlock with Touch ID", and "Unlock with master password" as the quiet second way |
 | Touch ID set up, out of reach, Mac password allowed in Settings | "Unlock with Mac password", one line that says Touch ID is out of reach, and the second way |
 | Touch ID set up, out of reach, Mac password not allowed | the password field with the caret in it, and the same line |
-| No sensor, or a vault without Touch ID | the password field with the caret in it, and "Use a key file" as the quiet second way |
+| No sensor, or a vault without Touch ID | the password field with the caret in it, and "Unlock with a key file" as the quiet second way |
 | Touch ID gave a password that no longer fits | the same with the sentence that says so; Touch ID is not offered again, since it would give the same password |
 | macOS asks | "Confirm with Touch ID.", and neither a button nor a field |
 | The vault opens | "Unlocking...", and neither a button nor a field |

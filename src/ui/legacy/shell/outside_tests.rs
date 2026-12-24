@@ -62,6 +62,8 @@ fn an_entry_that_is_not_saved_goes_first(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_file_can_be_dropped_on_the_window(cx: &mut TestAppContext) {
     let app = open_app(cx, &[entry("Work")]);
+    // Somebody has typed something here before they went to the Finder.
+    cx.simulate_keystrokes(app.main, "a");
     let mut window = VisualTestContext::from_window(app.main, cx);
     let position = point(px(400.), px(300.));
     let paths = ExternalPaths([PathBuf::from(FILE)].into_iter().collect());

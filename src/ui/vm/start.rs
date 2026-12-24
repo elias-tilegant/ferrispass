@@ -50,6 +50,10 @@ fn folder_name(start: Start, depth: usize, name: &str) -> SharedString {
     }
 }
 
+fn name_of_the_file(file: &Path) -> SharedString {
+    display_untrusted(&file.file_name().unwrap_or_default().to_string_lossy())
+}
+
 /// The folder `file` is in, for the middle of a sentence: "in the folder
 /// “Documents”".
 fn where_it_is(file: &Path, folders: &Folders) -> SharedString {
@@ -62,6 +66,9 @@ fn where_it_is(file: &Path, folders: &Folders) -> SharedString {
         };
     };
     let folder = folder_name(start, names.len() - 1, name);
+    if folder.trim().is_empty() {
+        return tr!("start.where.no_name");
+    }
     match start {
         Start::ICloudDrive => tr!("start.where.icloud_folder", folder = folder),
         _ if file.parent() == Some(&folders.on_this_mac()) => {
@@ -81,6 +88,7 @@ pub fn way(file: &Path, folders: &Folders) -> SharedString {
         Start::Computer => None,
     };
     let names = (names.iter().enumerate()).map(|(depth, name)| folder_name(start, depth, name));
+    let names = names.filter(|name| !name.trim().is_empty());
     let all: Vec<SharedString> = first.into_iter().chain(names).collect();
     match all.is_empty() {
         true => "/".into(),
@@ -92,8 +100,8 @@ pub fn way(file: &Path, folders: &Folders) -> SharedString {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlacePage {
     pub choices: Vec<Choice>,
-    /// Where the file will be. Without a name there is nothing to say, nor for
-    /// a folder that takes no file.
+    /// Where the file will be. Without a name there is nothing to say, and as
+    /// long as something is in the way it would not be true.
     pub sentence: Option<SharedString>,
     pub error: Option<SharedString>,
     pub button: SharedString,
@@ -147,17 +155,13 @@ pub fn place_page(start: &FirstStart) -> PlacePage {
         matches!(start.place(), Place::Folder(_)),
     ));
     let creates = start.is_confirmed();
-    let takes_no_file = matches!(
-        start.failure(),
-        Some(CreateError::FolderMissing | CreateError::NotAllowed)
-    );
     let needs_a_name = start.file_name().is_none() && !start.is_making();
     PlacePage {
         choices,
         sentence: (start.new_file())
-            .filter(|_| !takes_no_file)
+            .filter(|_| start.failure().is_none())
             .map(|file| new_file_sentence(&file, folders)),
-        error: start.failure().map(failure_sentence),
+        error: (start.failure()).map(|failure| failure_sentence(failure, start)),
         button: match (creates, start.is_making()) {
             (_, true) => tr!("start.confirm.creating"),
             (true, false) => tr!("start.confirm.create"),
@@ -168,10 +172,9 @@ pub fn place_page(start: &FirstStart) -> PlacePage {
 }
 
 fn new_file_sentence(file: &Path, folders: &Folders) -> SharedString {
-    let name = file.file_name().unwrap_or_default().to_string_lossy();
     let sentence = tr!(
         "start.place.where",
-        file = display_untrusted(&name),
+        file = name_of_the_file(file),
         place = where_it_is(file, folders)
     );
     // Also for a folder somebody chose there: it goes the same way.
@@ -181,10 +184,16 @@ fn new_file_sentence(file: &Path, folders: &Folders) -> SharedString {
     }
 }
 
-fn failure_sentence(failure: CreateError) -> SharedString {
+fn failure_sentence(failure: CreateError, start: &FirstStart) -> SharedString {
     match failure {
         CreateError::NameTaken => tr!("start.place.error.name_taken"),
-        CreateError::NotAllowed => tr!("start.place.error.not_allowed"),
+        CreateError::NotAllowed => {
+            let file = start.new_file().unwrap_or_default();
+            let place = where_it_is(&file, start.folders());
+            tr!("start.place.error.not_allowed", place = place)
+        }
+        CreateError::IsOpen => tr!("start.place.error.is_open"),
+        CreateError::FileMissing => tr!("start.place.error.file_missing"),
         CreateError::NoRoom => tr!("start.place.error.no_room"),
         CreateError::FolderMissing => tr!("start.place.error.folder_missing"),
         CreateError::NotReadable | CreateError::Other => tr!("start.place.error.not_created"),
@@ -261,6 +270,17 @@ pub struct ConfirmPage {
     pub why_not: Option<SharedString>,
 }
 
+impl ConfirmPage {
+    /// What VoiceOver says about a field with `mark`.
+    pub fn says(&self, mark: Mark) -> Option<SharedString> {
+        match mark {
+            Mark::None => None,
+            Mark::Right => Some(tr!("start.confirm.right")),
+            Mark::Wrong => self.wrong.clone(),
+        }
+    }
+}
+
 pub fn confirm_page(start: &FirstStart) -> ConfirmPage {
     let recall = start.recall();
     let own = start.takes_own();
@@ -335,10 +355,12 @@ pub struct SheetPage {
     pub text: SharedString,
     /// The first line of the little sheet.
     pub slip_vault: SharedString,
+    pub slip_file: SharedString,
     pub slip_way: SharedString,
     /// The row with "Show".
     pub to_copy: Option<SharedString>,
-    /// In place of that row after a lock: why it is gone.
+    /// In place of that row after a lock and once the password is another:
+    /// why it is gone.
     pub cleared: Option<SharedString>,
     /// The sheet is printed or saved, so the main action goes on. Before that
     /// it prints, and going on is called "Later".
@@ -357,12 +379,16 @@ pub fn sheet_page(start: &FirstStart) -> Option<SheetPage> {
             tr!("start.sheet.text")
         },
         slip_vault: tr!("start.sheet.slip.vault", vault = vault_name(file)),
+        slip_file: name_of_the_file(file),
         slip_way: way(file, folders),
         to_copy: start.has_secret_to_copy().then(|| match start.takes_own() {
             true => tr!("start.sheet.own"),
             false => tr!("start.sheet.words"),
         }),
-        cleared: (!start.has_secret_to_copy()).then(|| tr!("start.sheet.cleared")),
+        cleared: (!start.has_secret_to_copy()).then(|| match start.has_another_password() {
+            true => tr!("start.sheet.changed"),
+            false => tr!("start.sheet.cleared"),
+        }),
         goes_on: start.has_sheet(),
         error: start.pdf_failed().then(|| tr!("start.sheet.pdf_failed")),
     })
@@ -371,9 +397,10 @@ pub fn sheet_page(start: &FirstStart) -> Option<SheetPage> {
 /// The page for choosing a file, below the area to drop it on.
 pub fn file_trouble(start: &FirstStart) -> Option<SharedString> {
     Some(match start.file_trouble()? {
-        FileTrouble::NotKeePass(file) => {
-            tr!("start.existing.not_keepass", file = display_untrusted(file))
-        }
+        FileTrouble::NotKeePass(file) => match display_untrusted(file) {
+            name if name.trim().is_empty() => tr!("lock.error.not_a_vault"),
+            name => tr!("start.existing.not_keepass", file = name),
+        },
         FileTrouble::NotFetched { from_icloud: true } => tr!("start.existing.not_fetched"),
         FileTrouble::NotFetched { from_icloud: false } => tr!("start.existing.not_reached"),
     })
@@ -394,9 +421,11 @@ pub fn stays_there(file: &Path, folders: &Folders, through_a_copy: bool) -> Shar
 
 /// Below the sentence of the lock screen, once a password did not match. The
 /// file does not say whether it needs a key, and a warning before that would
-/// frighten everybody else.
+/// frighten everybody else. With a key file that is the first thing to look
+/// at.
 pub fn may_be_a_yubikey(failure: &UnlockFailure) -> Option<SharedString> {
-    matches!(failure, UnlockFailure::WrongPassword { .. }).then(|| tr!("start.existing.yubikey"))
+    matches!(failure, UnlockFailure::WrongPassword { key_file: false })
+        .then(|| tr!("start.existing.yubikey"))
 }
 
 /// The page that says it is done.
@@ -404,14 +433,17 @@ pub fn may_be_a_yubikey(failure: &UnlockFailure) -> Option<SharedString> {
 pub struct ReadyPage {
     pub title: SharedString,
     pub text: SharedString,
+    /// What of the text is what somebody looks for: the name of a new vault,
+    /// and how much there is in another one.
+    pub strong: SharedString,
     pub second: Option<SharedString>,
     /// Below them, if a lock has come before this page.
     pub locked: Option<SharedString>,
 }
 
-/// `has_sensor` says whether the Mac has Touch ID, and `is_locked` whether a
-/// lock has come before this page.
-pub fn ready_page(start: &FirstStart, has_sensor: bool, is_locked: bool) -> Option<ReadyPage> {
+/// `touch_id_later` says whether Touch ID will be offered, and `is_locked`
+/// whether a lock has come before this page.
+pub fn ready_page(start: &FirstStart, touch_id_later: bool, is_locked: bool) -> Option<ReadyPage> {
     let locked = is_locked.then(|| tr!("start.ready.locked"));
     Some(match start.vault()? {
         Vault::New { file } => {
@@ -428,7 +460,8 @@ pub fn ready_page(start: &FirstStart, has_sensor: bool, is_locked: bool) -> Opti
                     ),
                     _ => tr!("start.ready.vault.mac", vault = vault),
                 },
-                second: (has_sensor && !is_locked).then(|| tr!("start.ready.touch_id_later")),
+                strong: vault,
+                second: (touch_id_later && !is_locked).then(|| tr!("start.ready.touch_id_later")),
                 locked,
             }
         }
@@ -436,12 +469,14 @@ pub fn ready_page(start: &FirstStart, has_sensor: bool, is_locked: bool) -> Opti
             contents, shared, ..
         } => ReadyPage {
             title: tr!("start.ready.here"),
+            strong: tp!("start.ready.entries", contents.entries),
             text: match shared {
                 true => tr!("start.ready.shared", what = what_is_shared(*contents)),
                 false => tr!("start.ready.unchanged", what = what_is_in_it(*contents)),
             },
             second: Some(match (contents.read_only, shared) {
-                (true, _) => tr!("start.ready.read_only"),
+                (true, true) => tr!("start.ready.shared_read_only"),
+                (true, false) => tr!("start.ready.read_only"),
                 (false, true) => tr!("start.ready.all_see_it"),
                 (false, false) => tr!("start.ready.not_at_once"),
             }),
@@ -489,27 +524,39 @@ pub struct ReachPage {
     pub said: SharedString,
     /// Below it once it worked.
     pub works_everywhere: Option<SharedString>,
-    /// What the chest in the menu bar does.
-    pub menu_bar: SharedString,
+    /// What the chest in the menu bar does, if it is there.
+    pub menu_bar: Option<SharedString>,
 }
 
-pub fn reach_page(shortcut: &Shortcut) -> ReachPage {
-    match shortcut {
-        Shortcut::NotSetUp => ReachPage {
-            said: tr!("start.reach.not_set_up"),
-            works_everywhere: None,
-            menu_bar: tr!("start.reach.menu_bar.alone"),
-        },
-        Shortcut::Ready { worked: true, .. } => ReachPage {
-            said: tr!("start.reach.worked"),
-            works_everywhere: Some(tr!("start.reach.works_everywhere")),
-            menu_bar: tr!("start.reach.menu_bar.text"),
-        },
-        Shortcut::Ready { held, key, .. } => ReachPage {
-            said: tr!("start.reach.try_it", held = in_a_row(held), key = key),
-            works_everywhere: None,
-            menu_bar: tr!("start.reach.menu_bar.text"),
-        },
+/// `has_icon` says whether the chest is in the menu bar. Both can be switched
+/// off in the settings while this page is open.
+pub fn reach_page(shortcut: &Shortcut, has_icon: bool) -> ReachPage {
+    let (said, works_everywhere, icon) = match shortcut {
+        Shortcut::NotSetUp if has_icon => (
+            tr!("start.reach.not_set_up"),
+            None,
+            tr!("start.reach.menu_bar.alone"),
+        ),
+        Shortcut::NotSetUp | Shortcut::Off => (
+            tr!("start.reach.no_shortcut"),
+            None,
+            tr!("start.reach.menu_bar.alone"),
+        ),
+        Shortcut::Ready { worked: true, .. } => (
+            tr!("start.reach.worked"),
+            Some(tr!("start.reach.works_everywhere")),
+            tr!("start.reach.menu_bar.text"),
+        ),
+        Shortcut::Ready { held, key, .. } => (
+            tr!("start.reach.try_it", held = in_a_row(held), key = key),
+            None,
+            tr!("start.reach.menu_bar.text"),
+        ),
+    };
+    ReachPage {
+        said,
+        works_everywhere,
+        menu_bar: has_icon.then_some(icon),
     }
 }
 
@@ -522,11 +569,14 @@ fn in_a_row(keys: &[String]) -> SharedString {
     }
 }
 
-/// The one hint next to the first entry of a new vault.
-pub fn first_entry_hint(shortcut: &Shortcut) -> SharedString {
+/// The one hint next to the first entry of a new vault. `has_icon` as in
+/// [`reach_page`]. Without either there is no way from anywhere to speak of.
+pub fn first_entry_hint(shortcut: &Shortcut, has_icon: bool) -> Option<SharedString> {
     match shortcut {
-        Shortcut::Ready { signs, .. } => tr!("start.first_entry.saved", keys = signs),
-        Shortcut::NotSetUp => tr!("start.first_entry.saved_without_shortcut"),
+        Shortcut::Ready { signs, .. } => Some(tr!("start.first_entry.saved", keys = signs)),
+        Shortcut::NotSetUp | Shortcut::Off => {
+            has_icon.then(|| tr!("start.first_entry.saved_without_shortcut"))
+        }
     }
 }
 

@@ -24,8 +24,8 @@ use super::commands::Then;
 use super::on_screen::TheKeys;
 use super::{MainView, on};
 use crate::app::actions::{
-    AddSharePointVault, DuplicateEntry, EditEntry, LockVault, MoveEntryToGroup, OpenVault,
-    PerformAutoTypeForSelected, SyncNow,
+    AddSharePointVault, CreateVault, DuplicateEntry, EditEntry, LockVault, MoveEntryToGroup,
+    OpenVault, PerformAutoTypeForSelected, SyncNow,
 };
 use crate::app::registry::CommandId;
 use crate::platform::key_repeat;
@@ -470,6 +470,7 @@ impl MainView {
                 _ => {}
             },
             Subject::NewVault => match id {
+                CommandId::VAULT_NEW => window.dispatch_action(Box::new(CreateVault), cx),
                 CommandId::VAULT_OPEN_FILE => window.dispatch_action(Box::new(OpenVault), cx),
                 CommandId::VAULT_ADD_SHAREPOINT => {
                     window.dispatch_action(Box::new(AddSharePointVault), cx);

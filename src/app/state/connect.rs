@@ -11,10 +11,33 @@ use crate::sync::shared_vault::Stop;
 pub(crate) enum Fetched {
     /// The vault is on this Mac, and its lock screen is there.
     Here,
+    /// The vault is on this Mac, but somebody edits something in another one.
+    /// No lock screen is there for it yet.
+    Beside,
     /// A lock came, or somebody went on to something else. No lock screen is
     /// there for it.
     Dropped,
     Failed(Stop),
+}
+
+/// Brings the file here and connects it, in the background. `None` if nobody
+/// waits for it any more by the time it is here: then nothing is written.
+pub(super) fn fetch(
+    gate: &ConnectOperationGate,
+    generation: u64,
+    hit: &DriveItemHit,
+    token: AccessToken,
+    tenant: Option<String>,
+    path: &Path,
+) -> Result<Option<crate::sync::service::ConnectResult>, crate::sync::service::ServiceError> {
+    let result = crate::sync::service::prepare_connect_picked(hit, token, tenant, path)?;
+    let persisted = gate.commit_if_current(generation, || {
+        crate::sync::service::persist_connect_picked(&result)
+    });
+    match persisted {
+        Some(persisted) => persisted.map(|()| Some(result)),
+        None => Ok(None),
+    }
 }
 
 impl AppState {
@@ -316,6 +339,23 @@ impl AppState {
         self.start_sharepoint_connect(cx);
     }
 
+    /// The way on after a failure: another try for the vault that was to be
+    /// signed in again, or the choice of a provider for a new one.
+    pub fn connect_again(&mut self, cx: &mut Context<Self>) {
+        if !self.signs_in_again() {
+            self.begin_connect_flow(cx);
+        } else if !matches!(self.vault, VaultStatus::LockedPendingSave) {
+            self.connect_flow = Some(ConnectFlow::Authorizing);
+            cx.notify();
+            self.start_sharepoint_connect(cx);
+        }
+    }
+
+    /// Whether the sign-in on its way is for a vault that is here already.
+    pub fn signs_in_again(&self) -> bool {
+        self.reconnect_target.is_some()
+    }
+
     /// Step 1 of Connect: request a device code and kick off the polling
     /// loop. UI should observe `connect_flow` transitioning to
     /// `Some(SigningIn { .. })` and switch to the device-code screen.
@@ -577,15 +617,14 @@ impl AppState {
         let operation_gate = self.connect_operations.clone();
         let path_for_task = local_path.clone();
         let task = cx.background_spawn(async move {
-            let result =
-                crate::sync::service::prepare_connect_picked(&hit, token, tenant, &path_for_task)?;
-            let Some(persisted) = operation_gate.commit_if_current(generation, || {
-                crate::sync::service::persist_connect_picked(&result)
-            }) else {
-                return Ok(None);
-            };
-            persisted?;
-            Ok::<_, crate::sync::service::ServiceError>(Some(result))
+            fetch(
+                &operation_gate,
+                generation,
+                &hit,
+                token,
+                tenant,
+                &path_for_task,
+            )
         });
         let final_path = local_path;
         cx.spawn(async move |this, cx| {
@@ -602,7 +641,7 @@ impl AppState {
                         if state.show_fetched_vault(final_path, binding, cx) {
                             Fetched::Here
                         } else {
-                            Fetched::Dropped
+                            Fetched::Beside
                         }
                     }
                     // Publication crossed its commit point just before the
@@ -638,8 +677,8 @@ impl AppState {
 
     /// A vault has come to this Mac. Its lock screen takes the place of what is
     /// there, but not of an editor: somebody can have begun with an entry while
-    /// it was on its way. It is in the list then, and a notice says so. Returns
-    /// whether the lock screen is there.
+    /// it was on its way. It is in the list then. Returns whether the lock
+    /// screen is there.
     fn show_fetched_vault(
         &mut self,
         path: PathBuf,
@@ -650,8 +689,6 @@ impl AppState {
         self.connect_flow = None;
         cx.notify();
         if self.has_open_editor() {
-            let vault = self.name_in_the_list(&path);
-            self.leave_pending_notice(crate::tr!("vault_settings.connect.is_here", vault = vault));
             self.push_recent(path, cx);
             return false;
         }
@@ -733,7 +770,12 @@ impl AppState {
                             config: result.config,
                             access_token: result.access_token,
                         };
-                        state.show_fetched_vault(local_path.clone(), binding, cx);
+                        if !state.show_fetched_vault(local_path.clone(), binding, cx) {
+                            let vault = state.name_in_the_list(&local_path);
+                            let is_here =
+                                crate::tr!("vault_settings.connect.is_here", vault = vault);
+                            state.leave_pending_notice(is_here);
+                        }
                     }
                     Ok(Some(_)) => state.push_recent(local_path.clone(), cx),
                     Ok(None) => {}

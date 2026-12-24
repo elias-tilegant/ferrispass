@@ -3,14 +3,38 @@
 //! Touch ID.
 
 use super::*;
+use crate::app::start::places::Places;
+use crate::app::time::wall_clock;
 
 /// A secret that is not in the state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Held {
+    /// What somebody has typed on the pages for one more vault. A lock closes
+    /// them whatever that is.
+    Pages,
     /// The master password of a vault that is being made.
     NewPassword,
     /// The token of the sign-in for a shared vault.
     SignIn,
+    /// A master password that is typed on the lock screen of the window for it.
+    Typed,
+    /// The same on the lock screen of the main window. Both can be there, and
+    /// each window speaks for its own field.
+    TypedInMain,
+    /// The key that is being made from that one, beside the main window.
+    Unlock,
+}
+
+impl Held {
+    /// Whether it is on the screen or in a field there, where it must not stay
+    /// when nobody uses the Mac. Somebody who signs in to Microsoft is busy in
+    /// the browser, and that takes as long as it takes.
+    pub(super) fn is_in_sight(self) -> bool {
+        match self {
+            Self::NewPassword | Self::Typed | Self::TypedInMain => true,
+            Self::Pages | Self::SignIn | Self::Unlock => false,
+        }
+    }
 }
 
 impl AppState {
@@ -34,9 +58,7 @@ impl AppState {
 
     /// The vault at `path` was just made on this Mac, and it is locked.
     pub(crate) fn remember_new_vault(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if self.current_vault_path().as_ref() != Some(&path) {
-            self.push_recent(path.clone(), cx);
-        }
+        self.list_behind(path.clone(), cx);
         self.made_here.add(path);
         self.save_made_here(cx);
         cx.notify();
@@ -94,6 +116,18 @@ impl AppState {
         .detach();
     }
 
+    /// The places that belong to a vault, for a new one that needs its own. A
+    /// vault also holds its place while it is being opened, and while a lock
+    /// waits for its save.
+    pub(crate) fn places(&self) -> Places {
+        let mut open = self.unlocked_paths();
+        if let VaultStatus::Opening { path, .. } = &self.vault {
+            open.push(path.clone());
+        }
+        open.extend((self.deferred_lock_sessions.values()).map(|held| held.path.clone()));
+        Places::beside(&open)
+    }
+
     /// Opens a vault file that somebody has chosen, dropped on the window or
     /// opened in the Finder, and says which file the lock screen is for.
     ///
@@ -113,13 +147,19 @@ impl AppState {
             self.request_password(file.clone(), cx);
             return file;
         }
-        if let Some(copy) = crate::sync::config::copy_of_icloud_file(&file) {
+        let places = self.places();
+        let before = crate::sync::config::copies_of_icloud_file(&file);
+        if let Some(copy) = places.copy_among(&before) {
             self.request_password(copy.clone(), cx);
             return copy;
         }
-        let copy = crate::app::start::make::free_name(copies, &file);
+        if matches!(self.vault, VaultStatus::LockedPendingSave) {
+            // Nobody could be asked for its password.
+            return file;
+        }
         // The download fails without it, and says so.
         let _ = std::fs::create_dir_all(copies);
+        let copy = places.place_to_fetch(&before, copies, &file);
         self.drop_file_conflict();
         self.overlay = Overlay::Connect;
         self.connect_icloud_existing(file, copy.clone(), cx);
@@ -185,14 +225,53 @@ impl AppState {
     /// Something outside the state holds a secret that a lock has to wipe, or
     /// no longer does.
     pub(crate) fn set_held(&mut self, what: Held, held: bool, cx: &mut Context<Self>) {
-        if self.held_elsewhere.contains(&what) != held {
+        if self.is_held(what) != held {
             if held {
-                self.held_elsewhere.push(what);
+                self.held_elsewhere.push((what, wall_clock()));
+                if what == Held::Unlock {
+                    self.unlock_started_at = Some(wall_clock());
+                }
             } else {
-                self.held_elsewhere.retain(|other| *other != what);
+                self.held_elsewhere.retain(|(other, _)| *other != what);
             }
             cx.notify();
         }
+    }
+
+    /// Somebody has changed it, so it was not left behind. Nothing else is
+    /// different, and nobody has to hear of it.
+    pub(crate) fn held_changed(&mut self, what: Held) {
+        for (held, touched) in &mut self.held_elsewhere {
+            if *held == what {
+                *touched = wall_clock();
+            }
+        }
+    }
+
+    pub(super) fn is_held(&self, what: Held) -> bool {
+        self.held_elsewhere.iter().any(|(held, _)| *held == what)
+    }
+
+    /// The vault on the lock screen is still on its way.
+    #[cfg(test)]
+    pub(crate) fn fetch_for_test(&mut self, cx: &mut Context<Self>) {
+        self.leave_lock_screen(cx);
+        self.connect_flow = Some(ConnectFlow::Downloading);
+        cx.notify();
+    }
+
+    /// A file from iCloud Drive or a shared vault is on its way to this Mac.
+    pub(crate) fn is_fetching(&self) -> bool {
+        matches!(
+            self.connect_flow,
+            Some(
+                ConnectFlow::Downloading
+                    | ConnectFlow::ICloudTransferring {
+                        publishes: false,
+                        ..
+                    }
+            )
+        )
     }
 }
 
@@ -202,6 +281,7 @@ mod tests {
 
     use super::*;
     use crate::domain::VaultSnapshot;
+    use crate::keepass::create::CreateError;
 
     fn document() -> VaultDocument {
         let snapshot = VaultSnapshot::new(crate::domain::VaultGroup::default());
@@ -219,6 +299,146 @@ mod tests {
             assert_eq!(state.recents()[0].path, new);
             assert!(!state.is_unlocked_path(&new));
         });
+    }
+
+    /// The copy on this Mac would be saved over by the vault that is open.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn a_file_from_icloud_drive_keeps_away_from_an_open_vault(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        crate::sync::icloud::fake_drive::add(folder.path());
+        let file = folder.path().join("Haus.kdbx");
+        std::fs::write(&file, "a vault").unwrap();
+        let copies = tempfile::tempdir().unwrap();
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            // Its own file is gone.
+            state.open_for_test(copies.path().join("haus.kdbx"), document());
+            let copy = state.open_vault_file(file, copies.path(), cx);
+            assert_eq!(copy, copies.path().join("Haus 2.kdbx"));
+        });
+    }
+
+    /// Something is still written to its file, or will be in a moment.
+    #[gpui::test]
+    fn a_vault_holds_its_place_before_and_after_it_is_open(cx: &mut TestAppContext) {
+        let vault = PathBuf::from("/nonexistent/a/Haus.kdbx");
+        let state = cx.new(|_| AppState::default());
+        let is_free = |cx: &mut TestAppContext| {
+            state.read_with(cx, |state, _| state.places().is_free(&vault))
+        };
+        assert_eq!(is_free(cx), Ok(()));
+        state.update(cx, |state, cx| state.begin_open(vault.clone(), cx));
+        assert_eq!(is_free(cx), Err(CreateError::IsOpen), "its key is made");
+
+        state.update(cx, |state, cx| {
+            assert!(state.finish_open_attempt(vault.clone(), Ok(document()), cx));
+            state.save_async(cx);
+        });
+        cx.run_until_parked();
+        state.update(cx, |state, cx| {
+            assert!(!state.lock_vault(cx), "it waits for the save");
+            assert!(state.unlocked_paths().is_empty());
+        });
+        assert_eq!(is_free(cx), Err(CreateError::IsOpen));
+    }
+
+    /// Its copy is in use, only the file of it is not there at the moment.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn a_vault_in_use_is_not_fetched_again(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        crate::sync::icloud::fake_drive::add(folder.path());
+        let file = folder.path().join("Haus.kdbx");
+        std::fs::write(&file, "a vault").unwrap();
+        // Nothing can be saved in a folder that is not there.
+        let copies = folder.path().join("weg");
+        let copy = copies.join("Haus.kdbx");
+        let [bookmark, revision] = Default::default();
+        crate::sync::config::save(&SyncConfig::new_icloud(
+            copy.clone(),
+            file.clone(),
+            bookmark,
+            revision,
+        ))
+        .unwrap();
+        let state = cx.new(|_| AppState::default());
+        let is_known = |cx: &mut TestAppContext| {
+            state.update(cx, |state, cx| {
+                state.open_vault_file(file.clone(), &copies, cx) == copy
+                    && state.connect_flow.is_none()
+            })
+        };
+        state.update(cx, |state, cx| state.begin_open(copy.clone(), cx));
+        assert!(is_known(cx), "its key is made");
+
+        state.update(cx, |state, cx| {
+            state.begin_open(copy.clone(), cx);
+            assert!(state.finish_open_attempt(copy.clone(), Ok(document()), cx));
+        });
+        assert!(is_known(cx), "it is open");
+
+        state.update(cx, |state, cx| {
+            state.request_password(copy.clone(), cx);
+            state.save_async(cx);
+        });
+        cx.run_until_parked();
+        state.update(cx, |state, cx| assert!(!state.lock_vault(cx)));
+        assert!(is_known(cx), "a lock waits for its save");
+
+        // No other one can be asked for until then.
+        let other = folder.path().join("Garten.kdbx");
+        std::fs::write(&other, "a vault").unwrap();
+        state.update(cx, |state, cx| {
+            state.open_vault_file(other, &copies, cx);
+            assert!(state.connect_flow.is_none());
+            assert_eq!(state.overlay, Overlay::None);
+        });
+    }
+
+    /// The copy was deleted, and the file in iCloud Drive has another name by
+    /// now. The place of the copy belongs to this vault and to no other.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn a_copy_that_is_gone_comes_back_to_its_place(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        crate::sync::icloud::fake_drive::add(folder.path());
+        // The way a bookmark names it.
+        let drive = folder.path().canonicalize().unwrap();
+        let [file, renamed] = ["Haus.kdbx", "Umbau.kdbx"].map(|name| drive.join(name));
+        let copies = tempfile::tempdir().unwrap();
+        let copy = copies.path().join("Haus.kdbx");
+        let state = cx.new(|_| AppState::default());
+        let fetched = |file: &Path, cx: &mut TestAppContext| {
+            let copy = state.update(cx, |state, cx| {
+                state.open_vault_file(file.to_path_buf(), copies.path(), cx)
+            });
+            cx.run_until_parked();
+            state.update(cx, |state, cx| state.leave_lock_screen(cx));
+            (copy, crate::sync::config::on_record())
+        };
+        let about = |record: &SyncConfig| record.local_path.starts_with(copies.path());
+
+        std::fs::write(&file, "a vault").unwrap();
+        let (place, records) = fetched(&file, cx);
+        assert_eq!(place, copy);
+        let before = records.into_iter().find(about).unwrap();
+        std::fs::remove_file(&copy).unwrap();
+        std::fs::rename(&file, &renamed).unwrap();
+        std::fs::write(&renamed, "what it is by now").unwrap();
+
+        let (place, records) = fetched(&renamed, cx);
+        assert_eq!(place, copy);
+        assert_eq!(std::fs::read(&copy).unwrap(), b"what it is by now");
+        let now: Vec<_> = records.into_iter().filter(about).collect();
+        assert_eq!(now.len(), 1);
+        assert!(now[0].remote_url.ends_with("/Umbau.kdbx"));
+        assert_ne!(now[0].last_etag, before.last_etag);
+        assert_ne!(
+            now[0].uploaded_local_revision,
+            before.uploaded_local_revision
+        );
+        assert_ne!(now[0].remote_bookmark, before.remote_bookmark);
     }
 
     /// The download goes on for the vault that is open.

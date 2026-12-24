@@ -72,6 +72,7 @@ pub mod secret_field;
 pub mod security;
 pub mod settings;
 pub mod shortcut;
+pub mod start;
 pub mod switch;
 pub mod text_field;
 pub mod tile;
@@ -972,12 +973,13 @@ mod tests {
 
     /// A label, name, description, sentence, value or tooltip in `ui::ds`
     /// comes from a parameter or a text key, never from a literal in the
-    /// code.
+    /// code. A file of tests does not count, like a test module.
     #[test]
     fn no_literal_names_descriptions_or_tooltips() {
         let ds = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/ds");
         let mut files = Vec::new();
         probe::rust_files(&ds, &mut files);
+        files.retain(|file| !file.ends_with("tests.rs"));
         assert!(
             files.len() > 10,
             "the scan found only {} files",

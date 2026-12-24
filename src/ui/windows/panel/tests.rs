@@ -34,6 +34,7 @@ use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::keepass::repository::snapshot_from_database;
 use crate::keepass::{FAVORITE_TAG, VaultDocument};
 use crate::platform::key_repeat;
+use crate::platform::minimized;
 use crate::tr;
 use crate::ui::ds::components::announced::heard;
 use crate::ui::ds::components::fitted_text::tests::drawn_texts;
@@ -1759,8 +1760,9 @@ fn cmd_w_and_escape_close_only_the_panel(cx: &mut TestAppContext) {
     assert!(!panel_is_open(cx));
     assert!(app.vault_is_open(cx));
 
-    // Cmd+M with the panel in front minimizes nothing; minimizing panics on
-    // the test platform. Minimize from the Window menu does nothing either.
+    // Cmd+M with the panel in front minimizes nothing. Minimize from the
+    // Window menu does nothing either.
+    minimized::fake::take();
     let panel = app.open_panel(cx);
     activate(cx, panel);
     keys(cx, panel, "cmd-m");
@@ -1768,6 +1770,7 @@ fn cmd_w_and_escape_close_only_the_panel(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(actions::minimize_main_window);
     cx.run_until_parked();
+    assert_eq!(minimized::fake::take(), (0, 0));
     assert!(panel_is_open(cx));
     assert!(app.vault_is_open(cx));
 
@@ -1863,13 +1866,12 @@ fn quit_and_notifications_from_the_panel_go_to_the_main_window(cx: &mut TestAppC
     assert!(!panel_is_open(cx), "it covers the notice");
 
     // Without a main window nothing happens to it, and nothing panics.
-    let panel = app.open_panel(cx);
+    app.open_panel(cx);
     cx.update(|cx| cx.remove_global::<actions::MainWindow>());
     cx.update(actions::minimize_main_window);
-    cx.update(actions::quit_from_anywhere);
     cx.run_until_parked();
     assert!(actions::stored_geometry::take().is_empty());
-    assert_eq!(notices(cx, panel), 0);
+    assert!(panel_is_open(cx));
     // Close Window still closes the panel in front.
     cx.update(actions::close_main_window);
     cx.run_until_parked();
@@ -1922,15 +1924,16 @@ fn close_window_and_quit_reach_the_main_window_from_inside_it(cx: &mut TestAppCo
     );
 }
 
-/// Cmd+M pressed in the main window reaches the main window: it asks the
-/// platform to minimize it, which the test platform has not implemented.
+/// Cmd+M pressed in the main window reaches the main window, which goes to the
+/// Dock with a new picture.
 #[gpui::test]
-#[should_panic(expected = "not implemented")]
 fn minimize_reaches_the_main_window_from_inside_it(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
     activate(cx, app.main);
+    minimized::fake::take();
     cx.simulate_keystrokes(app.main, "cmd-m");
     cx.run_until_parked();
+    assert_eq!(minimized::fake::take(), (1, 0));
 }
 
 #[test]
@@ -2981,6 +2984,9 @@ fn a_copy_marks_the_entry_as_recently_used(cx: &mut TestAppContext) {
 #[test]
 fn the_panel_never_touches_the_pasteboard() {
     let import = "use crate::app::services::clipboard::ClipboardService;";
+    // Empty, so that nothing gets into a field for words from memory.
+    let no_paste =
+        "fn paste(&mut self, _: gpui::ClipboardItem, _: &mut Window, _: &mut Context<Self>) {}";
     let mut found = Vec::new();
     let mut secret_writes = Vec::new();
     for (file, code) in panel_sources() {
@@ -2994,7 +3000,7 @@ fn the_panel_never_touches_the_pasteboard() {
                 "write_text",
                 "set_clipboard",
             ] {
-                if line.contains(forbidden) {
+                if line.contains(forbidden) && line != no_paste {
                     found.push(format!("{file}:{}: {line}", at + 1));
                 }
             }
@@ -3078,10 +3084,12 @@ fn the_panel_never_activates_the_app() {
     let mut found = Vec::new();
     let mut shown = 0;
     let mut key_again = 0;
-    // The settings are a window of the app: they come to the front with it.
-    let panel = panel_sources()
-        .into_iter()
-        .filter(|(file, _)| !file.contains("/windows/settings/"));
+    // The settings and the first start are windows of the app: they come to the
+    // front with it, they close, and the first start makes room for the main
+    // window.
+    let panel = panel_sources().into_iter().filter(|(file, _)| {
+        !file.contains("/windows/settings/") && !file.ends_with("windows/start/window.rs")
+    });
     for (file, code) in panel {
         let answered = code.find("fn take_key(").map(|start| {
             let body = probe::braced(&code[start..]);
