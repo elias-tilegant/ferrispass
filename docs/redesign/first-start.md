@@ -107,5 +107,7 @@ The tests go through every page with every combination of facts and in both lang
 - the name of the Mac on the sheet;
 - a `.kdbx` opened in the Finder with FerrisPass running, not running, and with the first start open;
 - a file dropped on the window;
+- the main window closed with the first start beside it: both go, everything is locked, and a click on the Dock icon brings both back;
+- the print dialog: not after Command-Tab to another app, not with the window in the Dock, and not after a lock;
 - iCloud Drive: a new vault in it, whether a new folder there counts at once as part of iCloud Drive, and whether the choice goes away when it is switched off;
 - the time to unlock a new vault on an iPhone.

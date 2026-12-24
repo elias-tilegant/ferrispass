@@ -203,7 +203,8 @@ fn a_pdf_is_saved_wherever_the_pages_are_by_then(cx: &mut TestAppContext) {
     }
 }
 
-/// The dialog is on the window that asked for it, whichever is in front.
+/// The dialog is on the window that asked for it. It comes up a moment later,
+/// and not if that window is behind another one by then, or after a lock.
 #[gpui::test]
 fn the_print_dialog_is_on_this_window(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -211,11 +212,29 @@ fn the_print_dialog_is_on_this_window(cx: &mut TestAppContext) {
     cx.update(open_the_main_window);
     cx.run_until_parked();
     let main = cx.update(|cx| actions::main_window(cx)).expect("beside it");
-    main.update(cx, |_, window, _| window.activate_window())
-        .unwrap();
-    app.with(cx, |view, window, cx| view.go_on(window, cx));
-    let on: Vec<_> = PRINTED.take().into_iter().map(|(_, on)| on).collect();
-    assert_eq!(on, [app.window]);
+    let to_the_front = |window: AnyWindowHandle, cx: &mut TestAppContext| {
+        window
+            .update(cx, |_, window, _| window.activate_window())
+            .unwrap();
+        cx.run_until_parked();
+    };
+    let dialogs = |locks: bool, cx: &mut TestAppContext| {
+        app.with(cx, |view, window, cx| {
+            view.go_on(window, cx);
+            if locks {
+                cx.defer(|cx| lock_all(LockReason::Session, cx));
+            }
+        });
+        cx.run_until_parked();
+        let printed = PRINTED.take().into_iter().map(|(_, on)| on);
+        printed.collect::<Vec<_>>()
+    };
+    to_the_front(main, cx);
+    assert_eq!(dialogs(false, cx), []);
+    to_the_front(app.window, cx);
+    assert_eq!(dialogs(true, cx), []);
+    app.on(cx, Step::Sheet);
+    assert_eq!(dialogs(false, cx), [app.window]);
 }
 
 /// A vault whose last change is not in its file waits behind the lock. The
