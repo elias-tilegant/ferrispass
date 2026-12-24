@@ -18,7 +18,7 @@ use crate::app::connect::again::Again;
 use crate::sync::auth::AccessToken;
 use crate::sync::config::{self, SyncConfig};
 use crate::sync::lock;
-use crate::sync::service;
+use crate::sync::{service, sign_in};
 
 pub struct SignInAgain {
     again: Again,
@@ -84,13 +84,19 @@ impl SignInAgain {
         let question = self.again.question();
         let is_awaited = move |service: &Self| service.again.question() == question;
         // Somebody who was invited to an organization signs in there.
-        let tenant = settings.tenant.clone();
+        let tenant = sign_in::where_to_sign_in(&settings);
         let came = move |service: &mut Self, step, cx: &mut Context<Self>| match step {
             Step::Code(code) => service.act(cx, |again| {
                 again.code_came(code);
                 false
             }),
-            Step::SignedIn(token, _) => service.store(settings.clone(), token, cx),
+            Step::SignedIn { token, tenant, .. } => {
+                let settings = SyncConfig {
+                    tenant,
+                    ..settings.clone()
+                };
+                service.store(settings, token, cx);
+            }
             Step::Failed(stop) => service.act(cx, |again| again.failed(stop)),
         };
         device_code::sign_in(tenant, is_awaited, came, cx);

@@ -31,8 +31,8 @@ struct Microsoft {
     is_down: Cell<Option<(&'static str, u16)>>,
     /// Happens once, before `/me` is answered.
     meanwhile: RefCell<Option<Box<dyn FnOnce()>>>,
-    /// Happens once, before it says that a sign-in has run out.
-    before_it_refuses: RefCell<Option<Box<dyn FnOnce()>>>,
+    /// Happens each time before it says that a sign-in has run out.
+    before_it_refuses: RefCell<Box<dyn FnMut()>>,
 }
 
 const FILE: &str = "https://nordhafen.sharepoint.com/sites/Team/Shared%20Documents/v.kdbx";
@@ -85,8 +85,8 @@ impl Microsoft {
         let (who, number) = sign_in.rsplit_once('-').unwrap();
         let is_guest = who.ends_with("guest");
         let has_run_out = self.run_out.borrow().contains(sign_in);
-        if has_run_out && let Some(meanwhile) = self.before_it_refuses.take() {
-            meanwhile();
+        if has_run_out {
+            self.before_it_refuses.borrow_mut()();
         }
         if has_run_out || (at != "common" && !is_guest) {
             return (400, r#"{"error": "invalid_grant"}"#.into());
@@ -118,7 +118,7 @@ fn bench(test: &'static str) -> Bench {
         gives_new: Cell::default(),
         is_down: Cell::default(),
         meanwhile: RefCell::default(),
-        before_it_refuses: RefCell::default(),
+        before_it_refuses: RefCell::new(Box::new(|| {})),
     });
     let here = microsoft.clone();
     Bench {
@@ -664,21 +664,49 @@ fn a_sync_that_began_with_the_old_sign_in_takes_the_new_one() {
     app.runs_out("work", 1);
     let (keychain, new) = (app.keychain.clone(), app.sign_in("work", 2));
     let name = work.clone();
-    *app.microsoft.before_it_refuses.borrow_mut() =
-        Some(Box::new(move || keychain.put(&name, &new)));
+    *app.microsoft.before_it_refuses.borrow_mut() = Box::new(move || keychain.put(&name, &new));
     assert_eq!(app.unlock("vault").unwrap(), work);
     app.entries([(work.clone(), app.sign_in("work", 2))]);
 
     // Disconnected meanwhile: there is nothing to go on with.
     app.runs_out("work", 2);
     let (keychain, name) = (app.keychain.clone(), work);
-    *app.microsoft.before_it_refuses.borrow_mut() = Some(Box::new(move || keychain.forget(&name)));
+    *app.microsoft.before_it_refuses.borrow_mut() = Box::new(move || keychain.forget(&name));
+    let before = app.keychain.reads();
+    let error = app.unlock("vault").unwrap_err();
+    let ServiceError::Auth(AuthError::InvalidGrant(Some(why))) = error else {
+        panic!("{error}");
+    };
+    assert!(why.contains("no stored refresh token"), "{why}");
+    // Its own entry before and after, and the one under the address.
+    assert_eq!(app.keychain.reads() - before, 3);
+    app.entries([]);
+    service::disconnect(&app.path("vault")).unwrap();
+}
+
+/// Something writes one sign-in after the other, and each one is refused.
+#[test]
+fn nobody_asks_microsoft_for_ever() {
+    let app = bench("for-ever");
+    let work = app.id("work");
+    app.lets_in(&work);
+    app.has("vault", Some("work"));
+    app.put(&work, "work", 1);
+    let refused = Rc::new(Cell::new(0));
+    for number in 1..10 {
+        app.runs_out("work", number);
+    }
+    let (keychain, count, name) = (app.keychain.clone(), refused.clone(), work);
+    *app.microsoft.before_it_refuses.borrow_mut() = Box::new(move || {
+        count.set(count.get() + 1);
+        keychain.put(&name, &format!("{name}-{}", count.get() + 1));
+    });
     let error = app.unlock("vault").unwrap_err();
     assert!(
         matches!(error, ServiceError::Auth(AuthError::InvalidGrant(_))),
         "{error}"
     );
-    app.entries([]);
+    assert_eq!(refused.get(), 3);
     service::disconnect(&app.path("vault")).unwrap();
 }
 

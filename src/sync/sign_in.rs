@@ -102,28 +102,37 @@ pub(super) fn ensure_fresh(
     }
 }
 
+/// How many sign-ins [`refresh`] tries: the one it finds, and up to two that
+/// take its place while Microsoft is asked.
+const TRIES: usize = 3;
+
 /// A new access token with the sign-in from the keychain. On `InvalidGrant`
 /// somebody has to sign in again.
 pub(super) fn refresh(config: &SyncConfig) -> Result<AccessToken, ServiceError> {
     let name = its_entry(config).ok_or_else(no_sign_in)?;
-    let own = held(|| Ok(read(name)?))?;
-    let why = match &own {
-        None => no_sign_in(),
-        Some(own) => match auth::refresh(own, config.tenant.as_deref()) {
+    let look = || held(|| Ok(read(name)?));
+    let mut own = look()?;
+    let mut why = no_sign_in();
+    for _ in 0..TRIES {
+        let Some(asked) = &own else {
+            why = no_sign_in();
+            break;
+        };
+        why = match auth::refresh(asked, config.tenant.as_deref()) {
             Ok(token) => {
-                keep(name, own, &token.refresh_token)?;
+                keep(name, asked, &token.refresh_token)?;
                 return Ok(token);
             }
-            Err(why) => why,
-        },
-    };
-    if !matches!(why, AuthError::InvalidGrant(_)) {
-        return Err(why.into());
-    }
-    if held(|| Ok(read(name)?))? != own {
-        // Somebody has signed in again while Microsoft was asked, for this vault
-        // or for another one of the account.
-        return refresh(config);
+            Err(why @ AuthError::InvalidGrant(_)) => why,
+            Err(why) => return Err(why.into()),
+        };
+        // Somebody can have signed in again meanwhile, for this vault or for
+        // another one of the account.
+        let now = look()?;
+        if now == own {
+            break;
+        }
+        own = now;
     }
     let token = refresh_by_address(config, own.as_ref())?.ok_or(why)?;
     if let Some(own) = &own {
@@ -180,6 +189,17 @@ fn keep(name: &str, was: &Secret, new: &str) -> Result<(), ServiceError> {
     })
 }
 
+/// The organization somebody signs in at for this vault: the one in its settings,
+/// or else the one that the address of the file names. `None` for a private
+/// OneDrive.
+///
+/// The second one is a guess. If Microsoft does not know it, the code is for any
+/// account, see [`auth::request_device_code`].
+pub fn where_to_sign_in(config: &SyncConfig) -> Option<String> {
+    let of_the_file = || FileLink::from_pasted(&config.remote_url)?.tenant();
+    config.tenant.clone().or_else(of_the_file)
+}
+
 /// What gets to the file of a vault.
 pub(super) struct Opener {
     pub token: AccessToken,
@@ -201,9 +221,7 @@ pub(super) fn what_opens_the_file(
             tenant: config.tenant.clone(),
         }));
     }
-    let link = FileLink::from_pasted(&config.remote_url);
-    let organization = link.and_then(|link| link.tenant());
-    let Some(tenant) = organization.filter(|_| config.tenant.is_none()) else {
+    let Some(tenant) = where_to_sign_in(config).filter(|_| config.tenant.is_none()) else {
         return Ok(None);
     };
     let token = match auth::refresh(&token.refresh_token, Some(&tenant)) {

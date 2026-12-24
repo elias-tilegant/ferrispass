@@ -21,13 +21,29 @@ struct Microsoft {
     /// What it says instead: the end of an address, a status and an answer.
     odd: Cell<Option<(&'static str, u16, &'static str)>>,
     asked: RefCell<Vec<String>>,
+    /// The organizations it was asked for a code at.
+    at: RefCell<Vec<String>>,
 }
+
+const FILE: &str = "https://nordhafen.sharepoint.com/sites/Team/Shared%20Documents/v.kdbx";
+const ORGANIZATION: &str = "nordhafen.onmicrosoft.com";
 
 impl Microsoft {
     fn answer(&self, asked: &Asked) -> (u16, String) {
         let address = asked.url.split('?').next().unwrap();
         let last = address.rsplit('/').next().unwrap();
         self.asked.borrow_mut().push(last.to_owned());
+        if matches!(last, "devicecode" | "token") {
+            let at = address.split('/').nth(3).unwrap();
+            if last == "devicecode" {
+                self.at.borrow_mut().push(at.to_owned());
+            }
+            if !matches!(at, "common" | ORGANIZATION) {
+                let unknown = r#"{"error": "invalid_request",
+                    "error_description": "AADSTS90002: Tenant not found."}"#;
+                return (400, unknown.into());
+            }
+        }
         if let Some((_, status, answer)) = self.odd.get().filter(|(odd, ..)| *odd == last) {
             return (status, answer.into());
         }
@@ -93,6 +109,7 @@ fn bench(test: &str, cx: &mut TestAppContext) -> Bench {
         person: RefCell::default(),
         odd: Cell::default(),
         asked: RefCell::default(),
+        at: RefCell::default(),
     });
     let here = microsoft.clone();
     let mut app = Bench {
@@ -223,6 +240,72 @@ fn a_vault_behind_another_one_signs_in_for_all_of_its_account(cx: &mut TestAppCo
         };
         assert_eq!(*path, app.vault("front"), "nobody has moved");
     });
+}
+
+/// Somebody who was invited to an organization has to sign in there. 0.9.6 does
+/// not write down which one it is, but the address of the file names it.
+#[gpui::test]
+fn it_signs_in_where_the_file_is(cx: &mut TestAppContext) {
+    let app = bench("where", cx);
+    let own = "https://nordhafen-my.sharepoint.com/personal/n_weiss/Documents/v.kdbx";
+    let renamed = "https://renamed.sharepoint.com/sites/Team/v.kdbx";
+    let private = "https://onedrive.live.com/?id=v.kdbx";
+    let unknown = Some("renamed.onmicrosoft.com");
+    for (tenant, address, expected) in [
+        (None, FILE, Some(ORGANIZATION)),
+        (None, own, Some(ORGANIZATION)),
+        (Some(ORGANIZATION), renamed, Some(ORGANIZATION)),
+        (None, private, None),
+        // Microsoft does not know the name, and every sync would fail with it.
+        (None, renamed, None),
+        (unknown, FILE, None),
+    ] {
+        let settings = SyncConfig {
+            tenant: tenant.map(str::to_owned),
+            remote_url: address.into(),
+            ..app.settings("mine")
+        };
+        config::save(&settings).unwrap();
+        app.microsoft.at.take();
+        app.microsoft.person.take();
+        let service = app.start("mine", cx);
+        app.signs_in(&app.me);
+        wait(cx);
+        assert_eq!(page(&service, cx), Page::Done, "{tenant:?} {address}");
+        let now = config::load(&settings.local_path).unwrap().unwrap();
+        assert_eq!(now.tenant.as_deref(), expected, "{tenant:?} {address}");
+        let last = app.microsoft.at.borrow().last().cloned();
+        assert_eq!(last.as_deref(), Some(expected.unwrap_or("common")));
+        config::delete(&settings.local_path).unwrap();
+    }
+}
+
+/// The same in the window from before.
+#[gpui::test]
+fn the_old_window_signs_in_there_too(cx: &mut TestAppContext) {
+    let app = bench("legacy-window", cx);
+    for (tenant, expected) in [
+        (None, Some(ORGANIZATION)),
+        (Some("renamed.onmicrosoft.com"), None),
+    ] {
+        let settings = SyncConfig {
+            tenant: tenant.map(str::to_owned),
+            remote_url: FILE.into(),
+            ..app.settings("mine")
+        };
+        config::save(&settings).unwrap();
+        app.signs_in(&app.me);
+        app.state.update(cx, |state, cx| {
+            state.switch_to_unlocked(&settings.local_path, cx);
+            state.start_sharepoint_reconnect(cx);
+        });
+        cx.run_until_parked();
+        wait(cx);
+        let now = config::load(&settings.local_path).unwrap().unwrap();
+        assert_eq!(now.tenant.as_deref(), expected, "{tenant:?}");
+        assert_eq!(app.stages(cx)[0], SyncStage::UpToDate);
+        config::delete(&settings.local_path).unwrap();
+    }
 }
 
 /// Nobody comes back from the browser, and the Mac has locked itself.
