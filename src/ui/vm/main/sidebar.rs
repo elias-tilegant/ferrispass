@@ -23,6 +23,7 @@ use gpui::SharedString;
 use super::Place;
 use super::folders::Naming;
 use super::index::Index;
+use super::update_hint::UpdateHint;
 use crate::app::SyncStatus;
 use crate::app::read::{KnownVault, VaultStanding};
 use crate::i18n::fmt;
@@ -202,6 +203,8 @@ pub struct SidebarVm {
     pub sync: SyncState,
     /// The words of `sync`, or `None` where the foot has nothing to say.
     pub sync_text: Option<SharedString>,
+    /// The line about a new version of FerrisPass.
+    pub update: Option<UpdateHint>,
 }
 
 pub(super) fn build(
@@ -376,6 +379,7 @@ pub(super) fn build(
         vault: shown,
         sync,
         sync_text: sync.text(),
+        update: None,
     }
 }
 

@@ -3,6 +3,13 @@
 use super::*;
 
 impl AppState {
+    /// Shows a state of the update without asking anybody for one.
+    #[cfg(test)]
+    pub(crate) fn pretend_the_update_is(&mut self, status: UpdateStatus, cx: &mut Context<Self>) {
+        self.update_status = status;
+        cx.notify();
+    }
+
     /// Read-only access to the auto-update flow state. Drives the welcome
     /// banner + Settings → Updates row.
     pub fn update_status(&self) -> &UpdateStatus {

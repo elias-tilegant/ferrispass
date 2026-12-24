@@ -49,7 +49,7 @@ use super::control::{
 };
 use super::fold::{FOLD, fold, more_below};
 use super::mark::{MarkOn, VaultMark};
-use super::name::{FadingName, yields};
+use super::name::{FadingName, tip, yields};
 use super::nodes::spoken;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -911,7 +911,7 @@ fn drawn_head(index: usize, head: ZoneHead, window: &Window, cx: &App) -> Div {
         // the rows.
         .children(head.adds.map(|tool| {
             div()
-                .debug_selector(|| "fp-place-adds".into())
+                .debug_selector(move || format!("fp-place-adds-{index}"))
                 .absolute()
                 .right(u(ADDS_EDGE))
                 .top(u(middle - dimension::HEIGHT_CONTROL_SM / 2.))
@@ -1230,6 +1230,88 @@ impl RenderOnce for SyncLine {
     }
 }
 
+/// One line above the foot about FerrisPass itself: a new version. It is
+/// there only while somebody has something to do about it or waits for it, and
+/// speaks no louder than a place. Without a handler it is a line to read.
+#[derive(IntoElement)]
+pub struct HintLine {
+    press: Press,
+}
+
+impl HintLine {
+    pub fn new(id: impl Into<ElementId>, words: impl Into<SharedString>) -> Self {
+        Self {
+            press: Press::new(id, words),
+        }
+    }
+
+    /// What a press brings with it, for the pointer that rests on the line
+    /// and for VoiceOver.
+    pub fn explains(mut self, sentence: impl Into<SharedString>) -> Self {
+        self.press.description = Some(sentence.into());
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.press.handler = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for HintLine {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        let hover = colors.ground_hover.hsla;
+        let pressable = self.press.handler.is_some();
+        let words = self.press.name.clone();
+        let explains = self.press.description.clone();
+        let (ink, text) = if pressable {
+            (colors.ground_ok.hsla, colors.ground_text.hsla)
+        } else {
+            let quiet = colors.ground_text_secondary.hsla;
+            (quiet, quiet)
+        };
+        let line = div()
+            .debug_selector(|| "fp-hint-line".into())
+            .group("fp-hint-line")
+            .relative()
+            .flex()
+            .w_full()
+            .items_center()
+            .gap(u(10.))
+            .h(u(ROW))
+            .px(u(10.))
+            .rounded(px(dimension::RADIUS_MD))
+            .text_style(TextStyle::Callout)
+            .font_features(tabular_figures())
+            .text_color(text)
+            .child(glyph(FpIcon::Update, IconSize::Standard16).text_color(ink))
+            .child(
+                FadingName::new(words.clone(), colors.ground_bg.hsla)
+                    .hover("fp-hint-line", hover)
+                    .fill(),
+            );
+        let line = if pressable {
+            let line = line.font_weight(MEDIUM).hover(move |style| style.bg(hover));
+            let (line, ringed) = self.press.make(line, window, cx);
+            let ring =
+                ringed.then(|| outside_ring(colors.ground_focus.hsla, Some(dimension::RADIUS_MD)));
+            let line = line.when_some(explains, |this, sentence| this.tooltip(tip(sentence)));
+            spoken(line.children(ring))
+        } else {
+            spoken(line.id(self.press.id).role(Role::Label).aria_value(words))
+        };
+        div()
+            .flex_none()
+            .px(px(dimension::SPACE_8))
+            .pb(u(dimension::SPACE_4))
+            .child(line)
+    }
+}
+
 /// The sidebar: a navigation region with its three zones and its foot.
 #[derive(IntoElement)]
 pub struct Sidebar {
@@ -1238,6 +1320,7 @@ pub struct Sidebar {
     tool: Option<Tool>,
     top: Option<PlaceZone>,
     middle: Option<PlaceZone>,
+    hint: Option<HintLine>,
     bottom: Option<PlaceZone>,
     sync: Option<SyncLine>,
     lock: Option<Tool>,
@@ -1255,6 +1338,7 @@ impl Sidebar {
             tool: None,
             top: None,
             middle: None,
+            hint: None,
             bottom: None,
             sync: None,
             lock: None,
@@ -1277,6 +1361,13 @@ impl Sidebar {
     /// Folders and vaults, the zone that scrolls.
     pub fn middle(mut self, zone: PlaceZone) -> Self {
         self.middle = Some(zone);
+        self
+    }
+
+    /// The line about FerrisPass itself. It takes its room from the zone that
+    /// scrolls, so the foot does not move when it comes.
+    pub fn hint(mut self, line: HintLine) -> Self {
+        self.hint = Some(line);
         self
     }
 
@@ -1344,6 +1435,7 @@ impl RenderOnce for Sidebar {
                     Some(middle) => this.child(middle),
                     None => this.child(div().flex_1()),
                 })
+                .children(self.hint)
                 .children(self.bottom)
                 .child(foot),
         )

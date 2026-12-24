@@ -66,6 +66,8 @@ pub use measure::{
 pub use name::FadingName;
 pub use nodes::Announcement;
 pub use sheet::{GROUND_MARGIN, WindowGround, sheet_radius};
-pub use sidebar::{Measured, PlaceRow, PlaceZone, Sidebar, SyncLine, SyncState, ZoneHead, moved};
+pub use sidebar::{
+    HintLine, Measured, PlaceRow, PlaceZone, Sidebar, SyncLine, SyncState, ZoneHead, moved,
+};
 pub use system_line::{SystemLine, SystemRole, SystemStop};
 pub use tile::{EntryTile, TileLetter};

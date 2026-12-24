@@ -109,6 +109,7 @@ glyphs! {
     Person => "person",
     File => "file",
     Cloud => "cloud",
+    Update => "update",
     Key => "key",
     Link => "link",
     // The print of a version, filled.

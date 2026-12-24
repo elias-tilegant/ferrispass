@@ -45,6 +45,7 @@ mod pages;
 mod rows;
 mod rules;
 mod sidebar;
+mod update_hint;
 mod words;
 
 #[cfg(test)]
@@ -68,6 +69,7 @@ pub use rules::{CopyShown, EscState, EscStep, esc};
 pub use sidebar::{
     Adds, EndSign, SidebarItem, SidebarRow, SidebarVm, SyncState, Zone, vaults_by_name,
 };
+pub use update_hint::UpdateHint;
 
 /// A place of the window: everything, the favorites, a folder. The same type
 /// the old window has.
@@ -945,7 +947,8 @@ impl MainWindowVm {
         });
         let sync = SyncState::of(unsaved.is_some(), state.sync_status());
         let language = current_language();
-        let sidebar = self.refresh_sidebar(&index, language, &vaults, sync);
+        let update = UpdateHint::of(state.update_status());
+        let sidebar = self.refresh_sidebar(&index, language, &vaults, sync, update);
         let name = self.sidebar().map(|sidebar| sidebar.vault.clone());
         let name = name.unwrap_or_default();
         Refreshed {
@@ -1016,6 +1019,7 @@ impl MainWindowVm {
         language: Language,
         vaults: &[KnownVault],
         sync: SyncState,
+        update: Option<UpdateHint>,
     ) -> bool {
         if let Some((key, _)) = &self.sidebar
             && key.snapshot == index.id
@@ -1023,12 +1027,13 @@ impl MainWindowVm {
             && key.place == self.place
             && key.vaults == vaults
             && key.sync == sync
+            && key.update == update
             && key.naming == self.naming
             && key.unfolded_for_a_drag == self.unfolded_for_a_drag
         {
             return false;
         }
-        let sidebar = sidebar::build(
+        let mut sidebar = sidebar::build(
             index,
             &self.place,
             vaults,
@@ -1036,6 +1041,7 @@ impl MainWindowVm {
             self.naming.as_ref(),
             &self.unfolded_for_a_drag,
         );
+        sidebar.update.clone_from(&update);
         self.builds.sidebar += 1;
         let key = SidebarKey {
             snapshot: index.id,

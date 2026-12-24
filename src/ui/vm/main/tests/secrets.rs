@@ -89,7 +89,9 @@ impl Texts {
                 sync: _,
                 naming,
                 unfolded_for_a_drag,
+                update,
             } = key;
+            self.may_say(&update.as_ref().map(UpdateHint::words));
             self.place(place);
             self.vaults(vaults);
             self.naming(naming);
@@ -271,7 +273,9 @@ impl Texts {
             vault,
             sync: _,
             sync_text,
+            update,
         } = sidebar;
+        self.may_say(&update.as_ref().map(UpdateHint::words));
         self.say(vault);
         self.may_say(sync_text);
         for row in rows.iter() {

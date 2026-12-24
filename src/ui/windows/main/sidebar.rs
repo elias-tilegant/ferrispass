@@ -13,18 +13,20 @@ use gpui::{
 
 use super::{MainView, on};
 use crate::app::Overlay;
-use crate::app::actions::{MainToggleSidebar, OpenReconnect, SaveVault, SyncNow};
+use crate::app::actions::{
+    InstallUpdate, MainToggleSidebar, OpenReconnect, RestartToUpdate, SaveVault, SyncNow,
+};
 use crate::app::read::VaultStanding;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::Chest;
 use crate::ui::ds::components::main_window::{
-    Carried, Measured, PlaceRow, PlaceZone, Sidebar, SyncLine, SyncState as Mark, Tool, VaultMark,
-    ZoneHead,
+    Carried, HintLine, Measured, PlaceRow, PlaceZone, Sidebar, SyncLine, SyncState as Mark, Tool,
+    VaultMark, ZoneHead,
 };
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::vm::main::{
-    Adds, EndSign, Place, SidebarItem, SidebarRow, Subject, SyncState, Zone,
+    Adds, EndSign, Place, SidebarItem, SidebarRow, Subject, SyncState, UpdateHint, Zone,
 };
 use crate::ui::vm::save::InTheBar;
 
@@ -301,6 +303,24 @@ fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx:
     }
 }
 
+/// The line about a new version, with what a press on it does.
+fn hint_line(update: &UpdateHint) -> HintLine {
+    let line = HintLine::new("main-update", update.words());
+    let line = match update.explains() {
+        Some(sentence) => line.explains(sentence),
+        None => line,
+    };
+    match update {
+        UpdateHint::Install(_) => {
+            line.on_click(|_, window, cx| window.dispatch_action(Box::new(InstallUpdate), cx))
+        }
+        UpdateHint::Restart(_) => {
+            line.on_click(|_, window, cx| window.dispatch_action(Box::new(RestartToUpdate), cx))
+        }
+        UpdateHint::Loads(_) => line,
+    }
+}
+
 fn shut_chest(cx: &App) -> AnyElement {
     glyph(FpIcon::ChestShut, IconSize::Standard16)
         .text_color(cx.ds().colors.ground_text_secondary.hsla)
@@ -473,6 +493,9 @@ impl Render for SidebarPane {
                 .keys("ctrl-cmd-s")
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(MainToggleSidebar), cx)),
             );
+        }
+        if let Some(update) = &vm.update {
+            bar = bar.hint(hint_line(update));
         }
         let said = vm.sync == SyncState::NotSaved && main.says_what_failed(cx);
         if let Some(words) = vm.sync_text.as_ref().filter(|_| !said) {

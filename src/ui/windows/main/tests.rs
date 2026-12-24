@@ -16,6 +16,7 @@ mod row_menu;
 mod secrets;
 mod switcher;
 mod trash;
+mod update_hint;
 
 use std::path::PathBuf;
 use std::time::Duration;
