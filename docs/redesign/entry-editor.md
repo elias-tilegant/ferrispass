@@ -83,7 +83,7 @@ The page says that the password still has to be changed on the website or in the
 
 On the page "Security" the notice "New password saved" waits until that is done, because it would say the same twice. Its button to the next entry is there at once, and says only "Continue" where the name of that entry has no room.
 
-The copy of the previous password goes through the clipboard service like every other. The head of the list says that it is the previous one, and the line of the password does not claim to have been copied.
+The copy of the previous password goes through the clipboard service like every other. The head of the list says that it is the previous one, and the line of the password does not claim to have been copied. While the form is open the head of the list speaks of every copy, because the line it was made from is not there.
 
 ## What it does not do yet
 

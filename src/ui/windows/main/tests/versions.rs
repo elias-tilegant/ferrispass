@@ -7,11 +7,13 @@ use std::collections::{BTreeSet, HashSet};
 use gpui::{ElementId, MouseClickEvent, MouseDownEvent};
 
 use super::super::versions::line_id;
+use super::edit::tests::Saved;
 use super::unseen::Dice;
 use super::*;
 use crate::app::actions::{DuplicateEntry, EditEntry, MainPrimary, MoveEntryToGroup};
 use crate::app::services::settings::change_in_memory;
 use crate::keepass::append_version;
+use crate::ui::ds::components::main_window::heard;
 use crate::ui::vm::main::{Place, Shows, WayBack};
 
 /// The passwords the entry has had, the first one first.
@@ -443,6 +445,112 @@ fn no_advice_is_followed_from_a_version(cx: &mut TestAppContext) {
     app.wait(cx, Duration::from_secs(2));
     app.with(cx, |view, window, cx| view.press_return_apart(window, cx));
     assert!(app.is_editing(cx), "and there it is again");
+}
+
+// ------------------------------------------------------------- the editor --
+
+/// The form stands in the place of the page that has the verb. No key and no
+/// command goes past it, and a press that comes too late is about nothing.
+#[gpui::test]
+fn nothing_leads_from_the_form_to_the_versions(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    let key = app.pick(cx, "Bookshop");
+    app.wait(cx, A_MOMENT);
+    let says_it = |cx: &mut TestAppContext| {
+        let heard = heard::again(&mut app.see(cx));
+        let mut names = heard.iter().map(|it| it.name.as_str());
+        names.any(|name| name == "3 earlier versions")
+    };
+    assert!(says_it(cx), "on the page");
+    app.keys(cx, "cmd-e");
+    assert!(app.is_editing(cx) && !says_it(cx), "in the form");
+    app.wait(cx, A_MOMENT);
+    app.with(cx, |view, window, cx| {
+        view.open_versions(&by_key(), &key, window, cx);
+        let click = by_mouse(view, 1, cx);
+        view.open_versions(&click, &key, window, cx);
+    });
+    for keys in [
+        "cmd-c",
+        "cmd-y",
+        "cmd-d",
+        "cmd-e",
+        "cmd-z",
+        "shift-tab",
+        "tab",
+    ] {
+        app.keys(cx, keys);
+        assert_eq!(app.on_versions(cx), None, "{keys}");
+    }
+    assert!(app.is_editing(cx));
+    assert!(
+        !app.view
+            .read_with(cx, |view, _| view.vm.is_among_versions())
+    );
+}
+
+/// "+" makes a new entry from the page of a version as well. Whoever gives it
+/// up is back at that version, and whoever saves it sees the new entry.
+#[gpui::test]
+fn a_new_entry_begins_over_a_version(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, with_versions());
+    let app = &saved.app;
+    let key = app.open_a_version(cx, 1);
+    app.keys(cx, "cmd-n");
+    assert!(app.is_editing(cx));
+    app.wait(cx, A_MOMENT);
+    // The buttons of the version are not there, and no press means them.
+    app.with(cx, |view, window, cx| {
+        view.bring_back(&by_key(), window, cx)
+    });
+    app.old_eye(cx);
+    assert!(app.old_password_on_screen(cx).is_none());
+    assert!(app.password_of_today(cx, &key).as_deref() == Some(PASSWORDS[3]));
+    app.keys(cx, "escape");
+    assert!(!app.is_editing(cx));
+    assert_eq!(app.on_versions(cx), Some(Some(1)), "one thing at a time");
+
+    app.wait(cx, A_MOMENT);
+    app.keys(cx, "cmd-n");
+    app.with(cx, |view, window, cx| {
+        view.type_the_name("Library", window, cx)
+    });
+    app.keys(cx, "cmd-s");
+    let new = app.id(cx, "Library");
+    assert_eq!(app.shown(cx), Some(new));
+    assert_eq!(app.on_versions(cx), None);
+    assert!(
+        !app.view
+            .read_with(cx, |view, _| view.vm.is_among_versions())
+    );
+}
+
+/// Neither the form nor what it stands in for can say how long a copy has
+/// left, so the head of the list does.
+#[gpui::test]
+fn the_form_leaves_a_copy_to_the_head_of_the_list(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    let in_the_head = |cx: &mut TestAppContext| {
+        app.view
+            .read_with(cx, |view, _| view.copy_elsewhere().is_some())
+    };
+    app.pick(cx, "Bookshop");
+    app.wait(cx, A_MOMENT);
+    app.keys(cx, "cmd-shift-c");
+    assert!(app.copied().as_deref() == Some(PASSWORDS[3]) && !in_the_head(cx));
+    app.keys(cx, "cmd-e");
+    assert!(app.is_editing(cx) && in_the_head(cx));
+    app.keys(cx, "escape");
+    assert!(!in_the_head(cx), "its line is there again");
+
+    app.open_a_version(cx, 1);
+    app.with(cx, |view, window, cx| {
+        let label = SharedString::from("Password");
+        view.copy_from_version(&by_key(), FieldId::Password, label, window, cx);
+    });
+    assert!(app.copied().as_deref() == Some(PASSWORDS[1]) && !in_the_head(cx));
+    app.keys(cx, "cmd-n");
+    assert!(app.is_editing(cx) && in_the_head(cx));
 }
 
 // ------------------------------------------------------- a sync meanwhile --

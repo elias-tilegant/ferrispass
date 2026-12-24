@@ -198,7 +198,6 @@ Not there, and therefore not drawn. The old window has these:
 And these neither window has:
 
 - typing user and password into another program from a button, "Type in" and "Type there"; ⇧⌘T and the menu bar do it
-- the list of earlier versions; the page says how many there are
 - what a sync brought: "New" and "Changed" at a row, "3 new" in the head
 - a search through all unlocked vaults at once
 - which vault belongs to a team: every vault has the ring of one's own

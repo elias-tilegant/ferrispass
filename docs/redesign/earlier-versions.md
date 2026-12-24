@@ -26,6 +26,10 @@ It looks like the page of the entry: its title and icon of then, the same lines 
 - Its tags and the names of its files stand below, as on the page of the entry. Otherwise "Changes: Files" would not say which.
 - A one-time code is not shown from an old key, because nobody could tell it from the one of today. The page says that there is one.
 
+## Beside the editor
+
+While an entry is edited the form stands in the place of its page, and the number that leads here is not there. No key leads here either. A new entry can begin over the list or over a version, with "+" or Command-N. Whoever gives it up is back where they were, and after a save the new entry shows.
+
 ## Bringing it back
 
 `VaultDocument::bring_back` writes what the version holds onto the entry: title, user, password, address, notes, own fields, one-time key, passkey, expiry, files, tags, icon, Auto-Type, colors and the data of other programs. The folder stays, because a version remembers one that can be gone by now. The star stays like it: both say where the entry is found, and who wants an old password back does not want to lose it from the favorites. So the list can name the star, and the page never does. A version that differs in nothing else has no button. The marks of FerrisPass stay too: they say something about the entry of today.

@@ -214,6 +214,11 @@ impl MainView {
         })
     }
 
+    /// The page of the versions, unless a new entry has its place.
+    pub(super) fn the_versions(&self) -> Option<TheVersions> {
+        self.vm.the_versions().filter(|_| !self.is_editing())
+    }
+
     pub(super) fn the_buttons(&self) -> Option<TheButtons> {
         let entry = self.the_entry()?;
         let page = self.vm.page()?;
@@ -306,7 +311,7 @@ impl MainView {
     pub(super) fn notice(&mut self, by_hand: bool, cx: &mut Context<Self>) {
         let (entry, buttons, undo) = (self.the_entry(), self.the_buttons(), self.the_undo(cx));
         let places = self.the_places();
-        let (advice, versions) = (self.the_advice(), self.vm.the_versions());
+        let (advice, versions) = (self.the_advice(), self.the_versions());
         let before = &mut self.noticed;
         let rests = |at_once| {
             if at_once {
@@ -409,7 +414,7 @@ impl MainView {
     ) -> bool {
         self.catch_up(window, cx);
         let drawn = &self.page_pane.read(cx).shown_versions;
-        self.sees_the_vault(cx) && drawn.is_meant(self.vm.the_versions().as_ref(), at)
+        self.sees_the_vault(cx) && drawn.is_meant(self.the_versions().as_ref(), at)
     }
 
     /// The way in for ⌘Z, and for the verb in the head of the list.

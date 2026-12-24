@@ -90,9 +90,11 @@ impl MainView {
         }
     }
 
-    /// Whether the line it was copied from is on the page and says it.
+    /// Whether the line it was copied from is on the page and says it. The
+    /// form has the page to itself.
     fn is_at_its_field(&self, copied: &Copied) -> bool {
         match (&copied.field, copied.from) {
+            _ if self.is_editing() => false,
             (None, _) => false,
             (_, None) => self.vm.copy_shown(&copied.key) == CopyShown::AtTheField,
             (_, from) => {

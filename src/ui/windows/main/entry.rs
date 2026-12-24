@@ -891,7 +891,7 @@ impl Render for PagePane {
             self.shown_advice
                 .shows(view.the_advice(), rests.advice, now);
             self.shown_versions
-                .shows(view.vm.the_versions(), rests.versions, now);
+                .shows(view.the_versions(), rests.versions, now);
         }
         let page = if form.is_some() {
             self.stop_ticking();
