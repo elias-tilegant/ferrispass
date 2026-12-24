@@ -114,9 +114,12 @@ User submits password (Unlock screen)
   Conflict, Failed, Reconnect.
   `Conflict` carries three kinds: entries whose fields, placement or expiry
   diverged, groups whose content or placement diverged, and the database's own
-  settings. Each is decided on the clock KDBX keeps for it, and each reaches
-  the screen when that clock cannot rank the two sides, because it ties, is
-  missing, or claims a time nobody could have written yet
+  settings. Entries are decided by the last version both copies had and then
+  by time, folders and settings by the clock KDBX keeps for them. A password or
+  another secret that both sides have changed reaches the screen, and so does
+  everything no clock can rank, because it ties, is missing, or claims a time
+  nobody could have written yet. The rules are in
+  [differences.md](redesign/differences.md)
 - `UpdateStatus` - Idle, Checking, Available, Downloading, ReadyToRestart, Failed
 - `FaviconDownloadStatus` - Idle, Running, Finished
 - `Overlay` - None, Connect, Settings, AddEntry, EditEntry, AddGroup,

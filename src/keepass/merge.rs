@@ -8,9 +8,12 @@
 //! - Applying choices delegates the structural merge to `Database::merge`.
 //!   That preserves UUIDs, group placement and additions, tombstone-driven
 //!   deletions, entry history, and the complete field map.
-//! - Manual picks only force which current entry version wins. The losing
-//!   current version is retained in the winner's history before the database
-//!   merge runs.
+//! - The last version both copies had decides before any time does: who knew
+//!   the other version wins, and what only one side has changed stays (see
+//!   `common` and `decide`). Two new secrets are asked about, and so is an
+//!   entry one side has changed and the other has deleted (see `deleted`).
+//! - An answer counts for what was asked and nothing else. Both versions are
+//!   retained in the history before the database merge runs.
 //! - The keepass fork carries attachments and custom icons over with the
 //!   entries that name them and gives them numbers of their own in the merged
 //!   vault. Two copies use the same number for different files, so nothing
@@ -24,14 +27,14 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt,
-    ops::{Deref, Not},
+    ops::Not,
 };
 
 use chrono::NaiveDateTime;
 use keepass::db::{
     AttachmentId, AutoType, Color, CustomDataItem, CustomDataValue, CustomIcon, CustomIconId,
-    Database, Entry, EntryId, EntryRef, GroupId, GroupRef, Icon, MemoryProtection, MergeWarning,
-    Meta, Times, Value, fields,
+    Database, EntryId, EntryRef, GroupId, GroupRef, Icon, MemoryProtection, MergeWarning, Meta,
+    Times, Value, fields,
 };
 
 use uuid::Uuid;
@@ -45,9 +48,27 @@ use crate::keepass::repository::{
     STANDARD_FIELDS, collect_custom_fields, find_entry_id, find_group_id,
 };
 
+mod ask;
+mod carry_out;
+mod common;
+mod decide;
+pub(super) mod deleted;
 #[cfg(test)]
 mod measure;
+mod parts;
+pub mod question;
+#[cfg(test)]
+mod random;
+mod rows;
+#[cfg(test)]
+mod rules;
 pub mod words;
+
+use decide::{Judge, Plan};
+pub use question::{
+    Answers, Both, Deletion, Difference, Kind, Known, Question, Reason, Shown, Text, Thing, What,
+    Which, Why,
+};
 
 pub use words::FieldName;
 use words::Setting;
@@ -129,12 +150,6 @@ struct EntrySnapshot {
     attachments: Vec<AttachmentFingerprint>,
     icon: IconShown<'static>,
     quality_check: Option<bool>,
-    /// Where the entry sits, and when it was put there. Neither is in the
-    /// field map, and both are decided on their own clock. The readable form
-    /// is built at the conflict, where both sides are known and two places
-    /// that read alike can be told apart.
-    parent: GroupId,
-    location_changed: Option<NaiveDateTime>,
     /// Only a date in force. One that is not says nothing, here as everywhere.
     expiry: Option<NaiveDateTime>,
 }
@@ -232,6 +247,29 @@ impl Resolutions {
             metadata: None,
         }
     }
+
+    /// The same as answers. The one side for the settings counts for each of
+    /// them. What was changed on one side and deleted for good on the other is
+    /// kept, because nothing that works with picks can ask about it. A pick
+    /// that is missing stays missing.
+    pub fn answers(&self, report: &ConflictReport) -> Answers {
+        let mut answers = Answers::default();
+        for question in report.questions() {
+            let side = match (&question.thing, &question.deleted) {
+                (_, Some(deleted)) => Some(match deleted.on {
+                    Side::Local => Side::Remote,
+                    Side::Remote => Side::Local,
+                }),
+                (Thing::Entry(id), None) => self.entries.get(&id.to_string()).copied(),
+                (Thing::Folder(id), None) => self.groups.get(&id.to_string()).copied(),
+                (Thing::Setting(_), None) => self.metadata,
+            };
+            if let Some(side) = side {
+                answers.give(question.thing.clone(), side);
+            }
+        }
+        answers
+    }
 }
 
 /// One entry that diverged but was auto-resolved by `last_modification`
@@ -285,9 +323,19 @@ pub struct ConflictReport {
     /// The database's own settings, when they diverged and no change time can
     /// rank them. Set at most once per merge.
     pub metadata_conflict: Option<MetadataConflict>,
+    /// Everything a person has to decide: entries by name, folders, settings.
+    /// The three kinds of conflicts above are the same without the deletions,
+    /// for the window up to 0.9 and the command line.
+    pub questions: Vec<Question>,
+    /// What was decided without asking, beyond what the times say.
+    pub plan: Plan,
 }
 
 impl ConflictReport {
+    pub fn questions(&self) -> &[Question] {
+        &self.questions
+    }
+
     /// True when the diff produced nothing at all: no decision, no remote
     /// pull, no writeback. Production splits this into the two finer checks
     /// it actually needs (`conflicts.is_empty()` gates the overlay,
@@ -307,11 +355,10 @@ impl ConflictReport {
         // the local DB we'll start the merge from.
     }
 
-    /// True when this merge cannot be applied without asking the user.
+    /// True when this merge has something for a conflict screen to ask.
     ///
-    /// Both kinds count. Applying a report with an unanswered conflict of
-    /// either kind takes the default side and uploads it, which is the
-    /// silent loss the conflict screen exists to prevent.
+    /// Both kinds count. An unanswered one of either kind stops the merge. A
+    /// deletion is among the `questions` only, see [`Resolutions::answers`].
     pub fn needs_a_decision(&self) -> bool {
         !self.conflicts.is_empty()
             || !self.group_conflicts.is_empty()
@@ -330,6 +377,7 @@ impl ConflictReport {
     pub fn has_local_contribution(&self) -> bool {
         self.structural_writeback_required
             || self.local_history_ahead
+            || self.plan.sends_something()
             || !self.local_only.is_empty()
             || self
                 .auto_resolved
@@ -339,7 +387,7 @@ impl ConflictReport {
 }
 
 /// Which side the user wants to keep for a given conflict.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Side {
     Local,
     Remote,
@@ -372,94 +420,96 @@ pub enum ApplyError {
     DatabaseMergeWarnings(String),
     #[error("{side:?} group {id} referenced by the conflict report no longer exists")]
     GroupMissing { id: String, side: Side },
+    #[error("{} still to be decided", missing.len())]
+    Unanswered { missing: Vec<Thing> },
+}
+
+/// [`compare`] with nothing known beyond the two files.
+pub fn diff(local: &Database, remote: &Database) -> ConflictReport {
+    compare(local, remote, &Known::default())
 }
 
 /// Build a `ConflictReport` between two unlocked databases.
-pub fn diff(local: &Database, remote: &Database) -> ConflictReport {
-    let local_map = live_entries(local);
-    let remote_map = live_entries(remote);
-
-    let local_ids: HashSet<&String> = local_map.keys().collect();
-    let remote_ids: HashSet<&String> = remote_map.keys().collect();
-
+pub fn compare(local: &Database, remote: &Database, known: &Known) -> ConflictReport {
+    let mut judge = Judge {
+        known,
+        contents: Default::default(),
+    };
+    let [is_live_here, is_live_there] = [local, remote].map(live_folders);
+    let mut plan = Plan::default();
+    let mut questions = Vec::new();
     let mut conflicts = Vec::new();
     let mut auto_resolved = Vec::new();
     let mut future_dated = Vec::new();
-    for id in local_ids.intersection(&remote_ids) {
-        let l = &local_map[*id];
-        let r = &remote_map[*id];
-        let mut fields = field_diffs(l, r);
-        let content_differs = fields.iter().any(|f| f.differs);
-        let moved = l.parent != r.parent;
-        if !content_differs && !moved {
-            continue;
+    let mut local_only = Vec::new();
+    for ours in local.iter_all_entries() {
+        let live_here = is_live_here.contains(&ours.parent().id());
+        let theirs = remote.entry(ours.id());
+        let live_there = |theirs: &EntryRef<'_>| is_live_there.contains(&theirs.parent().id());
+        if live_here && !theirs.as_ref().is_some_and(live_there) {
+            local_only.push(entry_to_snapshot(&ours).view);
         }
-        // KeePass-style last-write-wins: when one side's `last_modification`
-        // is strictly newer, take that side automatically. The overlay is
-        // reserved for the genuinely ambiguous cases (timestamps tied or
-        // missing) - pre-v0.4 every field-level divergence forced a prompt
-        // even when the user had clearly saved one side later than the
-        // other, which made benign sync round-trips noisy.
-        // Two clocks, each deciding its own thing, exactly as for a group.
-        // Content is ranked by `last_modification`, the placement by
-        // `location_changed`, and a tie on either is the user's to settle:
-        // the fork refuses to rank a tied move and refuses the whole merge
-        // when a tied entry diverges, so falling through to the automatic
-        // path meant "Merge blocked" with nothing to answer.
-        let content_winner = timestamp_winner(l.view.modified, r.view.modified);
-        let content_tied = content_differs && content_winner.is_none();
-        let location_tied =
-            moved && timestamp_winner(l.location_changed, r.location_changed).is_none();
-        if !content_tied && !location_tied {
-            if let Some(winner) = content_winner.filter(|_| content_differs) {
-                auto_resolved.push(AutoResolved {
-                    id: (*id).clone(),
-                    winner,
-                    remote: r.view.clone(),
-                });
-            }
-            continue;
-        }
-        if [l.view.modified, r.view.modified]
-            .into_iter()
-            .flatten()
-            .any(is_future_dated)
+        let Some(theirs) = theirs else { continue };
+        let live = [live_here, live_there(&theirs)];
+        let decided = judge.entry(&ours, &theirs, live);
+        let id = ours.id().to_string();
+        if live == [true; 2]
+            && let Some(winner) = decided.winner()
         {
-            future_dated.push((*id).clone());
+            auto_resolved.push(AutoResolved {
+                id: id.clone(),
+                winner,
+                remote: entry_to_snapshot(&theirs).view,
+            });
         }
-        if moved {
-            let (here, there) = location_pair(local, remote, l.parent, r.parent);
-            fields.insert(
-                0,
-                FieldDiff {
-                    sides_read_alike: false,
-                    label: FieldName::Location,
-                    local: here,
-                    remote: there,
-                    differs: true,
-                },
-            );
+        if let Some(question) = ask::about_entry(&ours, &theirs, &decided, &mut judge.contents) {
+            // Two clocks, each deciding its own thing, and either can be the
+            // one nobody believes.
+            if [&question.content, &question.place]
+                .into_iter()
+                .flatten()
+                .any(|why| matches!(why.reason, Reason::Future(_)))
+            {
+                future_dated.push(id);
+            }
+            questions.push(question);
+            conflicts.extend(rows::conflict(&ours, &theirs, &decided));
         }
-        conflicts.push(EntryConflict {
-            id: (*id).clone(),
-            local: l.view.clone(),
-            remote: r.view.clone(),
-            fields,
-        });
+        if decided.has_something_to_do() {
+            plan.entries.push(decided);
+        }
     }
 
-    let group_conflicts = group_conflicts(local, remote);
-    let metadata_conflict = metadata_conflict(local, remote);
     let history = history_divergence(local, remote);
-
-    let mut local_only: Vec<EntryView> = local_ids
-        .difference(&remote_ids)
-        .map(|id| local_map[*id].view.clone())
+    let mut remote_only: Vec<EntryView> = remote
+        .iter_all_entries()
+        .filter(|theirs| {
+            let ours = local.entry(theirs.id());
+            is_live_there.contains(&theirs.parent().id())
+                && !ours.is_some_and(|ours| is_live_here.contains(&ours.parent().id()))
+        })
+        .map(|theirs| entry_to_snapshot(&theirs).view)
         .collect();
-    let mut remote_only: Vec<EntryView> = remote_ids
-        .difference(&local_ids)
-        .map(|id| remote_map[*id].view.clone())
-        .collect();
+    plan.gone = deleted::gone(local, remote, known);
+    let deleted = plan.gone.iter().filter(|gone| gone.is_asked());
+    let sides = [local, remote];
+    questions
+        .extend(deleted.filter_map(|gone| ask::about_deleted(sides, gone, &mut judge.contents)));
+    let (group_conflicts, folders) = group_conflicts(local, remote, known).into_iter().unzip();
+    questions.extend::<Vec<Question>>(folders);
+    let (metadata_conflict, settings) = metadata_conflict(local, remote, known);
+    questions.extend(settings);
+    // Entries by name, then folders, then settings, as a list shows them.
+    questions.sort_by(|a, b| {
+        let kind = |thing: &Thing| match thing {
+            Thing::Entry(_) => 0,
+            Thing::Folder(_) => 1,
+            Thing::Setting(_) => 2,
+        };
+        let by_name = a.name.to_lowercase().cmp(&b.name.to_lowercase());
+        let by_kind = kind(&a.thing).cmp(&kind(&b.thing));
+        by_kind.then(by_name).then_with(|| a.thing.cmp(&b.thing))
+    });
 
     // Stable ordering for deterministic rendering + tests. Title is the
     // user-visible identifier; ties broken by id for full determinism.
@@ -482,6 +532,8 @@ pub fn diff(local: &Database, remote: &Database) -> ConflictReport {
         remote_history_ahead: history.remote_ahead,
         group_conflicts,
         metadata_conflict,
+        questions,
+        plan,
     }
 }
 
@@ -492,14 +544,30 @@ pub fn diff(local: &Database, remote: &Database) -> ConflictReport {
 /// one of the two values is going to be gone whatever happens. Keeping this
 /// copy's silently was the old behaviour, and the next upload then wrote it
 /// over theirs. Asking is the only outcome that loses nothing on its own.
-fn metadata_conflict(local: &Database, remote: &Database) -> Option<MetadataConflict> {
+fn metadata_conflict(
+    local: &Database,
+    remote: &Database,
+    known: &Known,
+) -> (Option<MetadataConflict>, Vec<Question>) {
     // Per field, not per block. A description edited here does not make our
     // history limit newer than theirs, and asking the wrong clock is how a
     // tied name got uploaded over the other side on the strength of an
     // unrelated edit.
-    let fields: Vec<FieldDiff> = meta_divergences(local, remote)
+    let tied = asked_settings(local, remote, |setting| {
+        known.open.contains(&Thing::Setting(setting))
+    });
+    let mut questions: Vec<Question> = Vec::new();
+    for divergence in &tied {
+        // Several rows share `Settings`, and the fields under it move as one.
+        let thing = Thing::Setting(ask::setting_of(&divergence.field));
+        if questions.iter().all(|question| question.thing != thing) {
+            let is_open = known.open.contains(&thing);
+            let question = ask::about_setting([local, remote], &divergence.field, is_open);
+            questions.push(question);
+        }
+    }
+    let fields: Vec<FieldDiff> = tied
         .into_iter()
-        .filter(|divergence| divergence.winner.is_none())
         .map(|divergence| FieldDiff {
             sides_read_alike: false,
             differs: true,
@@ -508,10 +576,37 @@ fn metadata_conflict(local: &Database, remote: &Database) -> Option<MetadataConf
             remote: divergence.remote,
         })
         .collect();
-    fields
-        .is_empty()
-        .not()
-        .then_some(MetadataConflict { fields })
+    let conflict = fields.is_empty().not();
+    (conflict.then_some(MetadataConflict { fields }), questions)
+}
+
+/// The settings no time can rank, and those somebody is asked about already.
+fn asked_settings(
+    local: &Database,
+    remote: &Database,
+    is_open: impl Fn(question::Setting) -> bool,
+) -> Vec<MetaDivergence> {
+    let mut divergences = meta_divergences(local, remote);
+    divergences.retain(|one| one.winner.is_none() || is_open(ask::setting_of(&one.field)));
+    divergences
+}
+
+/// The side that has moved a folder last, if it stands in the same place on
+/// both. Nothing for a time that nobody believes: then each side keeps its own.
+fn moved_last(local: &GroupRef<'_>, remote: &GroupRef<'_>) -> Option<Side> {
+    let above = |folder: &GroupRef<'_>| folder.parent().map(|above| above.id());
+    let (ours, theirs) = local
+        .times
+        .location_changed
+        .zip(remote.times.location_changed)?;
+    if above(local) != above(remote) || is_future_dated(ours.max(theirs)) {
+        return None;
+    }
+    match ours.cmp(&theirs) {
+        std::cmp::Ordering::Greater => Some(Side::Local),
+        std::cmp::Ordering::Less => Some(Side::Remote),
+        std::cmp::Ordering::Equal => None,
+    }
 }
 
 fn structural_state_differs(local: &Database, remote: &Database) -> bool {
@@ -547,6 +642,7 @@ fn structural_state_differs(local: &Database, remote: &Database) -> bool {
             )
             || local_group.tags != remote_group.tags
             || !expiry_equivalent(&local_group.times, &remote_group.times)
+            || moved_last(&local_group, &remote_group) == Some(Side::Local)
         {
             return true;
         }
@@ -611,14 +707,12 @@ fn custom_icon_name_is_ours(local: &Database, remote: &Database) -> bool {
 /// KeePassXC save look like a local change, forever. Only a date that is in
 /// force counts, and an absent `expires` means the same as `false`.
 fn expiry_equivalent(local: &Times, remote: &Times) -> bool {
-    fn in_force(times: &Times) -> Option<NaiveDateTime> {
-        times
-            .expires
-            .unwrap_or(false)
-            .then_some(times.expiry)
-            .flatten()
-    }
-    in_force(local) == in_force(remote)
+    expiry_in_force(local) == expiry_in_force(remote)
+}
+
+fn expiry_in_force(times: &Times) -> Option<NaiveDateTime> {
+    let expires = times.expires.unwrap_or(false);
+    expires.then_some(times.expiry).flatten()
 }
 
 /// One database setting the two copies disagree about, paired with the change
@@ -1092,12 +1186,12 @@ pub(crate) const GENERATED_CUSTOM_DATA: [&str; 2] = ["KPXC_RANDOM_SLUG", "_LAST_
 /// something is or which entries a person marked as favourites. They all
 /// start with `FerrisPass.`, exactly and case-sensitively.
 ///
-/// This version writes no markers and reads none, so a difference there is
-/// never something its user did. Compared, it became a question about
-/// values nobody using this version can judge, and whichever copy won took
-/// its markers along and dropped the other's. So markers take part in no
-/// comparison (see `compared_key`), and a merge keeps them from both copies
-/// (see `carry_markers`).
+/// This version writes one kind, what is known of a deletion (see `deleted`),
+/// and reads no other. A difference there is never something its user did.
+/// Compared, it became a question about values nobody using this version can
+/// judge, and whichever copy won took its markers along and dropped the
+/// other's. So markers take part in no comparison (see `compared_key`), and a
+/// merge keeps them from both copies (see `carry_markers`).
 fn is_ferrispass_marker(key: &str) -> bool {
     key.starts_with("FerrisPass.")
 }
@@ -1510,10 +1604,25 @@ fn timestamp_winner(local: Option<NaiveDateTime>, remote: Option<NaiveDateTime>)
     }
 }
 
+/// What time it is on this Mac. The random test has several, each with a clock
+/// of its own.
+fn now() -> NaiveDateTime {
+    #[cfg(test)]
+    if let Some(now) = CLOCK.get() {
+        return now;
+    }
+    Times::now()
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static CLOCK: std::cell::Cell<Option<NaiveDateTime>> = const { std::cell::Cell::new(None) };
+}
+
 /// True for a timestamp too far ahead of our clock to be a record of when
 /// something was written.
 fn is_future_dated(at: NaiveDateTime) -> bool {
-    at > keepass::db::Times::now() + MAX_CLOCK_SKEW
+    at > now() + MAX_CLOCK_SKEW
 }
 
 /// The modification time a resolved divergence gets: later than every
@@ -1525,7 +1634,7 @@ fn is_future_dated(at: NaiveDateTime) -> bool {
 /// user's next genuine edit looked older than the thing it replaced. A
 /// timestamp we already refused as evidence must not become our own.
 fn resolution_time(candidates: [Option<NaiveDateTime>; 2]) -> NaiveDateTime {
-    let now = Times::now();
+    let now = now();
     let believable_max = candidates
         .into_iter()
         .flatten()
@@ -1548,16 +1657,29 @@ fn resolution_time(candidates: [Option<NaiveDateTime>; 2]) -> NaiveDateTime {
 /// choices. Structural changes and non-conflicting entry updates are delegated
 /// to keepass-rs's timestamp/tombstone-aware merge implementation.
 ///
-/// A missing manual pick defaults to Local, matching the conflict UI. The
-/// chosen current version receives a deterministic newer timestamp and the
-/// losing current version is inserted into its history before the structural
-/// merge. The originals are never mutated.
+/// Nothing is merged while an answer is missing. The chosen current version
+/// receives a newer timestamp and the losing current version is inserted into
+/// its history before the structural merge. The originals are never mutated.
 pub fn apply_picks(
     local: &Database,
     remote: &Database,
     picks: &Resolutions,
     report: &ConflictReport,
 ) -> Result<Database, ApplyError> {
+    apply(local, remote, &picks.answers(report), report)
+}
+
+/// The same with an answer for each question of the report.
+pub fn apply(
+    local: &Database,
+    remote: &Database,
+    answers: &Answers,
+    report: &ConflictReport,
+) -> Result<Database, ApplyError> {
+    let missing = answers.missing(report);
+    if !missing.is_empty() {
+        return Err(ApplyError::Unanswered { missing });
+    }
     preflight_fidelity(local, remote)?;
 
     let mut merged = local.clone();
@@ -1590,39 +1712,39 @@ pub fn apply_picks(
         merged.config.kdf_config = remote.config.kdf_config.clone();
     }
 
-    // Only genuinely ambiguous entries appear here. Timestamp-resolved rows
-    // and one-sided additions are handled natively by Database::merge.
-    for conflict in &report.conflicts {
-        let side = picks
-            .entries
-            .get(&conflict.id)
-            .copied()
-            .unwrap_or(Side::Local);
-        force_manual_winner(&mut merged, &mut source, &conflict.id, side, &mut contents)?;
-    }
+    // What one side has deleted and the other one has changed first: the rest
+    // is about what both have.
+    let to_trash = carry_out::gone(&mut merged, &mut source, &report.plan, answers)?;
+    // Then what the versions of an entry decide, and what somebody has
+    // answered. Later ones and one-sided additions are handled natively by
+    // Database::merge.
+    let settled = carry_out::entries(
+        &mut merged,
+        &mut source,
+        &report.plan,
+        answers,
+        &mut contents,
+    )?;
     // Groups the same way. Without this the fork ranks them by timestamp,
     // which is exactly what a tie or a future date defeats, and the losing
     // side's name, notes, tags or settings are gone on the next upload.
-    for conflict in &report.group_conflicts {
-        let side = picks
-            .groups
-            .get(&conflict.id)
-            .copied()
-            .unwrap_or(Side::Local);
-        force_group_winner(&mut merged, &mut source, &conflict.id, side)?;
+    for question in report.questions() {
+        if let (Thing::Folder(id), None) = (&question.thing, &question.deleted)
+            && let Some(side) = answers.of(&question.thing)
+        {
+            let asked = [question.content.is_some(), question.place.is_some()];
+            force_group_winner(&mut merged, &mut source, &id.to_string(), side, asked)?;
+        }
     }
-    // The database's own settings, same rule and same default.
-    if report.metadata_conflict.is_some() {
-        force_metadata_winner(
-            &mut merged,
-            &mut source,
-            picks.metadata.unwrap_or(Side::Local),
-        );
-    }
+    // The database's own settings, each with its own answer.
+    force_metadata_winners(&mut merged, &mut source, |setting| {
+        answers.of(&Thing::Setting(setting))
+    });
     reconcile_unsurfaced_metadata(&mut merged, &mut source)?;
+    carry_out::moves_of_folders(&mut merged, &mut source);
     // After the line above, which unites what two versions of one time leave
     // out of the report, so that only what really differs is archived.
-    archive_what_time_replaces(&mut merged, &mut source, report, &mut contents)?;
+    archive_what_time_replaces(&mut merged, &mut source, &settled, &mut contents)?;
 
     // The merge gives equal contents one number. Right before the histories
     // are held on to, which name them and are put back afterwards.
@@ -1649,9 +1771,13 @@ pub fn apply_picks(
     }
 
     carry_markers(&mut merged, local, remote);
+    deleted::unite(&mut merged, [local, remote], &report.plan.gone);
     reunite_recycle_bins(&mut merged, [local, remote]);
 
     history::apply(&mut merged, histories);
+    for gone in to_trash {
+        carry_out::throw_away(&mut merged, gone);
+    }
     // The merged database is saved directly (no document mutation runs in
     // between), and both sides' histories are now one - trim here or repeated
     // conflicts grow entries past the vault's HistoryMaxItems.
@@ -1820,8 +1946,12 @@ fn normalised_group_uuid(id: Option<Uuid>) -> Option<Uuid> {
 /// on every retry. On a tie `reconcile_unsurfaced_metadata` has already given
 /// both sides the union, so whichever side the fork keeps loses nothing.
 fn entry_content_eq(local: &EntryRef<'_>, remote: &EntryRef<'_>) -> bool {
-    entry_location_is_resolved(local, remote)
-        && local.fields == remote.fields
+    entry_location_is_resolved(local, remote) && entry_holds_the_same(local, remote)
+}
+
+/// The same without the folder it is in.
+fn entry_holds_the_same(local: &EntryRef<'_>, remote: &EntryRef<'_>) -> bool {
+    local.fields == remote.fields
         && autotype_equivalent(local.autotype.as_ref(), remote.autotype.as_ref())
         && local.tags == remote.tags
         && custom_data_equivalent(&local.custom_data, &remote.custom_data)
@@ -1830,7 +1960,8 @@ fn entry_content_eq(local: &EntryRef<'_>, remote: &EntryRef<'_>) -> bool {
         && local.background_color == remote.background_color
         && local.override_url == remote.override_url
         && local.quality_check == remote.quality_check
-        && attachment_fingerprint(local) == attachment_fingerprint(remote)
+        && (local.attachments().next().is_none() && remote.attachments().next().is_none()
+            || attachment_fingerprint(local) == attachment_fingerprint(remote))
 }
 
 fn entry_location_is_resolved(local: &EntryRef<'_>, remote: &EntryRef<'_>) -> bool {
@@ -1887,18 +2018,17 @@ fn group_location_is_resolved(local: &GroupRef<'_>, remote: &GroupRef<'_>) -> bo
 }
 
 /// Archive what an entry holds in the copy with the older time, for every
-/// entry nobody was asked about. The report leaves some of them out, the ones
-/// in the Recycle Bin for example, and the fork archives only what it replaces
-/// in ours: a password changed here and an entry deleted there later left no
-/// trace of the change when the other device did the merge.
+/// entry that was not settled before. The report leaves some of them out, the
+/// ones in the Recycle Bin for example, and the fork archives only what it
+/// replaces in ours: a password changed here and an entry deleted there later
+/// left no trace of the change when the other device did the merge.
 fn archive_what_time_replaces(
     local: &mut Database,
     remote: &mut Database,
-    report: &ConflictReport,
+    settled: &HashSet<EntryId>,
     contents: &mut [Contents; 2],
 ) -> Result<(), ApplyError> {
     let now = Times::now();
-    let asked: HashSet<&str> = report.conflicts.iter().map(|one| one.id.as_str()).collect();
     let replaced: Vec<(EntryId, Side)> = local
         .iter_all_entries()
         .filter_map(|ours| {
@@ -1912,7 +2042,7 @@ fn archive_what_time_replaces(
                 std::cmp::Ordering::Less => Side::Remote,
                 std::cmp::Ordering::Equal => return None,
             };
-            (!asked.contains(ours.id().to_string().as_str())).then_some((ours.id(), winner))
+            (!settled.contains(&ours.id())).then_some((ours.id(), winner))
         })
         .collect();
     for (id, winner) in replaced {
@@ -1937,33 +2067,39 @@ fn preflight_fidelity(local: &Database, remote: &Database) -> Result<(), ApplyEr
 /// timestamp, so anyone who can write the shared file could stamp a group
 /// rename with the year 2099 and have it replace everyone else's, with
 /// nothing shown to anyone. Ranked timestamps are left to the fork.
-fn group_conflicts(local: &Database, remote: &Database) -> Vec<GroupConflict> {
-    let mut conflicts: Vec<GroupConflict> = local
+fn group_conflicts(
+    local: &Database,
+    remote: &Database,
+    known: &Known,
+) -> Vec<(GroupConflict, Question)> {
+    let mut conflicts: Vec<(GroupConflict, Question)> = local
         .iter_all_groups()
         .filter_map(|local_group| {
             let remote_group = remote.group(local_group.id())?;
             // Two independent reasons, each with its own clock. Content is
             // ranked by `last_modification`, where the group sits by
             // `location_changed`, and either can tie on its own.
-            let content_tied = group_content_differs(&local_group, &remote_group)
-                && timestamp_winner(
-                    local_group.times.last_modification,
-                    remote_group.times.last_modification,
-                )
-                .is_none();
+            let is_open = known.open.contains(&Thing::Folder(local_group.id().uuid()));
+            let why = |of: fn(&Times) -> Option<NaiveDateTime>| {
+                let times = [of(&local_group.times), of(&remote_group.times)];
+                let ranked = timestamp_winner(times[0], times[1]);
+                (is_open || ranked.is_none()).then(|| Why::of(times.map(common::told), is_open))
+            };
+            let content = group_content_differs(&local_group, &remote_group)
+                .then(|| why(|times| times.last_modification))
+                .flatten();
             let moved = local_group.parent().map(|parent| parent.id())
                 != remote_group.parent().map(|parent| parent.id());
-            let location_tied = moved
-                && timestamp_winner(
-                    local_group.times.location_changed,
-                    remote_group.times.location_changed,
-                )
-                .is_none();
-            if !content_tied && !location_tied {
+            let place = moved.then(|| why(|times| times.location_changed)).flatten();
+            if content.is_none() && place.is_none() {
                 return None;
             }
-            let mut fields = group_field_diffs(&local_group, &remote_group);
-            if moved {
+            // Only what the answer decides. The other one goes by its time.
+            let mut fields = Vec::new();
+            if content.is_some() {
+                fields = group_field_diffs(&local_group, &remote_group);
+            }
+            if place.is_some() {
                 let ours = local_group.parent().map(|parent| parent.id());
                 let theirs = remote_group.parent().map(|parent| parent.id());
                 let (here, there) = match (ours, theirs) {
@@ -1984,15 +2120,17 @@ fn group_conflicts(local: &Database, remote: &Database) -> Vec<GroupConflict> {
                     },
                 );
             }
-            Some(GroupConflict {
+            let conflict = GroupConflict {
                 id: local_group.id().to_string(),
                 name: local_group.name.clone(),
                 path: group_ancestry(local, local_group.id()),
                 fields,
-            })
+            };
+            let question = ask::about_folder(&local_group, &remote_group, content, place);
+            Some((conflict, question))
         })
         .collect();
-    conflicts.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+    conflicts.sort_by(|(a, _), (b, _)| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
     conflicts
 }
 
@@ -2689,6 +2827,7 @@ fn force_group_winner(
     source: &mut Database,
     raw_id: &str,
     winner: Side,
+    [content_is_asked, place_is_asked]: [bool; 2],
 ) -> Result<(), ApplyError> {
     let group_id = find_group_id(merged, raw_id).ok_or_else(|| ApplyError::GroupMissing {
         id: raw_id.to_string(),
@@ -2699,7 +2838,7 @@ fn force_group_winner(
         side: Side::Remote,
     })?;
 
-    if matches!(winner, Side::Remote) {
+    if content_is_asked && matches!(winner, Side::Remote) {
         let mut content = {
             let Some(chosen) = source.group(source_id) else {
                 return Err(ApplyError::GroupMissing {
@@ -2763,6 +2902,8 @@ fn force_group_winner(
             .group(source_id)
             .and_then(|group| group.times.last_modification),
     ]);
+    // What only one of the two clocks leaves open is asked about alone, and the
+    // other one goes on deciding its half.
     // The two clocks point in opposite directions when the remote placement
     // wins: the content stays ours, because it was written into this copy
     // above, while the move has to be one the fork performs.
@@ -2771,14 +2912,18 @@ fn force_group_winner(
         Side::Remote => (Times::epoch(), moved_time),
     };
     if let Some(mut group) = merged.group_mut(group_id) {
-        group.times.last_modification = Some(winner_time);
-        if our_parent != their_parent {
+        if content_is_asked {
+            group.times.last_modification = Some(winner_time);
+        }
+        if place_is_asked && our_parent != their_parent {
             group.times.location_changed = Some(our_move);
         }
     }
     if let Some(mut group) = source.group_mut(source_id) {
-        group.times.last_modification = Some(Times::epoch());
-        if our_parent != their_parent {
+        if content_is_asked {
+            group.times.last_modification = Some(Times::epoch());
+        }
+        if place_is_asked && our_parent != their_parent {
             group.times.location_changed = Some(their_move);
         }
     }
@@ -2862,21 +3007,27 @@ fn move_group(merged: &mut Database, group: GroupId, target: GroupId) {
     }
 }
 
-/// Apply the user's choice to the database settings no change time could
+/// Apply the user's choices to the database settings no change time could
 /// rank, and to those only.
 ///
 /// Copying the whole metadata block instead would revert a field the other
 /// side legitimately changed last, which is the very loss this screen exists
 /// to prevent. Fields a clock can rank stay the merge's business.
-fn force_metadata_winner(merged: &mut Database, source: &mut Database, winner: Side) {
-    let mut tied: Vec<MetaField> = Vec::new();
+fn force_metadata_winners(
+    merged: &mut Database,
+    source: &mut Database,
+    answer: impl Fn(question::Setting) -> Option<Side>,
+) {
+    let mut tied: Vec<(MetaField, Side)> = Vec::new();
     for divergence in meta_divergences(merged, source) {
         // Several rows share `Settings`, and the fields under it move as one.
-        if divergence.winner.is_none() && !tied.contains(&divergence.field) {
-            tied.push(divergence.field);
+        if let Some(side) = answer(ask::setting_of(&divergence.field))
+            && tied.iter().all(|(field, _)| *field != divergence.field)
+        {
+            tied.push((divergence.field, side));
         }
     }
-    for field in &tied {
+    for (field, winner) in &tied {
         if matches!(winner, Side::Remote) {
             copy_meta_field(merged, source, field);
         }
@@ -3060,102 +3211,6 @@ impl GroupContent {
     }
 }
 
-fn force_manual_winner(
-    local: &mut Database,
-    remote: &mut Database,
-    raw_id: &str,
-    winner: Side,
-    contents: &mut [Contents; 2],
-) -> Result<(), ApplyError> {
-    let entry_id = Uuid::parse_str(raw_id)
-        .map(EntryId::from_uuid)
-        .map_err(|_| ApplyError::EntryMissing {
-            id: raw_id.to_string(),
-            side: winner,
-        })?;
-
-    let local_entry = clone_entry(local, entry_id, Side::Local)?;
-    let remote_entry = clone_entry(remote, entry_id, Side::Remote)?;
-    // Before the times below are set: the version keeps its own.
-    archive_the_losing_version(local, remote, entry_id, winner, contents)?;
-    let winner_time = resolution_time([
-        local_entry.times.last_modification,
-        remote_entry.times.last_modification,
-    ]);
-    // Where the entry sits is decided on its own clock, so the choice has to
-    // reach that one too, in opposite directions: the fork performs the move
-    // itself, and the target group can be one only the other copy has.
-    let moved = local_entry.times.location_changed != remote_entry.times.location_changed
-        || local.entry(entry_id).map(|entry| entry.parent().id())
-            != remote.entry(entry_id).map(|entry| entry.parent().id());
-    let moved_time = resolution_time([
-        local_entry.times.location_changed,
-        remote_entry.times.location_changed,
-    ]);
-    if moved {
-        let (ours, theirs) = match winner {
-            Side::Local => (moved_time, Times::epoch()),
-            Side::Remote => (Times::epoch(), moved_time),
-        };
-        if let Some(mut entry) = local.entry_mut(entry_id) {
-            entry.times.location_changed = Some(ours);
-        }
-        if let Some(mut entry) = remote.entry_mut(entry_id) {
-            entry.times.location_changed = Some(theirs);
-        }
-    }
-
-    match winner {
-        Side::Local => {
-            local
-                .entry_mut(entry_id)
-                .ok_or_else(|| ApplyError::EntryMissing {
-                    id: raw_id.to_string(),
-                    side: Side::Local,
-                })?
-                .times
-                .last_modification = Some(winner_time);
-            remote
-                .entry_mut(entry_id)
-                .ok_or_else(|| ApplyError::EntryMissing {
-                    id: raw_id.to_string(),
-                    side: Side::Remote,
-                })?
-                .times
-                .last_modification = Some(Times::epoch());
-        }
-        Side::Remote => {
-            remote
-                .entry_mut(entry_id)
-                .ok_or_else(|| ApplyError::EntryMissing {
-                    id: raw_id.to_string(),
-                    side: Side::Remote,
-                })?
-                .times
-                .last_modification = Some(winner_time);
-            local
-                .entry_mut(entry_id)
-                .ok_or_else(|| ApplyError::EntryMissing {
-                    id: raw_id.to_string(),
-                    side: Side::Local,
-                })?
-                .times
-                .last_modification = Some(Times::epoch());
-        }
-    }
-
-    Ok(())
-}
-
-fn clone_entry(db: &Database, id: EntryId, side: Side) -> Result<Entry, ApplyError> {
-    db.entry(id)
-        .map(|entry| entry.deref().clone())
-        .ok_or_else(|| ApplyError::EntryMissing {
-            id: id.to_string(),
-            side,
-        })
-}
-
 /// Put the version that loses behind the earlier ones of its own copy. There
 /// its attachments and its picture mean what they say, and the merge brings
 /// it across with the rest of that history. Nothing to do when the winner
@@ -3188,22 +3243,27 @@ fn archive_the_losing_version(
 
 // ---------- internals ----------
 
-fn live_entries(db: &Database) -> HashMap<String, EntrySnapshot> {
-    let recycle_bin_id: Option<GroupId> = db.recycle_bin().map(|g| g.id());
-    db.iter_all_entries()
-        .filter(|e| {
-            // "Live" = nowhere below the recycle bin. Testing the direct
-            // parent only was not enough: deleting a group moves its entries
-            // one level deeper, and those raised conflicts the user could not
-            // find anywhere in the UI.
-            recycle_bin_id
-                .is_none_or(|bin| !super::document::group_is_within(db, e.parent().id(), bin))
-        })
-        .map(|e| {
-            let snapshot = entry_to_snapshot(&e);
-            (snapshot.view.id.clone(), snapshot)
-        })
-        .collect()
+/// The folders that are nowhere below the recycle bin. Testing the direct
+/// parent only was not enough: deleting a group moves its entries one level
+/// deeper, and those raised conflicts the user could not find anywhere in the
+/// UI.
+fn live_folders(db: &Database) -> HashSet<GroupId> {
+    let bin = db.recycle_bin().map(|bin| bin.id());
+    let mut live = HashSet::new();
+    let mut next = vec![db.root().id()];
+    while let Some(id) = next.pop() {
+        if Some(id) == bin {
+            continue;
+        }
+        live.insert(id);
+        let folder = db.group(id);
+        next.extend(
+            folder
+                .iter()
+                .flat_map(|folder| folder.groups().map(|below| below.id())),
+        );
+    }
+    live
 }
 
 fn entry_to_snapshot(e: &EntryRef<'_>) -> EntrySnapshot {
@@ -3228,8 +3288,6 @@ fn entry_to_snapshot(e: &EntryRef<'_>) -> EntrySnapshot {
         attachments: attachment_fingerprint(e),
         icon: IconShown::of(e.icon(), e.custom_icon().as_deref(), DEFAULT_ENTRY_ICON).into_owned(),
         quality_check: e.quality_check,
-        parent: e.parent().id(),
-        location_changed: e.times.location_changed,
         expiry: e
             .times
             .expires
@@ -3552,7 +3610,8 @@ fn redact(pw: &str) -> String {
 mod tests {
     use super::*;
     use keepass::config::KdfConfig;
-    use keepass::db::History;
+    use keepass::db::{Entry, History};
+    use std::ops::Deref;
 
     fn add(db: &mut Database, title: &str, password: &str) -> EntryId {
         let mut root = db.root_mut();
@@ -4078,8 +4137,32 @@ mod tests {
         assert!(report.remote_only.is_empty());
     }
 
+    /// The same side for everything the report asks about.
+    fn all_from(side: Side, report: &ConflictReport) -> Resolutions {
+        let entries = report.conflicts.iter().map(|it| (it.id.clone(), side));
+        let groups = report
+            .group_conflicts
+            .iter()
+            .map(|it| (it.id.clone(), side));
+        Resolutions {
+            entries: entries.collect(),
+            groups: groups.collect(),
+            metadata: report.metadata_conflict.is_some().then_some(side),
+        }
+    }
+
+    fn live_titles(db: &Database) -> Vec<String> {
+        let live = live_folders(db);
+        let entries = db.iter_all_entries();
+        let entries = entries.filter(|entry| live.contains(&entry.parent().id()));
+        let titles = entries.map(|entry| entry.get(fields::TITLE).unwrap_or_default().to_string());
+        titles.collect()
+    }
+
+    /// A missing pick used to count as "keep local". A caller that forgot one
+    /// decided about a password that way.
     #[test]
-    fn apply_picks_keeps_local_when_no_pick() {
+    fn apply_picks_refuses_when_a_pick_is_missing() {
         let mut local = Database::new();
         let id = add(&mut local, "GitHub", "local-pw");
         let mut remote = fork(&local);
@@ -4089,9 +4172,13 @@ mod tests {
             .set_protected(fields::PASSWORD, "remote-pw");
 
         let report = diff(&local, &remote);
-        // No picks supplied → defaults to Local → password unchanged.
-        let merged = apply_picks(&local, &remote, &Resolutions::default(), &report)
-            .expect("default local pick should merge");
+        let refused = apply_picks(&local, &remote, &Resolutions::default(), &report);
+        assert!(matches!(
+            refused,
+            Err(ApplyError::Unanswered { missing }) if missing == [Thing::Entry(id.uuid())]
+        ));
+        let picks = Resolutions::for_entries([(id.to_string(), Side::Local)].into());
+        let merged = apply_picks(&local, &remote, &picks, &report).expect("local pick");
         let entry = merged.entry(id).unwrap();
         assert_eq!(entry.get_password(), Some("local-pw"));
     }
@@ -4674,7 +4761,7 @@ mod tests {
         let id = add(&mut local, "GitHub", "local-current");
         let mut remote = fork(&local);
 
-        let mut old_remote = clone_entry(&remote, id, Side::Remote).unwrap();
+        let mut old_remote = remote.entry(id).unwrap().deref().clone();
         old_remote.history = None;
         old_remote.set_protected(fields::PASSWORD, "remote-history");
         old_remote.times.last_modification = Some(older);
@@ -4952,7 +5039,7 @@ mod tests {
             .unwrap();
         remote.entry_mut(entry_id).unwrap().times.location_changed = Some(later);
         remote.entry_mut(entry_id).unwrap().times.last_modification = None;
-        let mut historical = clone_entry(&remote, entry_id, Side::Remote).unwrap();
+        let mut historical = remote.entry(entry_id).unwrap().deref().clone();
         historical.history = None;
         historical.times.last_modification = Some(Times::epoch());
         historical.set_unprotected(fields::NOTES, "legacy history");
@@ -5106,8 +5193,8 @@ mod tests {
         // timestamps.
         let report = diff(&local, &remote);
         assert_eq!(report.group_conflicts.len(), 1);
-        let merged =
-            apply_picks(&local, &remote, &Resolutions::default(), &report).expect("resolvable");
+        let picks = all_from(Side::Local, &report);
+        let merged = apply_picks(&local, &remote, &picks, &report).expect("resolvable");
         assert_eq!(
             merged.group(group_id).expect("group").name,
             "Local name",
@@ -6891,11 +6978,7 @@ mod tests {
             conflict.fields
         );
 
-        let picks = Resolutions {
-            entries: HashMap::new(),
-            groups: HashMap::new(),
-            metadata: Some(Side::Remote),
-        };
+        let picks = all_from(Side::Remote, &report);
         let merged = apply_picks(&local, &remote, &picks, &report)
             .expect("a retired bin is not a reason to refuse the merge");
 
@@ -6909,10 +6992,7 @@ mod tests {
             merged.root().id(),
             "the group they retired stays where they put it"
         );
-        let live: Vec<String> = live_entries(&merged)
-            .into_values()
-            .map(|snapshot| snapshot.view.title)
-            .collect();
+        let live = live_titles(&merged);
         assert_eq!(
             live,
             vec!["Still needed".to_string()],
@@ -7060,10 +7140,7 @@ mod tests {
             ),
             "the bin was lifted out and now holds the other group"
         );
-        let live: Vec<String> = live_entries(&merged)
-            .into_values()
-            .map(|snapshot| snapshot.view.title)
-            .collect();
+        let live = live_titles(&merged);
         assert!(
             live.is_empty(),
             "and what was thrown away stays thrown away: {live:?}"
@@ -7170,10 +7247,7 @@ mod tests {
         let merged = apply_picks(&local, &remote, &Resolutions::default(), &report)
             .expect("different bins are not a reason to refuse the merge");
 
-        let live: Vec<String> = live_entries(&merged)
-            .into_values()
-            .map(|snapshot| snapshot.view.title)
-            .collect();
+        let live = live_titles(&merged);
         assert!(
             !live.iter().any(|title| title.starts_with("Deleted")),
             "a deletion on either side stays a deletion: {live:?}"
@@ -8330,10 +8404,10 @@ mod tests {
         );
     }
 
-    /// The default side is Local, matching the entry rows, and it has to
-    /// actually hold against the fork's timestamp-ranked group merge.
+    /// The side picked has to actually hold against the fork's
+    /// timestamp-ranked group merge, and without one there is no merge.
     #[test]
-    fn an_unanswered_group_conflict_keeps_the_local_side() {
+    fn a_group_conflict_is_refused_without_an_answer_and_keeps_the_side_picked() {
         let mut local = Database::new();
         let group_id = {
             let mut root = local.root_mut();
@@ -8348,10 +8422,16 @@ mod tests {
         remote.group_mut(group_id).unwrap().times.last_modification = Some(tied);
 
         let report = diff(&local, &remote);
-        let merged =
-            apply_picks(&local, &remote, &Resolutions::default(), &report).expect("resolvable");
-
-        assert_eq!(merged.group(group_id).expect("group").name, "Banking");
+        let refused = apply_picks(&local, &remote, &Resolutions::default(), &report);
+        assert!(matches!(refused, Err(ApplyError::Unanswered { .. })));
+        for (side, name) in [(Side::Local, "Banking"), (Side::Remote, "Finance")] {
+            let picks = Resolutions {
+                groups: [(group_id.to_string(), side)].into(),
+                ..Resolutions::default()
+            };
+            let merged = apply_picks(&local, &remote, &picks, &report).expect("resolvable");
+            assert_eq!(merged.group(group_id).expect("group").name, name);
+        }
     }
 
     /// Group content has no last-write-wins path of its own: the fork ranks
@@ -8382,8 +8462,8 @@ mod tests {
             "an unbelievable timestamp must not decide a group either"
         );
 
-        let merged =
-            apply_picks(&local, &remote, &Resolutions::default(), &report).expect("resolvable");
+        let picks = all_from(Side::Local, &report);
+        let merged = apply_picks(&local, &remote, &picks, &report).expect("resolvable");
         assert_eq!(
             merged.group(group_id).expect("group").name,
             "Banking",
@@ -8730,7 +8810,7 @@ mod tests {
 
         // Database::merge sees the same UUID on both sides and retains the
         // newer local location without adding another entry.
-        let merged = apply_picks(&local, &remote, &Resolutions::default(), &report)
+        let merged = apply_picks(&local, &remote, &all_from(Side::Local, &report), &report)
             .expect("recycle-bin collision should merge without resurrection");
         // Entry still exists exactly once - in the recycle bin.
         let live_count = merged
@@ -9067,10 +9147,10 @@ mod tests {
     }
 
     /// The entry is changed on one device and deleted later on the other. The
-    /// deletion counts, and what was changed is an earlier version of the
-    /// entry in the bin, whichever device merges.
+    /// deletion counts, and the entry in the bin has the change, whichever
+    /// device merges.
     #[test]
-    fn a_change_that_loses_to_a_later_deletion_is_an_earlier_version() {
+    fn a_change_comes_along_into_the_bin() {
         let mut base = Database::new();
         let id = add(&mut base, "GitHub", "secret");
         let bin = base.root_mut().add_group().id();
@@ -9082,8 +9162,10 @@ mod tests {
         entry.times.location_changed = Some(Times::now() + chrono::TimeDelta::seconds(5));
         for (local, remote) in [(&changed, &deleted), (&deleted, &changed)] {
             let merged = merged_with(local, remote, Side::Local);
-            assert_eq!(earlier_notes(&merged, id), ["a", "b"]);
-            assert_eq!(merged.entry(id).expect("entry").parent().id(), bin);
+            assert_eq!(earlier_notes(&merged, id), ["a", "a"]);
+            let entry = merged.entry(id).expect("entry");
+            assert_eq!(entry.get(fields::NOTES), Some("b"));
+            assert_eq!(entry.parent().id(), bin);
         }
     }
 
@@ -9282,10 +9364,10 @@ mod tests {
     }
 
     /// An entry that was moved here and changed there in the same second. In
-    /// the Recycle Bin nobody is asked about it, and the merge must not take
-    /// the move for a reason to drop the change.
+    /// the Recycle Bin nobody is asked about it, and neither version is gone.
+    /// The library alone refuses to merge them.
     #[test]
-    fn a_move_does_not_hide_that_two_versions_differ() {
+    fn a_tie_in_the_bin_keeps_both_versions() {
         let mut base = Database::new();
         let id = add(&mut base, "GitHub", "secret");
         let [bin, _] = with_a_bin(&mut base);
@@ -9295,9 +9377,17 @@ mod tests {
         entry.times.location_changed = Some(Times::now() + chrono::TimeDelta::seconds(5));
         let changed = with_versions_and(&base, id, &[(1, "a")], (5, "c"));
         for (local, remote) in [(&moved, &changed), (&changed, &moved)] {
-            let report = diff(local, remote);
-            let merged = apply_picks(local, remote, &Resolutions::default(), &report);
-            assert!(matches!(merged, Err(ApplyError::DatabaseMerge(_))));
+            assert!(matches!(
+                local.clone().merge(remote),
+                Err(keepass::db::MergeError::EntryModificationTimeNotUpdated(_))
+            ));
+            let merged = merged_with(local, remote, Side::Local);
+            let entry = merged.entry(id).expect("entry");
+            assert_eq!(entry.parent().id(), bin);
+            let mut notes = earlier_notes(&merged, id);
+            notes.extend(entry.get(fields::NOTES).map(str::to_string));
+            notes.sort();
+            assert_eq!(notes, ["a", "b", "c"]);
         }
     }
 
@@ -9612,7 +9702,12 @@ mod tests {
 
     /// Two people asked about the same conflict give the same answer.
     fn by_the_smaller_notes(local: &Database, remote: &Database, id: EntryId) -> Database {
-        let ours = current_notes(local, id) <= current_notes(remote, id);
+        // The same choice whichever of them does the merge.
+        let choice = |db: &Database| {
+            let folder = db.entry(id).expect("entry").parent().id().uuid();
+            (current_notes(db, id), folder)
+        };
+        let ours = choice(local) <= choice(remote);
         merged_with(local, remote, if ours { Side::Local } else { Side::Remote })
     }
 

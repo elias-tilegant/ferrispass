@@ -194,8 +194,7 @@ How the file is encrypted is up to whoever changed it last. FerrisPass has no se
 - The icons of one vault share a fixed amount of work. If both sides together have more than that, some show as a letter, as in any vault with that many.
 - The texts around the rows on the conflict screen of the sync are English in both languages, like the rest of the old window.
 - A merge is refused if the vault has the same attachment stored twice, as duplicating an entry does. The library takes one copy for the other. It is the same for a sync and has to be solved there.
-- Converting a file with attachments from the older format in KeePassXC changes how they are protected and not the time of the entry. The save after it asks about each of these entries, and either answer is right.
-- Moving an entry counts as a change of the whole entry when two devices are merged, here and in KeePassXC. An older edit from the other device then loses to the later move and is kept as an earlier version of the entry. The library refuses a merge in which only the time of the move has changed, so this has to be solved there.
+- Moving an entry counts as a change of the whole entry in KeePassXC. If it merges two copies, an older edit from the other device loses to the later move and is kept as an earlier version. FerrisPass keeps both, see [differences.md](differences.md).
 - While macOS has not confirmed a written file, the warning before quitting says that the changes are not in the file. They are there, only not for certain.
 - For a failure without a better name, the sheet and the hover text of the status bar have the error of macOS in English.
 - A save that hangs on its first try holds up quitting, as before; only a repeated one does not.

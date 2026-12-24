@@ -1,0 +1,373 @@
+//! What an entry holds, taken apart into what can change on its own.
+//!
+//! Two versions are the same when all their parts are. What programs write by
+//! themselves is no part: generated plugin data, markers, the protection of an
+//! attachment and of the usual five fields, and the two ways to write down
+//! that nothing is set.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use chrono::NaiveDateTime;
+use keepass::db::{AutoType, Color, CustomDataValue, EntryRef, fields};
+use sha2::{Digest as _, Sha256};
+use uuid::Uuid;
+
+use super::{
+    Contents, DEFAULT_ENTRY_ICON, IconShown, Side, compared_key, expiry_in_force,
+    keepassxc_default_autotype,
+};
+
+/// One part of an entry. `S` is `&str` while two versions are compared and
+/// `String` where a decision about them is kept.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(test, derive(Debug))]
+pub(super) enum Part<S> {
+    Field(S),
+    /// Whether an own field is hidden. There only if it is.
+    Hidden(S),
+    /// All fields that make one-time codes, whichever program wrote them. The
+    /// key of one side with the settings of the other gives wrong codes.
+    OneTimeKey,
+    /// All fields of a passkey, for the same reason.
+    Passkey,
+    Tags,
+    Attachment(S),
+    Icon,
+    Typing,
+    TextColor,
+    BackgroundColor,
+    OtherUrl,
+    PasswordQuality,
+    Expires,
+    PluginData(S),
+}
+
+impl Part<&str> {
+    pub(super) fn owned(self) -> Part<String> {
+        match self {
+            Self::Field(key) => Part::Field(key.to_string()),
+            Self::Hidden(key) => Part::Hidden(key.to_string()),
+            Self::Attachment(name) => Part::Attachment(name.to_string()),
+            Self::PluginData(key) => Part::PluginData(key.to_string()),
+            Self::OneTimeKey => Part::OneTimeKey,
+            Self::Passkey => Part::Passkey,
+            Self::Tags => Part::Tags,
+            Self::Icon => Part::Icon,
+            Self::Typing => Part::Typing,
+            Self::TextColor => Part::TextColor,
+            Self::BackgroundColor => Part::BackgroundColor,
+            Self::OtherUrl => Part::OtherUrl,
+            Self::PasswordQuality => Part::PasswordQuality,
+            Self::Expires => Part::Expires,
+        }
+    }
+}
+
+/// What one part holds. It has no `Debug`: this is what somebody keeps in a
+/// password manager.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum Held<'a> {
+    Text(&'a str),
+    Texts(BTreeMap<&'a str, &'a str>),
+    Names(BTreeSet<&'a str>),
+    Digest([u8; 32]),
+    Icon(usize),
+    /// A picture this file refers to and does not hold.
+    MissingPicture(Uuid),
+    Typing(Typing<'a>),
+    Color([u8; 3]),
+    Switch(bool),
+    Time(NaiveDateTime),
+    Data(&'a [u8]),
+}
+
+type Typing<'a> = (bool, Option<&'a str>, bool, Vec<(&'a str, &'a str)>);
+
+pub(super) type Parts<'a> = BTreeMap<Part<&'a str>, Held<'a>>;
+
+const USUAL: [&str; 5] = [
+    fields::TITLE,
+    fields::USERNAME,
+    fields::PASSWORD,
+    fields::URL,
+    fields::NOTES,
+];
+
+pub(super) fn is_usual(key: &str) -> bool {
+    USUAL.contains(&key)
+}
+
+/// Which part a field belongs to.
+pub(super) fn part_of_field(key: &str) -> Part<&str> {
+    // The counter goes up with every code, so it is not the key.
+    let one_time = key == fields::OTP
+        || ["TOTP Seed", "TOTP Settings"].contains(&key)
+        || key.starts_with("TimeOtp-")
+        || (key.starts_with("HmacOtp-") && key != "HmacOtp-Counter");
+    if one_time {
+        Part::OneTimeKey
+    } else if key.starts_with("KPEX_PASSKEY_") {
+        Part::Passkey
+    } else {
+        Part::Field(key)
+    }
+}
+
+/// The parts of one version, with what is known of the contents of the
+/// database it is from.
+pub(super) fn parts<'a>(version: &'a EntryRef<'_>, contents: &mut Contents) -> Parts<'a> {
+    let mut parts = Parts::new();
+    for (key, value) in &version.fields {
+        let text = value.get().as_str();
+        match part_of_field(key) {
+            // A usual field nobody filled in is written by some programs and
+            // left out by others.
+            Part::Field(key) if is_usual(key) && text.is_empty() => {}
+            Part::Field(key) => {
+                parts.insert(Part::Field(key), Held::Text(text));
+                if value.is_protected() && !is_usual(key) {
+                    parts.insert(Part::Hidden(key), Held::Switch(true));
+                }
+            }
+            unit => {
+                let held = parts.entry(unit).or_insert(Held::Texts(BTreeMap::new()));
+                if let Held::Texts(texts) = held {
+                    texts.insert(key, text);
+                }
+            }
+        }
+    }
+    if !version.tags.is_empty() {
+        let tags = version.tags.iter().map(String::as_str).collect();
+        parts.insert(Part::Tags, Held::Names(tags));
+    }
+    for (name, attachment) in version.named_attachments() {
+        let digest = contents.attachments.entry(attachment.id());
+        let digest = digest.or_insert_with(|| Sha256::digest(attachment.data.get()).into());
+        parts.insert(Part::Attachment(name), Held::Digest(*digest));
+    }
+    if let Some(icon) = icon(version, contents) {
+        parts.insert(Part::Icon, icon);
+    }
+    let typing = version.autotype.as_ref();
+    if let Some(typing) = typing.filter(|typing| **typing != keepassxc_default_autotype()) {
+        parts.insert(Part::Typing, Held::Typing(typing_of(typing)));
+    }
+    let mut color = |part, color: &Option<Color>| {
+        if let Some(color) = color {
+            parts.insert(part, Held::Color([color.r, color.g, color.b]));
+        }
+    };
+    color(Part::TextColor, &version.foreground_color);
+    color(Part::BackgroundColor, &version.background_color);
+    let url = version.override_url.as_deref();
+    if let Some(url) = url.filter(|url| !url.is_empty()) {
+        parts.insert(Part::OtherUrl, Held::Text(url));
+    }
+    if version.quality_check == Some(false) {
+        parts.insert(Part::PasswordQuality, Held::Switch(false));
+    }
+    if let Some(at) = expiry_in_force(&version.times) {
+        parts.insert(Part::Expires, Held::Time(at));
+    }
+    for (key, item) in &version.custom_data {
+        if !compared_key(key) {
+            continue;
+        }
+        let held = match &item.value {
+            Some(CustomDataValue::String(text)) => Held::Text(text),
+            Some(CustomDataValue::Binary(bytes)) => Held::Data(bytes),
+            None => Held::Switch(false),
+        };
+        parts.insert(Part::PluginData(key), held);
+    }
+    parts
+}
+
+fn icon(version: &EntryRef<'_>, contents: &mut Contents) -> Option<Held<'static>> {
+    let custom = version.custom_icon();
+    let shown = IconShown::of(version.icon(), custom.as_deref(), DEFAULT_ENTRY_ICON);
+    match (shown, &custom) {
+        (IconShown::Default, _) => None,
+        (IconShown::BuiltIn(index), _) => Some(Held::Icon(index)),
+        (IconShown::Unresolved(id), _) => Some(Held::MissingPicture(id.uuid())),
+        (IconShown::Picture(picture), icon) => {
+            let digest = || Sha256::digest(&picture).into();
+            let digest = icon.as_ref().map_or_else(digest, |icon| {
+                *contents
+                    .pictures
+                    .entry(icon.id())
+                    .or_insert_with(|| Sha256::digest(&icon.data).into())
+            });
+            Some(Held::Digest(digest))
+        }
+    }
+}
+
+fn typing_of(typing: &AutoType) -> Typing<'_> {
+    let windows = typing.associations.iter();
+    (
+        typing.enabled,
+        typing.default_sequence.as_deref(),
+        typing.data_transfer_obfuscation.unwrap_or(false),
+        windows
+            .map(|one| (one.window.as_str(), one.sequence.as_str()))
+            .collect(),
+    )
+}
+
+/// Whether nobody may be left without a word about what this part held: the
+/// password, what makes one-time codes, a passkey, and every field that is
+/// hidden in one of these versions.
+pub(super) fn is_secret(part: Part<&str>, versions: &[&EntryRef<'_>]) -> bool {
+    match part {
+        Part::OneTimeKey | Part::Passkey => true,
+        Part::Field(key) => {
+            key == fields::PASSWORD
+                || versions
+                    .iter()
+                    .filter_map(|version| version.fields.get(key))
+                    .any(keepass::db::Value::is_protected)
+        }
+        _ => false,
+    }
+}
+
+/// How two versions become one.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Mix<S> {
+    /// Which side each part that differs comes from.
+    pub picks: Vec<(Part<S>, Side)>,
+    /// The tags, where both sides have changed them. Those changes go
+    /// together.
+    pub tags: Option<Vec<String>>,
+}
+
+impl<S> Default for Mix<S> {
+    fn default() -> Self {
+        Self {
+            picks: Vec::new(),
+            tags: None,
+        }
+    }
+}
+
+impl<S> Mix<S> {
+    /// The side that lacks nothing the other one has changed.
+    pub(super) fn one_side(&self) -> Option<Side> {
+        if self.tags.is_some() {
+            return None;
+        }
+        let all_from = |side| self.picks.iter().all(|(_, from)| *from == side);
+        [Side::Local, Side::Remote]
+            .into_iter()
+            .find(|side| all_from(*side))
+    }
+}
+
+/// One side of [`weigh`].
+pub(super) struct Changes<'p, 'a> {
+    pub now: &'p Parts<'a>,
+    /// Whether this side has changed a part that it holds as before. The
+    /// second one says that it is a secret.
+    pub touched: &'p dyn Fn(Part<&str>, bool) -> bool,
+}
+
+/// What comes out of [`weigh`].
+pub(super) struct Weighed<'a> {
+    pub mix: Mix<&'a str>,
+    /// What a person has to decide.
+    pub asked: Vec<Part<&'a str>>,
+}
+
+/// Every part that is not the same on both sides.
+pub(super) fn differing<'a>(ours: &Parts<'a>, theirs: &Parts<'a>) -> Vec<Part<&'a str>> {
+    let every: BTreeSet<Part<&'a str>> = ours.keys().chain(theirs.keys()).copied().collect();
+    let differs = |part: &Part<&'a str>| ours.get(part) != theirs.get(part);
+    every.into_iter().filter(differs).collect()
+}
+
+/// Bring together what each side has made of the version both `had`.
+///
+/// What only one side has changed comes from that side. Where both have
+/// changed one part to two things, a secret is asked about. Everything else
+/// goes by the `later` side, and is asked about if no time tells.
+pub(super) fn weigh<'a>(
+    had: &Parts<'_>,
+    [ours, theirs]: [Changes<'_, 'a>; 2],
+    later: Option<Side>,
+    secret: impl Fn(Part<&str>) -> bool,
+) -> Weighed<'a> {
+    let mut picks: Vec<(Part<&'a str>, Side)> = Vec::new();
+    let mut tags = None;
+    let mut asked: Vec<Part<&'a str>> = Vec::new();
+    for part in differing(ours.now, theirs.now) {
+        // Whether a field is hidden goes with the field if only one side has
+        // it. A password must not come back without its cover.
+        if let Part::Hidden(key) = part {
+            let field = Part::Field(key);
+            if ours.now.contains_key(&field) != theirs.now.contains_key(&field) {
+                match picks.iter().find(|(part, _)| *part == field) {
+                    Some((_, side)) => picks.push((part, *side)),
+                    None => asked.push(part),
+                }
+                continue;
+            }
+        }
+        let [here, there] = [ours.now.get(&part), theirs.now.get(&part)];
+        let before = had.get(&part);
+        let is_secret = secret(part);
+        let changed = |now: Option<&Held<'_>>, side: &Changes<'_, '_>| {
+            now != before || (side.touched)(part, is_secret)
+        };
+        let side = match [changed(here, &ours), changed(there, &theirs)] {
+            [true, false] => Some(Side::Local),
+            [false, _] => Some(Side::Remote),
+            [true, true] if part == Part::Tags => {
+                tags = Some(tags_together(before, here, there));
+                continue;
+            }
+            [true, true] => later.filter(|_| !is_secret),
+        };
+        match side {
+            Some(side) => picks.push((part, side)),
+            None => asked.push(part),
+        }
+    }
+    // A password belongs to its user name. Somebody who has to choose between
+    // two of them chooses between two ways to sign in.
+    let user = Part::Field(fields::USERNAME);
+    if asked.contains(&Part::Field(fields::PASSWORD))
+        && let Some(at) = picks.iter().position(|(part, _)| *part == user)
+    {
+        picks.remove(at);
+        asked.push(user);
+        asked.sort_unstable();
+    }
+    Weighed {
+        mix: Mix { picks, tags },
+        asked,
+    }
+}
+
+/// The tags after both sides have changed them: all that one of them has
+/// added, without those one of them has taken away. Sorted, so both devices
+/// come to the same list.
+fn tags_together(
+    had: Option<&Held<'_>>,
+    ours: Option<&Held<'_>>,
+    theirs: Option<&Held<'_>>,
+) -> Vec<String> {
+    let names = |held: Option<&Held<'_>>| -> BTreeSet<String> {
+        match held {
+            Some(Held::Names(names)) => names.iter().map(ToString::to_string).collect(),
+            _ => BTreeSet::new(),
+        }
+    };
+    let [had, ours, theirs] = [names(had), names(ours), names(theirs)];
+    let every = ours.union(&theirs);
+    every
+        .filter(|tag| (ours.contains(*tag) && theirs.contains(*tag)) || !had.contains(*tag))
+        .cloned()
+        .collect()
+}

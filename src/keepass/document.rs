@@ -2,6 +2,7 @@ use crate::custom_icon::CustomIcons;
 use crate::domain::{CustomField, VaultSnapshot};
 use crate::keepass::history::{self, archive};
 use crate::keepass::merge::GENERATED_CUSTOM_DATA;
+use crate::keepass::merge::deleted::{self, Record};
 use crate::keepass::repository::{find_entry_id, find_group_id, snapshot_with_icons};
 use crate::keepass::save_trouble::SaveTrouble;
 use chrono::{DateTime, Utc};
@@ -987,6 +988,7 @@ impl VaultDocument {
             .ok_or(MutationError::EntryNotFound)?;
         let deleted_at =
             next_change_time([entry.times.last_modification, entry.times.location_changed]);
+        let record = Record::of_entry(&entry.as_ref(), deleted_at);
         history::delete(entry);
         self.replaced = self.replaced.wrapping_add(1);
         // `EntryTrack::remove` uses wall-clock seconds directly. A rapid edit
@@ -996,6 +998,7 @@ impl VaultDocument {
         self.database
             .deleted_objects
             .insert(entry_id.uuid(), Some(deleted_at));
+        deleted::note(&mut self.database, [(entry_id.uuid(), record)]);
         self.refresh_snapshot();
         Ok(())
     }
@@ -1253,23 +1256,7 @@ impl VaultDocument {
     /// Returns the recycle-bin group id, creating one under the root if the
     /// database doesn't already have one set in `meta.recyclebin_uuid`.
     fn ensure_recycle_bin(&mut self) -> keepass::db::GroupId {
-        if let Some(id) = self.database.recycle_bin().map(|group| group.id()) {
-            if self.database.meta.recyclebin_enabled != Some(true) {
-                self.database.meta.recyclebin_enabled = Some(true);
-                self.database.meta.recyclebin_changed =
-                    Some(next_change_time([self.database.meta.recyclebin_changed]));
-            }
-            return id;
-        }
-        let mut root = self.database.root_mut();
-        let mut bin = root.add_group();
-        bin.name = RECYCLE_BIN.to_string();
-        let id = bin.id();
-        self.database.meta.recyclebin_enabled = Some(true);
-        self.database.meta.recyclebin_uuid = Some(id.uuid());
-        self.database.meta.recyclebin_changed =
-            Some(next_change_time([self.database.meta.recyclebin_changed]));
-        id
+        ensure_recycle_bin(&mut self.database)
     }
 
     /// Stands for a sync that brought `change`.
@@ -1308,6 +1295,26 @@ pub(crate) fn history_size_cap(db: &Database) -> Option<usize> {
         Some(n) if n < 0 => None,
         Some(n) => Some(n as usize),
     }
+}
+
+/// The trash of a vault, turned on or made if need be.
+pub(super) fn ensure_recycle_bin(database: &mut Database) -> GroupId {
+    if let Some(id) = database.recycle_bin().map(|group| group.id()) {
+        if database.meta.recyclebin_enabled != Some(true) {
+            database.meta.recyclebin_enabled = Some(true);
+            database.meta.recyclebin_changed =
+                Some(next_change_time([database.meta.recyclebin_changed]));
+        }
+        return id;
+    }
+    let mut root = database.root_mut();
+    let mut bin = root.add_group();
+    bin.name = RECYCLE_BIN.to_string();
+    let id = bin.id();
+    database.meta.recyclebin_enabled = Some(true);
+    database.meta.recyclebin_uuid = Some(id.uuid());
+    database.meta.recyclebin_changed = Some(next_change_time([database.meta.recyclebin_changed]));
+    id
 }
 
 /// Archive what an entry holds and move it. A move that fails has archived

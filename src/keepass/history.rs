@@ -21,7 +21,7 @@ use keepass::db::{
 use sha2::{Digest as _, Sha256};
 
 use super::document::history_cap;
-use super::merge::{Contents, history_version_digest};
+use super::merge::{Contents, Side, history_version_digest};
 
 /// A history with these versions, given from the oldest to the newest.
 fn history_of(versions: Vec<Entry>) -> History {
@@ -38,6 +38,40 @@ fn history_of(versions: Vec<Entry>) -> History {
 pub(crate) fn newest_first(entry: &Entry) -> impl Iterator<Item = &Entry> {
     let history = entry.history.iter();
     history.flat_map(|history| history.get_entries().iter().rev())
+}
+
+/// The same from the oldest on, as versions of a database: what their
+/// attachments and pictures are can be looked up there. In the order the list
+/// is going to have, also where nobody has put it right yet.
+pub(super) fn oldest_first<'a>(entry: &'a EntryRef<'_>) -> Vec<EntryRef<'a>> {
+    let versions = entry.history.as_ref().map_or(&[][..], |h| h.get_entries());
+    let order = order_of_a_reversed_list(versions, entry.times.last_modification);
+    let order = order.unwrap_or_else(|| (0..versions.len()).collect());
+    let versions = order.into_iter().filter_map(|at| entry.historical(at));
+    versions.collect()
+}
+
+/// Whether what an entry holds now on the side that loses is going to be among
+/// its earlier versions after a merge. `is_mixed` if what the other side holds
+/// becomes one as well.
+pub(super) fn would_stay(
+    [ours, theirs]: [&EntryRef<'_>; 2],
+    loses: Side,
+    is_mixed: bool,
+    [here, there]: &mut [Contents; 2],
+) -> bool {
+    let caps = [ours, theirs].map(|entry| history_cap(entry.database()).unwrap_or(usize::MAX));
+    let mut lists = [keys(ours, here), keys(theirs, there)];
+    let now = [key(ours, here), key(theirs, there)];
+    let lost = usize::from(loses == Side::Remote);
+    for side in 0..2 {
+        if side == lost || is_mixed {
+            lists[side].push(now[side]);
+        }
+    }
+    let limit = caps[0].min(caps[1]);
+    let united = unite_within(limit, &lists[0], &lists[1]);
+    united.iter().rev().take(limit).any(|key| *key == now[lost])
 }
 
 /// Take an entry out of the database and leave the record that it was deleted.
@@ -206,8 +240,27 @@ pub(crate) enum Settled {
     /// as it is.
     AsItWas(Option<History>),
     /// What each copy holds, ours first. The order follows after the merge,
-    /// when the vault has the limit it is going to have.
-    Together([Vec<Key>; 2]),
+    /// when the vault has the limit it is going to have. And when each version
+    /// was moved, because two copies of one version can say different things:
+    /// the later move counts, on every device.
+    Together([Vec<Key>; 2], Moved),
+}
+
+type Moved = HashMap<Key, Option<NaiveDateTime>>;
+
+/// When the versions behind these keys were moved, together with what is known
+/// already. Gives back whether that is news for one of them.
+fn note_moves(moved: &mut Moved, entry: &EntryRef<'_>, keys: &[Key]) -> bool {
+    let mut is_news = false;
+    for (key, version) in keys.iter().zip(earlier(entry)) {
+        let at = version.times.location_changed;
+        let known = moved.entry(*key).or_insert(at);
+        if *known < at {
+            *known = at;
+            is_news = true;
+        }
+    }
+    is_news
 }
 
 /// Settle the histories of the entries both copies hold, before the fork
@@ -256,8 +309,11 @@ pub(crate) fn settle(ours: &Database, theirs: &Database) -> Vec<(EntryId, Settle
         if our.history != their.history || !untouched || !earlier(our).all(same_contents) {
             let ours = keys(our, &mut our_contents);
             let theirs = keys(their, &mut their_contents);
-            if unite(&ours, &theirs) != ours || !untouched || ours.len() > limit {
-                return Settled::Together([ours, theirs]);
+            let mut moved = Moved::new();
+            note_moves(&mut moved, our, &ours);
+            let moved_since = note_moves(&mut moved, their, &theirs);
+            if unite(&ours, &theirs) != ours || !untouched || moved_since || ours.len() > limit {
+                return Settled::Together([ours, theirs], moved);
             }
         }
         Settled::AsItWas(our.history.clone())
@@ -282,12 +338,14 @@ pub(crate) fn apply(merged: &mut Database, histories: Vec<(EntryId, Settled)>) {
         let Some(mut entry) = merged.entry_mut(id) else {
             continue;
         };
-        let order = match settled {
+        let (order, moved) = match settled {
             Settled::AsItWas(history) => {
                 entry.history = history;
                 continue;
             }
-            Settled::Together([ours, theirs]) => unite_within(limit, &ours, &theirs),
+            Settled::Together([ours, theirs], moved) => {
+                (unite_within(limit, &ours, &theirs), moved)
+            }
         };
         let now = entry.as_ref();
         let found = keys(&now, &mut contents);
@@ -308,8 +366,14 @@ pub(crate) fn apply(merged: &mut Database, histories: Vec<(EntryId, Settled)>) {
             // The fork's list, which begins with the newest.
             (0..found.len()).rev().collect()
         };
-        let versions = places.into_iter().filter_map(|at| now.historical(at));
-        let versions = versions.map(|version| Entry::clone(&version)).collect();
+        let versions = places.into_iter().filter_map(|at| {
+            let version = now.historical(at)?;
+            let mut version = Entry::clone(&version);
+            let last = moved.get(&found[at]).copied().flatten();
+            version.times.location_changed = version.times.location_changed.max(last);
+            Some(version)
+        });
+        let versions = versions.collect();
         entry.history = Some(history_of(versions));
     }
 }
@@ -464,7 +528,10 @@ mod tests {
     fn a_version_that_is_not_there_costs_no_other() {
         let (mut db, id, mut order) = merged_by_the_fork(&[(1, "a"), (2, "b"), (3, "c")]);
         order[0].0 = made_in(8).expect("a time");
-        apply(&mut db, vec![(id, Settled::Together([order, Vec::new()]))]);
+        apply(
+            &mut db,
+            vec![(id, Settled::Together([order, Vec::new()], Moved::new()))],
+        );
         assert_eq!(notes(&db, id), ["a", "b", "c"]);
         db.meta.history_max_items = Some(2);
         enforce_limits(&mut db);
@@ -524,7 +591,10 @@ mod tests {
         ] {
             let (mut db, id, mut order) = merged_by_the_fork(&[(1, "a"), beyond, (3, "c")]);
             order.remove(1);
-            apply(&mut db, vec![(id, Settled::Together([order, Vec::new()]))]);
+            apply(
+                &mut db,
+                vec![(id, Settled::Together([order, Vec::new()], Moved::new()))],
+            );
             assert_eq!(notes(&db, id), kept, "{beyond:?}");
         }
     }
