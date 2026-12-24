@@ -1382,6 +1382,14 @@ pub(super) struct Contents {
     pictures: HashMap<CustomIconId, [u8; 32]>,
 }
 
+#[cfg(test)]
+impl Contents {
+    /// Nothing has been read yet.
+    pub(super) fn is_empty(&self) -> bool {
+        self.attachments.is_empty() && self.pictures.is_empty()
+    }
+}
+
 /// A digest over everything an archived version carries, matching what
 /// `entry_content_eq` compares for a current one.
 ///
