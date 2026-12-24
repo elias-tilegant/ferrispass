@@ -51,7 +51,7 @@ use crate::keepass::{Deleted, EntryField, FieldQuestion, SaveTrouble};
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::ds::components::main_window::{HangRoom, TileLetter};
-use crate::ui::vm::main::{EntryKey, ListKind};
+use crate::ui::vm::main::{EntryKey, ListKind, field_name};
 pub(super) use answer::Answer;
 use answer::Asked;
 use boxes::FieldBox;
@@ -344,7 +344,10 @@ impl Editor {
             })
             .collect();
         for shown in self.lines.iter().flatten() {
-            let label = SharedString::from(shown.slot.label.clone());
+            let label = match shown.number {
+                Some(_) => field_name(&shown.slot.label),
+                None => shown.slot.label.clone().into(),
+            };
             let known = self
                 .labels
                 .iter_mut()

@@ -30,7 +30,7 @@ use crate::ui::ds::components::main_window::{
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
-use crate::ui::vm::main::role_word;
+use crate::ui::vm::main::{field_name, file_name, role_word};
 use crate::ui::widgets::secret_input::SecretInput;
 use crate::{tp, tr};
 
@@ -347,6 +347,7 @@ impl Form<'_> {
         let files = self.editor.session.files();
         let at = files.iter().position(|known| known.name() == file);
         let size = at.map(|at| size_text(files[at].size()));
+        let called = file_name(file);
         let id = at.unwrap_or_default();
         let size = div()
             .flex_none()
@@ -359,13 +360,13 @@ impl Form<'_> {
             .items_center()
             .gap(u(dimension::SPACE_8))
             .text_style(TextStyle::Body)
-            .child(div().min_w(gpui::px(0.)).truncate().child(file.to_string()))
+            .child(div().min_w(gpui::px(0.)).truncate().child(called.clone()))
             .child(size);
         let slot = shown.slot.clone();
         let removes = Tool::new(
             ("edit-remove-file", id),
             FpIcon::Close,
-            tr!("main.edit.remove", field = file),
+            tr!("main.edit.remove", field = called),
         )
         .on_click(self.click_in_a_line(move |main, window, cx| {
             main.remove_file(&slot, window, cx);
@@ -425,10 +426,7 @@ impl Form<'_> {
             return row;
         };
         // VoiceOver calls the value what the person called it.
-        let label: SharedString = match shown.slot.label.trim() {
-            "" => tr!("editor.label.own_field"),
-            name => name.to_string().into(),
-        };
+        let label = field_name(&shown.slot.label);
         let (at_name, at_value) = self.own_marks(shown, &editor.text(&key));
         let Some(state) = name_box.line() else {
             return row;

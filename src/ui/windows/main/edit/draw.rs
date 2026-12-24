@@ -29,7 +29,7 @@ use crate::ui::ds::components::main_window::{
     RemovedField, SaveButton, SaysRoom, VaultMark,
 };
 use crate::ui::ds::icons::FpIcon;
-use crate::ui::vm::main::{DetailVm, ListKind, Page};
+use crate::ui::vm::main::{DetailVm, ListKind, Page, field_name, file_name, folder_name};
 use crate::ui::vm::question_text;
 use crate::ui::windows::main::list::tile;
 use crate::ui::windows::main::on;
@@ -515,7 +515,7 @@ impl Form<'_> {
                 .current(folders.top == current)
         });
         let of_folders = folders.folders.iter().filter(|_| !names).map(|folder| {
-            let name = folder.name.clone();
+            let name = folder_name(&folder.name);
             let choice = if searches {
                 let marked = found_in(&name, &query);
                 PlaceChoice::found(name, marked, folder.inside.clone())
@@ -646,7 +646,7 @@ impl Form<'_> {
                 (FormField::File(name), _) => {
                     files_left -= 1;
                     note = kept.clone().filter(|_| files_left == 0);
-                    tr!("main.edit.removed_one", name = name)
+                    tr!("main.edit.removed_one", name = file_name(name))
                 }
                 _ => tr!("main.edit.removed"),
             };
@@ -704,7 +704,7 @@ impl Editor {
         match field {
             FormField::Entry(EntryField::Title) => tr!("main.edit.name"),
             FormField::Entry(EntryField::Folder) => tr!("main.edit.place_name"),
-            FormField::Entry(EntryField::Extra(name)) if !name.is_empty() => name.clone().into(),
+            FormField::Entry(EntryField::Extra(name)) => field_name(name),
             FormField::Entry(EntryField::Notes) => tr!("editor.label.notes"),
             FormField::Entry(EntryField::Username) => tr!("editor.label.user"),
             FormField::Entry(EntryField::Password) => tr!("editor.label.password"),
@@ -732,7 +732,7 @@ impl MainView {
         if id == root.id {
             return None;
         }
-        find(root, id).map(|name| name.to_string().into())
+        find(root, id).map(folder_name)
     }
 }
 

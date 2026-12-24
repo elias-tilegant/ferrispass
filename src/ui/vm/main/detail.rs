@@ -202,7 +202,7 @@ impl CustomKey {
 
     /// What the page calls the field.
     pub fn label(&self) -> SharedString {
-        label_of(&self.key)
+        field_name(&self.key)
     }
 }
 
@@ -737,14 +737,19 @@ fn label_elsewhere(key: &str) -> SharedString {
         KEY_INSTANCE => tr!("glossary.system_number"),
         KEY_CLIENT => tr!("glossary.sap_client"),
         KEY_REMOTE_CLIENT => tr!("editor.label.app"),
-        _ => label_of(key),
+        _ => field_name(key),
     }
 }
 
-/// What the page calls a field somebody added. A name can be empty or have
+/// What the window calls a field somebody added. A name can be empty or have
 /// nothing in it that shows, and a line without a name cannot be drawn.
-fn label_of(key: &str) -> SharedString {
+pub fn field_name(key: &str) -> SharedString {
     names::some_name(key).unwrap_or_else(|| tr!("main.field.unnamed"))
+}
+
+/// The same for a file.
+pub fn file_name(name: &str) -> SharedString {
+    names::some_name(name).unwrap_or_else(|| tr!("editor.label.file"))
 }
 
 /// The user SAP GUI signs in with, where `SAP_USER` names another one than
@@ -890,7 +895,7 @@ fn fields(
         };
         fields.push(FieldVm::new(
             FieldId::Custom(field.key.as_str().into()),
-            label_of(&field.key),
+            field_name(&field.key),
             value,
         ));
     }
