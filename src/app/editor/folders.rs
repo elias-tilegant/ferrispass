@@ -39,11 +39,16 @@ fn in_a_line(names: &[&str]) -> String {
     const MOST: usize = 1_000;
     let mut line = String::new();
     for (at, name) in names.iter().enumerate() {
-        line.push_str(if at == 0 { "" } else { ", " });
+        let between = if at == 0 { "" } else { ", " };
+        let room = MOST.saturating_sub(line.len() + between.len());
         // A line that was cut keeps the room of the whole one.
-        let fits = name.floor_char_boundary(MOST.saturating_sub(line.len()));
-        line.push_str(&name[..fits]);
-        if fits < name.len() {
+        let fits = name.floor_char_boundary(room);
+        let is_whole = room > 0 && fits == name.len();
+        if is_whole || fits > 0 {
+            line.push_str(between);
+            line.push_str(&name[..fits]);
+        }
+        if !is_whole {
             line.push('\u{2026}');
             break;
         }

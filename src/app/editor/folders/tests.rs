@@ -73,6 +73,34 @@ fn folders_with_long_names_do_not_fill_the_memory() {
     assert!(deep.inside.starts_with('\u{c4}') && deep.inside.ends_with('\u{2026}'));
 }
 
+/// Folders need no name, and a line that is full takes no more of them.
+#[test]
+fn a_full_line_ends() {
+    let long = "a".repeat(1_000);
+    let commas = in_a_line(&[""; 10_000]);
+    assert!(commas.len() <= 1_003 && commas.ends_with('\u{2026}'));
+    for (names, line) in [
+        (vec![&*long], long.clone()),
+        (vec![&long, "b"], format!("{long}\u{2026}")),
+        (vec![&long, ""], format!("{long}\u{2026}")),
+        (vec![&long[..998], "b"], format!("{}\u{2026}", &long[..998])),
+        (vec![&long[..997], "b"], format!("{}, b", &long[..997])),
+        (
+            vec![&long[..997], "bc"],
+            format!("{}, b\u{2026}", &long[..997]),
+        ),
+        // Half of a letter is none.
+        (
+            vec![&long[..997], "\u{e4}"],
+            format!("{}\u{2026}", &long[..997]),
+        ),
+        (vec!["", "North", ""], ", North, ".into()),
+        (vec![], String::new()),
+    ] {
+        assert_eq!(in_a_line(&names), line);
+    }
+}
+
 #[test]
 fn a_result_says_what_it_is_in() {
     let test = || vec![folder("Test systems", vec![])];
