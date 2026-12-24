@@ -28,8 +28,7 @@ use crate::app::kinds::{KEY_REMOTE_CLIENT, Sid};
 use crate::domain::web_address::{self, Unreadable};
 use crate::domain::{CustomField, FaviconImage, VaultEntry, field, said, whole as looked_at};
 use crate::i18n::fmt;
-use crate::keepass::SaveTrouble;
-use crate::keepass::VersionPart;
+use crate::keepass::{FileNames, SaveTrouble, VersionPart};
 use crate::launch::sap::{
     KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_USER, client_of, refusal, user_field,
 };
@@ -406,8 +405,7 @@ pub(super) struct Around {
     pub vault: SharedString,
     /// How long a one-time code of the entry holds, if it has a readable one.
     pub code_period: Option<Duration>,
-    /// The names of its files.
-    pub files: Vec<String>,
+    pub files: FileNames,
 }
 
 pub(super) fn build(
@@ -448,7 +446,11 @@ pub(super) fn build(
         line,
         facts: facts(entry, &shown, &whole.url, &around.files),
         notes: names::notes(&whole.notes),
-        changed: entry.times.changed_at.map(|at| when(&at, &around.now)),
+        changed: match entry.times.changed_at {
+            Some(at) => Some(when(&at, &around.now)),
+            // The way to the earlier versions is on that line.
+            None => (entry.times.earlier_versions > 0).then(|| tr!("versions.no_date")),
+        },
         earlier_versions: (entry.times.earlier_versions > 0)
             .then(|| tp!("main.facts.earlier_versions", entry.times.earlier_versions)),
     }
@@ -1010,7 +1012,7 @@ fn worded(
 /// left out: the page says neither what it is nor that it is protected here,
 /// since signing in works all the same. One that is hidden although the vault
 /// does not say so has a line among the fields.
-fn facts(entry: &Indexed, shown: &VaultEntry, url: &str, files: &[String]) -> Vec<Fact> {
+fn facts(entry: &Indexed, shown: &VaultEntry, url: &str, files: &FileNames) -> Vec<Fact> {
     let of = |key: &str| names::some_name(&field(&shown.custom_fields, key)?.value);
     let mut facts = Vec::new();
     match entry.kind {

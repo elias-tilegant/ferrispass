@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use gpui::ElementId;
+use gpui::{ElementId, MouseClickEvent, MouseDownEvent};
 
 use super::super::versions::line_id;
 use super::unseen::Dice;
@@ -45,6 +45,35 @@ fn keeps_no_versions(database: &mut Database) {
     database.meta.history_max_items = Some(0);
 }
 
+fn keeps_many_versions(database: &mut Database) {
+    change_entry(database, "Bookshop", |mut entry| {
+        let mut history = ::keepass::db::History::default();
+        let mut was = (*entry).clone();
+        was.history = None;
+        for at in 0..5_000 {
+            was.set_protected(fields::PASSWORD, format!("pw-{at}"));
+            history.add_entry(was.clone());
+        }
+        entry.history = Some(history);
+    });
+}
+
+fn by_key() -> ClickEvent {
+    ClickEvent::Keyboard(gpui::KeyboardClickEvent::default())
+}
+
+/// The button of the mouse goes down now, the `count`th time in a row, and
+/// this is the click it makes.
+fn by_mouse(view: &mut MainView, count: usize, cx: &gpui::App) -> ClickEvent {
+    let down = MouseDownEvent {
+        click_count: count,
+        ..MouseDownEvent::default()
+    };
+    let now = cx.background_executor().now();
+    view.presses.mouse_down(&down, now, None);
+    ClickEvent::Mouse(MouseClickEvent::default())
+}
+
 fn new_password(database: &mut Database) {
     change_entry(database, "Bookshop", |mut entry| {
         append_version(&mut entry);
@@ -55,7 +84,8 @@ fn new_password(database: &mut Database) {
 impl App {
     /// `None` on the page of the entry, `Some(None)` on the list.
     fn on_versions(&self, cx: &mut TestAppContext) -> Option<Option<usize>> {
-        self.view.read_with(cx, |view, _| view.vm.shown_versions())
+        let shown = self.view.read_with(cx, |view, _| view.vm.shown_versions());
+        shown.map(|(open, _)| open)
     }
 
     fn list_len(&self, cx: &mut TestAppContext) -> usize {
@@ -484,6 +514,109 @@ fn the_keyboard_stays_on_the_page_when_a_sync_changes_it(cx: &mut TestAppContext
     assert!(app.list_has_the_keyboard(cx), "nothing is left there");
 }
 
+/// The same while the list is open. The row the keyboard was on is another
+/// version now or none, so it begins at the top, where the reason stands.
+#[gpui::test]
+fn a_list_that_changes_begins_again(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.the_sync_does(cx, keeps_many_versions);
+    app.open_the_list(cx);
+    app.keys(cx, "tab");
+    app.with(cx, |view, window, cx| {
+        view.more_versions(&by_key(), window, cx);
+    });
+    let scrolled = |cx: &mut TestAppContext, to: Option<f32>| {
+        app.view.read_with(cx, |view, cx| {
+            let scroll = view.page_pane.read(cx).scroll_handle().clone();
+            if let Some(to) = to {
+                scroll.set_offset(gpui::point(px(0.), px(-to)));
+            }
+            scroll.offset().y
+        })
+    };
+    assert_eq!(scrolled(cx, Some(400.)), px(-400.));
+    app.the_sync_does(cx, |database| {
+        change_entry(database, "Bookshop", |mut entry| entry.history = None);
+        new_password(database);
+    });
+    assert_eq!(app.list_len(cx), 1);
+    assert_eq!(scrolled(cx, None), px(0.));
+    app.tap(cx, "enter");
+    assert_eq!(app.on_versions(cx), Some(None), "nobody has seen it yet");
+    app.wait(cx, A_MOMENT);
+    app.tap(cx, "enter");
+    assert_eq!(app.on_versions(cx), Some(Some(0)));
+}
+
+/// The versions went before the press on the way to them arrived. There is
+/// nothing to open, and the keyboard is not left on what is gone.
+#[gpui::test]
+fn no_list_opens_when_there_is_none_any_more(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    let key = app.pick(cx, "Bookshop");
+    app.wait(cx, A_MOMENT);
+    app.with(cx, |view, window, cx| {
+        let way_in = view.page_pane.read(cx).versions.way_in.clone();
+        window.focus(&way_in, cx);
+    });
+    app.the_sync_brings(cx, |database| {
+        change_entry(database, "Bookshop", |mut entry| entry.history = None);
+    });
+    app.with(cx, |view, window, cx| {
+        view.open_versions(&by_key(), &key, window, cx);
+    });
+    assert_eq!(app.on_versions(cx), None);
+    assert!(app.list_has_the_keyboard(cx));
+}
+
+/// The menu of a folder lies over the page, and a sync takes it away. The
+/// click that was for a row of it brings nothing back.
+#[gpui::test]
+fn a_click_for_a_menu_that_went_brings_nothing_back(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.the_sync_does(cx, |database| {
+        database.root_mut().add_group().name = "Old things".into();
+    });
+    app.lock_screen_is_gone(cx);
+    let row = app.place_of(cx, "Old things");
+    app.open_a_version(cx, 1);
+    app.right_click(cx, row);
+    assert!(app.menu_is_open(cx));
+    app.the_sync_takes(cx, "Old things");
+    assert!(!app.menu_is_open(cx));
+    app.click_on(cx, "fp-main-action");
+    assert_eq!(app.on_versions(cx), Some(Some(1)), "nothing came back");
+    app.wait(cx, A_MOMENT);
+    app.click_on(cx, "fp-main-action");
+    assert_eq!(app.on_versions(cx), None, "a moment later it does");
+}
+
+/// The question whether to delete the entry for good is not there beside its
+/// versions. It ends, so Escape goes back and answers nothing.
+#[gpui::test]
+fn the_question_about_deleting_ends_with_the_page(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    let key = app.pick(cx, "Bookshop");
+    app.with(cx, |view, window, cx| view.delete_shown(window, cx));
+    app.with(cx, |view, window, cx| {
+        view.go_to(Place::Trash, window, cx);
+        view.pick(&key, window, cx);
+        view.run(&key, crate::ui::vm::main::Does::DeleteForever, window, cx);
+    });
+    app.wait(cx, A_MOMENT);
+    let asks =
+        |cx: &mut TestAppContext| app.view.read_with(cx, |view, _| view.asks_to_delete(&key));
+    assert!(asks(cx));
+    app.with(cx, |view, window, cx| {
+        view.open_versions(&ClickEvent::default(), &key, window, cx);
+    });
+    assert_eq!(app.on_versions(cx), Some(None));
+    assert!(!asks(cx));
+    app.keys(cx, "escape");
+    assert_eq!(app.on_versions(cx), None, "one step back");
+    assert!(!asks(cx), "and it is not asked again");
+}
+
 // ------------------------------------------------------- bringing back --
 
 #[gpui::test]
@@ -519,6 +652,34 @@ fn a_late_press_brings_nothing_back(cx: &mut TestAppContext) {
     });
     assert_eq!(app.on_versions(cx), Some(None), "the list, anew");
     assert!(app.password_of_today(cx, &key).as_deref() == Some("pw-of-another-mac"));
+}
+
+/// The vault refuses, because the entry is another one than the page knows.
+/// The list comes anew. The keyboard goes there with it, and no press counts
+/// before somebody has seen it.
+#[gpui::test]
+fn what_is_refused_leads_to_the_list(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    let key = app.open_a_version(cx, 1);
+    app.keys(cx, "tab");
+    app.with(cx, |view, window, cx| {
+        let line = view.page_pane.read(cx).line_focus(&FieldId::Password);
+        window.focus(&line.expect("the line").clone(), cx);
+    });
+    app.state.update(cx, |state, _| {
+        let document = state.document_for_test();
+        document.changed_unheard_for_test(new_password);
+    });
+    app.with(cx, |view, window, cx| {
+        view.bring_back(&by_key(), window, cx);
+    });
+    assert_eq!(app.on_versions(cx), Some(None));
+    assert!(app.password_of_today(cx, &key).as_deref() != Some(PASSWORDS[1]));
+    app.tap(cx, "enter");
+    assert_eq!(app.on_versions(cx), Some(None), "nobody has seen it yet");
+    app.wait(cx, A_MOMENT);
+    app.tap(cx, "enter");
+    assert_eq!(app.on_versions(cx), Some(Some(0)), "the first row has it");
 }
 
 /// The same with changes, versions and presses in any order: what comes back
@@ -711,26 +872,36 @@ fn a_version_says_that_it_shows_not_all(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_long_list_comes_in_parts(cx: &mut TestAppContext) {
     let app = open(cx, with_versions());
-    app.the_sync_does(cx, |database| {
-        change_entry(database, "Bookshop", |mut entry| {
-            let mut history = ::keepass::db::History::default();
-            let mut was = (*entry).clone();
-            was.history = None;
-            for at in 0..5_000 {
-                was.set_protected(fields::PASSWORD, format!("pw-{at}"));
-                history.add_entry(was.clone());
-            }
-            entry.history = Some(history);
-        });
-    });
+    app.the_sync_does(cx, keeps_many_versions);
     app.open_the_list(cx);
     assert_eq!(app.list_len(cx), 100);
     app.keys(cx, "tab");
     app.with(cx, |view, window, cx| {
-        let click = ClickEvent::Keyboard(gpui::KeyboardClickEvent::default());
-        view.more_versions(&click, window, cx);
+        view.more_versions(&by_key(), window, cx);
     });
     assert_eq!(app.list_len(cx), 200);
     app.tap(cx, "enter");
     assert_eq!(app.on_versions(cx), Some(Some(100)));
+}
+
+/// The first new row comes up where the verb was. The second half of a double
+/// click does not open it.
+#[gpui::test]
+fn a_double_click_on_more_opens_no_version(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.the_sync_does(cx, keeps_many_versions);
+    app.open_the_list(cx);
+    app.with(cx, |view, window, cx| {
+        let click = by_mouse(view, 1, cx);
+        view.more_versions(&click, window, cx);
+    });
+    assert_eq!(app.list_len(cx), 200);
+    for (counts, open) in [(false, Some(None)), (true, Some(Some(100)))] {
+        app.with(cx, |view, window, cx| {
+            let click = by_mouse(view, 2, cx);
+            view.open_version(&click, 100, window, cx);
+        });
+        assert_eq!(app.on_versions(cx), open, "after a moment: {counts}");
+        app.wait(cx, A_MOMENT);
+    }
 }

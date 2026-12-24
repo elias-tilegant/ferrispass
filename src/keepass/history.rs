@@ -122,45 +122,60 @@ pub(crate) fn place_of(entry: &Entry, number: usize) -> Option<usize> {
 }
 
 /// Archive what an entry holds now, before it gets back what its earlier
-/// version `number` holds. In a history that is full that version makes room,
-/// and not the oldest: the entry holds the same from then on, all but where it
-/// is found, so nothing is gone.
+/// version `number` holds.
 pub(crate) fn archive_before_bringing_back(entry: &mut EntryMut<'_>, number: usize) {
-    let at = place_of(entry, number);
+    let stay = stay_when_brought_back(&entry.as_ref(), number);
     append(entry);
-    let cap = history_cap(entry.as_ref().database());
+    let Some((_, stay)) = stay else {
+        return;
+    };
     let earlier = entry.history.take().unwrap_or_default();
-    let mut versions = earlier.get_entries().clone();
-    if let Some(at) = at.filter(|_| cap.is_some_and(|cap| versions.len() > cap)) {
-        versions.remove(at);
-    }
-    entry.history = Some(history_of(versions));
-    keep_the_newest(entry, &mut Contents::default());
+    let versions = earlier.get_entries();
+    let versions = stay.into_iter().filter_map(|at| versions.get(at).cloned());
+    entry.history = Some(history_of(versions.collect()));
 }
 
 /// What [`archive_before_bringing_back`] lets go of because of the limit of
 /// the vault: whether what the entry holds now, and how many of the other
-/// versions. A second copy of a version is no loss.
+/// versions. What is still there in another version is not lost, nor what the
+/// entry is going to hold.
 pub(crate) fn lost_by_bringing_back(entry: &EntryRef<'_>, number: usize) -> (bool, usize) {
-    let Some(cap) = history_cap(entry.database()) else {
+    let Some((versions, stay)) = stay_when_brought_back(entry, number) else {
         return (false, 0);
     };
-    let loses_now = cap == 0;
-    let held = entry.history.as_ref().map_or(0, |h| h.get_entries().len());
-    // The one that is brought back goes, and what the entry holds comes.
-    let over = held.saturating_sub(cap);
-    if over == 0 {
-        return (loses_now, 0);
-    }
+    let now = versions.len() - 1;
+    let brought_back = place_of(entry, number).map(|at| versions[at].1);
+    let there = stay.iter().map(|at| versions[*at].1);
+    let there: HashSet<_> = there.chain(brought_back).chain([versions[now].1]).collect();
+    let lost = versions.iter().map(|version| version.1);
+    let lost: HashSet<_> = lost.filter(|held| !there.contains(held)).collect();
+    (!stay.contains(&now), lost.len())
+}
+
+/// The versions of an entry with what it holds now as the last one, and the
+/// places of those that stay when it gets back what version `number` holds.
+/// `None` if all of them do.
+///
+/// In a history that is full that version makes room, with every other one
+/// that holds the same, and not the oldest: the entry holds it from then on,
+/// all but where it is found, so nothing is gone.
+fn stay_when_brought_back(entry: &EntryRef<'_>, number: usize) -> Option<(Vec<Key>, Vec<usize>)> {
+    let cap = history_cap(entry.database())?;
+    let earlier = entry.history.as_ref().map_or(0, |h| h.get_entries().len());
+    let mut over = (earlier + 1).checked_sub(cap).filter(|over| *over > 0)?;
     let mut contents = Contents::default();
-    let mut others = keys(entry, &mut contents);
-    if let Some(at) = place_of(entry, number) {
-        others.remove(at);
-    }
-    others.push(key(entry, &mut contents));
-    let copies = others.len() - others.iter().collect::<HashSet<_>>().len();
-    let older = over.saturating_sub(copies + usize::from(loses_now));
-    (loses_now, older)
+    let mut versions = keys(entry, &mut contents);
+    versions.push(key(entry, &mut contents));
+    let back = place_of(entry, number).map(|at| versions[at].1);
+    let mut stay: Vec<usize> = (0..versions.len()).collect();
+    stay.retain(|at| {
+        let goes = over > 0 && Some(versions[*at].1) == back;
+        over -= usize::from(goes);
+        !goes
+    });
+    let left: Vec<Key> = stay.iter().map(|at| versions[*at]).collect();
+    let stay = newest(&left, cap).into_iter().map(|at| stay[at]).collect();
+    Some((versions, stay))
 }
 
 /// What tells an entry with all its earlier versions from the same one after
@@ -184,9 +199,7 @@ pub(crate) fn enforce_limits(db: &mut Database) {
     db.foreach_entry_mut(|mut entry| keep_the_newest(&mut entry, &mut contents));
 }
 
-/// Drop as many as are over the vault's `HistoryMaxItems`: first second copies
-/// of a version, which merges up to 0.9.5 left behind, then the ones at the
-/// front.
+/// Drop as many as are over the vault's `HistoryMaxItems`.
 // ponytail: HistoryMaxSize (byte cap) is not enforced, only the item count;
 // add it if vaults with huge notes/attachment history show up in practice.
 fn keep_the_newest(entry: &mut EntryMut<'_>, contents: &mut Contents) {
@@ -195,20 +208,24 @@ fn keep_the_newest(entry: &mut EntryMut<'_>, contents: &mut Contents) {
     let Some(cap) = history_cap(now.database()).filter(|cap| held > *cap) else {
         return;
     };
-    let mut seen = HashSet::new();
-    let mut only_copy: Vec<bool> = keys(&now, contents)
-        .into_iter()
-        .rev()
-        .map(|key| seen.insert(key))
-        .collect();
-    only_copy.reverse();
-    let mut places: Vec<usize> = (0..held).collect();
-    places.sort_by_key(|at| only_copy[*at]);
-    let mut kept = places.split_off(held - cap);
-    kept.sort_unstable();
+    let kept = newest(&keys(&now, contents), cap);
     let versions = kept.into_iter().filter_map(|at| now.historical(at));
     let versions = versions.map(|version| Entry::clone(&version)).collect();
     entry.history = Some(history_of(versions));
+}
+
+/// The places of the versions that stay where a vault keeps `cap` of them:
+/// first second copies go, which merges up to 0.9.5 left behind, then the ones
+/// at the front.
+fn newest(versions: &[Key], cap: usize) -> Vec<usize> {
+    let mut seen = HashSet::new();
+    let mut only_copy: Vec<bool> = versions.iter().rev().map(|key| seen.insert(key)).collect();
+    only_copy.reverse();
+    let mut places: Vec<usize> = (0..versions.len()).collect();
+    places.sort_by_key(|at| only_copy[*at]);
+    let mut kept = places.split_off(versions.len().saturating_sub(cap));
+    kept.sort_unstable();
+    kept
 }
 
 /// What tells one version of an entry from every other: the second it was

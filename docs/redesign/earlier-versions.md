@@ -30,10 +30,10 @@ It looks like the page of the entry: its title and icon of then, the same lines 
 
 `VaultDocument::bring_back` writes what the version holds onto the entry: title, user, password, address, notes, own fields, one-time key, passkey, expiry, files, tags, icon, Auto-Type, colors and the data of other programs. The folder stays, because a version remembers one that can be gone by now. The star stays like it: both say where the entry is found, and who wants an old password back does not want to lose it from the favorites. So the list can name the star, and the page never does. A version that differs in nothing else has no button. The marks of FerrisPass stay too: they say something about the entry of today.
 
-- The entry as it is becomes the newest earlier version first, so nothing is lost and the same way leads back. In a list that is full, the version that comes back makes room and not the oldest.
+- The entry as it is becomes the newest earlier version first, so nothing is lost and the same way leads back. In a list that is full, the version that comes back makes room, with every copy of it, and not the oldest.
 - The page says before the click what will change, and when the vault keeps fewer versions than there are, how many go.
 - A vault that keeps no earlier versions would lose the entry as it is. The button ends in "…" there, and the first press asks. The answer counts once the question has been on the screen for 300 ms.
-- `HistorySeen` is a digest of the entry with all its versions. It is read with the list and compared before anything is written. After a sync or any other change of the entry nothing is written, the list is there anew and says why. A change of another entry disturbs nothing.
+- `HistorySeen` is a digest of the entry with all its versions. It is read with the list and compared before anything is written. After a sync or any other change of the entry nothing is written, the list is there anew and says why. A change of another entry disturbs nothing. When only the limit of the vault changes, the page says the new thing, and a press counts once it was there for a moment.
 - In the trash the versions can be read. The page says that the entry has to be restored first.
 - With a password that comes back, the reminder that the new one still has to be changed somewhere is over.
 

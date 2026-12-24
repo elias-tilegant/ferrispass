@@ -49,8 +49,8 @@ pub use health::{
 pub(crate) use master_key::{KeyNumber, NewKey, is_wrong_key, open_with_one_of};
 pub(crate) use open_steps::OpenSince;
 pub use versions::{
-    BroughtBack, Costs, Difference, EntryVersion, EntryVersions, HistorySeen, VersionPart,
-    WholeVersion,
+    BroughtBack, Costs, Difference, EntryVersion, EntryVersions, FileNames, HistorySeen,
+    VersionPart, WholeVersion,
 };
 
 /// Tag we use to mark favourites. Compared case-insensitively on read so
@@ -1265,6 +1265,12 @@ impl VaultDocument {
     pub(crate) fn synced_for_test(&mut self, change: impl FnOnce(&mut Database)) {
         change(&mut self.database);
         self.refresh_snapshot();
+    }
+
+    /// Stands for one that nobody has heard of yet.
+    #[cfg(test)]
+    pub(crate) fn changed_unheard_for_test(&mut self, change: impl FnOnce(&mut Database)) {
+        change(&mut self.database);
     }
 
     fn refresh_snapshot(&mut self) {
