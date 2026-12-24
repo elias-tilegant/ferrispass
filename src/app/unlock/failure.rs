@@ -9,7 +9,7 @@ use std::io::{ErrorKind, Read as _};
 use std::path::Path;
 
 use keepass::db::DatabaseOpenError;
-use keepass::error::DatabaseKeyError;
+use keepass::error::{DatabaseKeyError, LimitError};
 
 use crate::keepass::limits::{self, KdfCost, LimitExceeded};
 
@@ -18,10 +18,10 @@ use crate::keepass::limits::{self, KdfCost, LimitExceeded};
 pub enum UnlockFailure {
     /// Unlock was pressed with neither a password nor a key file.
     NothingEntered,
-    /// The typed password does not fit, or the file is damaged: a wrong
-    /// password fails before anything is parsed, so nothing here can tell
-    /// the two apart. `key_file`: a key file was part of the attempt, and
-    /// may be what does not fit.
+    /// The typed password does not fit, or the start of the file is damaged:
+    /// the password is checked against that, so nothing here can tell the two
+    /// apart. `key_file`: a key file was part of the attempt, and may be what
+    /// does not fit.
     WrongPassword { key_file: bool },
     /// Touch ID gave the saved password, and it no longer fits.
     SavedPassword,
@@ -40,6 +40,8 @@ pub enum UnlockFailure {
     NotAllowed,
     /// The file ends too early.
     Incomplete,
+    /// The file is damaged. If it got as far as the password, that one fits.
+    Damaged,
     /// A KeePass format FerrisPass does not read.
     Format,
     /// The file is no KeePass file.
@@ -70,34 +72,31 @@ impl UnlockFailure {
                 | DatabaseKeyError::Xml(_)
                 | DatabaseKeyError::InvalidKeyFile,
             ) => Self::KeyFile,
-            // A wrong password surfaces as a key, cryptography or format
-            // error, depending on where the mismatch lands.
-            DatabaseOpenError::Key(_)
-            | DatabaseOpenError::Cryptography(_)
-            | DatabaseOpenError::Format(_) => Self::WrongPassword {
+            DatabaseOpenError::Key(_) => Self::WrongPassword {
                 key_file: keyfile.is_some(),
             },
+            // All of these come from the header, or after the password was
+            // right.
+            DatabaseOpenError::Cryptography(_) | DatabaseOpenError::Format(_) => Self::Damaged,
             // FerrisPass reads KDBX 3. What it does not read is the format
             // from before KeePass 2, and a version that does not parse.
             DatabaseOpenError::UnsupportedVersion | DatabaseOpenError::VersionParse(_) => {
                 Self::Format
             }
             DatabaseOpenError::UnexpectedEof => Self::Incomplete,
-            DatabaseOpenError::Io(io) => {
-                if limits::confirmation_required(error).is_some() {
-                    return Self::CostQuestion;
-                }
-                if let Some(limit) = limits::limit_exceeded(error) {
-                    return Self::Limit(limit);
-                }
-                match io.kind() {
-                    ErrorKind::InvalidData => Self::NotAVault,
-                    _ if key_file_unreadable() => Self::KeyFile,
-                    ErrorKind::NotFound => Self::FileMissing,
-                    ErrorKind::PermissionDenied => Self::NotAllowed,
-                    ErrorKind::UnexpectedEof => Self::Incomplete,
-                    _ => Self::Unreadable,
-                }
+            _ if let Some(limit) = limits::limit_exceeded(error) => Self::Limit(limit),
+            _ if limits::confirmation_required(error).is_some() => Self::CostQuestion,
+            DatabaseOpenError::Io(io) => match io.kind() {
+                ErrorKind::InvalidData => Self::NotAVault,
+                _ if key_file_unreadable() => Self::KeyFile,
+                ErrorKind::NotFound => Self::FileMissing,
+                ErrorKind::PermissionDenied => Self::NotAllowed,
+                ErrorKind::UnexpectedEof => Self::Incomplete,
+                _ => Self::Unreadable,
+            },
+            // The limits above.
+            DatabaseOpenError::Limit(LimitError::TooLarge | LimitError::TooDeep) => {
+                Self::Unreadable
             }
         }
     }
@@ -172,6 +171,30 @@ mod tests {
         );
         assert_eq!(of(io(ErrorKind::InvalidData)), UnlockFailure::NotAVault);
         assert_eq!(of(io(ErrorKind::TimedOut)), UnlockFailure::Unreadable);
+    }
+
+    /// Typing the password once more is no help here.
+    #[test]
+    fn a_damaged_file_is_not_a_wrong_password() {
+        // A header with a field that does not exist.
+        let file = b"\x03\xd9\xa2\x9a\x67\xfb\x4b\xb5\0\0\x04\0\xff\0\0\0\0";
+        let key = keepass::DatabaseKey::new().with_password("test");
+        let error = keepass::Database::parse(file, key).expect_err("no vault");
+        assert!(matches!(error, DatabaseOpenError::Format(_)), "{error:?}");
+        assert_eq!(of(error), UnlockFailure::Damaged);
+    }
+
+    /// Restoring a backup would not help, and neither would the password.
+    #[test]
+    fn a_vault_that_is_too_large_is_not_damaged() {
+        for (limit, expected) in [
+            (LimitError::TooLarge, LimitExceeded::Contents),
+            (LimitError::TooDeep, LimitExceeded::Depth),
+        ] {
+            let failure = of(DatabaseOpenError::Limit(limit));
+            assert_eq!(failure, UnlockFailure::Limit(expected));
+            assert!(failure.is_about_the_vault());
+        }
     }
 
     /// The library reports both missing files with one error. With the vault

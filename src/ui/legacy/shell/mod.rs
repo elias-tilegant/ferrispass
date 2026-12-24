@@ -394,10 +394,7 @@ impl AppShell {
                 let (current_id, vault, editor_is_open, covered) = {
                     let state = state.read(cx);
                     (
-                        state
-                            .vault_browser()
-                            .and_then(|b| b.selected_entry)
-                            .map(|e| e.id),
+                        state.vault_browser().and_then(|b| b.selected_entry_id),
                         state.vault_on_screen(),
                         matches!(
                             state.overlay(),

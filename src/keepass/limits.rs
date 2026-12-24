@@ -3,6 +3,7 @@ use std::io::{self, ErrorKind};
 use std::sync::{PoisonError, RwLock};
 
 use keepass::db::DatabaseOpenError;
+use keepass::error::LimitError;
 use serde::{Deserialize, Serialize};
 
 pub(crate) const MAX_KDBX_BYTES: u64 = 250_000_000;
@@ -126,8 +127,9 @@ pub fn confirmation_required(error: &DatabaseOpenError) -> Option<KdfCost> {
 }
 
 /// A limit no answer of the user lifts, carried inside the `io::Error` like
-/// [`KdfConfirmationRequired`]. The CLI prints the text; the lock screen
-/// says it in its own words.
+/// [`KdfConfirmationRequired`]. The library has the last two of its own, for
+/// what comes out of the file. The CLI prints the text; the lock screen says it
+/// in its own words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LimitExceeded {
     /// The file is larger than [`MAX_KDBX_BYTES`].
@@ -143,6 +145,10 @@ pub enum LimitExceeded {
     /// Unlocking takes longer than any vault should, for the older AES
     /// settings.
     AesRounds,
+    /// More comes out of the file than there is room for in memory.
+    Contents,
+    /// Groups stand in each other deeper than a vault can have them.
+    Depth,
 }
 
 impl fmt::Display for LimitExceeded {
@@ -169,6 +175,8 @@ impl fmt::Display for LimitExceeded {
                 f,
                 "AES-KDF round count exceeds the {MAX_AES_ROUNDS}-round limit"
             ),
+            Self::Contents => LimitError::TooLarge.fmt(f),
+            Self::Depth => LimitError::TooDeep.fmt(f),
         }
     }
 }
@@ -183,10 +191,12 @@ impl From<LimitExceeded> for io::Error {
 
 /// The limit `error` is about, if it is about one.
 pub fn limit_exceeded(error: &DatabaseOpenError) -> Option<LimitExceeded> {
-    let DatabaseOpenError::Io(error) = error else {
-        return None;
-    };
-    error.get_ref()?.downcast_ref::<LimitExceeded>().copied()
+    match error {
+        DatabaseOpenError::Io(error) => error.get_ref()?.downcast_ref::<LimitExceeded>().copied(),
+        DatabaseOpenError::Limit(LimitError::TooLarge) => Some(LimitExceeded::Contents),
+        DatabaseOpenError::Limit(LimitError::TooDeep) => Some(LimitExceeded::Depth),
+        _ => None,
+    }
 }
 
 // Process-wide because the check runs deep inside every open and merge path

@@ -42,7 +42,7 @@ fn group(name: &str, entries: Vec<VaultEntry>) -> VaultGroup {
         entries: entries
             .into_iter()
             .map(|entry| VaultEntry {
-                group_path: vec!["Root".to_string(), name.to_string()],
+                group_path: ["Root".into(), name.into()].into(),
                 ..entry
             })
             .collect(),
@@ -58,7 +58,7 @@ fn snapshot(groups: Vec<VaultGroup>, entries: Vec<VaultEntry>) -> VaultSnapshot 
         entries: entries
             .into_iter()
             .map(|entry| VaultEntry {
-                group_path: vec!["Root".to_string()],
+                group_path: ["Root".into()].into(),
                 ..entry
             })
             .collect(),
@@ -766,7 +766,7 @@ fn the_identifier_copy_leaves_out_notes_and_protected_values() {
             url: "https://nhp.example".to_string(),
             tags: vec!["vpn".to_string()],
             starred: true,
-            group_path: vec!["Root".to_string(), "Nordhafen".to_string()],
+            group_path: ["Root".into(), "Nordhafen".into()].into(),
             ..entry("nordhafen", "Nordhafen")
         },
         &[

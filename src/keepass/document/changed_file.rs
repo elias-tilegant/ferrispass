@@ -69,6 +69,7 @@ impl From<DatabaseOpenError> for Unmergeable {
                 | LimitExceeded::Iterations
                 | LimitExceeded::Lanes
                 | LimitExceeded::AesRounds => SaveTrouble::FileTooCostly,
+                LimitExceeded::Contents | LimitExceeded::Depth => SaveTrouble::NoVault,
             },
             // Also half of a file that a cloud folder is still writing.
             _ => SaveTrouble::NoVault,

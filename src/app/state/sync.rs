@@ -658,7 +658,7 @@ impl AppState {
                     local_db,
                     remote_db,
                     remote_etag,
-                    report,
+                    report: Arc::new(report),
                     picks,
                     base_generation,
                     session,

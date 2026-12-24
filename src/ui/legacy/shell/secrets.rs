@@ -35,8 +35,7 @@ impl AppShell {
             .state
             .read(cx)
             .vault_browser()
-            .and_then(|browser| browser.selected_entry)
-            .map(|entry| entry.id);
+            .and_then(|browser| browser.selected_entry_id);
         let Some(entry_id) = entry_id else {
             window.push_notification("No one-time code to copy.", cx);
             return;

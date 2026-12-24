@@ -12,6 +12,7 @@ use crate::keepass::{
     repository::UNTITLED,
 };
 use crate::tr;
+use crate::ui::widgets::line;
 
 #[cfg(test)]
 mod tests;
@@ -393,7 +394,7 @@ impl AppShell {
         let folder = |id: &Option<String>| -> Option<String> {
             let browser = self.state.read(cx).vault_browser()?;
             let group = browser.snapshot.find_group(id.as_deref()?)?;
-            Some(group.name.clone())
+            Some(line(&group.name))
         };
         if !done.wrote() {
             return None;
@@ -605,7 +606,7 @@ impl AppShell {
             browser
                 .snapshot
                 .find_group(group_id)
-                .map(|group| group.name.clone())
+                .map(|group| line(&group.name))
         })
     }
 }

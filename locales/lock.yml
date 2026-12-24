@@ -157,6 +157,9 @@ lock:
     not_a_vault:
       en: This is not a KeePass file, or it is damaged.
       de: Das ist keine KeePass-Datei, oder sie ist beschädigt.
+    damaged:
+      en: The vault file is damaged. Put back a good copy, from a backup or from your cloud provider.
+      de: Die Tresor-Datei ist beschädigt. Leg eine gute Kopie zurück, aus einer Sicherungskopie oder von deinem Cloud-Anbieter.
     unreadable:
       en: The vault file couldn't be read. Try again.
       de: Die Tresor-Datei ließ sich nicht lesen. Versuch es noch einmal.
@@ -169,6 +172,13 @@ lock:
     too_large:
       en: This file is larger than %{limit}. FerrisPass doesn't read files of that size.
       de: Diese Datei ist größer als %{limit}. So große Dateien liest FerrisPass nicht.
+    # The file is no larger than others, but what comes out of it is.
+    too_much:
+      en: There is more in this vault than FerrisPass can hold in memory. The file isn't damaged.
+      de: In diesem Tresor steckt mehr, als FerrisPass im Arbeitsspeicher halten kann. Die Datei ist nicht beschädigt.
+    too_deep:
+      en: The folders in this vault are nested deeper than FerrisPass can show. The file isn't damaged.
+      de: Die Ordner in diesem Tresor sind tiefer verschachtelt, als FerrisPass zeigen kann. Die Datei ist nicht beschädigt.
     not_recognized:
       en: Touch ID didn't recognize you. Try again or use the master password.
       de: Touch ID hat dich nicht erkannt. Versuch es noch einmal oder nimm das Master-Passwort.

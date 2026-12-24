@@ -33,7 +33,7 @@ fn conflict_state_debug_omits_databases_and_remote_revision() {
         remote_db: local_db.clone(),
         local_db,
         remote_etag: etag_secret.into(),
-        report: ConflictReport::default(),
+        report: Arc::default(),
         picks: crate::keepass::merge::Resolutions::default(),
         base_generation: 7,
         session: sync_session_of(VaultSessionId::next()),

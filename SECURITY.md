@@ -20,6 +20,7 @@ In scope:
 
 - **Vault decryption / re-encryption flaws** - incorrect KDBX 4 parsing, weak key derivation parameters, plaintext leakage on disk
 - **Credential exfiltration** - any path where a malicious .kdbx, malicious favicon URL, or malicious SharePoint response could read out secrets the running process holds
+- **A vault file that stops the app** - a damaged or prepared .kdbx or .kdb that makes FerrisPass quit, hang or run out of memory (see "Damaged and hostile vault files")
 - **OAuth token handling** - refresh tokens leaking outside the macOS Keychain, access tokens persisting beyond their TTL
 - **Update mechanism** - bypassing the minisign signature check, downgrade attacks, replay attacks against the manifest endpoint
 - **Build supply chain** - compromise paths through our pinned dependencies (`keepass-rs` fork in particular) or the GitHub Actions release pipeline
@@ -108,6 +109,21 @@ The crate denies `unsafe_code`. The places below opt in, each for a system API t
 | `src/platform/system_idle.rs` | one CoreGraphics call that reads the seconds since the last input in the login session, for the auto-lock alternative |
 | `src/platform/secret_fd.rs` | for `ferrispass-cli run --secret-fd`: `fcntl` with `F_GETFD`, which only reads a descriptor's flags, to check before anything is unlocked that the one the master password was read from is open; `fcntl` with `F_DUPFD_CLOEXEC`, which moves the read end of each secret's pipe above the descriptors the program gets, and, between fork and exec, `dup2` and `close`, which put it on the descriptor the program reads and close the one the master password was read from; and, while the program runs, a signal handler, set and removed with `sigaction`, that passes SIGINT and SIGTERM on with `kill` |
 | `src/platform/status_item.rs` | the menu bar item declares and initializes an Objective-C click target and sets the target and action for the button and each menu row. AppKit cannot check that the target answers the selector. It also sets the button's accessibility value, which AppKit takes as an object of any class |
+## Damaged and hostile vault files
+
+Anybody who can write to the place where a vault is stored can replace the file, and anybody who knows the password of a shared vault can put anything into it. FerrisPass may refuse such a file, but it must not quit, hang or run out of memory over it:
+
+- A file of more than 250 MB is not read. A header that asks for more than 1 GiB of memory for the key, or for hours of work, is refused before the work starts. If its Argon2 settings take more than a few seconds, you are asked first.
+- A file may unpack to 512 MB more than its own size. The entries, groups, fields and tags in it may need about 768 MB of memory, which is enough for 130 MB of text besides attachments and earlier versions. A vault with more than that is not opened, and the message says that it is too large, not that it is damaged. The same limits apply before saving, so a vault that was saved can be opened again.
+- Groups can be nested 126 deep, as in KeePass. If a sync or a restored group would go deeper, the groups that are too deep go to the top of the vault, or stay in the Trash if they are in there.
+- A time that is cut off or outside the years 1 to 9999 becomes the nearest one that KeePass can hold, and is saved like that with the next change. An entry or group with an id that is there twice gets a new one.
+- A one-time code link with impossible numbers gives no code. An icon that breaks the rules above is not drawn, and the entry shows its letter. Both stay in the file as they are.
+- Passwords are encrypted one after the other over the whole file. All of them are decrypted before anything in the file is left out, so that one part nobody can use does not change the passwords after it.
+- What cannot be read at all gives an error that says the file is damaged, and the file is not changed.
+
+A test in the repository (`src/keepass/damaged_files.rs`) changes vaults at random, seals them again and opens, merges and saves them. It also checks that every value that was not changed is still the same.
+
+What this does not cover: a file that is made for it can still be slow to open, to merge or to scroll through. And FerrisPass cannot tell who changed a vault. Somebody with the password can change or delete entries like you can.
 
 ## Master-password handling - what FerrisPass does and doesn't do
 

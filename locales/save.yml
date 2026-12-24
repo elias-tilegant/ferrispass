@@ -248,6 +248,22 @@ save:
     settings:
       en: Vault settings
       de: Einstellungen des Tresors
+    # Below the last one, where there are more than the screen has room for.
+    left_out:
+      one:
+        en: "%{count} more is not shown. Your version stays there, unless you take all from the file."
+        de: "%{count} weitere wird nicht gezeigt. Dort bleibt deine Fassung, außer du nimmst alle aus der Datei."
+      other:
+        en: "%{count} more are not shown. Your version stays there, unless you take all from the file."
+        de: "%{count} weitere werden nicht gezeigt. Dort bleibt deine Fassung, außer du nimmst alle aus der Datei."
+    # The same for the rows of one of them.
+    fields_left_out:
+      one:
+        en: "%{count} more field is not shown"
+        de: "%{count} weiteres Feld wird nicht gezeigt"
+      other:
+        en: "%{count} more fields are not shown"
+        de: "%{count} weitere Felder werden nicht gezeigt"
     folder:
       en: Folder
       de: Ordner

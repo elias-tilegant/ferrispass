@@ -30,6 +30,11 @@ pub fn mutation_message(error: &MutationError) -> String {
         MutationError::BuiltInFieldName(field) => {
             tr!("editor.field_name.built_in", field = field).to_string()
         }
+        MutationError::GroupTooDeep => "Groups cannot be nested that deep.".into(),
+        MutationError::GroupTooDeepForRecycleBin => {
+            "This group has too many levels for the Trash. Delete the groups inside it first."
+                .into()
+        }
         MutationError::FieldNameTwice => {
             "Two extra fields have the same name. Give one of them another one.".into()
         }
@@ -58,6 +63,8 @@ mod tests {
             MutationError::GroupInRecycleBin,
             MutationError::BuiltInFieldName("Password"),
             MutationError::FieldNameTwice,
+            MutationError::GroupTooDeep,
+            MutationError::GroupTooDeepForRecycleBin,
         ] {
             let message = mutation_message(&error);
             assert!(message.ends_with('.'), "{error:?} is not a sentence");
