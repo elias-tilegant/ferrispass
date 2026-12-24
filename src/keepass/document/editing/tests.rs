@@ -5,7 +5,7 @@ use zeroize::Zeroizing;
 use super::*;
 use crate::domain::{VaultGroup, VaultSnapshot};
 use crate::keepass::KeePassRepository;
-use crate::keepass::document::{DecodedDatabase, EntryField, EntryFile};
+use crate::keepass::document::{DecodedDatabase, EntryField, EntryFile, FAVORITE_TAG};
 use crate::keepass::merge::{self, Resolutions};
 
 fn named(title: &str, password: &str) -> EntryDraft {
@@ -1967,23 +1967,29 @@ fn the_version_before_a_file_was_added_is_not_mixed_up() {
 /// edit, and still that is a version of its own.
 #[test]
 fn a_version_counts_once_although_another_one_is_the_same() {
-    let mut bench = bench();
-    let entry = bench.entry.clone();
-    let id = bench.doc.entry_id(&entry).expect("the entry");
-    let time = bench.entry().times.last_modification;
-    let mut editing = bench.doc.edit_entry(&entry).expect("the entry");
-    bench.save(&mut editing, "mine");
-    bench.star();
-    bench.star();
-    let mut now = bench.doc.database.entry_mut(id).expect("the entry");
-    now.times.last_modification = time;
-    bench.doc.refresh_snapshot();
-    bench.star();
-    let other = bench.doc.create_entry(&bench.folder, &named("Other", ""));
-    let gone = bench.doc.delete_entry_permanent(&other.expect("an entry"));
-    gone.expect("it goes");
-    bench.give_up(&mut editing);
-    assert_eq!(bench.versions(), 3);
+    for by_a_merge in [false, true] {
+        let mut bench = bench();
+        let entry = bench.entry.clone();
+        let id = bench.doc.entry_id(&entry).expect("the entry");
+        let time = bench.entry().times.last_modification;
+        let mut editing = bench.doc.edit_entry(&entry).expect("the entry");
+        bench.save(&mut editing, "mine");
+        if by_a_merge {
+            bench.merge(|it| it.tags.push(FAVORITE_TAG.into()));
+        } else {
+            bench.star();
+        }
+        bench.star();
+        let mut now = bench.doc.database.entry_mut(id).expect("the entry");
+        now.times.last_modification = time;
+        bench.doc.refresh_snapshot();
+        bench.star();
+        let other = bench.doc.create_entry(&bench.folder, &named("Other", ""));
+        let gone = bench.doc.delete_entry_permanent(&other.expect("an entry"));
+        gone.expect("it goes");
+        bench.give_up(&mut editing);
+        assert_eq!(bench.versions(), 3, "by a merge: {by_a_merge}");
+    }
 }
 
 /// The entry goes for good and comes back with an older copy of the vault. That
@@ -2028,14 +2034,7 @@ fn a_merge_brings_no_version_with_a_file_that_was_given_up() {
     let icon = bench.doc.set_entry_custom_icon(&entry, b"icon".to_vec());
     icon.expect("the entry");
 
-    let id = bench.doc.entry_id(&entry).expect("the entry");
-    let mut merged = Database::clone(&bench.doc.database);
-    let mut theirs = merged.entry_mut(id).expect("the entry");
-    let mut theirs = theirs.track_changes();
-    theirs.edit(|it| it.set_unprotected(fields::NOTES, "theirs"));
-    drop(theirs);
-    let merged = DecodedDatabase::new(merged, bench.doc.known_icons());
-    bench.doc.replace_database(merged);
+    bench.merge(|it| it.set_unprotected(fields::NOTES, "theirs"));
     bench.give_up(&mut editing);
     let looks = random::looks(&bench.doc, &entry);
     assert!(looks.iter().all(|look| look.has_no_file("mine.txt")));
