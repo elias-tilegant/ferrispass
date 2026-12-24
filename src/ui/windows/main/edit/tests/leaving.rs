@@ -1,14 +1,19 @@
 //! The ways in and out.
 
+use gpui::{px, size};
+
 use super::*;
 use crate::app::actions::{
     self, GeneratePassword, OpenAddVault, OpenConnect, OpenReconnect, OpenVault, OpenVaultSwitcher,
 };
 use crate::app::services::lock::{LockReason, lock_all};
+use crate::app::settings::{TextSize, ThemeChoice};
 use crate::app::{OpenVaultId, VaultStatus};
 use crate::keepass::repository::snapshot_from_database;
 use crate::tr;
 use crate::ui::AppShell;
+use crate::ui::ds;
+use crate::ui::ds::typography::TextStyle;
 use crate::ui::vm::main::{EndDoes, Place};
 use crate::ui::vm::switcher::Stop;
 use crate::ui::windows::main::tests::change_entry;
@@ -569,6 +574,39 @@ fn a_second_value_without_a_name_is_not_lost(cx: &mut TestAppContext) {
     assert!(app.is_editing(cx));
     assert!(app.cursor_is_in(cx, Key::OwnName(number)));
     assert_eq!(app.input(cx, Key::OwnValue(number)), "4711");
+}
+
+/// Why there is no form is said once and nowhere else. A small list has two
+/// lines for it, and the rows begin under them.
+#[gpui::test]
+fn what_cannot_be_done_is_not_cut(cx: &mut TestAppContext) {
+    let tags: Vec<String> = (0..1_001).map(|tag| format!("tag {tag}")).collect();
+    let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+    let app = open(
+        cx,
+        vault(|root| {
+            new("Archive").login("nora", "pw").tags(&tags).add(root);
+        }),
+    );
+    app.lock_screen_is_gone(cx);
+    cx.update(|cx| ds::apply_choice(ThemeChoice::Light, TextSize::Large, None, cx));
+    app.see(cx).simulate_resize(size(px(900.), px(600.)));
+    app.pick(cx, "Archive");
+    let row = |cx: &mut TestAppContext| app.at(cx, "fp-entry-row").expect("a row").top();
+    let before = row(cx);
+    app.keys(cx, "cmd-e");
+    let text = app.at(cx, "fp-list-refusal").expect("the sentence");
+    let head = app.at(cx, "fp-list-head").expect("the head");
+    let line = px(TextStyle::Callout.line_height()) * (15. / 13.);
+    let lines = text.size.height / line;
+    assert!((lines - 2.).abs() < 0.1, "{lines}");
+    assert!(text.right() <= head.right() - px(8.), "{text:?} {head:?}");
+    assert!(text.bottom() <= head.bottom(), "{text:?} {head:?}");
+    assert!(row(cx) >= head.bottom() && row(cx) > before);
+
+    // Something else to do takes it away again.
+    app.with(cx, |view, window, cx| view.acted(window, cx));
+    assert_eq!(row(cx), before);
 }
 
 /// The form goes over the whole entry with every key, so one with too much in

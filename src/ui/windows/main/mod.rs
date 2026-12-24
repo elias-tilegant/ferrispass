@@ -1183,7 +1183,7 @@ impl Render for MainView {
         if !self.starts() {
             // The head has a second line only while it has something to say.
             let grouped = self.vm.list().is_none_or(ListVm::is_grouped);
-            let head = ListZone::HEIGHT + ListHead::height(self.says(cx).is_some(), grouped);
+            let head = ListZone::HEIGHT + ListHead::height(self.lines_said(window, cx), grouped);
             let height = u(head).to_pixels(window.rem_size());
             self.rows_pane.update(cx, |rows, _| rows.head_is(height));
             let above = StyleRefinement::default().flex_none().w_full().h(u(head));

@@ -31,7 +31,7 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
     Announcement, ENTRY_ROW_GAP, EntryList, EntryRow, EntryTile, FOLD, GROUP_HEAD,
     GROUP_HEAD_STICKS, GroupHead, KindWord, ListHead, ListZone, QuietVerb, RowName, RowWord,
-    SearchCapsule, TileLetter, Tool, VaultMark, Voice, WindowThread, more_below,
+    SearchCapsule, TileLetter, Tool, VaultMark, Voice, WindowThread, list_width, more_below,
 };
 use crate::ui::ds::components::security::ListEnd;
 use crate::ui::ds::icons::FpIcon;
@@ -85,6 +85,17 @@ impl MainView {
         list.head.scope.as_ref().map(Says::Scope)
     }
 
+    /// In how many lines it says that.
+    pub(super) fn lines_said(&self, window: &Window, cx: &App) -> usize {
+        match self.says(cx) {
+            None => 0,
+            Some(Says::News(words)) => {
+                ListHead::lines_of(words, list_width(window.viewport_size().width), window)
+            }
+            Some(_) => 1,
+        }
+    }
+
     /// Whether the head of the list or the page of the entry says that the
     /// last save failed. One place says it, and the foot of the sidebar does
     /// where neither can: a vault without an entry has no list.
@@ -96,7 +107,7 @@ impl MainView {
 
     fn voice(&self, this: &WeakEntity<Self>, cx: &App) -> Option<Voice> {
         Some(match self.says(cx)? {
-            Says::News(words) => Voice::News(words.clone(), None),
+            Says::News(words) => Voice::Refusal(words.clone()),
             Says::TakesBack(words) => Voice::News(
                 words,
                 Some(Box::new(
@@ -364,7 +375,7 @@ impl Render for ListPane {
         let head = main
             .list_head(&this)
             .map(|head| match main.voice(&this, cx) {
-                Some(voice) => head.voice(voice),
+                Some(voice) => head.voice(voice).lines(main.lines_said(window, cx)),
                 None => head,
             });
         // How many there are is said once somebody pauses.
