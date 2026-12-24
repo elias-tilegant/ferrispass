@@ -416,6 +416,7 @@ impl MainView {
             // looked after: no secret, no menu, no copy that waits.
             self.hide_secrets(cx);
             self.close_menu(window, cx);
+            self.security.close(window, cx);
         }
         if let Some(id) = &asked {
             self.vm

@@ -315,7 +315,7 @@ impl MainView {
     /// Whether an entry can be seen: a dialog can lie over the window, also
     /// one that this view has not heard of yet, and the lock screen fades over
     /// the vault that has just opened.
-    fn sees_the_vault(&self, cx: &App) -> bool {
+    pub(super) fn sees_the_vault(&self, cx: &App) -> bool {
         self.session.is_some() && !self.is_covered(cx) && !(self.host.veiled)(cx)
     }
 

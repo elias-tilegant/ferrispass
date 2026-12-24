@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, AppContext as _, ClickEvent, Context, ElementId, Entity, IntoElement as _,
+    AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, IntoElement as _,
     ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window,
 };
 
@@ -60,7 +60,12 @@ impl Kept {
         }
     }
 
-    /// Closes the calendar.
+    /// Whether the calendar is open.
+    pub fn is_open(&self, cx: &App) -> bool {
+        self.day.read(cx).is_open()
+    }
+
+    /// Closes the calendar. If that had the keyboard, its row has it then.
     pub fn close(&self, window: &mut Window, cx: &mut Context<MainView>) {
         self.day.update(cx, |day, cx| day.close(window, cx));
     }
@@ -172,6 +177,9 @@ impl MainView {
         let Some(Apart::Leaving(vault)) = self.vm.apart() else {
             return;
         };
+        if !self.asks_for_a_day() || !self.sees_the_vault(cx) {
+            return;
+        }
         let done = self
             .state
             .update(cx, |state, cx| state.set_last_day(vault, day, cx));
@@ -201,9 +209,13 @@ impl MainView {
     /// begins. The number in the sidebar goes by that, so it waits wherever
     /// the window is.
     pub(super) fn care_settled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.security.day.read(cx).is_open() && !self.asks_for_a_day() {
+        if self.security.is_open(cx) && !self.asks_for_a_day() {
+            let focused = window.focused(cx);
             self.security.close(window, cx);
-            self.take_focus(window, cx);
+            if window.focused(cx) != focused {
+                // The calendar gave the keyboard to its row, which is gone.
+                self.take_focus(window, cx);
+            }
         }
         let until = self.vm.good_until();
         self.security.ends = until.map(|until| {

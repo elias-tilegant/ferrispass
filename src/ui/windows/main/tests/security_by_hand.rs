@@ -5,6 +5,7 @@
 use super::menu::MenuKind;
 use super::security::{click, two_weak_ones};
 use super::*;
+use crate::ui::ds::components::security::DayPicked;
 use crate::ui::vm::main::{Apart, EndDoes};
 
 impl App {
@@ -40,6 +41,20 @@ impl App {
         self.click_on(cx, "fp-day-field");
         assert!(self.calendar_is_open(cx));
     }
+
+    fn last_day(&self, cx: &mut TestAppContext) -> Option<chrono::NaiveDate> {
+        self.view.read_with(cx, |view, _| {
+            view.vm.leaving().expect("the page").day.chosen
+        })
+    }
+
+    fn searches(&self, cx: &mut TestAppContext) -> bool {
+        self.with(cx, |view, window, cx| view.search_has_focus(window, cx))
+    }
+
+    fn list_has_the_keyboard(&self, cx: &mut TestAppContext) -> bool {
+        self.with(cx, |view, window, _| view.list_focus.is_focused(window))
+    }
 }
 
 // ----------------------------------------------------------------- Escape --
@@ -71,4 +86,82 @@ fn an_escape_that_is_held_takes_back_one_thing(cx: &mut TestAppContext) {
     app.hold(cx, "escape", 5);
     assert_eq!(app.shown(cx), None);
     assert_eq!(app.apart(cx), Some(Apart::Security));
+}
+
+// ----------------------------------------------------------- the calendar --
+
+/// The calendar is what lies on top, wherever the keyboard is: Escape closes
+/// it first, the search closes it, and so does a dialog.
+#[gpui::test]
+fn the_calendar_closes_before_anything_else(cx: &mut TestAppContext) {
+    let app = App::someone_leaves(cx, "On top");
+    app.open_calendar(cx);
+    app.with(cx, |view, window, cx| {
+        window.focus(&view.list_focus.clone(), cx);
+    });
+    app.keys(cx, "escape");
+    assert!(!app.calendar_is_open(cx));
+    assert!(app.is_leaving(cx), "one thing at a time");
+
+    app.open_calendar(cx);
+    app.keys(cx, "cmd-f");
+    assert!(!app.calendar_is_open(cx));
+    assert!(app.searches(cx));
+    app.keys(cx, "m a");
+    assert!(app.searches(cx));
+    let query = app
+        .view
+        .read_with(cx, |view, _| view.vm.query().to_string());
+    assert_eq!(query, "ma");
+    app.keys(cx, "escape escape");
+
+    app.go_to_security(cx);
+    app.leave(cx);
+    app.open_calendar(cx);
+    app.open_dialog(cx);
+    assert!(!app.calendar_is_open(cx));
+    app.close_dialog(cx);
+    assert!(!app.calendar_is_open(cx), "nor does it come back");
+    assert!(app.is_leaving(cx));
+}
+
+/// A day that is picked under a dialog nobody has seen yet is not kept.
+#[gpui::test]
+fn no_day_is_picked_under_a_dialog(cx: &mut TestAppContext) {
+    let app = App::someone_leaves(cx, "Under");
+    app.open_calendar(cx);
+    let today = chrono::Local::now().date_naive();
+    app.with(cx, |view, _, cx| {
+        view.state
+            .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+        view.security
+            .day
+            .update(cx, |_, cx| cx.emit(DayPicked(Some(today))));
+    });
+    assert_eq!(app.last_day(cx), None);
+    app.close_dialog(cx);
+    app.open_calendar(cx);
+    app.keys(cx, "enter");
+    assert_eq!(app.last_day(cx), Some(today), "without one it is");
+}
+
+/// Its page goes while the keyboard is in the search. The keyboard stays
+/// there: only what had it in the calendar gives it back.
+#[gpui::test]
+fn a_calendar_that_goes_takes_no_keyboard(cx: &mut TestAppContext) {
+    let app = App::someone_leaves(cx, "Goes");
+    app.open_calendar(cx);
+    app.with(cx, |view, window, cx| {
+        view.search
+            .update(cx, |search, cx| search.focus(window, cx));
+        view.open_security(window, cx);
+    });
+    assert!(!app.calendar_is_open(cx));
+    assert!(app.searches(cx));
+
+    app.leave(cx);
+    app.open_calendar(cx);
+    app.with(cx, |view, window, cx| view.open_security(window, cx));
+    assert!(!app.calendar_is_open(cx));
+    assert!(app.list_has_the_keyboard(cx), "it was in the calendar");
 }
