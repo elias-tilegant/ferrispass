@@ -484,6 +484,7 @@ pub struct SelectField {
     shape: EntryShape,
     value: SharedString,
     production: bool,
+    unset: bool,
     open: bool,
     width: Option<f32>,
 }
@@ -501,9 +502,17 @@ impl SelectField {
             shape,
             value: value.into(),
             production: false,
+            unset: false,
             open: false,
             width: None,
         }
+    }
+
+    /// Nothing is picked yet. The value says what to do then, and is quieter
+    /// than one that was.
+    pub fn unset(mut self, unset: bool) -> Self {
+        self.unset = unset;
+        self
     }
 
     /// The value is the word for a production system.
@@ -558,6 +567,9 @@ impl RenderOnce for SelectField {
                     .flex()
                     .flex_1()
                     .min_w(px(0.))
+                    .when(self.unset, |this| {
+                        this.text_color(colors.text_secondary.hsla)
+                    })
                     .when(self.production, |this| {
                         this.font_weight(TextStyle::Headline.weight())
                             .text_color(colors.status_attention_text.hsla)

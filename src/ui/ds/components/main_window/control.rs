@@ -525,6 +525,12 @@ impl QuietVerb {
         self
     }
 
+    /// An arrow out of a box: the verb opens another app, such as the browser.
+    pub fn leaves(mut self) -> Self {
+        self.chevron = Some(FpIcon::OpenExternal);
+        self
+    }
+
     /// A chevron downwards: the verb opens a pick, and whether it is open.
     pub fn opens(mut self, open: bool) -> Self {
         self.chevron = Some(FpIcon::ChevronDown);
@@ -631,12 +637,18 @@ impl QuietVerb {
             .children((!self.wordless).then(|| CutValue::at_end(label).or(fewer)))
             // The chevron stands 2 closer than a word would, on both sides.
             // Its box is that much smaller: a negative margin would be left
-            // out of the width the verb asks for.
+            // out of the width the verb asks for. The arrow out of a box is
+            // wider than a chevron and ends with its own.
             .children(self.chevron.map(|icon| {
+                let width = if icon == FpIcon::OpenExternal {
+                    10.
+                } else {
+                    dimension::SPACE_8
+                };
                 div()
                     .flex_none()
                     .relative()
-                    .w(u(dimension::SPACE_8))
+                    .w(u(width))
                     .h(u(dimension::SPACE_12))
                     .child(
                         drawn(icon, IconSize::Chip12)

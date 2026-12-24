@@ -53,13 +53,15 @@ pub fn text_size_points(text_size: TextSize) -> f32 {
 }
 
 /// Startup: after the fonts are added and `gpui_component::init` ran, before
-/// the first window opens, so the first frame is already right.
+/// the first window opens, so the first frame is already right. The parts with
+/// keys of their own get them here.
 pub fn init(choice: ThemeChoice, text_size: TextSize, cx: &mut App) {
     // The bundled fonts are in by now, so this is where the mono family is
     // decided: Atkinson Hyperlegible Mono if the text system has it, else
     // the fallback.
     typography::mono_family(cx);
     kit_theme::install(cx);
+    components::security::bind_keys(cx);
     apply(cx, Appearance::current(choice, text_size));
 }
 
