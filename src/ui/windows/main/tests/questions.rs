@@ -1,5 +1,6 @@
 //! What a question is about is the entry that is shown, or the question goes.
 
+use super::folders::{folders_without_a_trash, with_folders};
 use super::sign_in::Button;
 use super::*;
 use crate::app::actions::MainPrimary;
@@ -260,4 +261,152 @@ fn a_dialog_closes_the_menu_and_hides_the_password(cx: &mut TestAppContext) {
         view.revealed_value(&key, &FieldId::Password, cx)
     });
     assert!(shown.is_none(), "it does not come back");
+}
+
+/// The question whether a folder goes for good is about what was in it then.
+/// When a sync puts something else into it, gives it another name or another
+/// place, the answer that was on its way is none, and it is asked anew.
+#[gpui::test]
+fn a_question_is_about_what_was_in_the_folder(cx: &mut TestAppContext) {
+    type Sync = fn(&mut Database);
+    let syncs: [(&str, Sync); 4] = [
+        ("another entry, and one less", |database| {
+            change_entry(database, "Wiki", |entry| entry.remove());
+            change_folder(database, "Work", |mut group| {
+                new("Payroll").login("nora", "pw").add(&mut group);
+            });
+        }),
+        ("another name", |database| {
+            change_folder(database, "Work", |mut group| group.name = "Office".into());
+        }),
+        ("another folder around it", |database| {
+            let family = database
+                .iter_all_groups()
+                .find(|group| group.name == "Family")
+                .map(|group| group.id());
+            change_folder(database, "Work", |mut group| {
+                group.move_to(family.expect("a folder")).expect("moved");
+            });
+        }),
+        ("one more in a folder in it", |database| {
+            change_folder(database, "Work", |mut group| {
+                folder(&mut group, "Deep", |_| {});
+            });
+        }),
+    ];
+    let app = open_locked(cx);
+    for (name, sync) in syncs {
+        app.unlock(cx, "Work", folders_without_a_trash());
+        app.lock_screen_is_gone(cx);
+        let work = app.folder_id(cx, "Work");
+        let is_there = |cx: &mut TestAppContext| {
+            app.state.read_with(cx, |state, _| {
+                let vault = state.open_vault().expect("a vault");
+                vault.snapshot().find_group(&work).is_some()
+            })
+        };
+        app.keys_to_folder(cx, "Work");
+        app.keys(cx, "cmd-backspace");
+        app.wait(cx, Duration::from_millis(400));
+        app.the_sync_does(cx, sync);
+        app.click_on(cx, "fp-main-action");
+        assert!(is_there(cx), "{name}: nobody has read that");
+        assert!(app.asks_to_delete(cx), "{name}: it is asked anew");
+        app.wait(cx, Duration::from_millis(400));
+        app.click_on(cx, "fp-main-action");
+        assert!(!is_there(cx), "{name}");
+        app.lock(cx);
+    }
+}
+
+/// A sync brings the folder back out of the trash, or switches the trash on
+/// for one that is asked about because it was off. The question goes, and the
+/// button that is there now deletes nothing for good.
+#[gpui::test]
+fn a_question_goes_when_the_folder_is_somewhere_else(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    app.lock_screen_is_gone(cx);
+    let work = app.folder_id(cx, "Work");
+    app.keys_to_folder(cx, "Work");
+    app.keys(cx, "cmd-backspace");
+    app.with(cx, |view, window, cx| {
+        view.go_to(Place::Trash, window, cx);
+        view.focus_list(window, cx);
+    });
+    app.keys(cx, "home");
+    app.click_on(cx, "fp-quiet-verb");
+    assert!(app.asks_to_delete(cx));
+    app.wait(cx, Duration::from_millis(400));
+    let button = app.at(cx, "fp-main-action").expect("the button").center();
+    app.the_sync_does(cx, |database| {
+        let root = database.root().id();
+        change_folder(database, "Work", |mut group| {
+            group.move_to(root).expect("moved");
+        });
+    });
+    assert!(!app.asks_to_delete(cx));
+    app.click(cx, button);
+    app.wait(cx, Duration::from_millis(400));
+    app.click(cx, button);
+    assert_eq!(app.folder_id(cx, "Work"), work, "it is there and stays");
+
+    app.unlock(cx, "Work", folders_without_a_trash());
+    app.lock_screen_is_gone(cx);
+    app.keys_to_folder(cx, "Work");
+    app.keys(cx, "cmd-backspace");
+    assert!(app.asks_to_delete(cx));
+    app.wait(cx, Duration::from_millis(400));
+    app.the_sync_does(cx, |database| {
+        database.meta.recyclebin_enabled = Some(true);
+    });
+    assert!(!app.asks_to_delete(cx));
+    let page = app.view.read_with(cx, |view, _| {
+        view.vm.page().and_then(Page::folder).is_some()
+    });
+    assert!(!page, "the page was there for the question alone");
+    app.click(cx, button);
+    assert!(app.folder(cx, "Work").is_some());
+}
+
+/// Whatever takes a question back takes it off the screen as well.
+#[gpui::test]
+fn nothing_of_a_question_stays_on_the_page(cx: &mut TestAppContext) {
+    let app = open(cx, super::trash::without_a_trash());
+    app.lock_screen_is_gone(cx);
+    let says = |cx: &mut TestAppContext| {
+        app.view
+            .read_with(cx, |view, cx| view.page_pane.read(cx).drawn_question)
+    };
+    let key = app.view.read_with(cx, |view, _| {
+        view.vm.list().expect("a list").keys().next().cloned()
+    });
+    let key = key.expect("an entry");
+    let asks = |cx: &mut TestAppContext| {
+        app.with(cx, |view, window, cx| {
+            view.pick(&key, window, cx);
+            view.focus_list(window, cx);
+        });
+        app.keys(cx, "cmd-backspace");
+        assert!(app.asks_to_delete(cx) && says(cx));
+    };
+    asks(cx);
+    let title = app.view.read_with(cx, |view, _| view.shown_title());
+    app.keys(cx, "cmd-f");
+    app.with(cx, |view, window, cx| {
+        let search = view.search.clone();
+        let title = title.expect("a title");
+        search.update(cx, |search, cx| search.set_value(title, window, cx));
+        view.vm.set_query(view.search.read(cx).value().to_string());
+        view.acted(window, cx);
+    });
+    assert_eq!(app.shown(cx).as_ref(), Some(&key), "it is shown still");
+    assert!(!app.asks_to_delete(cx) && !says(cx), "another list");
+    app.with(cx, |view, window, cx| view.clear_search(window, cx));
+
+    asks(cx);
+    app.the_sync_does(cx, |database| {
+        database.meta.recyclebin_enabled = Some(true);
+    });
+    assert_eq!(app.shown(cx).as_ref(), Some(&key));
+    assert!(!app.asks_to_delete(cx) && !says(cx), "the trash is on");
 }

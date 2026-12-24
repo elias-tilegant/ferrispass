@@ -11,6 +11,7 @@ use gpui::SharedString;
 
 use super::index::{Folder, Index};
 use super::{EntryKey, MainWindowVm, Place, SidebarItem};
+use crate::app::AppState;
 use crate::app::read::VaultStanding;
 use crate::domain::VaultGroup;
 use crate::ui::ds::components::RowParts;
@@ -66,6 +67,39 @@ impl Holds {
             (Some(one), None) | (None, Some(one)) => one,
             (None, None) => tr!("main.folder.empty"),
         }
+    }
+}
+
+/// What goes when somebody says yes to deleting for good, as the vault had it
+/// when they were asked. When it has another name, is somewhere else, or
+/// holds something else by then, they have not said yes to that.
+///
+/// No `Debug`, since the name is somebody's own.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ToDelete {
+    key: EntryKey,
+    name: SharedString,
+    /// The folder it is in, or `None` in the trash.
+    inside: Option<SharedString>,
+    /// The ids of all that is in a folder, sorted.
+    holds: Vec<String>,
+}
+
+impl ToDelete {
+    pub fn key(&self) -> &EntryKey {
+        &self.key
+    }
+
+    pub fn in_trash(&self) -> bool {
+        self.inside.is_none()
+    }
+}
+
+fn all_ids(group: &VaultGroup, ids: &mut Vec<String>) {
+    ids.extend(group.entries.iter().map(|entry| entry.id.clone()));
+    for folder in &group.groups {
+        ids.push(folder.id.clone());
+        all_ids(folder, ids);
     }
 }
 
@@ -199,6 +233,34 @@ impl MainWindowVm {
         index.get(&key).is_some().then_some(key)
     }
 
+    /// What goes when `key` is deleted for good now: something in the trash,
+    /// or anything in a vault without one.
+    pub fn to_delete(&self, state: &AppState, key: &EntryKey) -> Option<ToDelete> {
+        let index = self.index.as_ref()?;
+        let vault = state.open_vault().filter(|vault| vault.id() == index.id)?;
+        let mut holds = Vec::new();
+        let (name, inside) = if let Some(entry) = index.get(key) {
+            (entry.title(), self.folder_of(key))
+        } else {
+            all_ids(vault.snapshot().find_group(key.as_str())?, &mut holds);
+            holds.sort_unstable();
+            match index.deleted.iter().find(|folder| folder.key == *key) {
+                Some(folder) => (folder.name(), None),
+                None => {
+                    let folder = &index.folders[index.at_key(key)?];
+                    let parent = &index.folders[folder.parent?];
+                    (folder.name(), Some(parent.id.clone()))
+                }
+            }
+        };
+        (inside.is_none() || index.trash_is_off).then(|| ToDelete {
+            key: key.clone(),
+            name,
+            inside,
+            holds,
+        })
+    }
+
     /// Unfolds a folder for as long as something is carried over it. The
     /// vault is not told.
     pub fn unfold_for_a_drag(&mut self, folder: SharedString) {
@@ -212,7 +274,9 @@ impl MainWindowVm {
 }
 
 impl Index {
-    /// The page of the folder with this key, if it is one.
+    /// The page of the folder with this key, if it has one. One that is not
+    /// in the trash has it only to ask whether to delete it for good, in a
+    /// vault without a trash.
     pub fn folder_page(&self, key: &EntryKey, vault: SharedString) -> Option<FolderPage> {
         if let Some(deleted) = self.deleted.iter().find(|folder| folder.key == *key) {
             return Some(FolderPage {
@@ -223,7 +287,7 @@ impl Index {
                 vault,
             });
         }
-        let at = self.at_key(key)?;
+        let at = self.at_key(key).filter(|_| self.trash_is_off)?;
         let folder = &self.folders[at];
         Some(FolderPage {
             key: key.clone(),
@@ -243,7 +307,8 @@ impl Index {
         self.folders.iter().position(is_it)
     }
 
-    /// Whether what `key` is about is in the trash. `None` when it is gone.
+    /// Whether what `key` is about is in the trash. `None` when it is gone, and
+    /// for a folder that has no page.
     pub fn is_in_trash(&self, key: &EntryKey) -> Option<bool> {
         if let Some(entry) = self.get(key) {
             return Some(entry.in_trash);
@@ -251,7 +316,9 @@ impl Index {
         if self.deleted.iter().any(|folder| folder.key == *key) {
             return Some(true);
         }
-        self.at_key(key).map(|_| false)
+        self.at_key(key)
+            .filter(|_| self.trash_is_off)
+            .map(|_| false)
     }
 
     /// The folders somebody has to unfold to see what is in the live folder

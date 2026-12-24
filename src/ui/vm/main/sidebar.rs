@@ -59,6 +59,18 @@ pub enum SidebarItem {
     },
 }
 
+impl SidebarItem {
+    /// The folder it stands for: that of a row, or the one with the customers
+    /// in it, which is a head.
+    pub fn folder(&self) -> Option<&str> {
+        match self {
+            Self::Place(Place::Group(id)) => Some(id),
+            Self::Head(Some(Adds::Folder(Some(id)))) => Some(id),
+            _ => None,
+        }
+    }
+}
+
 /// What the button at the end of a head adds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Adds {
@@ -97,8 +109,6 @@ pub struct SidebarRow {
     /// The place the window shows.
     pub current: bool,
     pub end: Option<EndSign>,
-    /// An entry can be dropped here to move it.
-    pub takes_entries: bool,
     /// Somebody writes the name of this folder.
     pub naming: bool,
 }
@@ -114,18 +124,13 @@ impl SidebarRow {
             words: None,
             current: false,
             end: None,
-            takes_entries: false,
             naming: false,
         }
     }
 
     /// The folder the row stands for, or the head with the customers in it.
     pub fn folder(&self) -> Option<&str> {
-        match &self.item {
-            SidebarItem::Place(Place::Group(id)) => Some(id),
-            SidebarItem::Head(Some(Adds::Folder(Some(id)))) => Some(id),
-            _ => None,
-        }
+        self.item.folder()
     }
 
     /// The name with what the sign at the end says, for VoiceOver.
@@ -258,12 +263,17 @@ pub(super) fn build(
         None,
     ));
 
-    // The folder a new one comes into shows what is in it, or nobody would
-    // see the row that gets the name.
+    // The row that gets a name is there, whatever is folded: the folder a new
+    // one comes into shows what is in it, and so do those around another.
     let mut opened = match naming {
         Some(Naming::New {
             inside: Some(inside),
         }) => index.way_to(inside),
+        Some(Naming::Folder(id)) => {
+            let mut around = index.way_to(id);
+            around.retain(|at| index.folders[*at].id != *id);
+            around
+        }
         _ => Vec::new(),
     };
     opened.extend(carried_over.iter().flat_map(|id| index.way_to(id)));
@@ -294,7 +304,6 @@ pub(super) fn build(
             Some(folder.all.len()),
         );
         row.indent = folder.depth - top;
-        row.takes_entries = true;
         row.naming = is_named(at);
         row.end = (folder.end > at + 1).then_some(if is_open(at) {
             EndSign::Unfolded

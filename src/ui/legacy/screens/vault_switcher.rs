@@ -16,9 +16,9 @@ use gpui::{
 use gpui_base::FocusTrapElement as _;
 use gpui_component::input::{InputEvent, InputState};
 
-use crate::app::AppState;
 use crate::app::actions::{SWITCHER_CONTEXT, SwitcherChoose, SwitcherDown, SwitcherUp};
 use crate::app::read::VaultStanding;
+use crate::app::{AppState, Overlay};
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::app_shell::AppShell;
@@ -65,7 +65,12 @@ impl VaultSwitcher {
                     cx.notify();
                 }
             }),
-            cx.observe(&state, |_, _, cx| cx.notify()),
+            cx.observe_in(&state, window, |this, state, window, cx| {
+                if *state.read(cx).overlay() != Overlay::VaultSwitcher {
+                    this.forget(window, cx);
+                }
+                cx.notify();
+            }),
         ];
         Self {
             shell,
@@ -88,6 +93,20 @@ impl VaultSwitcher {
             input.focus(window, cx);
         });
         cx.notify();
+    }
+
+    /// It is closed, by hand or by a lock. What was typed is somebody's own.
+    fn forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.put = None;
+        if !self.input.read(cx).value().is_empty() {
+            self.input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn typed(&self, cx: &App) -> String {
+        self.input.read(cx).value().to_string()
     }
 
     fn vaults(&self, cx: &App) -> Switcher {
@@ -161,8 +180,11 @@ impl VaultSwitcher {
         });
         let stop = Stop::Vault(row.path.clone());
         let marked = *marked == stop;
+        // By the vault and not by its place: a press that began on one never
+        // ends on another that has moved into the row meanwhile.
+        let id = SharedString::from(format!("vault-switcher-{}", row.path.display()));
         // Its mark stands in the middle of the column of the glyphs below.
-        self.stop(("vault-switcher-row", at), stop, marked, spoken, cx)
+        self.stop(id, stop, marked, spoken, cx)
             .debug_selector(move || format!("vault-switcher-row-{at}"))
             .h(u(VAULT_ROW))
             .child(div().flex_none().px(u(4.)).child(VaultMark::own()))

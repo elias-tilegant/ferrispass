@@ -933,7 +933,7 @@ fn entries_are_taken_back_one_after_another() {
         window
             .change(|document| document.restore_entry(key.as_str()))
             .expect("restored");
-        window.vm.was_taken_back(key, at(second));
+        window.vm.was_restored(key, at(second));
         window.refresh();
         window.vm.undoable(at(second + 7)).cloned()
     };
@@ -966,7 +966,7 @@ fn another_entry_out_of_the_trash_changes_no_offer() {
         window
             .change(|document| document.restore_entry(old.as_str()))
             .expect("restored");
-        window.vm.was_taken_back(&old, now);
+        window.vm.was_restored(&old, now);
         window.refresh();
     };
     window.vm.was_deleted(&deleted, start);

@@ -284,6 +284,34 @@ fn a_notice_is_hidden_from_the_menu(cx: &mut TestAppContext) {
     assert_eq!(app.lines(cx), ["[Easy to guess]", "Garden", "Mail"]);
 }
 
+/// A sync took the check mark away at "Hide notice". The press that was to
+/// bring the notice back does not hide it.
+#[gpui::test]
+fn a_mark_that_went_is_not_pressed(cx: &mut TestAppContext) {
+    let app = open(cx, two_weak_ones());
+    app.go_to_security(cx);
+    let garden = app.pick(cx, "Garden").in_vault().expect("open");
+    app.open_menu(cx, MenuKind::Entry);
+    app.choose(cx, CommandId::ENTRY_HIDE_NOTICE);
+    app.click_on(cx, "fp-list-end");
+    app.pick(cx, "Garden");
+    app.open_menu(cx, MenuKind::Row);
+    app.wait(cx, Duration::from_secs(1));
+    app.state.update(cx, |state, cx| {
+        state.hide_notice(&garden, false, cx).expect("a sync");
+    });
+    cx.run_until_parked();
+    assert!(app.menu_is_open(cx));
+    app.with(cx, |view, window, cx| {
+        let hides = menu::Runs::Command(CommandId::ENTRY_HIDE_NOTICE);
+        let rows = view.menu_rows(MenuKind::Row);
+        let at = rows.iter().position(|row| row.runs == hides);
+        let now = cx.background_executor().now();
+        view.run_menu_row(MenuKind::Row, at.expect("its row"), now, window, cx);
+    });
+    assert_eq!(app.lines(cx), ["[Easy to guess]", "Garden", "Mail"]);
+}
+
 /// Return changes the password here, so the menu names no key for "Sign in".
 /// The command itself works, and asks before a production system.
 #[gpui::test]
@@ -547,9 +575,10 @@ fn a_new_entry_from_the_page_goes_to_no_folder(cx: &mut TestAppContext) {
             })
         });
         view.go_to(folder.expect("a folder"), window, cx);
-        assert!(view.of_a_new_entry(window, cx).1.is_some());
+        let (_, folder) = view.of_a_new_entry(window, cx).expect("one begins");
+        assert!(folder.is_some());
     });
     app.go_to_security(cx);
-    let folder = app.with(cx, |view, window, cx| view.of_a_new_entry(window, cx).1);
-    assert_eq!(folder, None);
+    let begins = app.with(cx, |view, window, cx| view.of_a_new_entry(window, cx));
+    assert_eq!(begins.expect("one begins").1, None);
 }

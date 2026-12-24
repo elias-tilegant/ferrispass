@@ -70,9 +70,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, ScrollHandle,
-    SharedString, StyleRefinement, Styled as _, Subscription, Task, WeakEntity, Window, div, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, DispatchPhase, Entity, FocusHandle,
+    Focusable as _, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
+    StyleRefinement, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 
@@ -89,7 +90,7 @@ use crate::ui::ds::components::{FirstStar, after_the_caret};
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{
     Apart, EntryKey, ListVm, MainWindowVm, Narrow, Page, Place, Refreshed, SapGui, Subject,
-    Surroundings,
+    Surroundings, ToDelete,
 };
 use crate::ui::vm::question::Question;
 
@@ -166,11 +167,12 @@ pub struct MainView {
     /// How the last press of a key and the last one of the mouse began, and
     /// which menu was open then.
     presses: Presses<menu::MenuKind>,
-    /// Tab was the last key.
-    tab_was_last: bool,
-    /// Tab led to the list, and nothing was selected in it. Its first row has
-    /// the ring then, until the keyboard goes on or something is selected.
-    tab_came_to_the_list: bool,
+    /// Tab or Escape was the last key.
+    led_by_a_key: bool,
+    /// One of them led to the list, and nothing was selected in it. Its first
+    /// row has the ring then, until the keyboard goes on or something is
+    /// selected.
+    keys_came_to_the_list: bool,
 
     clock: Entity<CopyClock>,
     copied: Option<Copied>,
@@ -188,12 +190,14 @@ pub struct MainView {
     first_star: Option<(EntryKey, FirstStar)>,
     /// The entry or the folder somebody is asked about before it is deleted
     /// for good.
-    deleting: Option<Question<EntryKey>>,
+    deleting: Option<Question<ToDelete>>,
     /// The field with the name of a folder, while somebody writes it.
     naming: Option<folders::NameField>,
     /// While somebody drags an entry to another place.
     carrying: Option<drag::Carrying>,
     mouse_is_down: bool,
+    /// Where its left button went down last.
+    pressed_at: Option<Point<Pixels>>,
     /// What could not be done, in the head of the list.
     news: Option<SharedString>,
     /// Something was typed into the search since an entry went to the trash,
@@ -246,6 +250,10 @@ enum Told {
     Failed(SharedString),
 }
 
+/// What is around the focus in the sidebar, also when that is on one of the
+/// buttons there.
+const SIDEBAR: &str = "MainSidebar";
+
 /// Whether VoiceOver runs, as macOS says.
 fn voiceover_running() -> bool {
     crate::ui::ds::a11y_prefs::read().voiceover
@@ -292,7 +300,8 @@ impl MainView {
                     let now = cx.background_executor().now();
                     let _ = pressed.update(cx, |view, _| {
                         view.presses.key_down(now);
-                        view.tab_was_last = event.keystroke.key == "tab";
+                        let key = event.keystroke.key.as_str();
+                        view.led_by_a_key = matches!(key, "tab" | "escape");
                     });
                 }
             }),
@@ -301,19 +310,24 @@ impl MainView {
             cx.on_focus_out(&searching, window, |view, _, _, cx| view.draw_rows(cx)),
             cx.on_focus_in(&list_focus, window, |view, window, cx| {
                 view.draw_rows(cx);
-                if view.tab_was_last && window.last_input_was_keyboard() {
-                    cx.defer_in(window, |view, _, cx| view.tab_came_to_the_list(cx));
+                if view.led_by_a_key && window.last_input_was_keyboard() {
+                    cx.defer_in(window, |view, _, cx| view.keys_came_to_the_list(cx));
                 }
             }),
             cx.on_focus_out(&list_focus, window, |view, _, _, cx| {
-                view.tab_came_to_the_list = false;
+                view.keys_came_to_the_list = false;
                 view.draw_rows(cx);
             }),
             // Tab goes on to something else, and the keys mean that then.
             // GPUI says so while it still draws, when nothing can ask to be
             // drawn, so the menu closes a moment later.
             cx.on_focus_out(&menu_focus, window, |_, _, window, cx| {
-                cx.defer_in(window, |view, window, cx| view.close_menu(window, cx));
+                cx.defer_in(window, |view, window, cx| {
+                    // Another one may have opened in its place meanwhile.
+                    if !view.menu_focus.is_focused(window) {
+                        view.close_menu(window, cx);
+                    }
+                });
             }),
         ];
         let mut view = Self {
@@ -333,8 +347,8 @@ impl MainView {
             row_menu: None,
             shown_menu: Drawn::default(),
             presses: Presses::default(),
-            tab_was_last: false,
-            tab_came_to_the_list: false,
+            led_by_a_key: false,
+            keys_came_to_the_list: false,
             clock,
             copied: None,
             face: Face::Nothing,
@@ -346,6 +360,7 @@ impl MainView {
             naming: None,
             carrying: None,
             mouse_is_down: false,
+            pressed_at: None,
             news: None,
             typed_since_deleting: false,
             settled: Settled::default(),
@@ -428,12 +443,17 @@ impl MainView {
     fn forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vm.refresh(self.state.read(cx), &Self::surroundings());
         self.close_menu(window, cx);
+        // The card has the name of an entry on it.
+        cx.stop_active_drag(window);
         if self.carrying.take().is_some() {
-            // The card has the name of an entry on it.
-            cx.stop_active_drag(window);
             self.vm.fold_back();
         }
         self.security.close(window, cx);
+        if let Some(field) = &self.naming {
+            field
+                .input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
         // Every field has its name here, so that a new one does not compile
         // until somebody says whether it is about the vault.
         let Self {
@@ -453,8 +473,8 @@ impl MainView {
             row_menu,
             shown_menu,
             presses,
-            tab_was_last: _,
-            tab_came_to_the_list,
+            led_by_a_key,
+            keys_came_to_the_list,
             clock: _,
             copied,
             face,
@@ -465,7 +485,8 @@ impl MainView {
             deleting,
             naming,
             carrying: _,
-            mouse_is_down: _,
+            mouse_is_down,
+            pressed_at,
             news,
             typed_since_deleting,
             settled,
@@ -485,11 +506,12 @@ impl MainView {
             _rest: rest,
             _subscriptions: _,
         } = self;
-        (*cursors, *presses) = Default::default();
+        (*cursors, *presses, *mouse_is_down, *pressed_at) = Default::default();
         (*menu, *row_menu, *shown_menu) = Default::default();
         (*copied, *face, *own_copies, *waiting) = Default::default();
         (*told, *first_star, *deleting, *news) = Default::default();
-        (*naming, *tab_came_to_the_list, *typed_since_deleting) = Default::default();
+        (*naming, *typed_since_deleting) = Default::default();
+        (*led_by_a_key, *keys_came_to_the_list) = Default::default();
         (*settled, *noticed, *rested) = (Settled::default(), Noticed::default(), true);
         (*flash, *ends, *told_ends, *rest) = Default::default();
         search.update(cx, |search, cx| search.set_value("", window, cx));
@@ -564,42 +586,36 @@ impl MainView {
                 self.vm.query().trim().to_string(),
             )),
         };
+        self.heads_follow(window, cx);
         let before = std::mem::replace(&mut self.settled, now);
         let moved = before.selected != self.settled.selected;
+        self.keys_came_to_the_list &= self.settled.selected.is_none();
         if before.page != self.settled.page {
-            let shown = self.settled.page.as_ref();
-            self.deleting
-                .take_if(|question| Some(question.about()) != shown);
             // The menu was about it as well.
             if self.menu_is_open(menu::MenuKind::Entry) || self.has_its_menu(&Subject::Shown) {
-                self.close_menu(window, cx);
+                self.menu_goes(by_hand, window, cx);
             }
             self.stop_waiting(cx);
             self.page_pane.update(cx, |pane, _| pane.begin_again());
         }
-        // The folder or the vault it was about is gone.
-        if self.menu_is_open(menu::MenuKind::Row) && self.menu_rows(menu::MenuKind::Row).is_empty()
+        // The folder or the vault it was about is gone, or there is nothing to
+        // choose from any more.
+        if self
+            .menu
+            .is_some_and(|menu| self.menu_rows(menu.kind).is_empty())
         {
-            self.close_menu(window, cx);
+            self.menu_goes(by_hand, window, cx);
         }
         // A question belongs to what was on the screen, and that is another
         // list by now.
         if before.list != self.settled.list {
-            self.deleting = None;
+            self.end_the_question(None, cx);
         }
-        // The question whether to delete something live for good is there only
-        // because the trash is switched off. A sync can switch it on.
-        let live = match self.vm.page() {
-            Some(Page::Entry(page)) => !page.in_trash,
-            Some(Page::Folder(page)) => !page.in_trash,
-            _ => false,
-        };
-        if !self.vm.trash_is_off() && live {
-            self.deleting = None;
-        }
+        self.question_goes_by_the_vault(cx);
         // A folder that is not in the trash has a page for that question
         // alone.
-        if live && self.deleting.is_none() && self.vm.page().and_then(Page::folder).is_some() {
+        let folder = self.vm.page().and_then(Page::folder);
+        if self.deleting.is_none() && folder.is_some_and(|folder| !folder.in_trash) {
             self.vm.pick_nothing();
             // With what was brought up to date above.
             self.draw_all(cx);
@@ -622,6 +638,7 @@ impl MainView {
             page,
         } = refreshed;
         if sidebar {
+            self.rests_on_nothing();
             self.draw_sidebar(cx);
         }
         if list || moved {
@@ -636,6 +653,33 @@ impl MainView {
         }
         self.ends_later(cx);
         self.care_settled(window, cx);
+    }
+
+    /// The question whether to delete something for good is about that as it
+    /// was then. It goes when the page shows something else, when a sync
+    /// brought that back from the trash, or when there is a trash by now. When
+    /// something else is in it, or it is called something else, or is
+    /// somewhere else, it is asked anew, and an answer to the first is none.
+    fn question_goes_by_the_vault(&mut self, cx: &mut Context<Self>) {
+        let Some(asked) = self.deleting.as_ref().map(Question::about) else {
+            return;
+        };
+        let there = self
+            .vm
+            .to_delete(self.state.read(cx), asked.key())
+            .filter(|now| Some(now.key()) == self.shown() && now.in_trash() == asked.in_trash());
+        if there.as_ref() != Some(asked) {
+            self.end_the_question(there, cx);
+        }
+    }
+
+    /// Takes the question whether to delete something for good back, or puts
+    /// another one in its place. The page is drawn anew in any case.
+    fn end_the_question(&mut self, next: Option<ToDelete>, cx: &mut Context<Self>) {
+        if self.deleting.is_some() {
+            self.deleting = next.map(Question::new);
+            self.page_pane.update(cx, |_, cx| cx.notify());
+        }
     }
 
     /// Whether something is open that Escape closes: a menu, a question or
@@ -888,9 +932,9 @@ impl MainView {
     /// Gives the keyboard to the list, or to the one button of a new vault.
     /// Without a selected row the first one shows where the keyboard is, and
     /// that is what an arrow key selects.
-    fn tab_came_to_the_list(&mut self, cx: &mut Context<Self>) {
+    fn keys_came_to_the_list(&mut self, cx: &mut Context<Self>) {
         if self.vm.selected().is_none() {
-            self.tab_came_to_the_list = true;
+            self.keys_came_to_the_list = true;
             self.rows_pane.update(cx, |rows, _| rows.begin_again());
             self.draw_rows(cx);
         }
@@ -898,7 +942,7 @@ impl MainView {
 
     /// Whether `key` is the row that has the ring without being selected.
     fn rings(&self, key: &EntryKey, window: &Window) -> bool {
-        self.tab_came_to_the_list
+        self.keys_came_to_the_list
             && self.vm.selected().is_none()
             && self.list_focus.is_focused(window)
             && window.last_input_was_keyboard()
@@ -950,9 +994,41 @@ impl MainView {
             && (self.list_focus.is_focused(window) || !window.last_input_was_keyboard())
     }
 
-    /// Whether the keyboard is in one of the zones of the sidebar.
+    /// Whether the keyboard is in the sidebar: on a row, in a head or on one
+    /// of the buttons.
     fn in_the_sidebar(&self, window: &Window) -> bool {
-        self.zone_focus.iter().any(|zone| zone.is_focused(window))
+        let around = window.context_stack();
+        around.iter().any(|context| context.contains(SIDEBAR))
+    }
+
+    /// Where the keyboard goes back to after a menu or a name: the stop it is
+    /// on in the sidebar, or the search. From everywhere else it goes to the
+    /// list.
+    fn comes_from(&self, window: &Window, cx: &App) -> Option<FocusHandle> {
+        let stays = self.in_the_sidebar(window) || self.search_has_focus(window, cx);
+        window.focused(cx).filter(|_| stays)
+    }
+
+    /// Gives the keyboard back there, if that is still in the window, or to
+    /// the list.
+    fn give_back(&self, to: Option<&FocusHandle>, window: &mut Window, cx: &mut Context<Self>) {
+        let is_there = |focus: &&FocusHandle| {
+            let pane = self.sidebar_pane.read(cx);
+            let in_the_sidebar = self.zone_focus.contains(focus) || pane.has_stop(focus);
+            let searches = self.search.read(cx).focus_handle(cx) == **focus;
+            self.is_shown() && (in_the_sidebar && self.has_sidebar() || searches && !self.starts())
+        };
+        match to.filter(is_there) {
+            Some(focus) => window.focus(focus, cx),
+            None => self.take_focus(window, cx),
+        }
+    }
+
+    /// Whether the vault that is open is the one the view shows. It hears of a
+    /// change a moment later.
+    fn is_the_open_vault(&self, cx: &App) -> bool {
+        let open = self.state.read(cx).open_vault().map(|vault| vault.id());
+        matches!((self.session, open), (Some(shown), Some(open)) if shown.same_session(open))
     }
 }
 
@@ -990,6 +1066,44 @@ fn pane<V: Render>(pane: &Entity<V>, place: StyleRefinement, window: &Window) ->
     }
 }
 
+/// Hears of every press and release of the mouse, before the menu hears of
+/// the same one and closes. The listeners are the window's, as in quick
+/// access: an element hears nothing under an open menu, and nothing of a
+/// button that is let go outside the window.
+fn hears_the_mouse(view: WeakEntity<MainView>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let pressed = view.clone();
+            window.on_mouse_event(move |press: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    let _ = pressed.update(cx, |main, cx| {
+                        main.mouse_is_down = true;
+                        if press.button == MouseButton::Left {
+                            main.pressed_at = Some(press.position);
+                        }
+                        let open = main.menu.map(|menu| menu.kind);
+                        main.presses
+                            .mouse_down(press, cx.background_executor().now(), open);
+                    });
+                }
+            });
+            window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    let _ = view.update(cx, |main, cx| {
+                        main.mouse_is_down = false;
+                        if main.naming.is_some() {
+                            // After the click this one ends in.
+                            cx.defer_in(window, MainView::name_is_left);
+                        }
+                    });
+                }
+            });
+        },
+    )
+    .absolute()
+}
+
 impl Render for MainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.place_buttons(window, cx);
@@ -1022,6 +1136,7 @@ impl Render for MainView {
                     .tab_group()
                     .tab_index(1)
                     .tab_stop(false)
+                    .key_context(SIDEBAR)
                     .child(pane(&self.sidebar_pane, full, window)),
             );
         }
@@ -1030,20 +1145,7 @@ impl Render for MainView {
             .debug_selector(|| "fp-main-window".into())
             .relative()
             .size_full()
-            // Before the menu hears of the same press and closes.
-            .capture_any_mouse_down(cx.listener(|main, press, _, cx| {
-                main.mouse_is_down = true;
-                let open = main.menu.map(|menu| menu.kind);
-                main.presses
-                    .mouse_down(press, cx.background_executor().now(), open);
-            }))
-            .capture_any_mouse_up(cx.listener(|main, _, window, cx| {
-                main.mouse_is_down = false;
-                if main.naming.is_some() {
-                    // After the click this one ends in.
-                    cx.defer_in(window, Self::name_is_left);
-                }
-            }))
+            .child(hears_the_mouse(cx.weak_entity()))
             .child(
                 title::moves_the_window("main-strip", window, cx)
                     .absolute()

@@ -31,8 +31,10 @@ const SCROLLS_BY: f32 = 6.;
 
 /// What goes on while somebody carries an entry.
 pub(super) struct Carrying {
-    /// The folded folder the pointer rests on, until it unfolds.
-    rests_on: Option<(SharedString, Task<()>)>,
+    card: WeakEntity<CarriedCard>,
+    /// The folded folder the pointer rests on, until it unfolds, and where
+    /// that is.
+    rests_on: Option<(SharedString, Bounds<Pixels>, Task<()>)>,
     scrolls: Option<Task<()>>,
     /// GPUI lets go of the card when the drag is over.
     _until: Subscription,
@@ -51,7 +53,11 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(pressed) = self.pressed_at {
+            card.update(cx, |card, _| card.began_at(pressed, window));
+        }
         self.carrying = Some(Carrying {
+            card: card.downgrade(),
             rests_on: None,
             scrolls: None,
             _until: cx.observe_release_in(card, window, |view, _, window, cx| {
@@ -68,6 +74,14 @@ impl MainView {
         }
     }
 
+    /// The rows of the sidebar are others now. What the pointer rests on is
+    /// known with its next move.
+    pub(super) fn rests_on_nothing(&mut self) {
+        if let Some(carrying) = &mut self.carrying {
+            carrying.rests_on = None;
+        }
+    }
+
     /// Something is over the row of a folded folder with these edges.
     fn is_over_a_folder(
         &mut self,
@@ -76,10 +90,13 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // GPUI tells of a row that is scrolled out as well.
+        let shows = self.sidebar_pane.read(cx).scroll_area();
         let Some(carrying) = &mut self.carrying else {
             return;
         };
-        if matches!(&carrying.rests_on, Some((on, _)) if on == folder) {
+        let rests = matches!(&carrying.rests_on, Some((on, _, _)) if on == folder);
+        if rests || !shows.contains(&window.mouse_position()) {
             return;
         }
         let folder = folder.clone();
@@ -88,27 +105,29 @@ impl MainView {
             async move |view, cx| {
                 cx.background_executor().timer(UNFOLDS_AFTER).await;
                 let _ = view.update_in(cx, |view, window, cx| {
-                    if let Some(carrying) = &mut view.carrying {
-                        carrying.rests_on = None;
-                    }
-                    // It went on to another row meanwhile.
-                    if row.contains(&window.mouse_position()) {
-                        view.vm.unfold_for_a_drag(folder);
-                        view.settle(window, cx);
-                    }
+                    view.rests_on_nothing();
+                    view.vm.unfold_for_a_drag(folder);
+                    view.settle(window, cx);
                 });
             }
         });
-        carrying.rests_on = Some((folder, unfolds));
+        carrying.rests_on = Some((folder, row, unfolds));
     }
 
-    /// The pointer moved with something. Near the end of what shows, the
-    /// places scroll, for as long as it stays there.
-    pub(super) fn carries_over_the_places(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The pointer moved with something, over the sidebar or anywhere else.
+    /// Near the end of the places that show, they scroll, for as long as it
+    /// stays there.
+    pub(super) fn goes_on_with_it(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let near = self.sidebar_pane.read(cx).scrolls_by(window, NEAR_THE_END);
         let Some(carrying) = &mut self.carrying else {
             return;
         };
+        if let Some(card) = carrying.card.upgrade() {
+            card.read(cx).goes_on(window);
+        }
+        // It went off the folder it rested on.
+        let at = window.mouse_position();
+        carrying.rests_on.take_if(|(_, row, _)| !row.contains(&at));
         if near.is_none() || carrying.scrolls.is_some() {
             return;
         }
@@ -121,9 +140,9 @@ impl MainView {
                         cx.notify();
                         Some(())
                     });
-                    if scrolled.is_none()
-                        && let Some(carrying) = &mut view.carrying
-                    {
+                    if scrolled.is_some() {
+                        view.rests_on_nothing();
+                    } else if let Some(carrying) = &mut view.carrying {
                         carrying.scrolls = None;
                     }
                     scrolled.is_some()
@@ -147,12 +166,12 @@ impl MainView {
         if !self.means_the_places(window, cx) || !self.vm.goes_to(key, goal) {
             return;
         }
+        let Some(from) = self.vm.folder_of(key) else {
+            return;
+        };
+        self.acted(window, cx);
         match goal {
             Goal::Folder(to) => {
-                let Some(from) = self.vm.folder_of(key) else {
-                    return;
-                };
-                self.acted(window, cx);
                 let done = self
                     .state
                     .update(cx, |state, cx| state.move_entry(key.as_str(), to, cx));
@@ -161,13 +180,13 @@ impl MainView {
                         let now = cx.background_executor().now();
                         self.vm.was_moved(key, from, to.clone(), now);
                         self.can_be_taken_back(window, cx);
+                        self.leave_the_page(window, cx);
                     }
                     Err(error) => self.failed(&error, cx),
                 }
             }
             Goal::Trash => self.put_into_the_trash(key, window, cx),
         }
-        self.focus_list(window, cx);
     }
 }
 
@@ -189,7 +208,8 @@ pub(super) fn takes(
     let can = {
         let goal = goal.clone();
         move |carried: &Carried, cx: &App| {
-            asks.upgrade().is_some_and(|main| {
+            let main = asks.upgrade().filter(|_| carried.is_on_its_way());
+            main.is_some_and(|main| {
                 let main = main.read(cx);
                 let key = main.vm.key_of(carried.entry());
                 key.is_some_and(|key| main.vm.goes_to(&key, &goal))

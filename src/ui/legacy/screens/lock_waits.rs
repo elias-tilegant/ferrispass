@@ -30,8 +30,9 @@ pub fn render(
 ) -> AnyElement {
     let place = place(window);
     let figure = Ferris::asleep().after(shell.ride()).width(place.figure);
-    let vault = screen.vault.as_ref().map(|(name, path)| (name, path));
-    let heading = spoken_heading(vault, cx);
+    let names = screen.names();
+    let names = names.as_ref().map(|(names, paths)| (names, paths));
+    let heading = spoken_heading(names, screen.waits_for_several(), cx);
     let (action, back) = match screen.facts.stage() {
         Stage::Saving { slow } => {
             let line = pending(tr!("lock.waiting.saving"), cx);
@@ -43,7 +44,7 @@ pub fn render(
             can_press,
             why,
         } => {
-            let reason = ("locked-reason", NoteTone::Error, why);
+            let reason = ("locked-reason", NoteTone::Error, screen.whose(why));
             let action = action()
                 .child(help(way, can_press, cx))
                 .child(said_below([reason], cx));
@@ -92,7 +93,8 @@ fn help(way: Way, can_press: bool, cx: &mut Context<AppShell>) -> Div {
     )
 }
 
-/// Gives the changes up. Return never does.
+/// Gives the changes up. Return does only for somebody who went to this button
+/// with Tab.
 fn discard(can_press: bool, cx: &mut Context<AppShell>) -> Div {
     wide("locked-discard-confirm").child(
         Button::danger("locked-discard-confirm", tr!("lock.waiting.discard_now"))

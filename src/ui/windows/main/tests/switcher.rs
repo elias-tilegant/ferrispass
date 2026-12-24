@@ -6,7 +6,7 @@ const SWITCHER: Overlay = Overlay::VaultSwitcher;
 
 impl App {
     /// The window with "Work" in it, and "Home" unlocked beside it.
-    fn with_two_vaults(cx: &mut TestAppContext) -> Self {
+    pub(super) fn with_two_vaults(cx: &mut TestAppContext) -> Self {
         let app = open_locked(cx);
         app.unlock(cx, "Home", consultant());
         app.state.update(cx, |state, _| state.park_for_test());
@@ -14,7 +14,7 @@ impl App {
         app
     }
 
-    fn vault_shown(&self, cx: &mut TestAppContext) -> Option<PathBuf> {
+    pub(super) fn vault_shown(&self, cx: &mut TestAppContext) -> Option<PathBuf> {
         self.state.read_with(cx, |state, _| {
             state.open_vault().map(|vault| vault.path().to_path_buf())
         })
@@ -80,4 +80,31 @@ fn the_switcher_is_clicked(cx: &mut TestAppContext) {
     app.keys(cx, "cmd-o");
     app.click(cx, point(px(4.), px(300.)));
     assert_eq!(app.overlay(cx), Overlay::None, "a click next to the card");
+}
+
+/// The mouse button goes down on a vault, and before it comes up another one
+/// stands in that row. Nothing opens.
+#[gpui::test]
+fn a_click_means_the_vault_it_began_on(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let remember = |cx: &mut TestAppContext, name: &str| {
+        app.state.update(cx, |state, cx| {
+            state.remember_for_test(path(name));
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    remember(cx, "Home");
+    app.keys(cx, "cmd-o");
+    let at = app.at(cx, "vault-switcher-row-0").expect("Home").center();
+    let none = Modifiers::default();
+    app.see(cx)
+        .simulate_mouse_down(at, gpui::MouseButton::Left, none);
+    remember(cx, "Club");
+    app.see(cx)
+        .simulate_mouse_up(at, gpui::MouseButton::Left, none);
+    cx.run_until_parked();
+    assert_eq!(app.overlay(cx), SWITCHER, "nothing was chosen");
+    app.click(cx, at);
+    assert_eq!(app.overlay(cx), Overlay::None, "a click of its own");
 }

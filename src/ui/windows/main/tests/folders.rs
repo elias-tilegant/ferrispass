@@ -1,9 +1,11 @@
 //! Folders in the sidebar: a name where the folder stands, the trash, and the
 //! way back.
 
+use super::on_screen::TheKeys;
 use super::*;
 use crate::app::actions::{DeleteEntry, EditEntry};
 use crate::ui::vm::main::{Naming, Zone};
+use gpui::MouseButton;
 
 const MIDDLE: usize = Zone::Middle as usize;
 
@@ -288,6 +290,32 @@ fn the_sidebar_comes_for_a_new_folder(cx: &mut TestAppContext) {
     assert!(app.list_has_the_keys(cx));
 }
 
+/// A name never goes into another vault than the one it was written for. The
+/// switcher drops it, and a click on the other vault keeps it first.
+#[gpui::test]
+fn a_name_goes_into_its_own_vault(cx: &mut TestAppContext) {
+    let app = App::with_two_vaults(cx);
+    let home = Some(path("Home"));
+    let work = app.vault_shown(cx);
+    app.keys(cx, "cmd-shift-n o n e cmd-o enter");
+    assert_eq!(app.vault_shown(cx), home);
+    assert_eq!(app.naming(cx), None);
+    assert_eq!(app.folder(cx, "one"), None);
+    app.keys(cx, "cmd-o enter");
+    assert_eq!(app.vault_shown(cx), work);
+    assert_eq!(app.folder(cx, "one"), None);
+
+    app.keys(cx, "cmd-shift-n t w o");
+    let row = app.place_row(cx, Zone::Middle, "Home");
+    app.click(cx, row);
+    assert_eq!(app.vault_shown(cx), home);
+    assert_eq!(app.naming(cx), None);
+    assert_eq!(app.folder(cx, "two"), None);
+    app.keys(cx, "cmd-o enter");
+    assert_eq!(app.vault_shown(cx), work);
+    assert!(app.folder(cx, "two").is_some());
+}
+
 /// The first folder of a vault has a row that begins it, and the button in
 /// the head of the folders begins every other.
 #[gpui::test]
@@ -392,8 +420,9 @@ fn undo_leads_back_into_the_folder(cx: &mut TestAppContext) {
 }
 
 /// The page of a deleted folder brings it back with Return, and deletes it
-/// for good only after a question. The keys that mean an entry say why they
-/// do nothing.
+/// for good only after a question. The key for its name says why it does
+/// nothing. Those that only an entry has say nothing: they do nothing for a
+/// folder that is back either.
 #[gpui::test]
 fn a_deleted_folder_comes_back_or_goes_for_good(cx: &mut TestAppContext) {
     let app = open(cx, with_folders());
@@ -412,9 +441,13 @@ fn a_deleted_folder_comes_back_or_goes_for_good(cx: &mut TestAppContext) {
         app.shown(cx).expect("a page")
     };
     show(&app, cx);
+    let news = |cx: &mut TestAppContext| app.view.read_with(cx, |view, _| view.news.clone());
+    for keys in ["cmd-d", "cmd-c", "cmd-shift-c", "cmd-y"] {
+        app.keys(cx, keys);
+        assert_eq!(news(cx), None, "{keys}");
+    }
     app.keys(cx, "cmd-e");
-    let news = app.view.read_with(cx, |view, _| view.news.clone());
-    assert_eq!(news, Some(tr!("main.folder.restore_first")));
+    assert_eq!(news(cx), Some(tr!("main.folder.restore_first")));
     app.keys(cx, "cmd-backspace");
     app.tap(cx, "enter");
     assert!(app.folder(cx, "Private").is_some(), "Return restores");
@@ -479,7 +512,7 @@ fn without_a_trash_a_folder_is_asked_about(cx: &mut TestAppContext) {
     assert_eq!(app.place(cx), Place::AllItems);
 }
 
-fn folders_without_a_trash() -> VaultDocument {
+pub(super) fn folders_without_a_trash() -> VaultDocument {
     let mut database = with_folders().database().clone();
     database.meta.recyclebin_enabled = Some(false);
     let snapshot = snapshot_from_database(&database);
@@ -518,11 +551,9 @@ pub(super) fn four_folders() -> VaultDocument {
 
 impl App {
     pub(super) fn the_sync_takes(&self, cx: &mut TestAppContext, folder: &str) {
-        let id = self.folder_id(cx, folder);
-        self.state.update(cx, |state, cx| {
-            state.delete_group_permanent(&id, cx).expect("it goes");
+        self.the_sync_does(cx, |database| {
+            change_folder(database, folder, |group| group.remove());
         });
-        cx.run_until_parked();
     }
 }
 
@@ -533,14 +564,16 @@ impl App {
 fn a_key_never_means_a_folder_nobody_has_seen(cx: &mut TestAppContext) {
     let app = open(cx, four_folders());
     app.keys_to_folder(cx, "Bank");
-    let first = app.folder_id(cx, "Archive");
     app.with(cx, |view, window, cx| {
-        assert!(view.means_the_folder(window, cx).is_some());
+        assert!(matches!(view.the_keys_mean(window, cx), TheKeys::Folder(_)));
         // Not even drawn yet.
         view.state.update(cx, |state, cx| {
-            state.delete_group_permanent(&first, cx).expect("it goes");
+            state.document_for_test().synced_for_test(|database| {
+                change_folder(database, "Archive", |group| group.remove());
+            });
+            cx.notify();
         });
-        assert!(view.means_the_folder(window, cx).is_none());
+        assert!(view.the_keys_mean(window, cx) == TheKeys::Nothing);
     });
     for keys in ["cmd-backspace", "cmd-e"] {
         app.keys(cx, keys);
@@ -560,4 +593,64 @@ fn a_key_never_means_a_folder_nobody_has_seen(cx: &mut TestAppContext) {
     app.keys_to_folder(cx, "Home");
     app.keys(cx, "cmd-backspace");
     assert_eq!(app.folder(cx, "Home"), None);
+}
+
+/// The head of the customers gets its name in place too, and is brought into
+/// view for that, like the row of a folder.
+#[gpui::test]
+fn a_head_that_gets_a_name_is_in_view(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            folder(root, "Customers", |customers| {
+                for at in 0..60 {
+                    folder(customers, &format!("Customer {at:02}"), |_| {});
+                }
+            });
+            new("Mailbox").login("nora", "pw").add(root);
+        }),
+    );
+    app.lock_screen_is_gone(cx);
+    let head = app.folder_id(cx, "Customers");
+    let scrolled = |cx: &mut TestAppContext| {
+        app.view.read_with(cx, |view, cx| {
+            f32::from(-view.sidebar_pane.read(cx).scrolled())
+        })
+    };
+    app.view.update(cx, |view, cx| {
+        view.sidebar_pane.read(cx).scroll_a_bit(600.);
+        view.draw_all(cx);
+    });
+    cx.run_until_parked();
+    assert!(scrolled(cx) > 300.);
+    app.with(cx, |view, window, cx| view.begin_rename(&head, window, cx));
+    cx.run_until_parked();
+    assert!(app.name_has_the_keys(cx));
+    assert!(scrolled(cx) < 1., "{}", scrolled(cx));
+}
+
+/// A lock takes the name that was being written, and the button of the mouse
+/// that was down then. Tab keeps a name afterwards as before.
+#[gpui::test]
+fn a_lock_leaves_no_name_and_no_press(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    app.keys(cx, "cmd-shift-n");
+    app.keys(cx, "s e c r e t");
+    let input = app.view.read_with(cx, |view, _| {
+        let field = view.naming.as_ref().expect("a field");
+        field.input.clone()
+    });
+    assert_eq!(input.read_with(cx, |input, _| input.value()), "secret");
+    let page = app.at(cx, "fp-entry-list").expect("the list").center();
+    app.see(cx)
+        .simulate_mouse_down(page, MouseButton::Left, Modifiers::default());
+    app.lock(cx);
+    assert_eq!(input.read_with(cx, |input, _| input.value()), "");
+
+    app.unlock(cx, "Work", with_folders());
+    app.lock_screen_is_gone(cx);
+    app.keys(cx, "cmd-shift-n");
+    app.keys(cx, "n e w tab");
+    assert_eq!(app.naming(cx), None);
+    assert!(app.folder(cx, "new").is_some(), "Tab keeps the name");
 }

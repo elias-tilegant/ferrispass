@@ -7,9 +7,31 @@ use crate::ui::vm::lock_waits::{Facts, Stage, Way};
 
 /// What the screen draws.
 pub struct WaitingLock {
-    /// The name of the vault it speaks of, and the path of its file.
-    pub vault: Option<(SharedString, SharedString)>,
+    /// The names of the vaults that wait, and the paths of their files. The
+    /// one whose save the screen speaks of comes first.
+    vaults: Vec<(SharedString, SharedString)>,
     pub facts: Facts,
+}
+
+impl WaitingLock {
+    /// Every vault that waits, and the paths of their files. To give the
+    /// changes up means those of all of them.
+    pub fn names(&self) -> Option<(SharedString, SharedString)> {
+        let (names, paths): (Vec<_>, Vec<_>) = self.vaults.iter().cloned().unzip();
+        (!names.is_empty()).then(|| (names.join(", ").into(), paths.join(", ").into()))
+    }
+
+    pub fn waits_for_several(&self) -> bool {
+        self.vaults.len() > 1
+    }
+
+    /// The reason a save failed, with the vault it is about when several wait.
+    pub fn whose(&self, why: SharedString) -> SharedString {
+        match self.vaults.first() {
+            Some((first, _)) if self.waits_for_several() => format!("{first}: {why}").into(),
+            _ => why,
+        }
+    }
 }
 
 impl AppShell {
@@ -28,14 +50,18 @@ impl AppShell {
             publishing: state.deferred_save_is_publishing(),
             vaults: vaults.len(),
         };
-        let vault = vaults.first().map(|path| {
-            let name = self.shown_vault_name(path, cx);
-            (name, path.display().to_string().into())
-        });
-        Some(WaitingLock { vault, facts })
+        let vaults = vaults
+            .iter()
+            .map(|path| {
+                let name = self.shown_vault_name(path, cx);
+                (name, path.display().to_string().into())
+            })
+            .collect();
+        Some(WaitingLock { vaults, facts })
     }
 
-    /// Does what the one button does. Return in the question does nothing.
+    /// Does what the one button does. Return in the question does nothing,
+    /// unless somebody went to its button with Tab.
     pub(crate) fn help_the_waiting_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(screen) = self.waiting_lock(cx) else {
             return;

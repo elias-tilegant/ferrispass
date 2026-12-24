@@ -932,13 +932,19 @@ impl RenderOnce for PlaceZone {
             .iter()
             .map(|(head, rows)| (head.is_some(), rows.len()))
             .collect();
-        // The keyboard is in the row that gets a name, if there is one.
-        let named = self
-            .groups
-            .iter()
-            .flat_map(|(_, rows)| rows)
-            .position(|row| row.naming.is_some());
-        let follows = named.or(ringed.then_some(cursor));
+        // The keyboard is in the row that gets a name, if there is one, or in
+        // the head of a group: the first row of that comes with its head.
+        let mut named = None;
+        let mut before = 0;
+        for (head, rows) in &self.groups {
+            if head.as_ref().is_some_and(|head| head.naming.is_some()) {
+                named = Some((before, true));
+            } else if let Some(at) = rows.iter().position(|row| row.naming.is_some()) {
+                named = Some((before + at, false));
+            }
+            before += rows.len();
+        }
+        let follows = named.or(ringed.then_some((cursor, false)));
         let follow = self.scroll.clone().map(|scroll| {
             // Once for each row the keys come to, so that somebody who
             // scrolls away from it can, and again in a zone of another
@@ -953,7 +959,7 @@ impl RenderOnce for PlaceZone {
                         return;
                     }
                     shown.update(cx, |shown, _| *shown = now);
-                    let Some((to, _)) = now else {
+                    let Some(((to, with_head), _)) = now else {
                         return;
                     };
                     // As layout does it: each height on its own on whole
@@ -961,7 +967,8 @@ impl RenderOnce for PlaceZone {
                     let whole = |points| window.pixel_snap(u(points).to_pixels(window.rem_size()));
                     let line = TextStyle::Caption.line_height();
                     let head = whole(HEAD_ROOM.0) + whole(line) + whole(HEAD_ROOM.1);
-                    let row = span(groups, to, whole(ROW), head);
+                    let (from, end) = span(groups, to, whole(ROW), head);
+                    let row = (if with_head { from - head } else { from }, end);
                     let offset = scroll.offset();
                     let to = brought_into_view(-offset.y, height, row, whole(FOLD));
                     scroll.set_offset(point(offset.x, -to));

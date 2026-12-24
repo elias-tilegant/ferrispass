@@ -301,7 +301,6 @@ impl Texts {
                 words,
                 current: _,
                 end: _,
-                takes_entries: _,
                 naming: _,
             } = row;
             self.may_say(words);

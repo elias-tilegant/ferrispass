@@ -812,7 +812,7 @@ impl VaultDocument {
         })
     }
 
-    fn is_in_trash(&self, group: GroupId) -> bool {
+    pub(super) fn is_in_trash(&self, group: GroupId) -> bool {
         self.database
             .recycle_bin()
             .map(|bin| bin.id())

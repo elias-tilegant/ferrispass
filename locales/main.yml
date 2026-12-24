@@ -88,6 +88,10 @@ main:
     restore_first:
       en: This folder is in the trash. Restore it first.
       de: Dieser Ordner liegt im Papierkorb. Erst wiederherstellen.
+    # A sync brought the folder back before somebody deleted it for good.
+    not_in_trash:
+      en: That folder is not in the trash, so it was not deleted.
+      de: Dieser Ordner liegt nicht im Papierkorb. Er wurde nicht gelöscht.
     # On the page of a deleted folder: "In it: 12 entries, 3 folders".
     holds:
       en: In it
@@ -149,7 +153,7 @@ main:
       de: Version %{version} wird geladen
     restart:
       en: Restart for version %{version}
-      de: Für Version %{version} neu starten
+      de: Neustart für Version %{version}
     # What the restart brings with it.
     locks:
       en: This locks your vaults.

@@ -85,7 +85,7 @@ pub fn render(
     .after(shell.ride())
     .width(place.figure);
     let footer = footer(&screen, shell, cx);
-    let heading = spoken_heading(Some((&screen.vault, &screen.path)), cx);
+    let heading = spoken_heading(Some((&screen.vault, &screen.path)), false, cx);
     let action = match &screen.stage {
         Stage::Confirm(way) => pending(
             match way {
@@ -125,7 +125,7 @@ pub fn leaving(
     cx: &Context<AppShell>,
 ) -> AnyElement {
     let place = place(window);
-    let heading = wake_up.text(heading(title(cx), Some(name(vault, cx))), cx);
+    let heading = wake_up.text(heading(title(cx), Some(name(vault, false, cx))), cx);
     let scene = frame()
         .child(content(&place, wake_up.figure(place.figure, cx), heading))
         .child(strip());
@@ -178,9 +178,11 @@ pub(super) fn content(place: &Place, figure: impl IntoElement, heading: Div) -> 
 }
 
 /// The title and the vault's name, as nodes. The name shows the path of its
-/// file to the pointer that rests on it.
+/// file to the pointer that rests on it. Several names, of a lock that waits
+/// for all of them, take as many lines as they need.
 pub(super) fn spoken_heading(
     vault: Option<(&SharedString, &SharedString)>,
+    several: bool,
     cx: &Context<AppShell>,
 ) -> Div {
     let title = title(cx)
@@ -189,7 +191,7 @@ pub(super) fn spoken_heading(
         .aria_label(tr!("lock.title"))
         .aria_level(1);
     let name = vault.map(|(vault, path)| {
-        name(vault, cx)
+        name(vault, several, cx)
             .id("lock-vault")
             .debug_selector(|| "lock-vault".into())
             .role(Role::Label)
@@ -206,10 +208,11 @@ fn title(cx: &Context<AppShell>) -> Div {
         .child(tr!("lock.title"))
 }
 
-fn name(vault: &SharedString, cx: &Context<AppShell>) -> Div {
+fn name(vault: &SharedString, several: bool, cx: &Context<AppShell>) -> Div {
     div()
         .max_w_full()
-        .truncate()
+        .when(several, |this| this.text_center())
+        .when(!several, |this| this.truncate())
         .text_style(TextStyle::Body)
         .text_color(cx.ds().colors.text_secondary.hsla)
         .child(vault.clone())

@@ -102,7 +102,7 @@ impl MainView {
     pub(super) fn asks_to_delete(&self, key: &EntryKey) -> bool {
         self.deleting
             .as_ref()
-            .is_some_and(|question| question.about() == key)
+            .is_some_and(|question| question.about().key() == key)
     }
 
     /// What was pressed on the page is gone: a question has its answer, or the
@@ -283,7 +283,8 @@ impl MainView {
         if self.shown() == Some(key) && !self.asks_to_delete(key) {
             self.told = None;
             self.vm.answer_no();
-            self.deleting = Some(Question::new(key.clone()));
+            let asks = self.vm.to_delete(self.state.read(cx), key);
+            self.deleting = asks.map(Question::new);
             self.opens_over_the_page();
             self.settle(window, cx);
         }
@@ -360,7 +361,7 @@ impl MainView {
         let Some(step) = self.means_the_undo(at, window, cx) else {
             return;
         };
-        match step {
+        match step.clone() {
             Step::Trashed { key, place } => {
                 let is_folder = self.vm.is_folder(&key);
                 if !self.restore(&key, window, cx) {
@@ -379,10 +380,19 @@ impl MainView {
                 match done {
                     Ok(()) => {
                         let now = cx.background_executor().now();
-                        self.vm.was_taken_back(&key, now);
-                        self.show_entry(&key, window, cx);
+                        self.vm.was_taken_back(&step, now);
+                        self.settle(window, cx);
+                        // Where the list has it, it is shown. Where it has
+                        // left the list, its neighbor is by now.
+                        let listed = self.vm.list().is_some_and(|list| list.row(&key).is_some());
+                        if listed {
+                            self.show_entry(&key, window, cx);
+                        }
                     }
-                    Err(error) => self.failed(&error, cx),
+                    Err(error) => {
+                        self.failed(&error, cx);
+                        self.settle(window, cx);
+                    }
                 }
             }
         }
@@ -402,7 +412,7 @@ impl MainView {
         match &done {
             Ok(()) => {
                 let now = cx.background_executor().now();
-                self.vm.was_taken_back(key, now);
+                self.vm.was_restored(key, now);
             }
             Err(error) => self.failed(error, cx),
         }
@@ -420,10 +430,11 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let answered = self
-            .deleting
-            .as_ref()
-            .is_some_and(|question| question.is_answered_by(key, at));
+        let answered = self.asks_to_delete(key)
+            && self
+                .deleting
+                .as_ref()
+                .is_some_and(|question| question.is_answered_by(question.about(), at));
         if !answered {
             self.show_question(cx);
             return;

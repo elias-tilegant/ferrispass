@@ -1,4 +1,7 @@
-use gpui::{AnyWindowHandle, App, KeyBinding, Menu, MenuItem, SharedString, Window, actions};
+use gpui::{
+    Action as _, AnyWindowHandle, App, KeyBinding, Menu, MenuItem, SharedString, Unbind, Window,
+    actions,
+};
 use gpui_component::WindowExt as _;
 
 use super::services::lock::{self, LockReason};
@@ -132,11 +135,11 @@ actions!(
         /// Open the quick access panel, from the Window menu. The global
         /// shortcut opens it without an action (`services::hotkeys`).
         OpenQuickAccess,
-        /// Up in the quick access panel's list. Stops at the first row.
         /// ↑, ↓ and Return in the vault switcher.
         SwitcherUp,
         SwitcherDown,
         SwitcherChoose,
+        /// Up in the quick access panel's list. Stops at the first row.
         PanelMoveUp,
         /// Down in the quick access panel's list. Stops at the last row.
         PanelMoveDown,
@@ -659,8 +662,14 @@ pub fn bind_main_window_keys(cx: &mut App) {
         KeyBinding::new("escape", MainEscape, Some(MAIN_CONTEXT)),
         KeyBinding::new("cmd-y", MainShowPassword, Some(MAIN_CONTEXT)),
         KeyBinding::new("cmd-z", MainUndo, Some(MAIN_CONTEXT)),
-        // Duplicating an entry keeps its place in the menus.
+        // Duplicating an entry keeps its place in the menus, without a key:
+        // they would show one that does something else.
         KeyBinding::new("cmd-d", MainToggleStar, Some(MAIN_CONTEXT)),
+        KeyBinding::new(
+            "cmd-d",
+            Unbind(DuplicateEntry.name().into()),
+            Some(APP_CONTEXT),
+        ),
         KeyBinding::new("cmd-shift-n", MainNewFolder, Some(MAIN_CONTEXT)),
         // macOS's own key for the menu of the right mouse button.
         KeyBinding::new("ctrl-enter", MainRowMenu, Some(MAIN_CONTEXT)),

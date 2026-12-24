@@ -270,3 +270,20 @@ fn cmd_f_focuses_the_search_from_the_shell_and_from_a_text_field(cx: &mut TestAp
         "Cmd+F in a focused text field must reach FocusSearch"
     );
 }
+
+/// ⌘D is the star in the new main window, so no menu says it duplicates.
+#[gpui::test]
+fn the_new_window_takes_the_key_of_duplicating(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        actions::init(cx);
+        let keys = |cx: &gpui::App| {
+            let keymap = cx.key_bindings();
+            let keymap = keymap.borrow();
+            keymap.bindings_for_action(&actions::DuplicateEntry).count()
+        };
+        assert_eq!(keys(cx), 1);
+        actions::bind_main_window_keys(cx);
+        assert_eq!(keys(cx), 0);
+    });
+}

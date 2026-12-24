@@ -84,7 +84,7 @@ impl MainView {
 
     /// Whether the head of the list or the page of the entry says that the
     /// last save failed. One place says it, and the foot of the sidebar does
-    /// where neither can. A vault without an entry has no list beside it.
+    /// where neither can: a vault without an entry has no list.
     pub(super) fn says_what_failed(&self, cx: &App) -> bool {
         self.vm.unsaved().is_some()
             && (self.vm.unsaved_beside_the_page().is_none()
@@ -170,12 +170,16 @@ impl MainView {
         let head = &list.head;
         let open = self.menu_is_open(MenuKind::Kinds);
         let other = head.more.iter().find(|choice| choice.chosen);
-        let pick = |label| {
-            QuietVerb::new("main-pick-kind", label)
+        let pick = |label: &SharedString| {
+            let verb = QuietVerb::new("main-pick-kind", label.clone())
                 .opens(open)
                 .on_click(on(this, |main, click, window, cx| {
                     main.toggle_menu(MenuKind::Kinds, click, window, cx);
-                }))
+                }));
+            match short(label) {
+                Some(few) => verb.always_short(few),
+                None => verb,
+            }
         };
         if head.searching {
             let kinds = head.kinds.iter().enumerate().map(|(at, kind)| {
@@ -187,8 +191,8 @@ impl MainView {
                         main.back_to_the_list(click, window, cx);
                     }))
             });
-            let rest = other.map_or_else(|| tr!("main.group.rest"), |tag| short(&tag.word));
-            let heads = ListHead::kinds("main-list-head", kinds, pick(rest));
+            let rest = other.map_or_else(|| tr!("main.group.rest"), |tag| tag.word.clone());
+            let heads = ListHead::kinds("main-list-head", kinds, pick(&rest));
             return Some(heads.offers_more(!head.more.is_empty()));
         }
         let named = ListHead::new("main-list-head", head.name.clone());
@@ -198,7 +202,7 @@ impl MainView {
         };
         let chosen = other.or_else(|| head.kinds.iter().find(|kind| kind.chosen));
         Some(match chosen {
-            Some(choice) => named.pick(pick(short(&choice.word))),
+            Some(choice) => named.pick(pick(&choice.word)),
             None => named,
         })
     }
@@ -602,13 +606,16 @@ impl RowsPane {
         (begins + measured.edges[at], begins + measured.edges[at + 1])
     }
 
-    /// Where a menu hangs from the row of `key`: under it, or at the edge of
-    /// the list when the row is not in view.
-    pub fn under(&self, key: Option<&EntryKey>) -> Option<Point<Pixels>> {
+    /// Brings the row of `key` into view at once, for the menu that hangs from
+    /// it, and returns where that is: under the row.
+    pub fn brings_to(&mut self, key: &EntryKey) -> Option<Point<Pixels>> {
         let measured = self.measured.as_ref()?;
-        let at = measured.items.iter().position(|item| item.key() == key)?;
+        let row = |item: &ListItem| item.key() == Some(key);
+        let at = measured.items.iter().position(row)?;
         let list = self.scroll.bounds();
-        let bottom = list.top() + self.scroll.offset().y + measured.edges[at + 1];
+        let top = measured.scroll_to(at, -self.scroll.offset().y, list.size.height);
+        self.scroll.set_offset(point(px(0.), -top));
+        let bottom = list.top() - top + measured.edges[at + 1];
         let left = list.left() + px(dimension::SPACE_24);
         Some(point(left, bottom.clamp(list.top(), list.bottom())))
     }
@@ -846,15 +853,15 @@ pub(super) fn tile(
     tile.production(production)
 }
 
-/// The word of a choice as the head of the list has room for it. The menu has
-/// the whole one.
-fn short(word: &SharedString) -> SharedString {
+/// The word of a choice where the head of the list has no room for all of it.
+/// The menu has the whole one.
+fn short(word: &SharedString) -> Option<SharedString> {
     const ROOM: usize = 18;
     if word.chars().count() <= ROOM {
-        return word.clone();
+        return None;
     }
     let kept: String = word.chars().take(ROOM - 1).collect();
-    format!("{}…", kept.trim_end()).into()
+    Some(format!("{}…", kept.trim_end()).into())
 }
 
 #[cfg(test)]
@@ -869,6 +876,14 @@ mod tests {
 
     /// The head that sticks is the one whose group is under the edge, and
     /// none until the name of the first head has come to its place.
+    /// A word that fits stays as it is, and needs no tooltip then.
+    #[test]
+    fn only_a_long_word_is_cut() {
+        assert_eq!(short(&"With one-time code".into()), None);
+        let cut = short(&"#a-tag-that-has-no-room-there".into());
+        assert_eq!(cut.as_deref(), Some("#a-tag-that-has-n…"));
+    }
+
     #[test]
     fn the_head_of_the_group_under_the_edge_sticks() {
         let measured = Measured::of(&items(3), 13.);

@@ -57,6 +57,9 @@ pub(super) struct PagePane {
     /// The entry of the last frame.
     #[cfg(test)]
     pub drawn_entry: Option<EntryKey>,
+    /// Whether the last frame asked if something is to be deleted for good.
+    #[cfg(test)]
+    pub drawn_question: bool,
 }
 
 impl PagePane {
@@ -73,6 +76,8 @@ impl PagePane {
             drawn: 0,
             #[cfg(test)]
             drawn_entry: None,
+            #[cfg(test)]
+            drawn_question: false,
         }
     }
 
@@ -729,6 +734,10 @@ impl Render for PagePane {
         };
         // Under a dialog nobody reads it.
         let view = main.read(cx);
+        #[cfg(test)]
+        {
+            self.drawn_question = view.deleting.is_some();
+        }
         if !view.covered {
             let (now, rests) = (cx.background_executor().now(), view.noticed.rests);
             self.shown_entry.shows(view.the_entry(), rests.entry, now);
