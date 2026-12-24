@@ -8,6 +8,8 @@ use super::menu::MenuKind;
 use super::security::{click, two_weak_ones};
 use super::unseen::Dice;
 use super::*;
+use crate::app::OpenVaultId;
+use crate::app::actions::MainEscape;
 use crate::ui::ds::components::main_window::heard;
 use crate::ui::ds::components::security::DayPicked;
 use crate::ui::vm::main::Apart;
@@ -49,6 +51,18 @@ impl App {
         app.go_to_security(cx);
         app.leave(cx);
         app
+    }
+
+    /// Two vaults other people read. The second one is shown.
+    fn two_shared_ones(&self, cx: &mut TestAppContext) -> [OpenVaultId; 2] {
+        for name in ["Ash", "Birch"] {
+            AppState::share_for_test(&path(name));
+        }
+        self.unlock(cx, "Ash", two_weak_ones());
+        self.lock_screen_is_gone(cx);
+        let ash = self.vault_id(cx);
+        self.unlock_as_well(cx, "Birch", two_weak_ones());
+        [ash, self.vault_id(cx)]
     }
 
     fn leave(&self, cx: &mut TestAppContext) {
@@ -124,10 +138,16 @@ fn an_escape_that_is_held_takes_back_one_thing(cx: &mut TestAppContext) {
 fn the_calendar_closes_before_anything_else(cx: &mut TestAppContext) {
     let app = App::someone_leaves(cx, "On top");
     app.open_calendar(cx);
+    app.keys(cx, "escape");
+    assert!(!app.calendar_is_open(cx));
+    assert!(app.is_leaving(cx), "one thing at a time");
+    // It closes when the keyboard leaves it, which it hears with the next
+    // frame. A key can come before that.
+    app.open_calendar(cx);
     app.with(cx, |view, window, cx| {
         window.focus(&view.list_focus.clone(), cx);
+        window.dispatch_action(Box::new(MainEscape), cx);
     });
-    app.keys(cx, "escape");
     assert!(!app.calendar_is_open(cx));
     assert!(app.is_leaving(cx), "one thing at a time");
 
@@ -535,12 +555,7 @@ fn the_end_of_a_long_list_is_one_tab_away(cx: &mut TestAppContext) {
 #[gpui::test]
 fn each_shared_vault_can_be_reached_there(cx: &mut TestAppContext) {
     let app = open_locked(cx);
-    let vaults = ["Ash", "Birch"].map(|name| {
-        AppState::share_for_test(&path(name));
-        app.unlock(cx, name, two_weak_ones());
-        app.lock_screen_is_gone(cx);
-        app.vault_id(cx)
-    });
+    let vaults = app.two_shared_ones(cx);
     for (before, vault) in vaults.into_iter().enumerate() {
         app.go_to_security(cx);
         app.with(cx, |view, window, cx| view.focus_list(window, cx));
