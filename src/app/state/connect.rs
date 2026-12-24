@@ -749,7 +749,8 @@ impl AppState {
         let Some(session) = self.sync_session_for(&local_path) else {
             return;
         };
-        if self.has_sync_binding_for(&local_path) || self.is_being_connected(&local_path) {
+        // It can have got a new sign-in while somebody chose the place.
+        if self.has_sync_binding_for(&local_path) || self.connects_for() == Some(&*local_path) {
             return;
         }
         // The page that offered it is about the vault in front. When another

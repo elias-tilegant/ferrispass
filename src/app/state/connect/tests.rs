@@ -253,11 +253,18 @@ fn a_copy_that_came_about_closes_only_its_dialog(cx: &mut TestAppContext) {
 /// It stays as it is.
 #[gpui::test]
 fn a_first_copy_does_not_end_another_connection(cx: &mut TestAppContext) {
+    const ANOTHER: &str = "being connected right now";
     let others = [
-        (ConnectFlow::Authorizing, Some(sign_in(path("Other")))),
-        (ConnectFlow::ICloudActions, None),
+        (
+            ConnectFlow::Authorizing,
+            Some(sign_in(path("Other"))),
+            ANOTHER,
+        ),
+        (ConnectFlow::ICloudActions, None, ANOTHER),
+        // This vault is what the dialog is about, which is there to see.
+        (ConnectFlow::Authorizing, Some(sign_in(path("Mine"))), ""),
     ];
-    for (step, target) in others {
+    for (step, target, says) in others {
         mine_behind_another(cx).update(cx, |state, cx| {
             state.overlay = Overlay::Connect;
             state.connect_flow = Some(step.clone());
@@ -268,7 +275,8 @@ fn a_first_copy_does_not_end_another_connection(cx: &mut TestAppContext) {
             let stays = format!("{:?}", Some(step));
             assert_eq!(format!("{:?}", state.connect_flow), stays);
             assert_eq!(status(state, "Mine"), DISCONNECTED);
-            assert!(notice(state).contains("being connected right now"));
+            let said = notice(state);
+            assert!(said.contains(says) && said.is_empty() == says.is_empty());
         });
     }
 }
