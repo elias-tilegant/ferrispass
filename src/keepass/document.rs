@@ -952,22 +952,27 @@ impl VaultDocument {
         {
             return Err(MutationError::CannotDeleteRecycleBin);
         }
-        let recycle_bin_id = self.ensure_recycle_bin();
+        let recycle_bin_id = self.database.recycle_bin().map(|bin| bin.id());
         let group = self
             .database
             .group(group_id)
             .ok_or(MutationError::GroupNotFound)?;
         let previous_parent = group.parent().ok_or(MutationError::CannotDeleteRoot)?.id();
-        if group_is_within(&self.database, previous_parent, recycle_bin_id) {
+        if recycle_bin_id.is_some_and(|bin| group_is_within(&self.database, previous_parent, bin)) {
             return Ok(());
         }
-        check_depth(&group, recycle_bin_id)?;
+        // One that is still to be made stands at the top.
+        let depth_of_the_bin = recycle_bin_id.map_or(1, |bin| depth_of(&self.database, bin));
+        if depth_of_the_bin + levels(&group) > MAX_GROUP_DEPTH {
+            return Err(MutationError::GroupTooDeepForRecycleBin);
+        }
         let changed_at = next_change_time(
             group
                 .times
                 .last_modification
                 .max(group.times.location_changed),
         );
+        let recycle_bin_id = self.ensure_recycle_bin();
         let mut group = self
             .database
             .group_mut(group_id)
@@ -985,7 +990,8 @@ impl VaultDocument {
     }
 
     /// Restore a group from the Recycle Bin to its previous parent, falling
-    /// back to the root if that parent no longer exists or is also trashed.
+    /// back to the root if that parent no longer exists, is also trashed or
+    /// was moved so far down that the group does not fit into it any more.
     pub fn restore_group(&mut self, group_id_str: &str) -> Result<(), MutationError> {
         let group_id =
             find_group_id(&self.database, group_id_str).ok_or(MutationError::GroupNotFound)?;
@@ -1005,9 +1011,9 @@ impl VaultDocument {
                 self.database.group(*candidate).is_some()
                     && !recycle_bin_id
                         .is_some_and(|rb| group_is_within(&self.database, *candidate, rb))
+                    && check_depth(&group, *candidate).is_ok()
             })
             .unwrap_or(root_id);
-        check_depth(&group, target_id)?;
         let changed_at = next_change_time(group.times.location_changed);
         let mut group = self
             .database
@@ -1267,20 +1273,19 @@ pub(crate) fn group_is_within(
 
 /// How many groups are above this one. KeePass does not open a vault with more
 /// than [`MAX_GROUP_DEPTH`] above any, and the fork does not save one.
-fn depth_of(database: &Database, group: GroupId) -> usize {
+pub(super) fn depth_of(database: &Database, group: GroupId) -> usize {
     let above = |id: &GroupId| Some(database.group(*id)?.parent()?.id());
     std::iter::successors(above(&group), above).count()
 }
 
+/// How many groups there are from this one down to the deepest in it.
+fn levels(group: &GroupRef<'_>) -> usize {
+    let deepest = group.groups().map(|group| levels(&group)).max();
+    1 + deepest.unwrap_or(0)
+}
+
 /// Whether a group can go into another one with all that is in it.
 fn check_depth(group: &GroupRef<'_>, target: GroupId) -> Result<(), MutationError> {
-    fn levels(group: &GroupRef<'_>) -> usize {
-        1 + group
-            .groups()
-            .map(|group| levels(&group))
-            .max()
-            .unwrap_or(0)
-    }
     if depth_of(group.database(), target) + levels(group) > MAX_GROUP_DEPTH {
         return Err(MutationError::GroupTooDeep);
     }
@@ -1345,6 +1350,8 @@ pub enum MutationError {
     GroupInRecycleBin,
     #[error("groups cannot be nested more than {MAX_GROUP_DEPTH} deep")]
     GroupTooDeep,
+    #[error("the group has too many levels to go into the recycle bin")]
+    GroupTooDeepForRecycleBin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2188,10 +2195,38 @@ mod tests {
         let moved = doc.move_group(&outer, &groups[deepest - 1]);
         assert!(matches!(moved, Err(MutationError::GroupTooDeep)));
         doc.move_group(&outer, &groups[deepest - 2]).expect("fits");
-        // The Recycle Bin would be one more above all of them.
+        // The Recycle Bin would be one more above all of them. It is not even
+        // made for that.
         let deleted = doc.delete_group(&groups[1]);
-        assert!(matches!(deleted, Err(MutationError::GroupTooDeep)));
+        assert!(matches!(
+            deleted,
+            Err(MutationError::GroupTooDeepForRecycleBin)
+        ));
+        assert!(doc.database.recycle_bin().is_none());
         save(&doc).expect("nothing went too deep");
+    }
+
+    /// While a group is in the Trash, the one it came from can be moved
+    /// further down. Then there is no way back to there, but out of the Trash.
+    #[test]
+    fn a_group_that_no_longer_fits_comes_back_at_the_top() {
+        let snapshot = VaultSnapshot::new(VaultGroup::default());
+        let mut doc = VaultDocument::new(Database::new(), snapshot, "vault-pw".to_string(), None);
+        let root = doc.database.root().id().to_string();
+        let mut deepest = root.clone();
+        for _ in 0..MAX_GROUP_DEPTH - 1 {
+            deepest = doc.create_group(&deepest, "Group").expect("a group");
+        }
+        let home = doc.create_group(&root, "Home").expect("a group");
+        let deleted = doc.create_group(&home, "Deleted").expect("a group");
+        doc.delete_group(&deleted).expect("goes to the Trash");
+        doc.move_group(&home, &deepest).expect("the last that fits");
+
+        doc.restore_group(&deleted).expect("comes back");
+        let id = find_group_id(&doc.database, &deleted).expect("the group");
+        let restored = doc.database.group(id).expect("the group");
+        let parent = restored.parent().expect("a group above");
+        assert_eq!(parent.id().to_string(), root);
     }
 
     #[test]

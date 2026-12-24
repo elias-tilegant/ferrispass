@@ -25,6 +25,10 @@ pub fn mutation_message(error: &MutationError) -> String {
         MutationError::EntryInRecycleBin => "That entry is in the Trash. Restore it first.".into(),
         MutationError::GroupInRecycleBin => "That group is in the Trash. Pick another one.".into(),
         MutationError::GroupTooDeep => "Groups cannot be nested that deep.".into(),
+        MutationError::GroupTooDeepForRecycleBin => {
+            "This group has too many levels for the Trash. Delete the groups inside it first."
+                .into()
+        }
     }
 }
 
@@ -171,6 +175,7 @@ mod tests {
             MutationError::EntryInRecycleBin,
             MutationError::GroupInRecycleBin,
             MutationError::GroupTooDeep,
+            MutationError::GroupTooDeepForRecycleBin,
         ] {
             let message = mutation_message(&error);
             assert!(message.ends_with('.'), "{error:?} is not a sentence");
