@@ -22,9 +22,11 @@ A name becomes a file name that Finder, iCloud Drive and Windows take. Each thin
 
 Five words from the list of the language, 2048 words each. That is 2^55 possibilities. Each guess moves about 20 GB through memory, so a graphics card with 1000 GB/s tries 50 a second and needs eleven million years for half of them. A thousand cards need eleven thousand. With four words those thousand cards would need six.
 
-The words can be rolled again, and the ones before come back.
+The words can be rolled again, and the ones before come back. No word comes up twice in one roll.
 
-An own password goes through `judge_master_password`. It says no below 10^11 guesses, sixty years for one card, and it says why. `zxcvbn` speaks English only, so it gets our two word lists, German names, months, places and rows of the keyboard, and the names of the vault and of the person. It also takes four short parts for enough whatever they are. The judge multiplies the parts itself and looks at the words without what stands between them. Passing is no promise that a password is good.
+An own password goes through `judge_master_password`. It says no below 10^11 guesses, sixty years for one card, and it says why. `zxcvbn` speaks English only, so it gets our two word lists, German names, months, places and rows of the keyboard, and the names of the vault and of the person. It also takes four short parts for enough whatever they are, and a few long parts for more likely than many short ones. So the judge goes through the words itself, looks at them without what stands between them, and the smallest number counts.
+
+A word on our lists stands for 2048 guesses, unless it is cheaper for another reason: a name, a place, the name of the vault, a word that everybody takes. "Mark King 1985!" is refused for a Mark King although both words are on the English list. Three words from our lists are never enough, four nearly always are. Five rolled ones passed in each of 400,000 tries, with twenty times what they need at the least. If one of them is the name of the person as well, two in ten thousand fail. That matters only for somebody who types them as an own password: rolled words are not judged. What stands between letters that make no word counts like any other sign, so `k9-m2!x7#p4` from a password manager is fine. Passing is no promise that a password is good.
 
 The confirm step asks for the words from memory. A space goes to the next field, a wrong word is named by its place, and nothing can be pasted into it.
 
@@ -37,17 +39,19 @@ The confirm step asks for the words from memory. A space goes to the next field,
 - nothing moves while the vault is being made;
 - from everywhere there is a way to the main window.
 
-`src/app/services/first_start.rs` does what the pages ask for. If the window closes or the Mac locks while the vault is being made, the vault is made all the same. It stays locked and is in the list of recent vaults.
+`src/app/services/first_start.rs` does what the pages ask for. If the window closes or the Mac locks while the vault is being made, the vault is made all the same. It stays locked and is in the list of recent vaults. The page at the end says that it is locked, and its button leads to the lock screen.
 
 ## The emergency sheet
 
-One page, A4 or US Letter, in both languages, drawn with CoreGraphics and CoreText into a PDF in memory. The same PDF is saved or handed to the print dialog. It says where the file is and how to get at it on another Mac or without FerrisPass, and it has an empty field for the master password. The function that draws it has no way to be given one. A vault in iCloud Drive has a second field for the Apple Account, because without that nobody gets at the file.
+One page, A4 or US Letter, in both languages, drawn with CoreGraphics and CoreText into a PDF in memory. The same PDF is saved or handed to the print dialog. The page says that the sheet is there once macOS says that something was printed or saved from that dialog, not when the dialog opens. There is one dialog at a time: AppKit ends the app at the second one. It says where the file is and how to get at it on another Mac or without FerrisPass, and it has an empty field for the master password. The function that draws it has no way to be given one. A vault in iCloud Drive has a second field for the Apple Account, because without that nobody gets at the file.
 
 `emergency_sheet::for_vault` makes the sheet for any vault, so the settings can print it again.
 
 ## A file that is there already
 
 It can be chosen, dropped on the window, or opened in the Finder: `.kdbx` is a document type of the app now, as an alternative to the program that has it already. If FerrisPass runs, the running one gets the file.
+
+`incoming::open` decides whom a file belongs to. Until there is a vault, every file is for the window of the first start, also one of another kind. While the vault is made, a file waits and opens in the main window afterwards. From the emergency sheet on, files go to the main window. A vault that is still on its way here from iCloud Drive is not waited for any more as soon as somebody opens another file, goes back or closes the window.
 
 A file in iCloud Drive is opened through a copy on this Mac. Opened directly, two Macs would write over each other. A vault that is on the list of recent vaults keeps the way it was opened before.
 
@@ -72,18 +76,20 @@ Somebody pastes a link to a file in SharePoint or OneDrive, signs in to Microsof
 | the organization has to allow the app, or blocks codes | "Your IT can help", with a text to copy: the organization, the app ID and the permissions |
 | the account may not open the file | the account that was used, and another one to try |
 | no vault behind the link | back to the link, with what kind it has to be |
-| the code ran out | the same page with a button for a new code |
+| the code ran out | the same page with a button for a new code. The button works before that as well, and the old code counts no more |
 | Microsoft cannot be reached, or is busy | the same page, and it can be tried again |
 
-"Is this the right one?" shows the name, the place, the organization, when the file was saved, and the account. The organization is compared by whether Microsoft calls the account a guest there. Another organization is a sign and a sentence and no barrier.
+"Is this the right one?" shows the name, the place, the organization, when the file was saved, and the account. Another organization is a sign and a sentence and no barrier.
 
-The token is in memory while the pages are open, and goes with a lock. All tests run against a server and a keychain inside the test. A test that asks any other address, or the keychain of macOS, fails.
+Whoever sends a link can choose every name in its address except the host. So "the same as your account" and "Your OneDrive" are said only when Microsoft has told which organization is the one of the account: `GET /me/drive` gives the address of its own OneDrive, and the host in it is compared. The permission for files covers that request. If the account has a license for OneDrive and nobody has opened it yet, Microsoft sets it up at this moment. For a guest, a private account, an account without a OneDrive, and if there is no answer, the page names the host and says when that is fine, and compares nothing. An organization with OneDrives in several regions has several hosts. Its files elsewhere get the same careful sentence.
 
-To check with a real account: a link from "Copy link" in SharePoint and in OneDrive, one from another organization as a guest, one to a private OneDrive, an organization that has not allowed the app, and whether the list finds anything for a private account.
+The token is in memory while the pages are open, and goes with a lock. A lock also ends a sign-in that somebody is still in the browser for. Every question has a number that only goes up, so no answer from before a lock counts after it. All tests run against a server and a keychain inside the test. A test that asks any other address, or the keychain of macOS, fails.
+
+To check with a real account: what `/me/drive` says for an account at work, a private one and one without a OneDrive, a link from "Copy link" in SharePoint and in OneDrive, one from another organization as a guest, one to a private OneDrive, an organization that has not allowed the app, and whether the list finds anything for a private account.
 
 ## Left to check on a Mac
 
-- the print dialog, and the sheet on paper from an A4 and a Letter printer;
+- the print dialog: printed, cancelled, saved as a PDF from there, and the button pressed twice. And the sheet on paper from an A4 and a Letter printer;
 - the name of the Mac on the sheet;
 - a `.kdbx` opened in the Finder with FerrisPass running, not running, and with the first start open;
 - a file dropped on the window;

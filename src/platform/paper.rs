@@ -1,13 +1,16 @@
 //! The emergency sheet as a PDF, and that PDF in the print dialog of macOS.
 //!
 //! CoreText and CoreGraphics are C interfaces, and their bindings mark most
-//! calls as unsafe. There are 8 unsafe blocks. One makes the PDF context
+//! calls as unsafe. There are 9 unsafe blocks. One makes the PDF context
 //! over memory it keeps alive itself, one makes the font from the file in
 //! the app, and one takes an AppKit font for a CoreText one, which Apple
 //! documents as the same object. Three break text into lines, measure them
 //! and draw them, one makes the rounded box. They pass on objects made here
-//! and null where Apple allows it, and keep no pointer. The last one opens
-//! the print dialog without a delegate, so nothing is called back.
+//! and null where Apple allows it, and keep no pointer. The last two open the
+//! print dialog. One makes the object that AppKit tells how it ended, whose
+//! class is declared with two unsafe attributes, and the other one hands it
+//! over. The main thread keeps that object for good, so it is there whenever
+//! AppKit calls it, and all it does is pass on whether something was printed.
 //!
 //! What is drawn comes from `app::start::sheet`, which has no place for a
 //! password. Printing is not compiled into the unit tests.
@@ -264,58 +267,131 @@ pub fn paper() -> Paper {
 }
 
 /// Opens the print dialog as a sheet on the window in front and returns at
-/// once. Nothing is printed until somebody says so there. False if there is
-/// no window or macOS cannot read the PDF.
+/// once. What comes later is whether it was printed, or saved from there.
+///
+/// `None` if there is no window or macOS cannot read the PDF, and as long as
+/// another dialog is open: AppKit takes a second one for a mistake in the
+/// program and ends it.
 ///
 /// Must not be called while the app's state is borrowed: the dialog makes
 /// the window tell GPUI that it is no longer in front.
 #[cfg(not(test))]
-pub fn print(pdf: &[u8], paper: Paper, title: &str) -> bool {
-    use objc2::{AnyThread as _, MainThreadMarker};
+pub fn print(pdf: &[u8], paper: Paper, title: &str) -> Option<async_channel::Receiver<bool>> {
+    dialog::open(pdf, paper, title)
+}
+
+#[cfg(not(test))]
+mod dialog {
+    use std::cell::{OnceCell, RefCell};
+    use std::ffi::c_void;
+
+    use async_channel::{Receiver, Sender};
+    use objc2::rc::Retained;
+    use objc2::runtime::NSObject;
+    use objc2::{
+        AnyThread as _, DefinedClass as _, MainThreadMarker, MainThreadOnly, define_class,
+        msg_send, sel,
+    };
     use objc2_app_kit::{
         NSApplication, NSImage, NSImageView, NSPrintInfo, NSPrintOperation,
-        NSPrintingPaginationMode,
+        NSPrintingPaginationMode, NSWindow,
     };
     use objc2_foundation::{NSCopying as _, NSData, NSSize, NSString};
 
-    let Some(mtm) = MainThreadMarker::new() else {
-        return false;
-    };
-    let app = NSApplication::sharedApplication(mtm);
-    let Some(window) = app.keyWindow().or_else(|| app.mainWindow()) else {
-        return false;
-    };
-    let Some(image) = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(pdf)) else {
-        return false;
-    };
-    let (width, height) = paper.size();
-    let size = NSSize::new(f64::from(width), f64::from(height));
-    image.setSize(size);
-    let view = NSImageView::imageViewWithImage(&image, mtm);
-    view.setFrameSize(size);
+    use super::Paper;
 
-    let info = NSPrintInfo::sharedPrintInfo().copy();
-    info.setPaperSize(size);
-    // The page brings its own margins.
-    info.setLeftMargin(0.0);
-    info.setRightMargin(0.0);
-    info.setTopMargin(0.0);
-    info.setBottomMargin(0.0);
-    info.setHorizontalPagination(NSPrintingPaginationMode::Fit);
-    info.setVerticalPagination(NSPrintingPaginationMode::Fit);
-    let operation = NSPrintOperation::printOperationWithView_printInfo(&view, &info);
-    operation.setJobTitle(Some(&NSString::from_str(title)));
-    // SAFETY: without a delegate there is no selector and no context that
-    // could be wrong. AppKit keeps the operation until the dialog is done.
-    unsafe {
-        operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo(
-            &window,
-            None,
-            None,
-            std::ptr::null_mut(),
-        );
+    /// Who waits for the answer, and the window with the dialog.
+    struct Open {
+        answer: Sender<bool>,
+        window: Retained<NSWindow>,
     }
-    true
+
+    define_class!(
+        // SAFETY: NSObject has no subclassing requirements, and the class has
+        // no destructor of its own.
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "FerrisPassPrintDelegate"]
+        #[ivars = RefCell<Option<Open>>]
+        struct Delegate;
+
+        impl Delegate {
+            // SAFETY: these are the arguments AppKit documents for the
+            // selector. The last one is the null from below.
+            #[unsafe(method(printOperationDidRun:success:contextInfo:))]
+            fn did_run(&self, _: &NSPrintOperation, success: bool, _: *mut c_void) {
+                if let Some(open) = self.ivars().borrow_mut().take() {
+                    // Nobody may be waiting any more.
+                    let _ = open.answer.try_send(success);
+                }
+            }
+        }
+    );
+
+    thread_local! {
+        /// AppKit does not keep it alive, so there is one for all dialogs.
+        static DELEGATE: OnceCell<Retained<Delegate>> = const { OnceCell::new() };
+    }
+
+    fn delegate(mtm: MainThreadMarker) -> Retained<Delegate> {
+        let new = || {
+            let this = Delegate::alloc(mtm).set_ivars(RefCell::default());
+            // SAFETY: NSObject's init takes the new object and returns it.
+            unsafe { msg_send![super(this), init] }
+        };
+        DELEGATE.with(|one| one.get_or_init(new).clone())
+    }
+
+    pub(super) fn open(pdf: &[u8], paper: Paper, title: &str) -> Option<Receiver<bool>> {
+        let mtm = MainThreadMarker::new()?;
+        let app = NSApplication::sharedApplication(mtm);
+        let window = app.keyWindow().or_else(|| app.mainWindow())?;
+        let delegate = delegate(mtm);
+        let is_open = |open: &Open| open.window.isVisible();
+        if delegate.ivars().borrow().as_ref().is_some_and(is_open)
+            || window.attachedSheet().is_some()
+            || NSPrintOperation::currentOperation(mtm).is_some()
+        {
+            return None;
+        }
+        let image = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(pdf))?;
+        let (width, height) = paper.size();
+        let size = NSSize::new(f64::from(width), f64::from(height));
+        image.setSize(size);
+        let view = NSImageView::imageViewWithImage(&image, mtm);
+        view.setFrameSize(size);
+
+        let info = NSPrintInfo::sharedPrintInfo().copy();
+        info.setPaperSize(size);
+        // The page brings its own margins.
+        info.setLeftMargin(0.0);
+        info.setRightMargin(0.0);
+        info.setTopMargin(0.0);
+        info.setBottomMargin(0.0);
+        info.setHorizontalPagination(NSPrintingPaginationMode::Fit);
+        info.setVerticalPagination(NSPrintingPaginationMode::Fit);
+        let operation = NSPrintOperation::printOperationWithView_printInfo(&view, &info);
+        operation.setJobTitle(Some(&NSString::from_str(title)));
+
+        let (answer, answers) = async_channel::bounded(1);
+        let open = Open {
+            answer,
+            window: window.clone(),
+        };
+        delegate.ivars().replace(Some(open));
+        // SAFETY: the delegate lives as long as this thread and answers the
+        // selector, see above. AppKit keeps the operation until the dialog
+        // is done.
+        unsafe {
+            operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo(
+                &window,
+                Some(&delegate),
+                Some(sel!(printOperationDidRun:success:contextInfo:)),
+                std::ptr::null_mut(),
+            );
+        }
+        Some(answers)
+    }
 }
 
 #[cfg(test)]

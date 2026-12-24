@@ -160,6 +160,9 @@ start:
       word_with_year:
         en: A word with a year is what programs try first.
         de: Ein Wort mit einer Jahreszahl probieren Programme als Erstes.
+      common_words:
+        en: Names and common words are what programs try first.
+        de: Namen und häufige Wörter probieren Programme als Erstes.
       on_lists:
         en: This password is on lists that programs try first.
         de: Dieses Passwort steht auf Listen, die Programme zuerst probieren.
@@ -481,6 +484,11 @@ start:
       folder:
         en: Your vault %{vault} is in the folder %{folder}, encrypted.
         de: Dein Tresor %{vault} liegt verschlüsselt im Ordner %{folder}.
+    # In place of the sentence after the first one, if the vault was locked
+    # before this page came.
+    locked:
+      en: It is locked right now. Your master password opens it.
+      de: Er ist gerade gesperrt. Dein Master-Passwort öffnet ihn.
     touch_id_later:
       en: After you have unlocked it a few times, FerrisPass offers you Touch ID.
       de: Nach ein paar Mal Entsperren bietet dir FerrisPass Touch ID an.

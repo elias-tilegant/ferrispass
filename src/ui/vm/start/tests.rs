@@ -219,7 +219,11 @@ fn the_sheet_page_knows_where_the_vault_is() {
 
 #[test]
 fn the_last_sentence_is_true_for_every_place() {
-    let text = |place| german(|| ready_page(&made(place), true)).unwrap().text;
+    let text = |place| {
+        german(|| ready_page(&made(place), true, false))
+            .unwrap()
+            .text
+    };
     assert!(text(Place::ThisMac).contains("Persönlich liegt verschlüsselt auf diesem Mac."));
     assert!(text(Place::ICloudDrive).contains("in iCloud Drive, mit einer Kopie"));
     let stick = Place::Folder(PathBuf::from("/Volumes/STICK"));
@@ -228,8 +232,17 @@ fn the_last_sentence_is_true_for_every_place() {
         "Dein Tresor Persönlich liegt verschlüsselt im Ordner STICK."
     );
     let start = made(Place::ThisMac);
-    assert!(ready_page(&start, true).unwrap().second.is_some());
-    assert_eq!(ready_page(&start, false).unwrap().second, None);
+    assert!(ready_page(&start, true, false).unwrap().second.is_some());
+    assert_eq!(ready_page(&start, false, false).unwrap().second, None);
+    // A lock came before the page.
+    let locked = german(|| ready_page(&start, true, true)).unwrap();
+    assert_eq!(locked.text, text(Place::ThisMac));
+    assert!(
+        locked
+            .second
+            .unwrap()
+            .starts_with("Er ist gerade gesperrt.")
+    );
 }
 
 #[test]
@@ -244,7 +257,7 @@ fn an_existing_file_is_counted_and_the_old_format_named() {
             remote: 0,
             read_only,
         });
-        german(|| ready_page(&start, true)).unwrap()
+        german(|| ready_page(&start, true, false)).unwrap()
     };
     let page = text(214, 9, false);
     assert_eq!(
@@ -283,7 +296,7 @@ fn a_shared_vault_says_what_is_in_it_and_who_sees_it() {
             remote,
             read_only,
         });
-        german(|| ready_page(&start, true)).unwrap()
+        german(|| ready_page(&start, true, false)).unwrap()
     };
     let all = page(23, 6, false);
     assert_eq!(

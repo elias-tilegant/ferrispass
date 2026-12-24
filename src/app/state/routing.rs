@@ -538,7 +538,7 @@ impl AppState {
         self.parked.get(target).is_some_and(|p| p.sync.is_some())
     }
 
-    pub(super) fn is_unlocked_path(&self, target: &Path) -> bool {
+    pub(crate) fn is_unlocked_path(&self, target: &Path) -> bool {
         self.is_active_vault(target) || self.parked.contains_key(target)
     }
 

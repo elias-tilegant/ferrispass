@@ -208,6 +208,7 @@ pub fn too_easy(why: TooEasy) -> SharedString {
     match why {
         TooEasy::OneWord => tr!("start.own.why.one_word"),
         TooEasy::WordWithYear => tr!("start.own.why.word_with_year"),
+        TooEasy::CommonWords => tr!("start.own.why.common_words"),
         TooEasy::OnLists => tr!("start.own.why.on_lists"),
         TooEasy::Date => tr!("start.own.why.date"),
         TooEasy::Rows => tr!("start.own.why.rows"),
@@ -378,9 +379,10 @@ pub struct ReadyPage {
     pub second: Option<SharedString>,
 }
 
-/// `has_sensor` says whether the Mac has Touch ID.
-pub fn ready_page(start: &FirstStart, has_sensor: bool) -> Option<ReadyPage> {
-    Some(match start.vault()? {
+/// `has_sensor` says whether the Mac has Touch ID, and `is_locked` whether a
+/// lock has come before this page. Then the page says so.
+pub fn ready_page(start: &FirstStart, has_sensor: bool, is_locked: bool) -> Option<ReadyPage> {
+    let page = match start.vault()? {
         Vault::New { file } => {
             let folders = start.folders();
             let vault = vault_name(file);
@@ -412,6 +414,13 @@ pub fn ready_page(start: &FirstStart, has_sensor: bool) -> Option<ReadyPage> {
                 (false, false) => tr!("start.ready.not_at_once"),
             }),
         },
+    };
+    Some(ReadyPage {
+        second: match is_locked {
+            true => Some(tr!("start.ready.locked")),
+            false => page.second,
+        },
+        ..page
     })
 }
 
