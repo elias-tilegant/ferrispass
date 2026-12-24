@@ -582,10 +582,17 @@ fn a_first_copy_has_the_key_that_was_sent(cx: &mut TestAppContext) {
 /// A first copy that was given up or did not work leaves no old key behind.
 #[gpui::test]
 fn no_first_copy_leaves_no_old_key(cx: &mut TestAppContext) {
-    for cancelled in [true, false] {
+    // Also at the second try, after one that has failed.
+    for (cancelled, before) in [
+        (true, SyncStatus::Disconnected),
+        (false, SyncStatus::Disconnected),
+        (true, SyncStatus::Failed("no".into())),
+        (false, SyncStatus::Failed("no".into())),
+    ] {
         let app = bench(cx);
         let file = app.open("personal.kdbx", cx);
         let (session, operation) = app.state.update(cx, |state, _| {
+            state.sync_status = before;
             let operation = state.connect_operations.advance();
             state.connecting = Some((file.path.clone(), operation));
             (state.sync_session_for(&file.path), operation)
@@ -604,15 +611,17 @@ fn no_first_copy_leaves_no_old_key(cx: &mut TestAppContext) {
     }
 }
 
-/// A copy that opened with none of the vault's keys has a password of its own.
-/// The one from before is no use for it.
+/// A copy that opens with none of the vault's keys has a password of its own,
+/// so nobody says that it has the old one. The key stays all the same: whoever
+/// put this copy there can put the one from before back.
 #[gpui::test]
-fn a_copy_with_its_own_password_needs_no_old_key(cx: &mut TestAppContext) {
+fn a_copy_with_its_own_password_ends_no_key(cx: &mut TestAppContext) {
     let app = bench(cx);
     let file = app.open("personal.kdbx", cx);
     let cloud = bind_to(&app, &file, cx);
-    let mut database = Database::parse(&cloud.copy(), DatabaseKey::new().with_password(OLD))
-        .expect("the copy opens");
+    let before = cloud.copy();
+    let mut database =
+        Database::parse(&before, DatabaseKey::new().with_password(OLD)).expect("the copy opens");
     let mut foreign = Vec::new();
     database.root_mut().add_entry();
     database
@@ -628,8 +637,30 @@ fn a_copy_with_its_own_password_needs_no_old_key(cx: &mut TestAppContext) {
         app.state
             .read_with(cx, |state, _| state.sync_question(&file.path))
     };
+    let says_it_has_the_old = |cx: &TestAppContext| {
+        app.state.read_with(cx, |state, _| {
+            let vault = state.unlocked_vault(&file.path).expect("unlocked");
+            vault.sync.expect("it is synced").old_password
+        })
+    };
     assert_eq!(question(cx), Some(SyncQuestion::OtherPassword));
+
+    // Also not while the sync after the change has not come far.
+    cloud.go_online(false);
     app.change(&file, cx);
-    assert_eq!(former_keys(&app, &file, cx), 0);
+    assert_eq!(question(cx), None, "the next sync finds out");
+    assert!(!says_it_has_the_old(cx));
+    assert_eq!(former_keys(&app, &file, cx), 1);
+    cloud.go_online(true);
+    app.state.update(cx, |state, cx| state.sync_now(cx));
+    cx.run_until_parked();
     assert_eq!(question(cx), Some(SyncQuestion::OtherPassword));
+    assert!(!says_it_has_the_old(cx));
+
+    cloud.put(with_theirs(&before, OLD));
+    app.state.update(cx, |state, cx| state.sync_now(cx));
+    cx.run_until_parked();
+    assert_eq!(question(cx), None);
+    assert_eq!(entries(&file, NEW), 2, "it opened and is merged");
+    assert_eq!(former_keys(&app, &file, cx), 0);
 }

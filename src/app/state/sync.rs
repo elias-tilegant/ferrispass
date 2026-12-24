@@ -554,6 +554,7 @@ impl AppState {
 
         match parsed {
             Ok((remote_db, key)) => {
+                self.note_copy_opened(target, session.vault, true);
                 // It opened with a key this vault has given up. It has to get
                 // the new one, also if nothing else in it is missing.
                 let has_an_old_key = key > 0;
@@ -666,6 +667,9 @@ impl AppState {
                 cx.notify();
             }
             Err(error) if let Some(about) = SyncQuestion::raised_by(&error, &local_db) => {
+                if about == SyncQuestion::OtherPassword {
+                    self.note_copy_opened(target, session.vault, false);
+                }
                 let question = SyncStatus::Question {
                     about,
                     revision: remote_etag,
