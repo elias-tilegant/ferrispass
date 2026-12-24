@@ -5,7 +5,7 @@ use gpui::{Context, SharedString, Window};
 use super::StartView;
 use crate::app::services::first_start::Shortcut;
 use crate::tr;
-use crate::ui::ds::components::start::{BigKeys, Stage, StartFrame, StartPage, StartRow};
+use crate::ui::ds::components::start::{BigChest, BigKeys, Stage, StartFrame, StartPage, StartRow};
 use crate::ui::ds::components::{FerrisMoment, Switch};
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::vm::settings::Page;
@@ -92,12 +92,17 @@ impl StartView {
         } else {
             sheet
         };
-        StartFrame::new(Stage::High, sheet).scene(big_keys(&shortcut))
+        let frame = StartFrame::new(Stage::High, sheet);
+        match big_keys(&shortcut) {
+            Some(keys) => frame.scene(keys),
+            None if has_icon => frame.scene(BigChest),
+            None => frame,
+        }
     }
 }
 
-/// The keys of the shortcut as large ones.
-fn big_keys(shortcut: &Shortcut) -> BigKeys {
+/// The keys of the shortcut as large ones, if there is one.
+fn big_keys(shortcut: &Shortcut) -> Option<BigKeys> {
     match shortcut {
         Shortcut::Ready {
             held,
@@ -119,8 +124,8 @@ fn big_keys(shortcut: &Shortcut) -> BigKeys {
                 .chain([key.as_str()])
                 .collect::<Vec<_>>()
                 .join(", ");
-            BigKeys::new(says, keys).worked(*worked)
+            Some(BigKeys::new(says, keys).worked(*worked))
         }
-        Shortcut::NotSetUp | Shortcut::Off => BigKeys::new(SharedString::default(), []).off(),
+        Shortcut::NotSetUp | Shortcut::Off => None,
     }
 }

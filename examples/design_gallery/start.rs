@@ -10,9 +10,9 @@ use ferrispass::ui::ds::components::main_window::{
     EntryShape, MainAction, QuietVerb, SearchCapsule, VerbTone,
 };
 use ferrispass::ui::ds::components::start::{
-    BigKeys, Choices, CodeKeys, Door, DoorSign, DropArea, Hint, LargeField, Letter, SideCell, Slip,
-    Slot, SlotMark, Stage, StartFacts, StartFrame, StartPage, StartRow, VaultRow, VaultRows,
-    WaitingLine, Way, Ways, WordSlots, WordTiles, WrittenPassword,
+    BigChest, BigKeys, Choices, CodeKeys, Door, DoorSign, DropArea, Hint, LargeField, Letter,
+    SideCell, Slip, Slot, SlotMark, Stage, StartFacts, StartFrame, StartPage, StartRow, VaultRow,
+    VaultRows, WaitingLine, Way, Ways, WordSlots, WordTiles, WrittenPassword,
 };
 use ferrispass::ui::ds::components::{
     Button, CapsuleField, Ferris, FerrisMoment, NoteTone, Switch, TextField, field_note,
@@ -713,7 +713,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
         Moment::Taken => {
             let page = reach(tr!("start.reach.title"), tr!("start.reach.not_set_up"))
                 .other(verb("start-shortcut", tr!("start.reach.other_shortcut")));
-            StartFrame::new(Stage::High, page).scene(big_keys().off())
+            StartFrame::new(Stage::High, page).scene(BigChest)
         }
         Moment::Link | Moment::LinkOdd => {
             let odd = moment == Moment::LinkOdd;

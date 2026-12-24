@@ -163,7 +163,8 @@ pub enum IconSize {
     Door22,
     /// The die and the eye beside the five words.
     Words24,
-    /// The file on the area it is dragged to.
+    /// The file on the area it is dragged to, and the chest on the last page
+    /// of the first start.
     Drop32,
 }
 

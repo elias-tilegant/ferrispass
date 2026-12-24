@@ -37,7 +37,7 @@ pub use drop_area::DropArea;
 pub use facts::{Letter, StartFacts};
 pub use field::LargeField;
 pub use frame::{BACK, STEPS, Stage, StartFrame, WINDOW};
-pub use keys::{BigKeys, CodeKeys};
+pub use keys::{BigChest, BigKeys, CodeKeys};
 pub use page::{Hint, StartPage};
 pub use row::{StartRow, WaitingLine};
 pub use slip::Slip;

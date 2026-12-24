@@ -1,9 +1,9 @@
 //! Things to press or to type, large on the ground: the keys that bring the
-//! panel up, and the code for the browser.
+//! panel up, the chest of the menu bar where there are none, and the code for
+//! the browser.
 //!
 //! Once the keys were pressed they go down and turn patina: that is the whole
-//! answer, and it needs no figure. Where the shortcut could not be set up they
-//! are flat, since there is nothing to press.
+//! answer, and it needs no figure.
 
 use gpui::{
     App, BoxShadow, Div, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
@@ -13,6 +13,7 @@ use gpui::{
 
 use super::super::main_window::nodes::spoken;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 
@@ -43,7 +44,6 @@ fn stands() -> Vec<BoxShadow> {
 enum State {
     Waits,
     Worked,
-    Off,
 }
 
 /// The keys of a shortcut, one beside the other.
@@ -74,12 +74,6 @@ impl BigKeys {
         }
         self
     }
-
-    /// Another program has the shortcut, so these keys do nothing.
-    pub fn off(mut self) -> Self {
-        self.state = State::Off;
-        self
-    }
 }
 
 impl RenderOnce for BigKeys {
@@ -92,7 +86,6 @@ impl RenderOnce for BigKeys {
                 colors.ground_selected_text.hsla,
             ),
             State::Worked => (colors.ground_ok.hsla, colors.ground_lit_text.hsla),
-            State::Off => (colors.ground_hover.hsla, colors.ground_text_secondary.hsla),
         };
         let keys = (self.keys.into_iter().enumerate()).map(|(n, (sign, name))| {
             div()
@@ -106,7 +99,6 @@ impl RenderOnce for BigKeys {
                 .map(|key| match state {
                     State::Waits => key.shadow(stands()),
                     State::Worked => key.top(px(THROW)),
-                    State::Off => key,
                 })
                 .map(|key| match sign {
                     Some(sign) => key
@@ -144,6 +136,32 @@ impl RenderOnce for BigKeys {
             .gap(u(dimension::SPACE_8))
             .text_color(ink)
             .children(keys)
+    }
+}
+
+/// The chest of the menu bar, as large as a key and flat, since it is not here
+/// that somebody clicks it. The page names it in words, so VoiceOver does not
+/// hear of it twice.
+#[derive(IntoElement)]
+pub struct BigChest;
+
+impl RenderOnce for BigChest {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        div()
+            .debug_selector(|| "fp-big-chest".into())
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .mb(u(KEYS_BELOW))
+            .w(u(KEY.0))
+            .h(u(KEY.1))
+            .rounded(px(dimension::RADIUS_LG))
+            .bg(colors.ground_selected.hsla)
+            .child(
+                glyph(FpIcon::Shell, IconSize::Drop32).text_color(colors.ground_selected_text.hsla),
+            )
     }
 }
 

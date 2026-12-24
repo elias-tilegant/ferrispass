@@ -16,7 +16,7 @@ The window is 460 by 580 points at text size 13, grows with the text size, and c
 | `Choices`, `VaultRows` | one of several places, one of several vaults |
 | `WordTiles`, `WordSlots`, `WrittenPassword` | the five words to read, to type and to copy down, and the same for an own password |
 | `Slip` | the emergency sheet, looking out behind the page |
-| `CodeKeys`, `BigKeys` | the code for Microsoft and the shortcut, as keys |
+| `CodeKeys`, `BigKeys`, `BigChest` | the code for Microsoft and the shortcut, as keys, and the chest of the menu bar in the place of a shortcut |
 | `StartFacts`, `Letter`, `StartRow`, `WaitingLine`, `LargeField`, `DropArea` | what the rest needs |
 
 They are in `src/ui/ds/components/start/`, and the design gallery shows every page made of them. The window is in `src/ui/windows/start/`.
@@ -71,7 +71,7 @@ Questions of the main window, such as the one about a file that another program 
 - the dialogs for a folder, a file and the PDF, cancelled and answered;
 - the print dialog comes down on this window while the main window is open and in front;
 - a file opened in the Finder after the window was closed, and after a login without a window;
-- the picture in the Dock after ⌘M while the words, an own password or a typed word are on the page, and the same in the main window with a shown password: there is none on it. After the yellow button, and after a double click on the upper edge if macOS is set to minimize then, it can be there: macOS tells FerrisPass about those too late;
+- the picture in the Dock after ⌘M while the words, an own password or a typed word are on the page, and the same in the main window with a shown password: there is none on it. After the yellow button, and after a double click on the upper edge if macOS is set to minimize then, it can be there, because FerrisPass learns of those only afterwards;
 - VoiceOver switched on and off with Cmd+F5 while the words are on the page;
 - an external display with another scale;
 - another text size chosen in the settings while this window is open: its size, its place and the three buttons;

@@ -563,6 +563,13 @@ fn the_last_pages_keep_up_with_the_settings(cx: &mut TestAppContext) {
         [&off, &another, &as_well, &alone].map(|words| says(cx, app.window, words))
     };
     assert_eq!(shows(cx), [false, false, true, false]);
+    // What stands on the ground is what the page names first.
+    let drawn = |cx: &mut TestAppContext, what: &'static str| app.see(cx).debug_bounds(what);
+    let on_the_ground = |cx: &mut TestAppContext| {
+        ["fp-big-keys", "fp-big-chest"].map(|what| drawn(cx, what).is_some())
+    };
+    assert_eq!(on_the_ground(cx), [true, false]);
+    let key = drawn(cx, "fp-big-key-0").expect("a key");
     let drawn_again = Rc::new(Cell::new(false));
     let hears = drawn_again.clone();
     let _hears = cx.update(|cx| cx.observe(&app.view, move |_, _| hears.set(true)));
@@ -574,8 +581,15 @@ fn the_last_pages_keep_up_with_the_settings(cx: &mut TestAppContext) {
     };
     change(cx, |settings| settings.quick_access_hotkey_enabled = false);
     assert_eq!(shows(cx), [true, true, false, true]);
+    assert_eq!(on_the_ground(cx), [false, true]);
+    let chest = drawn(cx, "fp-big-chest").expect("the chest");
+    let window = drawn(cx, "fp-start-window").expect("the window");
+    assert_eq!((chest.top(), chest.size), (key.top(), key.size));
+    let beside = chest.center().x - window.center().x;
+    assert!(beside.abs() < px(0.5), "in the middle, to the pixel");
     change(cx, |settings| settings.menu_bar_item = false);
     assert_eq!(shows(cx), [true, true, false, false]);
+    assert_eq!(on_the_ground(cx), [false, false], "there is no chest");
 }
 
 /// Nobody can pull this window larger, so it grows with its text. The main
