@@ -381,8 +381,13 @@ impl Index {
         if entry.in_trash || !matches!(entry.kind, ListKind::Sap | ListKind::Server) {
             return None;
         }
+        self.way_into(&self.folders[entry.folder])
+    }
+
+    /// The one remote access that leads to what is in `folder`. It is the
+    /// same for every entry in there.
+    fn way_into(&self, folder: &Folder) -> Option<&Indexed> {
         let above_everybody = |folder: &Folder| folder.depth == 0 || folder.holds_customers;
-        let folder = &self.folders[entry.folder];
         if above_everybody(folder) {
             return None;
         }
@@ -423,12 +428,12 @@ impl Index {
             .iter()
             .enumerate()
             .filter(|(at, folder)| *at == remote.folder || folder.parent == Some(remote.folder))
-            .flat_map(|(_, folder)| &self.entries[folder.own.clone()])
-            .filter(|entry| entry.kind == ListKind::Sap)
-            .filter(|entry| {
-                self.first_step(entry)
+            .filter(|(_, folder)| {
+                self.way_into(folder)
                     .is_some_and(|first| first.key == remote.key)
             })
+            .flat_map(|(_, folder)| &self.entries[folder.own.clone()])
+            .filter(|entry| entry.kind == ListKind::Sap && !entry.in_trash)
             .collect()
     }
 
