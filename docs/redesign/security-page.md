@@ -55,7 +55,7 @@ For a shared vault the choice stays on this Mac, in `security/<hash>.json` next 
 - The check mark and "New password saved" stand only when the file has the password and its estimate is there. Before that the row says "saving…" or "checking…". After a save that failed it says "not saved", and the notice says what the status bar says and offers no way on. Once the file has had the password, a later save of something else does not take the mark away.
 - That mark belongs to the password that was saved here. It goes when the entry has no password any more, or gets another one, by a sync for example. A new title or note leaves it alone.
 - "Continue with …" stands only when the entry is done. While its password is being saved or checked, nothing leads away from it.
-- "Password expired" is the usual wording. When the password is known to be younger than the date, saved on this visit or later by its earlier versions, the notice and the overview speak of the date in the entry instead.
+- "Password expired" is the usual wording. When the password is known to be younger than the date, saved on this visit or later by its earlier versions, the notice and the overview speak of the date in the entry instead. The time in the entry counts, so a password changed later on the same day is younger.
 - "The old one is under Earlier versions" stands only when the vault keeps them.
 
 Two entries with one title say their folder, in their rows and in every sentence that names them: "Continue with Portal in Nordhafen AG". When the folder is the same as well, the sentence adds the vault. Two vaults with one name say their folder on the disk, as in the sidebar.

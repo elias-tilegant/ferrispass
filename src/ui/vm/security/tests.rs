@@ -1302,20 +1302,26 @@ fn the_overview_does_not_call_a_new_password_expired() {
     }
 }
 
-/// On another day the vault itself shows which came later. Where it cannot,
-/// the date is taken for that of the password, as people mean it.
+/// On another day the vault itself shows which came later than the time in the
+/// entry, also when that was today. Where it cannot, the date is taken for
+/// that of the password, as people mean it.
 #[test]
 fn a_password_younger_than_the_date_did_not_expire() {
     let old = "Password expired 3 days ago";
+    let today = "Password expired today";
     let of_the_entry = "The date in the entry has passed.";
-    for (what, changed_days_ago, keeps_versions, expected) in [
-        ("before the date", 40, true, old),
-        ("on that very day", 3, true, old),
-        ("after it", 1, true, of_the_entry),
-        ("nobody can tell", 1, false, old),
+    for (what, expired, changed, keeps_versions, expected) in [
+        ("before the date", 72, 960, true, old),
+        ("earlier on that day", 72, 73, true, old),
+        ("later on that day", 72, 71, true, of_the_entry),
+        ("after it", 72, 24, true, of_the_entry),
+        ("nobody can tell", 72, 24, false, old),
+        ("earlier today", 2, 3, true, today),
+        ("later today", 2, 1, true, of_the_entry),
     ] {
+        let hours_ago = |hours| Some((now() - TimeDelta::hours(hours)).naive_utc());
         let entry = Held {
-            expires: Some(-3),
+            expires: Some(0),
             ..held("NHP 100", STRONG[0])
         };
         let mut database = database(&[entry]);
@@ -1324,8 +1330,8 @@ fn a_password_younger_than_the_date_did_not_expire() {
             earlier.add_entry((*entry).clone());
             entry.history = Some(earlier);
             entry.set_protected(fields::PASSWORD, STRONG[1]);
-            let at = now() - TimeDelta::days(changed_days_ago);
-            entry.times.last_modification = Some(at.naive_utc());
+            entry.times.last_modification = hours_ago(changed);
+            entry.times.expiry = hours_ago(expired);
         });
         if !keeps_versions {
             database.meta.history_max_items = Some(0);
@@ -1337,12 +1343,12 @@ fn a_password_younger_than_the_date_did_not_expire() {
         assert_eq!(first(&page), format!("NHP 100: {expected}"), "{what}");
         select(&mut page, &state, "NHP 100");
         let lines = beside_entry(&page);
-        if expected == old {
-            assert_eq!(lines[0], old, "{what}");
-            assert_eq!(lines.last().expect("a line"), ">> Change password");
-        } else {
+        if expected == of_the_entry {
             let date = ["Expired", of_the_entry, ">> Enter the new details"];
             assert_eq!(lines, date, "{what}");
+        } else {
+            assert_eq!(lines[0], expected, "{what}");
+            assert_eq!(lines.last().expect("a line"), ">> Change password");
         }
     }
 }
@@ -1382,6 +1388,19 @@ fn the_passwords_of_a_vault_are_looked_through_once() {
     select(&mut page, &state, "Radio");
     assert_eq!(beside_entry(&page)[0], expired(4));
     assert_eq!(list::passwords_looked_through() - before, 3);
+}
+
+/// Nothing is younger than a date that is still to come.
+#[test]
+fn a_date_to_come_needs_no_look_through_the_passwords() {
+    let soon = Held {
+        expires: Some(4),
+        ..held("Soon", STRONG[0])
+    };
+    let state = opened(&vault("not-through"), &[soon]);
+    let before = list::passwords_looked_through();
+    select(&mut self::page(&state), &state, "Soon");
+    assert_eq!(list::passwords_looked_through(), before);
 }
 
 /// Without the time of the last change nothing says since when an entry has

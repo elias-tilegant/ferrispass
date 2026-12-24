@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use chrono::{DateTime, Days, Local, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Days, NaiveDate, NaiveTime, Utc};
 use gpui::SharedString;
 
 use super::names::{Names, title};
@@ -105,16 +105,19 @@ pub(super) struct Looked {
     found: Findings,
     checking: bool,
     names: Names,
-    /// Which passwords of a vault came after a day, for the days somebody has
-    /// asked about since the checks.
-    came: RefCell<HashMap<(OpenVaultId, NaiveDate), CameAfter>>,
+    /// Which passwords of a vault came after a moment, for the moments
+    /// somebody has asked about since the checks.
+    came: RefCell<HashMap<(OpenVaultId, DateTime<Utc>), CameAfter>>,
 }
 
-/// The entries whose password came after a day, and since when each has it.
+/// The entries whose password came after a moment, and since when each has it.
 type CameAfter = HashMap<String, Option<DateTime<Utc>>>;
 
 /// Before any vault of KeePass.
-const LONG_AGO: NaiveDate = NaiveDate::from_ymd_opt(1990, 1, 1).expect("a day");
+const LONG_AGO: DateTime<Utc> = NaiveDate::from_ymd_opt(1990, 1, 1)
+    .expect("a day")
+    .and_time(NaiveTime::MIN)
+    .and_utc();
 
 impl Looked {
     /// Every check is done and in the files, and what is left is hidden.
@@ -251,8 +254,8 @@ fn keep_what_is_so(
         let vault = saved.key.vault;
         let day_before = saved.at.date_naive().checked_sub_days(Days::new(1));
         let came = came.entry((vault, day_before)).or_insert_with(|| {
-            let zone = saved.at.timezone();
-            day_before.map_or_else(HashMap::new, |day| came_after(state, vault, day, &zone))
+            let end = |day| end_of(day, &saved.at.timezone());
+            day_before.map_or_else(HashMap::new, |day| came_after(state, vault, end(day)))
         });
         let since = came.get(&*saved.key.id).copied();
         let waits = health.is_easy_or_waiting(at);
@@ -278,20 +281,15 @@ fn keep_what_is_so(
     });
 }
 
-/// The entries of a vault whose password came after `day`, as far as the vault
-/// shows it. This looks through all of its passwords.
-fn came_after<Tz: TimeZone>(
-    state: &AppState,
-    vault: OpenVaultId,
-    day: NaiveDate,
-    zone: &Tz,
-) -> CameAfter {
+/// The entries of a vault whose password came after `moment`, as far as the
+/// vault shows it. This looks through all of its passwords.
+fn came_after(state: &AppState, vault: OpenVaultId, moment: DateTime<Utc>) -> CameAfter {
     #[cfg(test)]
     READ.set(READ.get() + 1);
     let Some(passwords) = state.vault_passwords(vault) else {
         return HashMap::new();
     };
-    let standings = passwords.standings(Some(day), zone).into_iter();
+    let standings = passwords.standings_from(Some(moment)).into_iter();
     let new = standings.filter_map(|(entry, standing)| match standing {
         Some(Standing::New(since)) => Some((entry.id.clone(), since)),
         _ => None,
@@ -312,11 +310,10 @@ pub(super) fn passwords_looked_through() -> usize {
 
 /// Whether the password of an expired entry is known to be younger than the
 /// date: it was saved on this visit, or the vault shows that it came after
-/// that day.
+/// the time that has passed, also when that was today.
 fn is_younger_than_its_date(
     state: &AppState,
     health: &VaultHealth<'_>,
-    now: &DateTime<Local>,
     looked: &Looked,
     finding: &Finding,
     visit: &Visit,
@@ -325,31 +322,27 @@ fn is_younger_than_its_date(
     if visit.saved.iter().any(|saved| saved.key == key) {
         return true;
     }
-    let Some(Due::Since(days)) = finding.due else {
+    let entry = health.entry(finding.at);
+    if !(matches!(finding.due, Some(Due::Since(_))) && entry.has_password) {
         return false;
-    };
-    let expired_on = now.date_naive().checked_sub_days(Days::new(days));
-    health.entry(finding.at).has_password
-        && expired_on.is_some_and(|day| {
-            let zone = &now.timezone();
-            let mut came = looked.came.borrow_mut();
-            let mut after = |day| {
-                came.entry((key.vault, day))
-                    .or_insert_with(|| came_after(state, key.vault, day, zone))
-                    .get(&*key.id)
-                    .copied()
-            };
-            // One look through the vault says since when each entry has its
-            // password. That is before the date for most of those that have
-            // expired, whatever their dates are. An entry without the time of
-            // its last change needs the look for its own day.
-            let has_a_time = health.entry(finding.at).updated.is_some();
-            let is_older = has_a_time
-                && day > LONG_AGO
-                && after(LONG_AGO)
-                    .is_none_or(|since| since.is_some_and(|since| since < end_of(day, zone)));
-            !is_older && after(day).is_some()
-        })
+    }
+    health.expires_at(finding.at).is_some_and(|expired| {
+        let mut came = looked.came.borrow_mut();
+        let mut after = |moment| {
+            came.entry((key.vault, moment))
+                .or_insert_with(|| came_after(state, key.vault, moment))
+                .get(&*key.id)
+                .copied()
+        };
+        // One look through the vault says since when each entry has its
+        // password. That is before the date for most of those that have
+        // expired, whatever their dates are. An entry without the time of
+        // its last change needs the look for its own date.
+        let is_older = entry.updated.is_some()
+            && expired > LONG_AGO
+            && after(LONG_AGO).is_none_or(|since| since.is_some_and(|since| since < expired));
+        !is_older && after(expired).is_some()
+    })
 }
 
 /// Whether what the checks looked at is in the files.
@@ -633,9 +626,8 @@ pub(super) fn beside(
     }
     let selected = visit.selected.as_ref();
     let selected = selected.and_then(|key| Some((key, health.find(key)?)));
-    let is_younger = |finding: &Finding| {
-        is_younger_than_its_date(state, health, &around.now, looked, finding, visit)
-    };
+    let is_younger =
+        |finding: &Finding| is_younger_than_its_date(state, health, looked, finding, visit);
     let names = &looked.names;
     let overview = || {
         let first = looked.found.shown.first();
