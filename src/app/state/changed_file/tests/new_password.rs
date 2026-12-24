@@ -2,8 +2,12 @@
 //! written. It goes along with the merge or with the answer, or the old one
 //! stays, for the file and for the vault alike.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use super::*;
 use crate::app::PasswordChange;
+use crate::ui::vm::settings::vault::Facts;
 
 const NEW: &str = "new";
 
@@ -620,6 +624,20 @@ impl Bench {
         });
     }
 
+    /// What a page about the vault has drawn last of the change. It draws
+    /// when it is told that there is something new.
+    fn page_of(&self, file: &File, cx: &mut TestAppContext) -> Rc<Cell<Option<PasswordChange>>> {
+        let page = Rc::new(Cell::new(None));
+        let (path, drawn) = (file.path.clone(), page.clone());
+        cx.update(|cx| {
+            cx.observe(&self.state, move |state, cx| {
+                drawn.set(state.read(cx).password_change(&path));
+            })
+            .detach();
+        });
+        page
+    }
+
     /// The change has come to its end, and what is said about it is so.
     fn is_settled(&self, file: &File, when: &str, cx: &mut TestAppContext) {
         let change = self.change_of(file, cx);
@@ -681,6 +699,7 @@ fn a_save_without_its_slot_settles_the_password(cx: &mut TestAppContext) {
             for step in 0..STEPS {
                 let when = format!("{merges}-{works}-{step}");
                 let file = app.open(&format!("{when}.kdbx"), cx);
+                let page = app.page_of(&file, cx);
                 app.edit(file.bank, "earlier", cx);
                 if merges {
                     file.change(|theirs| {
@@ -699,6 +718,7 @@ fn a_save_without_its_slot_settles_the_password(cx: &mut TestAppContext) {
                 cx.run_until_parked();
                 folder(0o700);
                 app.is_settled(&file, &when, cx);
+                assert_eq!(page.get(), Some(app.change_of(&file, cx)), "{when}");
                 let (password, _) = opened(&file);
                 app.state.update(cx, |state, _| {
                     assert!(state.document_for_test().is_opened_by(password), "{when}");
@@ -719,6 +739,7 @@ fn a_change_whose_vault_is_gone_has_an_end(cx: &mut TestAppContext) {
         for step in 0..STEPS {
             let when = format!("{merges}-{step}");
             let file = app.open(&format!("{when}.kdbx"), cx);
+            let page = app.page_of(&file, cx);
             let again = KeePassRepository::open_with_password(&file.path, PASSWORD);
             let again = again.expect("it opens");
             if merges {
@@ -737,6 +758,7 @@ fn a_change_whose_vault_is_gone_has_an_end(cx: &mut TestAppContext) {
             });
             cx.run_until_parked();
             app.is_settled(&file, &when, cx);
+            assert_eq!(page.get(), Some(app.change_of(&file, cx)), "{when}");
         }
     }
 
@@ -815,6 +837,73 @@ fn a_change_keeps_its_turn_when_another_session_asks(cx: &mut TestAppContext) {
             }
         }
     }
+}
+
+/// The same behind the save of another session, when that one or a third one
+/// asks for a save after the change. A merge takes along what its own session
+/// has asked for, so that nobody waits behind it when it ends.
+#[gpui::test]
+fn a_change_keeps_its_turn_behind_the_saves_of_others(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    for merges in [false, true] {
+        for asks_again in [false, true] {
+            for step in 0..STEPS {
+                let when = format!("{merges}-{asks_again}-{step}");
+                let file = app.open(&format!("{when}.kdbx"), cx);
+                let page = app.page_of(&file, cx);
+                let first = app.hold_another(&file, cx);
+                let last = if asks_again {
+                    first
+                } else {
+                    app.hold_another(&file, cx)
+                };
+                if merges {
+                    file.change(|theirs| {
+                        add_entry(theirs, "Theirs");
+                    });
+                }
+                app.state.update(cx, |state, cx| {
+                    state.start_save(file.path.clone(), first, false, cx);
+                });
+                for _ in 0..step {
+                    cx.executor().tick();
+                }
+                app.start_change(&file, cx);
+                app.state.update(cx, |state, cx| {
+                    state.start_save(file.path.clone(), last, false, cx);
+                });
+                cx.run_until_parked();
+                app.is_settled(&file, &when, cx);
+                assert_eq!(opened(&file).0, NEW, "{when}");
+                assert_eq!(page.get(), Some(app.change_of(&file, cx)), "{when}");
+                for other in [first, last] {
+                    app.the_other_one_goes(other, false, &when, cx);
+                }
+            }
+        }
+    }
+}
+
+/// Whatever it was that took its place: a change nobody writes is found when
+/// the next save of the file ends, also when nobody waits behind that one.
+#[gpui::test]
+fn a_change_without_a_place_is_found(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("work.kdbx", cx);
+    let other = app.hold_another(&file, cx);
+    app.state.update(cx, |state, cx| {
+        state.start_save(file.path.clone(), other, false, cx);
+    });
+    app.start_change(&file, cx);
+    app.state.update(cx, |state, _| {
+        let running = state.saves_in_flight.get_mut(&file.path);
+        let waits = running.and_then(|running| running.pending_session.take());
+        assert!(waits.is_some_and(|waits| waits != other));
+    });
+    cx.run_until_parked();
+    app.is_settled(&file, "found", cx);
+    assert_eq!(opened(&file).0, NEW);
+    app.the_other_one_goes(other, false, "found", cx);
 }
 
 /// Somebody changes the password while a merge is written, and locks right
