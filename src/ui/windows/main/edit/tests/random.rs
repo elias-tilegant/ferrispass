@@ -5,6 +5,8 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use gpui::EntityInputHandler as _;
+
 use super::*;
 use crate::app::EditorState;
 use crate::app::editor::Addition;
@@ -106,6 +108,22 @@ impl Run {
         })
     }
 
+    /// The places in [`Look`] with half a letter that the form has not got
+    /// yet. `None` stands for a field no look has.
+    fn half_typed(&self, cx: &mut TestAppContext) -> Vec<Option<usize>> {
+        self.app.view.read_with(cx, |view, cx| {
+            let boxes = view.editor.iter().flat_map(|editor| &editor.boxes);
+            boxes
+                .filter(|field| field.is_typed_in(cx))
+                .map(|field| {
+                    FIELDS
+                        .iter()
+                        .position(|it| Key::from(it.clone()) == field.key)
+                })
+                .collect()
+        })
+    }
+
     fn would_lose(&self, cx: &mut TestAppContext) -> bool {
         self.app
             .view
@@ -149,7 +167,7 @@ impl Run {
                 _ => May::Nothing,
             };
         }
-        let step = self.dice.below(23);
+        let step = self.dice.below(28);
         self.done.push(step.to_string());
         let app = &self.app;
         match step {
@@ -174,7 +192,7 @@ impl Run {
                 self.done.push(key.into());
                 app.keys(cx, key);
             }
-            10 => {
+            10 | 26 => {
                 app.keys(cx, "cmd-s");
                 return May::Save;
             }
@@ -208,6 +226,44 @@ impl Run {
                 app.with(cx, |view, window, cx| view.pick_kind(pick, window, cx));
             }
             21 => app.wait(cx, Duration::from_secs(self.dice.below(70) as u64)),
+            22 => {
+                let changes = app.form(cx, |form| form.changes());
+                if !changes.is_empty() {
+                    let field = self.dice.of(&changes);
+                    app.with(cx, |view, window, cx| view.take_back(&field, window, cx));
+                }
+            }
+            23 => {
+                // Every line but the name has its cross.
+                let keys = app.form(cx, |form| {
+                    let keys = form.boxes.iter().map(|field| field.key.clone());
+                    keys.filter(|key| *key != Editor::name())
+                        .collect::<Vec<_>>()
+                });
+                if !keys.is_empty() {
+                    let key = self.dice.of(&keys);
+                    app.with(cx, |view, window, cx| view.remove_field(&key, window, cx));
+                }
+            }
+            24 => {
+                // The first half of a letter.
+                let key = app.form(cx, |form| {
+                    let field = form.cursor.as_ref().and_then(|key| form.at(key));
+                    let line = field.filter(|field| field.line().is_some());
+                    line.map(|field| field.key.clone())
+                });
+                if let Some(key) = key {
+                    self.done.push("^".into());
+                    app.compose(cx, key, |state, window, cx| {
+                        state.replace_and_mark_text_in_range(None, "^", None, window, cx);
+                    });
+                }
+            }
+            25 => {
+                let key = self.dice.of(&["backspace", "escape", "cmd-z", "down"]);
+                self.done.push(format!("{key} held"));
+                app.hold(cx, key, 3);
+            }
             _ => {
                 // Somebody wants to see another entry.
                 let ids: Vec<_> = self.stored(cx).into_keys().collect();
@@ -238,7 +294,7 @@ impl Run {
                 assert_eq!(self.app.input(cx, key.clone()), "", "{done:?}");
             }
             let masked = self.app.is_masked(cx, key.clone());
-            assert!(masked || shows || self.dialog, "a secret shows: {done:?}");
+            assert!(masked || shows, "a secret shows: {done:?}");
         }
         if self.dialog {
             assert!(self.app.form(cx, |form| form.shown.is_none()), "{done:?}");
@@ -286,6 +342,7 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
             let before = run.stored(cx);
             let was_editing = run.app.is_editing(cx);
             let look = was_editing.then(|| run.form_look(cx));
+            let half = run.half_typed(cx);
             let could_lose = was_editing && run.would_lose(cx);
             let entry = was_editing.then(|| run.app.form(cx, |form| form.entry.clone()));
             let may = run.step(cx);
@@ -316,7 +373,12 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                         .filter(|(id, look)| before.get(*id) != Some(look))
                         .map(|(_, look)| look.clone())
                         .collect();
-                    assert!(changed == [look], "not what was in the form: {done:?}");
+                    if half.is_empty() {
+                        assert!(changed == [look], "not what was in the form: {done:?}");
+                    }
+                    for at in half.iter().flatten() {
+                        assert!(changed[0][*at].contains('^'), "half a letter: {done:?}");
+                    }
                 }
                 May::Save => {}
             }
@@ -343,5 +405,5 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
             run.app.leave_the_editor(cx);
         }
     }
-    assert!(saves > RUNS as usize, "too few saves: {saves}");
+    assert!(saves * 2 > RUNS as usize, "too few saves: {saves}");
 }

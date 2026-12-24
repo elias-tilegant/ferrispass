@@ -9,7 +9,7 @@ use crate::app::editor::Addition;
 use crate::ui::windows::main::edit::lists::OwnVerb;
 
 impl App {
-    fn add(&self, cx: &mut TestAppContext, addition: Addition) {
+    pub(super) fn add(&self, cx: &mut TestAppContext, addition: Addition) {
         self.with(cx, |view, window, cx| view.add_field(addition, window, cx));
     }
 
@@ -334,6 +334,7 @@ fn files_are_added_and_removed(cx: &mut TestAppContext) {
     assert!(app.form(cx, |form| form.session.files().is_empty()));
     assert!(app.at(cx, "fp-edit-removed").is_some(), "with a way back");
     app.wait(cx, QUESTION_RESTS);
+    app.is_beside_the_fields(cx);
     app.with(cx, |view, window, cx| {
         view.take_back(&slot.field, window, cx);
     });

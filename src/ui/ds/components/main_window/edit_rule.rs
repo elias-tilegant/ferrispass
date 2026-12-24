@@ -574,14 +574,17 @@ mod tests {
                 .track_focus(&first.clone().tab_stop(true));
             div().child(before).children(list).into_any_element()
         });
+        cx.update(|window, _| window.activate_window());
+        draw(cx);
+        // Shift-Tab comes after the first frame that has the list.
         cx.update(|window, cx| {
-            window.activate_window();
             opens.set(true);
             window.focus(&focus, cx);
+            window.refresh();
+            window.draw(cx).clear(cx);
+            assert_eq!(did.borrow().closed, 0);
+            window.focus(&before, cx);
         });
-        draw(cx);
-        assert_eq!(did.borrow().closed, 0);
-        cx.update(|window, cx| window.focus(&before, cx));
         draw(cx);
         assert_eq!(did.borrow().closed, 1);
     }

@@ -2,12 +2,15 @@
 //! any more. Whether it gets into the file is the vault's to look after, also
 //! when somebody goes away meanwhile: one test for each way.
 
+use gpui::EntityInputHandler as _;
+
 use super::*;
 use crate::app::EditorState;
 use crate::app::actions::{
     self, CopyCode, CopyPassword, CopyUrl, CopyUsername, DeleteEntry, DuplicateEntry, EditEntry,
     LockVault, MoveEntryToGroup, OpenSettings, PerformAutoTypeForSelected, RestartToUpdate,
 };
+use crate::app::editor::Addition;
 
 impl App {
     /// Saves, and stops while the file is being written.
@@ -299,6 +302,28 @@ fn a_form_closes_unless_somebody_goes_on(cx: &mut TestAppContext) {
     assert!(app.is_editing(cx));
     assert_eq!(app.value(cx, EntryField::Username), "nora");
     assert_eq!(saved.titles(), ["Alarm", "MailboxXY", "Savings"]);
+    app.leave_the_editor(cx);
+
+    // Half a letter is somebody who goes on, and so is a field without a name.
+    let goes_on: [fn(&App, &mut TestAppContext); 2] = [
+        |app, cx| {
+            app.compose(cx, EntryField::Title, |state, window, cx| {
+                state.replace_and_mark_text_in_range(None, "^", None, window, cx);
+            });
+        },
+        |app, cx| app.add(cx, Addition::OwnField),
+    ];
+    for goes_on in goes_on {
+        app.edit_entry(cx, "Alarm");
+        app.go(cx, EntryField::Notes);
+        app.typed(cx, "Z");
+        app.go(cx, EntryField::Title);
+        app.begins_to_save(cx);
+        goes_on(app, cx);
+        assert_eq!(app.form(cx, |form| form.state), EditorState::InFile);
+        assert!(app.is_editing(cx));
+        app.leave_the_editor(cx);
+    }
 }
 
 /// The vault refuses a folder that is gone. What it had asked before is still
