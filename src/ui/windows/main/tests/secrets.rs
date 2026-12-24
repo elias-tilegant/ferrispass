@@ -245,6 +245,7 @@ fn an_error_names_the_field(cx: &mut TestAppContext) {
                 .system("nhq.example", "100")
                 .field("SAP_USER", "OTHER")
                 .field("Contract", "4711")
+                .field("\u{200b}", "4712")
                 .add(root);
         }),
     );
@@ -264,6 +265,10 @@ fn an_error_names_the_field(cx: &mut TestAppContext) {
         (
             FieldId::Custom("Contract".into()),
             tr!("main.field.nothing_to_copy", field = "Contract"),
+        ),
+        (
+            FieldId::Custom("\u{200b}".into()),
+            tr!("main.field.nothing_to_copy", field = "Untitled field"),
         ),
         (FieldId::Address, tr!("quick.error.nothing_to_copy.address")),
         (

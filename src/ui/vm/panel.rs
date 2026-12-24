@@ -121,6 +121,7 @@ use crate::ui::ds::components::{
     RowParts, Shortcut, ThreadState, move_selection, select_by_number,
 };
 use crate::ui::vm::question::Question;
+use crate::ui::vm::readable::{can_be_read, cleaned, entry_title_in_words, readable};
 use crate::{tp, tr};
 
 /// The most rows the panel lists, one for each of ⌘1 to ⌘9.
@@ -224,16 +225,17 @@ impl Hit {
             EntryKind::Remote(_) | EntryKind::Web(_) => None,
         };
         let note = is_note(entry, &kind);
+        let user = readable(&shown.username);
         Self {
             entry_id: entry.id.clone(),
-            title: shown.title.clone().into(),
-            user: shown.username.clone().into(),
+            title: entry_title_in_words(&shown.title),
+            user: user.clone().unwrap_or_default(),
             about: about(&kind, UrlKind::of(&shown.url), note),
             address: shown.url.trim().to_string().into(),
             folder: shown
                 .group_path
                 .iter()
-                .map(|name| name.trim().to_string())
+                .map(|name| readable(name).unwrap_or_default().to_string())
                 .collect(),
             host: host(&shown, &kind),
             parts: row_parts(&shown, &kind, note, vault),
@@ -245,7 +247,7 @@ impl Hit {
             role,
             note,
             url: UrlKind::of(&shown.url),
-            has_username: !shown.username.trim().is_empty(),
+            has_username: user.is_some(),
             has_password: shown.has_password,
             has_otp: shown.has_otp,
             sap_connection: matches!(kind, EntryKind::Sap(_))
@@ -329,19 +331,17 @@ impl std::fmt::Debug for Hit {
     }
 }
 
-/// The client and the user a row shows for `sap`, when it shows both.
+/// The client and the user a row shows for `sap`, when it shows both, and
+/// both as they are.
 fn shown_login(sap: &SapSystem) -> Option<(&str, &str)> {
-    let client = sap
-        .client
-        .as_deref()
-        .map(str::trim)
-        .filter(|c| !c.is_empty())?;
-    let user = sap
-        .user
-        .as_deref()
-        .map(str::trim)
-        .filter(|u| !u.is_empty())?;
-    Some((client, user))
+    fn as_it_is(name: Option<&str>) -> Option<&str> {
+        let name = name?.trim();
+        (readable(name)? == name).then_some(name)
+    }
+    Some((
+        as_it_is(sap.client.as_deref())?,
+        as_it_is(sap.user.as_deref())?,
+    ))
 }
 
 /// Whether signing in to `entry` puts exactly `client` and `user` into SAP
@@ -425,7 +425,7 @@ fn host(entry: &VaultEntry, kind: &EntryKind) -> SharedString {
     if let EntryKind::Sap(_) = kind {
         let host = entry.custom_fields.iter().find(|f| f.key == KEY_HOST);
         return host.map_or_else(SharedString::default, |host| {
-            host.value.trim().to_string().into()
+            readable(&host.value).unwrap_or_default()
         });
     }
     web_url(&entry.url)
@@ -496,8 +496,7 @@ fn about(kind: &EntryKind, url: UrlKind, note: bool) -> SharedString {
 fn client_words(sap: &SapSystem) -> Option<SharedString> {
     sap.client
         .as_deref()
-        .map(str::trim)
-        .filter(|client| !client.is_empty())
+        .and_then(readable)
         .map(|client| format!("{} {client}", tr!("glossary.sap_client")).into())
 }
 
@@ -512,8 +511,8 @@ pub fn row_parts(
     vault: &SharedString,
 ) -> RowParts {
     let word = kind_word(kind, UrlKind::of(&entry.url), note);
-    let mut parts = RowParts::new(word, entry.title.clone());
-    let mut user = entry.username.trim().to_string();
+    let mut parts = RowParts::new(word, entry_title_in_words(&entry.title));
+    let mut user = readable(&entry.username);
     if let EntryKind::Sap(sap) = kind {
         if let Some(role) = sap.role {
             parts = parts.role_word(role_word(role));
@@ -521,11 +520,9 @@ pub fn row_parts(
         if let Some(client) = client_words(sap) {
             parts = parts.client(client);
         }
-        if let Some(sap_user) = sap.user.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
-            user = sap_user.to_string();
-        }
+        user = sap.user.as_deref().and_then(readable).or(user);
     }
-    if !user.is_empty() {
+    if let Some(user) = user {
         parts = parts.user(user);
     }
     if !vault.trim().is_empty() {
@@ -1497,7 +1494,7 @@ impl PanelVm {
             title: hit.title.clone(),
             about: hit.about.clone(),
             vault: self.vault_name.clone().unwrap_or_default(),
-            user: (!hit.user.trim().is_empty()).then(|| hit.user.trim().to_string().into()),
+            user: Some(hit.user.clone()).filter(|user| !user.is_empty()),
             has_password: hit.has_password,
             has_code: hit.has_otp,
             note: hit.note,
@@ -1969,10 +1966,7 @@ pub const NAME_MAX: usize = 60;
 /// turn the writing direction, and cut after [`NAME_MAX`] characters. The
 /// open panel and the locked panel both show names through it.
 pub fn display_untrusted(text: &str) -> SharedString {
-    let mut shown: String = text
-        .chars()
-        .filter(|c| !c.is_control() && !turns_direction(*c))
-        .collect();
+    let mut shown = cleaned(text);
     if shown.chars().count() > NAME_MAX {
         shown = shown.chars().take(NAME_MAX).collect();
         shown.push('\u{2026}');
@@ -1980,25 +1974,14 @@ pub fn display_untrusted(text: &str) -> SharedString {
     shown.into()
 }
 
-/// The marks that turn the writing direction around, so that a name could
-/// read differently from what it is: every character Unicode lists as
-/// `Bidi_Control`, the Arabic letter mark U+061C among them.
-fn turns_direction(c: char) -> bool {
-    matches!(
-        c,
-        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
-    )
-}
-
 /// The vault's name without `.kdbx`, as the windows show it. The name of a file
 /// can have nothing in it that shows, and a row without a name cannot be drawn.
 pub fn vault_name(path: &Path) -> SharedString {
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
-    let name = display_untrusted(&name);
-    if name.trim().is_empty() {
+    if !can_be_read(&name) {
         return tr!("main.place.unnamed_vault");
     }
-    name
+    display_untrusted(&name)
 }
 
 /// The address the panel may open for an entry: http and https only, and
@@ -2025,7 +2008,13 @@ mod tests {
 
     #[test]
     fn a_vault_has_a_name_whatever_its_file_is_called() {
-        for file in ["\u{202e}.kdbx", " \u{7}.kdbx", "  .kdbx", ""] {
+        for file in [
+            "\u{202e}.kdbx",
+            " \u{7}.kdbx",
+            "\u{200b}.kdbx",
+            "  .kdbx",
+            "",
+        ] {
             assert_eq!(vault_name(Path::new(file)), "Untitled vault", "{file:?}");
         }
         assert_eq!(vault_name(Path::new("/a/ Work.kdbx")), " Work");

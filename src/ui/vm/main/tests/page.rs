@@ -826,7 +826,7 @@ fn a_field_that_is_not_there_has_no_line() {
 /// to show. What it holds is there all the same.
 #[test]
 fn a_field_without_a_readable_name_is_shown() {
-    for name in ["", "  ", "\u{202e}\u{7}"] {
+    for name in ["", "  ", "\u{202e}\u{7}", "\u{200b}"] {
         let window = page_of(new("Router").login("nora").field(name, "Raum 417"));
         assert_eq!(
             window.entry().fields.last().map(|it| &*it.label),
@@ -1114,7 +1114,7 @@ fn two_customers_are_told_apart_when_their_systems_lie_deeper() {
 fn a_folder_without_a_readable_name_leaves_no_hole_in_the_path() {
     let mut window = open(vault(|root| {
         folder(root, "Werk", |group| {
-            folder(group, "\u{202E}\u{0007}", |group| {
+            folder(group, "\u{202E}\u{200B}", |group| {
                 system("NHP 100").add(group);
             });
         });
@@ -1318,7 +1318,7 @@ fn an_entry_without_a_title_says_so_in_the_language_of_the_window() {
     let mut window = open(vault(|root| {
         new("").login("nora").add(root);
         new("Zug").login("nora").add(root);
-        new("")
+        new("\u{200B}")
             .login("N.WEISS")
             .server("host.example")
             .field("SAP_ROLE", "DEV")

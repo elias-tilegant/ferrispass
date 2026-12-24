@@ -1730,6 +1730,34 @@ fn entries_that_read_the_same_say_where_they_are() {
     );
 }
 
+/// An entry with a title nobody can read is one without a title, in a row and
+/// in a sentence.
+#[test]
+fn a_title_nobody_can_read_is_untitled() {
+    let mut state = AppState::default();
+    state.open_in_front_for_test(
+        &vault("untitled"),
+        in_folders(&[
+            (&["Nordhafen"], held("", STRONG[0])),
+            (&["Brenner"], held("\u{200b}", STRONG[0])),
+            (&[], held("\u{202e}\u{2060}", "monkey12")),
+        ]),
+    );
+    state.estimate_for_test(usize::MAX);
+    let mut rows = list(&page(&state))[1..].to_vec();
+    rows.sort_unstable();
+    assert_eq!(
+        rows,
+        [
+            "Untitled / Brenner · same as Untitled in Nordhafen",
+            "Untitled / Nordhafen · same as Untitled in Brenner",
+            "Untitled / me",
+            "[Easy to guess]",
+            "[Reused]",
+        ]
+    );
+}
+
 /// The same entry in the same folder of two vaults: a copy of a file. The
 /// vault tells them apart, and two of one name say their folder on the disk.
 #[test]

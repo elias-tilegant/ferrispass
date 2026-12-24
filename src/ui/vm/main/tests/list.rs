@@ -816,7 +816,7 @@ fn a_folder_without_a_readable_name_is_called_something() {
     in_german(|| {
         let mut window = open(vault(|root| {
             new("Mail").login("nora").add(root);
-            folder(root, "\u{202E}\u{0007}", |group| {
+            folder(root, "\u{202E}\u{200B}", |group| {
                 new("Bahn").login("nora").add(group);
             });
         }));

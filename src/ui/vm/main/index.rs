@@ -39,11 +39,11 @@ use crate::app::kinds::{self, EntryKind, RemoteAccess, RemoteProgram, Sid};
 use crate::app::read::{OpenVault, SnapshotId};
 use crate::app::registry::UrlKind;
 use crate::domain::{FaviconImage, VaultEntry, VaultGroup};
-use crate::keepass::repository::UNTITLED;
 use crate::keepass::{EntryTimes, FAVORITE_TAG};
 use crate::launch::sap::user_field;
 use crate::tr;
 use crate::ui::ds::components::main_window::TileLetter;
+use crate::ui::vm::readable::entry_title;
 
 /// What an entry is, in the order the list shows the kinds of one folder.
 ///
@@ -570,7 +570,7 @@ impl Indexed {
             key,
             folder,
             kind: list_kind,
-            own_title: names::some_name(&entry.title).filter(|_| entry.title != UNTITLED),
+            own_title: entry_title(&entry.title).map(|title| names::name(&title)),
             user: names::some_name(&entry.username),
             hides_user: false,
             address: None,

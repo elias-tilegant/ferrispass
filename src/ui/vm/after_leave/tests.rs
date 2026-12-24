@@ -444,6 +444,38 @@ fn entries_that_read_the_same_say_their_folder() {
     );
 }
 
+/// A title nobody can read is no title, whatever is in it, so two of those
+/// read the same.
+#[test]
+fn a_title_nobody_can_read_is_untitled() {
+    let mut database = Database::new();
+    for (folder, title, user) in [
+        ("Nordhafen", "", "me"),
+        ("Brenner", "\u{200b}", "\u{200b}"),
+        ("\u{200b}", " \u{202e}", "me"),
+    ] {
+        let mut root = database.root_mut();
+        let mut group = root.add_group();
+        group.name = folder.into();
+        let mut entry = group.add_entry();
+        entry.set_unprotected(fields::TITLE, title);
+        entry.set_unprotected(fields::USERNAME, user);
+        entry.set_protected(fields::PASSWORD, folder);
+        entry.times.last_modification = Some(at("2025-03-01T12:00:00Z").naive_utc());
+    }
+    let (state, id) = opened_with("untitled", database, day());
+    let mut rows = list(&show(&state, id))[2..].to_vec();
+    rows.sort_unstable();
+    assert_eq!(
+        rows,
+        [
+            "Untitled / Brenner",
+            "Untitled / Nordhafen · me",
+            "Untitled / Untitled folder · me"
+        ]
+    );
+}
+
 /// The page is about one of two vaults with the same name.
 #[test]
 fn a_vault_that_reads_the_same_says_its_folder() {

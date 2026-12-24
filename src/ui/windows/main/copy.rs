@@ -22,7 +22,7 @@ use crate::launch::sap::KEY_USER;
 use crate::tr;
 use crate::ui::ds::components::ThreadState;
 use crate::ui::ds::motion;
-use crate::ui::vm::main::{CopyShown, EntryKey, FieldId, Page, RevealBy};
+use crate::ui::vm::main::{CopyShown, EntryKey, FieldId, Page, RevealBy, field_name};
 use crate::ui::vm::panel::{PanelError, Value};
 
 /// A copy this window made, until it is gone from the clipboard.
@@ -356,7 +356,7 @@ impl MainView {
             (None, FieldId::Password) => tr!("main.field.password"),
             (None, FieldId::Address) => tr!("main.field.address"),
             (None, FieldId::Code) => tr!("glossary.one_time_code"),
-            (None, FieldId::Custom(name)) => name.clone(),
+            (None, FieldId::Custom(name)) => field_name(name),
         }
     }
 

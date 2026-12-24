@@ -56,7 +56,7 @@ pub use apart::Apart;
 pub use clock::{Reveal, RevealBy, SHOWN_BY_BUTTON, SHOWN_BY_KEY, Step, UNDO, Undo};
 pub use detail::{
     DetailVm, Does, Fact, FieldId, FieldValue, FieldVm, FirstStep, Lacks, LineStop, LineSystem,
-    LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction, Unsaved,
+    LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction, Unsaved, field_name,
 };
 pub use folders::{FolderPage, FolderRow, Goal, Holds, Naming, ToDelete};
 pub use index::{ListKind, Narrow, SignInField};

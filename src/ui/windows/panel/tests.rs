@@ -1024,6 +1024,86 @@ fn the_selected_row_carries_the_bars_text_and_the_empty_group_says_what_is_missi
     assert_eq!(described(cx), Some(format!("{expected} {copied}")));
 }
 
+/// A title, a user or a folder nobody can read says nothing: the row, the
+/// preview and the bar have the words for an entry without a title and leave
+/// the rest out. What of a name can turn the direction is not shown either.
+#[gpui::test]
+fn a_name_nobody_can_read_is_none(cx: &mut TestAppContext) {
+    const UNSEEN: &str = "\u{202e}\u{200b}";
+    let system = |title: &'static str, user: &'static str| {
+        entry(title)
+            .user(user)
+            .password("pw")
+            .field("SAP_SID", "NHQ")
+            .field("SAP_CLIENT", "100")
+            .field("SAP_HOST", "nhq.example")
+            .field("SAP_INSTANCE", "00")
+    };
+    let app = open_app(
+        cx,
+        &[
+            entry(UNSEEN)
+                .user(UNSEEN)
+                .password("pw")
+                .url("https://alone.example")
+                .in_folder(&[UNSEEN]),
+            entry("")
+                .user("nora")
+                .url("https://pair.example")
+                .in_folder(&[UNSEEN]),
+            entry(UNSEEN)
+                .user("nora")
+                .url("https://pair.example")
+                .in_folder(&["Work"]),
+            system("Radio\u{202e}", "N.\u{202e}WEISS"),
+        ],
+    );
+    let panel = app.open_panel(cx);
+    let hits = |cx: &mut TestAppContext| -> Vec<(String, String, Option<SharedString>)> {
+        app.vm(cx).read_with(cx, |vm, _| {
+            let hits = vm.results().iter();
+            hits.map(|hit| {
+                let name = hit.parts.accessible_name().to_string();
+                (hit.title.to_string(), name, vm.preview().expect("one").user)
+            })
+            .collect()
+        })
+    };
+    let vault = app
+        .vm(cx)
+        .read_with(cx, |vm, _| vm.vault_name().cloned())
+        .expect("a vault");
+
+    type_into(cx, panel, "alone");
+    let [(title, name, user)] = &hits(cx)[..] else {
+        panic!("one row");
+    };
+    assert_eq!((title.as_str(), user), ("Untitled", &None));
+    assert_eq!(*name, format!("Login Untitled, {vault}"));
+
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "pair");
+    let mut names: Vec<_> = hits(cx).into_iter().map(|(_, name, _)| name).collect();
+    names.sort();
+    // Only a folder that can be read tells one from the other.
+    let one = format!("Login Untitled, Work, nora, {vault}");
+    assert_eq!(names, [one, format!("Login Untitled, nora, {vault}")]);
+
+    // The row shows another user than the one SAP GUI would get, so the bar
+    // does not name one.
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "radio");
+    let [(title, name, user)] = &hits(cx)[..] else {
+        panic!("one row");
+    };
+    assert_eq!(title, "Radio");
+    assert_eq!(user.as_deref(), Some("N.WEISS"));
+    assert!(name.contains("N.WEISS"), "{name}");
+    let says = words(cx).expect("the bar says what Return does");
+    assert!(!says.contains("WEISS"), "{says}");
+    assert!(!says.contains('\u{202e}'), "{says}");
+}
+
 /// Return always has an answer. On a production system it asks first, the
 /// bar says what it asks about, and Return again signs in: from an empty
 /// search and after a search, whether or not somebody picked the row.

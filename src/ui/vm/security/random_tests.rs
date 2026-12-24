@@ -16,9 +16,9 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::app::health::{Due, Reason, due};
+use crate::i18n::{Language, shown_in};
 use crate::keepass::EntryDraft;
 use crate::ui::vm::after_leave::{Abilities, after_leave};
-use crate::ui::vm::panel::display_untrusted;
 
 /// The first two are easy to guess. None of them is part of a name.
 const PASSWORDS: [&str; 6] = [
@@ -589,7 +589,8 @@ fn titles() -> impl Strategy<Value = String> {
     prop_oneof![
         "[ -~]{0,58}",
         "[ -~]{59,62}",
-        "[a-cA-C \u{1}\u{202E}äÄßΣςİK]{0,64}"
+        "[a-cA-C \u{1}\u{202E}\u{200B}äÄßΣςİK]{0,64}",
+        "[ \u{200B}]{0,2}(Untitled)?[ \u{200B}]{0,2}"
     ]
 }
 
@@ -597,8 +598,12 @@ proptest! {
     /// The short way for a plain title leads to the same as the long one.
     #[test]
     fn titles_are_compared_as_they_are_shown(title in titles()) {
-        let shown = display_untrusted(&title).to_lowercase();
-        prop_assert_eq!(names::reads_as(&title), shown);
+        for language in [Language::English, Language::German] {
+            let (reads_as, shown) = shown_in::with(language, || {
+                (names::reads_as(&title), names::shown_title(&title))
+            });
+            prop_assert_eq!(reads_as, shown.to_lowercase());
+        }
     }
 }
 

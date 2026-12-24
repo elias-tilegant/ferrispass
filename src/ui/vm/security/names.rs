@@ -13,9 +13,11 @@ use gpui::SharedString;
 
 use crate::app::{AppState, OpenVaultId, VaultHealth};
 use crate::domain::VaultEntry;
+use crate::keepass::repository::UNTITLED;
 use crate::tr;
 use crate::ui::vm::lock::shown_name;
 use crate::ui::vm::panel::{NAME_MAX, display_untrusted};
+use crate::ui::vm::readable::{entry_title_in_words, readable};
 
 /// The vaults FerrisPass knows, to tell one from the others.
 #[derive(Default)]
@@ -44,13 +46,9 @@ pub(in crate::ui::vm) fn folder(entry: &VaultEntry) -> Option<SharedString> {
         }
         all => all,
     };
-    let names = folders.iter().map(|folder| {
-        let name = display_untrusted(folder.trim());
-        if name.is_empty() {
-            tr!("main.place.unnamed_folder")
-        } else {
-            name
-        }
+    let names = folders.iter().map(|folder| match readable(folder) {
+        Some(name) => display_untrusted(&name),
+        None => tr!("main.place.unnamed_folder"),
     });
     let names: Vec<SharedString> = names.collect();
     (!names.is_empty()).then(|| names.join(", ").into())
@@ -67,12 +65,14 @@ pub(in crate::ui::vm) struct Needs {
 /// no difference to somebody who reads in a hurry. Every title of a vault comes
 /// by here, and most are shown as they are.
 pub(super) fn reads_as(title: &str) -> String {
-    let is_shown_as_it_is =
-        title.len() <= NAME_MAX && title.bytes().all(|byte| matches!(byte, b' '..=b'~'));
-    if is_shown_as_it_is {
-        title.to_ascii_lowercase()
+    let plain = title.trim_ascii();
+    let is_shown_as_it_is = !plain.is_empty()
+        && plain.len() <= NAME_MAX
+        && plain.bytes().all(|byte| matches!(byte, b' '..=b'~'));
+    if is_shown_as_it_is && title != UNTITLED {
+        plain.to_ascii_lowercase()
     } else {
-        display_untrusted(title).to_lowercase()
+        shown_title(title).to_lowercase()
     }
 }
 
@@ -178,9 +178,18 @@ impl Names {
     }
 }
 
-/// The title as the app shows names.
 pub(super) fn title(health: &VaultHealth<'_>, at: usize) -> SharedString {
-    display_untrusted(&health.entry(at).title)
+    shown_title(&health.entry(at).title)
+}
+
+/// The title of an entry as both pages show it, or the words for one without.
+pub(in crate::ui::vm) fn shown_title(title: &str) -> SharedString {
+    display_untrusted(&entry_title_in_words(title))
+}
+
+/// The user of an entry as both pages show it.
+pub(in crate::ui::vm) fn shown_user(entry: &VaultEntry) -> Option<SharedString> {
+    readable(&entry.username).map(|user| display_untrusted(&user))
 }
 
 /// The second line of a row whose title another entry has too: the folder

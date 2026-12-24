@@ -1,11 +1,9 @@
 //! Other people's text, as the window may show it.
 //!
 //! Names, addresses and notes come out of a file many people write to. Every
-//! one of them goes through `display_untrusted`, which takes out control
-//! characters and the marks that turn the writing direction. That function
-//! also cuts at 60 characters, which is right for the name of a vault in one
-//! line and wrong for a note. The functions here clean with it and cut where
-//! this window has to, or not at all.
+//! one of them is cleaned in `ui::vm::readable`, which also says whether a
+//! name can be read at all. The functions here cut where this window has to,
+//! or not at all.
 
 use gpui::SharedString;
 use url::Url;
@@ -13,7 +11,8 @@ use url::Url;
 use crate::app::kinds::{KEY_LINE, KEY_ROLE, KEY_SID};
 use crate::domain::{CustomField, VaultEntry};
 use crate::launch::sap::{KEY_CLIENT, KEY_EXPERT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER};
-use crate::ui::vm::panel::{NAME_MAX, display_untrusted, shown_fields};
+use crate::ui::vm::panel::shown_fields;
+use crate::ui::vm::readable::{cleaned, readable};
 
 /// The most characters of a title, a user or a host this window holds. The
 /// view cuts to the width it has and VoiceOver reads the whole name, so this
@@ -21,37 +20,19 @@ use crate::ui::vm::panel::{NAME_MAX, display_untrusted, shown_fields};
 /// of every row.
 const LONGEST: usize = 200;
 
-/// `text` cleaned and whole.
-pub(super) fn cleaned(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    // Pieces that `display_untrusted` never cuts.
-    while !rest.is_empty() {
-        let end = rest
-            .char_indices()
-            .nth(NAME_MAX)
-            .map_or(rest.len(), |(at, _)| at);
-        let (piece, after) = rest.split_at(end);
-        out.push_str(&display_untrusted(piece));
-        rest = after;
-    }
-    out
-}
-
-/// A name for one place in the window, without spaces around it.
+/// A name for one place in the window, without spaces around it. Empty when
+/// it cannot be read.
 pub(super) fn name(text: &str) -> SharedString {
-    let shown = cleaned(text);
-    let shown = shown.trim();
-    match shown.char_indices().nth(LONGEST) {
-        None => shown.to_string().into(),
-        Some((end, _)) => format!("{}\u{2026}", shown[..end].trim_end()).into(),
-    }
+    some_name(text).unwrap_or_default()
 }
 
-/// [`name`], or `None` when nothing is left to show.
+/// [`name`], or `None` when it cannot be read.
 pub(super) fn some_name(text: &str) -> Option<SharedString> {
-    let shown = name(text);
-    (!shown.is_empty()).then_some(shown)
+    let shown = readable(text)?;
+    Some(match shown.char_indices().nth(LONGEST) {
+        None => shown,
+        Some((end, _)) => format!("{}\u{2026}", shown[..end].trim_end()).into(),
+    })
 }
 
 /// A note, cleaned line by line and never cut. The line breaks stay, a tab
@@ -663,7 +644,8 @@ mod tests {
     #[test]
     fn names_lose_control_characters_and_direction_marks() {
         assert_eq!(name("  NHP\u{0007} \u{202E}100\u{2069} "), "NHP 100");
-        assert_eq!(some_name(" \u{200F}\n "), None);
+        assert_eq!(some_name(" \u{200F}\n\u{200B} "), None);
+        assert_eq!(name("\u{200B}"), "");
         let long = "x".repeat(LONGEST + 1);
         assert_eq!(name(&long).chars().count(), LONGEST + 1);
         assert!(name(&long).ends_with('\u{2026}'));
