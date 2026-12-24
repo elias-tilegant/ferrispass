@@ -1239,31 +1239,15 @@ fn vault_split(
     } else {
         selection_label(&browser.selection, &browser.snapshot)
     };
-    let pending_group_delete = shell.pending_group_delete().and_then(|id| {
-        browser
-            .snapshot
-            .find_group(id)
-            .map(|group| DeletedGroupRow {
-                id: group.id.clone(),
-                name: line(&group.name),
-                entry_count: group.entry_count(),
-            })
-    });
+    let pending_group_delete = shell
+        .pending_group_delete()
+        .and_then(|id| browser.snapshot.find_group(id).map(DeletedGroupRow::of));
     // Deleted groups are invisible in the sidebar tree, so Trash is the only
     // place they can be seen or restored from.
     let deleted_groups = if browser.selection.is_trash() && !browser.showing_search_results {
-        browser
-            .snapshot
-            .trashed_groups()
-            .iter()
-            .map(|group| DeletedGroupRow {
-                id: group.id.clone(),
-                name: line(&group.name),
-                entry_count: group.entry_count(),
-            })
-            .collect()
+        DeletedGroups::of(browser.snapshot.trashed_groups())
     } else {
-        Vec::new()
+        DeletedGroups::default()
     };
 
     h_flex()
@@ -1340,6 +1324,34 @@ struct DeletedGroupRow {
     entry_count: usize,
 }
 
+impl DeletedGroupRow {
+    fn of(group: &VaultGroup) -> Self {
+        Self {
+            id: group.id.clone(),
+            name: line(&group.name),
+            entry_count: group.entry_count(),
+        }
+    }
+}
+
+/// The groups in the Trash.
+#[derive(Default)]
+struct DeletedGroups {
+    /// As many as the list shows.
+    rows: Vec<DeletedGroupRow>,
+    all: usize,
+}
+
+impl DeletedGroups {
+    fn of(groups: &[VaultGroup]) -> Self {
+        let rows = groups.iter().take(MOST_ROWS);
+        Self {
+            rows: rows.map(DeletedGroupRow::of).collect(),
+            all: groups.len(),
+        }
+    }
+}
+
 /// Everything the entry column needs from the browser model for one frame.
 /// Bundled so the renderer keeps a readable signature as the Trash view adds
 /// its own section.
@@ -1350,7 +1362,7 @@ struct EntryListModel {
     showing_search: bool,
     selected_entry_id: Option<String>,
     /// Non-empty only while the user is looking at Trash.
-    deleted_groups: Vec<DeletedGroupRow>,
+    deleted_groups: DeletedGroups,
     /// Group awaiting delete confirmation, if any.
     pending_group_delete: Option<DeletedGroupRow>,
 }
@@ -1556,7 +1568,7 @@ fn entry_list(
         .when_some(pending_group_delete, |this, group| {
             this.child(delete_group_confirmation(&group, cx))
         })
-        .when(!deleted_groups.is_empty(), |this| {
+        .when(deleted_groups.all > 0, |this| {
             this.child(deleted_groups_section(&deleted_groups, cx))
         })
         .child(body)
@@ -1640,7 +1652,7 @@ fn delete_group_confirmation(
 /// deleted group is a deliberate act), so it is a plain column rather than a
 /// second virtual list.
 fn deleted_groups_section(
-    groups: &[DeletedGroupRow],
+    groups: &DeletedGroups,
     cx: &mut Context<AppShell>,
 ) -> impl gpui::IntoElement {
     let mut column = v_flex()
@@ -1648,9 +1660,9 @@ fn deleted_groups_section(
         .gap_1()
         .px_2()
         .pb_2()
-        .child(list_section_heading("Deleted groups", groups.len()));
+        .child(list_section_heading("Deleted groups", groups.all));
 
-    for group in groups {
+    for group in &groups.rows {
         let group_id = group.id.clone();
         column = column.child(
             h_flex()
@@ -1705,7 +1717,7 @@ fn deleted_groups_section(
                 ),
         );
     }
-    column
+    column.children(rows_left_out(groups.all, "groups"))
 }
 
 fn list_section_heading(label: &'static str, count: usize) -> impl gpui::IntoElement {
@@ -3118,5 +3130,18 @@ impl Render for EntryDragPreview {
                     .text_color(palette::blue()),
             )
             .child(self.title.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every row of it is drawn in every frame.
+    #[test]
+    fn the_trash_shows_only_so_many_groups() {
+        let groups = vec![VaultGroup::default(); MOST_ROWS + 1];
+        let shown = DeletedGroups::of(&groups);
+        assert_eq!((shown.rows.len(), shown.all), (MOST_ROWS, MOST_ROWS + 1));
     }
 }
