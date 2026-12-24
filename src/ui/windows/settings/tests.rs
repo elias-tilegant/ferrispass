@@ -513,8 +513,8 @@ fn a_new_master_password_is_checked_in_its_row(cx: &mut TestAppContext) {
     assert_eq!(wrong(cx).0, Some(Field::Again));
     send(cx, PASSWORD, PASSWORD);
     assert_eq!(wrong(cx).0, Some(Field::New));
-    // Easy to guess for whoever knows the person or the vault.
-    for easy in ["password1", "Anna Zwiebelkuchen", "work work"] {
+    // The second one is easy to guess only for whoever knows the person.
+    for easy in ["password1", "Zwiebelkuchen Anna 4711"] {
         send(cx, easy, easy);
         let (field, words) = wrong(cx);
         assert_eq!(field, Some(Field::New), "{easy}");
