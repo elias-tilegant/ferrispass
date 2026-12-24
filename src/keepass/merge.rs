@@ -1473,7 +1473,7 @@ pub(super) fn history_version_digest(version: &EntryRef<'_>, contents: &mut Cont
 /// How far ahead of our clock a `last_modification` may sit and still count
 /// as evidence. Covers ordinary drift between two machines; past it the
 /// timestamp is a claim about the future, not a record of the past.
-const MAX_CLOCK_SKEW: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
+pub(super) const MAX_CLOCK_SKEW: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 
 /// Returns the strictly-newer side, or `None` when the timestamps are tied,
 /// one is missing, or one sits implausibly far in the future (all ambiguous -
@@ -1497,7 +1497,7 @@ fn timestamp_winner(local: Option<NaiveDateTime>, remote: Option<NaiveDateTime>)
 
 /// True for a timestamp too far ahead of our clock to be a record of when
 /// something was written.
-pub(super) fn is_future_dated(at: NaiveDateTime) -> bool {
+fn is_future_dated(at: NaiveDateTime) -> bool {
     at > keepass::db::Times::now() + MAX_CLOCK_SKEW
 }
 
