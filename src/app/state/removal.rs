@@ -243,9 +243,6 @@ impl AppState {
         let was_in_front = self.is_active_vault(target);
         if was_in_front {
             self.park_active();
-            if self.overlay == Overlay::Connect {
-                self.overlay = Overlay::None;
-            }
         }
         self.parked_order.retain(|path| path != target);
         self.merged_files.retain(|path| path != target);

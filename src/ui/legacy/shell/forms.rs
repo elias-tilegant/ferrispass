@@ -170,10 +170,12 @@ impl AppShell {
     }
 
     pub fn prompt_for_icloud_publish(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let suggested_name = self
-            .state
-            .read(cx)
-            .active_vault_file_name()
+        let (Some(vault), true) = self.state.read(cx).vault_on_screen() else {
+            return;
+        };
+        let suggested_name = vault
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "vault.kdbx".into());
         let initial_dir = std::env::var_os("HOME")
             .map(|home| {
@@ -193,7 +195,7 @@ impl AppShell {
                 return;
             };
             state.update(cx, |state, cx| {
-                state.publish_active_to_icloud(remote, cx);
+                state.publish_to_icloud(vault, remote, cx);
             });
         })
         .detach();

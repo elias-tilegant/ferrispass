@@ -682,7 +682,8 @@ fn a_first_copy_has_the_key_that_was_sent(cx: &mut TestAppContext) {
         let cloud = TestCloud::with(Vec::new());
         let publish = |cx: &mut TestAppContext| {
             app.state.update(cx, |state, cx| {
-                state.publish_active_to_icloud("/nowhere/personal.kdbx".into(), cx);
+                let remote = "/nowhere/personal.kdbx".into();
+                state.publish_to_icloud(file.path.clone(), remote, cx);
                 assert!(state.is_being_connected(&file.path));
             });
         };
