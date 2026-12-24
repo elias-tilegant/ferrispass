@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
@@ -148,6 +149,9 @@ pub(crate) fn load_in(dir: &Path) -> Result<BiometricRegistry, RegistryError> {
 }
 
 pub(crate) fn save_in(dir: &Path, registry: &BiometricRegistry) -> Result<(), RegistryError> {
+    // One at a time: the temporary file always has the same name.
+    static SAVING: Mutex<()> = Mutex::new(());
+    let _saving = SAVING.lock().unwrap_or_else(PoisonError::into_inner);
     fs::create_dir_all(dir).map_err(|e| RegistryError::Io(dir.to_path_buf(), e))?;
     let target = dir.join(FILE_NAME);
     let tmp = {
@@ -220,6 +224,22 @@ mod tests {
 
         let loaded = load_in(dir.path()).unwrap();
         assert_eq!(loaded.get(&path), Some(&enrol));
+    }
+
+    /// Two threads that save at once must not take the temporary file away
+    /// from each other, as the tests of one process did.
+    #[test]
+    fn it_is_saved_from_several_threads() {
+        let dir = TempDir::new().unwrap();
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..25 {
+                        save_in(dir.path(), &BiometricRegistry::new()).unwrap();
+                    }
+                });
+            }
+        });
     }
 
     #[test]
