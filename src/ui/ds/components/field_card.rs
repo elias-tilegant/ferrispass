@@ -48,7 +48,7 @@ use super::otp::{MASKED_CODE, announced_seconds, ring_canvas, seconds_color, sec
 use super::secret_field::{MASK, copy_glyph};
 use super::{AccessibilityId, CopyState, OtpSize};
 use crate::domain::shows_nothing;
-use crate::domain::web_address::{as_browsers_read_it, is_a_host, read, with_two_slashes};
+use crate::domain::web_address::{as_browsers_read_it, leads_to_a_host, read, with_two_slashes};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::{ColorSet, dimension};
@@ -243,16 +243,17 @@ const LEFT_OUT: &str = "\u{2026}";
 /// rest stays as the entry has it.
 ///
 /// A password typed by hand can hold a character that ends the host in an
-/// address, as in `https://nora:ge/heim@host.example`. No browser opens that,
-/// so the last `@` ends the password. When a browser would open the address
-/// and it still has an `@` further on, nobody can say whether the password
-/// goes on up to there. Then the host the browser goes to is shown, since
+/// address, as in `https://nora:ge/heim@host.example`. Nothing opens that
+/// ([`leads_to_a_host`]), so the last `@` ends the password. When something
+/// opens the address and it still has an `@` further on, nobody can say whether
+/// the password goes on up to there. Then the host it opens at is shown, since
 /// another one would be a lie, and the rest is left out. So is a port: in
 /// `https://nora:2026/heim@host.example` it is how the password starts.
 ///
 /// A backslash ends the host for a browser, but not in an address such as
-/// `smb://CORP\nora:geheim@files.example`, and someone who types a domain in
-/// front of the user name means the same in any address.
+/// `smb://CORP\nora:geheim@files.example` or in one without a scheme, and
+/// someone who types a domain in front of the user name means the same in any
+/// address.
 ///
 /// Of an address that nobody can read whole ([`read`]) nothing is shown: what
 /// looks like its host may be a part of the login.
@@ -288,8 +289,7 @@ fn without_password_in(address: &str) -> String {
     if colon > end {
         return format!("{}{LEFT_OUT}", &address[..start + end]);
     }
-    let (_, name) = host.rsplit_once('@').unwrap_or(("", host));
-    if !is_a_host(name) {
+    if !leads_to_a_host(address) {
         return format!("{user}{}", &rest[last..]);
     }
     let at = host.rfind('@').filter(|at| colon < *at);
@@ -328,9 +328,13 @@ fn ends_the_host(c: char, browsed: bool) -> bool {
 }
 
 /// Whether `scheme`, with its `://`, is one of the web, for which a browser
-/// takes a backslash for a slash. An address without one is opened as https.
+/// takes a backslash for a slash. An address without a scheme opens as https,
+/// but not when a backslash is in front of its first slash ([`website`]), so
+/// there it ends nothing.
+///
+/// [`website`]: crate::domain::web_address::website
 fn opens_in_a_browser(scheme: &str) -> bool {
-    ["", "http://", "https://", "ws://", "wss://", "ftp://"]
+    ["http://", "https://", "ws://", "wss://", "ftp://"]
         .iter()
         .any(|web| scheme.eq_ignore_ascii_case(web))
 }
@@ -568,11 +572,14 @@ mod tests {
     use std::cell::Cell;
 
     use gpui::{Modifiers, Point, TestAppContext, VisualTestContext};
+    use proptest::collection::vec;
     use proptest::prelude::*;
     use proptest::sample::select;
+    use url::Url;
 
     use super::super::probe;
     use super::*;
+    use crate::domain::web_address::{parsed, to_open};
     use crate::ui::ds::tokens::LIGHT;
 
     const PERIOD: Duration = Duration::from_secs(30);
@@ -809,7 +816,18 @@ mod tests {
                 "https://CORP\\nora:geheim@proxy.example",
                 "https://CORP\u{2026}",
             ),
-            ("CORP\\nora:geheim@proxy.example", "CORP\u{2026}"),
+            // Without a scheme it opens nowhere, so the backslash ends no host.
+            (
+                "CORP\\nora:geheim@proxy.example",
+                "CORP\\nora@proxy.example",
+            ),
+            ("nora:p@geheim\\x@host.example", "nora@host.example"),
+            ("\\\\nora:p@geheim\\x@host.example", "\\\\nora@host.example"),
+            ("nora:p@geheim\\x/y@host.example", "nora@host.example"),
+            (
+                "CORP\\nora:p@ge/heim@files.example",
+                "CORP\\nora@files.example",
+            ),
             // Without an `@` behind it a port is a port, and without a port
             // there is nothing to doubt.
             (
@@ -875,22 +893,42 @@ mod tests {
             scheme in select(vec![
                 "", "https://", "http:///", "//", "\\\\", "smb://", "https:// /", "https:\\\\", "http:",
             ]),
-            other in select(vec!["", "", "a:b@", "a:b@c\\", "a:/b@"]),
+            other in select(vec!["", "", "a:Q@", "a:Q@c\\", "a:/Q@"]),
             user in "[a-d.\\\\]{0,8}",
-            repeats in prop_oneof![3 => 1..4_usize, 1 => 1_000..2_500_usize],
-            sign in select(vec!["", "/", "@", ":", "?", "#", "%", "\\", "{", "@x\\", "\u{fe0f}"]),
+            parts in vec(("[Q-W]{1,3}|[2-9]{1,3}", select(vec![
+                "", "/", "@", ":", "?", "#", "%", "\\", "{", "@:", "\u{fe0f}",
+            ])), 1..5),
+            repeats in prop_oneof![3 => Just(1_usize), 1 => 1_000..2_500_usize],
             path in "(/[x-z@:]{0,6}){0,2}",
             filler in select(vec![0_usize, 12_000]),
         ) {
-            let password = format!("geheim{sign}").repeat(repeats);
+            let parts = parts.iter().map(|(text, sign)| format!("{text}{sign}"));
+            let password = parts.collect::<String>().repeat(repeats);
             let address = format!(
                 "{}{unseen}{scheme}{other}{user}:{password}@host.example{path}{}",
                 " ".repeat(many),
                 "y".repeat(filler),
             );
             let shown = without_password(&address);
-            // Not even its first letter, which nothing else has.
-            prop_assert!(!shown.contains('g'), "{} of {}", shown, address);
+            // In `https://nora:ge@heim/x@host.example` a browser goes to
+            // `heim`, and another host would be a lie. A part of the password
+            // that is no such host has no place on the screen.
+            let opens = to_open(&address).and_then(|url| Url::parse(&url).ok());
+            let opens = opens.or_else(|| parsed(&address));
+            let is_where_it_leads = |name: &str| {
+                opens.as_ref().is_some_and(|url| {
+                    let alone = Url::parse(&format!("{}://{name}", url.scheme()));
+                    url.has_host() && alone.is_ok_and(|alone| alone.host() == url.host())
+                })
+            };
+            let cut = shown.strip_suffix(LEFT_OUT);
+            let rest = match cut.and_then(|cut| cut.rsplit_once('@')) {
+                Some((login, name)) if is_where_it_leads(name) => login,
+                _ => &shown,
+            };
+            // Nothing else has these letters.
+            let is_of_the_password = |c| matches!(c, 'Q'..='W' | '2'..='9');
+            prop_assert!(!rest.contains(is_of_the_password), "{} of {}", shown, address);
         }
     }
 

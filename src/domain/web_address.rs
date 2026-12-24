@@ -159,12 +159,6 @@ pub(crate) fn would_be_a_website(address: &str) -> bool {
     whole(address).is_some_and(|address| website(&seen(address)).is_some())
 }
 
-/// Whether `host`, with its port when it has one, can be a host somebody opens
-/// something at. A backslash is not a part of any.
-pub(crate) fn is_a_host(host: &str) -> bool {
-    !host.contains('\\') && Url::parse(&format!("https://{host}")).is_ok_and(|url| has_a_host(&url))
-}
-
 fn is_web(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https")
 }
@@ -185,6 +179,12 @@ pub(crate) fn to_open(address: &str) -> Option<String> {
         parts(address).is_none().then(|| as_https(address))?
     });
     url.map(String::from)
+}
+
+/// Whether anything opens `address`, a browser or the program for its scheme,
+/// so that what looks like its host is one.
+pub(crate) fn leads_to_a_host(address: &str) -> bool {
+    to_open(address).is_some() || parsed(address).is_some_and(|url| url.has_host())
 }
 
 #[cfg(test)]
