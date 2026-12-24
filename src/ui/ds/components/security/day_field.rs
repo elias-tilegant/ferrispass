@@ -221,6 +221,15 @@ impl DayField {
         }
     }
 
+    /// Empties the field, for a lock: the day, the words about it, and the
+    /// calendar. The next frame that draws a [`DayRow`] brings a new day.
+    pub fn forget(&mut self, cx: &mut Context<Self>) {
+        self.shown = None;
+        self.open = None;
+        self.was_open = false;
+        cx.notify();
+    }
+
     fn day(&self) -> Option<NaiveDate> {
         self.shown.as_ref().and_then(|(_, shown)| shown.day)
     }

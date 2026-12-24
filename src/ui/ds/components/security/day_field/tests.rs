@@ -546,6 +546,22 @@ fn the_focus_does_not_stay_on_a_verb_that_is_gone(cx: &mut TestAppContext) {
     assert_eq!(days.picked(), [Some(date(2026, 12, 1))]);
 }
 
+/// Behind a lock nothing is left of the day.
+#[gpui::test]
+fn the_field_forgets_the_day(cx: &mut TestAppContext) {
+    let (days, cx) = days(cx, Some(date(2026, 11, 30)), EntryShape::default());
+    for is_open in [false, true] {
+        if is_open {
+            click(cx, "fp-day-field");
+        }
+        days.field.update(cx, |field, cx| {
+            assert_eq!(field.is_open(), is_open);
+            field.forget(cx);
+            assert!(field.shown.is_none() && field.open.is_none() && !field.was_open);
+        });
+    }
+}
+
 /// On a Mac every text of a day makes a formatter. The month keeps its 43
 /// texts until another one is shown, or they would read differently.
 #[gpui::test]
