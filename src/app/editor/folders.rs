@@ -2,6 +2,7 @@
 
 use crate::app::search::match_groups;
 use crate::domain::VaultSnapshot;
+use crate::tr;
 
 #[cfg(test)]
 mod tests;
@@ -55,5 +56,14 @@ impl FolderList {
             folders: folders(query),
             is_tree: folders("").len() > PLAIN_LIST,
         }
+    }
+}
+
+/// After an edit was given up and the entry could not go back where it was.
+pub(in crate::app) fn folder_is_gone(snapshot: &VaultSnapshot, stays_in: &str) -> String {
+    let folder = snapshot.find_group(stays_in);
+    match folder.filter(|folder| folder.id != snapshot.root.id) {
+        Some(folder) => tr!("editor.discard.folder_gone", folder = folder.name).to_string(),
+        None => tr!("editor.discard.folder_gone_no_folder").to_string(),
     }
 }

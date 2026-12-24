@@ -46,6 +46,10 @@ fn a_key_a_code_and_anything_else_are_told_apart() {
     for (raw, expected) in [
         ("", None),
         ("  \n", None),
+        // Saved, each of them would be a key.
+        ("---", Some(Unusable)),
+        (" - = ", Some(Unusable)),
+        ("====", Some(Unusable)),
         (KEY, Some(Usable)),
         ("jbsw y3dp ehpk 3pxp", Some(Usable)),
         ("JBSW-Y3DP-EHPK-3PXP", Some(Usable)),
@@ -65,7 +69,16 @@ fn a_key_a_code_and_anything_else_are_told_apart() {
         ("otpauth://totp/Mail:alice", Some(Unusable)),
         (&link(""), Some(Unusable)),
         (&link("not base 32!"), Some(Unusable)),
+        (&link("===="), Some(Unusable)),
         (&link("JBSWY3DP&digits=64"), Some(Unusable)),
+        ("OTPAUTH://TOTP/Mail?secret=JBSWY3DPEHPK3PXP", Some(Usable)),
+        ("otpauth://totp?secret=JBSWY3DPEHPK3PXP", Some(Usable)),
+        (
+            "otpauth://totp2/Mail?secret=JBSWY3DPEHPK3PXP",
+            Some(Unusable),
+        ),
+        ("mailto://totp/Mail?secret=JBSWY3DPEHPK3PXP", Some(Unusable)),
+        ("JBSWY3DPEHPK3PXP&digits=8", Some(Unusable)),
         (&link("JBSWY3DP&digits=0"), Some(Unusable)),
         (&link("JBSWY3DP&period=0"), Some(Unusable)),
         (

@@ -342,3 +342,11 @@ editor:
       other:
         en: "%{count} characters."
         de: "%{count} Zeichen."
+  # After "Discard changes", when the entry could not go back into its folder.
+  discard:
+    folder_gone:
+      en: The entry stays in '%{folder}', because the folder it was in is gone.
+      de: Der Eintrag bleibt in '%{folder}', denn seinen früheren Ordner gibt es nicht mehr.
+    folder_gone_no_folder:
+      en: The entry is in no folder now, because the one it was in is gone.
+      de: Der Eintrag liegt jetzt in keinem Ordner, denn seinen früheren gibt es nicht mehr.

@@ -15,10 +15,10 @@
 //! compares and writes in one step, on the entry as it is at that moment, so
 //! no change slips in between the answer and the write.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::NaiveDateTime;
-use keepass::db::{EntryId, GroupId, Times, fields};
+use keepass::db::{EntryId, GroupId, Times, Value, fields};
 use zeroize::Zeroizing;
 
 use super::files::{FileWrites, merge_files};
@@ -51,6 +51,18 @@ pub enum EntryField {
 }
 
 impl EntryField {
+    /// Those that every entry has, whether they are empty or not. The folder
+    /// is not among them, because no draft has it.
+    pub(super) const OF_EVERY_ENTRY: [Self; 7] = [
+        Self::Title,
+        Self::Username,
+        Self::Password,
+        Self::Url,
+        Self::Notes,
+        Self::OneTimeCode,
+        Self::Expires,
+    ];
+
     /// The key KeePass knows the field by. Folder and expiry have none.
     fn key(&self) -> Option<&str> {
         Some(match self {
@@ -167,6 +179,25 @@ impl std::fmt::Debug for OpenedEntry {
 }
 
 impl OpenedEntry {
+    pub(super) fn new(entry_id: &str, group: GroupId, in_trash: bool, fields: EntryDraft) -> Self {
+        Self {
+            entry_id: entry_id.to_string(),
+            group_id: group.to_string(),
+            in_trash,
+            fields,
+        }
+    }
+
+    /// The same entry in this folder and with these fields.
+    pub(super) fn with(&self, group_id: &str, fields: EntryDraft) -> Self {
+        Self {
+            entry_id: self.entry_id.clone(),
+            group_id: group_id.to_string(),
+            in_trash: self.in_trash,
+            fields,
+        }
+    }
+
     pub fn entry_id(&self) -> &str {
         &self.entry_id
     }
@@ -203,22 +234,6 @@ impl OpenedEntry {
             theirs.protected = was.protected;
         }
         self.fields.put(&question.field, theirs);
-    }
-
-    /// Takes over what happened to the entry since it was `seen`.
-    pub(super) fn follow(&mut self, seen: &OpenedEntry, now: &OpenedEntry) {
-        let change = merge_edit(&seen.fields, &now.fields, &seen.fields);
-        for write in change.writes {
-            self.fields.put(&write.field, write.value);
-        }
-        let tags = merge_tags(&seen.fields.tags, &now.fields.tags, &self.fields.tags);
-        if let Some(tags) = tags {
-            self.fields.tags = tags;
-        }
-        change.files.apply_to(&mut self.fields.files);
-        if now.group_id != seen.group_id {
-            self.group_id.clone_from(&now.group_id);
-        }
     }
 }
 
@@ -623,7 +638,11 @@ fn merge_changed_extra<'a>(
 /// away, and everything else stays as the entry has it. That cannot collide.
 /// FerrisPass reads tags without regard to case, so two spellings are one tag.
 /// The favorite mark is a tag as well.
-fn merge_tags(opened: &[String], mine: &[String], current: &[String]) -> Option<Vec<String>> {
+pub(super) fn merge_tags(
+    opened: &[String],
+    mine: &[String],
+    current: &[String],
+) -> Option<Vec<String>> {
     match decide(opened, mine, current) {
         Side::Current => return None,
         Side::Mine => return Some(mine.to_vec()),
@@ -661,18 +680,40 @@ pub(super) fn set_expiry(times: &mut Times, expires: Option<NaiveDateTime>) {
     }
 }
 
+/// The fields as an entry holds them, without its files. The title is the real
+/// one, not the "Untitled" the list shows for an entry without one.
+pub(super) fn draft_of(
+    held: &HashMap<String, Value<String>>,
+    tags: &[String],
+    expires: Option<NaiveDateTime>,
+) -> EntryDraft {
+    let text = |key: &str| {
+        held.get(key)
+            .map_or_else(String::new, |it| it.get().clone())
+    };
+    EntryDraft {
+        title: text(fields::TITLE),
+        username: text(fields::USERNAME),
+        password: Zeroizing::new(text(fields::PASSWORD)),
+        url: text(fields::URL),
+        notes: text(fields::NOTES),
+        tags: tags.to_vec(),
+        otp: Zeroizing::new(text(fields::OTP)),
+        expires,
+        custom_fields: collect_custom_fields(held),
+        files: Vec::new(),
+    }
+}
+
 impl VaultDocument {
     /// Everything an editor needs to know about an entry before it lets the
     /// person type.
     pub fn open_entry(&self, entry_id: &str) -> Option<OpenedEntry> {
         let id = find_entry_id(&self.database, entry_id)?;
         let group = self.database.entry(id)?.parent().id();
-        Some(OpenedEntry {
-            entry_id: entry_id.to_string(),
-            group_id: group.to_string(),
-            in_trash: self.is_in_trash(group),
-            fields: self.fields_and_files(id)?,
-        })
+        let fields = self.fields_and_files(id)?;
+        let in_trash = self.is_in_trash(group);
+        Some(OpenedEntry::new(entry_id, group, in_trash, fields))
     }
 
     /// The fields of an entry, for whoever only wants to read them.
@@ -905,32 +946,15 @@ impl VaultDocument {
         })
     }
 
-    /// The fields as the entry holds them. The title is the real one, not the
-    /// "Untitled" the list shows for an entry without one. The files are left
-    /// out, because each call would copy what is in them.
+    /// The files are left out, because each call would copy what is in them.
     fn held_fields(&self, entry_id: EntryId) -> Option<EntryDraft> {
         let entry = self.database.entry(entry_id)?;
-        let text = |key: &str| entry.get(key).unwrap_or_default().to_string();
-        Some(EntryDraft {
-            title: text(fields::TITLE),
-            username: text(fields::USERNAME),
-            password: Zeroizing::new(text(fields::PASSWORD)),
-            url: text(fields::URL),
-            notes: text(fields::NOTES),
-            tags: entry.tags.clone(),
-            otp: Zeroizing::new(text(fields::OTP)),
-            expires: entry
-                .times
-                .expires
-                .unwrap_or(false)
-                .then_some(entry.times.expiry)
-                .flatten(),
-            custom_fields: collect_custom_fields(&entry),
-            files: Vec::new(),
-        })
+        let times = &entry.times;
+        let expires = times.expires.unwrap_or(false).then_some(times.expiry);
+        Some(draft_of(&entry.fields, &entry.tags, expires.flatten()))
     }
 
-    fn is_in_trash(&self, group: GroupId) -> bool {
+    pub(super) fn is_in_trash(&self, group: GroupId) -> bool {
         self.database
             .recycle_bin()
             .map(|bin| bin.id())

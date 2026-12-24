@@ -19,9 +19,9 @@ pub use settings::AppSettings;
 pub use state::read;
 pub use state::{
     AppState, BiometricAttempt, BiometricLaunch, ConflictState, ConnectFlow, CopyValueKind,
-    EditorSave, EditorState, FaviconDownloadStatus, LibrarySelection, Overlay, PreviousCopy,
-    SaveStatus, SyncActivity, SyncBinding, SyncNeeds, SyncOverview, SyncStatus, SyncTone,
-    SyncTrouble, UnlockPrompt, VaultBrowserModel, VaultStatus, VaultSummary,
+    EditorDiscard, EditorSave, EditorState, FaviconDownloadStatus, LibrarySelection, Overlay,
+    PreviousCopy, SaveStatus, SyncActivity, SyncBinding, SyncNeeds, SyncOverview, SyncStatus,
+    SyncTone, SyncTrouble, UnlockPrompt, VaultBrowserModel, VaultStatus, VaultSummary,
 };
 pub use sync_history::{SyncChangeKind, SyncHistoryEntry};
 

@@ -26,13 +26,14 @@ mod files;
 mod open_steps;
 mod previous;
 
-pub use editing::Editing;
+use editing::Unsaved;
+pub use editing::{Editing, GivenUp};
 pub use entry_edit::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryField, FieldQuestion, FieldValue, FieldWrite,
     OpenedEntry, merge_edit,
 };
 pub use files::{EntryFile, FileTrouble};
-pub(crate) use open_steps::OpenSince;
+use open_steps::OpenSince;
 
 /// Tag we use to mark favourites. Compared case-insensitively on read so
 /// vaults that already use "favorite" / "FAVORITE" / etc. just work.
@@ -95,10 +96,8 @@ pub struct VaultDocument {
     in_file: u64,
     /// See [`Self::has_open_step`].
     open_steps: HashMap<String, OpenSince>,
-    /// How often a merged database took the place of this one or an entry was
-    /// removed for good. An entry from before cannot be put back after that:
-    /// the files and icons it refers to may have other numbers or be gone.
-    replaced: u64,
+    /// The entries with an edit that the file does not have yet, by their ids.
+    unsaved: HashMap<String, Unsaved>,
     /// Canonical write target plus the exact bytes revision that was opened or
     /// last saved. Shared with background save payloads so a completed save
     /// advances the baseline before a queued save snapshots again.
@@ -222,8 +221,8 @@ impl VaultDocument {
             database_key,
             generation: 0,
             in_file: 0,
-            replaced: 0,
             open_steps: HashMap::new(),
+            unsaved: HashMap::new(),
             storage: Arc::new(Mutex::new(None)),
         }
     }
@@ -251,8 +250,8 @@ impl VaultDocument {
             database_key,
             generation: 0,
             in_file: 0,
-            replaced: 0,
             open_steps: HashMap::new(),
+            unsaved: HashMap::new(),
             storage: Arc::new(Mutex::new(Some(StorageState {
                 path: storage_path,
                 revision,
@@ -485,8 +484,13 @@ impl VaultDocument {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        let mut database = self.database.clone();
+        if !self.unsaved.is_empty() {
+            // What waits for an edit to be given up is not for the file.
+            database.prune_unused_custom_icons();
+        }
         SavePayload {
-            database: self.database.clone(),
+            database,
             database_key: self.database_key.clone(),
             storage: Arc::clone(&self.storage),
             expected_storage,
@@ -519,9 +523,8 @@ impl VaultDocument {
     /// document's credentials or shared storage revision.
     pub(crate) fn replace_database(&mut self, merged: DecodedDatabase) {
         let DecodedDatabase { database, icons } = merged;
-        self.database = database;
+        self.replacing(|document| document.database = database);
         self.icons = icons;
-        self.replaced = self.replaced.wrapping_add(1);
         self.refresh_snapshot();
     }
 
@@ -890,18 +893,14 @@ impl VaultDocument {
     pub fn delete_entry_permanent(&mut self, entry_id_str: &str) -> Result<(), MutationError> {
         let entry_id =
             find_entry_id(&self.database, entry_id_str).ok_or(MutationError::EntryNotFound)?;
-        let mut entry = self
-            .database
-            .entry_mut(entry_id)
-            .ok_or(MutationError::EntryNotFound)?;
-        let deleted_at = next_change_time(
-            entry
-                .times
-                .last_modification
-                .max(entry.times.location_changed),
-        );
-        entry.track_changes().remove();
-        self.replaced = self.replaced.wrapping_add(1);
+        let deleted_at = self.replacing(|document| {
+            let mut entry = document.database.entry_mut(entry_id)?;
+            let times = &entry.times;
+            let deleted_at = next_change_time(times.last_modification.max(times.location_changed));
+            entry.track_changes().remove();
+            Some(deleted_at)
+        });
+        let deleted_at = deleted_at.ok_or(MutationError::EntryNotFound)?;
         // `EntryTrack::remove` uses wall-clock seconds directly. A rapid edit
         // may already have advanced the entry timestamp to preserve ordering,
         // so make the tombstone monotonic as well or native merge can mistake
@@ -1193,8 +1192,11 @@ impl VaultDocument {
         enforce_history_limits(&mut self.database);
         // Right after the trim, and after every tracked edit has closed: an
         // image whose last history version was just trimmed away is now
-        // unreferenced, and every mutation path ends here.
-        self.database.prune_unused_custom_icons();
+        // unreferenced, and every mutation path ends here. An edit that can
+        // still be given up brings that version back, so the image waits.
+        if self.unsaved.is_empty() {
+            self.database.prune_unused_custom_icons();
+        }
         self.generation = self.generation.wrapping_add(1);
         self.snapshot = Arc::new(snapshot_with_icons(&self.database, &mut self.icons));
     }
@@ -1547,35 +1549,45 @@ impl fmt::Debug for OtpDisplay {
 /// it grouped: `JBSW Y3DP …`) is stripped, and the alphabet is
 /// upper-cased so lower-case input doesn't fail base32 decode.
 ///
+/// A link has to be one for codes by time. The other kind counts how often it
+/// was used, which the file has no place for. A key of nothing gives no codes
+/// either, although they could be worked out.
+///
 /// Also force `digits=6` when the URL doesn't pin a value: keepass-rs's
 /// missing-param default is 8, which contradicts RFC 6238 and every
 /// mainstream authenticator (Google, Authy, Microsoft) - leaving it on
 /// 8 produced codes that just don't match the server's expectation.
 fn parse_otp_value(raw: &str) -> Option<keepass::db::TOTP> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
+    const FROM_A_SECRET: &str = "otpauth://totp/?secret=";
+    const SIX_DIGITS: &str = "&digits=6";
+    let raw = raw.trim();
+    // It never grows, so no copy of the secret stays behind.
+    let room = FROM_A_SECRET.len() + raw.len() + SIX_DIGITS.len();
+    let mut url = Zeroizing::new(String::with_capacity(room));
+    if let Some((scheme, rest)) = raw.split_once("://") {
+        let kind = rest.split(['/', '?']).next().unwrap_or_default();
+        if !scheme.eq_ignore_ascii_case("otpauth") || !kind.eq_ignore_ascii_case("totp") {
+            return None;
+        }
+        // Behind a # nothing would read the number of digits.
+        url.push_str(raw.split('#').next().unwrap_or_default());
+    } else {
+        url.push_str(FROM_A_SECRET);
+        for sign in raw.chars().filter(|c| !c.is_whitespace() && *c != '-') {
+            if !sign.is_ascii_alphanumeric() && sign != '=' {
+                return None;
+            }
+            url.push(sign.to_ascii_uppercase());
+        }
     }
-    let base = if trimmed.starts_with("otpauth://") {
-        trimmed.to_string()
-    } else {
-        let normalized: String = trimmed
-            .chars()
-            .filter(|c| !c.is_whitespace() && *c != '-')
-            .flat_map(char::to_uppercase)
-            .collect();
-        format!("otpauth://totp/?secret={normalized}")
-    };
-    let url = if query_has_param(&base, "digits") {
-        base
-    } else {
-        let sep = if base.contains('?') { '&' } else { '?' };
-        format!("{base}{sep}digits=6")
-    };
+    if !query_has_param(&url, "digits") {
+        url.push_str(SIX_DIGITS);
+    }
     let key: keepass::db::TOTP = url.parse().ok()?;
     // The crate divides by the one and by a power of the other.
     let gives_codes = key.period > 0 && (1..=LONGEST_CODE).contains(&key.digits);
-    gives_codes.then_some(key)
+    let is_empty = Zeroizing::new(key.get_secret()).is_empty();
+    (gives_codes && !is_empty).then_some(key)
 }
 
 /// A code is a number below 2^31, which has ten digits.
@@ -1600,23 +1612,17 @@ const SHORTEST_KEY: usize = 16;
 /// `None` for nothing but blanks.
 pub fn check_one_time_key(raw: &str) -> Option<OneTimeKey> {
     let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
     let is_sign = |sign: &char| !sign.is_whitespace() && *sign != '-';
     let signs = raw.chars().filter(is_sign);
     let length = signs.clone().filter(|sign| *sign != '=').count();
-    if length == 0 {
-        return None;
-    }
     if matches!(length, 6 | 8) && signs.clone().all(|sign| sign.is_ascii_digit()) {
         return Some(OneTimeKey::IsACode);
     }
-    let is_link = raw.contains("://");
-    // The other kind of link counts how often it was used, which the file has
-    // no place for.
-    let by_time = !is_link || raw.starts_with("otpauth://totp");
-    let usable = by_time
-        && (is_link || length >= SHORTEST_KEY)
-        && parse_otp_value(raw).is_some_and(|key| !Zeroizing::new(key.get_secret()).is_empty());
-    Some(if usable {
+    let is_long_enough = raw.contains("://") || length >= SHORTEST_KEY;
+    Some(if is_long_enough && parse_otp_value(raw).is_some() {
         OneTimeKey::Usable
     } else {
         OneTimeKey::Unusable
@@ -4543,6 +4549,38 @@ mod tests {
             let id = doc.create_entry(&root_id, &draft).expect("an entry");
             let code = doc.totp_for_entry_at(&id, Duration::from_secs(59));
             assert_eq!(code.is_some(), works, "{numbers}");
+        }
+    }
+
+    /// What the editor calls no key gives no code either, or the entry would
+    /// show wrong ones.
+    #[test]
+    fn a_key_that_is_none_gives_no_code() {
+        let snapshot = VaultSnapshot::new(VaultGroup::default());
+        let mut doc = VaultDocument::new(Database::new(), snapshot, "pw".into(), None);
+        let root_id = doc.database.root().id().to_string();
+        for (key, digits) in [
+            ("otpauth://totp/Mail?secret=JBSWY3DPEHPK3PXP", 6),
+            ("OTPAUTH://TOTP/Mail?secret=JBSWY3DPEHPK3PXP", 6),
+            // What stands behind a # is no part of the numbers.
+            ("otpauth://totp/Mail?secret=JBSWY3DPEHPK3PXP#here", 6),
+            ("JBSW-Y3DP ehpk-3pxp", 6),
+            ("otpauth://totp/Mail?secret=", 0),
+            ("otpauth://totp/Mail?secret=====", 0),
+            ("====", 0),
+            // Counts how often it was used instead of the time.
+            ("otpauth://hotp/Mail?secret=JBSWY3DPEHPK3PXP&counter=1", 0),
+            ("JBSWY3DPEHPK3PXP#here", 0),
+        ] {
+            let draft = EntryDraft {
+                otp: Zeroizing::new(key.into()),
+                ..EntryDraft::default()
+            };
+            let id = doc.create_entry(&root_id, &draft).expect("an entry");
+            let code = doc.totp_for_entry_at(&id, Duration::from_secs(59));
+            let code = code.map(|code| code.code).unwrap_or_default();
+            let found = code.chars().filter(char::is_ascii_digit).count();
+            assert_eq!(found, digits, "{key}");
         }
     }
 

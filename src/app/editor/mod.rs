@@ -22,6 +22,7 @@ mod testing;
 pub use address::ServerProgram;
 pub use check::{LinePart, Remark, Unready, Wrong};
 pub use files::size_text;
+pub(in crate::app) use folders::folder_is_gone;
 pub use folders::{Folder, FolderList};
 pub use kind::EditKind;
 pub use layout::{Addition, REMOTE_APPS, Slot};
