@@ -609,8 +609,8 @@ main:
       en: Too long to open
       de: Zu lang zum Öffnen
     address_broken:
-      en: Does not open, because there is a tab or a line break in it
-      de: Lässt sich nicht öffnen, weil ein Tabulator oder ein Zeilenumbruch darin steht
+      en: Does not open, because there is a space or an invisible character in it
+      de: Lässt sich nicht öffnen, weil ein Leerzeichen oder ein unsichtbares Zeichen darin steht
     not_shown:
       one:
         en: "%{count} is not shown here"

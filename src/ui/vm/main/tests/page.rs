@@ -1399,7 +1399,7 @@ fn names_and_addresses_on_the_page_are_cleaned() {
     let window = page_of(
         new("Portal\u{202E}")
             .login("nora\u{0000}weiss")
-            .url("https://n.weiss:geheim@portal.example/a\u{202E}b")
+            .url("\u{202E}https://n.weiss:geheim@portal.example/ab\u{200B}")
             .field("Raum\u{2067}", "4.12\u{0007}"),
     );
     let page = window.entry();

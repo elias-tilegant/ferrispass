@@ -108,11 +108,7 @@ pub(super) fn address(url: &str) -> Option<SharedString> {
     if url[end..].contains('@') && !only_names_a_profile(&url[start..end], &url[end..]) {
         return None;
     }
-    let parsed = match Url::parse(url) {
-        Err(url::ParseError::RelativeUrlWithoutBase) => Url::parse(&format!("https://{url}")),
-        parsed => parsed,
-    }
-    .ok()?;
+    let parsed = web_address::website(url).or_else(|| Url::parse(url).ok())?;
     let Some(host) = parsed.host_str() else {
         // `sap.example:8000/start` reads like the scheme `sap.example`. The
         // number is a port or a PIN, so only what is before it is shown.
@@ -833,15 +829,16 @@ mod tests {
         ) {
             let more = more.replace("long", &"/a".repeat(5_000));
             let url = format!("{scheme}{rest}{more}");
-            let opens = crate::ui::vm::panel::web_url(&url).and_then(|url| Url::parse(&url).ok());
+            let opens = crate::ui::vm::panel::web_url(&url);
             let shown = address(&url);
             // In front of an address a tab is left out.
             let is_whole = more.is_empty() || scheme.is_empty() && rest.is_empty();
             proptest::prop_assert!(is_whole || shown.is_none() && opens.is_none());
             if let (Some(shown), Some(opens)) = (shown, opens) {
-                let port = opens.port().map(|port| format!(":{port}")).unwrap_or_default();
-                let host = format!("{}{port}", opens.host_str().unwrap_or_default());
-                proptest::prop_assert_eq!(shown.as_ref(), host.as_str(), "{}", url);
+                proptest::prop_assert!(web_address::tests::host_by_the_rfc(&opens).is_some());
+                let authority = opens.split(['/', '?', '#']).nth(2).unwrap_or_default();
+                let host = authority.rsplit('@').next().unwrap_or_default();
+                proptest::prop_assert_eq!(&*shown, host, "{}", url);
             }
         }
     }

@@ -180,21 +180,10 @@ fn glob_match(pattern: &[char], text: &[char]) -> bool {
 ///
 /// What the app neither shows nor opens ([`web_address::read`]) has none.
 pub fn host_of(raw: &str) -> Option<String> {
-    let address = web_address::read(raw).ok()?;
-    if address.is_empty() {
-        return None;
-    }
-
-    let parsed = match url::Url::parse(address) {
-        Ok(url) if url.host_str().is_some() => url,
-        // Do not reinterpret hostless explicit schemes such as `mailto:` or
-        // `javascript:` as scheme-less web addresses.
-        Ok(_) => return None,
-        Err(url::ParseError::RelativeUrlWithoutBase) => {
-            url::Url::parse(&format!("https://{address}")).ok()?
-        }
-        Err(_) => return None,
-    };
+    // Explicit schemes without a host, such as `mailto:` or `javascript:`, are
+    // not reinterpreted as web addresses without a scheme.
+    let parsed =
+        web_address::website(raw).or_else(|| url::Url::parse(web_address::read(raw).ok()?).ok())?;
     let host = parsed
         .host_str()?
         .trim_end_matches('.')
@@ -247,6 +236,10 @@ mod tests {
             "https://bank.example\t@evil.example/x".into(),
             "https://bank.example\n.evil.example/x".into(),
             "bank.example\r\n.evil.example".into(),
+            "bank.example\\@evil.example".into(),
+            "https://bank.example  @evil.example".into(),
+            "https://bank.example\u{202e}@evil.example".into(),
+            "https://bank.example/\u{2028}x".into(),
             format!("https://bank.example/{}", far("a")),
             format!("https://bank.example.{}@evil.example/x", far("a")),
             format!("{}https://bank.example", far(" ")),

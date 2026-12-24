@@ -214,13 +214,16 @@ fn a_field_that_is_too_long_to_look_at_is_not_called_empty() {
 fn an_address_nobody_can_read_whole_does_not_open_and_the_page_says_why() {
     let long = format!("https://bank.example/{}", "a".repeat(10_000));
     let too_long = "Address: Too long to open";
-    let broken = "Address: Does not open, because there is a tab or a line break in it";
+    let broken = "Address: Does not open, because there is a space or an invisible character in it";
     for (url, why) in [
         ("https://bank.example/x", None),
         ("https://bank.example/x\n", None),
         (long.as_str(), Some(too_long)),
         ("https://bank.example\t@evil.example/x", Some(broken)),
         ("https://bank.example\n.evil.example/x", Some(broken)),
+        ("https://bank.example   @evil.example/x", Some(broken)),
+        ("https://bank.example/\u{202e}x", Some(broken)),
+        ("https://bank.example/my file", None),
     ] {
         let mut window = open(vault(|root| {
             new("Bank").login("nora").url(url).add(root);

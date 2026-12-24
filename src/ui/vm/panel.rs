@@ -219,7 +219,8 @@ impl Hit {
         }
         // It can hold a password. What the row says of it is whether a browser
         // opens it, and the host that one goes to. So it is all of it or
-        // nothing.
+        // nothing. The kind comes from its start, as it does for the search
+        // and the main window.
         let url = web_address::read(&entry.url).unwrap_or_default();
         shown.url = url.to_string();
         let whole = kinds::classify(entry, None);
@@ -423,8 +424,7 @@ fn host(url: &str, kind: &EntryKind) -> SharedString {
     if let EntryKind::Sap(sap) = kind {
         return sap.host.clone().unwrap_or_default().into();
     }
-    web_url(url)
-        .and_then(|url| url::Url::parse(&url).ok())
+    web_address::website(url)
         .and_then(|url| url.host_str().map(|host| line(host).into()))
         .unwrap_or_default()
 }
@@ -1901,11 +1901,11 @@ pub fn vault_name(path: &Path) -> SharedString {
 
 /// The address the panel may open for an entry: http and https only, and
 /// an address without a scheme as https, the way the main window opens it.
-/// Anything else, `javascript:` and `file:` among them, is `None`. It has the
-/// slashes in it that [`without_password`] shows, not those somebody typed.
-/// So is an address that nobody can read whole.
+/// Anything else, `javascript:` and `file:` among them, is `None`, and so is an
+/// address that nobody can read whole. It is written as the app has read it,
+/// so the host the row shows is the one that opens ([`web_address::website`]).
 pub fn web_url(url: &str) -> Option<String> {
-    web_address::to_open(url).filter(|_| UrlKind::of(url) == UrlKind::Web)
+    web_address::website(url).map(String::from)
 }
 
 #[cfg(test)]
@@ -2007,10 +2007,13 @@ mod tests {
         }
     }
 
-    /// The host a browser goes to, read from the whole address.
+    /// The host a browser goes to. macOS reads what it gets by the rules of
+    /// RFC 3986, and so does this.
     fn browsed(url: &str) -> Option<String> {
-        let url = url::Url::parse(&web_url(url)?).ok()?;
-        url.host_str().map(ToString::to_string)
+        let opens = web_url(url)?;
+        let host = web_address::tests::host_by_the_rfc(&opens);
+        let host = host.unwrap_or_else(|| panic!("nothing opens for {opens}"));
+        Some(host.to_string())
     }
 
     proptest::proptest! {
@@ -2040,7 +2043,7 @@ mod tests {
             let entry = VaultEntry { url: url.clone(), ..VaultEntry::default() };
             let hit = Hit::new(&entry, 0, false, &"Vault".into());
             let opens = browsed(&url);
-            let is_right = hit.host.is_empty() || opens.as_deref() == Some(&*hit.host);
+            let is_right = opens.as_deref().unwrap_or_default() == &*hit.host;
             proptest::prop_assert!(is_right, "{:?} of {}", hit.host, url);
             proptest::prop_assert_eq!(hit.url == UrlKind::Web, opens.is_some(), "{}", url);
             if opens.is_some() && !hit.address.ends_with('\u{2026}') {
@@ -2107,6 +2110,15 @@ mod tests {
         let hit = Hit::new(&remote, 0, false, &"Vault".into());
         assert!(matches!(hit.kind, EntryKind::Remote(_)));
 
+        // Nobody can read this address whole, but where it leads is no website.
+        let desktop = VaultEntry {
+            url: format!("rdp://ts1.example/{}", "a".repeat(10_000)),
+            ..VaultEntry::default()
+        };
+        let hit = Hit::new(&desktop, 0, false, &"Vault".into());
+        assert!(matches!(hit.kind, EntryKind::Remote(_)));
+        assert_eq!((&*hit.host, &*hit.address), ("", "\u{2026}"));
+
         let field = |key: &str, value: String| CustomField {
             key: key.into(),
             value,
@@ -2152,11 +2164,11 @@ mod tests {
     fn only_http_and_https_addresses_open() {
         assert_eq!(
             web_url("https://login.example.com").as_deref(),
-            Some("https://login.example.com")
+            Some("https://login.example.com/")
         );
         assert_eq!(
-            web_url(" HTTP://intranet.example/start ").as_deref(),
-            Some("HTTP://intranet.example/start")
+            web_url(" HTTP://intranet.example/my file ").as_deref(),
+            Some("http://intranet.example/my%20file")
         );
         assert_eq!(
             web_url("mail.example.com/login").as_deref(),
@@ -2172,6 +2184,7 @@ mod tests {
             "vbscript:run",
             "localhost:8080",
             "https://",
+            "https://{host}.example",
             "",
             "   ",
         ] {
@@ -2195,6 +2208,9 @@ mod tests {
             "https://bank.example\r\n@evil.example/x".into(),
             "https://bank.example\n.evil.example/x".into(),
             "bank.example\t.evil.example/x".into(),
+            format!("https://bank.example{}@evil.example", " ".repeat(300)),
+            "https://bank.example\u{2028}@evil.example".into(),
+            "https://\u{202e}elpmaxe.knab@evil.example".into(),
         ] {
             let entry = VaultEntry {
                 url: url.clone(),
@@ -2212,26 +2228,55 @@ mod tests {
         assert_eq!(shown_address(copied), "https://bank.example/x");
     }
 
+    /// macOS takes what is in front of the `@` for a login, and opens nothing
+    /// for the other two.
+    #[test]
+    fn without_a_scheme_a_backslash_makes_no_website() {
+        for typed in [
+            "bank.example\\@evil.example",
+            "bank.example\\team",
+            "CORP\\nora",
+        ] {
+            let entry = VaultEntry {
+                url: typed.into(),
+                ..VaultEntry::default()
+            };
+            let hit = Hit::new(&entry, 0, false, &"Vault".into());
+            assert_eq!((&*hit.host, hit.url), ("", UrlKind::Other), "{typed}");
+            assert_eq!(web_url(typed), None, "{typed}");
+        }
+        let opens = web_url("//portal.example/team");
+        assert_eq!(opens.as_deref(), Some("https://portal.example/team"));
+    }
+
     /// Whoever types backslashes means the slashes, and a browser reads them
-    /// so. What the panel shows is what the browser gets.
+    /// so. The panel shows the address like this as well.
     #[test]
     fn an_address_with_backslashes_opens_where_a_browser_would_go() {
-        for (typed, opens) in [
-            ("https:\\\\portal.example", "https://portal.example"),
+        for (typed, shown, opens) in [
             (
                 "HTTP:\\\\portal.example\\team?path=a\\b",
                 "HTTP://portal.example/team?path=a\\b",
+                "http://portal.example/team?path=a\\b",
             ),
             (
                 "https:/portal.example/#a\\b",
                 "https://portal.example/#a\\b",
+                "https://portal.example/#a\\b",
             ),
-            ("https:portal.example", "https://portal.example"),
-            ("https:////portal.example", "https://portal.example"),
-            ("\u{200b}https:\\\\portal.example", "https://portal.example"),
         ] {
             assert_eq!(web_url(typed).as_deref(), Some(opens), "{typed}");
-            assert_eq!(shown_address(typed), opens);
+            assert_eq!(shown_address(typed), shown);
+        }
+        for typed in [
+            "https:\\\\portal.example",
+            "https:portal.example",
+            "https:////portal.example",
+            "\u{200b}https:\\\\portal.example",
+        ] {
+            let opens = web_url(typed);
+            assert_eq!(opens.as_deref(), Some("https://portal.example/"), "{typed}");
+            assert_eq!(shown_address(typed), "https://portal.example");
         }
         // Here the backslash belongs to a login, and a browser opens neither.
         for typed in ["smb://CORP\\nora@files.example", "\\\\files.example\\team"] {

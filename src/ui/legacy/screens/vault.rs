@@ -2701,7 +2701,8 @@ fn label_widget(text: &'static str) -> AnyElement {
 /// they are meant to be. Other schemes (`mailto:`, `ftp:`,
 /// …) get rewritten - KeePass URL fields almost always hold web URLs,
 /// and the user can always add the scheme explicitly if needed.
-/// `None` for an address that nobody can read whole.
+/// `None` for an address that nobody can read whole, and for a text that
+/// leads nowhere even so.
 fn ensure_scheme(url: &str) -> Option<String> {
     crate::domain::web_address::to_open(url)
 }
@@ -2967,11 +2968,13 @@ mod tests {
         let opens = |url: &str| ensure_scheme(url);
         for (url, opened) in [
             ("github.com/login ", "https://github.com/login"),
-            ("http://nas.example", "http://nas.example"),
+            ("http://nas.example", "http://nas.example/"),
             ("https:\\\\nas.example\\x", "https://nas.example/x"),
+            ("nas.example:5001/x", "https://nas.example:5001/x"),
         ] {
             assert_eq!(opens(url).as_deref(), Some(opened));
         }
+        assert_eq!(opens("bank.example\\@evil.example"), None);
         assert_eq!(opens("https://bank.example\t@evil.example"), None);
         assert_eq!(opens(&format!("bank.example/{}", "a".repeat(10_000))), None);
     }

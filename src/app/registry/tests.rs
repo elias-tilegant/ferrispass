@@ -827,8 +827,17 @@ fn open_url_needs_http_or_https() {
         ("mailto:it@example.com", UrlKind::Other),
         ("http://", UrlKind::Other),
         ("not an address", UrlKind::Other),
+        ("//portal.example/team", UrlKind::Web),
+        // A login and a share. macOS opens nothing for them, or the host
+        // behind the `@`.
+        ("CORP\\nora", UrlKind::Other),
+        ("bank.example\\team", UrlKind::Other),
+        ("\\\\files.example\\team", UrlKind::Other),
+        ("bank.example\\@evil.example", UrlKind::Other),
         // A browser goes to the host behind the `@`.
         ("https://bank.example\t@evil.example", UrlKind::Other),
+        ("https://bank.example   @evil.example", UrlKind::Other),
+        ("https://portal.example/my file", UrlKind::Web),
         (
             &format!("https://bank.example/{}", "a".repeat(10_000)),
             UrlKind::Other,
